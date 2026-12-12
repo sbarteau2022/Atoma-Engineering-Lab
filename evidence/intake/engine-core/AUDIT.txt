@@ -53,7 +53,7 @@ F11 S2  OPEN     The sticky-fault paths (F4) have no test: nothing a caller can 
                  clearly allow. Owner ruling needed; until then the paths are reviewed, not tested.
 F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every decode step copies,
                  validates, sorts, pins, hashes and unpins the whole block table. Measured here
-                 (timeline/sandbox-linux-x86_64.txt, page_tokens 16, one sequence, -O2, medians of
+                 (timeline/linux-x86_64.txt, page_tokens 16, one sequence, -O2, medians of
                  199 steps, 3 rounds): context 0: 5 to 6 us per step; 1,024: 17 to 18 us; 8,192:
                  84 to 96 us; 32,768: 303 to 318 us. About 75 us of the 32k figure is the receipt
                  hash (16.5 KB at about 220 MB/s, scalar SHA-256). The source's real-model drivers
@@ -76,6 +76,15 @@ F16 S3  ACCEPTED Unsafe constructs: raw pointers at the C ABI only, all null-che
                  casts of caller memory beyond memcpy; ASan + UBSan clean on all suites.
 F17 S3  OPEN     rt_complete_fn runs on the execution thread. A slow callback delays the next step.
                  Now measured (prev_callback_ns, callback_ns); moving it off-thread is S2/S3 work.
+
+F18 S1  FIXED    (found by the first M1 run) rt_substrate.cpp did not compile on macOS under -Werror:
+                 copy_name was defined for every platform and used only in the Linux branch (unused
+                 function on Apple clang). Moved into the Linux branch. The Linux-only CI run could not
+                 see this; it is the reason the T-M1 run is a separate gate.
+F19 S2  FIXED    (found by the first M1 run) run_parity.sh assumed GNU sha256sum (-c --quiet); macOS ships
+                 a sha256sum with different options. Now uses `shasum -a 256`, present on both. Parity
+                 evidence is written per host (parity/<tag>/) so one machine's run no longer overwrites
+                 another's.
 
 --------------------------------------------------------------------------------------------------
 I3  STRUCTURE AND SYSTEMS AUDIT (contract)

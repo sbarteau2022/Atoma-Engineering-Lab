@@ -30,12 +30,6 @@
 
 namespace {
 
-void copy_name(char* dst, size_t cap, const char* src) noexcept {
-    size_t i = 0;
-    for (; src[i] != '\0' && i + 1 < cap; ++i) dst[i] = src[i];
-    dst[i] = '\0';
-}
-
 #if defined(__APPLE__)
 // Integer sysctl of either width (int32 or int64); false if the key is absent.
 bool sysctl_u64(const char* name, uint64_t& out) noexcept {
@@ -55,6 +49,12 @@ bool sysctl_u64(const char* name, uint64_t& out) noexcept {
 #endif
 
 #if defined(__linux__)
+void copy_name(char* dst, size_t cap, const char* src) noexcept {
+    size_t i = 0;
+    for (; src[i] != '\0' && i + 1 < cap; ++i) dst[i] = src[i];
+    dst[i] = '\0';
+}
+
 // First "model name" line of /proc/cpuinfo; false if the file or key is absent.
 bool linux_cpu_name(char* dst, size_t cap) noexcept {
     std::FILE* f = std::fopen("/proc/cpuinfo", "r");

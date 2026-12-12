@@ -1,0 +1,21 @@
+# Transcribed from the on-device run report (2026-12-12T22:45Z) on the owner's M1, build 46f5f86.
+# That run needed a compiler wrapper adding -Wno-unused-function because rt_substrate.cpp did not
+# compile on macOS as committed (audit F18, fixed after this run). The probe code is identical.
+# Regenerate on the Mac with: native/rt/tests/run_step_timeline.sh m1
+# machine: Apple M1, 8 logical cores (4 performance), 8 GB, macOS arm64, Apple clang 21.0.0
+probe: engine shell cost per decode step, CPU oracle executor (not model throughput)
+round=1 context=0 steps=199 exec=179333 finish=5625 receipt=4917 submit=1875 gap=17417 shell=7500
+round=1 context=1024 steps=199 exec=250167 finish=9375 receipt=6209 submit=4166 gap=12500 shell=13541
+round=1 context=8192 steps=199 exec=1047042 finish=37958 receipt=22917 submit=19458 gap=27541 shell=57416
+round=1 context=32768 steps=199 exec=4681042 finish=149750 receipt=87375 submit=74042 gap=88000 shell=223792
+round=2 context=0 steps=199 exec=84709 finish=2375 receipt=2125 submit=833 gap=4917 shell=3208
+round=2 context=1024 steps=199 exec=202500 finish=7250 receipt=4791 submit=3459 gap=8292 shell=10709
+round=2 context=8192 steps=199 exec=1043750 finish=38125 receipt=23000 submit=19542 gap=27250 shell=57667
+round=2 context=32768 steps=199 exec=4819667 finish=149125 receipt=86875 submit=73833 gap=87041 shell=222958
+round=3 context=0 steps=199 exec=84708 finish=2333 receipt=2084 submit=792 gap=4791 shell=3125
+round=3 context=1024 steps=199 exec=200166 finish=7250 receipt=4833 submit=3417 gap=7750 shell=10667
+round=3 context=8192 steps=199 exec=1046458 finish=38041 receipt=22958 submit=19458 gap=27792 shell=57499
+round=3 context=32768 steps=199 exec=4689209 finish=151750 receipt=87791 submit=75458 gap=89625 shell=227208
+# columns: median ns per step, page_tokens=16, one sequence. shell = finish + submit. (condensed from the report; full lines
+# also carried p99 and totals, kept on the device in evidence/intake/engine-core/timeline/m1.txt)
+substrate os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=1 known=15 cpu="Apple M1"
