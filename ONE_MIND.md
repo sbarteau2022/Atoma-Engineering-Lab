@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.1.1 (first draft, awaiting owner review; moved into its home repo) |
+| Version | 0.2.0 (draft, awaiting owner review; intake protocol added, §4.0) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -21,7 +21,7 @@
 | 1 | Goal and non-goals | Owner only |
 | 2 | Standing rules | Owner only |
 | 3 | Design (architecture, boundaries, repo layout) | Dated design adjustments, logged in §11 |
-| 4 | Source map (what we harvest from each read-only repo) | Updated as harvests land |
+| 4 | Intake protocol and source map (how each component enters, and from where) | §4.0 owner only; intake records updated as stages close |
 | 5 | Quality gates | Added early, never loosened; a change is a dated amendment |
 | 6 | Preregistrations | Frozen by hash before any measurement; amendments are appended, never edited in |
 | 7 | Benchmark battery against the frontier | Rosters frozen with pinned versions before the first run |
@@ -185,7 +185,8 @@ Atoma-Engineering-Lab/
   schema/                FlatBuffers schemas
   apps/ares/             TypeScript 7.1 front end
   bindings/              ts-rs output (generated, never hand edited)
-  evidence/              receipts, one folder per ledger row
+  evidence/              receipts, one folder per ledger row; intake/<component>/ holds audit tool output and parity receipts
+  sandbox/               quarantined intake copies at pinned commits (§4.0, stage I1); never built into the workspace, never shipped
   prereg/                freeze hashes only; the text is in §6
 ```
 
@@ -247,9 +248,55 @@ A gate written for T-MAC is not run on T-M1 with shrunken settings. It waits or 
 
 ---
 
-## 4. Source map
+## 4. Intake protocol and source map
 
-All twelve repos are read-only (R1). "Commit" is the HEAD surveyed on 2026-12-12. Every harvested file carries a provenance header: source repo, commit, path. Disposition: **PORT** (code moves, then is re-certified by its own tests here), **REBUILD** (design crosses, code is rewritten to the rules), **REFERENCE** (read, cite, do not move), **DATA** (evidence or datasets only).
+### 4.0 Intake protocol (owner directive, 2026-12-12)
+
+The owner's words: do not harvest everything and just pull it in. Bring each component into a sandbox, audit the code, refactor it and prove parity at minimum, audit the structure and systems, certify the languages used, and if a more novel and potentially breakthrough approach is available, pursue it. That requires a current preprint deepdive into each aspect.
+
+A **component** is one aspect at the grain the deepdive can judge, for example the scheduler, not the whole server. Each component has one intake record (§4.6) and passes these stages in order. A stage that cannot run on the available tier is **NOT RUN** and blocks the stages after it.
+
+| Stage | Name | Output | Passes when |
+|---|---|---|---|
+| I1 | Sandbox intake | The source files copied unchanged into `sandbox/<component>/` at the pinned §4 commit, with a manifest of paths and SHA-256 | Manifest hashes match the source commit. The sandbox is excluded from the workspace build and from shipping. |
+| I2 | Code audit | Findings: correctness, synthetic code (§0.4), silent fallbacks, dead code, test quality (do the tests check real outcomes or canned ones), unsafe code, error handling (fail loud, R-rule) | Every finding has a severity and a disposition (fix in I7, accept with reason, or blocks). The source's own tests have been run in the sandbox and the result recorded, red or green. |
+| I3 | Structure and systems audit | Module boundaries, data flow, ownership and concurrency model, persistence and crash behaviour, determinism, coupling to the rest of the system, fit with §3 | The component's contract (inputs, outputs, invariants, failure modes) is written as §3 text or a typed signature list in the record. |
+| I4 | Language certification | A decision for each part of the component: Rust, C++, Metal Shading Language, CUDA, or TypeScript, with the reason | The choice respects the model boundary (§3.2, no Python or JSON inside it) and names what the alternative language would have cost. A part that stays in its source language still needs the reason. |
+| I5 | Frontier deepdive | Summaries of current preprints and top implementations for this aspect, each with metadata (§4.7), in the frontier literature document | The search scope (sources, date window, query terms) is recorded, every summary has its metadata block, and the record names the current best published method and the best shipping implementation. |
+| I6 | Novelty decision | One of: **refactor** (the source design is at or near the frontier), **adopt** (a published method is better; the refactor implements it), **pursue** (a more novel, potentially breakthrough direction exists) | The decision cites I2 to I5. **Pursue** opens a preregistration in §6 with the refactored source as the control arm, so the novel path is measured, not assumed. |
+| I7 | Refactor | The component rebuilt in the workspace to the rules: typed IR, holes not stubs, fail loud, provenance headers | G-RED, G-BND-1, G-SYN, G-PROV, G-HOLE green. Packet format §8.2. |
+| I8 | Parity proof | Receipts that the refactored component matches the sandboxed source on the source's own tests and on recorded input and output traces from the source | Parity criterion declared before the run: bitwise where the source is deterministic, otherwise a stated tolerance. **Parity is the floor.** A component that loses to its own source does not merge. Beating the frontier is a separate question answered in §6 and §7. |
+| I9 | Certification | The record closed: independent review (R15), gates green, §9 row for the parity receipt, §12 harvest box ticked for that component | G-INTAKE passes for the component. |
+
+The sandbox copy is evidence, not code we own. It may be deleted after I9 because the manifest and the pinned commit reproduce it.
+
+Who runs which stage. I1, I2, I7 and I8 are packet work for local inference (§8.2). I3, I4 and I6 are design work for a cloud session, reviewed by an agent that did not write them (R15). I5 needs web research and runs in cloud sessions, one aspect per session.
+
+### 4.0.1 Aspect map for the deepdive
+
+Each row is one deepdive. Ids are cited by intake records and literature summaries.
+
+| Aspect | Pillar | Scope of the deepdive | Our source components |
+|---|---|---|---|
+| A-SCHED | A | Request scheduling: continuous batching, chunked prefill, admission, preemption, step budgets, prefill and decode disaggregation | engine `src/rt/scheduler.rs` |
+| A-ATTN | A | Attention kernels for prefill and decode: paged attention, flash-style tiling, split-KV decode, sliding and hybrid attention, linear and gated-delta recurrences | engine `native/rt` attention, S1 paged decode |
+| A-KERN | A | Kernel engineering per backend: Metal Shading Language (including Metal 4 tensor APIs), CUDA, quantized matmul (int4, FP8, MX formats), fusion, occupancy | engine `native/rt`, Metal 4.1 int4+E8M0 work |
+| A-PREFIX | A | Prefix and KV reuse: radix and trie caches, block hashing, cross-request sharing, KV offload tiers, KV compression and quantization | engine `pages.rs`, `policy.rs`, SSD tier, `ctx_trie.rs` |
+| A-SPEC | A | Speculative decoding and multi-token prediction: drafters, tree verification, MTP heads, acceptance governors | engine spec and MTP design, superposition holding |
+| A-DET | A | Determinism and batch invariance: row-invariant kernels, reproducible reductions, exact verify paths | engine determinism gates, L13 |
+| A-ADAPT | A | Model identification and adaptation: architecture discovery at load, per-model kernel and policy selection | engine `discover.rs` |
+| A-MLX | A | MLX, vllm-metal and llama.cpp internals on Apple Silicon: lazy evaluation costs, buffer residency, graph compilation | baselines in §7.1; fallback §3.7 |
+| B-DAG | B | Structured context and KV memory: typed context graphs, relational KV reuse, policy-driven eviction | SemDAG paper, `ctx_trie.rs`, `m6_*` |
+| B-GEO | B | Hyperbolic and product-manifold embeddings, δ-hyperbolicity measurement, learned addressing | Dynanic-Hyperbolic-Neural-Graph, elle-worker `hyper.ts` |
+| B-RET | B | Retrieval and agent memory: BM25, dense, graph-RAG, long-term agent memory systems | AtomaDB engine, SemDag-IR-BM25 |
+| C-REG | C | Active inference and free-energy control applied to LLM inference and agents; calibration of regulators | kappa contract and A1, elle-worker regulator, `om-regulator` design |
+| C-HAR | C | Long-horizon agent harnesses: planning, tool protocols, replay, self-improvement, receipts and audit | research-grade-harness, PLE-Harness, Elle harness |
+| D-POS | D | Position encodings and phase geometry: RoPE variants, toroidal and isotropic schemes | toroidal-isotropic-transformer, TPPE design |
+| D-ARCH | D | Hybrid architectures and active-inference-inspired model designs | hybrid-HNPA-active-inference-LLM, elle-worker Target C |
+
+The frontier server audit and frontier harness audit (§4.5) feed A-* and C-HAR when they arrive; they do not replace the deepdive.
+
+**Source map (§4.1 to §4.4).** All twelve repos are read-only (R1). "Commit" is the HEAD surveyed on 2026-12-12. Nothing is pulled in as is. Every code component listed below enters only through the intake protocol in §4.0. Every file that reaches `crates/` or `native/` carries a provenance header: source repo, commit, path, intake record id. Disposition says where the refactor in stage I7 starts: **PORT** (from the source code), **REBUILD** (from the design; code is rewritten), **REFERENCE** (documents and research code that inform the deepdive and the novelty decision; never moved), **DATA** (evidence or datasets only).
 
 ### 4.1 Inference and server
 
@@ -296,6 +343,39 @@ All twelve repos are read-only (R1). "Commit" is the HEAD surveyed on 2026-12-12
 - `KAPPA_AUTOMATON_IMMUTABLE_CONTRACT.md` (2026-11-29) is not in any attached repo or the project files. Only Amendment A1 is. The engine's prediction-operator design carries the law, so work can proceed from it, but the frozen original should be attached.
 - `superposition-holding.md` exists at `atoma-rust-runtime/design/superpositionholding.md`; the vault copy is authoritative if they differ.
 
+### 4.6 Intake records
+
+One row per component. A stage cell holds its date and evidence path when closed.
+
+| Record | Component | Aspect | I1 | I2 | I3 | I4 | I5 | I6 | I7 | I8 | I9 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| — | No intake has started. | — | | | | | | | | | |
+
+### 4.7 Frontier literature document
+
+Deepdive output from stage I5 goes into **one** document, `FRONTIER.md`, at the repo root (owner directive 2026-12-12: summarize the parts of each paper that add value into a single document with metadata attached to each summary). It holds summaries of other people's work and nothing else. Decisions drawn from it are made here, in §4.6 and §6. It is grouped by aspect id (§4.0.1).
+
+Each summary carries this metadata block, every field filled or marked unknown:
+
+```text
+id            LIT-<aspect>-<nn>
+aspect        aspect id(s) from §4.0.1
+title         exact title
+authors       full author list as published
+venue         arXiv id with version, or conference/journal and year
+date          first posted, and the version read
+links         paper URL; code URL and commit if any
+evidence      peer reviewed | preprint | technical report | code only
+claims        what the paper claims, in its own numbers, with hardware and baselines it used
+value_to_us   which component and stage it bears on, and why it adds value (or "none" with reason)
+disposition   adopt | challenger arm | baseline | idea only | reject, with one-line reason
+repro         code public? weights public? reproduced by us? (receipt path if so)
+conflicts     other LIT ids that disagree, and on what
+read_by       agent or person, model, date
+```
+
+Every claim in the document is labelled **EXTERNAL**: reported by others, never a result of this system, and never cited in §9.
+
 ---
 
 ## 5. Quality gates
@@ -306,7 +386,9 @@ Gates are named, binary, and run by command. A gate that cannot run on the avail
 
 | Gate | Passes when | Tier |
 |---|---|---|
-| G-DOC-1 | This file is the only plan-like markdown in the repo outside `README.md` and per-crate one-paragraph READMEs | T-M1 |
+| G-DOC-1 | This file is the only plan-like markdown in the repo. Allowed besides it: `README.md`, per-crate one-paragraph READMEs, and `FRONTIER.md` (§4.7, literature summaries only; it holds no decisions, tasks or results) | T-M1 |
+| G-INTAKE | Every file under `crates/` and `native/` with a provenance header names an intake record in §4.6 whose stages I1 to I8 are closed; nothing under `sandbox/` is referenced by the workspace build | T-M1 |
+| G-PARITY | Every closed I8 cell points to a parity receipt whose criterion was committed before the run | tier of the row |
 | G-DOC-2 | Every frozen preregistration block hashes to its recorded value | T-M1 |
 | G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists | T-M1 |
 | G-HOLE | The set of `OmError::Hole` ids in code equals the set in §8.6 | T-M1 |
@@ -514,6 +596,7 @@ Each phase ends at a gate. Later phases are decomposed into packets only when th
 | Phase | Name | Exit gate | Tier |
 |---|---|---|---|
 | 0 | Home, rules and gates | All global gates run in CI and pass on an empty-but-real workspace | T-M1 |
+| 0.5 | Intake and deepdive | For each component a phase needs: I1 to I6 closed before that phase's packets are written. Deepdives for A-SCHED, A-ATTN, A-KERN, A-PREFIX and A-DET run first (server first). | T-M1 and cloud sessions |
 | 1 | Typed foundation | `om-fixed`, `om-ir`, `om-freeze` green; boundary gates enforced | T-M1 |
 | 2 | Engine spine | Control plane and reference oracle ported; G-INF-1 on the oracle; G-DET | T-M1 |
 | 3 | Persistence and DAG | `om-store` and `om-dag` ported; G-INF-2, G-MEM-1, G-MEM-2; PR-MEM-1 precondition measured | T-M1, then T-MAC or T-CUDA |
@@ -527,6 +610,8 @@ Each phase ends at a gate. Later phases are decomposed into packets only when th
 | 11 | Preprint rewrite | Every abstract claim has a MEASURED row | none |
 | 12 | Decommission | §12 ticked per repo | none |
 
+Packets from P1-01 on that read source code (P1-01 to P1-08, P2-*) now read from the sandbox and wait for their component's I1 to I6. Their listed source paths say which component and files to intake.
+
 Owner rule carried forward: server first. Phases 2, 3 and 7 are the critical path. Phases 4 to 6 are Rust-only and can proceed on T-M1 while larger hardware is absent.
 
 ### 8.2 Packet format (built for local inference)
@@ -537,7 +622,7 @@ A packet is one sitting for a local model: one crate or module, one acceptance c
 ID          P<phase>-<nn>
 Goal        one sentence
 Tier        T-M1 | T-MAC | T-CUDA
-Reads       exact read-only source paths at the §4 commit (PORT) or §-anchors of this file (REBUILD)
+Reads       sandbox paths from a §4.6 record that has closed I1 to I6, or §-anchors of this file (REBUILD)
 Writes      exact destination paths in the unified repo; nothing else may change
 Contract    types and function signatures to satisfy; rules cited by id
 Accept      one command that exits 0, plus the gates that must stay green
@@ -562,6 +647,8 @@ Workflow: local model builds on a branch → runs Accept → pushes → a differ
 | P0-08 | CI workflow that runs G-RED and every checker | §5.1 | `.github/workflows/gates.yml` | CI green on the branch |
 | P0-09 | Environment recorder: machine, OS, toolchain, commit into a FlatBuffers receipt | §7.5 | `crates/om-telemetry/src/env.rs`, `schema/env.fbs` | `cargo test -p om-telemetry env` |
 | P0-10 | Read-only audit of Elle `elle_rust_harness` and the AtomaDB engine against §3 contracts; result is rows added to §4 and §10 | Elle, AtomaDB | this file only | reviewer sign-off |
+| P0-11 | `sandbox/` intake tool: copy a pinned path set, write the SHA-256 manifest, verify it against the source commit; exclude `sandbox/` from the workspace | §4.0 I1 | `crates/om-freeze/src/intake.rs`, `.gitattributes` | `cargo run -p om-freeze -- intake verify <record>` |
+| P0-12 | G-INTAKE and G-PARITY checkers | §5.1 | `crates/om-freeze/src/intake.rs` | `cargo run -p om-freeze -- check intake parity` |
 | P1-01 | Port Q32.31 fixed point and CORDIC with their tests | `Rust-TS-Tokio-Inference-Engine/src/cordic.rs`, `cordic_tables.rs`, `src/rt/predict/fixed.rs` | `crates/om-fixed/src/{q3231,cordic,tables}.rs` | `cargo test -p om-fixed` |
 | P1-02 | Port golden step and exact integer hyperbolic addresses | `src/rt/golden_step.rs`, `src/rt/free_address.rs` | `crates/om-fixed/src/{golden,free_address}.rs` | `cargo test -p om-fixed` |
 | P1-03 | Cross-check Q32.31 geometry against the atoma-rust-runtime implementation (inherited claim: 4.4e-9 agreement over 900 pairs) and record the result in §9 | `atoma-rust-runtime/immune_system/implementation/src/` | `crates/om-fixed/tests/cross_impl.rs` | `cargo test -p om-fixed cross_impl` |
@@ -647,6 +734,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
 | 2026-12-12 | The owner named `sbarteau2022/Atoma-Engineering-Lab` as the unified repo. This file moved from the project files to the repo root (v0.1.1); Q1 closed; Q7 restated because the repo is public with Apache-2.0, which differs from the draft's default of a private repo. | R1, R2: one home, one document. |
 
 ---
