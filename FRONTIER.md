@@ -1,6 +1,8 @@
-# FRONTIER — frontier literature document
+# FRONTIER.md
 
-Output of intake stage I5 (ONE_MIND.md §4.0, format §4.7). This file holds summaries of other people's work and nothing else. Every claim here is **EXTERNAL**: reported by others, never a result of this system, never cited in ONE_MIND.md §9. Decisions drawn from it are made in ONE_MIND.md §4.6 and §6. Sections are grouped by aspect id (§4.0.1); each aspect section is written by its own deepdive.
+Frontier literature document for the One Mind system (ONE_MIND.md §4.7). One file, grouped by aspect id (§4.0.1). It holds summaries of other people's work and nothing else. Every claim below is **EXTERNAL**: reported by others, never a result of this system, never cited in ONE_MIND.md §9. Decisions drawn from it are made in ONE_MIND.md §4.6 and §6, not here.
+
+Each aspect section is written by its own deepdive session. Sections are independent; a session edits only its own section.
 
 ---
 
