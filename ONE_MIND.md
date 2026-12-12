@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.4.0 (draft, awaiting owner review; first code: server edge §3.4.2) |
+| Version | 0.5.0 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -219,12 +219,13 @@ Design commitments carried forward:
 
 | # | Move | Rust / Tokio mechanism | Gate or preregistration |
 |---|---|---|---|
-| S1 | **Measure the host gap first.** Device-idle time between consecutive steps, and executor CPU against GPU time inside a step, on the MLX path. | Metal command-buffer GPU start and end times into the step receipt; host timestamps from a `Clock` trait, not `Instant::now()` scattered in code. | Falsifier of PR-SCHED-1, run before any S2 code. |
+| S1 | **Measure the host gap first.** Device-idle time between consecutive steps, and executor CPU against GPU time inside a step, on the MLX path. | Metal command-buffer GPU start and end times into the step receipt; host timestamps from a `Clock` trait, not `Instant::now()` scattered in code. | Falsifier of PR-SCHED-1, run before any S2 code. **Engine-shell half built 2026-12-12 (§3.4.3):** step timeline and totals in the C ABI, probe script. Still owed: GPU stamps in the MLX executor and the run on the Mac. |
 | S2 | **Pipelined step loop, depth 2.** Plan and submit step N+1 while step N runs, using the in-flight slot the ABI already has. Decode inputs of N+1 reference step N's sampled tokens on the device (LIT-A-SCHED-49). A finish is seen one step late; the extra token is discarded by a fixed rule and its page slot freed. | The core gains a `plan_ahead` that assumes every running sequence continues; the driver holds two `run` futures and completes them in submit order. The engine's existing ticket and abandoned-ticket protocol already supports this. The C++ executor must encode N+1 while N evaluates (MLX async eval). ABI change: a decode input can name "token k of plan P's output". | PR-SCHED-1. Token-identical output to depth 1 needs row-invariant kernels (L13, A-DET); until then depth-2 output is checked against the oracle, not against depth 1. |
 | S3 | **Split the driver into actors.** Ingress (tokenize, validate, bounded queue per lane), planner (owns `SchedulerCore`), egress (per-request token stream, detokenize), persistence (page copies and SSD writes). | Planner on its own OS thread with a current-thread runtime and raised QoS, so tokenizer pools and the HTTP edge cannot steal its core (LIT-A-SCHED-51). Bounded `mpsc` with `try_send` gives backpressure instead of unbounded growth. Each request returns a `Stream` of tokens. Persistence moves off the step path onto its own task, with `spawn_blocking` for file I/O. | G-DET still holds: every input to the planner carries a sequence number, so ordering stays deterministic across tasks. |
 | S4 | **Cancellation of running requests.** The source design §1.2 (cancel waiting, running, or in-flight; pages freed after the in-flight step). | Dropping a request's token stream sends a cancel on the same ordered channel as submits; `tokio_util` `CancellationToken` for the harness side. | Source design's certify list plus G-DET. Agents abandon work constantly; without this the KV of abandoned branches stays pinned. |
 | S5 | **Receipt-clocked adaptive control.** Every adaptive controller (VelServe budget calibration, admission window, KV to recurrent-state split, retention deadlines) reads only measured step costs that were written into receipts, never the wall clock directly. Measured costs enter the core as logged inputs. | Clock injected as a trait; `tokio::time::pause` in tests; the planner's event log (submits, cancels, step results, measured costs) is the replay input. | PR-SCHED-2. No source in the deepdive treats replay determinism as a scheduler property (`FRONTIER.md` A-SCHED.0); this is the candidate novel contribution. |
 | S6 | **Policy moves from the deepdive.** Workflow-level admission window, shrink chunk before evicting, priority-ordered victims, size-thresholded recompute versus SSD spill, bounded skip-ahead against Fill-and-Squeeze, two priority lanes. | Pure functions inside `SchedulerCore`; the actors in S3 supply lanes and spill I/O. | Candidates 2 to 8 in `FRONTIER.md` A-SCHED.0; each becomes its own preregistered arm once S1 to S5 exist. |
+| S7 | **Step plans whose host cost does not grow with context (candidate, found by S1's instrument).** Today every decode step re-sends the sequence's whole block table and the engine copies, validates, sorts, pins, hashes and unpins all of it: measured 5 to 6 µs per step at context 0 and 303 to 318 µs at 32k on the oracle (§9 R-002, L15). The alternative: a sequence is opened once and holds a lease on its pages; a step names the lease and only the pages it appends; the receipt chains a per-sequence block-table digest instead of rehashing the table. | Lease handles are plain ids in `om-ir`; the planner in `om-sched` stops rebuilding block tables, which removes the same linear cost on the Rust side (not yet measured). | Not built. It changes the ABI and the receipt layout, so it is a challenger arm with the current engine as control, and it is ranked only after the S1 run on the Mac says what share of a real step this is. |
 
 **Verification that Rust makes cheap.** The engine's completion protocol (`engine.rs`: early completion recorded as `Done`, abandoned tickets reaped on the next call) is a hand-built race fix. It is model-checked with `loom` before depth 2 relies on it. The page table's conservation invariant (`check_conservation`) is a candidate for machine-checked proof (Verus), per the A-DET entry on the closest published Rust engine.
 
@@ -247,6 +248,36 @@ Design commitments carried forward:
 **Not built, stated plainly.** No engine is linked (`H-ENGINE-01`): every generation request answers 501 and names the hole. No tokenizer or chat template (`H-TOKENIZER-01`), so no OpenAI-compatible text API yet. No TLS, so browsers cannot use HTTP/2 against it directly (they require TLS with ALPN); local tools, `curl --http2-prior-knowledge` and gRPC-style clients can. No authentication, no per-lane priority, no metrics endpoint, no HTTP/3. No throughput or latency number has been measured for it.
 
 **Verified.** `cargo test --workspace`: 16 tests (14 end-to-end over loopback sockets on both protocols: streaming order, first token before completion, 32 multiplexed HTTP/2 streams, 429 and 503, cancellation, graceful and timed-out shutdown, every 4xx). The tests play the far side of the engine channel themselves; token values in them are test inputs, not model output. `cargo clippy -D warnings` and `cargo fmt --check` clean. Binary checked by hand with `curl` on HTTP/1.1 and HTTP/2.
+
+### 3.4.3 Engine core: failure rules, step timeline, hardware record (`native/rt`, IR-A-ENG-01)
+
+**Status: BUILT, parity proven on T-CPU, 2026-12-12. Not independently reviewed (R15 pending). Not yet built or run on the Mac.** The portable C++ core of the source engine came in through the intake (§4.6): the C ABI v3 header, the ticketed engine shell, plan validator, page pool, snapshot store, embed pool, the CPU reference oracle with its attention and position code, SHA-256, and the eight native test suites. The MLX and Metal sources are separate intakes that need the Mac. What the audit found is in `evidence/intake/engine-core/AUDIT.txt` (17 findings, 10 fixed, 4 accepted with reason, 3 open).
+
+**Failure rules (binding for everything under `native/`).**
+
+1. No catch block drops a message. A failure inside a step is stored on the ticket and returned at collect with the ticket, plan, sequence index, sequence id and cause, for example `ticket 1 plan 55 seq[1] seq_id=8: reference executor: speculative drafts are not implemented by the CPU oracle (draft_count=2)`. The source returned a bare status code here.
+2. One shape for every message: `<site>: <what is wrong> (<key>=<value>, ...)`. The site is the ABI function or component that refused; the tail carries the offending value next to the expected one. One line, no prose. A message cut by the 256-byte ABI buffer ends in `...`.
+3. No silent fallback. A request the build cannot honour is refused (`RT_UNSUPPORTED`), never downgraded. The source silently stored float32 when bf16 was asked of a build with no bf16 backend.
+4. A broken internal invariant is not survivable. The first one latches as the engine fault, every later submit is refused with its text, and `rt_engine_fault_get` returns it. Collect keeps working so in-flight work drains.
+5. A failure nobody collected is printed at destroy.
+
+**Step timeline (the engine-shell half of S1).** `rt_collect_detail` returns, per step and on one engine clock: submit, start, executor end, done, collect, the idle gap since the previous step finished, the share of that gap spent in the completion callback, the time inside `rt_submit`, the receipt-hash time, GPU time as the executor reports it, tokens out, failed sequences and queue depth. `rt_engine_timing_get` returns the running totals. Timings and failure text are not part of a receipt, so G-DET is unaffected (tested). `native/rt/tests/run_step_timeline.sh` drives a depth-1 decode loop and prints the breakdown; pointed at the MLX executor on the Mac, the same probe is the S1 measurement PR-SCHED-1 waits for. The MLX executor must still stamp Metal command-buffer start and end into `gpu_ns` for the GPU half.
+
+**Hardware record.** `rt_substrate_describe` reports operating system, architecture, logical and performance cores, physical memory, page size, CPU name and which backends were compiled in. A field the platform does not report is zero with its known-bit clear. This is the read-only first step of the owner's goal of an engine that identifies what it is attached to, and it is the machine line every throughput number must carry. The Linux branch is tested; the macOS branch (`sysctlbyname` only) is written and has **not** been compiled or run. The GPU half (Metal device, family, memory budget, measured bandwidth) is not written.
+
+**Where this sits against the owner's goal (2026-12-12): a substrate-aware engine that selects its kernels for the hardware, adapts scheduling while it runs, attaches to every required architecture, and keeps the active-inference policy and a unified MTP and speculative loop whose two governors move independently each step.** In order, with what exists:
+
+| Capability | State today | Next gate |
+|---|---|---|
+| Know the machine | CPU and memory record built (this section); GPU record not written | Run `test_substrate` on T-M1; add the Metal record with the MLX executor intake |
+| Judge a step | Step timeline and totals built; oracle only | S1 on the Mac with the MLX executor |
+| Select kernels per machine and per governor band | Not built. Source design: per-band pinning, pre-warmed variants (engine M1). `FRONTIER.md` A-KERN and A-DET are the inputs | Row-invariant kernels (G-INF-4, L13) before any selection is trusted |
+| Adapt policy while running | Not built. Design in §3.4.1 S5: controllers read only costs written into receipts, so an adaptive run still replays | PR-SCHED-2 |
+| Attach to every architecture | The descriptor expresses attention, sliding attention, gated-delta (HGDN), Mamba2 and MoE as a feed-forward kind. Looped and hyperbolic layers cannot be described yet. Only the Qwen3.5/3.6 loader runs real weights (INHERITED) | One layer kind and one L1 oracle per family (§3.4 item 2) |
+| Unified MTP and speculative loop, two governors | Not built. The oracle refuses drafts. Source design: engine M4 | PR-SPEC-1, after verify equals decode bitwise |
+| Active-inference policy over the above | Not built. Shadow mode first (§5.0), G-REG-5 | Phase 4 |
+
+**On beating vllm-metal and MLX now.** Nothing in this change is a speed claim. The candidates that could beat them (depth-2 step loop S2, packed batching, row-invariant and Metal kernels, S7) all need the Mac to be measured, and PR-SCHED-1 forbids building S2 before S1 is read. What this change adds is the instrument that makes those judgements possible, and its first run already found one cost nobody had listed (S7).
 
 ### 3.5 Pillar B: memory and graphs
 
@@ -285,6 +316,7 @@ The HNPA and toroidal transformer repos are Python research code. They are **mat
 | T-M1 | M1 laptop, 8 GB (the only machine today) | All Rust-only crates, the CPU reference oracle, document and boundary gates, DAG and store logic, regulator, harness logic, small-model end-to-end |
 | T-MAC | Apple Silicon, 36 GB or more (pending new hardware) | 27B to 35B model gates, Metal kernel timing, the Apple-side battery |
 | T-CUDA | Cloud or Kaggle GPUs | CUDA backend gates, the CUDA-side battery, any gate too large for T-M1 while T-MAC is absent |
+| T-CPU | Any Linux or macOS CPU, including cloud sessions (added 2026-12-12) | Portable native code and Rust-only crates: build, sanitizer suites, the CPU oracle, intake parity (I8). A T-CPU pass does not replace the T-M1 run of the same script; it is recorded as T-CPU and the T-M1 run stays owed. Never a model throughput number. |
 
 A gate written for T-MAC is not run on T-M1 with shrunken settings. It waits or goes to the cloud.
 
@@ -392,6 +424,7 @@ One row per component. A stage cell holds its date and evidence path when closed
 | Record | Component | Aspect | I1 | I2 | I3 | I4 | I5 | I6 | I7 | I8 | I9 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | IR-A-SCHED-01 | Request scheduler: `src/rt/scheduler.rs` and its driver, Rust-TS-Tokio-Inference-Engine @ `e2ef7dc524` | A-SCHED | | | | | 2026-12-12, `FRONTIER.md` A-SCHED | draft in §3.4.1, waits for I2 to I4 | | | |
+| IR-A-ENG-01 | Engine core, portable C++: `native/rt` ABI header, engine shell, plan validator, page pool, snapshot store, embed pool, CPU reference oracle, attention and position reference, SHA-256, eight test suites (29 files), Rust-TS-Tokio-Inference-Engine @ `e2ef7dc524`. MLX and Metal sources excluded (own records, T-MAC). | A-SCHED (host loop), A-DET | 2026-12-12, `sandbox/engine-core/MANIFEST.sha256` | 2026-12-12, `evidence/intake/engine-core/AUDIT.txt` (source suites 8 of 8 green as found) | 2026-12-12, same file; contract summarized in §3.4.3. Unreviewed (R15) | 2026-12-12, same file: ABI stays C, core stays C++20. Unreviewed (R15) | 2026-12-12, `FRONTIER.md` A-SCHED.11 (host-side overlap) and A-DET | **refactor**; one **pursue** candidate (S7) held until S1 is measured. Unreviewed (R15) | 2026-12-12, `native/rt/` at `4454d60`; ten suites green under ASan and UBSan | 2026-12-12 on T-CPU, `evidence/intake/engine-core/parity/RECEIPT.txt`. Criterion fixed in `run_parity.sh` before the run: manifest verified; the source's eight suites, byte-identical, pass against the refactored sources; a 286-line trace of tokens, receipts, logits bits, page and snapshot bytes and refusal codes is byte-identical. **T-M1 re-run owed** (clang, macOS). | open: R15 review, T-M1 run, F11 ruling |
 
 ### 4.7 Frontier literature document
 
@@ -750,10 +783,10 @@ Workflow: local model builds on a branch → runs Accept → pushes → a differ
 | P2-01 | Port determinism helpers | `src/rt/determinism.rs` | `crates/om-sched/src/determinism.rs` | crate tests |
 | P2-02 | Port the exact-prefix block manager with chain hashes | `src/rt/pages.rs` | `crates/om-store/src/pages.rs` | crate tests, G-MEM-1 seed |
 | P2-03 | Port page policy (leaf-first LRU default only; experimental arms stay out until §6) | `src/rt/policy.rs` | `crates/om-store/src/policy.rs` | crate tests, G-MEM-2 |
-| P2-04 | Port the C ABI header and Rust mirror | `native/rt/rt_abi.h`, `src/rt/abi.rs` | `native/rt/rt_abi.h`, `crates/om-engine-sys/` | `cargo build -p om-engine-sys` |
-| P2-05 | Port the CPU reference executor, plan validator, SHA-256 and their native tests | `native/rt/rt_reference_executor.cpp`, `rt_plan_validator.*`, `rt_sha256.*`, `rt_attention_reference.*`, `native/rt/tests/` | `native/rt/` | native test script green |
-| P2-06 | Port the engine shell (ticketed worker, step receipts) over the reference executor | `native/rt/rt_engine.cpp`, `rt_executor.h`, `rt_internal.h`, `src/rt/engine.rs` | `native/rt/`, `crates/om-engine-sys/src/engine.rs` | reference smoke example, G-DET |
-| P2-07 | Port page pool, snapshot store and embed pool | `native/rt/rt_page_pool.*`, `rt_snapshot_store.*`, `rt_embed_pool.*` | `native/rt/` | native tests |
+| P2-04 | Port the C ABI header and Rust mirror | `native/rt/rt_abi.h`, `src/rt/abi.rs` | `native/rt/rt_abi.h`, `crates/om-engine-sys/` | `cargo build -p om-engine-sys` **C header ported 2026-12-12 (IR-A-ENG-01).** Rust mirror still to do. |
+| P2-05 | Port the CPU reference executor, plan validator, SHA-256 and their native tests | `native/rt/rt_reference_executor.cpp`, `rt_plan_validator.*`, `rt_sha256.*`, `rt_attention_reference.*`, `native/rt/tests/` | `native/rt/` | native test script green **Done 2026-12-12 (IR-A-ENG-01), T-CPU.** |
+| P2-06 | Port the engine shell (ticketed worker, step receipts) over the reference executor | `native/rt/rt_engine.cpp`, `rt_executor.h`, `rt_internal.h`, `src/rt/engine.rs` | `native/rt/`, `crates/om-engine-sys/src/engine.rs` | reference smoke example, G-DET **C++ shell ported 2026-12-12 (IR-A-ENG-01), T-CPU.** `om-engine-sys` binding still to do. |
+| P2-07 | Port page pool, snapshot store and embed pool | `native/rt/rt_page_pool.*`, `rt_snapshot_store.*`, `rt_embed_pool.*` | `native/rt/` | native tests **Done 2026-12-12 (IR-A-ENG-01), T-CPU.** |
 | P2-08 to P2-12 | Port the scheduler in five slices: admission; chunked prefill; lazy page assignment; step budget; boundary snapshots | `src/rt/scheduler.rs` (3,555 lines, split by section) | `crates/om-sched/src/` | scheduler tests per slice, G-DET |
 | P2-13 | Port model discovery with JSON confined to this one edge crate | `src/rt/discover.rs` | `crates/om-discover/` | crate tests, G-BND-1 |
 | P2-14 | Port the contract suite and wire G-INF-1 on the oracle | `src/rt/tests.rs`, `src/rt/testdata/` | `crates/om-sched/tests/` | `cargo test --workspace` |
@@ -785,7 +818,8 @@ Append only. Only **MEASURED** rows count as results of this system.
 
 | Row | Date | Claim | Label | Tier | Commit | Evidence | Reproduce |
 |---|---|---|---|---|---|---|---|
-| — | — | No measurement has been made in the unified repo yet. | — | — | — | — | — |
+| R-001 | 2026-12-12 | The refactored engine core (IR-A-ENG-01) matches its source: the source's eight native suites pass unmodified against it, and a 286-line trace of tokens, receipts, logits bits, page and snapshot bytes and refusal codes is byte-identical (trace sha256 `a19f087d…bfa35`). | MEASURED | T-CPU (cloud, Linux x86_64, g++ 13.3) | `4454d60` | `evidence/intake/engine-core/parity/` | `native/rt/tests/run_parity.sh` |
+| R-002 | 2026-12-12 | Engine-shell cost per decode step grows linearly with context on the CPU oracle (one sequence, page_tokens 16, medians of 199 steps, 3 rounds): 5 to 6 µs at context 0, 17 to 18 µs at 1,024, 84 to 96 µs at 8,192, 303 to 318 µs at 32,768, of which about 75 µs is the receipt hash. **This is not a model throughput number**; the executor is the oracle and the machine is not Apple silicon. | MEASURED | T-CPU (cloud, Linux x86_64, 4 cores) | `4454d60` | `evidence/intake/engine-core/timeline/sandbox-linux-x86_64.txt` | `native/rt/tests/run_step_timeline.sh` |
 
 Inherited results that shaped the design are listed in §4 and §10 and are not results of this system.
 
@@ -811,6 +845,8 @@ Append only. Inherited lessons are carried in so they are not paid for twice.
 | L12 | A PLE-profile harness used more prompt tokens than a generic one in two comparisons; context carving cut prompt tokens by about 70% in one replay. Single runs, descriptive only. | PLE-Harness README | Carving is ported; its benefit is re-measured under PR-HAR-1. |
 | L13 | A verify path can fail a tolerance gate on exact or one-ULP ties alone. | engine README (S1V) | Verify must equal decode bitwise (row-invariant kernels) before lossless speculation is claimed. |
 | L14 | Documentation drift produced two opposite wrong statements about the same component (the WASM bridge). | elle-worker `CLAUDE.md` | R2: one document, labels on every claim. |
+| L15 | The engine shell's own cost per decode step is linear in context, because each step re-sends and re-processes the whole block table (about 0.3 ms per step per sequence at 32k with 16-token pages, on x86). Nobody had listed it; the first run of the step timeline found it. | §9 R-002, `evidence/intake/engine-core/AUDIT.txt` F12 | S7 in §3.4.1. Measure with the instrument before optimizing by intuition: this cost scales with context and with batch size, which is where the throughput plan (L6) is headed. |
+| L16 | A status code without its text is a silent failure. The source engine was strict about refusing bad input and still lost the reason whenever the failure happened inside a step. | same audit, F1, F2, F4 | Failure rules in §3.4.3 are binding for `native/`; `test_diag` checks the text, not only the code. |
 
 ---
 
@@ -832,6 +868,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
 | 2026-12-12 | The owner named `sbarteau2022/Atoma-Engineering-Lab` as the unified repo. This file moved from the project files to the repo root (v0.1.1); Q1 closed; Q7 restated because the repo is public with Apache-2.0, which differs from the draft's default of a private repo. | R1, R2: one home, one document. |
 | 2026-12-12 | Work in this repo is committed directly to `main` (R21). The five open deepdive pull requests (A-KERN, A-PREFIX, A-ATTN, A-SCHED, A-DET) were landed on `main` one at a time into a single `FRONTIER.md`, sections in §4.0.1 order under one shared header, then closed. | Owner instruction: push straight to `main`, do not leave open pull requests. |
+| 2026-12-12 | Engine core taken in (IR-A-ENG-01, §3.4.3): 29 portable C++ files through the sandbox, audited (17 findings), refactored so failures keep their text and broken invariants latch a fault, given a step timeline and a hardware record, and proven at parity with the source (R-001). ABI v3 is unchanged; the new calls are additive. New tier T-CPU for portable work run in the cloud. S7 added to the scheduler direction. Pushed to main unreviewed under R21; R15 review and the T-M1 run are owed. | Owner asked to review the C++ and Metal engine, fix what is needed to judge throughput, make failures loud and targeted, and take better designs where they exist. The Metal and MLX half cannot be built off a Mac, so the portable half came first and carries the instrument the Mac run needs. The first instrument run found a host cost that grows with context (R-002, L15). |
 
 ---
 
@@ -867,3 +904,5 @@ A source repo is decommissioned only when every box is ticked and the owner sign
 | Q5 | Thresholds marked ⟨owner⟩ in §6. | Set at freeze. |
 | Q6 | Is an MLX fallback path (§3.7) deemed necessary, or should uncovered layer kinds simply be holes? | Allowed, explicit and stamped. |
 | Q7 | ~~Licence and visibility of the unified repo.~~ **Answered 2026-12-12:** the repo is to be **private**. The owner changes the visibility in GitHub settings. The Apache-2.0 `LICENSE` file from repo creation stays until the owner decides otherwise. | Harvest from every source, private ones included, may proceed through §4.0 once the repo is private. |
+| Q8 | May a test inject a fault (an executor built only to throw, or a deliberately corrupted pool) to exercise the engine's sticky-fault paths? §0.4 forbids fakes that return canned answers and does not say whether a fault injector counts. | No. The two paths are reviewed, not tested (audit F11), until you rule. |
+| Q9 | The source's real-model drivers use 16-token pages, which makes a 32k context a 2,048-entry block table per sequence per step (L15). Was 16 chosen for a measured reason? | Keep 16 (it is the source's addressing contract, P0). S7 removes the per-step cost without changing the page size. |
