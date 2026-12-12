@@ -170,6 +170,51 @@ async fn no_engine_is_a_named_hole_not_a_fake_answer() {
 }
 
 #[tokio::test]
+async fn engine_info_reports_the_machine_and_its_kernel_sets() {
+    // Without a probe the server says so instead of inventing a machine.
+    let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
+    let info = body_json(
+        client(Version::HTTP_11)
+            .request(get(srv.addr, "/v1/engine"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(info["machine"].is_null() && info["kernel_sets"].is_null());
+    srv.shutdown().await.unwrap();
+
+    // With the record of the machine this test runs on.
+    let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+    let cfg = ServerConfig {
+        machine: Some(machine.clone()),
+        ..ServerConfig::default()
+    };
+    let srv = start(EngineHandle::unlinked(), cfg).await;
+    let info = body_json(
+        client(Version::HTTP_2)
+            .request(get(srv.addr, "/v1/engine"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(info["machine"]["os"], machine.os.name());
+    assert_eq!(info["machine"]["arch"], machine.arch.name());
+    assert_eq!(info["machine"]["logical_cores"], machine.logical_cores);
+    assert_eq!(info["machine"]["memory_bytes"], machine.memory_bytes);
+    assert_eq!(info["machine"]["backends"][0], "reference");
+    assert_eq!(info["kernel_sets"][0]["name"], "reference-oracle");
+    assert_eq!(info["kernel_sets"][0]["class"], "oracle");
+    let usable = om_intel::REGISTRY[0].usable_on(&machine).is_ok();
+    assert_eq!(info["kernel_sets"][0]["usable"], usable);
+    assert!(info["holes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h == "H-KERNEL-01"));
+    srv.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn text_routes_are_the_tokenizer_hole() {
     let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
     for path in ["/v1/completions", "/v1/chat/completions"] {

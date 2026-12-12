@@ -1,0 +1,42 @@
+//! AtomaIntelligence (ONE_MIND.md §3.4.4).
+//!
+//! The selection layer between "what machine is this" and "how the engine is
+//! started on it". Three typed inputs go in:
+//!
+//! - the hardware record ([`om_ir::substrate::Substrate`], read by the native
+//!   probe),
+//! - the model facts ([`om_ir::model::ModelFacts`]: layer kinds, K/V geometry,
+//!   recurrent state, vocabulary),
+//! - what the operator states ([`Operator`]: purpose, context length, memory
+//!   budget).
+//!
+//! One typed [`Activation`] comes out: the kernel set bound to each layer
+//! kind, the thread plan, and every engine value (page count, snapshot
+//! count, running sequences, step budget). Each value names the rule that
+//! produced it ([`RuleId`]) and where the rule's inputs came from
+//! ([`Evidence`]).
+//!
+//! Three properties are held by construction:
+//!
+//! - **Pure.** [`resolve`] reads its arguments and nothing else: no clock, no
+//!   environment, no file. The same inputs give the same activation.
+//! - **Nothing guessed.** An input nobody has supplied is a hole or a
+//!   refusal that names it; no default is invented to keep going.
+//! - **No oracle in a serving seat.** The CPU reference oracle is the only
+//!   kernel set in this build. It may verify. Asked to serve, the resolver
+//!   answers hole `H-KERNEL-01`.
+//!
+//! None of the values is claimed to be optimal. Preregistration PR-AI-1
+//! (§6) is the test of that claim.
+
+pub mod registry;
+pub mod resolve;
+pub mod rule;
+
+pub use registry::{KernelClass, KernelSet, KernelSetId, SubstrateClass, REGISTRY};
+pub use resolve::{
+    fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
+    Activation, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value,
+    ValueKind, PAGE_TOKENS,
+};
+pub use rule::{Evidence, RuleId};

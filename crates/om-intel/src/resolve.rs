@@ -1,0 +1,648 @@
+//! The rules (ONE_MIND.md §3.4.4). Every function here is pure.
+
+use crate::registry::{KernelClass, KernelSetId, SubstrateClass, REGISTRY};
+use crate::rule::{Evidence, RuleId};
+use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
+use om_ir::substrate::Substrate;
+use om_ir::{HoleId, OmError};
+use std::fmt;
+
+/// Rule AI-P1.
+pub const PAGE_TOKENS: u32 = 16;
+/// `kMaxSeqsPerPlan` in `native/rt/rt_internal.h`.
+const MAX_SEQS_PER_PLAN: u32 = 256;
+/// `kMaxBlockTableLen` in `native/rt/rt_internal.h`: pages one sequence may name.
+const MAX_BLOCK_TABLE_LEN: u64 = 1 << 22;
+/// Rule AI-Q2.
+const TOKEN_BUDGET: u32 = 512;
+const PREFILL_CHUNK: u32 = 512;
+/// Rule AI-P3: a stepping sequence holds its input and its output snapshot.
+const SNAPSHOTS_PER_RUNNING: u64 = 2;
+/// The ABI returns float32 logits.
+const LOGIT_BYTES: u64 = 4;
+
+/// What the activation is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Purpose {
+    /// Check answers against the oracle. No weights are loaded.
+    Verify,
+    /// Serve requests from a loaded checkpoint.
+    Serve,
+}
+
+/// What the operator states. Nothing here is defaulted: a `None` the rules
+/// need is answered with the hole that would have supplied it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Operator {
+    pub purpose: Purpose,
+    /// The longest context one sequence may reach, in tokens.
+    pub context_tokens: u32,
+    /// Bytes the engine may hold on the device. The accelerator record will
+    /// supply this (hole `H-ACCEL-01`).
+    pub device_budget_bytes: Option<u64>,
+    /// Bytes kept free for activations and scratch. Calibration at attach
+    /// will measure this (hole `H-CALIB-01`).
+    pub working_reserve_bytes: Option<u64>,
+    /// Resident bytes of the loaded checkpoint. Model discovery will supply
+    /// this (hole `H-DISCOVER-01`). Must be `None` when verifying.
+    pub weights_bytes: Option<u64>,
+    /// `None`: as many sequences as fit.
+    pub max_running: Option<u32>,
+}
+
+/// Rule AI-A1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Style {
+    pub global_attention: bool,
+    pub sliding_attention: bool,
+    pub gated_delta: bool,
+    pub mamba2: bool,
+    /// Any layer's feed-forward is a sparse mixture of experts.
+    pub moe: bool,
+}
+
+impl Style {
+    pub fn of(model: &ModelFacts) -> Self {
+        let has = |k| model.layers.iter().any(|l| l.kind == k);
+        Self {
+            global_attention: has(LayerKind::FullAttention),
+            sliding_attention: has(LayerKind::SlidingAttention),
+            gated_delta: has(LayerKind::GatedDelta),
+            mamba2: has(LayerKind::Mamba2),
+            moe: model.layers.iter().any(|l| l.ffn == FfnKind::Moe),
+        }
+    }
+
+    pub const fn has_recurrent(&self) -> bool {
+        self.gated_delta || self.mamba2
+    }
+}
+
+impl fmt::Display for Style {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mixers = [
+            (self.global_attention, "global attention"),
+            (self.sliding_attention, "sliding attention"),
+            (self.gated_delta, "gated-delta"),
+            (self.mamba2, "mamba2"),
+        ];
+        let mut first = true;
+        for (present, name) in mixers {
+            if present {
+                if !first {
+                    f.write_str(" + ")?;
+                }
+                f.write_str(name)?;
+                first = false;
+            }
+        }
+        f.write_str(if self.moe {
+            ", sparse MoE"
+        } else {
+            ", dense feed-forward"
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelPlan {
+    pub set: KernelSetId,
+    pub class: KernelClass,
+    pub storage: Dtype,
+    /// The §9 ledger row that certifies the set on this substrate class.
+    pub receipt: &'static str,
+    /// One binding per layer kind the model uses, in `LayerKind::ALL` order.
+    pub bindings: Vec<(LayerKind, KernelSetId)>,
+}
+
+/// Rules AI-K1 to AI-K3.
+pub fn select_kernels(
+    substrate: &Substrate,
+    model: &ModelFacts,
+    purpose: Purpose,
+) -> Result<KernelPlan, OmError> {
+    let wanted = match purpose {
+        Purpose::Verify => KernelClass::Oracle,
+        Purpose::Serve => KernelClass::Throughput,
+    };
+    let mut reasons = Vec::new();
+    for set in REGISTRY.iter().filter(|s| s.class == wanted) {
+        match set.eligible(substrate, model) {
+            Ok(receipt) => {
+                let bindings = LayerKind::ALL
+                    .iter()
+                    .filter(|k| model.count(**k) > 0)
+                    .map(|k| (*k, set.id))
+                    .collect();
+                return Ok(KernelPlan {
+                    set: set.id,
+                    class: set.class,
+                    storage: set.storage,
+                    receipt,
+                    bindings,
+                });
+            }
+            Err(why) => reasons.push(format!("{}: {why}", set.id.name())),
+        }
+    }
+    if reasons.is_empty() {
+        // No set of the wanted class is registered at all. For serving that is
+        // the state of this repository today, not a property of the request.
+        return match purpose {
+            Purpose::Serve => Err(OmError::hole(HoleId::Kernel01)),
+            Purpose::Verify => Err(OmError::Refused(
+                "intel.kernels: no oracle is registered in this build".into(),
+            )),
+        };
+    }
+    Err(OmError::Refused(format!(
+        "intel.kernels: no {} kernel set is eligible ({})",
+        wanted.name(),
+        reasons.join("; ")
+    )))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThreadPlan {
+    /// Worker threads of the HTTP edge runtime.
+    pub edge_threads: u32,
+    /// The engine shell runs one worker thread (§3.4.3).
+    pub engine_threads: u32,
+    /// The planner runs on its own thread (§3.4.1 S3).
+    pub planner_threads: u32,
+}
+
+/// Rule AI-T1.
+pub fn thread_plan(substrate: &Substrate) -> ThreadPlan {
+    let engine_threads = 1;
+    let planner_threads = 1;
+    ThreadPlan {
+        edge_threads: substrate
+            .logical_cores
+            .saturating_sub(engine_threads + planner_threads)
+            .max(1),
+        engine_threads,
+        planner_threads,
+    }
+}
+
+/// Rule AI-M1.
+pub fn page_bytes(model: &ModelFacts, storage: Dtype) -> u64 {
+    (PAGE_TOKENS as u64)
+        .saturating_mul(model.kv_elems_per_token())
+        .saturating_mul(storage.bytes())
+}
+
+fn pages_for(context_tokens: u32) -> u64 {
+    (context_tokens as u64).div_ceil(PAGE_TOKENS as u64)
+}
+
+/// Rule AI-M4, the cost of one sequence at `context_tokens`.
+pub fn per_sequence_bytes(
+    context_tokens: u32,
+    page_bytes: u64,
+    snapshot_bytes: u64,
+    snapshots: u64,
+) -> u64 {
+    pages_for(context_tokens)
+        .saturating_mul(page_bytes)
+        .saturating_add(snapshots.saturating_mul(snapshot_bytes))
+}
+
+/// Rule AI-M4, how many sequences fit. `per_sequence` must not be zero.
+pub fn fit(usable: u64, per_sequence: u64) -> u64 {
+    usable / per_sequence
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryPlan {
+    pub page_tokens: u32,
+    pub page_bytes: u64,
+    pub snapshot_bytes: u64,
+    pub usable_bytes: u64,
+    pub per_sequence_bytes: u64,
+    pub max_running: u32,
+    /// `Derived` when the rules chose it, `Declared` when the operator did.
+    pub max_running_evidence: Evidence,
+    pub max_seqs_per_step: u32,
+    pub page_count: u32,
+    pub snapshot_count: u32,
+    pub host_page_count: u32,
+    pub max_in_flight: u32,
+    pub token_budget: u32,
+    pub prefill_chunk: u32,
+    pub prefix_cache: bool,
+    pub logits_bytes: u64,
+}
+
+fn refuse(text: String) -> OmError {
+    OmError::Refused(text)
+}
+
+/// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
+/// `storage` is the element type of the chosen kernel set (AI-K3).
+pub fn size_memory(
+    model: &ModelFacts,
+    storage: Dtype,
+    op: &Operator,
+) -> Result<MemoryPlan, OmError> {
+    if op.context_tokens == 0 {
+        return Err(refuse("intel.memory: context_tokens is zero".into()));
+    }
+    let pages = pages_for(op.context_tokens);
+    if pages > MAX_BLOCK_TABLE_LEN {
+        return Err(refuse(format!(
+            "intel.memory: one sequence would name more pages than a plan may carry \
+             (context_tokens={}, pages={pages}, max_pages={MAX_BLOCK_TABLE_LEN})",
+            op.context_tokens
+        )));
+    }
+    let budget = op
+        .device_budget_bytes
+        .ok_or(OmError::hole(HoleId::Accel01))?;
+    let reserve = op
+        .working_reserve_bytes
+        .ok_or(OmError::hole(HoleId::Calib01))?;
+    let weights = match (op.purpose, op.weights_bytes) {
+        (Purpose::Serve, Some(w)) => w,
+        (Purpose::Serve, None) => return Err(OmError::hole(HoleId::Discover01)),
+        (Purpose::Verify, None) => 0,
+        (Purpose::Verify, Some(w)) => {
+            return Err(refuse(format!(
+                "intel.memory: the oracle loads no weights, so verifying takes layer facts only \
+                 (weights_bytes={w})"
+            )))
+        }
+    };
+    let fixed = weights.saturating_add(reserve);
+    if fixed >= budget {
+        return Err(refuse(format!(
+            "intel.memory: the model does not fit the device budget \
+             (device_budget_bytes={budget}, weights_bytes={weights}, working_reserve_bytes={reserve})"
+        )));
+    }
+    let usable = budget - fixed;
+
+    let page_bytes = page_bytes(model, storage);
+    let snapshot_bytes = model
+        .state_elems_per_sequence()
+        .saturating_mul(storage.bytes());
+    let snapshots_per_running = if model.has_recurrent() {
+        SNAPSHOTS_PER_RUNNING
+    } else {
+        0
+    };
+    let per_sequence = per_sequence_bytes(
+        op.context_tokens,
+        page_bytes,
+        snapshot_bytes,
+        snapshots_per_running,
+    );
+    if per_sequence == 0 {
+        return Err(refuse(
+            "intel.memory: the model holds neither K/V pages nor recurrent state".into(),
+        ));
+    }
+    let fits = fit(usable, per_sequence);
+    if fits == 0 {
+        return Err(refuse(format!(
+            "intel.memory: not one sequence of this context fits \
+             (usable_bytes={usable}, per_sequence_bytes={per_sequence}, context_tokens={})",
+            op.context_tokens
+        )));
+    }
+    let (max_running, max_running_evidence) = match op.max_running {
+        None => (fits.min(u32::MAX as u64) as u32, Evidence::Derived),
+        Some(0) => return Err(refuse("intel.memory: max_running is zero".into())),
+        Some(n) if n as u64 > fits => {
+            return Err(refuse(format!(
+                "intel.memory: max_running does not fit (asked={n}, fits={fits}, \
+                 usable_bytes={usable}, per_sequence_bytes={per_sequence})"
+            )))
+        }
+        Some(n) => (n, Evidence::Declared),
+    };
+    let max_seqs_per_step = max_running.min(MAX_SEQS_PER_PLAN);
+    let logits_bytes = max_seqs_per_step as u64 * model.vocab_size as u64 * LOGIT_BYTES;
+    if reserve < logits_bytes {
+        return Err(refuse(format!(
+            "intel.memory: the working reserve is smaller than the logits buffer alone \
+             (working_reserve_bytes={reserve}, logits_bytes={logits_bytes}, \
+             max_seqs_per_step={max_seqs_per_step}, vocab_size={})",
+            model.vocab_size
+        )));
+    }
+
+    let snapshot_count = snapshots_per_running * max_running as u64;
+    let snapshot_count = u32::try_from(snapshot_count).map_err(|_| {
+        refuse(format!(
+            "intel.memory: snapshot_count exceeds the ABI's 32-bit field (snapshots={snapshot_count})"
+        ))
+    })?;
+    // Cannot underflow: usable >= max_running x per_sequence, and that
+    // product already contains these snapshots. A model with no attention
+    // layer has page_bytes 0 and takes no pages.
+    let page_count = (usable - snapshot_count as u64 * snapshot_bytes)
+        .checked_div(page_bytes)
+        .unwrap_or(0);
+    let page_count = u32::try_from(page_count).map_err(|_| {
+        refuse(format!(
+            "intel.memory: page_count exceeds the ABI's 32-bit field \
+             (pages={page_count}, page_bytes={page_bytes}, usable_bytes={usable})"
+        ))
+    })?;
+
+    Ok(MemoryPlan {
+        page_tokens: PAGE_TOKENS,
+        page_bytes,
+        snapshot_bytes,
+        usable_bytes: usable,
+        per_sequence_bytes: per_sequence,
+        max_running,
+        max_running_evidence,
+        max_seqs_per_step,
+        page_count,
+        snapshot_count,
+        host_page_count: 0,
+        max_in_flight: 1,
+        token_budget: TOKEN_BUDGET,
+        prefill_chunk: PREFILL_CHUNK,
+        prefix_cache: true,
+        logits_bytes,
+    })
+}
+
+/// Something the rules can see and this build cannot act on. A note never
+/// changes a value; it names a cost the plan is carrying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    /// K/V and state are stored in a different element type from the model's.
+    StorageDiffers { model: Dtype, stored: Dtype },
+    /// One page holds every attention layer's slot, so sliding layers keep
+    /// K/V for every token. Past the window it is never read again.
+    SlidingKvRetained {
+        layers: u32,
+        /// Bytes per sequence, at the operator's context, more than a window
+        /// behind the sequence head. That sequence never reads them again; a
+        /// branch from an earlier restore point reads only the window before it.
+        dead_bytes_per_sequence: u64,
+        /// The same as a share of the sequence's K/V, in thousandths.
+        dead_per_mille: u32,
+    },
+    /// A recurrent model with only the two snapshots a step needs: a cached
+    /// prefix can be resumed only by the sequence that holds its state.
+    NoRestorePoints,
+}
+
+impl fmt::Display for Note {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Note::StorageDiffers { model, stored } => write!(
+                f,
+                "storage differs from the model: the model is {} and this kernel set stores {}",
+                model.name(),
+                stored.name()
+            ),
+            Note::SlidingKvRetained {
+                layers,
+                dead_bytes_per_sequence,
+                dead_per_mille,
+            } => write!(
+                f,
+                "sliding K/V retained past the window: {layers} sliding layers hold \
+                 {dead_bytes_per_sequence} bytes per sequence more than a window behind its \
+                 head, which that sequence never reads again ({}.{}% of its K/V)",
+                dead_per_mille / 10,
+                dead_per_mille % 10
+            ),
+            Note::NoRestorePoints => f.write_str(
+                "no restore points: snapshots cover running sequences only, so a cached prefix \
+                 of this recurrent model can be resumed only by the sequence that holds its state",
+            ),
+        }
+    }
+}
+
+fn notes(model: &ModelFacts, storage: Dtype, op: &Operator) -> Vec<Note> {
+    let mut out = Vec::new();
+    if model.dtype != storage {
+        out.push(Note::StorageDiffers {
+            model: model.dtype,
+            stored: storage,
+        });
+    }
+    let mut layers = 0u32;
+    let mut dead = 0u64;
+    for l in &model.layers {
+        if l.kind == LayerKind::SlidingAttention && op.context_tokens > l.window {
+            let past = (op.context_tokens - l.window) as u64;
+            let bytes = past * l.kv_elems_per_token() * storage.bytes();
+            if bytes > 0 {
+                layers += 1;
+                dead += bytes;
+            }
+        }
+    }
+    if dead > 0 {
+        let total = op.context_tokens as u64 * model.kv_elems_per_token() * storage.bytes();
+        out.push(Note::SlidingKvRetained {
+            layers,
+            dead_bytes_per_sequence: dead,
+            dead_per_mille: (dead as u128 * 1000 / total as u128) as u32,
+        });
+    }
+    if model.has_recurrent() {
+        out.push(Note::NoRestorePoints);
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValueKind {
+    Count(u64),
+    Bytes(u64),
+    Switch(bool),
+    Name(&'static str),
+    Text(String),
+}
+
+/// One resolved value with the rule that produced it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Value {
+    pub name: &'static str,
+    pub value: ValueKind,
+    pub rule: RuleId,
+    pub evidence: Evidence,
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}=", self.name)?;
+        match &self.value {
+            ValueKind::Count(n) | ValueKind::Bytes(n) => write!(f, "{n}")?,
+            ValueKind::Switch(b) => f.write_str(if *b { "on" } else { "off" })?,
+            ValueKind::Name(s) => f.write_str(s)?,
+            ValueKind::Text(s) => write!(f, "\"{s}\"")?,
+        }
+        write!(f, " [{} {}]", self.rule, self.evidence.name())
+    }
+}
+
+/// What AtomaIntelligence resolved for one machine, one model and one
+/// operator statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Activation {
+    pub class: SubstrateClass,
+    pub style: Style,
+    pub kernels: KernelPlan,
+    pub threads: ThreadPlan,
+    pub memory: MemoryPlan,
+    pub notes: Vec<Note>,
+}
+
+impl Activation {
+    /// Every resolved value, in a fixed order, each with its rule.
+    pub fn values(&self) -> Vec<Value> {
+        let m = &self.memory;
+        let v = |name, value, rule, evidence| Value {
+            name,
+            value,
+            rule,
+            evidence,
+        };
+        use Evidence::{Derived, Designed, Inherited, Probed};
+        use ValueKind::{Bytes, Count, Name, Switch, Text};
+        vec![
+            v(
+                "substrate_class",
+                Text(self.class.to_string()),
+                RuleId::S1,
+                Probed,
+            ),
+            v(
+                "attention_style",
+                Text(self.style.to_string()),
+                RuleId::A1,
+                Derived,
+            ),
+            v(
+                "kernel_set",
+                Name(self.kernels.set.name()),
+                RuleId::K1,
+                Derived,
+            ),
+            v(
+                "kernel_class",
+                Name(self.kernels.class.name()),
+                RuleId::K2,
+                Derived,
+            ),
+            v(
+                "kv_storage",
+                Name(self.kernels.storage.name()),
+                RuleId::K3,
+                Derived,
+            ),
+            v(
+                "edge_threads",
+                Count(self.threads.edge_threads as u64),
+                RuleId::T1,
+                Designed,
+            ),
+            v(
+                "page_tokens",
+                Count(m.page_tokens as u64),
+                RuleId::P1,
+                Inherited,
+            ),
+            v("page_bytes", Bytes(m.page_bytes), RuleId::M1, Derived),
+            v(
+                "snapshot_bytes",
+                Bytes(m.snapshot_bytes),
+                RuleId::M2,
+                Derived,
+            ),
+            v("usable_bytes", Bytes(m.usable_bytes), RuleId::M3, Derived),
+            v(
+                "per_sequence_bytes",
+                Bytes(m.per_sequence_bytes),
+                RuleId::M4,
+                Derived,
+            ),
+            v(
+                "max_running",
+                Count(m.max_running as u64),
+                RuleId::M4,
+                m.max_running_evidence,
+            ),
+            v(
+                "max_seqs_per_step",
+                Count(m.max_seqs_per_step as u64),
+                RuleId::Q1,
+                Derived,
+            ),
+            v(
+                "page_count",
+                Count(m.page_count as u64),
+                RuleId::P2,
+                Derived,
+            ),
+            v(
+                "snapshot_count",
+                Count(m.snapshot_count as u64),
+                RuleId::P3,
+                Derived,
+            ),
+            v(
+                "host_page_count",
+                Count(m.host_page_count as u64),
+                RuleId::P5,
+                Designed,
+            ),
+            v(
+                "max_in_flight",
+                Count(m.max_in_flight as u64),
+                RuleId::P4,
+                Designed,
+            ),
+            v(
+                "token_budget",
+                Count(m.token_budget as u64),
+                RuleId::Q2,
+                Inherited,
+            ),
+            v(
+                "prefill_chunk",
+                Count(m.prefill_chunk as u64),
+                RuleId::Q2,
+                Inherited,
+            ),
+            v(
+                "prefix_cache",
+                Switch(m.prefix_cache),
+                RuleId::Q3,
+                Inherited,
+            ),
+            v("logits_bytes", Bytes(m.logits_bytes), RuleId::V1, Derived),
+        ]
+    }
+}
+
+/// Resolve one activation. Fails on the first rule that cannot be met.
+pub fn resolve(
+    substrate: &Substrate,
+    model: &ModelFacts,
+    op: &Operator,
+) -> Result<Activation, OmError> {
+    model.validate()?;
+    let kernels = select_kernels(substrate, model, op.purpose)?;
+    let memory = size_memory(model, kernels.storage, op)?;
+    Ok(Activation {
+        class: SubstrateClass::of(substrate),
+        style: Style::of(model),
+        threads: thread_plan(substrate),
+        notes: notes(model, kernels.storage, op),
+        kernels,
+        memory,
+    })
+}

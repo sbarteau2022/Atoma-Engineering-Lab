@@ -14,6 +14,7 @@
 
 pub mod engine;
 pub mod http;
+pub mod intel;
 mod sse;
 
 pub use engine::{EngineHandle, Event, FinishReason, GenerateRequest, Submission};

@@ -25,6 +25,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
+use om_ir::substrate::Substrate;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
 use std::convert::Infallible;
@@ -36,7 +37,7 @@ use tokio::net::TcpListener;
 
 type Body = BoxBody<Bytes, Infallible>;
 
-/// Limits and timeouts of the listener. Every field is enforced.
+/// Limits and timeouts of the listener, all enforced, and the machine record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerConfig {
     /// Largest request body accepted, in bytes (413 above it).
@@ -57,6 +58,10 @@ pub struct ServerConfig {
     pub h2_keep_alive_timeout: Duration,
     /// After shutdown is signalled, time in-flight responses get to finish.
     pub drain_timeout: Duration,
+    /// The hardware record read at start (ONE_MIND.md §3.4.3), reported by
+    /// `GET /v1/engine` with the kernel sets usable on it. `None` when the
+    /// embedding program did not probe.
+    pub machine: Option<Substrate>,
 }
 
 impl Default for ServerConfig {
@@ -71,6 +76,7 @@ impl Default for ServerConfig {
             h2_keep_alive_interval: Duration::from_secs(20),
             h2_keep_alive_timeout: Duration::from_secs(20),
             drain_timeout: Duration::from_secs(30),
+            machine: None,
         }
     }
 }
@@ -187,6 +193,8 @@ fn engine_info(state: &State) -> Response<Body> {
                 "h2_max_concurrent_streams": c.h2_max_concurrent_streams,
             },
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
+            "machine": c.machine.as_ref().map(crate::intel::machine_json),
+            "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
         })
         .to_string(),
     )
@@ -328,6 +336,9 @@ pub(crate) fn error_json(e: &OmError) -> String {
         OmError::Invalid(_) => {
             serde_json::json!({"error": {"code": "invalid", "message": e.to_string()}})
         }
+        OmError::Refused(_) => {
+            serde_json::json!({"error": {"code": "refused", "message": e.to_string()}})
+        }
     };
     v.to_string()
 }
@@ -338,6 +349,7 @@ fn error_response(e: &OmError) -> Response<Body> {
         OmError::Busy => StatusCode::TOO_MANY_REQUESTS,
         OmError::EngineGone => StatusCode::SERVICE_UNAVAILABLE,
         OmError::Invalid(_) => StatusCode::BAD_REQUEST,
+        OmError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let mut resp = json(status, error_json(e));
     if matches!(e, OmError::Busy) {

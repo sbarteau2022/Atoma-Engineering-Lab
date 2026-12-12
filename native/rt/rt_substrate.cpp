@@ -6,13 +6,14 @@
 // system states and nothing else. A field the platform does not report is 0
 // and its RT_SUBSTRATE_KNOWN_* bit is clear; nothing is guessed.
 //
-// Not here yet (ONE_MIND.md 3.4.3): the GPU half. Metal device name, GPU
-// family, unified-memory budget and measured memory bandwidth need the Metal
-// backend and a T-M1 or T-MAC run to certify.
+// Not here yet (ONE_MIND.md 3.4.4, hole H-ACCEL-01): the accelerator half.
+// Metal device name, unified-memory flag and recommended working set are
+// packet P2-15; measured memory bandwidth needs the Metal backend.
 //
-// Status of the two branches: the Linux branch is built and tested in the
-// intake sandbox. The macOS branch uses only sysctlbyname and has NOT been
-// compiled or run yet; tests/test_substrate.cpp is the check to run on the Mac.
+// Status of the two branches: both have been built and run under
+// tests/test_substrate.cpp, Linux in the cloud sandbox and macOS on the M1
+// (ONE_MIND.md section 9, R-001 and R-005). The record is consumed by
+// AtomaIntelligence through crates/om-engine-sys.
 #include "rt_abi.h"
 #include "rt_internal.h"
 

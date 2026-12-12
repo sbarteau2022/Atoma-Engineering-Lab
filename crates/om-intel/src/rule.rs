@@ -1,0 +1,150 @@
+//! Rule ids and evidence labels. One row per rule in ONE_MIND.md §3.4.4;
+//! gate G-AI-2 keeps the two lists equal.
+
+use std::fmt;
+
+/// Where a value's inputs came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Evidence {
+    /// Read from this machine by the hardware probe.
+    Probed,
+    /// Stated by the operator or by the model description.
+    Declared,
+    /// Exact arithmetic over probed and declared values.
+    Derived,
+    /// Carried from the source engine at `e2ef7dc524`; not re-measured here.
+    Inherited,
+    /// Set by a design decision in ONE_MIND.md; no measurement behind it.
+    Designed,
+}
+
+impl Evidence {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Evidence::Probed => "probed",
+            Evidence::Declared => "declared",
+            Evidence::Derived => "derived",
+            Evidence::Inherited => "inherited",
+            Evidence::Designed => "designed",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RuleId {
+    S1,
+    A1,
+    K1,
+    K2,
+    K3,
+    T1,
+    M1,
+    M2,
+    M3,
+    M4,
+    P1,
+    P2,
+    P3,
+    P4,
+    P5,
+    Q1,
+    Q2,
+    Q3,
+    V1,
+}
+
+impl RuleId {
+    pub const ALL: &'static [RuleId] = &[
+        RuleId::S1,
+        RuleId::A1,
+        RuleId::K1,
+        RuleId::K2,
+        RuleId::K3,
+        RuleId::T1,
+        RuleId::M1,
+        RuleId::M2,
+        RuleId::M3,
+        RuleId::M4,
+        RuleId::P1,
+        RuleId::P2,
+        RuleId::P3,
+        RuleId::P4,
+        RuleId::P5,
+        RuleId::Q1,
+        RuleId::Q2,
+        RuleId::Q3,
+        RuleId::V1,
+    ];
+
+    /// The id as written in ONE_MIND.md §3.4.4.
+    pub const fn code(self) -> &'static str {
+        match self {
+            RuleId::S1 => "AI-S1",
+            RuleId::A1 => "AI-A1",
+            RuleId::K1 => "AI-K1",
+            RuleId::K2 => "AI-K2",
+            RuleId::K3 => "AI-K3",
+            RuleId::T1 => "AI-T1",
+            RuleId::M1 => "AI-M1",
+            RuleId::M2 => "AI-M2",
+            RuleId::M3 => "AI-M3",
+            RuleId::M4 => "AI-M4",
+            RuleId::P1 => "AI-P1",
+            RuleId::P2 => "AI-P2",
+            RuleId::P3 => "AI-P3",
+            RuleId::P4 => "AI-P4",
+            RuleId::P5 => "AI-P5",
+            RuleId::Q1 => "AI-Q1",
+            RuleId::Q2 => "AI-Q2",
+            RuleId::Q3 => "AI-Q3",
+            RuleId::V1 => "AI-V1",
+        }
+    }
+
+    /// The rule in one line.
+    pub const fn statement(self) -> &'static str {
+        match self {
+            RuleId::S1 => "The substrate class is the operating system and CPU architecture the probe read; kernel certification is keyed by it.",
+            RuleId::A1 => "The attention style is the set of mixers the layers use (global attention, sliding attention, gated-delta, Mamba2) and whether any feed-forward is a sparse MoE.",
+            RuleId::K1 => "A kernel set is eligible when its backend is compiled in, it accepts every layer and feed-forward kind in the model, and it holds a parity receipt for this substrate class.",
+            RuleId::K2 => "Verifying may use the oracle. Serving needs a throughput-class set; with none eligible the answer is hole H-KERNEL-01, never the oracle.",
+            RuleId::K3 => "K/V pages and state are stored in the chosen set's element type; a difference from the model's own type is stated in the plan.",
+            RuleId::T1 => "Edge worker threads = logical cores - 2 (one core for the engine's single worker thread, one for the planner thread), at least 1.",
+            RuleId::M1 => "Page bytes = page_tokens x sum over page-owning attention layers of 2 x kv_heads x head_dim x element bytes.",
+            RuleId::M2 => "Snapshot bytes = sum of recurrent-state elements x element bytes.",
+            RuleId::M3 => "Usable bytes = device budget - weights (serving only) - working reserve; a model whose fixed costs reach the budget is refused.",
+            RuleId::M4 => "One running sequence costs ceil(context / page_tokens) pages plus two snapshots when the model has recurrent layers; max_running is how many fit, or the operator's lower number.",
+            RuleId::P1 => "page_tokens = 16, the source's addressing contract (open question Q9).",
+            RuleId::P2 => "page_count = every usable byte not held by snapshots, in whole pages; pages beyond the running sequences' need are the prefix cache.",
+            RuleId::P3 => "snapshot_count = 0 with no recurrent layer, else 2 per running sequence: the plan validator forbids a step's output snapshot from aliasing any input.",
+            RuleId::P4 => "max_in_flight = 1: the driver keeps one plan in flight until PR-SCHED-1 is decided.",
+            RuleId::P5 => "host_page_count = 0: the spill tier is not in this repository (Phase 3).",
+            RuleId::Q1 => "max_seqs_per_step = min(max_running, 256), the plan limit.",
+            RuleId::Q2 => "token_budget = prefill_chunk = 512, the values of the source's real-model drivers.",
+            RuleId::Q3 => "prefix_cache = on, as in the source's real-model drivers.",
+            RuleId::V1 => "Logits buffer = max_seqs_per_step x vocab_size x 4 bytes (float32 logits per sequence in the ABI); the working reserve may not be smaller.",
+        }
+    }
+}
+
+impl fmt::Display for RuleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn rule_codes_are_unique_and_every_rule_has_a_statement() {
+        let codes: BTreeSet<_> = RuleId::ALL.iter().map(|r| r.code()).collect();
+        assert_eq!(codes.len(), RuleId::ALL.len());
+        for r in RuleId::ALL {
+            assert!(r.code().starts_with("AI-"));
+            assert!(r.statement().ends_with('.'), "{r}");
+        }
+    }
+}

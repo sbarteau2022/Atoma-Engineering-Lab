@@ -15,17 +15,36 @@ pub enum HoleId {
     Engine01,
     /// Text in, text out: tokenizer and chat template at the server edge.
     Tokenizer01,
+    /// Model facts read from a checkpoint directory (model discovery).
+    Discover01,
+    /// No throughput kernel set is registered for this build and machine.
+    Kernel01,
+    /// The accelerator half of the hardware record (GPU device, memory budget).
+    Accel01,
+    /// Measured calibration at attach (working memory, step costs).
+    Calib01,
 }
 
 impl HoleId {
     /// Every hole, in registry order.
-    pub const ALL: &'static [HoleId] = &[HoleId::Engine01, HoleId::Tokenizer01];
+    pub const ALL: &'static [HoleId] = &[
+        HoleId::Engine01,
+        HoleId::Tokenizer01,
+        HoleId::Discover01,
+        HoleId::Kernel01,
+        HoleId::Accel01,
+        HoleId::Calib01,
+    ];
 
     /// Registry id, as written in ONE_MIND.md §8.6.
     pub const fn code(self) -> &'static str {
         match self {
             HoleId::Engine01 => "H-ENGINE-01",
             HoleId::Tokenizer01 => "H-TOKENIZER-01",
+            HoleId::Discover01 => "H-DISCOVER-01",
+            HoleId::Kernel01 => "H-KERNEL-01",
+            HoleId::Accel01 => "H-ACCEL-01",
+            HoleId::Calib01 => "H-CALIB-01",
         }
     }
 
@@ -34,6 +53,7 @@ impl HoleId {
         match self {
             HoleId::Engine01 => "3.4",
             HoleId::Tokenizer01 => "3.4.2",
+            HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
         }
     }
 }
@@ -55,6 +75,9 @@ pub enum OmError {
     EngineGone,
     /// The caller's input broke a stated rule.
     Invalid(String),
+    /// The machine, the build or a stated limit cannot honour what was asked.
+    /// The text has the shape `<site>: <what is wrong> (<key>=<value>, ...)`.
+    Refused(String),
 }
 
 impl OmError {
@@ -78,6 +101,7 @@ impl fmt::Display for OmError {
             OmError::Busy => f.write_str("busy: the engine queue is full"),
             OmError::EngineGone => f.write_str("the engine has stopped"),
             OmError::Invalid(why) => write!(f, "invalid request: {why}"),
+            OmError::Refused(why) => f.write_str(why),
         }
     }
 }

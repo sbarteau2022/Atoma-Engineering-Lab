@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/om-ir", "crates/om-server"]
+members = ["crates/om-ir", "crates/om-engine-sys", "crates/om-intel", "crates/om-server"]
 resolver = "2"
 
 [workspace.package]

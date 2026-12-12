@@ -1,0 +1,13 @@
+[package]
+name = "om-intel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "AtomaIntelligence: resolves a hardware record and model facts into an activation (kernels, policy, engine values), every value with its rule."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
