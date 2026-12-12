@@ -237,9 +237,32 @@ mod tests {
 
     #[test]
     fn the_three_accelerator_answers_stay_distinct_in_text_and_json() {
-        // The M1's values as its Metal device states them are not in the
-        // ledger yet, so this test uses no device record: it checks the two
-        // answers that need none.
+        // The device record is the one the owner's M1 measured (ONE_MIND.md
+        // ledger row R-006).
+        let m1 = AcceleratorAnswer::from(Ok(Some(Accelerator {
+            kind: om_ir::substrate::AcceleratorKind::Metal,
+            unified_memory: true,
+            working_set_bytes: Some(5_726_633_984),
+            max_buffer_bytes: Some(4_294_967_296),
+            name: Some("Apple M1".into()),
+        })));
+        assert_eq!(
+            m1.to_string(),
+            "kind=metal unified_memory=yes working_set_bytes=5726633984 \
+             max_buffer_bytes=4294967296 name=\"Apple M1\""
+        );
+        assert_eq!(
+            accelerator_json(&m1),
+            serde_json::json!({
+                "probed": true,
+                "present": true,
+                "kind": "metal",
+                "unified_memory": true,
+                "working_set_bytes": 5_726_633_984u64,
+                "max_buffer_bytes": 4_294_967_296u64,
+                "name": "Apple M1",
+            })
+        );
         let none = AcceleratorAnswer::from(Ok(None));
         assert_eq!(none.to_string(), "the platform reported no device");
         assert_eq!(
