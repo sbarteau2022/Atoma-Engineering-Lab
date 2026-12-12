@@ -1,0 +1,649 @@
+/* Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_abi.h.
+ * Intake IR-A-ENG-01 (ONE_MIND.md 4.6). ABI v3 is unchanged; additions are marked below. */
+/*
+ * rt_abi.h — the only contract between the Rust/tokio scheduler and the C++
+ * execution engine (docs/RUNTIME_SPLIT_DESIGN.md). Evidence label: PROPOSED.
+ *
+ * Rules every implementation must keep:
+ *  - Plain C. Fixed-width integers only. No implicit padding: every struct size
+ *    is pinned below and mirrored by static assertions in src/rt/abi.rs.
+ *  - Rust owns scheduling and page *policy*; C++ owns every GPU byte. C++ sees
+ *    page and snapshot references only, never policy state.
+ *  - rt_submit copies the plan; caller buffers are reusable on return.
+ *  - A reference with a stale generation is rejected (RT_STALE_REF), never read.
+ *    Generation 0 is never valid.
+ *  - Pages and snapshots named by an in-flight plan are pinned; freeing,
+ *    spilling, or copying from or into them returns RT_BUSY.
+ *  - ABI v1 executors may reject draft_count > 0 with RT_UNSUPPORTED; the
+ *    validator still checks draft bounds.
+ *
+ * Settled rules (ABI v1, enforced identically by the C++ validator and the
+ * Rust plan builder):
+ *  - context_len + query_len must fit in u32 (positions are u32).
+ *  - Tokens and draft tokens must be < vocab_size. At most kMaxDrafts per
+ *    sequence, so at most kMaxSeqsPerPlan * kMaxDrafts draft tokens per plan.
+ *  - Written-page conflicts and snapshot_out uniqueness/aliasing compare slot
+ *    *index*, not (index, generation). Two sequences never share block-table
+ *    *ranges*; they may share read-only page refs.
+ *  - A "none" snapshot ref is {index 0, generation 0}.
+ *  - Greedy sampling ignores temperature/top_p/top_k. Seeded sampling needs a
+ *    finite temperature > 0 and 0 < top_p <= 1 (top_p == 1 means no filter).
+ *  - A plan with seq_count == 0 is valid and completes with no outputs.
+ *
+ * Completion and collect semantics:
+ *  - The engine marks a ticket done before it fires rt_complete_fn, so
+ *    rt_collect from any thread after the callback never sees RT_NOT_READY.
+ *  - A plan that failed still completes: rt_collect returns RT_OK, consumes
+ *    the ticket, and reports the failure in out->status (the first failing
+ *    sequence's status in plan order; per-sequence statuses in out->seqs).
+ *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
+ *  - logits_capacity and logits_count are counted in floats; each sequence
+ *    with emit_logits contributes exactly vocab_size floats, in plan order.
+ *  - in_flight counts a ticket from submit until it is collected.
+ *  - rt_complete_fn runs on the engine's completion thread. It must not block
+ *    and must not call any rt_* function. It only signals the waiting task.
+ *  - Every function that takes rt_error* accepts NULL. On failure, status is
+ *    also written to err->status and a NUL-terminated message to err->message.
+ */
+#ifndef RT_ABI_H
+#define RT_ABI_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RT_ABI_VERSION 3u
+
+/* Status codes (int32_t). */
+#define RT_OK 0
+#define RT_INVALID_ARGUMENT 1
+#define RT_STALE_REF 2
+#define RT_OUT_OF_PAGES 3
+#define RT_BUSY 4
+#define RT_NOT_READY 5
+#define RT_UNSUPPORTED 6
+#define RT_INTERNAL 7
+#define RT_SHUTDOWN 8
+#define RT_UNKNOWN_TICKET 9
+
+/* Layer kinds (mixer), discovered from the checkpoint config by Rust. */
+#define RT_LAYER_FULL_ATTENTION 1u
+#define RT_LAYER_GATED_DELTA 2u        /* linear-attention recurrence: state, no KV pages */
+#define RT_LAYER_SLIDING_ATTENTION 3u
+#define RT_LAYER_MAMBA2 4u             /* selective SSM: state, no KV pages */
+#define RT_LAYER_MLP_ONLY 5u           /* no mixer */
+
+#define RT_MLP_DENSE 1u
+#define RT_MLP_MOE 2u
+#define RT_MLP_NONE 3u                 /* mixer-only block */
+
+/* Per-layer position schemes (attention kinds only). */
+#define RT_POS_NONE 0u                 /* NoPE */
+#define RT_POS_ROPE 1u
+#define RT_POS_TPPE 2u                 /* toroidal phase positional encoder; needs model.tppe */
+
+#define RT_ROPE_HALF_SPLIT 1u          /* pair i = (i, i + rope_split) */
+#define RT_ROPE_INTERLEAVED 2u         /* pair i = (2i, 2i + 1); rope_split must be 0 */
+
+#define RT_TPPE_MULTISCALE_SPIRAL_V3 1u
+#define RT_TPPE_TWO_ANGLE_V2 2u
+#define RT_TPPE_LINEAR_LOG_V1 1u
+#define RT_TPPE_LOG_V1 2u
+
+#define RT_DTYPE_F32 1u
+#define RT_DTYPE_BF16 2u
+#define RT_DTYPE_F16 3u
+
+#define RT_EXECUTOR_REFERENCE 1u /* deterministic CPU toy model; tests only */
+#define RT_EXECUTOR_MLX 2u       /* MLX/Metal; not implemented in the first draft */
+
+/* Determinism modes (bitmask in caps, single value in a plan). */
+#define RT_MODE_DETERMINISTIC 1u
+#define RT_MODE_FAST 2u
+
+#define RT_SAMPLE_GREEDY 0u
+#define RT_SAMPLE_SEEDED 1u
+
+typedef struct rt_engine rt_engine; /* opaque */
+
+typedef struct rt_error {
+    int32_t status;
+    char message[256];
+} rt_error; /* 260 bytes */
+
+/*
+ * ABI v2: all attention/position geometry is per layer (docs/RT_ABI_V2_DESIGN.md).
+ * Attention kinds (FULL, SLIDING): q_heads, kv_heads, head_dim > 0,
+ *   q_heads % kv_heads == 0, attn_scale finite > 0, window > 0 iff SLIDING,
+ *   state_bytes == 0. Position NONE: every rope_* field 0. ROPE/TPPE:
+ *   rope_dims even and > 0; HALF_SPLIT: rope_split >= rope_dims/2 and
+ *   rope_split + rope_dims/2 <= head_dim; INTERLEAVED: rope_split == 0 and
+ *   rope_dims <= head_dim; rope_freq_dims > 0; ROPE needs rope_theta finite > 0.
+ *   kv_source == -1, or the index of an earlier attention layer with
+ *   kv_source == -1 and the same kv_heads and head_dim (that layer's pages
+ *   are read; this layer writes none).
+ * GATED_DELTA / MAMBA2: state_bytes > 0 and a multiple of 4; every attention
+ *   and rope field 0; kv_source == -1.
+ * MLP_ONLY: mlp_kind DENSE or MOE; every other field 0; kv_source == -1.
+ */
+typedef struct rt_layer_desc {
+    uint32_t kind;            /* RT_LAYER_* */
+    uint32_t mlp_kind;        /* RT_MLP_* */
+    uint32_t window;          /* sliding window in tokens; 0 otherwise */
+    uint32_t position_scheme; /* RT_POS_* */
+    uint32_t q_heads;
+    uint32_t kv_heads;
+    uint32_t head_dim;
+    uint32_t rope_dims;       /* rotated dims (even) */
+    uint32_t rope_split;      /* HALF_SPLIT pair offset */
+    uint32_t rope_freq_dims;  /* angle = pos * theta^(-2i / rope_freq_dims) */
+    uint32_t rope_layout;     /* RT_ROPE_* */
+    int32_t kv_source;        /* -1 or an earlier attention layer index */
+    float rope_theta;
+    float attn_scale;
+    uint64_t state_bytes;     /* recurrent state per sequence (GATED_DELTA, MAMBA2) */
+} rt_layer_desc; /* 64 bytes */
+
+/* TPPE configuration shared by every RT_POS_TPPE layer (spec: hackathon repo
+ * MasterDesignDocument/C06-Frontier-Push/TorodialPhasePositionalEncoder-Spec.md,
+ * radial ruling C12-Server-Inference-Engine/TPPE-RADIUS-RULING.md). One step
+ * of the phase recurrence per absolute position, from the origin. */
+typedef struct rt_tppe_desc {
+    uint32_t arm;        /* RT_TPPE_MULTISCALE_SPIRAL_V3 / RT_TPPE_TWO_ANGLE_V2 */
+    uint32_t radial_law; /* RT_TPPE_LINEAR_LOG_V1 / RT_TPPE_LOG_V1 */
+    double omega_fast;
+    double omega_slow;
+    double coupling_fast;
+    double coupling_slow;
+    double drive_fast;   /* constant per-position drives (positional-only TPPE) */
+    double drive_slow;
+    double radial_start; /* hyperbolic radius u at the origin, >= 0 */
+    double radial_span;  /* > 0 */
+    double radial_gain;  /* rotated components scaled by 1 + radial_gain * rho, >= 0 */
+    double multiscale_base; /* > 1 */
+} rt_tppe_desc; /* 88 bytes */
+
+#define RT_INJECT_INPUT 0u
+#define RT_INJECT_AFTER_LAYER 1u
+
+typedef struct rt_injection {
+    uint32_t site;     /* RT_INJECT_* */
+    uint32_t layer;    /* target layer index for RT_INJECT_AFTER_LAYER; 0 for RT_INJECT_INPUT */
+    uint32_t level;    /* feature level < feature_levels */
+    uint32_t reserved; /* must be 0 */
+} rt_injection; /* 16 bytes */
+
+typedef struct rt_model_desc {
+    uint32_t abi_version; /* RT_ABI_VERSION */
+    uint32_t layer_count;
+    const rt_layer_desc* layers; /* layer_count entries */
+    uint32_t hidden_size;
+    uint32_t vocab_size;
+    uint64_t recurrent_state_bytes; /* == sum of layers[i].state_bytes */
+    uint32_t dtype;                 /* RT_DTYPE_* for KV pages */
+    uint32_t reserved0;             /* must be 0 */
+    const char* weights_manifest;   /* NUL-terminated path; NULL for the reference executor */
+    const rt_tppe_desc* tppe;       /* required iff some layer uses RT_POS_TPPE, else NULL */
+    uint8_t weights_sha256[32];
+    const rt_injection* injections; /* injection_count entries (ABI v3) */
+    uint32_t injection_count;
+    uint32_t feature_levels;        /* 0 = text-only; > 0 enables continuous feature injections */
+} rt_model_desc; /* 104 bytes */
+
+typedef struct rt_pool_desc {
+    uint32_t page_tokens;     /* tokens per KV page; power of two, >= 1 */
+    uint32_t page_count;      /* device-resident pages */
+    uint32_t host_page_count; /* host spill slots */
+    uint32_t snapshot_count;  /* recurrent-state snapshot slots */
+    uint32_t max_in_flight;   /* 1..3; default 2 */
+    uint32_t executor;        /* RT_EXECUTOR_* */
+} rt_pool_desc; /* 24 bytes */
+
+typedef struct rt_engine_caps {
+    uint32_t abi_version;
+    uint32_t layer_count;
+    uint32_t attention_layers;
+    uint32_t recurrent_layers;
+    uint32_t max_kv_heads;      /* max over attention layers */
+    uint32_t max_head_dim;      /* max over attention layers */
+    uint32_t page_tokens;
+    uint32_t page_count;
+    uint32_t snapshot_count;
+    uint32_t determinism_modes; /* bitmask of RT_MODE_* */
+    uint32_t max_in_flight;
+    uint32_t executor;
+    uint64_t page_bytes;     /* K+V bytes for one page across all attention layers, in page_dtype */
+    uint64_t snapshot_bytes; /* bytes for one recurrent snapshot, in snapshot_dtype */
+    uint32_t page_dtype;     /* RT_DTYPE_* of the pool's KV elements (RT_DTYPE_BF16 or RT_DTYPE_F32); B1, additive */
+    uint32_t snapshot_dtype; /* RT_DTYPE_* of the pool's recurrent-state elements; B1, additive */
+} rt_engine_caps; /* 72 bytes */
+
+typedef struct rt_page_ref {
+    uint32_t index;
+    uint32_t generation; /* 0 = invalid */
+} rt_page_ref; /* 8 bytes */
+
+typedef struct rt_snapshot_ref {
+    uint32_t index;
+    uint32_t generation; /* 0 = none */
+} rt_snapshot_ref; /* 8 bytes */
+
+typedef struct rt_host_ref {
+    uint32_t slot;
+    uint32_t generation;
+} rt_host_ref; /* 8 bytes */
+
+typedef struct rt_embed_ref {
+    uint32_t index;
+    uint32_t generation; /* 0 = invalid */
+} rt_embed_ref; /* 8 bytes */
+
+/* Continuous input rows for part of one sequence's query this step (ABI v3). */
+typedef struct rt_embed_span {
+    uint32_t query_offset; /* first query row, 0-based within this step's query */
+    uint32_t rows;         /* rows taken from the embed buffer instead of token_table */
+    rt_embed_ref embed;    /* live, pinned for the step */
+    uint32_t embed_row;    /* first row inside the embed slot */
+    uint32_t reserved;     /* must be 0 */
+} rt_embed_span; /* 24 bytes */
+
+typedef struct rt_sample_spec {
+    uint32_t kind; /* RT_SAMPLE_* */
+    float temperature;
+    float top_p;
+    uint32_t top_k;
+    uint64_t seed; /* used only by RT_SAMPLE_SEEDED */
+} rt_sample_spec; /* 24 bytes */
+
+/*
+ * One sequence's work in a step. Its query tokens are
+ * plan.tokens[plan.cu_seqlens[i] .. plan.cu_seqlens[i+1]).
+ * Invariants checked by the C++ validator:
+ *   query_len == cu_seqlens[i+1] - cu_seqlens[i] >= 1
+ *   first_position == context_len (exact-prefix identity; no relocation)
+ *   block_count == ceil((context_len + query_len) / page_tokens)
+ *   snapshot_in.generation == 0  iff  context_len == 0  (when recurrent layers exist)
+ *   snapshot_out.generation != 0 when recurrent layers exist
+ *   draft_count <= 16; drafts lie inside plan.draft_tokens
+ *   seq_id unique within the plan; block-table pages not shared by two
+ *   sequences unless both only read them (context-only pages)
+ */
+typedef struct rt_seq_plan {
+    uint64_t seq_id;
+    uint32_t query_len;
+    uint32_t context_len;
+    uint32_t first_position;
+    uint32_t block_offset; /* into plan.block_table */
+    uint32_t block_count;
+    uint32_t flags;        /* must be 0 in ABI v1 */
+    rt_snapshot_ref snapshot_in;
+    rt_snapshot_ref snapshot_out;
+    rt_sample_spec sample;
+    uint32_t draft_offset; /* into plan.draft_tokens */
+    uint32_t draft_count;
+    uint32_t emit_logits;  /* 0 or 1: copy final-row logits into the result */
+    uint32_t reserved;     /* must be 0 */
+    uint32_t embed_offset; /* into plan.embed_spans (ABI v3) */
+    uint32_t embed_count;
+} rt_seq_plan; /* 96 bytes */
+
+typedef struct rt_step_plan {
+    uint32_t abi_version;
+    uint32_t mode; /* exactly one RT_MODE_* */
+    uint64_t plan_id;
+    const rt_seq_plan* seqs;
+    uint32_t seq_count;
+    uint32_t token_count; /* == cu_seqlens[seq_count] */
+    const uint32_t* tokens;
+    const uint32_t* cu_seqlens; /* seq_count + 1 entries, cu_seqlens[0] == 0, non-decreasing */
+    const rt_page_ref* block_table;
+    uint32_t block_table_len;
+    uint32_t draft_token_count;
+    const uint32_t* draft_tokens;
+    const rt_embed_span* embed_spans; /* embed_span_count entries (ABI v3) */
+    uint32_t embed_span_count;
+    uint32_t reserved_v3;             /* must be 0 */
+} rt_step_plan; /* 88 bytes */
+
+typedef struct rt_seq_result {
+    uint64_t seq_id;
+    uint32_t token_offset; /* into result.tokens */
+    uint32_t token_count;  /* accepted drafts + 1 */
+    uint32_t accepted_drafts;
+    int32_t status;        /* RT_* for this sequence */
+    rt_snapshot_ref snapshot_out;
+} rt_seq_result; /* 32 bytes */
+
+/* Caller provides every buffer; rt_collect fills them. */
+typedef struct rt_step_result {
+    uint64_t plan_id;
+    int32_t status;
+    uint32_t seq_count;
+    rt_seq_result* seqs;
+    uint32_t seq_capacity;
+    uint32_t token_capacity;
+    uint32_t* tokens;
+    uint32_t token_count;
+    uint32_t reserved;
+    float* logits; /* optional; NULL when no sequence set emit_logits */
+    uint64_t logits_capacity;
+    uint64_t logits_count;
+    uint64_t encode_ns;
+    uint64_t gpu_ns;
+    /* SHA-256 over: ABI version, weights_sha256, canonical plan bytes,
+       input page/snapshot generations, output tokens. */
+    uint8_t receipt_sha256[32];
+} rt_step_result; /* 120 bytes */
+
+typedef struct rt_engine_stats {
+    uint32_t in_flight;
+    uint32_t pages_free;
+    uint32_t pages_used;
+    uint32_t pages_pinned;
+    uint32_t host_slots_free;
+    uint32_t snapshots_free;
+    uint64_t submitted;
+    uint64_t completed;
+    uint64_t rejected;
+} rt_engine_stats; /* 48 bytes */
+
+typedef void (*rt_complete_fn)(void* ctx, uint64_t ticket);
+
+uint32_t rt_abi_version(void);
+const char* rt_version(void);
+
+rt_engine* rt_engine_create(const rt_model_desc* model, const rt_pool_desc* pool,
+                            rt_complete_fn on_complete, void* ctx, rt_error* err);
+/* Drains in-flight work. Uncollected tickets are dropped. Safe on NULL. */
+void rt_engine_destroy(rt_engine* engine);
+int32_t rt_engine_describe(const rt_engine* engine, rt_engine_caps* out, rt_error* err);
+int32_t rt_engine_stats_get(const rt_engine* engine, rt_engine_stats* out, rt_error* err);
+
+/* RT_BUSY when max_in_flight plans are already in flight. */
+int32_t rt_submit(rt_engine* engine, const rt_step_plan* plan, uint64_t* ticket, rt_error* err);
+/* RT_NOT_READY before completion. A successful collect consumes the ticket. */
+int32_t rt_collect(rt_engine* engine, uint64_t ticket, rt_step_result* out, rt_error* err);
+
+int32_t rt_page_alloc(rt_engine* engine, uint32_t count, rt_page_ref* out, rt_error* err);
+int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count, rt_error* err);
+/* Copy-on-write support: dst must be allocated and unpinned. */
+int32_t rt_page_copy(rt_engine* engine, rt_page_ref src, rt_page_ref dst, rt_error* err);
+/* Moves a page to a host slot; the device ref becomes stale. */
+int32_t rt_page_spill(rt_engine* engine, rt_page_ref page, rt_host_ref* out, rt_error* err);
+/* Moves a host slot back to a fresh device page; the host ref becomes stale. */
+int32_t rt_page_restore(rt_engine* engine, rt_host_ref host, rt_page_ref* out, rt_error* err);
+
+int32_t rt_snapshot_alloc(rt_engine* engine, uint32_t count, rt_snapshot_ref* out, rt_error* err);
+int32_t rt_snapshot_free(rt_engine* engine, const rt_snapshot_ref* snaps, uint32_t count, rt_error* err);
+
+/* ---- State export/import (ABI v2, additive; stores slice 1) -------------
+ * Byte-exact copies of one page or one snapshot in the engine's own float32
+ * layout, so the host can persist them (SurrealDB transformer_kv_page) and
+ * write them back after a restart.
+ *
+ * Page layout: KV slot s (one per KV-owning attention layer, in model-layer
+ * order; KV-sharing layers own no slot) starts at float slot.base_float.
+ * Inside a slot, element (kv, t, h, d) with kv in {0 = K, 1 = V}, t the token
+ * slot in the page, h the KV head and d the head-dim index is at
+ *   base_float + ((kv * page_tokens + t) * kv_heads + h) * head_dim + d.
+ * Snapshot layout: opaque to the host; persisted and restored whole.
+ *
+ * `floats` must equal the element count: caps.page_bytes / sizeof(caps.page_dtype) (pages) or
+ * caps.snapshot_bytes / sizeof(caps.snapshot_dtype) (snapshots), else RT_INVALID_ARGUMENT. The ref must be live (RT_STALE_REF)
+ * and unpinned (RT_BUSY): a pinned ref may be written by an in-flight plan.
+ * Neither call changes a generation. */
+typedef struct rt_kv_slot_desc {
+    uint64_t base_float;
+    uint32_t kv_heads;
+    uint32_t head_dim;
+    uint32_t model_layer; /* the layer that owns (writes) this slot */
+    uint32_t reserved0;
+} rt_kv_slot_desc; /* 24 bytes */
+
+uint32_t rt_kv_slot_count(const rt_engine* engine);
+int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc* out, rt_error* err);
+int32_t rt_page_read(rt_engine* engine, rt_page_ref page, float* out, uint64_t floats, rt_error* err);
+int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint64_t floats, rt_error* err);
+int32_t rt_snapshot_read(rt_engine* engine, rt_snapshot_ref snap, float* out, uint64_t floats, rt_error* err);
+int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* in, uint64_t floats, rt_error* err);
+
+/* Native-dtype copies (B1 SSD KV tier, additive): the pool's own bytes, no conversion. `bytes` must equal
+ * caps.page_bytes (pages) or caps.snapshot_bytes (snapshots), i.e. elements x sizeof(caps.page_dtype /
+ * caps.snapshot_dtype). Same liveness / unpinned rules as the float calls. */
+int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err);
+int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err);
+int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err);
+int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err);
+
+/* ---- Real weights (ABI v2, additive; docs/RT_MOE_E2E_DESIGN.md) ---------
+ * Typed per-model facts a real-weight executor needs beyond rt_layer_desc.
+ * Rust discovery fills them from config.json and the safetensors index; the
+ * engine never parses JSON. Every pointer is read during
+ * rt_engine_create_weighted only (strings and arrays are copied).
+ *
+ * tensor_naming RT_TENSORS_SAFETENSORS_V1: standard HuggingFace/Safetensors
+ * hybrid-MoE tensor layout under `prefix` (e.g. "language_model."):
+ * model.embed_tokens, model.layers.N.{input_layernorm,
+ * post_attention_layernorm, self_attn.{q,k,v,o}_proj, self_attn.{q,k}_norm,
+ * linear_attn.{in_proj_qkv,in_proj_z,in_proj_a,in_proj_b,conv1d,dt_bias,A_log,
+ * norm,out_proj}, mlp.{gate,switch_mlp.{gate,up,down}_proj,
+ * shared_expert.{gate,up,down}_proj,shared_expert_gate}}, model.norm, lm_head.
+ * Quantized linears are affine: .weight .scales .biases.
+ * Rules: quant bits in {2,3,4,5,6,8}, group in {32,64,128}; every geometry
+ * field > 0 when the corresponding layer kind / mlp kind is present. */
+#define RT_TENSORS_SAFETENSORS_V1 1u
+
+typedef struct rt_quant_rule {
+    const char* module; /* full module path without .weight, e.g. "language_model.model.layers.0.mlp.gate" */
+    uint32_t group_size;
+    uint32_t bits;
+} rt_quant_rule; /* 16 bytes */
+
+typedef struct rt_weights_desc {
+    uint32_t abi_version;      /* RT_ABI_VERSION */
+    uint32_t tensor_naming;    /* RT_TENSORS_* */
+    uint32_t shard_count;
+    uint32_t quant_rule_count;
+    const char* const* shards; /* shard_count absolute .safetensors paths */
+    const rt_quant_rule* quant_rules;
+    const char* prefix;        /* tensor-name prefix, e.g. "language_model." */
+    uint32_t quant_group_size; /* default for modules without a rule */
+    uint32_t quant_bits;
+    float norm_eps;
+    uint32_t attn_output_gate; /* 0/1: q_proj also yields a per-head sigmoid gate */
+    uint32_t attn_qk_norm;     /* 0/1: RMSNorm on q and k per head */
+    uint32_t moe_experts;
+    uint32_t moe_top_k;
+    uint32_t moe_intermediate;
+    uint32_t moe_shared_intermediate; /* 0 = no shared expert */
+    uint32_t moe_norm_topk_prob;      /* 0/1 */
+    uint32_t gd_key_heads;
+    uint32_t gd_value_heads;
+    uint32_t gd_key_dim;
+    uint32_t gd_value_dim;
+    uint32_t gd_conv_kernel;
+    uint32_t tie_embeddings;          /* 0/1 */
+} rt_weights_desc; /* 104 bytes */
+
+/* Like rt_engine_create, with real weights. Requires pool.executor ==
+ * RT_EXECUTOR_MLX, model.weights_manifest != NULL and an engine built with
+ * rt-mlx (else RT_UNSUPPORTED). Loads and checks every tensor before
+ * returning; a missing or mis-shaped tensor is RT_INVALID_ARGUMENT naming it. */
+rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weights_desc* weights,
+                                     const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
+                                     rt_error* err);
+
+/* ---- GPU-resident embedding pool (additive; VisionFeatureCache) --------
+ * rt_embed_ref follows the same pinning and stale-reference rules as
+ * rt_page_ref. Each slot holds up to [max_rows, model.hidden_size] float32
+ * embeddings on-device; host rt_embed_write() or a vision tower writes once
+ * and StepPlans pin handles via rt_submit_with_embeds() only while in flight. */
+int32_t rt_embed_pool_init(rt_engine* engine, uint32_t slot_count, uint32_t max_rows, rt_error* err);
+int32_t rt_embed_alloc(rt_engine* engine, uint32_t count, rt_embed_ref* out, rt_error* err);
+int32_t rt_embed_free(rt_engine* engine, const rt_embed_ref* embeds, uint32_t count, rt_error* err);
+int32_t rt_embed_write(rt_engine* engine, rt_embed_ref embed, uint32_t rows, const float* in,
+                       uint64_t floats, rt_error* err);
+int32_t rt_embed_read(rt_engine* engine, rt_embed_ref embed, uint32_t rows, float* out,
+                      uint64_t floats, rt_error* err);
+int32_t rt_embed_stats_get(const rt_engine* engine, uint32_t* slot_count, uint32_t* max_rows,
+                           uint32_t* free_count, uint32_t* pinned_count, rt_error* err);
+int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
+                              const rt_embed_ref* embeds, uint32_t embed_count,
+                              uint64_t* ticket, rt_error* err);
+
+/* ---- One Mind additions (intake IR-A-ENG-01), additive to ABI v3 ---------
+ * Nothing above this line changed: every v3 struct keeps its size and every
+ * v3 function its meaning. These calls exist so that (a) a failed step says
+ * why, in words, and (b) throughput can be judged from the engine's own
+ * step timeline instead of from a stopwatch around it.
+ *
+ * Clock: every *_ns stamp is nanoseconds on one monotonic clock whose zero is
+ * the engine's creation. Durations are differences on that clock.
+ *
+ * Step timeline, in order:
+ *   submit_ns    rt_submit accepted the plan (validated, pinned, queued)
+ *   start_ns     the worker took the ticket and called the executor
+ *   exec_end_ns  the executor returned
+ *   done_ns      receipt hashed, pins released, ticket marked done
+ *   collect_ns   this collect call
+ * gap_ns is start_ns minus the previous ticket's done_ns: the time the
+ * execution thread sat with nothing to run between two consecutive steps.
+ * On a decode loop that is the host turnaround (callback, wake, collect,
+ * plan, submit), which is what ONE_MIND 3.4.1 S1 asks to be measured.
+ * prev_callback_ns is the share of that gap spent inside rt_complete_fn.
+ * gap_ns is 0 when prev_ticket is 0 (first ticket) or when this ticket was
+ * already queued before the previous one finished (no idle time). */
+#define RT_EXT_STEP_DETAIL 1u
+#define RT_EXT_ENGINE_TIMING 2u
+#define RT_EXT_FAULT 4u
+#define RT_EXT_SUBSTRATE 8u
+/* Bitmask of the RT_EXT_* additions this build provides. */
+uint32_t rt_abi_extensions(void);
+
+typedef struct rt_step_detail {
+    uint64_t ticket;
+    uint64_t prev_ticket; /* ticket the worker ran immediately before; 0 = none */
+    uint64_t submit_ns;
+    uint64_t start_ns;
+    uint64_t exec_end_ns;
+    uint64_t done_ns;
+    uint64_t collect_ns;
+    uint64_t gap_ns;
+    uint64_t prev_callback_ns;
+    uint64_t submit_cost_ns; /* time inside rt_submit: copy, validate, pin */
+    uint64_t receipt_ns;     /* time hashing the step receipt */
+    uint64_t gpu_ns;         /* as rt_step_result.gpu_ns; 0 for CPU executors */
+    uint32_t seq_count;
+    uint32_t failed_seqs;    /* sequences whose status != RT_OK */
+    uint32_t tokens_out;
+    uint32_t queue_depth;    /* tickets ahead of this one when it was queued */
+    /* Why the plan failed. status == plan status. RT_OK with an empty message
+       when every sequence succeeded. For a per-sequence failure the message
+       names the first failing sequence in plan order. */
+    rt_error failure;
+    uint32_t reserved;
+} rt_step_detail; /* 376 bytes */
+
+/* rt_collect plus the step timeline and the failure text. `detail` may be
+ * NULL (then identical to rt_collect). Same consume rule as rt_collect. */
+int32_t rt_collect_detail(rt_engine* engine, uint64_t ticket, rt_step_result* out,
+                          rt_step_detail* detail, rt_error* err);
+
+/* Running totals since engine creation. tokens_out / (now_ns - first submit)
+ * is wall throughput; exec_ns, gap_ns, receipt_ns and queue_wait_ns say where
+ * the wall time went. */
+typedef struct rt_engine_timing {
+    uint64_t now_ns;
+    uint64_t first_submit_ns; /* 0 until the first accepted submit */
+    uint64_t steps;           /* tickets completed */
+    uint64_t steps_failed;    /* completed with status != RT_OK */
+    uint64_t tokens_out;
+    uint64_t exec_ns;
+    uint64_t gpu_ns;
+    uint64_t receipt_ns;
+    uint64_t gap_ns;
+    uint64_t queue_wait_ns;   /* sum of start_ns - submit_ns */
+    uint64_t callback_ns;     /* sum of time inside rt_complete_fn */
+    uint64_t submit_cost_ns;
+    uint64_t collect_wait_ns; /* sum of collect_ns - done_ns */
+} rt_engine_timing; /* 104 bytes */
+
+int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_error* err);
+
+/* Sticky engine fault. An internal invariant that breaks (a queued ticket
+ * that vanished, an unpin that failed) is not survivable: the engine records
+ * the first one, every later rt_submit fails RT_INTERNAL with that text, and
+ * this call returns it. out->status is RT_OK with an empty message on a
+ * healthy engine. Collect still works so in-flight tickets can be drained. */
+int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out);
+
+/* What the engine is running on. Read once at attach time and stored next to
+ * every throughput number: a tokens-per-second figure without its machine is
+ * not reproducible. Fields the platform cannot report are 0 (and say so via
+ * the known mask), never guessed. */
+#define RT_OS_UNKNOWN 0u
+#define RT_OS_LINUX 1u
+#define RT_OS_MACOS 2u
+#define RT_ARCH_UNKNOWN 0u
+#define RT_ARCH_X86_64 1u
+#define RT_ARCH_ARM64 2u
+#define RT_BACKEND_REFERENCE 1u /* CPU reference oracle */
+#define RT_BACKEND_MLX 2u       /* MLX executor compiled in */
+#define RT_SUBSTRATE_KNOWN_CORES 1u
+#define RT_SUBSTRATE_KNOWN_PERF_CORES 2u
+#define RT_SUBSTRATE_KNOWN_MEMORY 4u
+#define RT_SUBSTRATE_KNOWN_CPU_NAME 8u
+
+typedef struct rt_substrate {
+    uint32_t os;             /* RT_OS_* */
+    uint32_t arch;           /* RT_ARCH_* */
+    uint32_t logical_cores;
+    uint32_t perf_cores;     /* performance cores (Apple silicon); 0 if not reported */
+    uint64_t memory_bytes;   /* physical memory */
+    uint32_t page_bytes;     /* VM page size */
+    uint32_t backends;       /* RT_BACKEND_* compiled into this build */
+    uint32_t known;          /* RT_SUBSTRATE_KNOWN_* */
+    uint32_t reserved;
+    char cpu_name[96];       /* NUL-terminated; empty if not reported */
+} rt_substrate; /* 136 bytes */
+
+int32_t rt_substrate_describe(rt_substrate* out, rt_error* err);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#ifdef __cplusplus
+#define RT_STATIC_ASSERT(c, m) static_assert(c, m)
+#else
+#define RT_STATIC_ASSERT(c, m) _Static_assert(c, m)
+#endif
+RT_STATIC_ASSERT(sizeof(rt_error) == 260, "rt_error layout");
+RT_STATIC_ASSERT(sizeof(rt_layer_desc) == 64, "rt_layer_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_tppe_desc) == 88, "rt_tppe_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_injection) == 16, "rt_injection layout");
+RT_STATIC_ASSERT(sizeof(rt_model_desc) == 104, "rt_model_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_pool_desc) == 24, "rt_pool_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_engine_caps) == 72, "rt_engine_caps layout");
+RT_STATIC_ASSERT(sizeof(rt_page_ref) == 8, "rt_page_ref layout");
+RT_STATIC_ASSERT(sizeof(rt_kv_slot_desc) == 24, "rt_kv_slot_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_snapshot_ref) == 8, "rt_snapshot_ref layout");
+RT_STATIC_ASSERT(sizeof(rt_host_ref) == 8, "rt_host_ref layout");
+RT_STATIC_ASSERT(sizeof(rt_embed_ref) == 8, "rt_embed_ref layout");
+RT_STATIC_ASSERT(sizeof(rt_embed_span) == 24, "rt_embed_span layout");
+RT_STATIC_ASSERT(sizeof(rt_sample_spec) == 24, "rt_sample_spec layout");
+RT_STATIC_ASSERT(sizeof(rt_seq_plan) == 96, "rt_seq_plan layout");
+RT_STATIC_ASSERT(sizeof(rt_step_plan) == 88, "rt_step_plan layout");
+RT_STATIC_ASSERT(sizeof(rt_seq_result) == 32, "rt_seq_result layout");
+RT_STATIC_ASSERT(sizeof(rt_step_result) == 120, "rt_step_result layout");
+RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
+RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
+RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_step_detail) == 376, "rt_step_detail layout");
+RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
+RT_STATIC_ASSERT(sizeof(rt_substrate) == 136, "rt_substrate layout");
+
+#endif /* RT_ABI_H */

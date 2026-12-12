@@ -1,0 +1,138 @@
+Intake IR-A-ENG-01: engine core (portable C++), stages I2, I3, I4
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55, native/rt
+Audited 2026-12-12 in a cloud sandbox (Linux x86_64, g++ 13.3). Author of this audit also wrote the
+refactor, so R15 (independent review) is still owed for every line below.
+
+Scope: rt_abi.h, rt_internal.h, rt_executor.h, rt_engine.cpp, rt_plan_validator.*, rt_page_pool.*,
+rt_snapshot_store.*, rt_embed_pool.*, rt_reference_executor.cpp, rt_attention_reference.*,
+rt_position.*, rt_sha256.*, and the eight portable test suites. 29 files, manifest in
+sandbox/engine-core/MANIFEST.sha256.
+Out of scope (own intake records later, they need the Mac): rt_mlx_executor.*, rt_mlx_model_executor.*,
+rt_paged_sdpa.*, rt_paged_attention.metal, rt_metal4_tensorops.*, rt_qmv_rows.*, rt_sampling.h.
+
+--------------------------------------------------------------------------------------------------
+I2  CODE AUDIT
+--------------------------------------------------------------------------------------------------
+Source tests as found: native/rt/tests/run_tests.sh, ASan + UBSan, 8 of 8 suites green in the sandbox.
+
+Severity: S1 loses information a developer needs or hides a wrong result; S2 makes a failure hard to
+act on; S3 hygiene. Disposition: FIXED (in this refactor), ACCEPTED (with reason), OPEN (blocks or
+is carried as a design item).
+
+F1  S1  FIXED    A failed step lost its message. rt_engine::run_ticket caught rt::Failure and "..."
+                 and kept only the status code; rt_collect then returned RT_OK with an empty error.
+                 A step that died inside an executor surfaced as "status 7". Now the text is stored
+                 on the ticket and returned by rt_collect_detail (failure.status, failure.message).
+F2  S1  FIXED    Per-sequence refusals (reference executor seq_precheck) were bare status codes.
+                 SeqOutput gained `error`; the step failure names ticket, plan, sequence index,
+                 seq_id and the reason.
+F3  S1  FIXED    Silent fallback: PagePool and SnapshotStore built without MLX set use_bf16_ = false
+                 when bf16 was requested, so a caller could persist f32 pages believing they were
+                 bf16. Now RT_UNSUPPORTED at construction.
+F4  S1  FIXED    Broken invariants were swallowed. A queued ticket missing from the map was skipped
+                 with `continue` (its in-flight slot leaked forever, later submits RT_BUSY with no
+                 cause). Unpin failures after a step were reduced to RT_INTERNAL with no text. Both
+                 now latch a sticky engine fault: rt_submit refuses with the first fault's text and
+                 rt_engine_fault_get returns it.
+F5  S2  FIXED    Receipt failure zero-filled the receipt and set RT_INTERNAL with no text. Now the
+                 step failure says the receipt is all zero and why.
+F6  S2  FIXED    More than forty messages named no value ("size mismatch", "unknown ticket", "result
+                 seq buffer too small", "max_in_flight plans already in flight", "model: unknown
+                 dtype"). Every one now carries the offending value and the expected one, in one
+                 shape: "<site>: <what is wrong> (<key>=<value>, ...)" (rt::Diag, rt_internal.h).
+F7  S2  FIXED    No message said which ABI function refused. guarded() now prefixes the site.
+F8  S2  FIXED    A message longer than the 256-byte ABI buffer was cut silently. It now ends "...".
+F9  S2  FIXED    rt_engine_destroy dropped uncollected failed tickets without a word. It now prints
+                 one stderr line per dropped failed step and one if the engine ended faulted.
+F10 S1  FIXED    Throughput could not be judged from the engine. rt_step_result.encode_ns is executor
+                 wall time under a misleading name, and nothing recorded queue wait, receipt cost,
+                 submit cost or the idle gap between steps. Added rt_step_detail (per step) and
+                 rt_engine_timing (totals), all on one engine clock. See I3 and the timeline probe.
+F11 S2  OPEN     The sticky-fault paths (F4) have no test: nothing a caller can legitimately do
+                 reaches them. Testing them needs fault injection, which ONE_MIND 0.4 does not
+                 clearly allow. Owner ruling needed; until then the paths are reviewed, not tested.
+F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every decode step copies,
+                 validates, sorts, pins, hashes and unpins the whole block table. Measured here
+                 (timeline/sandbox-linux-x86_64.txt, page_tokens 16, one sequence, -O2, medians of
+                 199 steps, 3 rounds): context 0: 5 to 6 us per step; 1,024: 17 to 18 us; 8,192:
+                 84 to 96 us; 32,768: 303 to 318 us. About 75 us of the 32k figure is the receipt
+                 hash (16.5 KB at about 220 MB/s, scalar SHA-256). The source's real-model drivers
+                 use page_tokens 16 (examples/rt_generate.rs, rt_moe_gates.rs), so this is the table
+                 size they run. Not fixed here: the O(1) fix changes the ABI and the receipt layout
+                 (sequence leases, chained receipts) and must be measured on the Mac first.
+                 Carried as S7 in ONE_MIND 3.4.1.
+F13 S3  ACCEPTED rt_page_pool / rt_snapshot_store / rt_embed_pool carry MLX storage inside
+                 #ifdef RT_HAVE_MLX_EXECUTOR blocks. Those blocks were not touched: they cannot be
+                 compiled in the sandbox, and an unbuilt edit is worse than a known structure. See I3.
+F14 S3  ACCEPTED Synthetic-code check (ONE_MIND 0.4): the reference executor generates q, k, v from a
+                 counter hash. It is a deterministic oracle for the engine shell, pools and plan
+                 contract (0.4 item 4), registered as RT_EXECUTOR_REFERENCE, and is never a model.
+                 No canned answers, mocks or stubs found in the 29 files. No number produced with it
+                 is a throughput result.
+F15 S3  ACCEPTED Test quality: the eight suites check computed outcomes (bit identity across engines,
+                 batch invariance, chunked-prefill continuity, generation and pin rules, receipts).
+                 Two checks assert on message text (non-empty; contains "MLX"); none pin wording.
+F16 S3  ACCEPTED Unsafe constructs: raw pointers at the C ABI only, all null-checked; no reinterpret
+                 casts of caller memory beyond memcpy; ASan + UBSan clean on all suites.
+F17 S3  OPEN     rt_complete_fn runs on the execution thread. A slow callback delays the next step.
+                 Now measured (prev_callback_ns, callback_ns); moving it off-thread is S2/S3 work.
+
+--------------------------------------------------------------------------------------------------
+I3  STRUCTURE AND SYSTEMS AUDIT (contract)
+--------------------------------------------------------------------------------------------------
+Boundary. rt_abi.h is the only contract between the Rust control plane and the C++ engine: plain C,
+fixed-width fields, every struct size pinned by a static assert. Rust owns policy; C++ owns bytes.
+
+Inputs. A model descriptor (per-layer kinds: full and sliding attention, gated-delta, Mamba2,
+MLP-only; MLP kinds dense and MoE; position NoPE, RoPE, TPPE; KV sharing; injections), a pool
+descriptor, then step plans. A plan names sequences, their query tokens, a block table of page refs,
+snapshot refs, sampling specs, drafts and embed spans.
+
+Outputs. Per step: tokens per sequence, optional logits, a status per sequence and for the plan, a
+SHA-256 receipt over ABI version, weights hash, canonical plan bytes and outputs, and (added) the
+step timeline and the failure text.
+
+Invariants. Exact-prefix identity (first_position == context_len). Generation-tagged refs: a stale
+ref is refused, never read. Pages and snapshots named by an in-flight plan are pinned. A plan is
+copied at submit; caller buffers are reusable on return. A failed plan still completes and is
+collected. Same plan on same inputs gives the same receipt; timings and failure text are not part
+of the receipt.
+
+Concurrency. One mutex guards all bookkeeping. One worker thread runs tickets FIFO without the mutex;
+pins make that safe. The callback fires after `done` is set, outside the mutex. max_in_flight 1 to 3
+counts tickets from submit to collect.
+
+Failure modes. Refused at the call (RT_INVALID_ARGUMENT, RT_STALE_REF, RT_OUT_OF_PAGES, RT_BUSY,
+RT_UNSUPPORTED, RT_SHUTDOWN, RT_UNKNOWN_TICKET, RT_NOT_READY): err carries site, field, values.
+Refused inside a step: plan and sequence status plus failure text at collect. Broken invariant:
+sticky fault. Destroy with uncollected failures: stderr.
+
+Persistence and crash behaviour. None in this component: pages and snapshots live in memory; export
+and import are byte-exact calls for the store tiers (separate intake).
+
+Coupling found. (a) Pools embed MLX arrays behind #ifdef (F13): a second backend (Metal-native
+buffers, CUDA) means a second set of #ifdefs. The clean shape is a storage interface the pool
+bookkeeping calls. Deferred to the MLX executor intake, where it can be built and timed.
+(b) validate_model lives in rt_reference_executor.cpp although every executor uses it.
+(c) The engine shell re-derives per-plan pins from the full block table every step (F12).
+
+Fit with ONE_MIND 3.4. The descriptor already expresses four of the six required families at the
+layer level (attention, sliding, HGDN, Mamba2, MoE as an MLP kind). It cannot yet express a looped
+model (one block applied repeatedly in depth) or a hyperbolic layer; both need a new layer kind with
+its own oracle (3.4 item 2). The MoE feed-forward is a label here: the oracle does not route experts.
+
+--------------------------------------------------------------------------------------------------
+I4  LANGUAGE CERTIFICATION
+--------------------------------------------------------------------------------------------------
+rt_abi.h                         C. It is the boundary; any other language would force a binding
+                                 generator inside the model boundary. Stays C.
+Engine shell, pools, validator   C++20. They own GPU-adjacent bytes and must link Metal, MLX and
+                                 later CUDA objects directly. Rust here would put an FFI hop between
+                                 the pool and the kernels that read it; the gain (memory safety) is
+                                 bought instead with ASan + UBSan on every suite. Stays C++.
+CPU reference oracle             C++20, same reason: it shares the pool and plan types it is the
+                                 oracle for.
+SHA-256                          C++20, self-contained (no dependency inside the boundary).
+Tests                            C++20 plus bash runners. No Python, no JSON anywhere in the
+                                 component (G-BND-1 holds for native/rt).
+Not certified here               Metal Shading Language and the MLX-linked sources (out of scope).

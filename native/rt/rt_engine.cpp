@@ -1,0 +1,1193 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_engine.cpp.
+// Intake IR-A-ENG-01 (ONE_MIND.md 4.6). Refactored at intake: failures keep
+// their text end to end, broken invariants latch a sticky fault, and every
+// step carries a timeline (rt_step_detail). The v3 ABI is unchanged.
+//
+// rt_engine.cpp — C ABI implementation of the v3 runtime engine.
+//
+// Threading model
+//  - One engine mutex (`mu`) guards every piece of mutable engine state:
+//    the page pool and snapshot store bookkeeping, the ticket map, the queue,
+//    the counters, the timing totals, the fault and the shutting_down flag.
+//  - One worker thread pops tickets in FIFO order and runs the executor
+//    WITHOUT holding the mutex. That is safe because every page and snapshot
+//    the plan names is pinned for the duration (pinned slots cannot be freed,
+//    copied, spilled or restored over), and the Ticket object itself is only
+//    touched by the worker until `done` is set under the mutex.
+//  - The completion callback is invoked by the worker after releasing the
+//    mutex, so a callback that (illegally) re-entered the engine, or a caller
+//    collecting from another thread, cannot deadlock against it.
+//
+// Failure rules (ONE_MIND.md R-rule "fail loud")
+//  - No catch block drops a message. A failure inside a step is stored on the
+//    ticket and returned by rt_collect_detail; rt_collect still reports the
+//    status code as ABI v3 specifies.
+//  - Messages follow rt::Diag: "<site>: <what is wrong> (<key>=<value>, ...)".
+//  - A broken internal invariant is not survivable. The first one is latched
+//    as the engine fault, every later rt_submit fails with it, and
+//    rt_engine_fault_get returns it.
+#include "rt_abi.h"
+#include "rt_executor.h"
+#include "rt_internal.h"
+#ifdef RT_HAVE_MLX_EXECUTOR
+#include "rt_mlx_executor.h"
+#include "rt_mlx_model_executor.h"
+#endif
+#include "rt_embed_pool.h"
+#include "rt_page_pool.h"
+#include "rt_plan_validator.h"
+#include "rt_sha256.h"
+#include "rt_snapshot_store.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using rt::Diag;
+
+struct Ticket {
+    rt::OwnedPlan plan;
+    std::vector<rt_page_ref> pinned_pages;      // deduplicated block-table refs
+    std::vector<rt_snapshot_ref> pinned_snaps;  // deduplicated non-zero snapshot refs
+    std::vector<rt_embed_ref> pinned_embeds;    // deduplicated embed refs
+    rt::ExecOutput out;                         // one SeqOutput per plan sequence once done
+    int32_t status = RT_OK;
+    std::string failure;                        // why status != RT_OK; empty when RT_OK
+    uint32_t failed_seqs = 0;
+    bool done = false;  // guarded by rt_engine::mu
+    uint64_t encode_ns = 0;  // executor wall time (ABI v3 name; == exec_end_ns - start_ns)
+    std::array<uint8_t, 32> receipt{};
+    // Step timeline (rt_step_detail), engine clock.
+    uint64_t prev_ticket = 0;
+    uint64_t submit_ns = 0;
+    uint64_t start_ns = 0;
+    uint64_t exec_end_ns = 0;
+    uint64_t done_ns = 0;
+    uint64_t gap_ns = 0;
+    uint64_t prev_callback_ns = 0;
+    uint64_t submit_cost_ns = 0;
+    uint64_t receipt_ns = 0;
+    uint32_t tokens_out = 0;
+    uint32_t queue_depth = 0;
+};
+
+bool is_pow2(uint32_t v) { return v != 0 && (v & (v - 1)) == 0; }
+
+// ABI v2: one validator shared with the executor (rt_executor.h).
+void validate_model_desc(const rt_model_desc& m) { rt::validate_model(m); }
+
+void validate_pool_desc(const rt_pool_desc& p) {
+    using rt::fail;
+    if (!is_pow2(p.page_tokens))
+        fail(RT_INVALID_ARGUMENT, Diag("pool.page_tokens: must be a power of two").kv("got", p.page_tokens));
+    if (p.page_count == 0) fail(RT_INVALID_ARGUMENT, "pool.page_count: must be > 0 (got=0)");
+    if (p.max_in_flight == 0 || p.max_in_flight > rt::kMaxInFlight)
+        fail(RT_INVALID_ARGUMENT, Diag("pool.max_in_flight: out of range")
+                                      .kv("got", p.max_in_flight)
+                                      .kv("min", 1)
+                                      .kv("max", rt::kMaxInFlight));
+#ifdef RT_HAVE_MLX_EXECUTOR
+    if (p.executor != RT_EXECUTOR_REFERENCE && p.executor != RT_EXECUTOR_MLX)
+        fail(RT_INVALID_ARGUMENT, Diag("pool.executor: unknown executor")
+                                      .kv("got", p.executor)
+                                      .kv("known", "1=REFERENCE,2=MLX"));
+#else
+    if (p.executor == RT_EXECUTOR_MLX)
+        fail(RT_UNSUPPORTED, "pool.executor: MLX executor not compiled into this engine (build with rt-mlx)");
+    if (p.executor != RT_EXECUTOR_REFERENCE)
+        fail(RT_INVALID_ARGUMENT, Diag("pool.executor: unknown executor")
+                                      .kv("got", p.executor)
+                                      .kv("known", "1=REFERENCE"));
+#endif
+}
+
+// Owned copy of the model descriptor. The rt_model_desc `desc` points into
+// `layers` and `manifest`, which outlive every user of `desc`.
+struct ModelCopy {
+    std::vector<rt_layer_desc> layers;
+    std::vector<rt_injection> injections;
+    std::string manifest;
+    bool has_manifest = false;
+    rt_tppe_desc tppe{};
+    bool has_tppe = false;
+    rt_model_desc desc{};
+
+    explicit ModelCopy(const rt_model_desc& m)
+        : layers(m.layers, m.layers + m.layer_count),
+          injections(m.injections ? m.injections : nullptr,
+                     m.injections ? m.injections + m.injection_count : nullptr),
+          manifest(m.weights_manifest ? m.weights_manifest : ""),
+          has_manifest(m.weights_manifest != nullptr),
+          tppe(m.tppe ? *m.tppe : rt_tppe_desc{}),
+          has_tppe(m.tppe != nullptr),
+          desc(m) {
+        desc.layers = layers.data();
+        desc.weights_manifest = has_manifest ? manifest.c_str() : nullptr;
+        desc.tppe = has_tppe ? &tppe : nullptr;
+        desc.injections = injections.empty() ? nullptr : injections.data();
+    }
+    ModelCopy(const ModelCopy&) = delete;
+    ModelCopy& operator=(const ModelCopy&) = delete;
+};
+
+// Builds the executor from already-validated descriptors (rt_engine_create
+// validates first); the executor may still reject the model (RT_UNSUPPORTED).
+// `weights` non-NULL selects the real-weight MLX executor
+// (rt_engine_create_weighted has already checked executor == MLX).
+std::unique_ptr<rt::Executor> build_executor(const rt_model_desc& model, const rt_pool_desc& pool,
+                                             const rt_weights_desc* weights) {
+#ifdef RT_HAVE_MLX_EXECUTOR
+    auto exec = weights ? rt::make_mlx_model_executor(model, *weights, pool.page_tokens)
+        : pool.executor == RT_EXECUTOR_MLX
+        ? rt::make_mlx_executor(model, pool.page_tokens)
+        : rt::make_reference_executor(model, pool.page_tokens);
+#else
+    if (weights) rt::fail(RT_UNSUPPORTED, "real-weight executor not compiled into this engine (build with rt-mlx)");
+    auto exec = rt::make_reference_executor(model, pool.page_tokens);
+#endif
+    if (!exec) rt::fail(RT_INTERNAL, Diag("executor factory returned NULL").kv("executor", pool.executor));
+    return exec;
+}
+
+// Text of the exception being handled. Call only inside a catch block.
+std::string current_exception_text() noexcept {
+    try {
+        throw;
+    } catch (const rt::Failure& e) {
+        try {
+            return std::string(rt::status_name(e.status)) + ": " + e.what();
+        } catch (...) {
+            return "RT failure (message lost: out of host memory)";
+        }
+    } catch (const std::bad_alloc&) {
+        return "out of host memory";
+    } catch (const std::exception& e) {
+        try {
+            return std::string("unexpected exception: ") + e.what();
+        } catch (...) {
+            return "unexpected exception (message lost: out of host memory)";
+        }
+    } catch (...) {
+        return "non-standard exception (no message available)";
+    }
+}
+
+int32_t current_exception_status() noexcept {
+    try {
+        throw;
+    } catch (const rt::Failure& e) {
+        return e.status;
+    } catch (...) {
+        return RT_INTERNAL;
+    }
+}
+
+}  // namespace
+
+struct rt_engine {
+    using Clock = std::chrono::steady_clock;
+
+    // Declared first so `model.desc` stays valid for the executor's lifetime.
+    ModelCopy model;
+    rt_pool_desc pool_desc;
+    rt::ModelShape shape;
+    rt::KvLayout layout;
+    std::unique_ptr<rt::Executor> executor;
+    rt::PagePool pages;
+    rt::SnapshotStore snapshots;
+    rt::EmbedPool embeds;
+    rt_complete_fn on_complete;
+    void* ctx;
+    const Clock::time_point epoch = Clock::now();  // zero of every *_ns stamp
+
+    mutable std::mutex mu;
+    std::condition_variable cv;
+    std::deque<uint64_t> queue;
+    std::unordered_map<uint64_t, Ticket> tickets;  // node-based: refs survive rehash
+    uint64_t next_ticket = 1;
+    // in_flight counts a ticket from a successful rt_submit until it is
+    // collected. Completed-but-uncollected tickets keep their slot, so the
+    // caller cannot outrun its own collection by more than max_in_flight.
+    uint32_t in_flight = 0;
+    uint64_t submitted = 0;
+    uint64_t completed = 0;
+    uint64_t rejected = 0;
+    bool shutting_down = false;
+    rt_engine_timing timing{};  // running totals; now_ns filled on read
+    std::string fault;          // first broken invariant; empty on a healthy engine
+
+    std::thread worker;  // started last, joined by rt_engine_destroy
+
+    rt_engine(const rt_model_desc& m, const rt_pool_desc& p, rt_complete_fn cb, void* c,
+              const rt_weights_desc* weights = nullptr)
+        : model(m),
+          pool_desc(p),
+          shape(),
+          layout(),
+          executor(build_executor(model.desc, pool_desc, weights)),
+          pages(p.page_count, p.host_page_count, executor->page_floats(), weights != nullptr),
+          snapshots(p.snapshot_count, executor->snapshot_floats(), weights != nullptr),
+          embeds(0, 0, model.desc.hidden_size),
+          on_complete(cb),
+          ctx(c) {
+        shape = rt::model_shape(model.desc);
+        layout = rt::kv_layout(model.desc, p.page_tokens);
+        if (layout.page_floats() != executor->page_floats())
+            rt::fail(RT_INTERNAL, Diag("engine: executor page size disagrees with the KV layout")
+                                      .kv("executor_page_floats", executor->page_floats())
+                                      .kv("layout_page_floats", layout.page_floats()));
+        worker = std::thread([this] { worker_loop(); });
+    }
+
+    ~rt_engine() {
+        // rt_engine_destroy joins first; this is a backstop for any path that
+        // deletes an engine whose worker is still running.
+        stop_worker();
+    }
+
+    uint64_t now_ns() const noexcept {
+        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - epoch).count());
+    }
+
+    // Latches the first broken invariant. Caller holds `mu`.
+    void set_fault_locked(const std::string& what) noexcept {
+        if (!fault.empty()) return;
+        try {
+            fault = what;
+        } catch (...) {
+            // The latch itself must not be lost to an allocation failure.
+            try {
+                fault.assign("engine fault (text lost: out of host memory)");
+            } catch (...) {
+            }
+        }
+    }
+
+    void stop_worker() noexcept {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            shutting_down = true;
+        }
+        cv.notify_all();
+        if (worker.joinable()) worker.join();
+    }
+
+    void worker_loop() noexcept {
+        uint64_t prev_id = 0;       // last ticket this worker ran
+        uint64_t prev_done_ns = 0;  // its done_ns
+        uint64_t prev_cb_ns = 0;    // time its completion callback took
+        for (;;) {
+            uint64_t id = 0;
+            Ticket* t = nullptr;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                timing.callback_ns += prev_cb_ns;
+                cv.wait(lk, [this] { return !queue.empty() || shutting_down; });
+                if (queue.empty()) return;  // shutting down and fully drained
+                id = queue.front();
+                queue.pop_front();
+                auto it = tickets.find(id);
+                if (it == tickets.end()) {
+                    // Queued tickets are erased only by rt_collect after `done`.
+                    // Reaching here means the ticket map was corrupted; its
+                    // in-flight slot can no longer be released.
+                    set_fault_locked(Diag("worker: queued ticket is missing from the ticket map")
+                                         .kv("ticket", id)
+                                         .kv("in_flight", in_flight)
+                                         .str());
+                    prev_cb_ns = 0;
+                    continue;
+                }
+                t = &it->second;
+                t->start_ns = now_ns();
+                t->prev_ticket = prev_id;
+                if (prev_id != 0) {
+                    t->gap_ns = t->start_ns - prev_done_ns;
+                    t->prev_callback_ns = prev_cb_ns;
+                    timing.gap_ns += t->gap_ns;
+                }
+                timing.queue_wait_ns += t->start_ns - t->submit_ns;
+            }
+
+            // --- Unlocked: only this thread touches *t until done is set. ---
+            run_ticket(id, *t);
+
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                // Unpin pages, snapshots and embeds independently so a failure
+                // in one never leaves the others pinned. An unpin can only fail
+                // if a pin this plan holds was lost: that is a broken invariant.
+                unpin_locked(id, *t, "pages", [&] { pages.unpin(t->pinned_pages); });
+                unpin_locked(id, *t, "snapshots", [&] { snapshots.unpin(t->pinned_snaps); });
+                unpin_locked(id, *t, "embeds", [&] { embeds.unpin(t->pinned_embeds); });
+                t->pinned_pages.clear();
+                t->pinned_snaps.clear();
+                t->pinned_embeds.clear();
+                t->done_ns = now_ns();
+                t->done = true;
+                ++completed;
+                ++timing.steps;
+                if (t->status != RT_OK) ++timing.steps_failed;
+                timing.tokens_out += t->tokens_out;
+                timing.exec_ns += t->exec_end_ns - t->start_ns;
+                timing.gpu_ns += t->out.gpu_ns;
+                timing.receipt_ns += t->receipt_ns;
+                prev_id = id;
+                prev_done_ns = t->done_ns;
+            }
+            // `t` may be collected and erased from here on: do not touch it.
+            // Never invoke the callback while holding the mutex.
+            prev_cb_ns = 0;
+            if (on_complete) {
+                const uint64_t cb_start = now_ns();
+                on_complete(ctx, id);
+                prev_cb_ns = now_ns() - cb_start;
+            }
+        }
+    }
+
+    // Caller holds `mu`.
+    template <typename Fn>
+    void unpin_locked(uint64_t id, Ticket& t, const char* what, Fn&& fn) noexcept {
+        try {
+            fn();
+        } catch (...) {
+            std::string text;
+            try {
+                text = Diag("worker: unpin failed after the step; pins may be leaked")
+                           .kv("ticket", id)
+                           .kv("pool", what)
+                           .kv("cause", current_exception_text())
+                           .str();
+            } catch (...) {
+            }
+            set_fault_locked(text.empty() ? std::string("worker: unpin failed after the step") : text);
+            if (t.status == RT_OK) {
+                t.status = RT_INTERNAL;
+                t.failure = fault;
+            }
+        }
+    }
+
+    // "ticket 12 plan 99" — the identity every step failure starts with.
+    static std::string step_name(uint64_t id, const Ticket& t) {
+        return "ticket " + std::to_string(id) + " plan " + std::to_string(t.plan.plan_id);
+    }
+
+    void run_ticket(uint64_t id, Ticket& t) noexcept {
+        bool threw = true;  // cleared once execute() and its shape check pass
+        try {
+            executor->execute(t.plan, pages, snapshots, embeds, t.out);
+            if (t.out.seqs.size() != t.plan.seqs.size())
+                rt::fail(RT_INTERNAL, Diag("executor returned the wrong number of sequences")
+                                          .kv("got", t.out.seqs.size())
+                                          .kv("plan_seq_count", t.plan.seqs.size()));
+            threw = false;
+            // An executor may reject individual sequences (e.g. draft_count > 0
+            // -> RT_UNSUPPORTED) without throwing. The plan status is then the
+            // first failing sequence's status in plan order; other sequences
+            // keep their outputs.
+            for (size_t i = 0; i < t.out.seqs.size(); ++i) {
+                const rt::SeqOutput& s = t.out.seqs[i];
+                t.tokens_out += uint32_t(s.tokens.size());
+                if (s.status == RT_OK) continue;
+                if (t.failed_seqs++ == 0) {
+                    t.status = s.status;
+                    t.failure = step_name(id, t) + " seq[" + std::to_string(i) + "] seq_id=" +
+                                std::to_string(s.seq_id) + ": " +
+                                (s.error.empty() ? std::string(rt::status_name(s.status)) +
+                                                       " (executor gave no reason)"
+                                                 : s.error);
+                }
+            }
+        } catch (...) {
+            t.status = current_exception_status();
+            const std::string cause = current_exception_text();
+            try {
+                t.failure = step_name(id, t) + ": executor failed: " + cause;
+            } catch (...) {
+                t.failure.clear();  // reported below as a lost message, never as success
+            }
+        }
+        t.exec_end_ns = now_ns();
+        t.encode_ns = t.exec_end_ns - t.start_ns;
+
+        if (threw) {
+            // A plan whose execution threw reports one empty result per
+            // sequence carrying the plan status, so collect and the receipt
+            // see the same shape (partial executor output is discarded).
+            t.tokens_out = 0;
+            t.failed_seqs = uint32_t(t.plan.seqs.size());
+            try {
+                const uint64_t gpu = t.out.gpu_ns;
+                t.out = rt::ExecOutput{};
+                t.out.gpu_ns = gpu;
+                t.out.seqs.resize(t.plan.seqs.size());
+                for (size_t i = 0; i < t.plan.seqs.size(); ++i) {
+                    t.out.seqs[i].seq_id = t.plan.seqs[i].seq_id;
+                    t.out.seqs[i].status = t.status;
+                }
+            } catch (...) {
+                t.out.seqs.clear();
+                try {
+                    t.failure += "; per-sequence results dropped: out of host memory";
+                } catch (...) {
+                }
+            }
+        }
+
+        const uint64_t receipt_start = now_ns();
+        try {
+            t.receipt = compute_receipt(t);
+        } catch (...) {
+            t.receipt.fill(0);
+            if (t.status == RT_OK) {
+                t.status = RT_INTERNAL;
+                try {
+                    t.failure = step_name(id, t) + ": receipt hashing failed, receipt is all zero: " +
+                                current_exception_text();
+                } catch (...) {
+                    t.failure.clear();
+                }
+            }
+        }
+        t.receipt_ns = now_ns() - receipt_start;
+    }
+
+    // Receipt layout (all little-endian):
+    //   "rt-receipt-v1" (13 bytes), u32 RT_ABI_VERSION, weights_sha256[32],
+    //   canonical_bytes(plan), u32 ticket status, then per output sequence in
+    //   plan order: u64 seq_id, u32 status, u64 token count, u32 per token.
+    // Input page/snapshot generations are part of canonical_bytes(plan).
+    // Timings and failure text are NOT part of the receipt: two runs of the
+    // same plan on the same inputs give the same receipt (G-DET).
+    std::array<uint8_t, 32> compute_receipt(const Ticket& t) const {
+        rt::Sha256 h;
+        static const char kTag[] = "rt-receipt-v1";
+        h.update(kTag, sizeof(kTag) - 1);
+        h.update_u32(RT_ABI_VERSION);
+        h.update(model.desc.weights_sha256, sizeof(model.desc.weights_sha256));
+        const std::vector<uint8_t> plan_bytes = rt::canonical_bytes(t.plan);
+        h.update(plan_bytes.data(), plan_bytes.size());
+        h.update_u32(uint32_t(t.status));
+        for (const rt::SeqOutput& s : t.out.seqs) {
+            h.update_u64(s.seq_id);
+            h.update_u32(uint32_t(s.status));
+            h.update_u64(uint64_t(s.tokens.size()));
+            for (uint32_t tok : s.tokens) h.update_u32(tok);
+        }
+        return h.finish();
+    }
+};
+
+namespace {
+
+// Runs `fn`, converts every exception to an RT_* status and writes
+// "<site>: <message>" to `err`. `site` is the ABI function name.
+template <typename Fn>
+int32_t guarded(rt_error* err, const char* site, Fn&& fn) noexcept {
+    try {
+        fn();
+        rt::clear_error(err);
+        return RT_OK;
+    } catch (...) {
+        const int32_t status = current_exception_status();
+        std::string text;
+        try {
+            // An rt::Failure already says what is wrong; other exceptions get
+            // their kind spelled out by current_exception_text().
+            try {
+                throw;
+            } catch (const rt::Failure& e) {
+                text = std::string(site) + ": " + e.what();
+            } catch (...) {
+                text = std::string(site) + ": " + current_exception_text();
+            }
+        } catch (...) {
+            rt::write_error(err, status, site);
+            return status;
+        }
+        rt::write_error(err, status, text.c_str());
+        return status;
+    }
+}
+
+int32_t null_arg(rt_error* err, const char* site, const char* arg) noexcept {
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "%s: %s is NULL", site, arg);
+    rt::write_error(err, RT_INVALID_ARGUMENT, buf);
+    return RT_INVALID_ARGUMENT;
+}
+
+template <typename Ref>
+void sort_unique(std::vector<Ref>& v) {
+    auto key = [](const Ref& r) { return (uint64_t(r.index) << 32) | r.generation; };
+    std::sort(v.begin(), v.end(), [&](const Ref& a, const Ref& b) { return key(a) < key(b); });
+    v.erase(std::unique(v.begin(), v.end(),
+                        [&](const Ref& a, const Ref& b) { return key(a) == key(b); }),
+            v.end());
+}
+
+}  // namespace
+
+extern "C" {
+
+uint32_t rt_abi_version(void) { return RT_ABI_VERSION; }
+
+uint32_t rt_abi_extensions(void) {
+    return RT_EXT_STEP_DETAIL | RT_EXT_ENGINE_TIMING | RT_EXT_FAULT | RT_EXT_SUBSTRATE;
+}
+
+const char* rt_version(void) { return "rt-engine 0.2.0 (PROPOSED; one-mind intake IR-A-ENG-01)"; }
+
+rt_engine* rt_engine_create(const rt_model_desc* model, const rt_pool_desc* pool,
+                            rt_complete_fn on_complete, void* ctx, rt_error* err) {
+    static const char kSite[] = "rt_engine_create";
+    if (!model) { null_arg(err, kSite, "model"); return nullptr; }
+    if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
+    rt_engine* engine = nullptr;
+    const int32_t st = guarded(err, kSite, [&] {
+        // Validate before constructing anything: ModelCopy dereferences
+        // model->layers, which is only safe once the descriptor is checked.
+        validate_model_desc(*model);
+        validate_pool_desc(*pool);
+        // The worker thread starts as the last step of the constructor, so a
+        // throwing constructor never leaves a running thread behind.
+        engine = new rt_engine(*model, *pool, on_complete, ctx);
+    });
+    return st == RT_OK ? engine : nullptr;
+}
+
+rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weights_desc* weights,
+                                     const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
+                                     rt_error* err) {
+    static const char kSite[] = "rt_engine_create_weighted";
+    if (!model) { null_arg(err, kSite, "model"); return nullptr; }
+    if (!weights) { null_arg(err, kSite, "weights"); return nullptr; }
+    if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
+    rt_engine* engine = nullptr;
+    const int32_t st = guarded(err, kSite, [&] {
+        validate_model_desc(*model);
+        validate_pool_desc(*pool);
+        if (pool->executor != RT_EXECUTOR_MLX)
+            rt::fail(RT_UNSUPPORTED, Diag("pool.executor: real weights need RT_EXECUTOR_MLX")
+                                         .kv("got", pool->executor)
+                                         .kv("need", RT_EXECUTOR_MLX));
+        engine = new rt_engine(*model, *pool, on_complete, ctx, weights);
+    });
+    return st == RT_OK ? engine : nullptr;
+}
+
+void rt_engine_destroy(rt_engine* engine) {
+    if (!engine) return;
+    // The worker drains already-queued tickets (their callbacks still fire),
+    // then exits; uncollected tickets are dropped with the engine.
+    engine->stop_worker();
+    // A failure nobody collected must not vanish with the engine.
+    for (const auto& kv : engine->tickets) {
+        const Ticket& t = kv.second;
+        if (t.done && t.status != RT_OK) {
+            std::fprintf(stderr, "rt_engine_destroy: dropping uncollected failed step: %s (status=%s)\n",
+                         t.failure.empty() ? "no message" : t.failure.c_str(), rt::status_name(t.status));
+        }
+    }
+    if (!engine->fault.empty())
+        std::fprintf(stderr, "rt_engine_destroy: engine ended faulted: %s\n", engine->fault.c_str());
+    delete engine;
+}
+
+int32_t rt_engine_describe(const rt_engine* engine, rt_engine_caps* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_describe";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        rt_engine_caps c{};
+        c.abi_version = RT_ABI_VERSION;
+        c.layer_count = engine->model.desc.layer_count;
+        c.attention_layers = engine->shape.attention_layers;
+        c.recurrent_layers = engine->shape.recurrent_layers;
+        for (uint32_t i = 0; i < engine->model.desc.layer_count; ++i) {
+            const rt_layer_desc& l = engine->model.desc.layers[i];
+            c.max_kv_heads = std::max(c.max_kv_heads, l.kv_heads);
+            c.max_head_dim = std::max(c.max_head_dim, l.head_dim);
+        }
+        c.page_tokens = engine->pool_desc.page_tokens;
+        c.page_count = engine->pool_desc.page_count;
+        c.snapshot_count = engine->pool_desc.snapshot_count;
+        c.determinism_modes = engine->executor->determinism_modes();
+        c.max_in_flight = engine->pool_desc.max_in_flight;
+        c.executor = engine->pool_desc.executor;
+        c.page_bytes = engine->executor->page_floats() * (engine->pages.is_bf16() ? 2u : 4u);
+        c.snapshot_bytes = engine->executor->snapshot_floats() * (engine->snapshots.is_bf16() ? 2u : 4u);
+        c.page_dtype = engine->pages.dtype();
+        c.snapshot_dtype = engine->snapshots.dtype();
+        *out = c;
+    });
+}
+
+int32_t rt_engine_stats_get(const rt_engine* engine, rt_engine_stats* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_stats_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        rt_engine_stats s{};
+        s.in_flight = engine->in_flight;
+        s.pages_free = engine->pages.free_count();
+        s.pages_used = engine->pages.used_count();
+        s.pages_pinned = engine->pages.pinned_count();
+        s.host_slots_free = engine->pages.host_free_count();
+        s.snapshots_free = engine->snapshots.free_count();
+        s.submitted = engine->submitted;
+        s.completed = engine->completed;
+        s.rejected = engine->rejected;
+        *out = s;
+    });
+}
+
+int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_timing_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *out = engine->timing;
+        out->now_ns = engine->now_ns();
+    });
+}
+
+int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out) {
+    if (!engine) return null_arg(out, "rt_engine_fault_get", "engine");
+    if (!out) return RT_INVALID_ARGUMENT;
+    std::lock_guard<std::mutex> lk(engine->mu);
+    if (engine->fault.empty()) {
+        rt::clear_error(out);
+    } else {
+        rt::write_error(out, RT_INTERNAL, engine->fault.c_str());
+    }
+    return RT_OK;
+}
+
+static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_plan* plan,
+                           const rt_embed_ref* embeds, uint32_t embed_count, uint64_t* ticket,
+                           rt_error* err) {
+    if (!engine) return null_arg(err, site, "engine");
+    if (!plan) return null_arg(err, site, "plan");
+    if (!ticket) return null_arg(err, site, "ticket");
+    if (embed_count > 0 && !embeds) return null_arg(err, site, "embeds");
+    const uint64_t entered_ns = engine->now_ns();
+    return guarded(err, site, [&] {
+        Ticket t;
+        t.plan = rt::copy_plan(*plan);
+        const rt::PoolShape ps{engine->pool_desc.page_tokens, engine->pool_desc.page_count,
+                               engine->pool_desc.snapshot_count};
+        rt::validate_plan(t.plan, engine->shape, ps);
+        if ((t.plan.mode & engine->executor->determinism_modes()) == 0)
+            rt::fail(RT_UNSUPPORTED, Diag("plan.mode: not supported by this executor")
+                                         .kv("plan_id", t.plan.plan_id)
+                                         .kv("mode", t.plan.mode)
+                                         .kv("executor_modes", engine->executor->determinism_modes()));
+
+        t.pinned_pages = t.plan.block_table;
+        sort_unique(t.pinned_pages);
+        for (const rt_seq_plan& s : t.plan.seqs) {
+            if (s.snapshot_in.generation != 0) t.pinned_snaps.push_back(s.snapshot_in);
+            if (s.snapshot_out.generation != 0) t.pinned_snaps.push_back(s.snapshot_out);
+        }
+        sort_unique(t.pinned_snaps);
+        if (embed_count > 0) {
+            t.pinned_embeds.assign(embeds, embeds + embed_count);
+        }
+        for (const rt_embed_span& sp : t.plan.embed_spans) {
+            t.pinned_embeds.push_back(sp.embed);
+        }
+        sort_unique(t.pinned_embeds);
+
+        std::unique_lock<std::mutex> lk(engine->mu);
+        if (engine->shutting_down)
+            rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("plan_id", t.plan.plan_id));
+        if (!engine->fault.empty())
+            rt::fail(RT_INTERNAL, "engine faulted, refusing new plans; first fault: " + engine->fault);
+        if (engine->in_flight >= engine->pool_desc.max_in_flight) {
+            ++engine->rejected;
+            rt::fail(RT_BUSY, Diag("in-flight limit reached; collect a finished ticket first")
+                                  .kv("plan_id", t.plan.plan_id)
+                                  .kv("in_flight", engine->in_flight)
+                                  .kv("max_in_flight", engine->pool_desc.max_in_flight));
+        }
+        for (const rt_page_ref& p : t.pinned_pages) engine->pages.check(p);
+        for (const rt_snapshot_ref& s : t.pinned_snaps) engine->snapshots.check(s);
+        for (const rt_embed_ref& e : t.pinned_embeds) engine->embeds.check(e);
+        for (size_t i = 0; i < t.plan.embed_spans.size(); ++i) {
+            const rt_embed_span& sp = t.plan.embed_spans[i];
+            const uint32_t active = engine->embeds.active_rows(sp.embed);
+            if (uint64_t(sp.embed_row) + sp.rows > active) {
+                rt::fail(RT_INVALID_ARGUMENT,
+                         Diag("plan.embed_spans[" + std::to_string(i) +
+                              "]: [embed_row, +rows) exceeds the rows written to the embed slot")
+                             .kv("embed_row", sp.embed_row)
+                             .kv("rows", sp.rows)
+                             .kv("active_rows", active)
+                             .kv("embed_index", sp.embed.index));
+            }
+        }
+
+        const uint64_t id = engine->next_ticket;
+        auto it = engine->tickets.emplace(id, std::move(t)).first;
+        Ticket& tk = it->second;
+        try {
+            engine->pages.pin(tk.pinned_pages);
+            try {
+                engine->snapshots.pin(tk.pinned_snaps);
+            } catch (...) {
+                engine->pages.unpin(tk.pinned_pages);
+                throw;
+            }
+            try {
+                engine->embeds.pin(tk.pinned_embeds);
+            } catch (...) {
+                engine->snapshots.unpin(tk.pinned_snaps);
+                engine->pages.unpin(tk.pinned_pages);
+                throw;
+            }
+            try {
+                engine->queue.push_back(id);
+            } catch (...) {
+                engine->embeds.unpin(tk.pinned_embeds);
+                engine->snapshots.unpin(tk.pinned_snaps);
+                engine->pages.unpin(tk.pinned_pages);
+                throw;
+            }
+        } catch (...) {
+            engine->tickets.erase(it);
+            throw;
+        }
+        tk.queue_depth = engine->in_flight;  // tickets ahead of this one, running or uncollected
+        tk.submit_ns = engine->now_ns();
+        tk.submit_cost_ns = tk.submit_ns - entered_ns;
+        engine->timing.submit_cost_ns += tk.submit_cost_ns;
+        if (engine->timing.first_submit_ns == 0) engine->timing.first_submit_ns = tk.submit_ns;
+        ++engine->next_ticket;
+        ++engine->in_flight;
+        ++engine->submitted;
+        lk.unlock();
+        engine->cv.notify_one();
+        *ticket = id;
+    });
+}
+
+int32_t rt_submit(rt_engine* engine, const rt_step_plan* plan, uint64_t* ticket, rt_error* err) {
+    return submit_impl("rt_submit", engine, plan, nullptr, 0, ticket, err);
+}
+
+int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
+                              const rt_embed_ref* embeds, uint32_t embed_count,
+                              uint64_t* ticket, rt_error* err) {
+    return submit_impl("rt_submit_with_embeds", engine, plan, embeds, embed_count, ticket, err);
+}
+
+static int32_t collect_impl(const char* site, rt_engine* engine, uint64_t ticket, rt_step_result* out,
+                            rt_step_detail* detail, rt_error* err) {
+    if (!engine) return null_arg(err, site, "engine");
+    if (!out) return null_arg(err, site, "out");
+    return guarded(err, site, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        auto it = engine->tickets.find(ticket);
+        if (it == engine->tickets.end())
+            rt::fail(RT_UNKNOWN_TICKET,
+                     Diag("no such ticket; never issued or already collected")
+                         .kv("ticket", ticket)
+                         .kv("next_ticket", engine->next_ticket)
+                         .kv("in_flight", engine->in_flight));
+        Ticket& t = it->second;
+        if (!t.done)
+            rt::fail(RT_NOT_READY, Diag("ticket has not completed; wait for rt_complete_fn")
+                                       .kv("ticket", ticket)
+                                       .kv("state", t.start_ns != 0 ? "running" : "queued"));
+
+        // Capacity checks first; a failure here does NOT consume the ticket.
+        const auto& seqs = t.out.seqs;
+        uint64_t total_tokens = 0;
+        uint64_t total_logits = 0;
+        for (size_t i = 0; i < seqs.size(); ++i) {
+            total_tokens += seqs[i].tokens.size();
+            if (i < t.plan.seqs.size() && t.plan.seqs[i].emit_logits) total_logits += seqs[i].logits.size();
+        }
+        if (out->seq_capacity < seqs.size() || (seqs.size() > 0 && out->seqs == nullptr))
+            rt::fail(RT_INVALID_ARGUMENT, Diag("out->seqs: buffer too small; ticket not consumed")
+                                              .kv("ticket", ticket)
+                                              .kv("seq_capacity", out->seq_capacity)
+                                              .kv("need", seqs.size())
+                                              .kv("seqs", out->seqs ? "set" : "NULL"));
+        if (out->token_capacity < total_tokens || (total_tokens > 0 && out->tokens == nullptr))
+            rt::fail(RT_INVALID_ARGUMENT, Diag("out->tokens: buffer too small; ticket not consumed")
+                                              .kv("ticket", ticket)
+                                              .kv("token_capacity", out->token_capacity)
+                                              .kv("need", total_tokens)
+                                              .kv("tokens", out->tokens ? "set" : "NULL"));
+        if (total_logits > 0 && (out->logits == nullptr || out->logits_capacity < total_logits))
+            rt::fail(RT_INVALID_ARGUMENT, Diag("out->logits: buffer too small; ticket not consumed")
+                                              .kv("ticket", ticket)
+                                              .kv("logits_capacity", out->logits_capacity)
+                                              .kv("need", total_logits)
+                                              .kv("logits", out->logits ? "set" : "NULL"));
+
+        uint32_t tok_off = 0;
+        uint64_t logit_off = 0;
+        for (size_t i = 0; i < seqs.size(); ++i) {
+            const rt::SeqOutput& s = seqs[i];
+            rt_seq_result r{};
+            r.seq_id = s.seq_id;
+            r.token_offset = tok_off;
+            r.token_count = uint32_t(s.tokens.size());
+            r.accepted_drafts = s.accepted_drafts;
+            r.status = s.status;
+            r.snapshot_out = s.snapshot_out;
+            out->seqs[i] = r;
+            if (!s.tokens.empty())
+                std::memcpy(out->tokens + tok_off, s.tokens.data(), s.tokens.size() * sizeof(uint32_t));
+            tok_off += uint32_t(s.tokens.size());
+            if (i < t.plan.seqs.size() && t.plan.seqs[i].emit_logits && !s.logits.empty()) {
+                std::memcpy(out->logits + logit_off, s.logits.data(), s.logits.size() * sizeof(float));
+                logit_off += s.logits.size();
+            }
+        }
+        out->plan_id = t.plan.plan_id;
+        out->status = t.status;
+        out->seq_count = uint32_t(seqs.size());
+        out->token_count = tok_off;
+        out->logits_count = logit_off;
+        out->encode_ns = t.encode_ns;
+        out->gpu_ns = t.out.gpu_ns;
+        std::memcpy(out->receipt_sha256, t.receipt.data(), t.receipt.size());
+
+        const uint64_t collect_ns = engine->now_ns();
+        engine->timing.collect_wait_ns += collect_ns - t.done_ns;
+        if (detail) {
+            rt_step_detail d{};
+            d.ticket = ticket;
+            d.prev_ticket = t.prev_ticket;
+            d.submit_ns = t.submit_ns;
+            d.start_ns = t.start_ns;
+            d.exec_end_ns = t.exec_end_ns;
+            d.done_ns = t.done_ns;
+            d.collect_ns = collect_ns;
+            d.gap_ns = t.gap_ns;
+            d.prev_callback_ns = t.prev_callback_ns;
+            d.submit_cost_ns = t.submit_cost_ns;
+            d.receipt_ns = t.receipt_ns;
+            d.gpu_ns = t.out.gpu_ns;
+            d.seq_count = uint32_t(seqs.size());
+            d.failed_seqs = t.failed_seqs;
+            d.tokens_out = tok_off;
+            d.queue_depth = t.queue_depth;
+            if (t.status == RT_OK) {
+                rt::clear_error(&d.failure);
+            } else {
+                // A failed step always says something: a status with no text
+                // means the text was lost, and that is itself reported.
+                rt::write_error(&d.failure, t.status,
+                                t.failure.empty() ? "step failed and its message was lost (out of host memory)"
+                                                  : t.failure.c_str());
+            }
+            *detail = d;
+        }
+
+        engine->tickets.erase(it);
+        --engine->in_flight;
+    });
+}
+
+int32_t rt_collect(rt_engine* engine, uint64_t ticket, rt_step_result* out, rt_error* err) {
+    return collect_impl("rt_collect", engine, ticket, out, nullptr, err);
+}
+
+int32_t rt_collect_detail(rt_engine* engine, uint64_t ticket, rt_step_result* out,
+                          rt_step_detail* detail, rt_error* err) {
+    return collect_impl("rt_collect_detail", engine, ticket, out, detail, err);
+}
+
+int32_t rt_page_alloc(rt_engine* engine, uint32_t count, rt_page_ref* out, rt_error* err) {
+    static const char kSite[] = "rt_page_alloc";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const std::vector<rt_page_ref> refs = engine->pages.alloc(count);
+        std::copy(refs.begin(), refs.end(), out);
+    });
+}
+
+int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count, rt_error* err) {
+    static const char kSite[] = "rt_page_free";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!pages) return null_arg(err, kSite, "pages");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.free(pages, count);
+    });
+}
+
+int32_t rt_page_copy(rt_engine* engine, rt_page_ref src, rt_page_ref dst, rt_error* err) {
+    static const char kSite[] = "rt_page_copy";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.copy(src, dst);
+    });
+}
+
+int32_t rt_page_spill(rt_engine* engine, rt_page_ref page, rt_host_ref* out, rt_error* err) {
+    static const char kSite[] = "rt_page_spill";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *out = engine->pages.spill(page);
+    });
+}
+
+int32_t rt_page_restore(rt_engine* engine, rt_host_ref host, rt_page_ref* out, rt_error* err) {
+    static const char kSite[] = "rt_page_restore";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *out = engine->pages.restore(host);
+    });
+}
+
+int32_t rt_snapshot_alloc(rt_engine* engine, uint32_t count, rt_snapshot_ref* out, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_alloc";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const std::vector<rt_snapshot_ref> refs = engine->snapshots.alloc(count);
+        std::copy(refs.begin(), refs.end(), out);
+    });
+}
+
+int32_t rt_snapshot_free(rt_engine* engine, const rt_snapshot_ref* snaps, uint32_t count, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_free";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!snaps) return null_arg(err, kSite, "snaps");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.free(snaps, count);
+    });
+}
+
+uint32_t rt_kv_slot_count(const rt_engine* engine) {
+    return engine ? uint32_t(engine->layout.slots.size()) : 0u;
+}
+
+int32_t rt_kv_slot_get(const rt_engine* engine, uint32_t index, rt_kv_slot_desc* out, rt_error* err) {
+    static const char kSite[] = "rt_kv_slot_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        if (index >= engine->layout.slots.size())
+            rt::fail(RT_INVALID_ARGUMENT, Diag("index: KV slot out of range")
+                                              .kv("got", index)
+                                              .kv("slot_count", engine->layout.slots.size()));
+        const rt::KvSlot& s = engine->layout.slots[index];
+        rt_kv_slot_desc d{};
+        d.base_float = s.base;
+        d.kv_heads = s.kv_heads;
+        d.head_dim = s.head_dim;
+        d.model_layer = s.model_layer;
+        *out = d;
+    });
+}
+
+namespace {
+void check_floats(uint64_t got, uint64_t want, const char* unit) {
+    if (got != want)
+        rt::fail(RT_INVALID_ARGUMENT, Diag("floats: element count does not match the engine layout")
+                                          .kv("got", got)
+                                          .kv("expected", want)
+                                          .kv("unit", unit));
+}
+}  // namespace
+
+int32_t rt_page_read(rt_engine* engine, rt_page_ref page, float* out, uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_page_read";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        check_floats(floats, engine->pages.page_floats(), "page");
+        engine->pages.check_unpinned(page);
+        engine->pages.read_floats(page, out, floats);
+    });
+}
+
+int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_page_write";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!in) return null_arg(err, kSite, "in");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        check_floats(floats, engine->pages.page_floats(), "page");
+        engine->pages.check_unpinned(page);
+        engine->pages.write_floats(page, in, floats);
+    });
+}
+
+int32_t rt_snapshot_read(rt_engine* engine, rt_snapshot_ref snap, float* out, uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_read";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.read_floats(snap, out, floats);
+    });
+}
+
+int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* in, uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_write";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!in) return null_arg(err, kSite, "in");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.write_floats(snap, in, floats);
+    });
+}
+
+int32_t rt_page_read_raw(rt_engine* engine, rt_page_ref page, void* out, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_page_read_raw";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.check_unpinned(page);
+        engine->pages.read_raw(page, out, bytes);
+    });
+}
+
+int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_page_write_raw";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!in) return null_arg(err, kSite, "in");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->pages.check_unpinned(page);
+        engine->pages.write_raw(page, in, bytes);
+    });
+}
+
+int32_t rt_snapshot_read_raw(rt_engine* engine, rt_snapshot_ref snap, void* out, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_read_raw";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.read_raw(snap, out, bytes);
+    });
+}
+
+int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const void* in, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_snapshot_write_raw";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!in) return null_arg(err, kSite, "in");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->snapshots.check_unpinned(snap);
+        engine->snapshots.write_raw(snap, in, bytes);
+    });
+}
+
+int32_t rt_embed_pool_init(rt_engine* engine, uint32_t slot_count, uint32_t max_rows, rt_error* err) {
+    static const char kSite[] = "rt_embed_pool_init";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->embeds.reset(slot_count, max_rows, engine->model.desc.hidden_size);
+    });
+}
+
+int32_t rt_embed_alloc(rt_engine* engine, uint32_t count, rt_embed_ref* out, rt_error* err) {
+    static const char kSite[] = "rt_embed_alloc";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const std::vector<rt_embed_ref> refs = engine->embeds.alloc(count);
+        std::copy(refs.begin(), refs.end(), out);
+    });
+}
+
+int32_t rt_embed_free(rt_engine* engine, const rt_embed_ref* embeds, uint32_t count, rt_error* err) {
+    static const char kSite[] = "rt_embed_free";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (count == 0) { rt::clear_error(err); return RT_OK; }
+    if (!embeds) return null_arg(err, kSite, "embeds");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->embeds.free(embeds, count);
+    });
+}
+
+int32_t rt_embed_write(rt_engine* engine, rt_embed_ref embed, uint32_t rows, const float* in,
+                       uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_embed_write";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!in) return null_arg(err, kSite, "in");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->embeds.write(embed, rows, in, floats);
+    });
+}
+
+int32_t rt_embed_read(rt_engine* engine, rt_embed_ref embed, uint32_t rows, float* out,
+                      uint64_t floats, rt_error* err) {
+    static const char kSite[] = "rt_embed_read";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        engine->embeds.read(embed, rows, out, floats);
+    });
+}
+
+int32_t rt_embed_stats_get(const rt_engine* engine, uint32_t* slot_count, uint32_t* max_rows,
+                           uint32_t* free_count, uint32_t* pinned_count, rt_error* err) {
+    static const char kSite[] = "rt_embed_stats_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (slot_count) *slot_count = engine->embeds.slot_count();
+        if (max_rows) *max_rows = engine->embeds.max_rows();
+        if (free_count) *free_count = engine->embeds.free_count();
+        if (pinned_count) *pinned_count = engine->embeds.pinned_count();
+    });
+}
+
+}  // extern "C"

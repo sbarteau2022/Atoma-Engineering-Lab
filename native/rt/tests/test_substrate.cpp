@@ -1,0 +1,48 @@
+// Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+// No source counterpart.
+//
+// rt_substrate_describe must report what the operating system states, on the
+// machine the test runs on. It prints the record so a run on a new machine
+// (the M1 first) leaves the values in the log.
+#include "rt_abi.h"
+#include "tests/rt_test.h"
+
+#include <cinttypes>
+#include <cstring>
+
+RT_TEST(substrate_reports_this_machine) {
+    rt_substrate s{};
+    rt_error err{};
+    CHECK(rt_substrate_describe(&s, &err) == RT_OK);
+    CHECK(err.status == RT_OK);
+    std::printf("  substrate os=%u arch=%u logical_cores=%u perf_cores=%u memory_bytes=%" PRIu64
+                " page_bytes=%u backends=%u known=%u cpu=\"%s\"\n",
+                s.os, s.arch, s.logical_cores, s.perf_cores, s.memory_bytes, s.page_bytes, s.backends,
+                s.known, s.cpu_name);
+#if defined(__APPLE__)
+    CHECK(s.os == RT_OS_MACOS);
+#elif defined(__linux__)
+    CHECK(s.os == RT_OS_LINUX);
+#endif
+    CHECK(s.arch == RT_ARCH_X86_64 || s.arch == RT_ARCH_ARM64);
+    CHECK((s.known & RT_SUBSTRATE_KNOWN_CORES) && s.logical_cores >= 1);
+    CHECK((s.known & RT_SUBSTRATE_KNOWN_MEMORY) && s.memory_bytes >= (uint64_t(1) << 28));
+    CHECK(s.page_bytes >= 4096 && (s.page_bytes & (s.page_bytes - 1)) == 0);
+    CHECK(s.backends & RT_BACKEND_REFERENCE);
+    CHECK(std::memchr(s.cpu_name, '\0', sizeof(s.cpu_name)) != nullptr);
+    // A field the platform did not report is zero and its bit is clear.
+    if (!(s.known & RT_SUBSTRATE_KNOWN_PERF_CORES)) CHECK(s.perf_cores == 0);
+    if (!(s.known & RT_SUBSTRATE_KNOWN_CPU_NAME)) CHECK(s.cpu_name[0] == '\0');
+#if defined(__APPLE__) && defined(__arm64__)
+    CHECK((s.known & RT_SUBSTRATE_KNOWN_PERF_CORES) && s.perf_cores >= 1 && s.perf_cores <= s.logical_cores);
+    CHECK(s.page_bytes == 16384);
+#endif
+}
+
+RT_TEST(substrate_null_out_is_refused) {
+    rt_error err{};
+    CHECK(rt_substrate_describe(nullptr, &err) == RT_INVALID_ARGUMENT);
+    CHECK(std::strcmp(err.message, "rt_substrate_describe: out is NULL") == 0);
+}
+
+int main() { return rt_test::run_all(); }

@@ -1,0 +1,116 @@
+// Generation-tagged KV page pool with host spill slots. PROPOSED.
+// Owner: implemented in rt_page_pool.cpp. Not thread-safe: the engine guards
+// every call with its mutex. Page *data* of a pinned page may be read/written
+// by the executor without the mutex, because pinned pages cannot be freed,
+// copied, spilled or restored over.
+//
+// First draft: device pages are host memory (std::vector<float>). The MLX
+// executor replaces storage, not this bookkeeping.
+//
+// Generation rule: each slot has a uint32 generation. alloc() and restore()
+// increment it and hand out the new value; free() and spill() increment it
+// again so every outstanding ref becomes stale. A slot whose generation would
+// wrap to 0 is retired permanently (never reused).
+#pragma once
+#include "rt_internal.h"
+
+#ifdef RT_HAVE_MLX_EXECUTOR
+#include <mlx/mlx.h>
+#endif
+#include <vector>
+
+namespace rt {
+
+class PagePool {
+public:
+    PagePool(uint32_t page_count, uint32_t host_slots, uint64_t page_floats, bool use_bf16 = false);
+
+    // All-or-nothing. RT_OUT_OF_PAGES if fewer than `count` free slots.
+    std::vector<rt_page_ref> alloc(uint32_t count);
+    // Validates every ref first (RT_STALE_REF, RT_BUSY if pinned,
+    // RT_INVALID_ARGUMENT on duplicates), then frees all.
+    void free(const rt_page_ref* pages, uint32_t count);
+    // Both pages valid and unpinned (RT_BUSY otherwise); src != dst.
+    void copy(rt_page_ref src, rt_page_ref dst);
+    // Valid, unpinned page -> host slot. RT_OUT_OF_PAGES if no host slot.
+    rt_host_ref spill(rt_page_ref page);
+    // Valid host ref -> fresh device page. RT_OUT_OF_PAGES if no device slot.
+    rt_page_ref restore(rt_host_ref host);
+
+    // RT_STALE_REF unless allocated with matching generation.
+    void check(rt_page_ref page) const;
+    // check() plus RT_BUSY if the page is pinned.
+    void check_unpinned(rt_page_ref page) const;
+    // Pin counts: a page may be pinned by several in-flight plans.
+    // pin() checks every ref first and pins none on failure.
+    void pin(const std::vector<rt_page_ref>& pages);
+    void unpin(const std::vector<rt_page_ref>& pages);
+
+    float* data(rt_page_ref page);
+    const float* data(rt_page_ref page) const;
+    void read_floats(rt_page_ref page, float* out, uint64_t floats) const;
+    void write_floats(rt_page_ref page, const float* in, uint64_t floats);
+    bool is_bf16() const { return use_bf16_; }
+    uint32_t dtype() const { return use_bf16_ ? RT_DTYPE_BF16 : RT_DTYPE_F32; }
+    // Native-dtype copies (no conversion); `bytes` == page_floats() * element size.
+    void read_raw(rt_page_ref page, void* out, uint64_t bytes) const;
+    void write_raw(rt_page_ref page, const void* in, uint64_t bytes);
+
+    uint64_t page_floats() const;
+    uint32_t page_count() const;
+    uint32_t free_count() const;
+    uint32_t used_count() const;
+    uint32_t pinned_count() const;  // pages with pin count > 0
+    uint32_t host_free_count() const;
+
+#ifdef RT_HAVE_MLX_EXECUTOR
+    // Mutable host pointer to the start of row `index` of the persistent device array (unified memory), for the
+    // executor's in-place writeback. Elements are uint16_t (bf16) or float per is_bf16(). Bounds-checked only: like
+    // the graph writeback it replaces, it does not touch generations or pins (callers hold the plan's pins).
+    void* host_row(uint32_t index);
+    const mlx::core::array& device_array() const { return device_pool_; }
+    mlx::core::array take_device_array() {
+        mlx::core::array out = std::move(device_pool_);
+        device_pool_ = mlx::core::zeros({0}, use_bf16_ ? mlx::core::bfloat16 : mlx::core::float32);
+        return out;
+    }
+    void set_device_array(mlx::core::array arr) { device_pool_ = std::move(arr); }
+#endif
+
+#ifdef RT_TESTING
+    // Test-only: set the generation of a free (unallocated, unretired) device
+    // page slot or host slot, so the wrap-to-retire rule can be exercised
+    // without ~2^32 alloc/free cycles. RT_INVALID_ARGUMENT otherwise.
+    void debug_set_generation(uint32_t index, uint32_t generation);
+    void debug_set_host_generation(uint32_t slot, uint32_t generation);
+#endif
+
+private:
+    struct Slot {
+        uint32_t generation = 0;
+        uint32_t pins = 0;
+        bool allocated = false;
+        bool retired = false;
+#ifndef RT_HAVE_MLX_EXECUTOR
+        std::vector<float> data;
+#endif
+    };
+    struct HostSlot {
+        uint32_t generation = 0;
+        bool used = false;
+        bool retired = false;
+        std::vector<float> data;
+    };
+    Slot& checked(rt_page_ref page);
+    const Slot& checked(rt_page_ref page) const;
+
+    uint64_t page_floats_;
+    bool use_bf16_ = false;
+    std::vector<Slot> slots_;
+    std::vector<HostSlot> host_;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    mlx::core::array device_pool_ = mlx::core::zeros({0}, mlx::core::float32);
+#endif
+};
+
+}  // namespace rt

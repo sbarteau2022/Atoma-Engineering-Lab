@@ -1,0 +1,286 @@
+abi=3
+model=hgdn_dense page_tokens=4 sampling=greedy
+  caps attention=3 recurrent=1 page_bytes=1536 snapshot_bytes=256 kv_slots=3 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=69,45,26, receipt=ec520bd6f3573ac8c5eb544bd490f38c5132e853fde32c40939d8a49a01f90f4 logits=1d85d7f9dc8e9d5b
+  decode plan=2 status=0 seqs=3 tokens=52,115,225, receipt=1cc97733ecdca2e01aba1bc7492ef82a27e6fd84cc25a1a8144a967722f4cfe0
+  decode plan=3 status=0 seqs=3 tokens=57,127,222, receipt=8bf007223898fe236216da5d6069256443696755a41b15595f790d58f82abfb7
+  decode plan=4 status=0 seqs=3 tokens=71,202,141, receipt=1fcd13dfc34b972361e16c4e6f56c82623ed907e65d5e896e33d06edba26d4d7
+  decode plan=5 status=0 seqs=3 tokens=110,96,51, receipt=e52a9c0abc5f2c2399cd947d465971efc7d6fc4615fa20767be2fb12e74c6a54
+  decode plan=6 status=0 seqs=3 tokens=133,150,97, receipt=e09d13bc076bfb259609bf97a40c01dbed5db82bb4d3997bdd5b721c1ce61992
+  decode plan=7 status=0 seqs=3 tokens=254,127,154, receipt=cc6a1082b7909d58a488fe44645f3f5057e1c4d37b4adf7f62508655e7ecac5a
+  decode plan=8 status=0 seqs=3 tokens=97,96,97, receipt=f1f295c5aebe887d10111207e0649988e9e171a41eb8e0ec8de882985097ea04
+  decode plan=9 status=0 seqs=3 tokens=95,64,154, receipt=3a6fc6df423d412831fc853d92b227cc7f26962a7d1ff30345139b1c8f29d875
+  decode plan=10 status=0 seqs=3 tokens=90,251,97, receipt=36590bc19eac59a7211668e902d3710c90a30e0d9828ee983c32470ced99fdc5
+  decode plan=11 status=0 seqs=3 tokens=223,227,154, receipt=2b0b5f932d520017b0545a40744020ac009b756e1f7f24eb2b828ed463b05323
+  decode plan=12 status=0 seqs=3 tokens=205,42,97, receipt=97997aa0468701deb320d3c56436b60c01cfa5c3b7f45fe4d453596e8587275a
+  decode plan=13 status=0 seqs=3 tokens=140,187,154, receipt=8d7518ef340d081ec4f176e8d2be24eb785875495024218222e44c2e664ba74b
+  decode plan=14 status=0 seqs=3 tokens=126,228,97, receipt=ed58c834361e39d555517be1d1d709ad41e18a07056fd5be34ba17da182c7474
+  decode plan=15 status=0 seqs=3 tokens=207,249,154, receipt=88265851e2cee17d850729d63a1bfa7db16b0e43d1ddba565e0c930c7e983469
+  decode plan=16 status=0 seqs=3 tokens=117,143,97, receipt=238598f666db746896d95dd6c063c92376afd666d88eb7df0980b1ab904524d4
+  decode plan=17 status=0 seqs=3 tokens=11,52,154, receipt=c6bf588b90a57138637880b28075730078b58037975e30b0ebf337397f14b62a
+  decode plan=18 status=0 seqs=3 tokens=11,150,97, receipt=b79b45c95c979a8bb2e2f2c07c137536cc4a44c3b86211bd5833106021b5ed1b
+  decode plan=19 status=0 seqs=3 tokens=75,133,154, receipt=dea1435feeebae0d6171b145d64050accdb471357a962ea8dda48a70327c6d46
+  decode plan=20 status=0 seqs=3 tokens=11,93,97, receipt=becad719bd81f3c644babe968ce552b202a9b16ff47703deb974578d3db5bd76
+  decode plan=21 status=0 seqs=3 tokens=75,46,154, receipt=bdeea2519a762dc0c77055a1511c5166e9e80e5eb886a71dba35470291736566
+  decode plan=22 status=0 seqs=3 tokens=217,159,97, receipt=10fe53eb4003df6a3e4fedd6260430cb8cd16959bdb9c4bfda46e1c6c8fb7880
+  decode plan=23 status=0 seqs=3 tokens=160,254,154, receipt=0ebaeab4af98ab12c1bde900722964ea3b03b581672f4860887bcbb87869a5f4
+  decode plan=24 status=0 seqs=3 tokens=41,79,97, receipt=4f24258b553f1ecd19216a30f67c2952ed3b5088683a594358cf8c54e640449b
+  decode plan=25 status=0 seqs=3 tokens=13,93,154, receipt=5695f74db5aa0f14138c0a55f1579aee9f75b8ecd8aea59aed8e9686f0c03829 logits=af57e8a0041ea2f3
+  seq=100 context=35 pages=9 kv=5071a174605056ff state=145ca8f27d6781ab
+  seq=101 context=29 pages=8 kv=c34d3562ac224881 state=1cab3f506058f2e7
+  seq=102 context=47 pages=12 kv=50ae9839d4a1a9bd state=373e51bf1cf7d0ff
+  chunk1 plan=900 status=0 seqs=1 tokens=71, receipt=b2cd50581d826729a395fb7563caefb3babcca38fd063033cc11eee27a6e1ca8
+  chunk2 plan=901 status=0 seqs=1 tokens=69, receipt=dd0f4044de92ed909c00e596d3a36fe8d3b3186a9961057a0ef4d9331d5d0b37 logits=ea92ac95cb792bc8
+  seq=100 context=11 pages=3 kv=30e7e427848687b8 state=81482392a972c54c
+model=hgdn_dense page_tokens=16 sampling=seeded
+  caps attention=3 recurrent=1 page_bytes=6144 snapshot_bytes=256 kv_slots=3 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=69,97,26, receipt=18173231f3cfb4d2fb2d609b5ec625e29b2af291f5b1bfa379f7c17e61b563d7 logits=1d85d7f9dc8e9d5b
+  decode plan=2 status=0 seqs=3 tokens=131,38,204, receipt=58e46f31210a2c1c65205e5d399df9a182df86af0787031fac8d37c69f2697de
+  decode plan=3 status=0 seqs=3 tokens=17,52,145, receipt=929d2ce1acf7e59727b7a6c0166afb0dc38e570525c325d1c23c5e5a326b8ae9
+  decode plan=4 status=0 seqs=3 tokens=52,38,126, receipt=15bbb2566bf936088adb2352cb8e08b452f169fbec54427c4fe12980faae464f
+  decode plan=5 status=0 seqs=3 tokens=57,222,45, receipt=4e20d24a3c58ff75c2f442141973fcd27a772884a5e57872794976bc250fe896
+  decode plan=6 status=0 seqs=3 tokens=11,42,60, receipt=3a25c293068a1e6ee24eede3e019d94cd91620b0ae4fdd6c577a46b5a50166fe
+  decode plan=7 status=0 seqs=3 tokens=57,104,160, receipt=50052ec7a1ebd0c8bc8c9bd95c21d736cd8b28f62797f79e843a4a229464b4a2
+  decode plan=8 status=0 seqs=3 tokens=71,187,143, receipt=69605355c77a706e48806a306d113befa80358a2db852431de125da70bb2c4a0
+  decode plan=9 status=0 seqs=3 tokens=254,212,52, receipt=2f5763a65f29aa3588cfea677c58bfd25c8c447c16696a23cbb4497525fa5957
+  decode plan=10 status=0 seqs=3 tokens=71,93,150, receipt=97232110a94241b9419404eb2ec2007020c1c3ed39dd9908dfd13a7085054d13
+  decode plan=11 status=0 seqs=3 tokens=92,179,230, receipt=8da5e327e522cf7ab52516af2ca0af16ea5ba19bced9c218c359337f2f56f35b
+  decode plan=12 status=0 seqs=3 tokens=15,130,249, receipt=dd2311d6f73c2b1495489198ebf4e6f42f2bceaac2c4641a680b90eff4d369ee
+  decode plan=13 status=0 seqs=3 tokens=109,105,143, receipt=bcd2e471a4fe0df86538d408d30fa79b22110e393fc2a31bc33c67d4d728bb0d
+  decode plan=14 status=0 seqs=3 tokens=174,230,94, receipt=b17bd49182abeeaf01854fc407c87ca30f5fa25f3a8f34aa6a798bf7e69d75d4
+  decode plan=15 status=0 seqs=3 tokens=74,27,94, receipt=b8cf3e422d49da1a0ebd3fd227716ad852e1d0844b75aff6690935dfe9a82b5f
+  decode plan=16 status=0 seqs=3 tokens=55,27,167, receipt=a384e5dc562874f6f6e42245027a1be1542858329fd780ac5de506eed1e9059f
+  decode plan=17 status=0 seqs=3 tokens=184,82,223, receipt=8129a99e34bf58204352b95b6acaccc5e0c856b49b4e57ca28d0bf50c9d003cd
+  decode plan=18 status=0 seqs=3 tokens=101,209,185, receipt=53839e0b951f28191e4a668b7e2c2f139d2ec2faa3658b6a35cc294de6306ad6
+  decode plan=19 status=0 seqs=3 tokens=37,41,111, receipt=32b4131634bd4fe260853afcfe36b250ef6cb7ca8e08c055c23b8e97f01f1b02
+  decode plan=20 status=0 seqs=3 tokens=121,229,195, receipt=fb9a6e1f0a25e3cb90f3069b1a9cdf71e3728821a908585536f47748e38e4e4e
+  decode plan=21 status=0 seqs=3 tokens=121,60,151, receipt=2f536c31c854557f8c30168c14fdcadfcac79686e23ccc9a499a2f77a491421b
+  decode plan=22 status=0 seqs=3 tokens=14,17,157, receipt=aea65a60c4dbe22ef65c6e3e86310dee709418e4c06a580496df2416fa85d8ca
+  decode plan=23 status=0 seqs=3 tokens=98,52,162, receipt=849ccb0be09b178a8b1fce6bed0559f8ed03056a715c1dc85a229df8bc31e079
+  decode plan=24 status=0 seqs=3 tokens=241,57,150, receipt=4f3974d3647b5806718eded79779e9a7073d9e7ac4c7010f7608c8125903bc83
+  decode plan=25 status=0 seqs=3 tokens=170,209,199, receipt=c0b058a73c73936911476966e01108b015950bb641e43abc3a917c7246a77e1d logits=1da052cde58e0dd9
+  seq=100 context=35 pages=3 kv=22722f75a9963f09 state=1edb4b2330470443
+  seq=101 context=29 pages=2 kv=4505ada8dbba45dd state=8a08e15dcfb4def4
+  seq=102 context=47 pages=3 kv=c64bf84f4af009df state=5b71d403befd8b6d
+  chunk1 plan=900 status=0 seqs=1 tokens=68, receipt=f4b1126eeed232b6da8a784639a9106c98d7319538009c455c41ee6323a08fdc
+  chunk2 plan=901 status=0 seqs=1 tokens=69, receipt=c4ddd7e103499bf613060d1b5aafca0c5a81b64d9b67f1a5cde7829868bf79b1 logits=ea92ac95cb792bc8
+  seq=100 context=11 pages=1 kv=03f9f064dece9c1c state=81482392a972c54c
+model=sliding_shared_moe page_tokens=4 sampling=greedy
+  caps attention=3 recurrent=0 page_bytes=2048 snapshot_bytes=0 kv_slots=2 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=243,49,241, receipt=e026f44152304d50214414c578d894c6c6c169cdc16a63e200e62b2fcdfd6cc5 logits=a623a6d88a70a68f
+  decode plan=2 status=0 seqs=3 tokens=244,202,241, receipt=cffaf4217c3ad708135ae3cddec5df2efaecf3cf84d76d251608f6ce6920ab8e
+  decode plan=3 status=0 seqs=3 tokens=200,54,241, receipt=8593cf988f90e3ef3c7a6d4a4bda1d02c42ee8dd028f200a8bed34f7a575706c
+  decode plan=4 status=0 seqs=3 tokens=52,47,241, receipt=63ecd6e244d6653f05724d11dbb4f0656264c11be8dd1a54ab8473143c3a05c2
+  decode plan=5 status=0 seqs=3 tokens=20,44,255, receipt=06371132f0fcd74077f85915375a6806e67f4e088dcb3649fda43323913bd0ac
+  decode plan=6 status=0 seqs=3 tokens=52,73,255, receipt=72ecf08c33604848da660a83b94726eb02d85d038a6ea95ac67892021d1a3697
+  decode plan=7 status=0 seqs=3 tokens=110,47,236, receipt=d78570282b6cda6421215028fe8191a5de37d82dd93cb5a012cd6af5dc213ed6
+  decode plan=8 status=0 seqs=3 tokens=243,131,255, receipt=a1d360259243bec0151091ac3f85bc186c6bb01c31fb4dc72799c61c5de7e959
+  decode plan=9 status=0 seqs=3 tokens=138,131,227, receipt=5429fb65d96b3999be8d94bca7247295c636b600b42dfcd096021c4f8792d160
+  decode plan=10 status=0 seqs=3 tokens=138,246,227, receipt=01394b2b736a746559da1c7c1339756870a46d662b680f4f2dd7ead1ca3e39aa
+  decode plan=11 status=0 seqs=3 tokens=15,113,227, receipt=7ba1c427dc17143fb3ddb611354f6a3a139a7710114b775e25255fb9a408fe0b
+  decode plan=12 status=0 seqs=3 tokens=138,246,236, receipt=fc20a01f8edb025457437c2d9b63c936ad946939414cc494d0fc8952d28c1273
+  decode plan=13 status=0 seqs=3 tokens=106,92,199, receipt=3015a4087e82f884722ecf9c1691c3c08fb72dd83af3d6531fa2f99a0551dfdb
+  decode plan=14 status=0 seqs=3 tokens=202,44,241, receipt=a5ac15ed07f79c209605d0d02bef37c183e5bd7412634a752a5a0cf495249a25
+  decode plan=15 status=0 seqs=3 tokens=119,113,235, receipt=685e1e8019f152b96a90276d34f08fb3568b35caa4329ffcb3757db23b6638a3
+  decode plan=16 status=0 seqs=3 tokens=9,113,235, receipt=e3d9013e5ba802bfadb306069d743440fe85b9e601accdcff0a9921cd8da3ab4
+  decode plan=17 status=0 seqs=3 tokens=0,113,76, receipt=f93a3902637e52d814844a16c7d40fbea115f8207d5a9cc570eb8e79c0c59c23
+  decode plan=18 status=0 seqs=3 tokens=9,113,215, receipt=a27a04f208a5cbbb29d1a386052b31ea2b7ecb13811c6059707a93e2ccf39198
+  decode plan=19 status=0 seqs=3 tokens=13,113,239, receipt=147ae315d5a149ab59b9b3e8c808331a461825d01c5cf21873c3dcf8a2e4dde3
+  decode plan=20 status=0 seqs=3 tokens=13,136,199, receipt=78e0263cb0daa05880ec1a7e1bf58afb03a1931827ae8561cb2c02e49bba83af
+  decode plan=21 status=0 seqs=3 tokens=13,3,79, receipt=04fd9889b311efeebf83693a0aa8383bcc13b5797343c2b3f3c25439ba092c86
+  decode plan=22 status=0 seqs=3 tokens=13,41,172, receipt=ebe1e791da3c1779535066731141d8eb9f7a53d9f062cc9054b11b8962ce3045
+  decode plan=23 status=0 seqs=3 tokens=13,71,172, receipt=e7d4ee0bd46a17275f9808a526af8ea7bfa2dc231adbdd7719cd15c9639537cf
+  decode plan=24 status=0 seqs=3 tokens=193,41,172, receipt=d3c698f2a02fa8a7d76745f166735e723914e98053f12c1f7c32221365e11a53
+  decode plan=25 status=0 seqs=3 tokens=13,241,14, receipt=d567ce9b803601e218520814762e3049e5c4c58651f59d2870d2a3c8d177527b logits=154fbd84e7e6b9f6
+  seq=100 context=35 pages=9 kv=43997304392cc11f
+  seq=101 context=29 pages=8 kv=1d4a0859948f61ee
+  seq=102 context=47 pages=12 kv=d21c2c01fc52ce03
+  chunk1 plan=900 status=0 seqs=1 tokens=121, receipt=90d2ee004b23663be7ed5d217f11cb3aba7c05dcaf7ace026dd81ff402b4af6a
+  chunk2 plan=901 status=0 seqs=1 tokens=243, receipt=12378d4f015b436e7422581f05b6b0d54b7926d1b90e6f94cba83e16001b3519 logits=0954fc69c5805531
+  seq=100 context=11 pages=3 kv=10c55db001b501f5
+model=sliding_shared_moe page_tokens=16 sampling=seeded
+  caps attention=3 recurrent=0 page_bytes=8192 snapshot_bytes=0 kv_slots=2 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=243,9,118, receipt=3a0fa2b1d337bb1359b7a260d262d2f7f89a4c98fc59dab574ff65cd434ea48f logits=a623a6d88a70a68f
+  decode plan=2 status=0 seqs=3 tokens=52,113,250, receipt=1170846171f319729b4114b3f6e06a2f7f86f998f7a17754f76eab3244db2684
+  decode plan=3 status=0 seqs=3 tokens=186,39,174, receipt=be2a190cd3609a9fd6f4f0f874f55357b264d71e6aa308a8494857f83883075e
+  decode plan=4 status=0 seqs=3 tokens=25,51,250, receipt=8f233e8b23970913341a629239aed38eda1f4bdabf0310878c0b3c9229717cb3
+  decode plan=5 status=0 seqs=3 tokens=207,235,94, receipt=ba700fab86f911831ac20d4861472642a131a7c26bc16dc3445c76568791c8e9
+  decode plan=6 status=0 seqs=3 tokens=215,49,94, receipt=4e7b5511515bc916643f03d0fcf3fd7b5083e5a240e8a6aeb1d2ee86db7a30e2
+  decode plan=7 status=0 seqs=3 tokens=245,9,80, receipt=214a6fb3ef02e45f418e4289592ad6f8d3d8733a7409aea59ee05621fd503995
+  decode plan=8 status=0 seqs=3 tokens=214,17,24, receipt=c53b560bb4429d7a3bf25263f61d39a1a1a4fc191e859de4d0be918738a607fb
+  decode plan=9 status=0 seqs=3 tokens=0,98,161, receipt=94cb5e5e85f2b7404594a6eea22f51524009bb256d0cee2326ca27fe9db45bdd
+  decode plan=10 status=0 seqs=3 tokens=236,193,227, receipt=826ef4720663255d33f71e6c601a628ca3dc74ad46fdfdc4b2c4b3b30e0b390a
+  decode plan=11 status=0 seqs=3 tokens=50,17,81, receipt=9cc09d6fcd1dc4dfb3f37641bfd49822d692efd02ef1585c0be7eabd01524fd5
+  decode plan=12 status=0 seqs=3 tokens=28,193,201, receipt=d0e0951bd729bac48c5e5f3e7dc371a1ca5be7ced811495efd8e88febd13fcf6
+  decode plan=13 status=0 seqs=3 tokens=215,98,227, receipt=d6670d7a9e51acc899cfc129ccc3bd4f42ad2f1621b56899ef162aa25b1b33ae
+  decode plan=14 status=0 seqs=3 tokens=50,208,6, receipt=ec47a37d7c72a831277a855e17b3cdb12b89b198b20a3a624361dc9348694a6a
+  decode plan=15 status=0 seqs=3 tokens=15,51,6, receipt=0205412fee802356303b4609d2b6f64b26d79f77ae5880619a8683a8a7bdb72d
+  decode plan=16 status=0 seqs=3 tokens=25,98,235, receipt=8fce67a3f777b9dc346ac51bf584bb40da32cd0f6494c735dfe72caede39830f
+  decode plan=17 status=0 seqs=3 tokens=4,21,167, receipt=a98b300af5090e4058b594810c01a01ae6da64c560583909b79f5a29b811c19c
+  decode plan=18 status=0 seqs=3 tokens=231,116,171, receipt=746f13645b935688e118bb539c14c160e0644c69da0f45539b5781999fb2a523
+  decode plan=19 status=0 seqs=3 tokens=109,109,88, receipt=1d1d1d7d8f4bc80158cf268d9397040fb79c6abb17c7d2e3cc7410cd37bb96a8
+  decode plan=20 status=0 seqs=3 tokens=214,109,88, receipt=6da4accd036473a7198497a8134368a8b6b8d419a6a72e0fc7f40a1601d36b43
+  decode plan=21 status=0 seqs=3 tokens=126,207,24, receipt=bf9720c7626f06733fe948f35df6d03358e5ee1e4561e3aa00de03b750d075c9
+  decode plan=22 status=0 seqs=3 tokens=109,74,112, receipt=9bebd9b02a3c8d523ca85137f2f104893e1a0a62ea60af2c8602227414cd1ba9
+  decode plan=23 status=0 seqs=3 tokens=6,118,39, receipt=0a14d78eec247962c2a52e33340f7b704bbf2de1d85ee0f21ca103b9d24a5ceb
+  decode plan=24 status=0 seqs=3 tokens=13,117,209, receipt=b0f19603e614b113e5d177248dd9499d7e0d5b3a4b9cccca72e313319e925bec
+  decode plan=25 status=0 seqs=3 tokens=13,55,59, receipt=f0f13c66d948b4c727e0bb6d4da3b673c2b4d666fe50738277d6354ed77235eb logits=fa471c0edb52fa31
+  seq=100 context=35 pages=3 kv=9928f0775d77676f
+  seq=101 context=29 pages=2 kv=c6d67751cfabc316
+  seq=102 context=47 pages=3 kv=9570546dad98c74e
+  chunk1 plan=900 status=0 seqs=1 tokens=147, receipt=9a0796e7df1fa73592d6c05be74a806965c088518fb9654d954e78e2387e4206
+  chunk2 plan=901 status=0 seqs=1 tokens=243, receipt=86b493d55e4539c7757b59fd19f06f4c6f87f20b0e24cd101daed46df29cf298 logits=0954fc69c5805531
+  seq=100 context=11 pages=1 kv=caea8fa71f094e9d
+model=mamba2_mix page_tokens=4 sampling=greedy
+  caps attention=1 recurrent=3 page_bytes=256 snapshot_bytes=256 kv_slots=1 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=193,242,48, receipt=b6f23c5ba5613824c89c270eb14574f9ced27451d1be9a062c87c60d84ffcd2f logits=d47ede7d0dc06dfd
+  decode plan=2 status=0 seqs=3 tokens=193,231,52, receipt=a1751d9e1b862291187ec13475ae4636e2130d1085cbc3b9469a9433baf7f2fe
+  decode plan=3 status=0 seqs=3 tokens=58,228,118, receipt=a663390e6931032a385c55cbabb3cd1fd82976560c6cc9900f87e7b9784c268a
+  decode plan=4 status=0 seqs=3 tokens=17,69,233, receipt=17c5cdfe51a42c39596a6ee341a56897a6868c18795de4c277788f1d7496f330
+  decode plan=5 status=0 seqs=3 tokens=162,189,233, receipt=53ae817e2942fa664d309d71578615e3b47bec2e6178cb763be7cf9ac582525c
+  decode plan=6 status=0 seqs=3 tokens=35,243,72, receipt=fad77af1ffea1e75609e0c7044199ec6e42147ed060942e2e3e916e5479b8e21
+  decode plan=7 status=0 seqs=3 tokens=182,54,81, receipt=8f37387114222ac4838471cd694e2c3f778c83fdbba653de60a4d2b9bb132b6c
+  decode plan=8 status=0 seqs=3 tokens=108,142,181, receipt=8ec2979d6692fbaba3377d0e9cb4c3cb022dd578f54cb0e595c205cef5ea42e8
+  decode plan=9 status=0 seqs=3 tokens=101,242,236, receipt=5c010a5d5d38fb3f95d67cb1a9277de024cc2ab6cdb4ebcfd976f5ebf87d6047
+  decode plan=10 status=0 seqs=3 tokens=167,208,14, receipt=a5dd72034736b11169f651b9e620f9b26686bce04510252f283c1e4d223f6a38
+  decode plan=11 status=0 seqs=3 tokens=212,150,208, receipt=81460ee4f55df202f75d371fc3841f7a0fe162492ba616d17ea8eafaa1b3526b
+  decode plan=12 status=0 seqs=3 tokens=212,96,46, receipt=2479c835f3b60c787db30fd560ffec70f1fb9920710ef4af983bb9ab0da8960a
+  decode plan=13 status=0 seqs=3 tokens=236,151,172, receipt=0a6cb4994d0a5cd3ef72875c6adf680658a4bbdc6567feef3a355b75883d263c
+  decode plan=14 status=0 seqs=3 tokens=42,182,220, receipt=f80183776f57f6a919ee3be1f53ee85e339e6942891c454f4d7aefc331bf5e50
+  decode plan=15 status=0 seqs=3 tokens=42,235,158, receipt=0c17c743c117be552ae496fa7f19e6ebf38bcc88ee63c6e694dc23f1b7d09091
+  decode plan=16 status=0 seqs=3 tokens=212,3,44, receipt=0000c6242570371d30a28300009bd2e88e2b1acec522bdbf7cb815aff8854f40
+  decode plan=17 status=0 seqs=3 tokens=212,3,64, receipt=8e5dffa22de6e76f37e95731aa10933cff24c5d6a31a4fac685a8e643e0035ed
+  decode plan=18 status=0 seqs=3 tokens=80,74,255, receipt=38a93c5e2392af1fc9eeba294da3b27d85da6b7601a3ca6fe0cf89ed2f0d1e08
+  decode plan=19 status=0 seqs=3 tokens=80,13,255, receipt=eaef507c24de1ff1850c62139d5984477a388d182135415022c4efb21d2dce45
+  decode plan=20 status=0 seqs=3 tokens=101,13,255, receipt=1bef3a450386d336c6fd2be1578e9ae3ecc86f7635a12370136e3363b52593a0
+  decode plan=21 status=0 seqs=3 tokens=66,242,36, receipt=ac005b4a14ace45988bab286688c450ceae98861bf176e8ea0c60e84356e1426
+  decode plan=22 status=0 seqs=3 tokens=53,16,13, receipt=8561299eafc8e87f731a7ef1324d012d9fcbc6bcc5c84349c98c2b6129f038a0
+  decode plan=23 status=0 seqs=3 tokens=133,4,221, receipt=35ed440ef29d36cf2eba243a4740d7288b6204965a12c2ef6694b49e6b2cfe6a
+  decode plan=24 status=0 seqs=3 tokens=57,221,146, receipt=d9441a5c2c7949dfb5bbebb5b4dd520893c6bdd5471734e5a92cda0bd5338918
+  decode plan=25 status=0 seqs=3 tokens=103,153,194, receipt=31889ddf8162b9cb7424aceee18275e82bc12c78e98e9808f97a40ff2a78e6ec logits=d043e73535a29a43
+  seq=100 context=35 pages=9 kv=5b233cdb9eaeaed0 state=084460e80cf04e6a
+  seq=101 context=29 pages=8 kv=4e2084501d112efd state=faf9278745a187e2
+  seq=102 context=47 pages=12 kv=7e296f518d4037fa state=ef059e32c4dc3e79
+  chunk1 plan=900 status=0 seqs=1 tokens=72, receipt=a1eefc57240d382a1191655f17dc0cddc0e15cd92e25772de43c542e921863a9
+  chunk2 plan=901 status=0 seqs=1 tokens=193, receipt=e6a73d8a61a659d2077e41f8b62679aa60a0c8b96c0f74709ef0a48f5440959b logits=f6b3d166158e9fb3
+  seq=100 context=11 pages=3 kv=75788da1f19e975f state=5b2076b0ab2b86ac
+model=mamba2_mix page_tokens=16 sampling=seeded
+  caps attention=1 recurrent=3 page_bytes=1024 snapshot_bytes=256 kv_slots=1 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=193,171,136, receipt=6af3964c105b8dc8a854a10c035cbad01719236af77718c4fba0812329915439 logits=d47ede7d0dc06dfd
+  decode plan=2 status=0 seqs=3 tokens=193,142,109, receipt=c94c67316a35237f0b12fd9419b823c86bbd5c2f379cda50e499c8bf1322b34b
+  decode plan=3 status=0 seqs=3 tokens=58,239,154, receipt=a6af969a51a34958014b905c408e5ca7c6e3a2802a8166dd2bc0a263a03504bc
+  decode plan=4 status=0 seqs=3 tokens=182,108,163, receipt=8c9f6fc3ad973783e1e9f30099b3b719e6e2d590d6e32ac20f9714b93cfb9b3c
+  decode plan=5 status=0 seqs=3 tokens=17,44,109, receipt=46b411eb70a129f0308f10d45c18ed4d25bedbd5898b0f3059ae9ca39ff8f15e
+  decode plan=6 status=0 seqs=3 tokens=173,64,188, receipt=1d8d27e4df782f23e4d0b46dc50add18ab489495f4508ad097951397016a0327
+  decode plan=7 status=0 seqs=3 tokens=157,255,229, receipt=a223aeadb980851e892c7f22ac138ee8270e8584d3724fcb5e44b70a622e0505
+  decode plan=8 status=0 seqs=3 tokens=153,255,93, receipt=85aee00ff4343c0f518ec96204a01a35b90b999436e49e68e7a5c82af7bacceb
+  decode plan=9 status=0 seqs=3 tokens=125,255,93, receipt=40c8c98664f893fccfefd91722d609e32e2926fa0e0496982ff7dcc4a76ce79c
+  decode plan=10 status=0 seqs=3 tokens=130,13,93, receipt=beb2fd7fe0d7e3df9b4ee2252b96f7936608cb9e1a300381f95d186eafaeccba
+  decode plan=11 status=0 seqs=3 tokens=59,5,217, receipt=0dff871b9ed6cc401e32db359ee42898ad1e6da9bf8981a7f266bba630f10e23
+  decode plan=12 status=0 seqs=3 tokens=0,93,217, receipt=d5577f369a923ffc6f93a5988b83d9344495537f135850394d59a218333471d9
+  decode plan=13 status=0 seqs=3 tokens=145,93,216, receipt=33dd467895c37daf4768e8f52b4708d2f001ff5332217b596b8dd081a6ddf268
+  decode plan=14 status=0 seqs=3 tokens=80,93,216, receipt=76090c1afa662e576cef189680e9f31df21d338a89c34519163438730a31ec2a
+  decode plan=15 status=0 seqs=3 tokens=33,217,227, receipt=44e7613b2f98f788d185a1d6491839e4305449d245ded2190da307ec74112ab4
+  decode plan=16 status=0 seqs=3 tokens=197,216,200, receipt=e5f911f76949fe8b412acf3829636b7e4ca603a445e75ca7bffe791c0d410091
+  decode plan=17 status=0 seqs=3 tokens=119,254,200, receipt=6b55d2109987e604742872e4a04f8c85f3acf6bbff2908674f2a8108203d85e2
+  decode plan=18 status=0 seqs=3 tokens=10,254,140, receipt=c916a536bf6a630478cf740e400ea4bf79fa4ad104559d30e356d5d4abffe610
+  decode plan=19 status=0 seqs=3 tokens=10,172,94, receipt=38289cc95fa3d853aa71c26fba0fdc69864b7b2a3bd729e398015f6c9ead5bb9
+  decode plan=20 status=0 seqs=3 tokens=246,47,73, receipt=d436e8676d4862d3b1e373b7c4be610e1de4fd71105356668590f3fa8566a7c6
+  decode plan=21 status=0 seqs=3 tokens=48,144,73, receipt=426c4e55ce8998a5411775ce374575bc2e157de6ef661c839bc78d3fb79a516a
+  decode plan=22 status=0 seqs=3 tokens=48,44,73, receipt=2549d619d7b28b305d3560dc61bd6e209ff186ebe29f28c892533c4c6bec5655
+  decode plan=23 status=0 seqs=3 tokens=238,122,73, receipt=12d423541909b016af450710f46fcf984a8fd25f0af49c6e27a9b70c6be8ba19
+  decode plan=24 status=0 seqs=3 tokens=59,122,72, receipt=24129b80b8350e99769179902a2b4381a0e38d614667e3c8f301ff1f416eef90
+  decode plan=25 status=0 seqs=3 tokens=126,122,72, receipt=ba8fc7d9fa93b0f1d499f87c6485dc9430f7f8a2a5d7a7a1940914c406e3bf2f logits=a16b23fed6285d4a
+  seq=100 context=35 pages=3 kv=3c0c2c4585bdf73a state=7bd9aab4790ffeab
+  seq=101 context=29 pages=2 kv=4496c11579f22fdc state=98855b8e442286fa
+  seq=102 context=47 pages=3 kv=ec066b29e42f26c8 state=168fd74e03065393
+  chunk1 plan=900 status=0 seqs=1 tokens=72, receipt=3dac557b08832e9bc1357bfb971d70d4cbfc9b252ebec4493a03816c88f72cc8
+  chunk2 plan=901 status=0 seqs=1 tokens=193, receipt=4de702c1ee3e7c4e8e8d8bbb146e7f7a2fd0249fe192f66fe1329871c051eaf7 logits=f6b3d166158e9fb3
+  seq=100 context=11 pages=1 kv=f7269794f7eb803f state=5b2076b0ab2b86ac
+model=tppe_positions page_tokens=4 sampling=greedy
+  caps attention=2 recurrent=1 page_bytes=2048 snapshot_bytes=64 kv_slots=2 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=178,209,218, receipt=8eff6c09886369b2c4f970a6592f1453ad969938ed71e80c3abd53a6f3a5c877 logits=33fa08609e8c27a4
+  decode plan=2 status=0 seqs=3 tokens=178,209,192, receipt=1c95ea9461cadbde5fa348ce18debd357a64b94b405facfceb00a049793fe8bb
+  decode plan=3 status=0 seqs=3 tokens=127,72,192, receipt=d5950642ec7a92b4af0305a314a2fe25e36dea7adf61363e6c338debcbca465e
+  decode plan=4 status=0 seqs=3 tokens=13,83,31, receipt=7041d6943b096c5df560a4607cbe7e5cfe72994ca3f7e50c7b34e81c6eeb71de
+  decode plan=5 status=0 seqs=3 tokens=106,217,207, receipt=e27416a9950a86e318b063729ba4c4eb5143c46d13ec119edaeee1c4da0f0d2f
+  decode plan=6 status=0 seqs=3 tokens=143,51,85, receipt=2f53b4f74400093cf8ca483424bb6e76799cfbab12186638baf1c49bf7783078
+  decode plan=7 status=0 seqs=3 tokens=111,80,69, receipt=691f3ac6b921b3d5521bc767f23f3d115570df79f87f5cfb3f5026833bd63744
+  decode plan=8 status=0 seqs=3 tokens=118,97,94, receipt=d9c059c2a922261f683e557ea44ba0e2be48cd3e9fab1482d4f29f2611b20bb1
+  decode plan=9 status=0 seqs=3 tokens=22,32,110, receipt=6f8fe3dc83cde87f3d18c7473760936c4f4249178beed25298e31c8f1c35a264
+  decode plan=10 status=0 seqs=3 tokens=155,32,167, receipt=ff69f163a8a314a8fb9edd4b9f9a550246ddc45644b6bce39f324e2d020a676b
+  decode plan=11 status=0 seqs=3 tokens=78,243,1, receipt=1997a59317d9840b2a1a92519019a2445ca078956045f524168437852fecf150
+  decode plan=12 status=0 seqs=3 tokens=110,169,44, receipt=112f639739a911b9756a6058a80f7c20f847bf780e68cf49dddd073b917c30ef
+  decode plan=13 status=0 seqs=3 tokens=113,180,105, receipt=1d9a454f83e05b2bf0c87356c8d4dad8b3cddc9beac24f42a15a2e5050a8ab12
+  decode plan=14 status=0 seqs=3 tokens=32,180,200, receipt=b5c689ff9447ff519bb2a8574ae161a26ba7a0f73a0b12edcc9c74f0193b97be
+  decode plan=15 status=0 seqs=3 tokens=19,111,23, receipt=f43162eabb2c20917ed183b076cf28046ae5d8d7f3fe2deeacb7670c96187cca
+  decode plan=16 status=0 seqs=3 tokens=158,38,45, receipt=6fe18cc98bceee907edcab4a12ef9ebe9f684424a2f461ce05a3b1d0ba702d5b
+  decode plan=17 status=0 seqs=3 tokens=127,163,44, receipt=4113e153d9c84b1e405b5e7507a9e915fdc407bd49742dcd2bd4a4a5e006e5be
+  decode plan=18 status=0 seqs=3 tokens=13,196,1, receipt=6eb2781c6ad61e556c7a05f67b0fde318e5d16bdbc27957e30560798022e51fe
+  decode plan=19 status=0 seqs=3 tokens=143,56,44, receipt=6a18554574332198da9f098d7470dd90656ef9ab074f495242c0e1b25ff0bbb3
+  decode plan=20 status=0 seqs=3 tokens=105,253,105, receipt=95e81e303195c79eeb5e677d3fbc2b30ed4dab711f217ad2d28427b0cd54345c
+  decode plan=21 status=0 seqs=3 tokens=248,114,200, receipt=4ad2283ff644ef67a53905509892f9e7c012b8544a9c6c6211800e1d5be137c0
+  decode plan=22 status=0 seqs=3 tokens=15,49,17, receipt=efdaaf8c18ae0e6b59b945754c4afc6b9f6a0a41b35cbd89f5606007b46c8852
+  decode plan=23 status=0 seqs=3 tokens=15,49,237, receipt=404aa3cc311d7a4676f81ed34afdb079cf70fbccffb5c18fca659e92be06fe86
+  decode plan=24 status=0 seqs=3 tokens=15,224,23, receipt=60ba39861db008aed97e82f9a85c6c0d365e7bd9f58a78b90729da8124cc64c2
+  decode plan=25 status=0 seqs=3 tokens=15,253,253, receipt=0d73c56ab19b108092f7c6bdfeba77fb19e85802d7c435f93d09fa5deff664a3 logits=f6f56c9b442a9585
+  seq=100 context=35 pages=9 kv=781361db75c686dc state=b8e63b3ceb34458e
+  seq=101 context=29 pages=8 kv=d5e7f45cb1adb7f3 state=933789527b6d4982
+  seq=102 context=47 pages=12 kv=2ee560d5ee2f07df state=416b1a5d2450fccc
+  chunk1 plan=900 status=0 seqs=1 tokens=17, receipt=f7544a8e0d3a313f4b8180b1a9b1d10dd6fc30ced1d9e681f3b5090f1e1e7337
+  chunk2 plan=901 status=0 seqs=1 tokens=178, receipt=b8c5a752ecf634b178733bc9d7d1797191b1aead719550194724ae0c0997b88b logits=04cc247d4312c387
+  seq=100 context=11 pages=3 kv=819abcdd28c7423b state=3245ed07e897fe97
+model=tppe_positions page_tokens=16 sampling=seeded
+  caps attention=2 recurrent=1 page_bytes=8192 snapshot_bytes=64 kv_slots=2 modes=3
+  prefill plan=1 status=0 seqs=3 tokens=178,48,94, receipt=4e1f3d3e0ba4b579b02ca674bb68a91a345f044fb65a8625e1cd60fe2a7d7b4d logits=33fa08609e8c27a4
+  decode plan=2 status=0 seqs=3 tokens=113,106,221, receipt=384a2fd2c81f1407ab99e1f0d90a211e8a6785151de26ad570a36997983af1ff
+  decode plan=3 status=0 seqs=3 tokens=9,49,225, receipt=28b2d8de827fe8c0a8ecb4bfb5fa02de888f56a6fb38fee6acba6157d330d6ce
+  decode plan=4 status=0 seqs=3 tokens=15,159,221, receipt=4b40722ca891e30ee3026ae0b46dd44572d74f982c5b18e3d3399b6c1791d8c9
+  decode plan=5 status=0 seqs=3 tokens=15,244,167, receipt=03f391cd770aecb0514aaedd3981f2df57d55f97b0772585ad5d4bbf990b0c41
+  decode plan=6 status=0 seqs=3 tokens=185,50,92, receipt=fd78aa36c991298bca7c3b95b1586d1cd4248cb377f2791356f242bc154c472a
+  decode plan=7 status=0 seqs=3 tokens=148,12,21, receipt=2b18e47a5aba212bf3a0942c73d2852596ca846270f9e8ee7cb146a2b4d86ecc
+  decode plan=8 status=0 seqs=3 tokens=144,49,5, receipt=3a155417d67722f9ccbfe1544b7ba634aa76b28dec9b7f07b8f9b958158d708c
+  decode plan=9 status=0 seqs=3 tokens=113,179,210, receipt=44f4f7dbccb059ae15b8027b349d87db4e2a5e0ea307e809c21877ed24fe3989
+  decode plan=10 status=0 seqs=3 tokens=39,188,201, receipt=b53792f5a240dbd8baca0bfa41c3edafae0f583df5238c1fea17900b09d6f287
+  decode plan=11 status=0 seqs=3 tokens=222,98,211, receipt=78d6732f4d272141ca9e6a2144b92678192b4696c3b443372c4437520b756fa6
+  decode plan=12 status=0 seqs=3 tokens=148,223,199, receipt=a39c5a698b4940913905024d48efcd70cfd24041c18ab67742a5ec6146306a23
+  decode plan=13 status=0 seqs=3 tokens=72,223,158, receipt=8f11f67570cbe20ca360a3551ea03eba7fbecc096382dbe21b5ce925978c9247
+  decode plan=14 status=0 seqs=3 tokens=107,156,198, receipt=859c8522f9c522c1ab38a540af62c9f75e6ab808000374f00dd39946f4138f30
+  decode plan=15 status=0 seqs=3 tokens=27,223,89, receipt=c1d1225b6a3b1925c290341f3ade0a69aca3ef9881c8873659836e79db3b2905
+  decode plan=16 status=0 seqs=3 tokens=145,156,198, receipt=03a3ee3b7886a440e453298cc847a0778af72ae92e958d79cd42fab3d8734eaf
+  decode plan=17 status=0 seqs=3 tokens=80,132,122, receipt=83870195b3feeb4820fc31e0db0544851461603bc497aaf1788368bb7fbc48b4
+  decode plan=18 status=0 seqs=3 tokens=218,1,126, receipt=a339922d896aa0c72746cae6cca462f143b1d87224c4d0569a820d771fe3db28
+  decode plan=19 status=0 seqs=3 tokens=145,223,7, receipt=eeffbe117bafb05cd680de346c43011e90a23d7d1bc99b13d5dda4dfc413ccef
+  decode plan=20 status=0 seqs=3 tokens=57,223,221, receipt=088e70704cb83209019b8b29749fdfb608ca46abbf9ebd7dc0f8893fc21c342f
+  decode plan=21 status=0 seqs=3 tokens=212,156,146, receipt=6efc4e253a38c28a68f7fd9b5007ab35415f71595e2f0d59ada41522bab9bf5e
+  decode plan=22 status=0 seqs=3 tokens=200,29,195, receipt=197250d38699a3c038dc93773fb0a2392b71d785f4716ce2ed1fb93459b06b91
+  decode plan=23 status=0 seqs=3 tokens=105,129,51, receipt=ef6c4bb504a1cfada8dcb2ab21b22b9e3305ca829f2117d352f0f96a654d1686
+  decode plan=24 status=0 seqs=3 tokens=47,44,167, receipt=f28f37d56567fb8b2c63e5db1f85c55160dd2708b8d1602dfc141e87a2d539d4
+  decode plan=25 status=0 seqs=3 tokens=75,223,159, receipt=71ef373cb31d6348919d27051c22837989d47c4ddee72fdbef7c94c1732042dd logits=12f9be9d59d07928
+  seq=100 context=35 pages=3 kv=554021675826fb76 state=df04ff2733852d6c
+  seq=101 context=29 pages=2 kv=4512b0572d1527d9 state=a5719f37dfaf8f7d
+  seq=102 context=47 pages=3 kv=288051f5c258eaa2 state=1396bcee40a771b2
+  chunk1 plan=900 status=0 seqs=1 tokens=132, receipt=7881b30223726afdade4e4480f946ab81e4efb03cd89ae28f8c9cb448435a19a
+  chunk2 plan=901 status=0 seqs=1 tokens=178, receipt=a0d4e4459da268f10d7ae103a07d754f75ee76e4c0d5eba59a300f65d687d0a6 logits=04cc247d4312c387
+  seq=100 context=11 pages=1 kv=6d96161408c33fa3 state=3245ed07e897fe97
+refusals
+  create page_tokens=3 -> null status=1
+  create max_in_flight=9 -> null status=1
+  create executor=MLX -> null status=6
+  create vocab=0 -> null status=1
+  create model=NULL -> status=1
+  collect unknown ticket -> 9
+  free stale page -> 2
+  alloc 16 of 8 pages -> 3
+  spill with no host slots -> 3
+  page_read wrong size -> 1
+  page_copy onto itself -> 1
+  free freed page -> 2
+  submit wrong abi -> 1
+  submit two modes -> 1
+  submit token >= vocab -> 1
+  submit first_position != context_len -> 1
+  submit wrong block_count -> 1
+  submit stale page -> 2
+  draft plan collect=0 plan_status=6 seq_status=6 tokens=0 receipt=0fad578328ac5b53de9963dbd728502f52901df68ebf971b8ab1f1e9c79855cb
+  stats in_flight=0 submitted=1 completed=1 rejected=0 pages_pinned=0
