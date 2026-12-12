@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.2.0 (draft, awaiting owner review; intake protocol added, §4.0) |
+| Version | 0.2.1 (draft, awaiting owner review; Q7 answered) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -734,6 +734,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Q7 answered: the unified repo is private. | Owner decision; AtomaDB data and two sources are private. |
 | 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
 | 2026-12-12 | The owner named `sbarteau2022/Atoma-Engineering-Lab` as the unified repo. This file moved from the project files to the repo root (v0.1.1); Q1 closed; Q7 restated because the repo is public with Apache-2.0, which differs from the draft's default of a private repo. | R1, R2: one home, one document. |
 
@@ -770,4 +771,4 @@ A source repo is decommissioned only when every box is ticked and the owner sign
 | Q4 | Which model roster is the certification target for Phase 7, and which small model is the T-M1 end-to-end model? | Inherited roster: Qwen3.6 hybrid GDN MoE first; small model undecided. |
 | Q5 | Thresholds marked ⟨owner⟩ in §6. | Set at freeze. |
 | Q6 | Is an MLX fallback path (§3.7) deemed necessary, or should uncovered layer kinds simply be holes? | Allowed, explicit and stamped. |
-| Q7 | Licence and visibility of the unified repo. As created it is **public** and carries an Apache-2.0 `LICENSE`. Three sources carry a LICENSE file and nine do not; two sources (hybrid-HNPA-active-inference-LLM, toroidal-isotropic-transformer) are private repos; AtomaDB data is private. Is public Apache-2.0 the intended home for everything harvested? | Repo left as the owner created it. Nothing is harvested from a private or unlicensed source until this is answered. |
+| Q7 | ~~Licence and visibility of the unified repo.~~ **Answered 2026-12-12:** the repo is to be **private**. The owner changes the visibility in GitHub settings. The Apache-2.0 `LICENSE` file from repo creation stays until the owner decides otherwise. | Harvest from every source, private ones included, may proceed through §4.0 once the repo is private. |
