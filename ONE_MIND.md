@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.3.1 (draft, awaiting owner review; scheduler direction §3.4.1, proof ladder §5.0) |
+| Version | 0.3.2 (draft, awaiting owner review; scheduler direction §3.4.1, proof ladder §5.0, architecture coverage §3.4) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -198,7 +198,7 @@ Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++
 Design commitments carried forward:
 
 1. One execution boundary, one in-process protocol, one deterministic gate.
-2. Model agnostic by discovery: full attention, sliding attention, gated delta, Mamba2; MoE or dense MLP. No hardcoded model seat.
+2. Model agnostic by discovery. No hardcoded model seat. **Required architecture coverage (owner, 2026-12-12)**: dense and sliding-window attention; **Mamba** (state-space layers); **looped** models (one block applied repeatedly in depth); **hybrid gated-DeltaNet** (HGDN, e.g. Qwen3.5/3.6); **sparse MoE**; and **hyperbolic** models (layers whose geometry is hyperbolic, D-ARCH). Each enters as a layer kind with its own L1 oracle (§5.0) before any model using it is certified. The Qwen3.5/3.6 family is the first certified family because the source loader already reads it, not because it is the only target. Today's source loader reads only `qwen3_5` / `qwen3_next` tensor naming with an MoE feed-forward path (INHERITED); discovery parses Mamba2 (Nemotron-H) and Gemma 4 configs but no executor runs them.
 3. Exactness is gated bitwise against the reference path. Lossy paths are opt-in behind a preregistered tolerance.
 4. One propose, verify, accept, write-back contract for MTP heads, a speculative drafter and store-sourced proposals, with two independent governors.
 5. Hybrid dynamic continuous batching.
@@ -801,6 +801,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Architecture coverage set: Mamba, looped, HGDN, sparse MoE, hyperbolic. Qwen3.5/3.6 is the first certified family, not the only target. | Owner correction. |
 | 2026-12-12 | Proof ladder added (§5.0) and gate G-REG-5. Components are proven with the policy frozen and the regulator in shadow mode; the regulator is proven last as one more factor. vllm-metal is a baseline, not the test host. | Owner asked how each implementation is proven independently and whether the regulator must be proven first. |
 | 2026-12-12 | Scheduler direction drafted (§3.4.1): measure the host gap, then a depth-2 pipelined step loop, an actor split of the Tokio driver, cancellation, receipt-clocked adaptive control, then the deepdive's policy arms. Two preregistrations drafted. | Owner asked where Rust and Tokio take the scheduler further. The source keeps one plan in flight though its ABI allows two, and its executor spends about half of each decode step on CPU. |
 | 2026-12-12 | Q7 answered: the unified repo is private. | Owner decision; AtomaDB data and two sources are private. |
@@ -838,7 +839,7 @@ A source repo is decommissioned only when every box is ticked and the owner sign
 | Q1 | ~~Name and creation of the unified repository.~~ **Answered 2026-12-12:** `sbarteau2022/Atoma-Engineering-Lab`. | This file now lives at that repo's root (§11). |
 | Q2 | Is the model boundary in §3.2 drawn where you want it, including the one-time JSON read of `config.json` and the safetensors header at load? | Yes, as written. |
 | Q3 | Please attach the frontier harness audit and the frontier server audit, and the original `KAPPA_AUTOMATON_IMMUTABLE_CONTRACT.md`. | Rosters in §7 stay as candidates until then. |
-| Q4 | Which model roster is the certification target for Phase 7, and which small model is the T-M1 end-to-end model? | Inherited roster: Qwen3.6 hybrid GDN MoE first; small model undecided. |
+| Q4 | Which model roster is the certification target for Phase 7, and which small model is the T-M1 end-to-end model? | Coverage set by the owner 2026-12-12 (§3.4 item 2): Mamba, looped, HGDN, sparse MoE, hyperbolic. HGDN first (Qwen3.6 MoE on T-MAC). Proposed T-M1 model, awaiting owner: `mlx-community/Qwen3.5-4B-MLX-4bit` (dense HGDN, needs a dense feed-forward path in the executor), with `Qwen3.5-2B-MLX-4bit` as the small fallback. Per-architecture models for the other four are chosen when their layer kinds open. |
 | Q5 | Thresholds marked ⟨owner⟩ in §6. | Set at freeze. |
 | Q6 | Is an MLX fallback path (§3.7) deemed necessary, or should uncovered layer kinds simply be holes? | Allowed, explicit and stamped. |
 | Q7 | ~~Licence and visibility of the unified repo.~~ **Answered 2026-12-12:** the repo is to be **private**. The owner changes the visibility in GitHub settings. The Apache-2.0 `LICENSE` file from repo creation stays until the owner decides otherwise. | Harvest from every source, private ones included, may proceed through §4.0 once the repo is private. |
