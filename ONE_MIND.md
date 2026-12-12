@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.2.1 (draft, awaiting owner review; Q7 answered) |
+| Version | 0.3.0 (draft, awaiting owner review; scheduler direction §3.4.1, PR-SCHED-1 and PR-SCHED-2) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -207,6 +207,29 @@ Design commitments carried forward:
 
 "Removing lazy MLX" is defined as: resident GPU buffers owned by the engine, pre-warmed kernel variants per governor band, and zero JIT compiles in a 1,000-step replay (gate G-INF-4).
 
+### 3.4.1 Scheduler direction (A-SCHED, stage I6 draft)
+
+**Status: DRAFT.** Written 2026-12-12 from the A-SCHED deepdive (`FRONTIER.md` A-SCHED.0 to A-SCHED.11) and a reading of the source scheduler at `e2ef7dc524`. Stages I1 to I4 have not run, so this is a proposal for I6, not a decision. Every statement about the source is **INHERITED**.
+
+**Where the source is.** `SchedulerCore` is a synchronous, clock-free state machine (`submit`, `next_step`, `complete_step`) driven by one Tokio task. The driver plans, awaits `engine.run`, applies results, copies persisted pages out of the engine, then plans again: **one plan in flight**, although the C ABI already allows `max_in_flight` 1 to 3 (default 2, `rt_abi.h`). Submissions arrive on an unbounded channel. A request gets one reply when it finishes; there is no token stream. Only waiting requests can be cancelled (`cancel_waiting`); cancelling a running one is designed in `RT_UNIFIED_RUNTIME_DESIGN.md` §1.2 and not built. Persistence copies run on the driver task between steps.
+
+**The measured opening.** On the MLX executor, a decode step at 32k context took 14.4 to 15.5 ms wall, of which 7.2 to 8.6 ms was CPU time on the executor thread (graph build and eval: about 2,973 graph nodes at about 2.4 µs each); the GPU bandwidth floor is estimated, not measured, at 8 to 9 ms (`evidence/rt-batching-probes/RESULTS.md` P1; `RT_BATCHING_TRACKS_DESIGN.md`). Whether that CPU time already overlaps the GPU was not separated. If it does not, hiding it is worth up to about 40% of decode step time, which is more than every single-stream kernel change left on the table (L6). If it already overlaps, this line of work is worth nothing, and the first measurement says which.
+
+**Six moves, in order.** Each states what Rust and Tokio specifically add.
+
+| # | Move | Rust / Tokio mechanism | Gate or preregistration |
+|---|---|---|---|
+| S1 | **Measure the host gap first.** Device-idle time between consecutive steps, and executor CPU against GPU time inside a step, on the MLX path. | Metal command-buffer GPU start and end times into the step receipt; host timestamps from a `Clock` trait, not `Instant::now()` scattered in code. | Falsifier of PR-SCHED-1, run before any S2 code. |
+| S2 | **Pipelined step loop, depth 2.** Plan and submit step N+1 while step N runs, using the in-flight slot the ABI already has. Decode inputs of N+1 reference step N's sampled tokens on the device (LIT-A-SCHED-49). A finish is seen one step late; the extra token is discarded by a fixed rule and its page slot freed. | The core gains a `plan_ahead` that assumes every running sequence continues; the driver holds two `run` futures and completes them in submit order. The engine's existing ticket and abandoned-ticket protocol already supports this. The C++ executor must encode N+1 while N evaluates (MLX async eval). ABI change: a decode input can name "token k of plan P's output". | PR-SCHED-1. Token-identical output to depth 1 needs row-invariant kernels (L13, A-DET); until then depth-2 output is checked against the oracle, not against depth 1. |
+| S3 | **Split the driver into actors.** Ingress (tokenize, validate, bounded queue per lane), planner (owns `SchedulerCore`), egress (per-request token stream, detokenize), persistence (page copies and SSD writes). | Planner on its own OS thread with a current-thread runtime and raised QoS, so tokenizer pools and the HTTP edge cannot steal its core (LIT-A-SCHED-51). Bounded `mpsc` with `try_send` gives backpressure instead of unbounded growth. Each request returns a `Stream` of tokens. Persistence moves off the step path onto its own task, with `spawn_blocking` for file I/O. | G-DET still holds: every input to the planner carries a sequence number, so ordering stays deterministic across tasks. |
+| S4 | **Cancellation of running requests.** The source design §1.2 (cancel waiting, running, or in-flight; pages freed after the in-flight step). | Dropping a request's token stream sends a cancel on the same ordered channel as submits; `tokio_util` `CancellationToken` for the harness side. | Source design's certify list plus G-DET. Agents abandon work constantly; without this the KV of abandoned branches stays pinned. |
+| S5 | **Receipt-clocked adaptive control.** Every adaptive controller (VelServe budget calibration, admission window, KV to recurrent-state split, retention deadlines) reads only measured step costs that were written into receipts, never the wall clock directly. Measured costs enter the core as logged inputs. | Clock injected as a trait; `tokio::time::pause` in tests; the planner's event log (submits, cancels, step results, measured costs) is the replay input. | PR-SCHED-2. No source in the deepdive treats replay determinism as a scheduler property (`FRONTIER.md` A-SCHED.0); this is the candidate novel contribution. |
+| S6 | **Policy moves from the deepdive.** Workflow-level admission window, shrink chunk before evicting, priority-ordered victims, size-thresholded recompute versus SSD spill, bounded skip-ahead against Fill-and-Squeeze, two priority lanes. | Pure functions inside `SchedulerCore`; the actors in S3 supply lanes and spill I/O. | Candidates 2 to 8 in `FRONTIER.md` A-SCHED.0; each becomes its own preregistered arm once S1 to S5 exist. |
+
+**Verification that Rust makes cheap.** The engine's completion protocol (`engine.rs`: early completion recorded as `Done`, abandoned tickets reaped on the next call) is a hand-built race fix. It is model-checked with `loom` before depth 2 relies on it. The page table's conservation invariant (`check_conservation`) is a candidate for machine-checked proof (Verus), per the A-DET entry on the closest published Rust engine.
+
+**What is not proposed.** Prefill and decode disaggregation on one Apple GPU (naive two-stream overlap measured -5.5% and +1.5%, P2), multi-step scheduling that batches tokens back to the client (bursty inter-token latency, LIT-A-SCHED-50), and CPU decode engines (LIT-A-SCHED-52).
+
 ### 3.5 Pillar B: memory and graphs
 
 The SemDAG paper is the reference. The implementation is a **recurrent, context-relational, typed IR DAG** that is both the structure and the policy for storing K/V for reuse.
@@ -350,7 +373,7 @@ One row per component. A stage cell holds its date and evidence path when closed
 
 | Record | Component | Aspect | I1 | I2 | I3 | I4 | I5 | I6 | I7 | I8 | I9 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| — | No intake has started. | — | | | | | | | | | |
+| IR-A-SCHED-01 | Request scheduler: `src/rt/scheduler.rs` and its driver, Rust-TS-Tokio-Inference-Engine @ `e2ef7dc524` | A-SCHED | | | | | 2026-12-12, `FRONTIER.md` A-SCHED | draft in §3.4.1, waits for I2 to I4 | | | |
 
 ### 4.7 Frontier literature document
 
@@ -550,6 +573,26 @@ All are **DRAFT** until the owner freezes them (§0.3). Each states the question
 - **Rule.** (d) must beat (b) and (c) on long-horizon task success per unit cost with G-STAT. That difference is the unification claim.
 - **Falsifier.** (d) is not better than both. Then the pieces ship separately and the "one mind" claim is withdrawn from the preprint.
 <!-- PREREG:PR-SYS-1:END -->
+<!-- PREREG:PR-SCHED-1:BEGIN -->
+### PR-SCHED-1 — Does a depth-2 pipelined step loop cut decode step time?
+
+- **Precondition (S1).** Measure device-idle time between steps and executor CPU against GPU time within a step, on the MLX path, at 8k and 32k context, concurrency 1 and 4. If device idle per step is inside run-to-run noise, the question is closed as **FALSIFIED** without building S2, and the result goes to §9.
+- **Arms.** Depth 1 (source driver behaviour, control) against depth 2 (S2). Same model, weights, plans and machine, interleaved.
+- **Workload.** Real model from the T-M1 roster (Q4), context 1k / 8k / 32k, concurrency 1 / 2 / 4, single-turn and an agent trace with tool calls.
+- **Metrics.** TBT P50 and P99, decode tok/s, TTFT, wasted tokens from one-step-late finishes, executor CPU per step.
+- **Rule.** G-STAT per cell. Correctness first: depth-2 tokens equal the CPU oracle wherever depth-1 tokens do.
+- **Falsifier.** Depth 2 does not beat depth 1 on TBT P50 at concurrency 1 by more than ⟨owner⟩%, or raises TBT P99 at any concurrency.
+<!-- PREREG:PR-SCHED-1:END -->
+
+<!-- PREREG:PR-SCHED-2:BEGIN -->
+### PR-SCHED-2 — Can an adaptive scheduler replay bit for bit without losing to a wall-clock one?
+
+- **Arms.** W: VelServe-style calibrated budget fed by the wall clock at decision time. R: the same controller fed only by measured costs logged as inputs (S5). Static budget as the floor.
+- **Workload.** As PR-SCHED-1 plus a bursty arrival trace at 60% and 80% of measured capacity.
+- **Metrics.** Goodput (requests meeting both TTFT and TBT targets), TBT P99, and replay fidelity: plan digests of a re-run from R's event log against the original run.
+- **Rule.** R must replay with 100% plan-digest equality, and its goodput must be within ⟨owner⟩% of W with G-STAT.
+- **Falsifier.** Replay diverges in any run, or R's goodput is worse than W by more than ⟨owner⟩%. Then determinism costs adaptivity on this tier and the preprint says so.
+<!-- PREREG:PR-SCHED-2:END -->
 
 ---
 
@@ -735,6 +778,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Scheduler direction drafted (§3.4.1): measure the host gap, then a depth-2 pipelined step loop, an actor split of the Tokio driver, cancellation, receipt-clocked adaptive control, then the deepdive's policy arms. Two preregistrations drafted. | Owner asked where Rust and Tokio take the scheduler further. The source keeps one plan in flight though its ABI allows two, and its executor spends about half of each decode step on CPU. |
 | 2026-12-12 | Q7 answered: the unified repo is private. | Owner decision; AtomaDB data and two sources are private. |
 | 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
 | 2026-12-12 | The owner named `sbarteau2022/Atoma-Engineering-Lab` as the unified repo. This file moved from the project files to the repo root (v0.1.1); Q1 closed; Q7 restated because the repo is public with Apache-2.0, which differs from the draft's default of a private repo. | R1, R2: one home, one document. |

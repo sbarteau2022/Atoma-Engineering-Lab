@@ -922,6 +922,95 @@ Found by the searches in A-SCHED.0. Listed so a later pass does not repeat the t
 - The frontier server audit named in `ONE_MIND.md` §4.5 has not arrived. Nothing here was checked against it.
 - Nothing in this pass was measured at tier T-M1 (8 GB). The smallest machines in the sources are a 16 GB Mac mini and a 24 GB MacBook.
 
+### A-SCHED.11 Addendum: host-side overlap and the async control loop
+
+**Search record.** Follow-up pass run 2026-12-12 by Claude (cloud session, claude-opus-5-5) to fill a gap in A-SCHED.0 to A-SCHED.10: none of the 47 entries covers how the host-side scheduling loop overlaps with device execution, which is where a Rust and Tokio control plane has the most to say. Query terms: overlap scheduler; zero-overhead scheduling; async scheduling; multi-step scheduling; CPU overhead in LLM serving; host-side bottleneck. Five sources read through page fetch. Not read: the SGLang v0.4 zero-overhead scheduler post and NanoFlow (arXiv 2408.12757), which the TensorRT-LLM page cites; the xLLM technical report (arXiv 2510.14686) and arXiv 2506.03296, which the search returned. Their content is not relied on.
+
+```text
+id            LIT-A-SCHED-48
+aspect        A-SCHED
+title         Overlap Scheduler (TensorRT-LLM documentation)
+authors       NVIDIA (no named authors)
+venue         vendor documentation, TensorRT-LLM 1.4.0rc7.dev build of 2026-12-12
+date          page last updated 2026-12-12
+links         https://nvidia.github.io/TensorRT-LLM/latest/features/overlap-scheduler.html
+evidence      code only (documentation of a shipping feature)
+claims        At step n the executor launches the device work for step n+1 without waiting for step n's host-side work (stop checks, response updates, next-batch scheduling); the host processes step n-1's results while the device runs. Stated cost: "one extra decoding step". On by default. An optional prototype also moves client I/O into the device wait, delaying responses and new admissions by up to one iteration. No numbers stated.
+value_to_us   Confirms that a shipping CUDA engine treats host-device overlap as the default, not an optimization. The one-step lag on stop detection is the exact cost our design must account for.
+disposition   baseline (shipping behaviour our pipelined driver is compared against on CUDA)
+repro         code public (TensorRT-LLM); not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; full page
+```
+
+```text
+id            LIT-A-SCHED-49
+aspect        A-SCHED
+title         Async Scheduling and Async Execution (vLLM on AWS Neuron, design document)
+authors       not stated
+venue         vendor documentation (AWS Neuron vllm-neuron design docs)
+date          page modified 2026-06-23
+links         https://awsdocs-neuron.readthedocs-hosted.com/en/latest/_sources/vllm-neuron/docs/design/vllm/async-scheduling-and-async-execution.md
+evidence      code only (design document of a shipping backend)
+claims        The engine core keeps a batch queue of depth 2 and schedules one step ahead. Step N's sampled tokens stay on the device as a future and overwrite the host-built (stale) input ids of step N+1 device to device, with no host round trip. A separate thread copies tokens to the host and streams them. Requires on-device sampling. Engages only in steady-state decode with unchanged batch composition; a finish or join breaks it, a finish is seen one step late (one extra step per finished request), and some shape changes fall back to a synchronous step. Benefit stated as larger for smaller models and longer outputs. No numbers.
+value_to_us   The most specific published mechanism for feeding step N's tokens into step N+1 without a host round trip. Our ABI already allows two plans in flight; this is the missing token-feed rule.
+disposition   adopt (mechanism: device-side token feed, depth-2 queue, one-step-late finish); not the Neuron specifics
+repro         code public (vLLM); not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; full page
+```
+
+```text
+id            LIT-A-SCHED-50
+aspect        A-SCHED
+title         vLLM v0.6.0: 2.7x Throughput Improvement and 5x Latency Reduction
+authors       vLLM Team
+venue         project blog
+date          2024-09-05
+links         https://vllm.ai/blog/2024-09-05-perf-update
+evidence      technical report (blog)
+claims        Profile of Llama 3 8B on one H100: HTTP API server 33% of execution time, scheduling 29% (gathering last-step results, scheduling, input preparation), GPU execution 38%. Fixes: API server in its own process over ZMQ (no figure); multi-step scheduling +28% throughput (Llama 70B, 4xH100); async output processing 8.7% lower TPOT (same setup); object cache 24% end-to-end throughput. Headline 2.7x throughput and 5x lower TPOT on Llama 8B versus v0.5.3. Stated costs: bursty inter-token latency with multi-step, higher TTFT at low load with more scheduler steps.
+value_to_us   The clearest public measurement that host-side work, not the device, dominated a shipping engine's step on fast hardware. It is the motivation for splitting ingress, planning and egress into separate tasks, which Tokio makes cheap in one process.
+disposition   baseline (motivation and historical control)
+repro         code public; not reproduced by us. Outside the 2025-2026 window; included as the reference measurement.
+conflicts     Our inherited L6 (dispatch was not the limiter for single-stream decode); different engine, model and load, so not a contradiction.
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; full page
+```
+
+```text
+id            LIT-A-SCHED-51
+aspect        A-SCHED
+title         Characterizing CPU-Induced Slowdowns in Multi-GPU LLM Inference
+authors       Euijun Chung, Yuxiao Jia, Aaron Jezghani, Hyesoon Kim
+venue         arXiv:2603.22774v2
+date          unknown (id implies Mar 2026); v2 read
+links         https://arxiv.org/abs/2603.22774
+evidence      preprint
+claims        Adding CPU cores without GPUs improves TTFT 1.47x to 5.15x. On vLLM v0.21.0 (V1 engine), mean host-side step time rises from 5-16 ms to 46-73 ms under competing load, P99 to 0.54-1.70 s; tokenization reaches about 80% of TTFT for long, large-batch inputs. Causes: tokenizer thread pools contending with engine processes, late kernel launches before barrier collectives, and a busy-waiting shared-memory broadcast queue. Mitigations: more cores, pinning and priority, admission control; longer term, async scheduling pipelines that overlap IPC with device work.
+value_to_us   On an 8 GB laptop the host has few cores and is shared with the editor, the harness and the tokenizer. The paper's mechanism (tokenizer pool contention inflating step time) is the argument for isolating the planner from the tokenizer and the HTTP edge.
+disposition   idea only (isolation and priority of the planning thread); its multi-GPU specifics do not apply
+repro         not stated whether code is public; not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; about the first two thirds verbatim, the remainder (cost figures, mitigation details) as summarized
+```
+
+```text
+id            LIT-A-SCHED-52
+aspect        A-SCHED
+title         DualPace: Decoupled Scheduling and Cooperative GPU--CPU Decoding for LLM Serving
+authors       YuXuan Lin, KeQiang Wu, Kingsum Chow
+venue         arXiv:2610.33501v1 (cs.DC, cs.LG)
+date          2026-10-27, v1
+links         https://arxiv.org/abs/2610.33501
+evidence      preprint
+claims        Two engines with separate scheduling authority: a GPU engine for prefills and GPU-resident decodes, and an AMX-enabled CPU engine that batches CPU-resident decodes, optionally calling the GPU for dense stages. Throughput +6.9% to 43.2% over NEO and +11.5% to 90.6% over vLLM in decode-oriented scenarios at equal latency. Abstract only; hardware and models not read.
+value_to_us   Low. Our tier has unified memory and no AMX. Recorded because "decoupled scheduling" is the term a reader will meet, and it means a different thing from host-device overlap.
+disposition   reject (for our tier), with reason above
+repro         unknown; not reproduced by us
+conflicts     none found
+read_by       Claude (cloud session), claude-opus-5-5, 2026-12-12; abstract only
+```
+
 ---
 
 ## A-ATTN — Attention kernels for prefill and decode
