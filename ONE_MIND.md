@@ -109,6 +109,7 @@ Collected from the project instructions and the owner's recorded rules. Each has
 | R18 | **Design on paper before automation runs.** |
 | R19 | **Everything finished is pushed, with the README updated in the same change.** Working tree stays clean. |
 | R20 | **Save sessions.** Work is decomposed into packets small enough for the owner's local inference to build (§8.2). Cloud sessions coordinate, gate and review. |
+| R21 | **Commits go directly to `main` in this repo.** No open pull requests are left behind; work is pushed straight to `main` (owner instruction, 2026-12-12). When parallel sessions touch the same file, they are landed one at a time and every conflict is resolved keep-both, with no section or metadata block lost. |
 
 ---
 
@@ -736,6 +737,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
 | 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
 | 2026-12-12 | The owner named `sbarteau2022/Atoma-Engineering-Lab` as the unified repo. This file moved from the project files to the repo root (v0.1.1); Q1 closed; Q7 restated because the repo is public with Apache-2.0, which differs from the draft's default of a private repo. | R1, R2: one home, one document. |
+| 2026-12-12 | Work in this repo is committed directly to `main` (R21). The five open deepdive pull requests (A-KERN, A-PREFIX, A-ATTN, A-SCHED, A-DET) were landed on `main` one at a time into a single `FRONTIER.md`, sections in §4.0.1 order under one shared header, then closed. | Owner instruction: push straight to `main`, do not leave open pull requests. |
 
 ---
 
