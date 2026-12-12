@@ -1,0 +1,12 @@
+# Intake IR-A-ADAPT-01, stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine
+# commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+# verify: cd sandbox/discover && grep -v '^#' MANIFEST.sha256 | sha256sum -c
+f9a8bbc09e131bf53250e5b46db0fa27f59b6ec7853204aa7be90baca9d47af4  src/rt/abi.rs
+64feda54e9700a3c03f9e9e1e603e11755be5d7d469266d80689b3ee711324e5  src/rt/discover.rs
+46d899cf97a2b2a9503c28429fbfebff47307df621fcc987c180e1d58099c279  src/rt/testdata/bge_m3_encoder.json
+553e5b23248a34fc7426ef49ba97dde0cd55c9530b29f9277c1cf0d48e22b9c9  src/rt/testdata/gemma4_e4b.json
+cf15e00bb1e2247ee7c4ff5ed36cb6ee07faabbb56a2c6bf4775e5b0f9d6c79f  src/rt/testdata/muse_glimmer.json
+bb1530e537467645a6f0f5f94cd46d4ad7733277996f4e3991122ad733123ccf  src/rt/testdata/nemotron_h_30b_a3b.json
+62946ccd0deacdac5ce822c62b1520aefe66ef0c663ce047d037d51e7ccc0adc  src/rt/testdata/qwen3_6_moe_text_config.json
+1909c0280f55ae44f939a1eb7106e131969fcebd8a47e23ef5ec7f1ea70e63e0  src/rt/testdata/qwq_32b_qwen2.json

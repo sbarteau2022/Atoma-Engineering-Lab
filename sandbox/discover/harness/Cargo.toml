@@ -1,0 +1,25 @@
+# Intake IR-A-ADAPT-01, stage I2. This harness is ours, not a source file: it
+# compiles the unchanged sandbox copies of src/rt/abi.rs and src/rt/discover.rs
+# so the source's own tests can run outside the source crate, which needs
+# macOS-only dependencies. It is its own workspace, so the repository's
+# workspace never builds it. Dependency versions are the source's Cargo.toml
+# requirements.
+[workspace]
+
+[package]
+name = "sandbox-discover-harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+# Declared so the source's `#[cfg(feature = "rt-engine")]` extern block is a
+# known cfg. Left off: the harness links no engine.
+rt-engine = []
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10.9"

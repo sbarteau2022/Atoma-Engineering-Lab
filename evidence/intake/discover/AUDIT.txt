@@ -1,0 +1,200 @@
+Intake IR-A-ADAPT-01: model discovery (checkpoint config to typed model description), stages I2, I3, I4
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+Audited 2026-12-12 in a cloud sandbox (Linux x86_64, rustc 1.97.0). The author of this audit also
+writes the refactor, so R15 (independent review) is owed for every line below.
+
+Scope: src/rt/discover.rs (1,456 lines, of which 340 are tests), src/rt/abi.rs (487 lines, the Rust
+mirror of native/rt/rt_abi.h that discover.rs builds its output from) and the six config files under
+src/rt/testdata/. Eight files, manifest in sandbox/discover/MANIFEST.sha256.
+Out of scope: the callers (engine.rs, scheduler.rs, store/kv_tier.rs, the examples), each with its
+own intake record.
+
+--------------------------------------------------------------------------------------------------
+I2  CODE AUDIT
+--------------------------------------------------------------------------------------------------
+Source tests as found. The source crate cannot be built off macOS (it depends on the metal, objc and
+block crates), so the two source files were compiled unchanged inside a harness crate
+(sandbox/discover/harness, ours) that mounts them as crate::abi and crate::discover, the module
+relationship they have under src/rt. All 15 of the source's tests pass there
+(evidence/intake/discover/source_tests.txt).
+
+Every finding marked "probe" is demonstrated on the unchanged source by a test in
+sandbox/discover/harness/tests/audit_probes.rs: the probe passes when the source behaves as the
+finding says. 11 probes, 11 pass. The probe inputs are edge cases built for the audit; one probe
+also reads a real config from the source's test data.
+
+Severity: S1 a wrong model description is returned with no error; S2 a failure is hard to act on, or
+a wrong description needs an unusual input; S3 hygiene. Disposition: FIX-I7 (fixed by the refactor),
+ACCEPTED (with reason), OPEN (carried as a design item or an owner question).
+
+The file's header promises: "Anything it cannot represent exactly is refused with the feature named;
+it never falls back to 'every layer is full attention'." D1 to D9 are the places where that promise
+does not hold. They share one cause: the JSON helpers answer "absent" for a value of the wrong type
+(bool_opt, str_opt, as_array, filter_map), and absent then takes a default.
+
+D1  S1  FIX-I7   probe  A mistyped expert count is read as no experts. n_experts is found with
+                 `.find_map(|k| c.u32_opt(k).ok().flatten())`: the error from a value that is not
+                 an integer is discarded. `"num_experts": "8"` gives a model with dense
+                 feed-forward layers and no error.
+D2  S1  FIX-I7   probe  mlp_only_layers that is not an array, or holds entries that are not
+                 integers, is dropped (`and_then(as_array)`, `filter_map(as_u64)`), so the layers it
+                 named are described as MoE. An index past the last layer is accepted.
+D3  S1  FIX-I7   probe  layers_block_type that is not an array is skipped (`if let
+                 Some(Value::Array(..))`) and the function falls through to the uniform
+                 full-attention stack: the exact fallback the header rules out. Entries of
+                 hybrid_override_pattern and layers_block_type that are not strings are replaced by
+                 "?" and then refused under a misleading name.
+D4  S1  FIX-I7   probe  A boolean flag of another type is read as absent. That includes the flags
+                 whose `true` is a refusal: `"attention_k_eq_v": "true"` and
+                 `"is_encoder_decoder": 1` are accepted. Also is_decoder, use_sliding_window,
+                 rope_traditional.
+D5  S1  FIX-I7   probe  A missing element type becomes float32 (`Some("float32") | None`), and so
+                 does a mistyped one. This is not a corner case: muse_glimmer.json in the source's
+                 own test data states no torch_dtype and no dtype, and is described as float32. The
+                 real element type is a property of the weights, stated per tensor in each
+                 safetensors header, which discovery already opens. Refactor: the description
+                 carries "not stated" and nothing is defaulted. Declared divergence from the source.
+D6  S2  FIX-I7   probe  A rope_type that is not a string becomes "default".
+D7  S2  FIX-I7   probe  no_rope_layers marks a position-free layer with integer 0 or boolean false.
+                 Any other entry (0.0, "0", null) is read as "rotate" with no error.
+D8  S2  FIX-I7   probe  One message covers four conditions. `head_dim: 0` is refused with
+                 "num_attention_heads 8 must be a positive multiple of num_key_value_heads 2", which
+                 names two fields that are fine and not the one that is wrong.
+D9  S1  FIX-I7   probe  The position scheme is invented when the config gives no evidence for it. A
+        + OPEN   decoder config with no rotary field at all is described as RoPE with theta 10000
+                 over every dimension. Markers of other schemes are not read: `rotary_pct` (partial
+                 rotation under another family's field names) and `alibi` are accepted and ignored,
+                 and a learned-position decoder is accepted. The description would be wrong for all
+                 three. Real execution is separately gated by a model_type list in
+                 weights_from_config, so today this is a wrong description, not a wrong generation.
+                 Refactor: known markers of other position schemes are refused by name, and every
+                 RoPE parameter carries where it came from (stated in the config, or the reference
+                 default), so a later stage can refuse a defaulted scheme. OPEN: the list of markers
+                 is finite and so incomplete; a per-family table of reference defaults needs each
+                 family's reference code read and cited, and is not written.
+D10 S2  FIX-I7   probe  weights_from_config turns missing geometry into zero (`opt(key)` is
+                 `unwrap_or(0)`): a MoE checkpoint with no num_experts_per_tok is accepted with
+                 top-k 0, a gated-delta one with no linear_conv_kernel_dim with kernel 0.
+D11 S2  FIX-I7   probe  to_raw passes a checkpoint path that contains a NUL byte as NULL, which the
+                 engine reads as "no checkpoint". The same function uses to_string_lossy, which
+                 silently rewrites a path that is not UTF-8.
+D12 S2  FIX-I7          discover_weights walks the directory with `entries.flatten()`, which drops
+                 read errors; discover() on the same directory reports them. safetensors_names
+                 answers an empty list for a header that is not a JSON object.
+D13 S1  ACCEPTED        weights_sha256 is not a hash of the weights. It is SHA-256 over the config
+        + OPEN   bytes and each shard's name and size: a change to weight bytes that keeps the size
+                 keeps the identity. The doc comment says so and points to `discover_identified`,
+                 which is not in the file. The value goes into rt_model_desc.weights_sha256 and so
+                 into every step receipt. Kept bit for bit, because receipts must match the
+                 source's, and named for what it is (manifest fingerprint) in the typed form. OPEN:
+                 an identity over the weight bytes, and what it costs at attach on an 18.63 GiB
+                 checkpoint. Reproducibility is a project requirement, so this goes to the owner.
+D14 S3  ACCEPTED        Three facts come from reference model code, not the config (gemma4 scale
+        + FIX-I7 1.0, nemotron_h position-free attention, muse_glimmer q scale), each with the
+                 mlx-lm 0.32.3 file it was read from. Not re-verified in this intake: INHERITED.
+                 The weights side has more of the same outside that table (attn_qk_norm always
+                 true, attn_output_gate default true, norm_eps default 1e-6, norm_topk_prob default
+                 by family). Refactor: one table, each entry with its stated source.
+D15 S3  FIX-I7          ModelDesc stores recurrent_state_bytes beside the per-layer sizes it is the
+                 sum of, all public. Nothing keeps them equal. Refactor: computed, not stored.
+D16 S3  ACCEPTED        Three defaults are the reference config's own definitions and stay:
+                 num_key_value_heads absent means num_attention_heads; head_dim absent means
+                 hidden_size / num_attention_heads; partial_rotary_factor absent means 1.
+D17 S3  FIX-I7          Errors are one String under one prefix. Refactor: OmError::Refused in the
+                 repository's message shape, "discover.<field>: <what is wrong> (<key>=<value>)".
+D18 S3  FIX-I7          reference_test_model() and frozen_tppe_arm_b() are test and experiment
+                 fixtures in the production module. They move next to the typed description and
+                 are labelled as fixtures; the TPPE constants keep their stated origin.
+D19 S2  FIX-I7          Test quality. The 15 tests check real outcomes: layer kinds, geometry, RoPE
+                 numbers and state sizes on five real configs, with the arithmetic in comments.
+                 Gaps: nothing reads a checkpoint directory (discover, discover_weights,
+                 safetensors_names and the fingerprint are untested), and refusals are matched by
+                 substring only. Refactor: full refusal texts asserted; directory reading tested;
+                 the check that counts is a run on a real checkpoint on the M1 (packet P2-16).
+D20 S3  ACCEPTED        Unsafe code: `unsafe impl Send` and `Sync` for RawModelDesc, each with a
+                 SAFETY comment. The argument holds: the pointers target heap buffers the value owns
+                 and never mutates. RawWeightsDesc has no such impl and is neither Send nor Sync,
+                 which is safe. Both move to om-engine-sys, the one crate allowed unsafe code.
+
+Synthetic code (ONE_MIND 0.4): none in the discovery path. The two fixtures are D18.
+Dead code: none found. One dangling reference (D13).
+Silent fallbacks: D1 to D7 and D9 to D12.
+
+--------------------------------------------------------------------------------------------------
+I3  STRUCTURE AND SYSTEMS AUDIT (contract)
+--------------------------------------------------------------------------------------------------
+What it is. A pure translation from a checkpoint's own files to the engine's model descriptor. It
+holds no state, starts no thread and writes nothing.
+
+Inputs.
+  config.json           the architecture fields. A nested text_config is read first, then the root,
+                        which is how the reference loader merges them.
+  the directory listing names and sizes of *.safetensors files (for the fingerprint)
+  model.safetensors.index.json, or each shard's header: tensor names (for the weights descriptor)
+
+Outputs.
+  ModelDesc     per layer: mixer kind, feed-forward kind, window, position scheme and RoPE geometry,
+                query and K/V heads, head size, K/V source layer, attention scale, state bytes; then
+                hidden size, vocabulary size, element type, optional TPPE, checkpoint directory and
+                fingerprint. It mirrors rt_model_desc (ABI v3).
+  WeightsDesc   shard paths, tensor-name prefix, quantization (default and per module), norm epsilon,
+                MoE and gated-delta geometry, three family flags. It mirrors rt_weights_desc.
+  RawModelDesc, RawWeightsDesc   the C forms, owning the buffers their pointers target.
+
+How a layer pattern is found, first match wins: hybrid_override_pattern (string or array),
+layers_block_type, layer_types, full_attention_interval, else a uniform full-attention stack (refused
+when a sliding window is configured with no per-layer pattern).
+
+Invariants the source keeps: layer count equals num_hidden_layers; q_heads is a multiple of kv_heads;
+a sliding layer has a window; a K/V-sharing layer points at the last earlier layer of its own kind
+among the non-shared layers; rotated dimensions are even; mrope sections tile half the rotated
+dimensions; recurrent state sizes follow the two formulas written above each function.
+
+Failure modes. Every failure is a DiscoverError with a sentence. There is no panic path on input
+(array indexing is guarded; arithmetic is u64 with one checked sum). Unchecked multiplications in the
+state formulas take u32 inputs widened to u64 and cannot overflow.
+
+Determinism. Output depends only on file bytes and the directory listing; the listing is sorted by
+name before it is hashed. No clock, no environment, no randomness.
+
+Coupling. The output types are the ABI mirror's structs, so every consumer sees raw u32 kinds and
+i32 sources. Consumers in the source: engine.rs (attach), scheduler.rs and store/kv_tier.rs (tests
+and state layout), six examples.
+
+Fit with ONE_MIND 3. Discovery is the one place a model's own JSON enters the system (3.2). Its
+output must be typed IR with no JSON and no strings. In this repository the consumer that exists
+today is AtomaIntelligence (3.4.4), which reads the per-layer facts and the weight bytes; engine
+attach comes with the engine binding (P2-06).
+
+Contract of the refactor (typed signatures; the record's I3 output):
+  om_discover::from_config_json(&str) -> Result<ModelDescription, OmError>
+  om_discover::discover(&Path) -> Result<Checkpoint, OmError>
+      Checkpoint { dir, description, manifest_fingerprint: [u8; 32], shards: Vec<Shard>, weight_bytes }
+  om_discover::weights_from_config(&str, &[String], Vec<PathBuf>) -> Result<WeightsDesc, OmError>
+  om_discover::discover_weights(&Path) -> Result<WeightsDesc, OmError>
+  om_ir::model::ModelDescription::facts(&self) -> ModelFacts        (what AtomaIntelligence reads)
+  om_engine_sys::raw::RawModel::new(&ModelDescription, Option<&Path>, [u8; 32]) -> Result<RawModel, OmError>
+  om_engine_sys::weights::WeightsDesc::to_raw(&self) -> Result<RawWeights, OmError>
+
+--------------------------------------------------------------------------------------------------
+I4  LANGUAGE CERTIFICATION
+--------------------------------------------------------------------------------------------------
+Config and index parsing: Rust, in one edge crate (om-discover), with serde_json. The formats are
+JSON by their own definition, so a JSON reader is unavoidable; the rule (3.2, R10) is that it lives
+in exactly one place outside the model boundary and that nothing past it sees JSON. The alternative,
+parsing in C++ inside native/, would put a JSON library inside the boundary and give the engine a
+second, separate reading of the same file. Rejected.
+
+Typed description: Rust, in om-ir, with enums for every kind and scheme and no strings.
+
+ABI mirror and C forms: Rust, in om-engine-sys. This is the one crate allowed unsafe code, and the C
+forms need raw pointers. The mirror stays a hand-written repr(C) module pinned by size assertions that
+equal the header's static asserts, as in the source. A generated binding (bindgen) was considered: it
+removes hand transcription, and it adds libclang to every build and takes the layout out of review.
+The structs change rarely and the assertions catch drift at compile time. Hand-written stays.
+
+Safetensors headers: Rust at the edge for names. The engine's own weight loader (MLX, not in this
+repository yet) reads tensors itself and so reads the same header in C++. Whether that second reader
+should take the header from Rust instead is a question for that component's intake.
+
+TypeScript: no part. Discovery runs once at attach, on the engine's side of the process.
