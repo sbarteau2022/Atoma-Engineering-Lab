@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.3.0 (draft, awaiting owner review; scheduler direction §3.4.1, PR-SCHED-1 and PR-SCHED-2) |
+| Version | 0.3.1 (draft, awaiting owner review; scheduler direction §3.4.1, proof ladder §5.0) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -406,6 +406,26 @@ Every claim in the document is labelled **EXTERNAL**: reported by others, never 
 
 Gates are named, binary, and run by command. A gate that cannot run on the available tier reports **NOT RUN**, never PASS.
 
+### 5.0 How one component is proven on its own (the proof ladder)
+
+Owner question, 2026-12-12: how is each implementation proven independently, and does the free-energy regulator have to be proven first, since it changes how the forward pass runs? The answer this plan takes:
+
+1. **The regulator never changes the math of an exact forward pass.** It sits outside the model (§3.6) and its verdict only chooses among plans that are each exact: which requests to admit, the step budget, which pages to keep or spill, how far to speculate. A kernel's output for a given plan is the same whatever chose the plan. Anything that does change the numbers (sparse attention, lossy KV, lossy speculation) is opt-in behind its own preregistered tolerance. Gate G-REG-5 makes this mechanical.
+2. **So components are proven with the policy frozen, and the regulator is proven last, as one more factor.** Proving a kernel while an adaptive policy moves underneath it would make the gain impossible to attribute. While components are proven, the regulator runs in shadow mode (Phase 4): it computes and logs its verdicts but does not act, which is also how PR-REG-1 calibrates ρ on real telemetry in parallel.
+
+Each component climbs four rungs. A rung is closed by a receipt; a lower rung never borrows confidence from a higher one.
+
+| Rung | Question | Host | Held fixed |
+|---|---|---|---|
+| L1 Correct | Does it compute the right answer? | Unit level, against the CPU reference oracle: bitwise where the component is exact, else a preregistered tolerance | Inputs from recorded real traces |
+| L2 Parity | Is the refactor at least as good as its source? | Stage I8 (§4.0): source and refactor run the same tests and traces | Everything but the component |
+| L3 Isolated performance | Is it faster or better than the frontier alternative for this one job? | Op-level microbenchmark at the shapes our models produce, then a **one-factor swap** inside our engine: only this component changes between arms (source, refactor, frontier alternative where it can be hosted) | Model, weights, plans (replayed from a recorded plan log, §3.4.1 S5), machine, regulator off with a static policy |
+| L4 In-system contribution | Does it still help with everything else on? | Ablation in the full system: remove this one component, keep the rest | All other components at their certified versions |
+
+The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 (active-inference control against cost-only control over the same certified engine), and L4 is the ablation inside PR-SYS-1. Interactions between components are measured only at L4, by a factorial on the few pairs that plausibly interact (for example the regulator and the speculative loop), never inferred from L3 numbers added together.
+
+**Where vllm-metal fits.** It is an external baseline (§7.1), not the test host. Its scheduler is Python and its model path is MLX, so a component swapped into it is measured inside someone else's policy and inside the model boundary we exclude (R-rule, §3.2). Two narrow uses are allowed: as the frontier alternative in an L3 kernel microbenchmark (its Metal kernel called at our shapes), and as a cross-host check that a kernel's ranking against ours does not flip in their engine. Neither is a result of this system.
+
 ### 5.1 Global gates (apply to every change from the first commit)
 
 | Gate | Passes when | Tier |
@@ -458,6 +478,7 @@ Gates are named, binary, and run by command. A gate that cannot run on the avail
 | G-REG-2 | κ only throttles and the drift estimator only widens; a test proves they never push the same direction |
 | G-REG-3 | Regulator cost per step is bounded and never blocks the decode path |
 | G-REG-4 | Confidence changes only on an external verifier receipt |
+| G-REG-5 | For every exact plan, the engine's output is byte-identical whether the regulator is off, in shadow mode or acting; the regulator's only outputs are plan choices from a typed, enumerated set |
 | G-HAR-1 | The default executor is fail-closed: with no live executor no PASS receipt can be minted |
 | G-HAR-2 | Replay from receipts reaches the same typed decisions and the same deliverable hashes |
 | G-HAR-3 | A `finish` submitted beside another tool call is refused |
@@ -778,6 +799,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Proof ladder added (§5.0) and gate G-REG-5. Components are proven with the policy frozen and the regulator in shadow mode; the regulator is proven last as one more factor. vllm-metal is a baseline, not the test host. | Owner asked how each implementation is proven independently and whether the regulator must be proven first. |
 | 2026-12-12 | Scheduler direction drafted (§3.4.1): measure the host gap, then a depth-2 pipelined step loop, an actor split of the Tokio driver, cancellation, receipt-clocked adaptive control, then the deepdive's policy arms. Two preregistrations drafted. | Owner asked where Rust and Tokio take the scheduler further. The source keeps one plan in flight though its ABI allows two, and its executor spends about half of each decode step on CPU. |
 | 2026-12-12 | Q7 answered: the unified repo is private. | Owner decision; AtomaDB data and two sources are private. |
 | 2026-12-12 | Intake protocol (§4.0) replaces direct porting. Every component is sandboxed, audited for code and for structure, language-certified, measured against a current preprint deepdive, then refactored and proven at parity with its source before it merges. A novel direction found in the deepdive is pursued as a preregistered challenger arm. Deepdive summaries go in one literature document, `FRONTIER.md`, with a metadata block per summary; G-DOC-1 now allows that one file. New gates G-INTAKE and G-PARITY; phase 0.5; packets P0-11 and P0-12. | Owner directive: do not just pull code in; audit, refactor, prove parity at minimum, and pursue a breakthrough where the literature shows one. |
