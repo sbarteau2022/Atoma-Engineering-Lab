@@ -94,10 +94,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The accelerator is the other half of the record. A platform with no
+    // probe answers with a hole, which is reported and does not stop the
+    // edge: nothing here runs on the device yet.
+    let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let (listen, edge_threads) = match command {
         Command::Help => unreachable!("handled above"),
         Command::Intel => {
-            print!("{}", intel::report(&machine));
+            print!("{}", intel::report(&machine, &accelerator));
             return ExitCode::SUCCESS;
         }
         Command::Serve {
@@ -113,6 +117,7 @@ fn main() -> ExitCode {
         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
     };
     eprintln!("om-server: machine {machine}");
+    eprintln!("om-server: accelerator {accelerator}");
     eprintln!("om-server: edge_threads={threads} [{source}]");
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(threads as usize)
@@ -125,10 +130,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine))
+    runtime.block_on(run(listen, machine, accelerator))
 }
 
-async fn run(listen: SocketAddr, machine: om_ir::substrate::Substrate) -> ExitCode {
+async fn run(
+    listen: SocketAddr,
+    machine: om_ir::substrate::Substrate,
+    accelerator: intel::AcceleratorAnswer,
+) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
         Err(e) => {
@@ -170,6 +179,7 @@ async fn run(listen: SocketAddr, machine: om_ir::substrate::Substrate) -> ExitCo
     };
     let cfg = ServerConfig {
         machine: Some(machine),
+        accelerator: Some(accelerator),
         ..ServerConfig::default()
     };
     match serve(listener, engine, cfg, shutdown).await {

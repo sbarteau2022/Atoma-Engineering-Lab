@@ -551,7 +551,7 @@ extern "C" {
 uint32_t rt_abi_version(void) { return RT_ABI_VERSION; }
 
 uint32_t rt_abi_extensions(void) {
-    return RT_EXT_STEP_DETAIL | RT_EXT_ENGINE_TIMING | RT_EXT_FAULT | RT_EXT_SUBSTRATE;
+    return RT_EXT_STEP_DETAIL | RT_EXT_ENGINE_TIMING | RT_EXT_FAULT | RT_EXT_SUBSTRATE | RT_EXT_ACCEL;
 }
 
 const char* rt_version(void) { return "rt-engine 0.2.0 (PROPOSED; one-mind intake IR-A-ENG-01)"; }

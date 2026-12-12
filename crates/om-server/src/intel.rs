@@ -6,12 +6,46 @@
 //! sets as JSON (this crate is outside the model boundary).
 
 use om_intel::{thread_plan, Evidence, KernelClass, RuleId, SubstrateClass, REGISTRY};
-use om_ir::substrate::{Backend, Substrate};
+use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::fmt::Write;
 
-/// The text `om-server intel` prints for `substrate`.
-pub fn report(substrate: &Substrate) -> String {
+/// What the accelerator probe answered at start. "Not asked" and "asked, no
+/// device" are different answers and stay different all the way to the
+/// operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AcceleratorAnswer {
+    /// The platform was asked and described this device.
+    Device(Accelerator),
+    /// The platform was asked and reported no device.
+    NoDevice,
+    /// The platform was not asked (hole `H-ACCEL-01` where no probe is
+    /// built) or the probe was refused. The error says which.
+    Unread(OmError),
+}
+
+impl From<Result<Option<Accelerator>, OmError>> for AcceleratorAnswer {
+    fn from(found: Result<Option<Accelerator>, OmError>) -> Self {
+        match found {
+            Ok(Some(a)) => AcceleratorAnswer::Device(a),
+            Ok(None) => AcceleratorAnswer::NoDevice,
+            Err(e) => AcceleratorAnswer::Unread(e),
+        }
+    }
+}
+
+impl std::fmt::Display for AcceleratorAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AcceleratorAnswer::Device(a) => write!(f, "{a}"),
+            AcceleratorAnswer::NoDevice => f.write_str("the platform reported no device"),
+            AcceleratorAnswer::Unread(e) => write!(f, "not read: {e}"),
+        }
+    }
+}
+
+/// The text `om-server intel` prints for `substrate` and `accelerator`.
+pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String {
     let mut out = String::new();
     let class = SubstrateClass::of(substrate);
     // Writing to a String cannot fail.
@@ -24,6 +58,17 @@ pub fn report(substrate: &Substrate) -> String {
         RuleId::S1,
         Evidence::Probed.name()
     );
+
+    let _ = writeln!(out, "accelerator");
+    let _ = writeln!(out, "  {accelerator}");
+    if matches!(accelerator, AcceleratorAnswer::Device(_)) {
+        let _ = writeln!(
+            out,
+            "  no rule reads this record yet: no registered kernel set runs on the device ({})",
+            HoleId::Kernel01
+        );
+    }
+    let _ = writeln!(out);
 
     let _ = writeln!(out, "kernel sets in this build");
     for set in REGISTRY {
@@ -74,7 +119,7 @@ pub fn report(substrate: &Substrate) -> String {
     let _ = writeln!(out, "\nnot resolved yet, and the hole behind each");
     for (what, hole) in [
         (
-            "accelerator record (device, memory budget)",
+            "device memory budget (the operator states it)",
             HoleId::Accel01,
         ),
         ("model facts from a checkpoint", HoleId::Discover01),
@@ -113,6 +158,26 @@ pub fn machine_json(s: &Substrate) -> serde_json::Value {
     })
 }
 
+/// The accelerator record for `GET /v1/engine`. `probed` says whether the
+/// platform was asked; `present` exists only when it was.
+pub fn accelerator_json(a: &AcceleratorAnswer) -> serde_json::Value {
+    match a {
+        AcceleratorAnswer::Device(d) => serde_json::json!({
+            "probed": true,
+            "present": true,
+            "kind": d.kind.name(),
+            "unified_memory": d.unified_memory,
+            "working_set_bytes": d.working_set_bytes,
+            "max_buffer_bytes": d.max_buffer_bytes,
+            "name": d.name,
+        }),
+        AcceleratorAnswer::NoDevice => serde_json::json!({ "probed": true, "present": false }),
+        AcceleratorAnswer::Unread(e) => {
+            serde_json::json!({ "probed": false, "reason": e.to_string() })
+        }
+    }
+}
+
 /// The registered kernel sets and whether each is usable on `s`.
 pub fn kernel_sets_json(s: &Substrate) -> serde_json::Value {
     REGISTRY
@@ -141,9 +206,15 @@ mod tests {
     #[test]
     fn the_report_names_this_machine_its_kernel_sets_and_every_open_hole() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
-        let text = report(&machine);
+        let accelerator = AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
+        let text = report(&machine, &accelerator);
         println!("{text}");
         assert!(text.contains(&machine.to_string()));
+        assert!(text.contains(&accelerator.to_string()));
+        // A platform with no accelerator probe says so by naming the hole. A
+        // platform with one never answers with that hole.
+        let unprobed = accelerator == AcceleratorAnswer::Unread(OmError::hole(HoleId::Accel01));
+        assert_eq!(unprobed, !cfg!(target_os = "macos"), "{accelerator}");
         assert!(text.contains("reference-oracle  class=oracle backend=reference storage=f32"));
         for hole in [
             HoleId::Kernel01,
@@ -158,9 +229,29 @@ mod tests {
             assert!(text.contains(r.code()), "{r} is missing");
         }
         assert_eq!(
-            report(&machine),
+            report(&machine, &accelerator),
             text,
             "the report is a function of the record"
+        );
+    }
+
+    #[test]
+    fn the_three_accelerator_answers_stay_distinct_in_text_and_json() {
+        // The M1's values as its Metal device states them are not in the
+        // ledger yet, so this test uses no device record: it checks the two
+        // answers that need none.
+        let none = AcceleratorAnswer::from(Ok(None));
+        assert_eq!(none.to_string(), "the platform reported no device");
+        assert_eq!(
+            accelerator_json(&none),
+            serde_json::json!({ "probed": true, "present": false })
+        );
+        let hole = OmError::hole(HoleId::Accel01);
+        let unread = AcceleratorAnswer::from(Err(hole.clone()));
+        assert_eq!(unread.to_string(), format!("not read: {hole}"));
+        assert_eq!(
+            accelerator_json(&unread),
+            serde_json::json!({ "probed": false, "reason": hole.to_string() })
         );
     }
 }

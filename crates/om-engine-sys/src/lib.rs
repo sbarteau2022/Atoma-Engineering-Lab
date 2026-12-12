@@ -1,16 +1,17 @@
 //! C ABI bindings to `native/rt` (ONE_MIND.md §3.3).
 //!
-//! This slice binds one call: `rt_substrate_describe`, the hardware probe
-//! (§3.4.3). [`describe`] runs it on the machine the process is on and
-//! returns the typed record AtomaIntelligence reads (§3.4.4). The engine
-//! shell is not bound yet (packets P2-04 and P2-06).
+//! This slice binds the hardware probe (§3.4.3): `rt_substrate_describe` and
+//! `rt_accel_describe`. [`describe`] and [`describe_accelerator`] run them on
+//! the machine the process is on and return the typed records
+//! AtomaIntelligence reads (§3.4.4). The engine shell is not bound yet
+//! (packets P2-04 and P2-06).
 //!
 //! Nothing is guessed on the way through: an operating system or CPU
 //! architecture the probe cannot name, or a missing core count or memory
 //! size, is refused with the probe's own values in the message.
 
-use om_ir::substrate::{Arch, Backends, Os, Substrate};
-use om_ir::OmError;
+use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backends, Os, Substrate};
+use om_ir::{HoleId, OmError};
 
 /// `RT_SUBSTRATE_KNOWN_*` in `rt_abi.h`.
 const KNOWN_CORES: u32 = 1;
@@ -32,10 +33,28 @@ struct Raw {
     cpu_name: String,
 }
 
+/// `RT_UNSUPPORTED` in `rt_abi.h`.
+const RT_UNSUPPORTED: i32 = 6;
+/// `RT_ACCEL_KNOWN_*` in `rt_abi.h`.
+const ACCEL_KNOWN_NAME: u32 = 1;
+const ACCEL_KNOWN_WORKING_SET: u32 = 2;
+const ACCEL_KNOWN_MAX_BUFFER: u32 = 4;
+
+/// The accelerator probe's record with its text copied out of the C buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawAccel {
+    kind: u32,
+    unified_memory: u32,
+    working_set_bytes: u64,
+    max_buffer_bytes: u64,
+    known: u32,
+    name: String,
+}
+
 mod ffi {
     #![allow(unsafe_code)]
 
-    use super::Raw;
+    use super::{Raw, RawAccel};
     use std::ffi::{c_char, CStr};
 
     /// `rt_error`, 260 bytes.
@@ -60,12 +79,26 @@ mod ffi {
         cpu_name: [c_char; 96],
     }
 
+    /// `rt_accel`, 128 bytes.
+    #[repr(C)]
+    struct RtAccel {
+        kind: u32,
+        unified_memory: u32,
+        working_set_bytes: u64,
+        max_buffer_bytes: u64,
+        known: u32,
+        reserved: u32,
+        name: [c_char; 96],
+    }
+
     // The header pins the same sizes with static assertions.
     const _: () = assert!(std::mem::size_of::<RtError>() == 260);
     const _: () = assert!(std::mem::size_of::<RtSubstrate>() == 136);
+    const _: () = assert!(std::mem::size_of::<RtAccel>() == 128);
 
     extern "C" {
         fn rt_substrate_describe(out: *mut RtSubstrate, err: *mut RtError) -> i32;
+        fn rt_accel_describe(out: *mut RtAccel, err: *mut RtError) -> i32;
     }
 
     /// Text of a C buffer up to its first NUL, or all of it if none is there.
@@ -115,6 +148,71 @@ mod ffi {
             known: out.known,
             cpu_name: text(&out.cpu_name),
         })
+    }
+
+    /// Runs the native accelerator probe. On failure returns the native
+    /// status and text.
+    pub(super) fn describe_accelerator() -> Result<RawAccel, (i32, String)> {
+        let mut out = RtAccel {
+            kind: 0,
+            unified_memory: 0,
+            working_set_bytes: 0,
+            max_buffer_bytes: 0,
+            known: 0,
+            reserved: 0,
+            name: [0; 96],
+        };
+        let mut err = RtError {
+            status: 0,
+            message: [0; 256],
+        };
+        // SAFETY: as in `describe`: two live, writable, correctly sized and
+        // aligned structs; the callee writes within them and keeps neither.
+        let status = unsafe { rt_accel_describe(&mut out, &mut err) };
+        if status != 0 {
+            return Err((status, text(&err.message)));
+        }
+        Ok(RawAccel {
+            kind: out.kind,
+            unified_memory: out.unified_memory,
+            working_set_bytes: out.working_set_bytes,
+            max_buffer_bytes: out.max_buffer_bytes,
+            known: out.known,
+            name: text(&out.name),
+        })
+    }
+}
+
+fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
+    let kind = match raw.kind {
+        0 => return Ok(None),
+        1 => AcceleratorKind::Metal,
+        other => {
+            return Err(OmError::Refused(format!(
+                "accelerator: the probe named a kind this crate does not know (kind={other}, known={:#x})",
+                raw.known
+            )))
+        }
+    };
+    Ok(Some(Accelerator {
+        kind,
+        unified_memory: raw.unified_memory != 0,
+        working_set_bytes: (raw.known & ACCEL_KNOWN_WORKING_SET != 0)
+            .then_some(raw.working_set_bytes),
+        max_buffer_bytes: (raw.known & ACCEL_KNOWN_MAX_BUFFER != 0).then_some(raw.max_buffer_bytes),
+        name: (raw.known & ACCEL_KNOWN_NAME != 0).then(|| raw.name.clone()),
+    }))
+}
+
+/// Identify the accelerator of the machine this process is running on.
+/// `Ok(None)`: the platform was asked and reported no device. On a platform
+/// with no accelerator probe the answer is hole `H-ACCEL-01`, because "not
+/// looked" is not "none".
+pub fn describe_accelerator() -> Result<Option<Accelerator>, OmError> {
+    match ffi::describe_accelerator() {
+        Ok(raw) => typed_accel(&raw),
+        Err((RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
+        Err((status, text)) => Err(OmError::Refused(format!("{text} (native_status={status})"))),
     }
 }
 
@@ -205,6 +303,59 @@ mod tests {
             assert!(p >= 1 && p <= s.logical_cores);
         }
         assert_eq!(describe().unwrap(), s, "two probes of one machine agree");
+    }
+
+    #[test]
+    fn this_machine_s_accelerator_is_reported_or_named_as_unprobed() {
+        let found = describe_accelerator();
+        match &found {
+            Ok(Some(a)) => println!("  accelerator {a}"),
+            Ok(None) => println!("  accelerator: the platform reported no device"),
+            Err(e) => println!("  accelerator: {e}"),
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let found = found.expect("macOS has an accelerator probe");
+            if let Some(a) = found {
+                assert_eq!(a.kind, AcceleratorKind::Metal);
+                if let Some(w) = a.working_set_bytes {
+                    assert!(w >= 1 << 28);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
+    }
+
+    #[test]
+    fn an_accelerator_record_keeps_unreported_values_as_none() {
+        let none = RawAccel {
+            kind: 0,
+            unified_memory: 0,
+            working_set_bytes: 0,
+            max_buffer_bytes: 0,
+            known: 0,
+            name: String::new(),
+        };
+        assert_eq!(typed_accel(&none), Ok(None), "kind 0 is no device");
+
+        // A Metal device that reported nothing else.
+        let bare = RawAccel {
+            kind: 1,
+            ..none.clone()
+        };
+        let a = typed_accel(&bare).unwrap().unwrap();
+        assert_eq!(
+            a.to_string(),
+            "kind=metal unified_memory=no working_set_bytes=not-reported \
+             max_buffer_bytes=not-reported name=not-reported"
+        );
+
+        let unknown = RawAccel { kind: 7, ..none };
+        assert_eq!(
+            typed_accel(&unknown).unwrap_err().to_string(),
+            "accelerator: the probe named a kind this crate does not know (kind=7, known=0x0)"
+        );
     }
 
     #[test]

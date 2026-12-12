@@ -45,14 +45,20 @@ for t in "${TESTS[@]}"; do
     fi
     files=("native/rt/tests/$t.cpp")
     missing=()
+    extra=()
     for s in $srcs; do files+=("native/rt/$s"); done
+    # On macOS the accelerator half of the hardware record is Objective-C++ over Metal.
+    if [ "$t" = test_substrate ] && [ "$(uname -s)" = Darwin ]; then
+        files+=("native/rt/rt_accel_metal.mm")
+        extra=(-fobjc-arc -framework Metal -framework Foundation)
+    fi
     for f in "${files[@]}"; do [ -f "$f" ] || missing+=("$f"); done
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "missing: ${missing[*]}"
         failed+=("$t (missing files)")
         continue
     fi
-    if ! "$CXX" "${FLAGS[@]}" "${files[@]}" -o "$OUT_DIR/$t"; then
+    if ! "$CXX" "${FLAGS[@]}" "${files[@]}" "${extra[@]+"${extra[@]}"}" -o "$OUT_DIR/$t"; then
         failed+=("$t (build)")
         continue
     fi

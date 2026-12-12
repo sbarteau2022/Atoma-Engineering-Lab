@@ -6,9 +6,10 @@
 // system states and nothing else. A field the platform does not report is 0
 // and its RT_SUBSTRATE_KNOWN_* bit is clear; nothing is guessed.
 //
-// Not here yet (ONE_MIND.md 3.4.4, hole H-ACCEL-01): the accelerator half.
-// Metal device name, unified-memory flag and recommended working set are
-// packet P2-15; measured memory bandwidth needs the Metal backend.
+// The accelerator half (rt_accel_describe) lives in rt_accel_metal.mm on
+// macOS. On every other platform it is defined at the end of this file and
+// answers RT_UNSUPPORTED: no accelerator probe exists there yet (ONE_MIND.md
+// 3.4.4, hole H-ACCEL-01). Measured memory bandwidth needs the Metal backend.
 //
 // Status of the two branches: both have been built and run under
 // tests/test_substrate.cpp, Linux in the cloud sandbox and macOS on the M1
@@ -158,3 +159,17 @@ extern "C" int32_t rt_substrate_describe(rt_substrate* out, rt_error* err) {
     rt::clear_error(err);
     return RT_OK;
 }
+
+#if !defined(__APPLE__)
+// No accelerator probe is written for this platform. Saying "no device" here
+// would be a guess: a CUDA machine has one and this code has not looked.
+extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
+    if (!out) {
+        rt::write_error(err, RT_INVALID_ARGUMENT, "rt_accel_describe: out is NULL");
+        return RT_INVALID_ARGUMENT;
+    }
+    rt::write_error(err, RT_UNSUPPORTED,
+                    "rt_accel_describe: no accelerator probe for this platform (built: macOS Metal)");
+    return RT_UNSUPPORTED;
+}
+#endif

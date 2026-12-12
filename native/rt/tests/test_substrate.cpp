@@ -45,4 +45,41 @@ RT_TEST(substrate_null_out_is_refused) {
     CHECK(std::strcmp(err.message, "rt_substrate_describe: out is NULL") == 0);
 }
 
+// The accelerator half. On macOS the record is whatever Metal states, checked
+// for consistency and printed so the run leaves the values in the log. On any
+// other platform there is no probe, and the call must say so instead of
+// reporting "no device".
+RT_TEST(accelerator_is_reported_or_named_as_unprobed) {
+    rt_accel a{};
+    rt_error err{};
+    const int32_t status = rt_accel_describe(&a, &err);
+#if defined(__APPLE__)
+    CHECK(status == RT_OK);
+    CHECK(err.status == RT_OK);
+    std::printf("  accel kind=%u unified_memory=%u working_set_bytes=%" PRIu64 " max_buffer_bytes=%" PRIu64
+                " known=%u name=\"%s\"\n",
+                a.kind, a.unified_memory, a.working_set_bytes, a.max_buffer_bytes, a.known, a.name);
+    CHECK(a.kind == RT_ACCEL_NONE || a.kind == RT_ACCEL_METAL);
+    CHECK(a.unified_memory == 0 || a.unified_memory == 1);
+    CHECK(std::memchr(a.name, '\0', sizeof(a.name)) != nullptr);
+    // A value the platform did not report is zero and its bit is clear.
+    if (!(a.known & RT_ACCEL_KNOWN_WORKING_SET)) CHECK(a.working_set_bytes == 0);
+    if (!(a.known & RT_ACCEL_KNOWN_MAX_BUFFER)) CHECK(a.max_buffer_bytes == 0);
+    if (!(a.known & RT_ACCEL_KNOWN_NAME)) CHECK(a.name[0] == '\0');
+    if (a.kind == RT_ACCEL_NONE) CHECK(a.known == 0 && a.unified_memory == 0);
+    if (a.known & RT_ACCEL_KNOWN_WORKING_SET) CHECK(a.working_set_bytes >= (uint64_t(1) << 28));
+#else
+    CHECK(status == RT_UNSUPPORTED);
+    CHECK(std::strcmp(err.message,
+                      "rt_accel_describe: no accelerator probe for this platform (built: macOS Metal)") == 0);
+    CHECK(a.kind == RT_ACCEL_NONE && a.known == 0);
+#endif
+}
+
+RT_TEST(accelerator_null_out_is_refused) {
+    rt_error err{};
+    CHECK(rt_accel_describe(nullptr, &err) == RT_INVALID_ARGUMENT);
+    CHECK(std::strcmp(err.message, "rt_accel_describe: out is NULL") == 0);
+}
+
 int main() { return rt_test::run_all(); }

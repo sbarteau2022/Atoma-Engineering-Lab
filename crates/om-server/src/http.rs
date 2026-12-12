@@ -62,6 +62,9 @@ pub struct ServerConfig {
     /// `GET /v1/engine` with the kernel sets usable on it. `None` when the
     /// embedding program did not probe.
     pub machine: Option<Substrate>,
+    /// What the accelerator probe answered at start, reported by
+    /// `GET /v1/engine`. `None` when the embedding program did not probe.
+    pub accelerator: Option<crate::intel::AcceleratorAnswer>,
 }
 
 impl Default for ServerConfig {
@@ -77,6 +80,7 @@ impl Default for ServerConfig {
             h2_keep_alive_timeout: Duration::from_secs(20),
             drain_timeout: Duration::from_secs(30),
             machine: None,
+            accelerator: None,
         }
     }
 }
@@ -194,6 +198,7 @@ fn engine_info(state: &State) -> Response<Body> {
             },
             "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
+            "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
             "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
         })
         .to_string(),

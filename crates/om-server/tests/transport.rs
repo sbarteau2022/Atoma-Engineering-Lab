@@ -181,12 +181,16 @@ async fn engine_info_reports_the_machine_and_its_kernel_sets() {
     )
     .await;
     assert!(info["machine"].is_null() && info["kernel_sets"].is_null());
+    assert!(info["accelerator"].is_null());
     srv.shutdown().await.unwrap();
 
     // With the record of the machine this test runs on.
     let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+    let accelerator =
+        om_server::intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let cfg = ServerConfig {
         machine: Some(machine.clone()),
+        accelerator: Some(accelerator.clone()),
         ..ServerConfig::default()
     };
     let srv = start(EngineHandle::unlinked(), cfg).await;
@@ -202,6 +206,12 @@ async fn engine_info_reports_the_machine_and_its_kernel_sets() {
     assert_eq!(info["machine"]["logical_cores"], machine.logical_cores);
     assert_eq!(info["machine"]["memory_bytes"], machine.memory_bytes);
     assert_eq!(info["machine"]["backends"][0], "reference");
+    assert_eq!(
+        info["accelerator"],
+        om_server::intel::accelerator_json(&accelerator)
+    );
+    // Only macOS has an accelerator probe in this build.
+    assert_eq!(info["accelerator"]["probed"], cfg!(target_os = "macos"));
     assert_eq!(info["kernel_sets"][0]["name"], "reference-oracle");
     assert_eq!(info["kernel_sets"][0]["class"], "oracle");
     let usable = om_intel::REGISTRY[0].usable_on(&machine).is_ok();

@@ -520,6 +520,7 @@ int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
 #define RT_EXT_ENGINE_TIMING 2u
 #define RT_EXT_FAULT 4u
 #define RT_EXT_SUBSTRATE 8u
+#define RT_EXT_ACCEL 16u
 /* Bitmask of the RT_EXT_* additions this build provides. */
 uint32_t rt_abi_extensions(void);
 
@@ -612,6 +613,31 @@ typedef struct rt_substrate {
 
 int32_t rt_substrate_describe(rt_substrate* out, rt_error* err);
 
+/* The accelerator the engine could run on: the second half of hardware
+ * identification (ONE_MIND.md 3.4.4, packet P2-15).
+ *   RT_OK, kind RT_ACCEL_METAL: the platform's default Metal device.
+ *   RT_OK, kind RT_ACCEL_NONE:  the platform was asked and reported no device.
+ *   RT_UNSUPPORTED: this build has no accelerator probe for the platform
+ *     (today everything but macOS). That is a hole, not "no accelerator".
+ * A value the platform does not report is 0 with its known bit clear. */
+#define RT_ACCEL_NONE 0u
+#define RT_ACCEL_METAL 1u
+#define RT_ACCEL_KNOWN_NAME 1u
+#define RT_ACCEL_KNOWN_WORKING_SET 2u
+#define RT_ACCEL_KNOWN_MAX_BUFFER 4u
+
+typedef struct rt_accel {
+    uint32_t kind;              /* RT_ACCEL_* */
+    uint32_t unified_memory;    /* 1 if the device shares memory with the CPU */
+    uint64_t working_set_bytes; /* Metal: recommendedMaxWorkingSetSize */
+    uint64_t max_buffer_bytes;  /* Metal: maxBufferLength */
+    uint32_t known;             /* RT_ACCEL_KNOWN_* */
+    uint32_t reserved;
+    char name[96];              /* NUL-terminated device name; empty if not reported */
+} rt_accel; /* 128 bytes */
+
+int32_t rt_accel_describe(rt_accel* out, rt_error* err);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
@@ -645,5 +671,6 @@ RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 376, "rt_step_detail layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_substrate) == 136, "rt_substrate layout");
+RT_STATIC_ASSERT(sizeof(rt_accel) == 128, "rt_accel layout");
 
 #endif /* RT_ABI_H */

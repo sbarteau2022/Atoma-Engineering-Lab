@@ -157,6 +157,57 @@ impl fmt::Display for Substrate {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AcceleratorKind {
+    /// The platform's default Metal device.
+    Metal,
+}
+
+impl AcceleratorKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            AcceleratorKind::Metal => "metal",
+        }
+    }
+}
+
+/// The accelerator half of the hardware record, as the platform states it
+/// (`rt_accel_describe`). No rule reads it yet: the device-budget rule that
+/// will (AI-M0, ONE_MIND.md §3.4.4) waits for a kernel set that runs on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Accelerator {
+    pub kind: AcceleratorKind,
+    /// The device shares memory with the CPU.
+    pub unified_memory: bool,
+    /// Bytes the platform recommends the process keep resident on the device.
+    pub working_set_bytes: Option<u64>,
+    /// The largest single buffer the device allocates.
+    pub max_buffer_bytes: Option<u64>,
+    /// Display label only. Never an identifier and never matched on.
+    pub name: Option<String>,
+}
+
+impl fmt::Display for Accelerator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = |v: Option<u64>| match v {
+            Some(n) => n.to_string(),
+            None => "not-reported".into(),
+        };
+        write!(
+            f,
+            "kind={} unified_memory={} working_set_bytes={} max_buffer_bytes={}",
+            self.kind.name(),
+            if self.unified_memory { "yes" } else { "no" },
+            bytes(self.working_set_bytes),
+            bytes(self.max_buffer_bytes)
+        )?;
+        match &self.name {
+            Some(n) => write!(f, " name=\"{n}\""),
+            None => f.write_str(" name=not-reported"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
