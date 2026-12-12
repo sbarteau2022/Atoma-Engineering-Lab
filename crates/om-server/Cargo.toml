@@ -1,0 +1,24 @@
+[package]
+name = "om-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Process edge of the One Mind engine: HTTP/1.1 and HTTP/2 with streamed tokens."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server", "server-auto", "server-graceful", "http1", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+
+[dev-dependencies]
+hyper = { version = "1", default-features = false, features = ["client"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client", "client-legacy"] }

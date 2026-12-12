@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.3.2 (draft, awaiting owner review; scheduler direction §3.4.1, proof ladder §5.0, architecture coverage §3.4) |
+| Version | 0.4.0 (draft, awaiting owner review; first code: server edge §3.4.2) |
 | Date | 2026-12-12 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -229,6 +229,24 @@ Design commitments carried forward:
 **Verification that Rust makes cheap.** The engine's completion protocol (`engine.rs`: early completion recorded as `Done`, abandoned tickets reaped on the next call) is a hand-built race fix. It is model-checked with `loom` before depth 2 relies on it. The page table's conservation invariant (`check_conservation`) is a candidate for machine-checked proof (Verus), per the A-DET entry on the closest published Rust engine.
 
 **What is not proposed.** Prefill and decode disaggregation on one Apple GPU (naive two-stream overlap measured -5.5% and +1.5%, P2), multi-step scheduling that batches tokens back to the client (bursty inter-token latency, LIT-A-SCHED-50), and CPU decode engines (LIT-A-SCHED-52).
+
+### 3.4.2 Server edge: HTTP/1.1 and HTTP/2 (`om-server`)
+
+**Status: BUILT (transport only), 2026-12-12. Not independently reviewed (R15 pending).** The source engine had no HTTP front: its binary only idles, and its `hyper` dependency was declared with HTTP/1 alone and never used (INHERITED, `src/main.rs` at `e2ef7dc524`). There was nothing to port, so this is new code written to the rules, not an intake.
+
+- **Protocols.** One listener; each connection is HTTP/1.1 or cleartext HTTP/2 (prior knowledge), detected from its first bytes. HTTP/2 multiplexes many requests on one connection, with a stream cap and PING keep-alive for long generations.
+- **Seam to the engine.** `EngineHandle`: a bounded channel of typed `Submission`s, each with an edge sequence number and a per-request event channel (`Token`, `Done`, `Error`). This is the ingress and egress half of the actor split in §3.4.1 S3. The edge never calls the engine.
+- **Backpressure.** `try_send` on the bounded queue: a full queue is an immediate 429 with `retry-after`, never an unbounded backlog. The per-request event buffer bounds how far the engine runs ahead of a slow client.
+- **Streaming.** Tokens go out as server-sent events as they arrive, several per frame when several are ready, then exactly one terminal event. The status line waits for the engine's first event, so a refused request gets a real error status instead of a 200 stream that fails.
+- **Cancellation.** A client that disconnects drops the event receiver; the engine sees the channel closed. (The engine acting on it is §3.4.1 S4, not built.)
+- **Limits, all enforced.** Body size (413), prompt and output token counts (400), unknown JSON fields (400), HTTP/1 header read timeout, HTTP/2 concurrent streams.
+- **Shutdown.** On ctrl-c or SIGTERM: stop accepting, let open responses finish up to a drain timeout, report a timeout as an error.
+- **Routes.** `GET /healthz`, `GET /v1/engine`, `POST /v1/generate` (token ids in and out). `POST /v1/completions` and `/v1/chat/completions` are hole `H-TOKENIZER-01`.
+- **Boundary.** `om-server` is outside the model boundary, so JSON is allowed here; `om-ir` carries no JSON and no `String` ids.
+
+**Not built, stated plainly.** No engine is linked (`H-ENGINE-01`): every generation request answers 501 and names the hole. No tokenizer or chat template (`H-TOKENIZER-01`), so no OpenAI-compatible text API yet. No TLS, so browsers cannot use HTTP/2 against it directly (they require TLS with ALPN); local tools, `curl --http2-prior-knowledge` and gRPC-style clients can. No authentication, no per-lane priority, no metrics endpoint, no HTTP/3. No throughput or latency number has been measured for it.
+
+**Verified.** `cargo test --workspace`: 16 tests (14 end-to-end over loopback sockets on both protocols: streaming order, first token before completion, 32 multiplexed HTTP/2 streams, 429 and 503, cancellation, graceful and timed-out shutdown, every 4xx). The tests play the far side of the engine channel themselves; token values in them are test inputs, not model output. `cargo clippy -D warnings` and `cargo fmt --check` clean. Binary checked by hand with `curl` on HTTP/1.1 and HTTP/2.
 
 ### 3.5 Pillar B: memory and graphs
 
@@ -752,7 +770,12 @@ Workflow: local model builds on a branch → runs Accept → pushes → a differ
 
 ### 8.6 Hole registry
 
-Empty until P0-02 lands. From then on every unbuilt capability in code has a row here: id, section that specifies it, packet that will fill it.
+Every unbuilt capability that code can reach has a row here and a variant in `om_ir::HoleId`. G-HOLE (checker not built yet, P0-04) keeps the two equal.
+
+| Hole | Specified in | What is missing | Filled by |
+|---|---|---|---|
+| H-ENGINE-01 | §3.4 | No execution engine is linked into `om-server`; generation answers 501 | Phase 2 engine spine (P2-04 to P2-14) and the S3 planner |
+| H-TOKENIZER-01 | §3.4.2 | Tokenizer and chat template at the edge; the OpenAI-compatible text routes answer 501 | Phase 6 packet, to be written |
 
 ---
 
@@ -801,6 +824,7 @@ What changed and why, kept for the preprint.
 | 2026-12-12 | Geometry demoted from assumption to preregistered hypothesis (PR-MEM-2, PR-MEM-3). | L1 to L4: every prior geometric claim either reduced to cosine, to depth, or was untestable as run. |
 | 2026-12-12 | The agent loop is rebuilt in Rust rather than ported from the Python PLE harness. | R10, R11. |
 | 2026-12-12 | Hardware tiers added so that gates wait for the right machine instead of shrinking. | R13, with one 8 GB machine available today. |
+| 2026-12-12 | Server edge built (§3.4.2): `om-server` with HTTP/1.1 and HTTP/2, SSE token streaming, bounded-queue backpressure, cancellation signal, limits, graceful shutdown; `om-ir` error type and hole registry (the P0-02 core). Workspace `Cargo.toml` created (part of P0-01). Pushed to main unreviewed under R21; R15 review still owed. | Owner asked to fix the Rust server's gaps, HTTP and HTTP/2 first. The source had no HTTP front to port. |
 | 2026-12-12 | Architecture coverage set: Mamba, looped, HGDN, sparse MoE, hyperbolic. Qwen3.5/3.6 is the first certified family, not the only target. | Owner correction. |
 | 2026-12-12 | Proof ladder added (§5.0) and gate G-REG-5. Components are proven with the policy frozen and the regulator in shadow mode; the regulator is proven last as one more factor. vllm-metal is a baseline, not the test host. | Owner asked how each implementation is proven independently and whether the regulator must be proven first. |
 | 2026-12-12 | Scheduler direction drafted (§3.4.1): measure the host gap, then a depth-2 pipelined step loop, an actor split of the Tokio driver, cancellation, receipt-clocked adaptive control, then the deepdive's policy arms. Two preregistrations drafted. | Owner asked where Rust and Tokio take the scheduler further. The source keeps one plan in flight though its ABI allows two, and its executor spends about half of each decode step on CPU. |

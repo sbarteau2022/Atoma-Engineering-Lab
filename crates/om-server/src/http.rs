@@ -1,0 +1,386 @@
+//! The HTTP/1.1 and HTTP/2 listener.
+//!
+//! Routes:
+//!
+//! | Method and path | What it does |
+//! |---|---|
+//! | `GET /healthz` | 200 `ok` while the listener is up |
+//! | `GET /v1/engine` | whether an engine is linked, and the limits in force |
+//! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
+//! | `POST /v1/completions`, `POST /v1/chat/completions` | hole `H-TOKENIZER-01` (501) |
+//!
+//! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
+//! 413 body too large, 429 engine queue full (with `retry-after`),
+//! 501 hole, 503 engine stopped.
+
+use crate::engine::{EngineHandle, Event, GenerateRequest};
+use crate::sse::SseBody;
+use bytes::Bytes;
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use hyper::body::Incoming;
+use hyper::header::{HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::server::conn::auto::Builder;
+use hyper_util::server::graceful::GracefulShutdown;
+use om_ir::{HoleId, OmError};
+use serde::Deserialize;
+use std::convert::Infallible;
+use std::future::Future;
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+type Body = BoxBody<Bytes, Infallible>;
+
+/// Limits and timeouts of the listener. Every field is enforced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// Largest request body accepted, in bytes (413 above it).
+    pub max_body_bytes: usize,
+    /// Largest prompt accepted, in tokens (400 above it).
+    pub max_prompt_tokens: usize,
+    /// Largest `max_new_tokens` accepted (400 above it).
+    pub max_new_tokens: u32,
+    /// Events the engine may buffer per request ahead of a slow client.
+    pub event_buffer: usize,
+    /// HTTP/1.1: time allowed to receive the request head.
+    pub header_read_timeout: Duration,
+    /// HTTP/2: concurrent streams allowed per connection.
+    pub h2_max_concurrent_streams: u32,
+    /// HTTP/2: PING interval that detects dead peers during long generations.
+    pub h2_keep_alive_interval: Duration,
+    /// HTTP/2: time allowed for the PING reply before the connection closes.
+    pub h2_keep_alive_timeout: Duration,
+    /// After shutdown is signalled, time in-flight responses get to finish.
+    pub drain_timeout: Duration,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            max_body_bytes: 8 * 1024 * 1024,
+            max_prompt_tokens: 262_144,
+            max_new_tokens: 65_536,
+            event_buffer: 256,
+            header_read_timeout: Duration::from_secs(10),
+            h2_max_concurrent_streams: 256,
+            h2_keep_alive_interval: Duration::from_secs(20),
+            h2_keep_alive_timeout: Duration::from_secs(20),
+            drain_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+struct State {
+    engine: EngineHandle,
+    cfg: ServerConfig,
+}
+
+/// Accept connections until `shutdown` resolves, then stop accepting, let
+/// in-flight responses finish for up to `cfg.drain_timeout`, and return.
+/// Each connection speaks HTTP/1.1 or cleartext HTTP/2, detected from its
+/// first bytes.
+pub async fn serve(
+    listener: TcpListener,
+    engine: EngineHandle,
+    cfg: ServerConfig,
+    shutdown: impl Future<Output = ()>,
+) -> io::Result<()> {
+    let mut builder = Builder::new(TokioExecutor::new());
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(cfg.header_read_timeout);
+    builder
+        .http2()
+        .timer(TokioTimer::new())
+        .max_concurrent_streams(cfg.h2_max_concurrent_streams)
+        .keep_alive_interval(cfg.h2_keep_alive_interval)
+        .keep_alive_timeout(cfg.h2_keep_alive_timeout);
+    let drain = cfg.drain_timeout;
+    let state = Arc::new(State { engine, cfg });
+    let graceful = GracefulShutdown::new();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let stream = match accepted {
+                    Ok((stream, _peer)) => stream,
+                    // Per-connection accept errors (reset before accept, fd
+                    // pressure) must not stop the listener.
+                    Err(e) => {
+                        eprintln!("om-server: accept failed: {e}");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                };
+                // Tokens are small writes; do not let Nagle hold them back.
+                if let Err(e) = stream.set_nodelay(true) {
+                    eprintln!("om-server: set_nodelay failed: {e}");
+                }
+                let state = state.clone();
+                let service = service_fn(move |req| route(state.clone(), req));
+                let conn = builder.serve_connection(TokioIo::new(stream), service).into_owned();
+                let conn = graceful.watch(conn);
+                tokio::spawn(async move {
+                    // A connection error is the peer's problem (reset, bad
+                    // preface); the listener carries on.
+                    let _ = conn.await;
+                });
+            }
+            () = &mut shutdown => break,
+        }
+    }
+    drop(listener);
+    match tokio::time::timeout(drain, graceful.shutdown()).await {
+        Ok(()) => Ok(()),
+        Err(_) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("drain timeout: connections still open after {drain:?}"),
+        )),
+    }
+}
+
+async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    let path = req.uri().path();
+    let method = req.method();
+    let resp = match path {
+        "/healthz" => match *method {
+            Method::GET | Method::HEAD => text(StatusCode::OK, "ok\n"),
+            _ => method_not_allowed("GET, HEAD"),
+        },
+        "/v1/engine" => match *method {
+            Method::GET => engine_info(&state),
+            _ => method_not_allowed("GET"),
+        },
+        "/v1/generate" => match *method {
+            Method::POST => generate(&state, req).await,
+            _ => method_not_allowed("POST"),
+        },
+        "/v1/completions" | "/v1/chat/completions" => match *method {
+            Method::POST => error_response(&OmError::hole(HoleId::Tokenizer01)),
+            _ => method_not_allowed("POST"),
+        },
+        _ => json(
+            StatusCode::NOT_FOUND,
+            r#"{"error":{"code":"not_found","message":"no such route"}}"#.into(),
+        ),
+    };
+    Ok(resp)
+}
+
+fn engine_info(state: &State) -> Response<Body> {
+    let c = &state.cfg;
+    json(
+        StatusCode::OK,
+        serde_json::json!({
+            "linked": state.engine.is_linked(),
+            "protocols": ["http/1.1", "h2c"],
+            "limits": {
+                "max_body_bytes": c.max_body_bytes,
+                "max_prompt_tokens": c.max_prompt_tokens,
+                "max_new_tokens": c.max_new_tokens,
+                "h2_max_concurrent_streams": c.h2_max_concurrent_streams,
+            },
+            "holes": HoleId::ALL.iter().map(|h| h.code()).collect::<Vec<_>>(),
+        })
+        .to_string(),
+    )
+}
+
+/// Wire form of `POST /v1/generate`. Unknown fields are rejected so a typo
+/// cannot silently change a request.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateBody {
+    prompt_tokens: Vec<u32>,
+    max_new_tokens: u32,
+    #[serde(default)]
+    stop_tokens: Vec<u32>,
+    #[serde(default)]
+    stream: bool,
+}
+
+async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
+    let cfg = &state.cfg;
+    let declared = req
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > cfg.max_body_bytes as u64) {
+        return too_large(cfg.max_body_bytes);
+    }
+    let bytes = match Limited::new(req.into_body(), cfg.max_body_bytes)
+        .collect()
+        .await
+    {
+        Ok(b) => b.to_bytes(),
+        Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => {
+            return too_large(cfg.max_body_bytes)
+        }
+        Err(e) => {
+            return error_response(&OmError::Invalid(format!(
+                "could not read the request body: {e}"
+            )))
+        }
+    };
+    let body: GenerateBody = match serde_json::from_slice(&bytes) {
+        Ok(b) => b,
+        Err(e) => {
+            return error_response(&OmError::Invalid(format!(
+                "body is not a valid generate request: {e}"
+            )))
+        }
+    };
+    if body.prompt_tokens.is_empty() {
+        return error_response(&OmError::Invalid("prompt_tokens is empty".into()));
+    }
+    if body.prompt_tokens.len() > cfg.max_prompt_tokens {
+        return error_response(&OmError::Invalid(format!(
+            "prompt_tokens has {} tokens; the limit is {}",
+            body.prompt_tokens.len(),
+            cfg.max_prompt_tokens
+        )));
+    }
+    if body.max_new_tokens == 0 || body.max_new_tokens > cfg.max_new_tokens {
+        return error_response(&OmError::Invalid(format!(
+            "max_new_tokens is {}; it must be between 1 and {}",
+            body.max_new_tokens, cfg.max_new_tokens
+        )));
+    }
+    let stream = body.stream;
+    let request = GenerateRequest {
+        prompt_tokens: body.prompt_tokens,
+        max_new_tokens: body.max_new_tokens,
+        stop_tokens: body.stop_tokens,
+    };
+    let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
+        Ok(x) => x,
+        Err(e) => return error_response(&e),
+    };
+    // Hold the status line until the engine has answered once, so a request
+    // the engine refuses gets a real error status instead of a 200 stream
+    // that fails. If the client leaves while we wait, this future is dropped,
+    // the receiver with it, and the engine sees the request as cancelled.
+    let first = events
+        .recv()
+        .await
+        .unwrap_or(Event::Error(OmError::EngineGone));
+    if let Event::Error(e) = &first {
+        return with_request_id(error_response(e), id);
+    }
+    if stream {
+        let mut resp = Response::new(SseBody::new(first, events).boxed());
+        let h = resp.headers_mut();
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return with_request_id(resp, id);
+    }
+    let mut tokens: Vec<u32> = Vec::new();
+    let mut next = Some(first);
+    loop {
+        let ev = match next.take() {
+            Some(ev) => ev,
+            None => events
+                .recv()
+                .await
+                .unwrap_or(Event::Error(OmError::EngineGone)),
+        };
+        match ev {
+            Event::Token(t) => tokens.push(t),
+            Event::Done {
+                reason,
+                prefix_hit_tokens,
+            } => {
+                let body = serde_json::json!({
+                    "id": id,
+                    "tokens": tokens,
+                    "reason": reason.as_str(),
+                    "prefix_hit_tokens": prefix_hit_tokens,
+                });
+                return with_request_id(json(StatusCode::OK, body.to_string()), id);
+            }
+            Event::Error(e) => return with_request_id(error_response(&e), id),
+        }
+    }
+}
+
+fn with_request_id(mut resp: Response<Body>, id: u64) -> Response<Body> {
+    resp.headers_mut()
+        .insert("x-om-request-id", HeaderValue::from(id));
+    resp
+}
+
+/// JSON form of an error, shared by error responses and SSE `error` events.
+pub(crate) fn error_json(e: &OmError) -> String {
+    let v = match e {
+        OmError::Hole { id, section } => serde_json::json!({"error": {
+            "code": "hole", "hole": id.code(), "section": section, "message": e.to_string()}}),
+        OmError::Busy => serde_json::json!({"error": {"code": "busy", "message": e.to_string()}}),
+        OmError::EngineGone => {
+            serde_json::json!({"error": {"code": "engine_gone", "message": e.to_string()}})
+        }
+        OmError::Invalid(_) => {
+            serde_json::json!({"error": {"code": "invalid", "message": e.to_string()}})
+        }
+    };
+    v.to_string()
+}
+
+fn error_response(e: &OmError) -> Response<Body> {
+    let status = match e {
+        OmError::Hole { .. } => StatusCode::NOT_IMPLEMENTED,
+        OmError::Busy => StatusCode::TOO_MANY_REQUESTS,
+        OmError::EngineGone => StatusCode::SERVICE_UNAVAILABLE,
+        OmError::Invalid(_) => StatusCode::BAD_REQUEST,
+    };
+    let mut resp = json(status, error_json(e));
+    if matches!(e, OmError::Busy) {
+        resp.headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    resp
+}
+
+fn too_large(limit: usize) -> Response<Body> {
+    json(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        serde_json::json!({"error": {"code": "too_large",
+            "message": format!("request body is larger than {limit} bytes")}})
+        .to_string(),
+    )
+}
+
+fn method_not_allowed(allow: &'static str) -> Response<Body> {
+    let mut resp = json(
+        StatusCode::METHOD_NOT_ALLOWED,
+        r#"{"error":{"code":"method_not_allowed","message":"method not allowed on this route"}}"#
+            .into(),
+    );
+    resp.headers_mut()
+        .insert(ALLOW, HeaderValue::from_static(allow));
+    resp
+}
+
+fn json(status: StatusCode, body: String) -> Response<Body> {
+    let mut resp = Response::new(Full::new(Bytes::from(body)).boxed());
+    *resp.status_mut() = status;
+    resp.headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    resp
+}
+
+fn text(status: StatusCode, body: &'static str) -> Response<Body> {
+    let mut resp = Response::new(Full::new(Bytes::from_static(body.as_bytes())).boxed());
+    *resp.status_mut() = status;
+    resp.headers_mut().insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    resp
+}

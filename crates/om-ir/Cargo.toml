@@ -1,0 +1,10 @@
+[package]
+name = "om-ir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Typed IR shared by every One Mind crate. This slice: errors and the hole registry."
+
+[lints]
+workspace = true

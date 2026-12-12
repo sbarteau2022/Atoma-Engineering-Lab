@@ -1,0 +1,118 @@
+//! Errors and holes.
+//!
+//! A hole is functionality that ONE_MIND.md specifies and nobody has built
+//! yet. It is never a stub: code that reaches a hole returns
+//! [`OmError::Hole`], which names the hole and the section that specifies it,
+//! so the failure points at the missing piece (ONE_MIND.md §0.4).
+
+use std::fmt;
+
+/// Every unbuilt capability that code can reach. One variant per row of the
+/// hole registry in ONE_MIND.md §8.6; gate G-HOLE keeps the two in step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HoleId {
+    /// No execution engine is linked into the process.
+    Engine01,
+    /// Text in, text out: tokenizer and chat template at the server edge.
+    Tokenizer01,
+}
+
+impl HoleId {
+    /// Every hole, in registry order.
+    pub const ALL: &'static [HoleId] = &[HoleId::Engine01, HoleId::Tokenizer01];
+
+    /// Registry id, as written in ONE_MIND.md §8.6.
+    pub const fn code(self) -> &'static str {
+        match self {
+            HoleId::Engine01 => "H-ENGINE-01",
+            HoleId::Tokenizer01 => "H-TOKENIZER-01",
+        }
+    }
+
+    /// The ONE_MIND.md section that specifies the missing capability.
+    pub const fn section(self) -> &'static str {
+        match self {
+            HoleId::Engine01 => "3.4",
+            HoleId::Tokenizer01 => "3.4.2",
+        }
+    }
+}
+
+impl fmt::Display for HoleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+/// The error type every crate returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OmError {
+    /// Specified in ONE_MIND.md, not built. Fails loud at the call site.
+    Hole { id: HoleId, section: &'static str },
+    /// The receiver is at capacity. The caller may retry later.
+    Busy,
+    /// The engine side of a channel has gone away.
+    EngineGone,
+    /// The caller's input broke a stated rule.
+    Invalid(String),
+}
+
+impl OmError {
+    pub const fn hole(id: HoleId) -> Self {
+        OmError::Hole {
+            id,
+            section: id.section(),
+        }
+    }
+}
+
+impl fmt::Display for OmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OmError::Hole { id, section } => {
+                write!(
+                    f,
+                    "hole {id}: specified in ONE_MIND.md section {section}, not built"
+                )
+            }
+            OmError::Busy => f.write_str("busy: the engine queue is full"),
+            OmError::EngineGone => f.write_str("the engine has stopped"),
+            OmError::Invalid(why) => write!(f, "invalid request: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for OmError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn hole_codes_are_unique_and_well_formed() {
+        let codes: BTreeSet<_> = HoleId::ALL.iter().map(|h| h.code()).collect();
+        assert_eq!(codes.len(), HoleId::ALL.len());
+        for h in HoleId::ALL {
+            assert!(h.code().starts_with("H-"));
+            assert!(!h.section().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_hole_names_its_id_and_section() {
+        let e = OmError::hole(HoleId::Engine01);
+        assert_eq!(
+            e,
+            OmError::Hole {
+                id: HoleId::Engine01,
+                section: "3.4"
+            }
+        );
+        let text = e.to_string();
+        assert!(
+            text.contains("H-ENGINE-01") && text.contains("3.4"),
+            "{text}"
+        );
+    }
+}
