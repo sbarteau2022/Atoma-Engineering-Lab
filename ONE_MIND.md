@@ -192,11 +192,14 @@ Atoma-Engineering-Lab/
   prereg/                freeze hashes only; the text is in §6
 ```
 
+Crates and folders in this tree that do not exist yet are the planned layout, not broken paths; a packet in §8 creates each one.
+
 **Where things go (owner's standing order 2026-12-13: the repository stays organised; nothing lands that does not fit this).** The root holds only the files listed above. Every submission, by any agent, is checked against these rules before it is counted as in, and whoever integrates it fixes what does not fit in the same change.
 
 | Kind of file | Path | Name |
 |---|---|---|
 | Unchanged source copy for an intake | `sandbox/<record>/`, mirroring the source's own paths | plus `MANIFEST.sha256` naming the source commit; never edited, never formatted, never referenced by the workspace |
+| Harness or parity crate that mounts those copies | `sandbox/<record>/harness/`, `sandbox/<record>/parity/` | ours, not source: not covered by the manifest, own `[workspace]`, mounts marked `rustfmt::skip` (L22) |
 | Audit of an intake (stages I2 to I4) | `evidence/intake/<record>/` | `AUDIT.txt` or `AUDIT.md`; one audit per record, amended in place with dated addenda |
 | Parity criterion, receipts, traces | `evidence/intake/<record>/parity/` | `CRITERION.txt` committed before the run |
 | Independent review (R15) | `evidence/review/` | `<record>-R15.txt`; the reviewer never edits the reviewed text |
