@@ -5,10 +5,16 @@
 //! resolved. `GET /v1/engine` carries the same machine record and kernel
 //! sets as JSON (this crate is outside the model boundary).
 
-use om_intel::{thread_plan, Evidence, KernelClass, RuleId, SubstrateClass, REGISTRY};
+use om_intel::{
+    resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
+    REGISTRY,
+};
+use om_ir::model::{FamilyStatus, FfnKind, LayerKind};
 use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::{HoleId, OmError};
+use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::path::PathBuf;
 
 /// What the accelerator probe answered at start. "Not asked" and "asked, no
 /// device" are different answers and stay different all the way to the
@@ -138,6 +144,237 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
         let _ = writeln!(out, "  {}  {}", r.code(), r.statement());
     }
     out
+}
+
+/// What the operator stated to `om-server intel --model`. Nothing here is
+/// defaulted: `None` is "not stated", and the report says what is missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelRequest {
+    /// The checkpoint directory.
+    pub dir: PathBuf,
+    pub purpose: Option<Purpose>,
+    pub context_tokens: Option<u32>,
+    pub device_budget_bytes: Option<u64>,
+    pub working_reserve_bytes: Option<u64>,
+    pub max_running: Option<u32>,
+}
+
+fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The text `om-server intel --model <dir>` prints: the model as discovery
+/// read it from the checkpoint, then the activation resolved for it on
+/// `substrate` from what the operator stated.
+///
+/// An error means the checkpoint could not be read at all. A checkpoint
+/// that is read and cannot be planned for is a report, not an error: the
+/// report carries the refusal.
+pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<String, OmError> {
+    let checkpoint = om_discover::discover(&request.dir)?;
+    let description = &checkpoint.description;
+    let facts = description.facts();
+    let mut out = String::new();
+    // Writing to a String cannot fail.
+    let _ = writeln!(out, "model, as discovery read it from the checkpoint");
+    let _ = writeln!(out, "  dir={}", checkpoint.dir.display());
+    let family = &checkpoint.family;
+    let _ = writeln!(
+        out,
+        "  model_type=\"{}\" family={}",
+        family.model_type,
+        match family.status {
+            FamilyStatus::Listed => "listed",
+            FamilyStatus::Unlisted =>
+                "unlisted (no reference-code facts are known for it; none were added)",
+        }
+    );
+    if let Some(read_from) = family.read_from {
+        let _ = writeln!(out, "  family facts read from: {read_from}");
+    }
+    let _ = writeln!(
+        out,
+        "  layers={} hidden_size={} vocab_size={} element_type={}",
+        facts.layers.len(),
+        description.hidden_size,
+        facts.vocab_size,
+        facts.dtype.map_or("not stated", |d| d.name())
+    );
+    let mut kinds: BTreeMap<(LayerKind, FfnKind), (u64, u64)> = BTreeMap::new();
+    for l in &facts.layers {
+        let entry = kinds.entry((l.kind, l.ffn)).or_default();
+        entry.0 += 1;
+        entry.1 += l.state_elems;
+    }
+    for ((kind, ffn), (count, state_elems)) in &kinds {
+        let _ = writeln!(
+            out,
+            "  {count} x {} with {} feed-forward{}",
+            kind.name(),
+            ffn.name(),
+            if kind.is_recurrent() {
+                format!(" (recurrent state: {state_elems} elements per sequence in all)")
+            } else {
+                String::new()
+            }
+        );
+    }
+    let page_owners = facts
+        .layers
+        .iter()
+        .filter(|l| l.kind.is_attention() && l.kv_source.is_none())
+        .count();
+    let _ = writeln!(out, "  attention layers that own K/V pages: {page_owners}");
+
+    let _ = writeln!(out, "\nweight files");
+    if checkpoint.shards.is_empty() {
+        let _ = writeln!(out, "  none in this directory");
+    }
+    for shard in &checkpoint.shards {
+        let _ = writeln!(
+            out,
+            "  {}  file_bytes={} tensors={} tensor_bytes={}",
+            shard.name,
+            shard.file_bytes,
+            shard.header.tensors.len(),
+            shard.header.data_bytes
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  tensor_bytes={} (all files)",
+        checkpoint.tensor_bytes()
+    );
+    for (dtype, total) in checkpoint.tensor_dtypes() {
+        let _ = writeln!(
+            out,
+            "  {dtype}: tensors={} bytes={}",
+            total.tensors, total.bytes
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  manifest_fingerprint={} (config bytes, file names and sizes; not a hash of the weights)",
+        hex(&checkpoint.manifest_fingerprint)
+    );
+
+    let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
+    match om_discover::discover_weights(&request.dir) {
+        Err(_) if checkpoint.shards.is_empty() => {
+            let _ = writeln!(out, "  none: there is no weight file to describe");
+        }
+        Ok(w) => {
+            let _ = writeln!(
+                out,
+                "  prefix=\"{}\" quant_bits={} quant_group_size={} quant_rules={} shards={}",
+                w.prefix,
+                w.quant_bits,
+                w.quant_group_size,
+                w.quant_rules.len(),
+                w.shards.len()
+            );
+            match w.check_against(description) {
+                Ok(()) => {
+                    let _ = writeln!(out, "  the header's rules hold for this model");
+                }
+                Err(e) => {
+                    let _ = writeln!(out, "  not loadable: {e}");
+                }
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  not readable: {e}");
+        }
+    }
+
+    let _ = writeln!(out, "\nactivation on this machine");
+    let (Some(purpose), Some(context_tokens)) = (request.purpose, request.context_tokens) else {
+        let _ = writeln!(
+            out,
+            "  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is assumed \
+             for either."
+        );
+        return Ok(out);
+    };
+    let operator = Operator {
+        purpose,
+        context_tokens,
+        device_budget_bytes: request.device_budget_bytes,
+        working_reserve_bytes: request.working_reserve_bytes,
+        // Serving holds the checkpoint; verifying against the oracle loads
+        // none. A directory with no weight file states no size to hold.
+        weights_bytes: match purpose {
+            Purpose::Serve if !checkpoint.shards.is_empty() => Some(checkpoint.tensor_bytes()),
+            Purpose::Serve | Purpose::Verify => None,
+        },
+        max_running: request.max_running,
+    };
+    let _ = writeln!(
+        out,
+        "  operator: purpose={} context_tokens={} device_budget_bytes={} working_reserve_bytes={} \
+         weights_bytes={} max_running={}",
+        match purpose {
+            Purpose::Verify => "verify",
+            Purpose::Serve => "serve",
+        },
+        context_tokens,
+        stated(operator.device_budget_bytes),
+        stated(operator.working_reserve_bytes),
+        match (operator.weights_bytes, purpose) {
+            (Some(b), _) => format!("{b} (tensor bytes in the weight files)"),
+            (None, Purpose::Verify) => "none (verifying loads no weights)".to_string(),
+            (None, Purpose::Serve) => "not known (no weight file in the directory)".to_string(),
+        },
+        stated(operator.max_running.map(u64::from)),
+    );
+    match resolve(substrate, &facts, &operator) {
+        Ok(activation) => {
+            for value in activation.values() {
+                let _ = writeln!(out, "  {value}");
+            }
+            for (kind, set) in &activation.kernels.bindings {
+                let _ = writeln!(out, "  {} -> {}", kind.name(), set.name());
+            }
+            for note in &activation.notes {
+                let _ = writeln!(out, "  note: {note}");
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  not resolved: {e}");
+            if let OmError::Hole { id, .. } = &e {
+                let _ = writeln!(out, "  {}", what_would_fill(*id, &operator));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// For a hole the resolver answered with: what was missing here and what,
+/// if anything, the operator can state in its place.
+fn what_would_fill(hole: HoleId, operator: &Operator) -> &'static str {
+    match hole {
+        HoleId::Accel01 if operator.device_budget_bytes.is_none() => {
+            "missing: the bytes the device may hold. No accelerator probe supplied them here; \
+             state --device-budget BYTES."
+        }
+        HoleId::Calib01 if operator.working_reserve_bytes.is_none() => {
+            "missing: the bytes kept free for the forward pass. No calibration run supplies them \
+             yet; state --working-reserve BYTES."
+        }
+        HoleId::Discover01 => {
+            "missing: the size of the weights. The directory has no weight file, so nothing can \
+             be stated for it."
+        }
+        HoleId::Kernel01 => {
+            "missing: a throughput kernel set for this model's layers. The registry holds only \
+             the reference oracle, which never serves; --purpose verify plans against it."
+        }
+        _ => "this hole is the one to close; ONE_MIND.md has its row.",
+    }
+}
+
+fn stated(value: Option<u64>) -> String {
+    value.map_or("not stated".to_string(), |v| v.to_string())
 }
 
 /// The machine record for `GET /v1/engine`.
@@ -276,5 +513,130 @@ mod tests {
             accelerator_json(&unread),
             serde_json::json!({ "probed": false, "reason": hole.to_string() })
         );
+    }
+
+    /// The real Qwen3.6 configuration (`crates/om-discover/testdata`, hash
+    /// in its MANIFEST.sha256) in a directory of its own. No weight file is
+    /// written: none is in the repository, and the report has to say so.
+    struct ConfigOnly(std::path::PathBuf);
+
+    impl ConfigOnly {
+        fn new(name: &str) -> ConfigOnly {
+            let dir =
+                std::env::temp_dir().join(format!("om-server-intel-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("config.json"),
+                include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json"),
+            )
+            .unwrap();
+            ConfigOnly(dir)
+        }
+
+        fn request(&self) -> ModelRequest {
+            ModelRequest {
+                dir: self.0.clone(),
+                purpose: None,
+                context_tokens: None,
+                device_budget_bytes: None,
+                working_reserve_bytes: None,
+                max_running: None,
+            }
+        }
+    }
+
+    impl Drop for ConfigOnly {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_model_report_states_what_was_read_and_assumes_nothing_that_was_not_stated() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("read");
+        let text = model_report(&machine, &dir.request()).unwrap();
+        println!("{text}");
+        for line in [
+            "  model_type=\"qwen3_5_moe_text\" family=listed",
+            "  layers=40 hidden_size=2048 vocab_size=248320 element_type=bf16",
+            "  10 x full_attention with moe feed-forward",
+            "  30 x gated_delta with moe feed-forward (recurrent state: 16465920 elements per \
+             sequence in all)",
+            "  attention layers that own K/V pages: 10",
+            "  none in this directory",
+            "  none: there is no weight file to describe",
+            "  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is \
+             assumed for either.",
+        ] {
+            assert!(text.lines().any(|l| l == line), "missing line: {line}");
+        }
+        assert!(text.contains("not a hash of the weights"));
+    }
+
+    #[test]
+    fn a_model_report_resolves_a_verify_plan_and_names_each_missing_input() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("plan");
+        let verify = ModelRequest {
+            purpose: Some(Purpose::Verify),
+            context_tokens: Some(8192),
+            ..dir.request()
+        };
+        // No device budget: the hole that would have supplied it, and the flag.
+        let text = model_report(&machine, &verify).unwrap();
+        assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Accel01))));
+        assert!(text.contains("state --device-budget BYTES."), "{text}");
+        // A budget and no reserve: the next missing input.
+        let budgeted = ModelRequest {
+            device_budget_bytes: Some(5 << 30),
+            ..verify.clone()
+        };
+        let text = model_report(&machine, &budgeted).unwrap();
+        assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Calib01))));
+        assert!(text.contains("state --working-reserve BYTES."), "{text}");
+        // Everything stated: the plan, each value with its rule.
+        let stated = ModelRequest {
+            working_reserve_bytes: Some(512 << 20),
+            ..budgeted.clone()
+        };
+        let text = model_report(&machine, &stated).unwrap();
+        println!("{text}");
+        assert!(!text.contains("not resolved"), "{text}");
+        assert!(
+            text.contains("full_attention -> reference-oracle"),
+            "{text}"
+        );
+        assert!(text.contains("gated_delta -> reference-oracle"), "{text}");
+        for r in [RuleId::K1, RuleId::M1, RuleId::T1] {
+            assert!(text.contains(r.code()), "{r} is missing\n{text}");
+        }
+        // Serving: no throughput kernel set exists, and the report says so.
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            ..stated
+        };
+        let text = model_report(&machine, &serve).unwrap();
+        assert!(text.contains("weights_bytes=not known (no weight file in the directory)"));
+        assert!(text.contains(&format!(
+            "not resolved: {}",
+            OmError::hole(HoleId::Kernel01)
+        )));
+        assert!(
+            text.contains("the reference oracle, which never serves"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_directory_that_is_not_a_checkpoint_is_an_error_naming_the_file() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("absent");
+        std::fs::remove_file(dir.0.join("config.json")).unwrap();
+        let err = model_report(&machine, &dir.request()).unwrap_err();
+        let text = err.to_string();
+        assert!(text.starts_with("discover.checkpoint: cannot read a file of the checkpoint"));
+        assert!(text.contains("config.json"), "{text}");
     }
 }

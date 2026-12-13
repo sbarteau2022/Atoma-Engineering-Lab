@@ -335,6 +335,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "om-discover",
  "om-engine-sys",
  "om-intel",
  "om-ir",

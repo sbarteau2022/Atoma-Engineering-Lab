@@ -7,19 +7,28 @@
 //! answer 501 and name the hole. The transport, limits and shutdown path are
 //! real.
 
-use om_intel::{thread_plan, Evidence, RuleId};
+use om_intel::{thread_plan, Evidence, Purpose, RuleId};
 use om_server::{intel, serve, EngineHandle, ServerConfig};
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use tokio::net::TcpListener;
 
 const USAGE: &str = "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N]
-       om-server intel
+       om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
+                       [--device-budget BYTES] [--working-reserve BYTES]
+                       [--max-running N]]
   --listen        address to serve on (default 127.0.0.1:4800)
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
   intel           identify this machine, print what AtomaIntelligence resolves
-                  for it and the hole behind everything it cannot resolve yet";
+                  for it and the hole behind everything it cannot resolve yet
+  intel --model   read the checkpoint in DIR (config.json and the safetensors
+                  headers; no weights are loaded) and print the model as read
+                  and the activation resolved for it on this machine. Nothing
+                  is assumed: without --purpose and --context the activation
+                  is not resolved, and serving needs the two byte figures.
+                  BYTES is a whole number, or one followed by MiB or GiB";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EdgeThreads {
@@ -30,7 +39,8 @@ enum EdgeThreads {
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Help,
-    Intel,
+    /// `intel`, and with `--model` the checkpoint to plan for.
+    Intel(Option<intel::ModelRequest>),
     Serve {
         listen: SocketAddr,
         edge_threads: EdgeThreads,
@@ -43,10 +53,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     let mut args = args.into_iter().peekable();
     if args.peek().map(String::as_str) == Some("intel") {
         args.next();
-        return match args.next() {
-            None => Ok(Command::Intel),
-            Some(extra) => Err(format!("intel takes no argument, got {extra}")),
-        };
+        return parse_intel(args).map(Command::Intel);
     }
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -72,6 +79,83 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         listen,
         edge_threads,
     })
+}
+
+/// A byte count: a whole number, or one followed by `MiB` or `GiB`.
+fn parse_bytes(flag: &str, v: &str) -> Result<u64, String> {
+    let (digits, unit) = match v {
+        v if v.ends_with("GiB") => (&v[..v.len() - 3], 1u64 << 30),
+        v if v.ends_with("MiB") => (&v[..v.len() - 3], 1u64 << 20),
+        v => (v, 1),
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(unit))
+        .ok_or_else(|| format!("{flag} {v}: need a whole number of bytes, or one with MiB or GiB"))
+}
+
+/// The arguments after `intel`. None at all is the machine report. Anything
+/// else needs `--model`, and no flag has a default.
+fn parse_intel(
+    mut args: impl Iterator<Item = String>,
+) -> Result<Option<intel::ModelRequest>, String> {
+    let mut dir: Option<PathBuf> = None;
+    let mut purpose = None;
+    let mut context_tokens = None;
+    let mut device_budget_bytes = None;
+    let mut working_reserve_bytes = None;
+    let mut max_running = None;
+    let mut any = false;
+    while let Some(a) = args.next() {
+        any = true;
+        let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
+        match a.as_str() {
+            "--model" => dir = Some(PathBuf::from(value("a checkpoint directory")?)),
+            "--purpose" => {
+                purpose = Some(match value("verify or serve")?.as_str() {
+                    "verify" => Purpose::Verify,
+                    "serve" => Purpose::Serve,
+                    v => return Err(format!("--purpose {v}: need verify or serve")),
+                })
+            }
+            "--context" => {
+                let v = value("a token count")?;
+                context_tokens = Some(match v.parse::<u32>() {
+                    Ok(n) if n >= 1 => n,
+                    _ => return Err(format!("--context {v}: need a token count >= 1")),
+                });
+            }
+            "--device-budget" => {
+                device_budget_bytes = Some(parse_bytes(&a, &value("a byte count")?)?)
+            }
+            "--working-reserve" => {
+                working_reserve_bytes = Some(parse_bytes(&a, &value("a byte count")?)?)
+            }
+            "--max-running" => {
+                let v = value("a count")?;
+                max_running = Some(match v.parse::<u32>() {
+                    Ok(n) if n >= 1 => n,
+                    _ => return Err(format!("--max-running {v}: need a count >= 1")),
+                });
+            }
+            other => return Err(format!("intel: unknown argument {other}")),
+        }
+    }
+    match (dir, any) {
+        (None, false) => Ok(None),
+        (None, true) => {
+            Err("intel: these flags describe a run of a model; name it with --model DIR".into())
+        }
+        (Some(dir), _) => Ok(Some(intel::ModelRequest {
+            dir,
+            purpose,
+            context_tokens,
+            device_budget_bytes,
+            working_reserve_bytes,
+            max_running,
+        })),
+    }
 }
 
 fn main() -> ExitCode {
@@ -100,9 +184,23 @@ fn main() -> ExitCode {
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let (listen, edge_threads) = match command {
         Command::Help => unreachable!("handled above"),
-        Command::Intel => {
+        Command::Intel(None) => {
             print!("{}", intel::report(&machine, &accelerator));
             return ExitCode::SUCCESS;
+        }
+        Command::Intel(Some(request)) => {
+            return match intel::model_report(&machine, &request) {
+                Ok(text) => {
+                    println!("machine {machine}");
+                    println!("accelerator {accelerator}\n");
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("om-server: {e}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         Command::Serve {
             listen,
@@ -216,7 +314,7 @@ mod tests {
                 edge_threads: EdgeThreads::Fixed(3)
             })
         );
-        assert_eq!(parse(&["intel"]), Ok(Command::Intel));
+        assert_eq!(parse(&["intel"]), Ok(Command::Intel(None)));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));
         assert_eq!(
             parse(&["--edge-threads", "0"]),
@@ -224,8 +322,84 @@ mod tests {
         );
         assert_eq!(
             parse(&["intel", "now"]),
-            Err("intel takes no argument, got now".into())
+            Err("intel: unknown argument now".into())
         );
         assert_eq!(parse(&["--fast"]), Err("unknown argument --fast".into()));
+    }
+
+    #[test]
+    fn intel_with_a_model_takes_what_is_stated_and_assumes_nothing() {
+        assert_eq!(
+            parse(&["intel", "--model", "/m/q"]),
+            Ok(Command::Intel(Some(intel::ModelRequest {
+                dir: "/m/q".into(),
+                purpose: None,
+                context_tokens: None,
+                device_budget_bytes: None,
+                working_reserve_bytes: None,
+                max_running: None,
+            })))
+        );
+        assert_eq!(
+            parse(&[
+                "intel",
+                "--purpose",
+                "serve",
+                "--context",
+                "8192",
+                "--device-budget",
+                "5GiB",
+                "--working-reserve",
+                "512MiB",
+                "--max-running",
+                "2",
+                "--model",
+                "/m/q",
+            ]),
+            Ok(Command::Intel(Some(intel::ModelRequest {
+                dir: "/m/q".into(),
+                purpose: Some(Purpose::Serve),
+                context_tokens: Some(8192),
+                device_budget_bytes: Some(5 << 30),
+                working_reserve_bytes: Some(512 << 20),
+                max_running: Some(2),
+            })))
+        );
+        assert_eq!(
+            parse(&["intel", "--model", "/m/q", "--device-budget", "1000"]).map(|c| match c {
+                Command::Intel(Some(r)) => r.device_budget_bytes,
+                _ => None,
+            }),
+            Ok(Some(1000))
+        );
+        for (args, message) in [
+            (
+                &["intel", "--context", "4096"][..],
+                "intel: these flags describe a run of a model; name it with --model DIR",
+            ),
+            (&["intel", "--model"][..], "--model needs a checkpoint directory"),
+            (
+                &["intel", "--model", "/m", "--purpose", "bench"][..],
+                "--purpose bench: need verify or serve",
+            ),
+            (
+                &["intel", "--model", "/m", "--context", "0"][..],
+                "--context 0: need a token count >= 1",
+            ),
+            (
+                &["intel", "--model", "/m", "--device-budget", "5GB"][..],
+                "--device-budget 5GB: need a whole number of bytes, or one with MiB or GiB",
+            ),
+            (
+                &["intel", "--model", "/m", "--working-reserve", "99999999999999GiB"][..],
+                "--working-reserve 99999999999999GiB: need a whole number of bytes, or one with MiB or GiB",
+            ),
+            (
+                &["intel", "--model", "/m", "--max-running", "0"][..],
+                "--max-running 0: need a count >= 1",
+            ),
+        ] {
+            assert_eq!(parse(args), Err(message.to_string()), "{args:?}");
+        }
     }
 }
