@@ -127,15 +127,32 @@ void rt_parallel_for(size_t n, F&& f) {
 }
 
 // Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
-void rt_copy_flat(const mx::array& a, uint16_t* dst) {
-    const uint16_t* p = a.data<uint16_t>();
+// f32 -> bf16, round to nearest even (the rule mx::astype applies when casting to bfloat16).
+inline uint16_t rt_f32_to_bf16_rne(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof u);
+    if (f != f) return uint16_t(0x7FC0);
+    u += 0x7FFFu + ((u >> 16) & 1u);
+    return uint16_t(u >> 16);
+}
+inline uint16_t rt_to_bf16(uint16_t v) { return v; }
+inline uint16_t rt_to_bf16(float v) { return rt_f32_to_bf16_rne(v); }
+
+// Row-major copy of an evaluated array (any shape/strides) of element type S (bfloat16 bits or float32) into a
+// contiguous bfloat16 destination. float32 is rounded to nearest even: the snapshot pool is bfloat16 by contract,
+// and the gated-delta state is computed in float32.
+template <class S>
+void rt_copy_flat_as(const mx::array& a, uint16_t* dst) {
+    const S* p = a.data<S>();
     const int nd = int(a.ndim());
     if (a.flags().row_contiguous) {
-        std::memcpy(dst, p, a.size() * sizeof(uint16_t));
+        const size_t n = a.size();
+        if constexpr (std::is_same_v<S, uint16_t>) std::memcpy(dst, p, n * sizeof(uint16_t));
+        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_bf16(p[i]);
         return;
     }
     if (nd == 0) {
-        dst[0] = p[0];
+        dst[0] = rt_to_bf16(p[0]);
         return;
     }
     const auto& sh = a.shape();
@@ -147,12 +164,18 @@ void rt_copy_flat(const mx::array& a, uint16_t* dst) {
     for (int64_t out = 0; out < total; out += inner) {
         int64_t off = 0;
         for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
-        for (int64_t j = 0; j < inner; ++j) dst[out + j] = p[off + j * sti];
+        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_bf16(p[off + j * sti]);
         for (int k = nd - 2; k >= 0; --k) {
             if (++idx[size_t(k)] < sh[size_t(k)]) break;
             idx[size_t(k)] = 0;
         }
     }
+}
+
+// The caller has checked that `a` is bfloat16 or float32.
+void rt_copy_flat(const mx::array& a, uint16_t* dst) {
+    if (a.dtype() == mx::bfloat16) rt_copy_flat_as<uint16_t>(a, dst);
+    else rt_copy_flat_as<float>(a, dst);
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -1179,10 +1202,15 @@ private:
             }
             const int s_idx = int(s.snapshot_out.index);
             // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
+            // The row is bfloat16; float32 state is rounded to nearest even on the way in, any other type is refused.
             for (size_t ci = 0; ci < commits.size(); ++ci)
-                if (commits[ci].first.dtype() != mx::bfloat16 || commits[ci].second.dtype() != mx::bfloat16)
-                    fail(RT_INTERNAL, Diag("mlx executor: recurrent state is not bfloat16 and the host row write cannot take it")
-                                          .kv("layer", st_out[ci].layer));
+                for (const mx::array* c : {&commits[ci].first, &commits[ci].second})
+                    if (c->dtype() != mx::bfloat16 && c->dtype() != mx::float32)
+                        fail(RT_INTERNAL,
+                             Diag("mlx executor: recurrent state is neither bfloat16 nor float32 and the host row "
+                                  "write cannot take it")
+                                 .kv("layer", st_out[ci].layer)
+                                 .kv("dtype_bytes", size_t(c->itemsize())));
             std::vector<mx::array> pend;
             for (const auto& c : commits) {
                 if (!c.first.is_available()) pend.push_back(c.first);
