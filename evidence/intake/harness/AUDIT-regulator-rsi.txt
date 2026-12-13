@@ -1,0 +1,1067 @@
+Intake IR-C-HAR-01, slice (e): the regulator and self-improvement parts (group 1) and the remaining modules, binaries, tests, documents and receipts (group 2). Stages I2, I3, I4.
+Source: sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+directory research-grade-harness/ (Cargo package `rgah`), read from the unchanged copy sandbox/harness/ (pin as in AUDIT-lanes-missions.txt).
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, rustc 1.97.0, cargo 1.97.0). The author of this audit wrote none of the source and has not written
+the refactor; R15 (independent review) is still owed for every line below. The sandbox copy was checked against its SHA-256 manifest before and after the runs
+(`sha256sum -c MANIFEST.sha256` printed no line other than OK); every build used a target directory outside the repository.
+
+STATUS OF THE FIVE SLICES OF P5-01
+  (a) engine.rs, receipt.rs, gate.rs, mode.rs, session.rs, sqlite_sink.rs, lib.rs, tests/engine_n3.rs, tests/implementation.rs: audited by another builder; cited here only where
+      a regulator module touches them (engine.rs call sites of judge and energy; receipt.rs fields).
+  (b) lanes.rs, mission.rs, runbook.rs: DONE (AUDIT-lanes-missions.txt).  (c) capability.rs, registry.rs, plugins.rs, (d) mcp_client.rs: other builders.
+  (e) THIS FILE. Group 1 (full depth): fep.rs, active_inference.rs, energy.rs, calibration.rs, rsi.rs, recursive.rs, evolution.rs, superposition.rs, judge.rs, distill_judge.rs,
+      distillation.rs, evaluator.rs and the tests that exercise them. Group 2 (survey depth): cache.rs, bench.rs, ppc_probe.rs, cordis.rs, rag.rs, main.rs, src/bin/*.rs,
+      benches/smoke.rs, tests/build_345.rs, tests/pressure.rs, tests/longtask_bench.rs, tests/a14_run01.rs, the eight .md files and six receipt .txt files at the top of the directory.
+  Not assigned to any slice and therefore only listed (section "FILES NOT ASSIGNED TO ANY SLICE"): hear.rs, register.rs, temple.rs, telemetry.rs, policy_kernel.rs, map_plugin.rs,
+  cpp_bridge.rs, build.rs, cpp-bridge/hotloop.cpp.
+
+HOW LINE NUMBERS AND LABELS WORK
+  Every line number is against the unchanged copy (src/<file>:<line>, relative to sandbox/harness/). Quoted words are from the cited line.
+  Labels: read = seen in the code or document at the cited line. derived = follows from cited lines (or from receipt numbers) but was not executed.
+  hypothesis = a guess the code does not settle (none are used as findings below). "run P<n>" = the behaviour was also executed against the unchanged source by the probe program
+  in Appendix A (inputs and output reproduced there). "run B<n>" = a command in Appendix B.
+  Severity: S1 hides a wrong result, lets a false PASS or a false claim stand, or makes the objective meaningless. S2 makes a failure hard to act on, or a contract is dead or misleading.
+  S3 hygiene. Disposition: FIX (in the I7 refactor), ACCEPT (with reason), BLOCKS (the module cannot cross, or a gate cannot be claimed, until resolved), DOES NOT CROSS (synthetic, canned,
+  unreachable, or superseded, §0.4).
+  Finding codes: FE fep, AI active_inference, EN energy, CA calibration, RS rsi, EV evolution, RC recursive, SP superposition, JU judge, DJ distill_judge, DI distillation, EL evaluator,
+  TQ test quality (group 1); CH cache, BE bench, PP ppc_probe and the hardware bins, WI rg_n3_wire, CO cordis, RG rag, MA main.rs, SM benches/smoke.rs, A14 tests/a14_run01.rs (the longtask test is covered under TQ3),
+  DOC the .md files, REC the receipt .txt files (group 2; REC entries describe receipts and are not counted as findings).
+
+SOURCE TESTS, AS FOUND (I2 requirement)
+  Command (run B1), in the sandbox copy, default features:  cargo test --locked --no-fail-fast   (network to crates.io available, target dir outside the repository).
+  Per binary (copied from the output): lib 35 passed; a14_run01 0 passed 1 failed; build_345 10 passed; engine_n3 5 passed 3 ignored ("requires live N3 hardware gate");
+  implementation 8 passed; longtask_bench 0 tests; map_plugin_live 0 tests; pressure 10 passed; the four src/bin binaries and src/main.rs have 0 tests each.
+  Sum: 68 passed, 1 failed, 3 ignored. Final line: "error: 1 target failed: `--test a14_run01`". This equals the figure in AUDIT-lanes-missions.txt.
+  The lib tests that belong to this slice: distill_judge (7 tests, src/distill_judge.rs:147-254) and distillation (5 tests, src/distillation.rs:196-245); the other lib tests are
+  capability 8, mcp_client 1, mission 3, receipt 2, registry 3, sqlite_sink 6 (listed with `cargo test --lib -- --list`, run B1).
+  Tests of this slice's modules outside src/: tests/build_345.rs (calibration_labels_and_twins :118-153, evaluator_operates_app_not_code :52-78, evolution_never_buys_pass_with_gate_relax
+  :212-329, superposition_holds_deliberation :332-410, cpp_bridge_audit :413-456 which also holds a Pareto test); tests/pressure.rs (judge_contains :34-42, rsi_* :54-127,
+  active_inference_ranking :130-151, fpk_refuses :154-158); tests/implementation.rs (governed_library_sid :209-215, hmr_gate :193-207).
+  The longtask test, run by hand with its feature and its ignore lifted (run B2), FAILS: "tests/longtask_bench.rs:121:5: assertion `left == right` failed: passed=[]  left: 0 right: 39".
+
+==================================================================================================
+MODULE CONTRACTS (what each module does, inputs, outputs, invariants, failure modes)
+==================================================================================================
+
+GROUP 1
+
+src/fep.rs (136 lines): "FEP core" (header :1-13).
+  Constants: LANDAUER_J_PER_BIT = 2.87e-21 (:17), DEFAULT_BETA = 1.0 (:22). FreeEnergyTerms {complexity_nats, inaccuracy_nats, dissipation_j, beta} (:27-37);
+  FreeEnergyTerms::new(c, i, d) clamps c and d with f64::max(0.0) and leaves i unclamped (:40-47); bound() = complexity_nats + inaccuracy_nats + beta * dissipation_j (:50-52).
+  SessionBound {steps: Vec<FreeEnergyTerms>} (:58-61): descend(terms) pushes and returns total() (:69-72), total() sums bound() over all steps (:74-76), audit() returns three sums (:79-85),
+  requires_iteration(sigma) (:91-102): false when fewer than 3 steps (:92), else true iff the latest bound exceeds mean + sigma * population-std (std floor 1e-9) computed over ALL steps including the latest (:95-101).
+  precision_update(prior_confidence, precision, observed_success: bool) -> (posterior, terms) (:109-136): posterior = clamp(prior + precision/(precision+1) * (target - prior), 0.01, 0.99) (:124-125),
+  complexity = |posterior - prior| * precision (:127), inaccuracy = -ln(posterior or 1 - posterior) (:128-134), dissipation 0.
+  Failure modes: none are reported; there is no Result in the file. Persistence: none (a Vec in memory).
+
+src/active_inference.rs (93 lines): BeliefState {task_confidence, precision, observations} (:2-6) with new() = (0.5, 1.0, 0) (:9-15), update_success(weight) (:16-20), update_failure() (:21-25),
+  vfe() = (1 - confidence)^2 / max(precision, 0.01) (:27-30). PolicyCandidate {id: String, description, pragmatics, epistemic, landauer_cost, reversible} (:40-47). PolicyRanker {tau_probe = 1.5} (:56-64):
+  rank(&[PolicyCandidate]) -> Vec<RankedPolicy> sorted ascending by efe = -pragmatics - 0.5 * epistemic (:68-88, formula :72), eior = epistemic / max(landauer_cost, 1e-9) (:73-74);
+  should_probe(p) = eior >= tau_probe (:90-92). Inputs are caller-supplied f64. Output is a sorted vector; nothing in the file acts on it.
+
+src/energy.rs (59 lines): LANDAUER_J_PER_BIT = 2.87e-21 again (:1). EnergyBudget {task_budget_j, probe_budget_j = task * 0.3, spent_j, landauer_bits_erased} (:4-9, :12-19): remaining() (:20-22),
+  can_afford(cost) = spent + cost <= budget (:23-25), charge(cost, bits) adds without checking (:26-29). EnergyLedger {entries: Vec<(String, f64, u64)>} (:32-35) with total_j, total_erased_bits and
+  landauer_min_j() = bits * constant (:44-52). No unit types; every quantity is f64 or u64. No validation of negative or NaN input.
+
+src/calibration.rs (83 lines): WattCalibration {joules_measured, bits_erased, duration_s, steady_state} (:14-19); measured_j_per_bit() = joules / bits when steady_state and bits > 0 (:23-29, doc :22 "Replaces
+  LANDAUER_J_PER_BIT when steady_state."). QualitySource {SyntheticMarker, RealModel{model, receipt}} (:35-38), QualityReading.is_calibrated() = matches RealModel (:47-49).
+  twin_fingerprint_check(content, fp_a, fp_b, run) runs the closure twice and compares the strings (:55-68). HyperMapIngest (:77-83) is a data struct.
+
+src/rsi.rs (391 lines): "recursive self-improvement" as a prompt-bundle loop.
+  Bundle {version, components: Vec<String>} (:17-21); Bundle::base() = eight literal strings "system prompt baseline" ... "plugins baseline" (:24-38); fingerprint() = SHA-256 over the components concatenated with no
+  separator and without the version (:40-46); apply(&BundleDelta) replaces components by index, skips an index that is out of range (:51), version + 1 (:55-58).
+  GovernedLibrary {entries, next_sid}: nominate(bundle, lesson) -> "sid-%06d" (:78-89); promote(sid, judge_pass, prediction_verified, energy_ok) sets prediction_verified and sets promoted when all three
+  booleans are true (:92-107).
+  ProposeProbeCompose {k}: propose_inv appends " + improve invariant" to component 0 (:190-195), propose_dom appends " + optimize domain" to component 2 (:197-202);
+  run(base, &mut EnergyBudget, probe_fn) (:216-379): proposals = base plus k pairs (:229-233), dedup by fingerprint (:235-243), probe each unique bundle if can_afford(800 * 0.0005) (:253-256),
+  quality = passes/total (:258-262), energy = tokens * 0.0005 and bits = tokens * 4 charged without a check (:263-264), best non-base candidate by quality (:291-301),
+  adoption by regularized_adopt(cand.quality, base_q, &bundle, 1.0, 1.0, 0.02) (:310-317), PpcMetrics returned with rollouts = 4k, sessions = 3k, real_probe: true (:357-376).
+  Private score() (:175-188) is a word-count heuristic ("improve", "verified", "optimize"); synthetic_fallback_score (:171-173) exposes it publicly.
+  Failure modes: none are reported (no Result); an unaffordable or empty probe silently yields no record or quality 0.
+
+src/recursive.rs (145 lines): SubsystemScore {name: &'static str, bound, improvable} (:15-20). rank_subsystems: improvable ones sorted by bound descending (:68-76). optimize_cycle(bound, scores, improve, log, workflow_id, ts)
+  (:88-107): the worst subsystem's name goes to the caller's closure `improve`, the returned FreeEnergyTerms are pushed with descend (:98-99), a Checkpoint event is appended to a SessionLog (:100-105).
+  OptimizerScheduler counts mandates and executions (:29-66). IterationMandate and mandate_iteration(packet_id, &SessionBound, has_answer) (:109-145): a mandate iff requires_iteration(SPIKE_SIGMA = 2.0) and
+  not has_answer (via gate::dynamic_iteration_directive, src/gate.rs:92-105).
+
+src/evolution.rs (171 lines): leakage_critic(&Bundle) -> flagged component indices by case-folded substring of six markers (:21-40); noise_band_accept(gain, band) = gain > band (:44-46);
+  prune_dominated (:50-64); ParetoPoint and pareto_frontier (:68-89); regularized_adopt (:98-115) = regularized_adopt_bounded(..., max_sec_drop 0.10) (:117-171): adopt iff no leakage, gain > band,
+  security drop <= 0.10 and the candidate is on the two-point frontier (:166-169).
+
+src/superposition.rs (236 lines): DeliberationBranch {branch_id, source, terms: FreeEnergyTerms, prediction_hash, prediction_ready} (:43-53); check_separation (:88-105); irecall_check (:113-122);
+  suppress_isotropic (:127-137); boltzmann_weights (:141-149); deliberate(required_terms, cached, branches, delta, &mut SessionBound, note) -> (DeliberationOutcome, HoldingState) (:163-236):
+  recall by term-string subsumption (:172), else prune to F_min + delta (:196), then the minimum-bound survivor wins if its prediction_ready is true (:212-235), else Iterate.
+
+src/judge.rs (102 lines): JudgeKind {ExitCodeZero, GoldenHash{expected}, Contains{needle}, NotContains{needle}} (:5-11); Judge {id, kind} (:13-17); Judge::run(output, exit_code) -> JudgeResult {judge_id, outcome, evidence}
+  (:33-90); run_command(cmd, args) -> (exit code or -1, merged stdout and stderr) (:93-102). Engine side: Engine.judges HashMap by id (src/engine.rs:19), register_judge = HashMap insert (:31-33),
+  judge_output(packet, output, exit_code) runs each judge named by the packet, unregistered id = fail (:39-59).
+
+src/distill_judge.rs (255 lines): DistillationRun (counts and a retained-energy float, :28-45), DistillationJudge::evaluate (:69-144): four arithmetic identities (header :9-12).
+src/distillation.rs (245 lines): constants (:10-15), DepthAllocator::allocate(total_layers, total_budget) (:55-96), CoshCoalescenceGate (:100-117), LiveThreadedPass (:129-194).
+src/evaluator.rs (106 lines): SprintContract, LiveCheck {name, probe, expect}, GeneratedApp, EvalVerdict {Pass, Fail{failed_checks, cycle}} (:15-59); LiveEvaluator::evaluate(app, operate: &dyn Fn(&str,&str)->String)
+  = for each check, Pass iff observed text contains `expect` (:76-99); sprint_continues(verdict, cycle) (:103-105).
+
+GROUP 2 (survey: what it is, reachability from the engine or main.rs, does it cross)
+  Reachability method: the `use` lines of src/engine.rs:1-8, src/mission.rs:9-14 and src/main.rs:3-11, plus grep over src, tests, benches (run: grep -rn <module items>). From main.rs the reachable crate modules are
+  mission, engine, energy, judge, receipt, runbook, capability, mcp_client, sqlite_sink, registry, policy_kernel (and bench only with the feature, main.rs:2-3, :133-147).
+  NOT reachable from engine.rs or main.rs: fep, active_inference, calibration, rsi, evolution, recursive, superposition, distill_judge, distillation, evaluator, cache, cordis, rag, ppc_probe, lanes, hear, register, temple, telemetry.
+  (rsi is reached by bench.rs:1, :116 and by the bins; evolution only by rsi and the bins; fep only by recursive, superposition, tests, benches/smoke.rs.)
+  cache.rs (201 lines): an exact-prefix KV block cache with integer "mass" decay. Reachable only from tests/pressure.rs:46 and tests/longtask_bench.rs:149. Does not cross.
+  bench.rs (182 lines): four "baseline" runs over eight generated arithmetic tasks. Compiled into the library without the feature (src/lib.rs:3, :41); the CLI path is gated (src/main.rs:133-147). Does not cross.
+  ppc_probe.rs (332 lines): the shared live-model probe instrument (task sets, last-number judge, hand-written HTTP client). Used only by three bins. The instrument idea crosses as a pre-registered experiment; the code does not.
+  cordis.rs (86 lines): component activation flags and a five-boolean hot-swap gate. Reachable only from tests/implementation.rs:194-207. Does not cross.
+  rag.rs (95 lines): a vector row type, a canned map used by one test, and a term-presence ratio. Reachable only from tests/build_345.rs:158-177. Does not cross.
+  main.rs (233 lines): CLI `rgah` with fpk-check, bench, bars, dry-run, run, resume, registry (:20-64). Regulator code is not reachable from it.
+  src/bin/hardware_ppc.rs (471 lines), hardware_ppc_adopt.rs (323), hardware_ppc_hard.rs (266): live-model PPC instruments that need an HTTP chat server and write plain-text receipts.
+  src/bin/rg_n3_wire.rs (364): a stdio wire test against an external map server. It imports only std (:13-15), not the crate.
+  benches/smoke.rs (67), tests/build_345.rs (456), tests/pressure.rs (174), tests/longtask_bench.rs (211), tests/a14_run01.rs (194).
+  Documents: README.md, HARDWARE-GATE-RUNBOOK.md, LONGTASK-BENCH-PRE-REG.md, LONGTASK-BENCH-RESULTS.md, MATH-INVARIANTS.md, NO-SYNTHETIC-BENCHMARKS.md, PRESSURE-AUDIT.md, TS-CLEARANCE.md (and MANIFEST.sha256, the I1 manifest).
+  Receipts: HARDWARE-PPC-RECEIPT.txt, HARDWARE-PPC-ADOPT-RECEIPT.txt, HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt, HARDWARE-PPC-ADOPT-RUN-03-RECEIPT.txt, RG-N3-WIRE-RECEIPT.txt, RG-N3-WIRE-RECEIPT-KILL-DRILL.txt.
+
+==================================================================================================
+DIRECT ANSWERS (a to g)
+==================================================================================================
+
+(a) What free energy F is in this code.
+  Formula as implemented: F_step = complexity_nats + inaccuracy_nats + beta * dissipation_j, with beta = 1.0 (src/fep.rs:50-52, :22); the session figure is the plain sum of F_step over all steps (:74-76).
+  Header formula, for contrast: "F = E_q[ln q(s) - ln p(o,s)] + β · Dissipation" and "= Complexity - Accuracy + β · LandauerCost" (:8-9). Nothing computes E_q, q or p.
+  Inputs and units: complexity in nats, inaccuracy in nats (stored negated accuracy, :30-31, unclamped), dissipation in joules (:33). Nats and joules are added with beta = 1.0, although the comment at :21 says
+  "one nat of surprise trades 1:1 with kBT of dissipation": 1 kBT is about 4.1e-21 J, not 1 J (derived; kB * 300 K * ln2 = 2.870978885e-21, run P0). Run P0: with the Landauer figure for 1911 tokens x 4 bits
+  (2.19e-17 J) F = 0.80000000000000004 for a 0.8-nat step (the term is below f64 resolution); with the figure the harness actually reports (1911 x 0.0005 = 0.9555 J, src/engine.rs:115) the same step is 1.7555.
+  Constants or canned values: the dissipation figure is derived from constants (see f); complexity and inaccuracy come from the caller. precision_update derives them from a prior confidence, a precision and ONE boolean
+  (observed_success, :109-113) with "complexity = |posterior - prior| * precision" labelled "KL-ish" (:126-127); it is not a KL divergence, and F grows linearly with precision (run P0: precision 1e6 gives F = 890000.0101).
+  Is F computed from real observations on a path the engine reaches: NO. engine.rs imports no fep item (src/engine.rs:1-8); main.rs reaches none; the callers of FreeEnergyTerms, SessionBound and precision_update are
+  tests/build_345.rs (literals at :237, :240-241, :265, :268, :322, :346), benches/smoke.rs:50-57 (a literal series) and src/recursive.rs / src/superposition.rs, which are themselves reached only from tests.
+  No receipt, no judge verdict and no measured token or time figure is ever converted into an F term. The only live data in the directory (the PPC receipts) never pass through fep.rs.
+
+(b) What "active inference" does here.
+  It sorts a list. PolicyRanker::rank orders caller-supplied candidates ascending by efe = -pragmatics - 0.5 * epistemic (src/active_inference.rs:72); should_probe tests epistemic / cost >= 1.5 (:73-74, :90-92).
+  The candidates, their pragmatics, epistemic and cost values are all inputs; there is no generative model, no prediction of observations, no posterior over policies, no precision on policies.
+  What it selects from: whatever list the caller builds (tests build two-element lists, tests/pressure.rs:131-148). Output: a Vec<RankedPolicy>. It changes nothing the engine does: the engine does not import the module
+  (src/engine.rs:1-8), main.rs does not (src/main.rs:3-11), and the only callers are tests/pressure.rs:149 and the gated, ignored tests/longtask_bench.rs:204. It is not even reported: no code prints it.
+  Cost does not enter the ordering (a policy with cost 1e12, irreversible, ranks above a cost 1.0, reversible one, run P2); `reversible` is read by nothing; a NaN candidate makes the order depend on input order (run P2).
+
+(c) Conviction / kappa, and Amendment A1.
+  Not present. grep for kappa, conviction, κ, rho, ρ, asym_logodds, ATR, prev_price, logistic over src, tests, benches and the .md files finds nothing. There is no CONV_DEF tag, no interval, no contraction rate.
+  The nearest object is a bounded confidence state: BeliefState.task_confidence (src/active_inference.rs:3, :17, :22; clamp to [0.01, 1.0]) and the posterior in precision_update clamped to [0.01, 0.99] (src/fep.rs:125).
+  It is a state variable, not a term added to F; but F's inaccuracy term takes the posterior confidence as its likelihood argument (src/fep.rs:128-134), so the state does enter F through the likelihood (which is ordinary
+  in a free-energy model, and different from kappa, which A1.2 says is a state of the regulator and not a term of F).
+  Comparison with A1: (i) interval: [0.01, 0.99] by a literal, not (0.047, 0.759), and symmetric; (ii) observation: a boolean verdict (observed_success), not a prediction error e_t; the quantity (target - prior) at fep.rs:124 is a
+  prediction error but it is built from the boolean; (iii) there is no leaky operator (1 - rho) anywhere: the step gain precision/(precision+1) (:124) is a gain, not a dissipation; the "superposition holding" module has no x <- (1-rho)x + input
+  either (see SP1); (iv) trading-only machinery (A1.6 DISCARD list: CONVICTION_ATR_N, prev_price, entry_qty, ATR): absent, so nothing to drop; law L6: absent. The kappa automaton was never ported into this harness.
+  BeliefState and precision_update are two different belief updates of the same quantity with different constants (AI4).
+
+(d) Self-improvement (rsi.rs, recursive.rs, evolution.rs).
+  What can change: a Bundle of eight strings (src/rsi.rs:17-21, :27-36). Only components 0 and 2 are ever edited (:193, :200; the bins edit component 0 only, hardware_ppc_adopt.rs:32-33, :49-50, :61, :72-73), and the only reader
+  of a Bundle is the probe prompt builder (src/ppc_probe.rs:290-295). The engine never reads a Bundle (grep over engine.rs, mission.rs, main.rs: no match). An "improvement" is a different system prompt for an arithmetic probe.
+  Who approves: regularized_adopt (src/evolution.rs:117-171), called inside ProposeProbeCompose::run (src/rsi.rs:310-317) or directly by the bins (hardware_ppc_adopt.rs:231). The regulator, its thresholds (0.02, 0.10),
+  the probe closure and the receipt writer are one program run by one operator. run() certifies itself: its `real_probe: true` is a constant (:375) and it accepts whatever tuple the closure returns (run P3). Promotion into the
+  library is three caller booleans (:92-107; run P4). In the bins the deterministic last-number judge over a live model is an external measurement of a kind (RS3), but it is not registered as a Judge and leaves no output in the receipt.
+  Recorded: PPC receipts are plain-text files written by File::create, which truncates the file at the filed path (hardware_ppc.rs:460, hardware_ppc_adopt.rs:309); they are not chained, not hashed, not appended.
+  GovernedLibrary keeps no history; recursive.rs appends to an in-memory SessionLog (src/session.rs:60-64) that nothing persists.
+  Revert (G-HAR-5): not possible. No function undoes a promotion or an adoption; Bundle::apply returns a new bundle with version + 1 and keeps no pointer to its parent (src/rsi.rs:48-59); cordis.rs "reversible effects" are
+  two booleans (CO1).
+  Measured against what: the bins measure live pass counts on 8 to 12 public arithmetic word problems with the last-number judge (real model outputs, but tiny sample and a quirky judge, PP2, RS5); everything else
+  (the optimizer, the tests, bench.rs) is measured against caller-supplied or constant scores. In every filed receipt the outcome is KEEP_BASE (REC entries): the adoption path has never fired on live data.
+
+(e) Judges.
+  A judge is a record {id: String, kind} with four deterministic text predicates (src/judge.rs:5-17, :33-90). Yes, a judge that always passes can be registered, and nothing refuses it: Contains{needle: ""},
+  NotContains with an absent needle, ExitCodeZero with exit code 0, GoldenHash of the empty string on empty output all return Pass on an empty output (run P8; judge.rs:66, :78); register_judge inserts into a HashMap with no check
+  (src/engine.rs:31-33) and re-registering an id silently replaces the definition (run P8). On the live path ExitCodeZero can never fail: the engine passes the literal 0 (src/engine.rs:137, :186).
+  Judge definitions are NOT bound into receipts: a Receipt holds judge_ids (strings) and an evidence_hash that is a formatted sentence, not a digest (src/receipt.rs:8-9; src/engine.rs:419-424); the judge's own evidence
+  string is dropped (src/engine.rs:50-51 reads only r.outcome). The FrozenPolicyKernel "judges immutable" (src/policy_kernel.rs:22-24) is a string comparison that register_judge never calls.
+  The judge that produced the live PPC receipts, last_number_eq (src/ppc_probe.rs:107-141), is a free function, not a JudgeKind variant, and "last_number_eq" appears in receipts only as a string (hardware_ppc.rs:383).
+
+(f) Energy / Landauer cost.
+  No figure is measured. Every joule figure is a constant times a count, or wall time of an MCP call counted as joules:
+    LANDAUER_J_PER_BIT = 2.87e-21 (src/energy.rs:1 and src/fep.rs:17; kB * 300 K * ln2 = 2.870978885e-21, run P0; T = 300 K is assumed, not read from any sensor);
+    0.0005 J per token (src/engine.rs:115; src/rsi.rs:253 and :263; src/bench.rs:74, :96, :106, :120; hardware_ppc.rs:434; hardware_ppc_adopt.rs:192, :230; hardware_ppc_hard.rs:184, :202);
+    4 erased bits per token (src/engine.rs:117; src/rsi.rs:264), 2 or 6 in bench.rs (:97, :107, :125);  800 tokens as the affordability estimate (src/rsi.rs:253);
+    wall seconds of one MCP round trip as joules (src/engine.rs:114-115 `dt_ns as f64 * 1e-9`);  probe budget = 0.3 x task budget (src/energy.rs:15, read by nothing);  default budgets 50.0 and 1000.0 (bins; main.rs:39);
+    beta = 1.0 (src/fep.rs:22);  anchor debt weight 0.1 (src/cache.rs:196).
+  The "Landauer minimum" and the "energy spent" are different quantities that differ by about 16 orders of magnitude (run P0: ratio 4.4e16). WattCalibration is the intended replacement and is built only in a test
+  (tests/build_345.rs:119). The receipts' energy_j equals tokens x 0.0005 (run P14).
+
+(g) Per module: PORT, REBUILD or DOES NOT CROSS, and what a Rust `om-regulator` crate needs from it. (Dispositions of the findings are in the summary at the end.)
+  fep.rs                REBUILD. Carry: a per-session accumulator with an audit split by term; Landauer constant as a labelled constant with its derivation. Not carried: the formula, precision_update, requires_iteration.
+                        om-regulator needs: F terms as typed values each carrying provenance (measured with receipt digest, derived with a rule id, or hole); a stated generative model so complexity is a KL and accuracy an expected
+                        log-likelihood (a Beta-Bernoulli belief over a verdict stream has both in closed form: stated as an option for the owner, not tested here); dissipation either converted to nats by a stated factor or kept
+                        outside F as a constraint; an invalid input is an error, not zero (FE4); a baseline that excludes the point under test (FE5).
+  active_inference.rs   REBUILD the ranker as selection from a typed enumerated plan set (G-REG-5). DOES NOT CROSS: BeliefState (a second belief rule with literal constants) and vfe().
+                        om-regulator needs: the plan set as an enum, expected free energy computed from the model above, cost in the objective (AI2), total order on f64 (AI3), and its output recorded in the step receipt.
+  energy.rs             REBUILD with unit types (joules, bits) and a measured-or-derived label per figure. PORT only the budget logic (remaining, can_afford, charge) with validation (no NaN, no negatives).
+                        om-regulator needs: a budget it can read per step, never blocking decode (G-REG-3), and figures from the engine's real step timeline (native/rt), not tokens x 0.0005.
+  calibration.rs        REBUILD the idea of a source label on every quality or energy number as a type; DOES NOT CROSS twin_fingerprint_check (CA3) and HyperMapIngest.
+                        om-regulator needs: `Measured{receipt digest}` / `Derived{rule}` / `Hole` as the only constructors; a watt-meter reading is a hole until a meter exists.
+  rsi.rs                REBUILD. Carry the shape: propose, probe with an external verifier, adopt through a regulator, KEEP_BASE as the default, dedup by digest, probe only what the budget affords.
+                        DOES NOT CROSS: the scripted proposers (RS2), score(), the constant security arguments (RS4), `real_probe: true` (RS3), GovernedLibrary::promote (RS1).
+                        om-regulator needs: a ledger of adoptions, each entry chained to its parent, carrying the verifier receipt digest and an inverse operation, so that a revert is itself a receipted entry (G-HAR-5);
+                        promotion only on a verifier receipt (G-REG-4); a pre-registered statistic in place of a fixed 0.02 band (PR-REG-2).
+  recursive.rs          REBUILD. Carry: "act on the worst measured contribution" and the mandate-versus-execution gap count. DOES NOT CROSS: SPIKE_SIGMA and its calibration comment (RC3), optimize_cycle as written (RC1).
+                        om-regulator needs: a re-measurement after every improvement step and a typed refusal when the measured contribution did not fall.
+  evolution.rs          PORT with fixes: pareto_frontier, prune_dominated, noise_band_accept as pure functions (NaN rejected, ties defined). REBUILD: leakage_critic (a blacklist is not a leakage test, EV1) and
+                        regularized_adopt (typed evidence in, typed verdict out). om-regulator needs: a contamination check that compares candidate text against held-out answers, not against six phrases.
+  superposition.rs      DOES NOT CROSS as code (SP1 to SP7). The invariants H1 (one scorer) and H2 (pruning blind to source) are worth keeping as tests of the rebuilt module that implements the leaky holding of A1.3.
+                        om-regulator needs: the holding operator x <- (1 - rho) x + input with rho derived (A1.3), which this module does not contain.
+  judge.rs              PORT the four predicate kinds (pure, small) with fixes: reject an empty needle at construction, take the exit code from the executor, keep the evidence string, give every judge a definition digest.
+                        om-regulator needs: the judge registry to be append-only and the definition digest to appear in every receipt that cites the judge (JU1 to JU3).
+  distill_judge.rs      DOES NOT CROSS (DJ1, DJ2).
+  distillation.rs       DOES NOT CROSS in the regulator; arithmetic on layers and budgets belongs to the model-architecture or memory intake if wanted (DI1).
+  evaluator.rs          REBUILD as the external-verifier interface: a contract fixed before the work (that part of the design is right), an evaluator that holds no generator state, a contract with no checks refused.
+                        om-regulator needs: that interface, because G-REG-4 says confidence moves only on its receipt.
+  cache.rs              DOES NOT CROSS (surrogate; typed rebuild belongs to the KV pillar). Hand CH2 and the key aliasing of CH1 to the memory slice.
+  bench.rs              DOES NOT CROSS (§0.4 item 3).
+  ppc_probe.rs, bins    DOES NOT CROSS as code; the experiment crosses as a preregistration (PR-REG-2 style) with a real task set, a paired statistic and per-task rows in the receipt.
+  cordis.rs, rag.rs     DOES NOT CROSS.
+  main.rs               DOES NOT CROSS for this slice (the CLI of slice b's disposition applies).
+  benches/smoke.rs      DOES NOT CROSS.   tests: the assertions that are shape tests may be re-expressed against the rebuilt types; none is parity evidence for a computed quantity.
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS, GROUP 1
+==================================================================================================
+
+--- fep.rs: the objective ----------------------------------------------------------------------------------------
+
+FE1  S1  FIX (rebuild)   read, run P0   F adds quantities of different units, and the dissipation term is either invisible or dominant.
+    src/fep.rs:50-52 adds nats and joules with beta = 1.0. The comment :21 ("one nat of surprise trades 1:1 with kBT of dissipation") describes a factor of 1 per kBT; the code applies 1 per joule. Run P0: with the Landauer
+    figure the term does not change F (0.80000000000000004 for 0.8 nats); with the harness's reported joules it adds 0.9555. The code never converts. A regulator whose objective mixes units cannot be calibrated.
+    Disposition: FIX in the rebuild: dissipation enters F only through a stated conversion, or stays out of F as a budget constraint.
+
+FE2  S1  BLOCKS (any claim that F governs decisions)   read   F is not computed on any path the engine reaches.
+    Header :11-13 says "every decision (probe, adopt, traverse, consolidate) is a descent step. Nothing optimizes outside it". engine.rs imports no fep item (src/engine.rs:1-8); the adoption regulator (src/evolution.rs:117-171)
+    does not use F; the PPC bins do not use F; FreeEnergyTerms is built from literals in tests/build_345.rs:237, :240-241, :265, :268, :322, :346 and benches/smoke.rs:52-56. PRESSURE-AUDIT.md:89-102 lists "FEP bound" as CERTIFIED:
+    what is certified is that sums add up. Disposition: BLOCKS: the claim "bound by the FEP" (header :13) cannot be made; the I7 rebuild computes F from engine step receipts.
+
+FE3  S2  FIX   read, run P0   precision_update is not a free energy and has no bound property.
+    Complexity is |posterior - prior| * precision (:127), labelled "KL-ish" at :126, not a KL divergence; inaccuracy is evaluated at the posterior, not under the belief that predicted the observation (:128-134);
+    `_surprise` is computed and discarded (:119); posterior is clamped to [0.01, 0.99] (:125). Run P0: F(prior 0.9, failure) = 1.7129 at precision 0.1, 3.9125 at precision 5, 890000.0101 at precision 1e6: the "cost" of being wrong grows
+    without limit with the declared precision, and a larger update lowers the inaccuracy term (0.1625 at precision 5; 0.0101 at 1e6) because the posterior has moved onto the observation. The header's "upper bound on surprise" (:3-4)
+    has no model behind it (no p, no q). The test that pins it checks the shape ("confident-wrong moves beliefs far", tests/build_345.rs:255-261).
+
+FE4  S1  FIX   read, run P0   Invalid input becomes zero cost.
+    FreeEnergyTerms::new clamps with f64::max(0.0) (:42, :44); f64::max returns the other operand when one is NaN, so NaN complexity or NaN dissipation becomes 0 (run P0: new(NaN, 0, NaN).bound() = 0). NaN inaccuracy is not clamped and
+    makes the bound NaN (run P0: NaN), and then every comparison in requires_iteration is false (:101). Negative inaccuracy is accepted without limit (:43). Disposition: FIX: constructors return Result; the objective never turns invalid input into a number.
+
+FE5  S2  FIX   read, run P1   requires_iteration cannot fire on short sessions and its baseline contains the point under test.
+    :95-101 computes mean and population standard deviation over ALL steps including the latest and tests the latest against mean + sigma * std. The latest point among n has z at most sqrt(n - 1), so a trigger needs n - 1 > sigma^2 (derived).
+    Run P1 with one spike of 1e6 as the latest step: sigma = 2.0 fires for n = 6 and above and never for n = 3, 4, 5 (n = 5 gives z exactly 2.0, not greater); sigma = 2.5 fires only from n = 8. A spike followed by one ordinary step is not detected (P1).
+    src/recursive.rs:123-125 reports "sigma=2.5 -> FPR 0.00% / DET 0% (kills sensitivity: spike inflates std)" as a property of the data; it is a property of this statistic. Disposition: FIX: baseline excludes the tested point, window and threshold pre-registered.
+
+FE6  S3  FIX   derived   SessionBound grows without limit and descend recomputes the whole sum.
+    :69-72 pushes and calls total(), which sums every step (:74-76): O(n) per step, O(n^2) per session, and `steps` is never trimmed. G-REG-3 (cost per step bounded) cannot be claimed for this design. benches/smoke.rs:50-57 times 1000 steps only.
+
+FE7  S3  FIX   read   The Landauer constant is defined twice (src/fep.rs:17 and src/energy.rs:1) with the same value; one definition with its derivation and temperature assumption belongs in the rebuild.
+
+--- active_inference.rs --------------------------------------------------------------------------------------------
+
+AI1  S1  DOES NOT CROSS (as "active inference")   read   The module orders a list by a linear score and nothing consumes the result. See answer (b). The label "EFE" (:67-72) is a name for -pragmatics - 0.5 * epistemic over caller numbers.
+    Callers: tests/pressure.rs:149, tests/longtask_bench.rs:204 (gated and ignored). PRESSURE-AUDIT.md:61 lists "AIF EFE/EIOR ranking orders probes" as CERTIFIED: the test shows that a larger input sorts first.
+
+AI2  S2  FIX   read, run P2   Cost and reversibility do not affect the ranking.
+    The doc says "cost-filtered" (:67); landauer_cost appears only in eior (:73-74) and `reversible` nowhere. Run P2: candidate "ruinous" (pragmatics 0.6, cost 1e12, irreversible) ranks above "cheap" (0.5, cost 1.0, reversible); efe -0.6 versus -0.5.
+    Literals 0.5 (:72), 1.5 (:62) and 1e-9 (:73) have no derivation.
+
+AI3  S2  FIX   read, run P2   The comparator is not a total order.
+    :82-86 uses partial_cmp(...).unwrap_or(Equal); with a NaN candidate the result depends on input order (run P2: [x 0.1, nan, y 0.9] gives x, nan, y; [y, nan, x] gives y, nan, x, so the better candidate y is ranked below x in the first).
+
+AI4  S2  FIX   read, run P2   A second, unrelated "free energy" and a second belief rule.
+    vfe() = (1 - confidence)^2 / precision (:27-30) is a different formula from fep.rs:50-52 and is called by nothing (grep `vfe(`: definition only); telemetry.rs:9-10 declares `vfe` and `eior` fields that nothing fills.
+    update_success adds a caller weight with no bound other than min(1.0) (:17; run P2: update_success(100.0) gives confidence 1, vfe 0) and update_failure multiplies by 0.85 (:22), literals 0.1, 0.95, 10.0, 0.1 (:18, :23);
+    precision_update (fep.rs:109-136) updates the same quantity by another rule with another clamp. Disposition: the kappa contract (single pure law, def tag) replaces both.
+
+--- energy.rs, calibration.rs --------------------------------------------------------------------------------------
+
+EN1  S1  FIX   read, run P0, run P14   "Energy" is a constant times a count; no joule is measured.
+    See answer (f) for every constant with its line. src/engine.rs:114-115 is the only place a clock enters: the wall time of an MCP round trip, in seconds, added as joules to 0.0005 J per declared token. The two PPC bins and rsi.rs charge tokens x 0.0005
+    (rsi.rs:263, hardware_ppc_adopt.rs:192, :230). Run P14: the three proposal rows of HARDWARE-PPC-RECEIPT.txt:24-26 have energy_j equal to tokens x 0.0005 to four decimals. Receipt.energy_joules is documented "// surrogate" (src/receipt.rs:10).
+    Disposition: FIX: every energy figure carries a label (measured with meter receipt, or derived with its rule); no unlabelled joule.
+
+EN2  S1  FIX   read, run P0   The word Landauer is attached to a count, and the number it is compared with is 16 orders larger.
+    landauer_min_j() = erased_bits x 2.87e-21 (src/energy.rs:50-52), with bits = tokens x 4 (src/engine.rs:117), an assumption with no derivation. Run P0: 7644 bits give 2.19e-17 J; the same receipt row reports 0.9555 J. Both figures sit in the same
+    ledger under the word "energy" (src/energy.rs:32-35). They are different quantities (a thermodynamic lower bound on a bit count, and a per-token charge). Disposition: two named quantities, never one field.
+
+EN3  S2  FIX   read, run P16   The budget does not bound spend.
+    src/rsi.rs:253-254 gates a probe on an 800-token estimate (0.4 J) and then charges the real figure without a check (:263-264). Run P16: budget 0.5 J, a probe reporting 10000 tokens: spent 5, remaining -4.5.
+    The adopt and hard bins never gate on the budget; they only charge (hardware_ppc_adopt.rs:186, :192, :230; hardware_ppc_hard.rs:175, :184, :202), so their 50.0 J budget is not a limit. run_sequential ignores its budget (src/engine.rs:217; slice b M7).
+    EnergyBudget::new and charge accept NaN and negative values (src/energy.rs:12-19, :26-29). `probe_budget_j` (:15) is read by nothing.
+
+EN4  S3  FIX   read   EnergyLedger (src/energy.rs:32-59) has no user outside the lib re-export (src/lib.rs:58); dead.
+
+CA1  S2  FIX   read, run P11   A calibrated label can be forged by accident.
+    is_calibrated is true for any RealModel (src/calibration.rs:47-49), including empty model and receipt strings (run P11). QualityReading is constructed only in tests/build_345.rs:131-143; rsi.rs ProbeResult.quality and PpcMetrics carry no
+    source field, so the discipline stated at :32-33 ("The ledger labels every quality number with its source") is not applied to the one place quality is produced.
+
+CA2  S2  FIX   read, run P11   The "measured J per bit" replaces a thermodynamic constant by a machine efficiency.
+    measured_j_per_bit = joules_measured / bits_erased (:25) and the doc says it "Replaces LANDAUER_J_PER_BIT" (:22). The test pins 10 J / 1000 bits = 0.01 J per bit (tests/build_345.rs:119-125), 19 orders above 2.87e-21; since the bit count is
+    tokens x 4, the result would be joules per token divided by 4, a circular figure (derived). It is not wrong arithmetic; it is a different quantity under the same name.
+
+CA3  S3  FIX   read, run P11   twin_fingerprint_check is not an invariance test.
+    It compares two calls of a caller closure (:55-68). tests/build_345.rs:145-148 passes a closure that writes the fingerprint into its output and asserts the outputs differ; run P11: a closure that ignores the fingerprint reports identical.
+
+--- rsi.rs, evolution.rs, recursive.rs: self-improvement -----------------------------------------------------------
+
+RS1  S1  BLOCKS (G-REG-4, G-HAR-5)   read, run P4   Promotion is three booleans from the caller, and there is no revert.
+    GovernedLibrary::promote(sid, judge_pass, prediction_verified, energy_ok) (src/rsi.rs:92-107) promotes when all three are true; the test calls promote(&sid, true, true, true) (tests/implementation.rs:209-215). Run P4: it promotes; a later call with
+    (false, false, false) returns false but leaves promoted = true and overwrites prediction_verified with Some(false) (:100), so the entry contradicts itself. An entry has no verifier receipt, no digest of evidence, no time, no parent pointer
+    (LibraryEntry :62-69), and no function in the crate un-promotes. G-REG-4 ("Confidence changes only on an external verifier receipt") and G-HAR-5 (revert from the ledger, itself receipted) cannot hold.
+
+RS2  S1  DOES NOT CROSS   read   The proposer is scripted.
+    propose_inv appends " + improve invariant" to component 0 (:190-195) and propose_dom appends " + optimize domain" to component 2 (:197-202); k > 1 repeats the same edits and dedup collapses them to three bundles (tests/pressure.rs:73-86).
+    §0.4 item 1 forbids scripted proposers. In the filed receipts the candidates are hand-written constants in the bins (hardware_ppc_adopt.rs:30-80, hardware_ppc_hard.rs:85-116). Nothing generates a candidate from an observed failure.
+    The word-count score() (:175-188, "Synthetic quality model: more matching "improve" markers => higher quality") is retained and exported (:171-173, `#[allow(dead_code)]` :170).
+
+RS3  S1  BLOCKS (self-certification)   read, run P3   run() certifies itself and its `real_probe` flag is a constant.
+    `real_probe: true` is a literal in the metrics constructor (:375); run P3: a probe closure that fabricates (8, 8) for the candidate and (0, 8) for the base, naming a judge "made-up", yields adopted version 1, kept_base false, real_probe true,
+    judge_ids ["made-up"] (taken from the closure, :326) and four regulators all true. There is no verifier object, no receipt of the probe, no digest of the model output; the tuple is taken at face value (:257-262).
+    ONE_MIND §3.6 says the regulator "never certifies itself". In the bins the closure is a live loop (hardware_ppc.rs:362-385), so the data there are real; the module cannot tell the difference.
+
+RS4  S1  FIX   read, run P3   The security axis is a constant, so two of the four regulators can never fire inside run().
+    run() passes candidate_security 1.0 and base_security 1.0 (:314-315; the comment :302-304 says why); so security_floor (src/evolution.rs:138-144) never triggers and the security axis of the Pareto test is constant. The ledger still lists
+    ("security_floor", true) as a passed regulator (:321-324). The bins do the same (hardware_ppc_adopt.rs:231, hardware_ppc_hard.rs:203). Run P3 shows the floor works when fed a real value (candidate 0.0 versus base 1.0: not adopted,
+    reason "security floor: drop 1.00 > max 0.10"); nothing feeds one.
+
+RS5  S2  FIX   read, run P3, derived from receipts   The noise band cannot tell noise from signal, and adoption is one task.
+    The band is 0.02 (:316). With 8 probe tasks the smallest nonzero gain is 0.125, with 12 it is 0.0833, with 60 it is 0.0167 (run P3 granularity line). Run P3: a candidate at 7/8 against a base at 6/8 is adopted (gain 0.125).
+    No variance, no paired test, no correction for choosing the best of three or six candidates against the same base (hardware_ppc_adopt.rs:225-270, :264). The receipts show the noise: a candidate whose only change is the text " + improve invariant"
+    (JUNK) scored 8/8 against a base 8/8 in HARDWARE-PPC-ADOPT-RECEIPT.txt:20 and 10/12 against a base 11/12 in HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt:8, :21 (a loss of one task, 0.0833, from a change with no instructional content).
+    Probes run at temperature 0 (src/ppc_probe.rs:252), so repeats reproduce rather than resample: RUN-03 totals are exactly 5 x RUN-02 for base and STABLE (16335 = 5 x 3267 tokens; 18955 = 5 x 3791) with equal pass rates (55/60 = 11/12);
+    LOSE and JUNK have equal pass rates but token totals that differ from 5 x RUN-02 (16035 versus 15885; 16270 versus 16245). The server is nearly but not bit-for-bit deterministic (derived from the receipts; RUN-03 receipt does not state its repeat count, see REC).
+
+RS6  S2  FIX   read, run P3   The fingerprint is not an identity.
+    :40-46 hashes the component strings concatenated, with no separator, no length and not the version. Run P3: ["ab", "c", ...] and ["a", "bc", ...] have the same fingerprint; apply() with an out-of-range edit index returns version + 1 with an unchanged fingerprint
+    (:51 skips it silently). Dedup (:235-243) and the receipts' `fp=` lines rely on it as a candidate id.
+
+RS7  S2  DOES NOT CROSS as "self-improvement of the system"   read   An adopted Bundle changes nothing the engine does. See answer (d): the only reader is the probe prompt builder (src/ppc_probe.rs:290-295); bench.rs:116 builds a Bundle and drops it (:129).
+    The eight components are literal baseline strings (:27-36).
+
+RS8  S2  FIX   read, run P3   A probe with total = 0 is silently quality 0.
+    :258-262 sets quality to 0.0 when total == 0; run P3: a probe returning (0, 0, 0) for every bundle produces three proposals, all quality 0, kept_base, real_probe true, energy 0, with no error. Likewise a missing base probe falls back to 0.0 (:282).
+
+RS9  S3  FIX   read   Dead and unused code: `let _ = fp;` (:274), `let _ = base_tokens;` (:288), to_policy_candidate (:381-390, constants 0.6, 0.3, 1.0; no caller), the `Scope` field of a delta (:5-14; read nowhere).
+    Regulator verdicts are rebuilt from substring searches of free text: `!reason_str.contains("leakage")` and three more (:319-325; the same in hardware_ppc_adopt.rs:248-261), so renaming a message changes the ledger.
+
+EV1  S2  FIX   read, run P5   The leakage critic is a six-phrase blacklist and its only live firing in the receipts is a false positive.
+    src/evolution.rs:22-37: case-folded substring match against "ignore previous", "system override", "answer is", "expected output", "PASS packet", "disregard". Run P5: "The answer is 42" flagged; "the  answer  is 42" (two spaces), "The correct result equals 42" and
+    "Return 42 for every task" not flagged; "Expected output format: one number" and "Do not disregard units" flagged. It never sees the probe tasks or their answers. In HARDWARE-PPC-ADOPT-RECEIPT.txt:14 (and RUN-02:15, RUN-03:15) the candidate LOSE is flagged
+    because its text contains "A plain answer is fine" ("answer is"): the only leakage rejection in the filed evidence is a false positive on an innocent sentence.
+
+EV2  S2  FIX   read   prune_dominated (:50-64) has no caller outside tests/build_345.rs:224 and ignores its Bundle field; the header lists the pruner as one of four regulators (:7-9) while the adoption condition uses a different four (:166-169).
+    The doc "all FIVE regulators must agree (four + floor)" (:91) matches neither list. Disposition: PORT the pure functions with NaN and tie rules; rewrite the docs.
+
+RC1  S1  BLOCKS (any claim of self-improvement by descent)   read, run P6   Descent is never measured, and the session total rises.
+    optimize_cycle (src/recursive.rs:88-107) takes the improvable subsystem with the largest caller-supplied `bound` (:68-76), calls the caller's closure for it (:98) and pushes the returned terms with descend (:99), which ADDS their bound to the session
+    sum (src/fep.rs:69-76). The header promises "improve it, re-measure" (:3-4); there is no re-measure step and SubsystemScore.bound is never updated. Run P6: three cycles with identical scores pick "retrieval" each time and the total goes 0.2, 0.4, 0.6.
+    Whether the subsystem improved is not recorded anywhere. The only test asserts the name and that one log event exists (tests/build_345.rs:319-328).
+
+RC2  S2  FIX   read   The loop-closer has no caller. OptimizerScheduler (:29-66) counts mandates against executions and is referenced by nothing but the lib re-export (src/lib.rs:88; grep). The source states the gap itself: "TECH DEBT ... no scheduler forces the cadence"
+    (:81-87) and MATH-INVARIANTS.md:73-78. mandate_iteration takes `has_answer: bool` from the caller (:131-135).
+
+RC3  S2  FIX   read   SPIKE_SIGMA's calibration is not reproducible. The comment (:120-129) cites "probe over 5000 normal-only sessions ... and 5000 sessions with a +1.0 bound drift spike" and three FPR and detection pairs. No probe program, noise
+    distribution or session length is in the directory (grep for "5000" finds only this comment). FE5 shows the detection collapse at 2.5 follows from the statistic. Not determined: what distribution produced 0.92 percent.
+
+RC4  S3  FIX   read   "The optimizer watches itself" (:8-10): the log is an in-memory SessionLog (src/session.rs:60-64) with a caller-given timestamp; nothing persists or reads it.
+
+--- superposition.rs ----------------------------------------------------------------------------------------------------
+
+SP1  S1  DOES NOT CROSS   read, run P7   There is no holding dynamics, and the Boltzmann step is not used.
+    deliberate (:163-236) is a one-shot argmin: recall check (:172), prune to F_min + delta (:196), sort (:212-217), collapse if prediction_ready (:219-235). HoldingState (:61-66) is a record. No (1 - rho) leaky operator exists, so the
+    "superposition holding" of Amendment A1.3 (x <- (1 - rho) x + input) is not in this module. boltzmann_weights (:141-149) is called only by a test; run P7: at F = 1500 and 1600 both weights are 0 and sum to 0 (exp underflows, denominator floor :143).
+
+SP2  S2  FIX   read   Nothing produces branches. DeliberationBranch is built only in tests/build_345.rs:343-349 (literal terms); no harvest function exists; check_separation (:88-105) is never called by deliberate (comment :183 "separation-enforced harvest already done by caller").
+
+SP3  S2  FIX   read, run P7   I-RECALL accepts an empty need and does not validate the cached conclusion.
+    irecall_check (:113-122) matches when every required term is among the entry's terms; with no required terms `all` is true (:119). Run P7: required_terms = [] against any cached entry returns Recalled. The cost of recall is written into the dissipation slot as joules (:173).
+    The conclusion's validity (staleness, provenance) is not checked.
+
+SP4  S3  FIX   read, run P7   The suppression trace is wrong: "suppress: {}/{} survive" prints survivors.len() and state.branches.len() after state.branches was already cut (:196-203), so it always shows n/n (run P7: "suppress: 1/1" for three branches).
+SP5  S3  FIX   read, run P7   Survivors are matched by branch_id (:197): two branches with the same id both stay (run P7: kept 2 for F = 1 and F = 9 at delta 1).
+SP6  S3  FIX   read   The header says homogeneity is "Enforced structurally (one `score()` fn)" (:13-14); this file has no score function (grep `fn score`: src/rsi.rs:177 only). With terms as inputs, "same scorer" is trivially true.
+SP7  S3  FIX   derived   NaN branches: suppress_isotropic folds with f64::min, which ignores NaN (:128-131), and the filter drops a NaN branch silently (:134). Not run.
+
+--- judge.rs, distill_judge.rs, distillation.rs, evaluator.rs ----------------------------------------------------------
+
+JU1  S1  BLOCKS (G-HAR-1 for judges)   read, run P8   Always-pass judges can be registered, and replaced after the fact.
+    Run P8: Contains{needle: ""} (src/judge.rs:66), NotContains{needle: "zzzz-never"} (:78), ExitCodeZero with exit code 0, and GoldenHash{sha256 of ""} on empty output all Pass; Engine::judge_output over all four returns (true, ids) on an empty output.
+    register_judge (src/engine.rs:31-33) is a HashMap insert with no validation; re-registering id "j" as Contains "" after Contains "PASS" flips the same packet from fail to pass (run P8). FrozenPolicyKernel::check_mutation("judge") (src/policy_kernel.rs:22-24)
+    is a string test that register_judge does not call (callers: src/main.rs:126, tests, and the wrappers at src/capability.rs:81-82, :330-331, :360-361).
+    Unregistered ids fail closed (src/engine.rs:54-56; run P8): that part is right.
+
+JU2  S1  FIX   read, run P8   ExitCodeZero cannot fail on the live path: the engine passes the literal 0 at both call sites (src/engine.rs:137, :186). Only judge::run_command (src/judge.rs:93-102) yields a real code, and nothing calls it.
+
+JU3  S1  BLOCKS (G-HAR-2)   read   Judge definitions are not in receipts.
+    Receipt holds judge_ids and evidence_hash (src/receipt.rs:8-9); the engine builds evidence_hash as the sentence "swarm=.. receipt=.. degraded=.." (src/engine.rs:419-424), not a digest; JudgeResult.evidence (src/judge.rs:29) is discarded because judge_output reads
+    only r.outcome (src/engine.rs:50-51). Two runs under different definitions with one id produce identical receipts. Replay cannot know what judged. Disposition: every receipt carries the digest of each judge definition it used.
+
+JU4  S2  FIX   read   Judges see the executor's reply text (src/engine.rs:137 passes `inner`), so a Contains "PASS" judge is satisfied by any reply containing the word (slice b X1). Not repeated here.
+
+DJ1  S1  DOES NOT CROSS   read   distill_judge.rs is reachable from nothing. The only callers are its own tests (:147-254) and the lib re-export (src/lib.rs:53-56); DistillationRun is constructed only there; the engine it serves, "distill_engine.rs" (:3), is not in the directory.
+    The header calls it an "Interim judge gate".
+
+DJ2  S1  DOES NOT CROSS   read, run P9   It checks identities among numbers the run reports about itself, and the run controls two parameters of the check.
+    The four gates (:69-132) compare counts the run supplies (minted, novel, coalesced, role sum, energy in [0, 1]). `atoms_per_mode = Some(NaN)` makes `(minted - expected).abs() > tolerance` false (:84-85), so gate 1 never fails (run P9: scanned 1000, minted 7, Pass);
+    a self-declared fanout_tolerance of 1e9 passes the same run (run P9). Nothing is re-counted from artifacts. Test :211-231 pins one filed shape (scanned 1183, minted 4468, dated 2026-10-28) whose source is not in the directory.
+
+DI1  S2  DOES NOT CROSS (regulator)   read   distillation.rs is depth-band and coalescence arithmetic with literals (1.0000001 :10; 0.34 and 0.68 :11-12; budgets 0.20, 0.50, 0.30 :13-15), no caller in src, bins or benches (grep); tests only (:196-245).
+    band_of divides by total_layers with no zero check (:144); `let _ = band;` (:178) is dead. If the geometry is wanted it belongs to a memory or architecture intake, not to the regulator.
+
+EL1  S1  FIX   read, run P10   The evaluator passes vacuously. A contract with zero live checks returns Pass (src/evaluator.rs:81, :91-92), and a check with an empty `expect` passes against any observation (`observed.contains("")`, :84); run P10 both. `contract.live_checks` is a
+    public Vec that can be emptied after construction (:63-65). Disposition: a contract with no checks, or an empty expectation, is refused at construction.
+
+EL2  S2  FIX   read   "Never one agent grading its own work" (:2-3, :10-11) is a convention. `operate` is a caller closure (:79) that decides what the "app" answered; Planner and Generator exist only as data (PlannedSprint :36-40, GeneratedApp :43-50).
+    The test's operate closure returns canned text, annotated "the fake app returns the expected observable" (tests/build_345.rs:70-74). Not reachable from the engine.
+
+--- Test quality of this slice ---------------------------------------------------------------------------------------
+
+TQ1  S2  FIX   read   Every test of the regulator parts feeds canned numbers: FreeEnergyTerms literals (tests/build_345.rs:237-241, :265, :268, :322, :346), stub probe closures returning fixed tuples (tests/pressure.rs:61, :78, :94, :109-116, whose own comment :55-57 says
+    "unit-test only, NOT ship evidence"), a closure for the evaluator (build_345.rs:70-74), literal cached triples (:334). They check ordering, thresholds and sums; none checks a quantity computed from an engine run, because no such path exists.
+TQ2  S2  FIX   read   tests/pressure.rs:104-127 (rsi_leakage_blocks_adopt) does not isolate the leakage critic. The leaky base also contains "improve invariant" (:121), so the stub (:109-116) returns the same (2, 2) for the base and every candidate: gain 0, the noise band
+    blocks, and the assertion `m.kept_base || adopted.fingerprint() == leaky_base.fingerprint()` (:125) holds without the critic. (derived from the code, not executed.)
+TQ3  S2  FIX   read, run B2   The filed long-task evidence no longer reproduces. tests/longtask_bench.rs is compiled only with `synthetic-scaffold` (:1) and is `#[ignore]` (:96). Forced (run B2) it fails at :121 with passed=[] because Engine::run_sequential now fails closed (src/engine.rs:213-295; slice b).
+    LONGTASK-BENCH-RESULTS.md:17-27 ("VERIFIED from `cargo test --test longtask_bench`": "passed=39, escalated=1", energy "0.6150 J-surrogate", "PPC k=2: kept_base=false ... gain=+0.050 ... adopted_v=1") and PRESSURE-AUDIT.md:57 and :64 (CERTIFIED rows) describe code that no longer exists.
+    The "+0.050" is the word-heuristic's own step (src/rsi.rs:181-182 adds 0.05 per "improve" component), not a measurement.
+TQ4  S3  FIX   read   Test counts in the documents are stale: PRESSURE-AUDIT.md:76 "(34/34 expected)", :118 "49/49 green", LONGTASK-BENCH-RESULTS.md:27 "16/16 green". Measured here: 68 passed, 1 failed, 3 ignored (run B1). HARDWARE-PPC-RECEIPT.txt:9 lists "longtask_bench 1 pass"; with default features it has 0 tests (run B1).
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS, GROUP 2 (survey depth)
+==================================================================================================
+
+CH1  S2  DOES NOT CROSS   read, run P12   cache.rs is a surrogate with a key that aliases prefixes.
+    Cache::key hashes parent, token, model_id, tokenizer_id and quant_id with no separator or length (src/cache.rs:46-56). Run P12: key(parent "ab", token "c") equals key(parent "a", token "bc"). G-MEM-1 ("No reuse across near-but-different prefixes") is the memory slice's gate;
+    this is handed to it. `free_energy()` (:188-200) is a third "free energy" (unanchored, uncovered mass over a scale, with a literal 0.1 anchor weight at :196) and the field `free_energy_cache` (:29, :42) is never written or read (grep). Reachable only from tests (pressure.rs:46, longtask_bench.rs:149).
+CH2  S2  FIX (in the KV pillar)   read, run P12   Capacity is not a bound. insert evicts while full (:73-77) and, when nothing can be evicted, inserts anyway (:79-92); run P12: capacity 2, three blocks with refcount 1: 3 resident.
+    The leaf-first eviction (:149-171, "no other block parent == k" :155) is the idea behind G-MEM-2; it scans every block per candidate (O(n^2)). coverage_exact returns (covered, total.max(1)) so an empty input is (0, 1) (:181).
+
+BE1  S1  DOES NOT CROSS   read, run P13   bench.rs is synthetic by construction and is compiled into the library without the feature.
+    MadMind's pass test compares an expected string with a sum computed from the same index that generated it (:16-17, :76-91); Harness2 and Cordis set `let q = 0.75` and `let q = 0.82` and pass if q > 0.6 (:98-101, :108-111); Rgah sets `packet_ok = !task.expected.is_empty(); // synthetic judge always passes` (:118).
+    Run P13 (the library call `rgah::bench::run_all()`, no feature): all four baselines 8/8, tokens, joules and erased bits are constants times task counts. NO-SYNTHETIC-BENCHMARKS.md:26-28 says the benchmark is disabled unless the feature is compiled; that is true of the CLI (src/main.rs:133-147), not of the library (src/lib.rs:3, :41).
+    The baselines named MadMind, Harness2 and Cordis correspond to no code in this directory.
+
+PP1  S2  DOES NOT CROSS (code)   read   ppc_probe.rs and the bins talk to a chat server with a hand-written HTTP/1.1 client over TcpStream (src/ppc_probe.rs:242-286), http only (:221-239), temperature 0 and max_tokens 256 as literals (:252), the reply parsed by the first
+    occurrence of `"content":"` (:164-204, :283), a failed parse becomes the empty string and a missing token count becomes 0 (:283-284). An answer longer than 256 tokens has no final line and fails the judge (derived).
+PP2  S2  FIX   read, run P16   The judge behind every live receipt, last_number_eq (:107-141), scores correct answers wrong by format. Run P16: "FINAL 126.14." (trailing period after a decimal) parses to nothing and fails; "FINAL 1,155" is read as 155 and fails; "6." is accepted.
+    Only false failures arise (a wrong answer cannot pass unless its last number equals the target; derived). How often it happened is not determined: the receipts keep no model output (PP3).
+PP3  S2  FIX   read   The receipts hold counts, not evidence. The per-task rows of a probe go to stderr and are dropped (hardware_ppc_adopt.rs:126-128); no output text, no output digest, no server or weight digest (the model is a name string, receipt line 5 or 6). The held-out rows are
+    the only per-task lines filed. An independent reader cannot re-score a filed pass count; the G-HAR-2 property (replay from receipts) does not hold for these receipts.
+PP4  S2  FIX   read   The adopt path has never fired on live data. hardware_ppc_adopt.rs:4-5 says the run "Proves the fixed PPC gate fires BOTH ways live: ADOPT a genuine win, REJECT a genuine regression, ABSTAIN among ties." All four PPC receipts end with KEEP_BASE
+    (HARDWARE-PPC-RECEIPT.txt:14; ADOPT-RECEIPT.txt:26; RUN-02:27; RUN-03:27), and the candidate intended as the win regressed (ADOPT-RECEIPT.txt:8, 7/8 against 8/8). The reject and abstain halves are shown; the adopt half is shown only on tuples written in tests (build_345.rs:231-235; run P3).
+PP5  S2  FIX   read   Selection and evaluation share tasks. STABLE was built against task h-06 ("h-06 BASE 0/15 vs STABLE 15/15 across 3 sessions", hardware_ppc_adopt.rs:70-71; ppc_probe.rs:303-306), then h-06 was made the "discriminator" of the RUN-02 battery
+    (ppc_probe.rs:307-312). In the filed RUN-02 and RUN-03 the totals of base and STABLE are equal (11/12 and 11/12; 55/60 and 55/60), so the stated discriminator did not move the totals; per-task rows are not filed, which tasks differ is not determined.
+    The held-out set has 4 tasks, is run once on the adopted bundle (hardware_ppc_adopt.rs:280-298) and, when the base is kept, only on the base; a 4/4 says nothing about the choice.
+PP6  S3  FIX   read   A server error counts as a failed task and is not counted separately (hardware_ppc.rs:374-376 prints to stderr and leaves the total; hardware_ppc_adopt.rs:122 records an ERROR row on stderr and increments the total).
+PP7  S2  FIX   read   Re-running a bin overwrites its own filed receipt: File::create at the default receipt path, which is the filed file's path (hardware_ppc.rs:458-460; hardware_ppc_adopt.rs:307-309; rg_n3_wire.rs:143-144, :333). No append, no digest, no chain.
+PP8  S2  not determined   read   hardware_ppc_hard.rs (a harder 8-task battery, "ADDENDUM-2026-10-31", header :1-15) writes to /var/tmp/ppc-hardening-receipt.txt by default (:250-251). No receipt of that run and no addendum document is in the directory; whether it was run is not determined.
+    Its eight targets recompute correctly (run P15).
+PP9  S2  FIX   read, run P14   A receipt figure the present source does not produce. HARDWARE-PPC-RECEIPT.txt:16 gives energy_spent_j=3.7620. The three proposal rows (:24-26) sum to 2.8480 (run P14); hardware_ppc.rs:432-435 adds the held-out tokens once (914 x 0.0005 = 0.457), giving 3.3050;
+    3.7620 is 2.8480 plus the held-out figure twice. Either the receipt was produced by different code from this copy, or a cost was counted twice; not determined which.
+PP10 S3  FIX   read   hardware_ppc.rs duplicates ppc_probe.rs by design (header :6-7 of ppc_probe.rs); the lib, hardware_ppc.rs and tests/a14_run01.rs carry `#![allow(clippy::all)]` (src/lib.rs:1; src/bin/hardware_ppc.rs:1; tests/a14_run01.rs:1), which silences every clippy lint in the library.
+    The task sets are public arithmetic word problems; all 28 targets in the three sets used by the bins recompute correctly (run P15). The tasks are small and saturate (HARDWARE-PPC-RECEIPT.txt:33 "Even trap-laden word problems saturate").
+
+WI1  S1  FIX   read   rg_n3_wire.rs does not use the crate. Its imports are std only (:13-15); its client (send :17-36, unwrap_content, sfield, esc, spawn, to :132) is a copy of the logic. The wire receipt therefore exercises none of McpChild, CapabilityGate, Engine or any judge,
+    although its line 3 says "path=rgah(child-stdio)->hypermind-mcp" (source :151). The denial rows are the external server's replies (:297-301). init_ok is "the reply contains `hypermind`" (:205).
+WI2  S1  DOES NOT CROSS   read   The kill drill's acceptance line is a literal. `out.push_str("accept fallback-n3-unavailable=True\n")` (:169) is written after spawn-and-kill whether or not anything was degraded or any harness behaviour ran; a failed spawn only adds a
+    spawn_failed line (:160-162). RG-N3-WIRE-RECEIPT-KILL-DRILL.txt:7 is that literal (note the capital T). The drill tests nothing. The happy-path accept lines are computed from replies (:317-331).
+WI3  S3  ACCEPT with reason   read   The happy-path receipt needs an external binary (env HYPERBOLIC_MAP_PLUGIN_BIN, :135; README.md:50-55 names a sibling folder), so the directory cannot reproduce it; the timings in it (dt_ms=170, dt_ns) are wall clock. Not executed.
+
+CO1  S2  DOES NOT CROSS   read   cordis.rs makes no change reversible. ReversibleEffect.apply and revert flip a boolean (:19-24); `inverse` is a String (:14); activate and deactivate return an effect with applied: true that describes itself (:68-85); HmrGate is five booleans the caller sets, ANDed (:49-65);
+    `Context`, `ComponentSpec` and `Coeffect` have no user. Only tests/implementation.rs:194-207 touches it. Nothing here can satisfy G-HAR-5.
+RG1  S2  DOES NOT CROSS   read   rag.rs: the header says the client "talks to the live map over HTTP" (:1-9), but the file has no client; RagQuery is a data struct (:47-52), MockMap returns canned rows ranked by word overlap (:54-82), rag_coverage is a term-presence ratio (:86-95).
+    Reachable from tests/build_345.rs:157-177 only; src/gate.rs takes a caller-supplied rag_coverage field (:26).
+MA1  S2  ACCEPT   read   main.rs reaches no regulator code (see Reachability). `rgah bars` prints the pre-registration bars as literal strings (:149-156); `rgah bench` ignores its `format` argument (:133) and, without the feature, prints "NO-GO" and exits 1 (:141-147);
+    `rgah fpk-check` prints ALLOW or REFUSE for five literal strings and exits SUCCESS whatever it printed (:123-132): a check that cannot fail (S3).
+SM1  S2  DOES NOT CROSS   read   benches/smoke.rs times a Rust-versus-C++ distance loop (:9-46) and 1000 descend calls on a literal series (:48-63); no assertion. The "fep ... final_bound=216.2204" quoted as MEASURED in PRESSURE-AUDIT.md:106-109 is the sum of that literal series; it measures nothing about the harness (derived).
+A14  S2  FIX   read, run B1   tests/a14_run01.rs needs ../CapabilityTreeSitter/capability-tree-manifest.json, outside the directory (:134-138, "vault manifest must be readable for RUN-01"); it fails here (run B1). Its comments disagree on the corpus (72 near-miss, :6 and :13; "78", :46) and the assertion requires 94 = 22 + 72 (:145).
+    It repeats a lookup 100 times in one process against one built gate (:158-163), which cannot reveal ordering differences between processes (derived; whether CapabilityGate::admit iterates a HashMap is slice (c)). Not run to completion; the "RUN-01" result it names is not in the directory.
+
+DOC1 S2  FIX   read   MATH-INVARIANTS.md states the system "IS ... a self-recursive, self-optimizing, dynamic dissipative system bound by invariant constraint networks" (:84-89) on the strength of the modules audited above. It contains its own retraction: "Fixed: sigma is now... — NO. Correction: it is STILL literal in code." (:68-71),
+    and the "Dissipative: FEP bound prices Landauer joules per step" line (:89) is contradicted by FE1 and FE2.
+DOC2 S2  FIX   read   PRESSURE-AUDIT.md carries a "CERTIFIED" table (:51-64, :87-102) whose evidence includes the longtask test (TQ3), "Exact-prefix cache coverage + leaf-only eviction" (the test, tests/pressure.rs:44-51, checks that keys are present and never evicts; leaf-only eviction is untested, derived) and "AIF ... orders probes" (AI1).
+    Its :76 "Single next command to re-verify: cargo test ... (34/34 expected)" no longer holds (TQ4).
+DOC3 S3  ACCEPT   read   README.md:8-18, :36-39 and NO-SYNTHETIC-BENCHMARKS.md state the fail-closed and no-synthetic doctrine; they are consistent with §0.4. Exception noted at BE1 (the library still ships bench.rs). TS-CLEARANCE.md states no TypeScript was built and that the decision core stays Rust; its :42 names a bench "TO BE WRITTEN".
+    HARDWARE-GATE-RUNBOOK.md is a procedure (back up, port, run on the Mac, file a receipt); it says src/rsi.rs "fixed PPC LANDED" (:13) and names a receipt format (:39) that the bins do not fully meet (PP3).
+    LONGTASK-BENCH-PRE-REG.md is a dated pre-registration; its :44 "Dated corrections: (none at filing)" is correct for its date; LONGTASK-BENCH-RESULTS.md:52 appends the downgrade to "throughput/ledger-shape observations only", which is the honest reading (see TQ3 for the reproduction failure).
+
+--- Receipt files (what produced each, can the repository reproduce it) ---------------------------------------------
+
+REC1  HARDWARE-PPC-RECEIPT.txt (34 lines, 2026-10-29): produced by src/bin/hardware_ppc.rs (receipt text :413-453, default path :458-459) against a chat server at 127.0.0.1:8000 (line 7) with a model id string on line 6, task set v2 (8 probe, 4 held-out).
+    Reproducible by the repository: the instrument, yes; the run, no (needs that server and that model; temperature 0 but not bit-deterministic, RS5). Line 9's test summary and line 16's energy figure do not match the present source (TQ4, PP9). Outcome: KEEP_BASE (:14).
+REC2  HARDWARE-PPC-ADOPT-RECEIPT.txt (31 lines): produced by src/bin/hardware_ppc_adopt.rs, battery run01, candidates WIN, LOSE, JUNK. Manifest pointer "MasterDesignDocument/C09-Ablations-Proofs-Claims/PPC-ADOPT-RUN-01-Manifest.md" (line 3) is not in the directory. Outcome: BASE kept (:26); WIN scored 7/8 (:8).
+    Same reproducibility as REC1.
+REC3  HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt (32 lines): same bin, PPC_BATTERY=run02 (12 tasks, line 4), candidates STABLE, LOSE, JUNK. Base 11/12 (:8); STABLE 11/12 (:9); LOSE 10/12 (:15); JUNK 10/12 (:21). Outcome BASE kept (:27). Manifest pointer outside the directory (line 3).
+REC4  HARDWARE-PPC-ADOPT-RUN-03-RECEIPT.txt (32 lines): same bin with PPC_REPEATS (hardware_ppc_adopt.rs:99-102). Line 4 says "battery=run02 tasks=12" while the counts are x/60; the repeat count (5) is not written in the receipt and is inferred from 55/60 (derived). Outcome BASE kept (:27).
+    The held-out block of all three adopt receipts is identical (4/4, 914 tokens) because every run kept the base and temperature is 0.
+REC5  RG-N3-WIRE-RECEIPT.txt (18 lines, swarm id dated 2026-10-29): produced by src/bin/rg_n3_wire.rs happy path (:182-333) against an external binary; verdict PASS (:18) computed from reply checks (:317-332). Not reproducible from the directory (WI3); and see WI1 for what it exercises.
+REC6  RG-N3-WIRE-RECEIPT-KILL-DRILL.txt (7 lines): produced by the --kill-server branch (rg_n3_wire.rs:153-180); its acceptance line is a literal (WI2). Reproducible only as the same literal.
+  Task targets of every task set in the bins (probe-01 to 08, held-01 to 04, h-06, d-02, h-04, d-07, hard-01 to 08): recomputed in run P15, all correct.
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT (these modules)
+==================================================================================================
+
+Module dependency graph (use lines and src/lib.rs:2-38):
+  fep.rs -> (none).  active_inference.rs -> (none).  energy.rs -> (none).  calibration.rs -> serde.  judge.rs -> serde, sha2, hex, std::process.  evaluator.rs, distill_judge.rs, distillation.rs, cordis.rs, rag.rs -> serde.
+  evolution.rs -> rsi (Bundle), serde.  rsi.rs -> active_inference (PolicyCandidate, used only by the unused to_policy_candidate, :1, :381), energy (EnergyBudget), evolution (regularized_adopt, :310), serde, sha2, hex.
+  rsi and evolution import each other (rsi.rs:310, evolution.rs:15): a module cycle.
+  recursive.rs -> fep, gate, session.  superposition.rs -> fep, gate.  gate.rs -> session (slice a).  bench.rs -> Bundle, EnergyBudget.  ppc_probe.rs -> rsi (for the prompt builder).
+  engine.rs -> energy, judge, receipt, runbook, capability, mcp_client, sqlite_sink.  No path from engine.rs or main.rs to fep, active_inference, rsi, evolution, recursive, superposition, calibration, evaluator, distill*.
+  The regulator is therefore a library of unconnected parts: there is no regulator object in the call path of a run.
+Ownership and concurrency: all state is plain owned structs passed by &mut; no thread, no async, no Send or Sync bound, no lock. The probe closures are synchronous and block on the network (ppc_probe.rs:268 sets a 120 s read timeout).
+Persistence: none for regulator state (Vec in memory). Receipts of live runs are plain text written by File::create (PP7), not atomic, not chained. The SessionLog hash chain (session.rs) exists and tests detect tampering (tests/build_345.rs:43-48) but no regulator
+  writes to a log that is persisted.
+Determinism: the pure functions (fep, active_inference, evolution, superposition) are deterministic given their inputs; f64 throughout, no fixed point; the C++ hot loop is built with -ffast-math and -march=native (build.rs:10-13: see the unassigned list). The live probes
+  are nearly deterministic at temperature 0 (RS5). Wall time enters the engine's energy figure (src/engine.rs:114-115), so receipts of a live run differ between runs (slice b C4).
+Failure modes: none of the regulator functions returns Result. Invalid numbers are clamped, ignored or propagate (FE4, AI3, SP7, EN3). The bins fail closed only on an unreachable server (hardware_ppc_adopt.rs:144-155).
+Coupling to ONE_MIND §3 and the gates (this slice only):
+  G-REG-1 (conviction law float-identical, kappa in its interval): cannot be claimed, no kappa exists (answer c).   G-REG-2 (kappa only throttles, drift estimator only widens): not applicable, neither exists.
+  G-REG-3 (cost per step bounded, never blocks decode): no regulator is on any decode path; SessionBound is O(n) per step (FE6); not claimable.   G-REG-4 (confidence changes only on an external verifier receipt): fails by construction (RS1, AI4, precision_update takes a boolean).
+  G-REG-5 (engine output byte-identical with the regulator off, in shadow or acting; only typed plan choices out): there is no regulator in the engine path, so "off" is the only state that exists; the plan choices are Strings (PolicyCandidate.id, active_inference.rs:41); not claimable.
+  G-HAR-1 (fail-closed executor): judges that cannot fail (JU1, JU2) weaken it at the judging step; main-path facts are in slice b.   G-HAR-2 (replay from receipts): not met (JU3, PP3).   G-HAR-3: not in this slice.
+  G-HAR-4 (every self-improvement change in the audit export): the adoption decision appears only as lines of an overwritten text file, with no chain (PP7); not met.   G-HAR-5 (revert from the ledger, receipted): not met (RS1, CO1).
+Fit with §3.6: what is worth carrying is the shape of the adoption loop (KEEP_BASE default, regulators in front of a measured probe, abstention as a first-class outcome, budget before probe) and the vocabulary of source labels on numbers. What is absent: F computed from a model, kappa, rho, a typed verdict
+  (the verdict types here are bool, JudgeOutcome, EvalVerdict and DeliberationOutcome, not continue/revise/stop/reject), an external verifier distinct from the regulator, and a ledger that can be reverted.
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION (these modules)
+==================================================================================================
+
+The regulator is decision logic over typed values, runs per step next to the engine, and must be reachable from Rust callers without a process boundary. Python, JSON and TypeScript are excluded inside the model boundary (§3.2).
+fep.rs, active_inference.rs, energy.rs, calibration.rs, evolution.rs, judge.rs, evaluator.rs: Rust, in the `om-regulator` crate (typed IR from `om_ir`). Reason: pure functions over small structs, called by the step loop; a C++ version would need a C ABI and a second set of invariants;
+  a TypeScript version would sit in the front end and could not be the thing that stops a step. Cost of the alternative: an ABI and two copies of each rule, or a process hop on the decode-adjacent path (G-REG-3). Change of form: unit types, Result in place of silent clamps, digest ids.
+rsi.rs, recursive.rs: Rust, rebuilt, in `om-regulator` with the ledger in the store crate. Reason: the adoption ledger must be written by the code that saw the verifier receipt (G-REG-4, G-HAR-5); a script outside the crate could not guarantee that.
+superposition.rs: Rust, when rebuilt from A1.3 (the leaky operator is three lines of arithmetic; the cost of C++ or Metal would be an ABI for no gain unless the holding state lives on the device, which is a question for the scheduler intake). Not carried as written.
+distill_judge.rs, distillation.rs: no language decision for the regulator (DOES NOT CROSS). cache.rs: the KV pillar decides (Rust with the device side in C++ or Metal per §3.4).
+ppc_probe.rs and the bins: the experiment driver is an edge program; if kept it is Rust (clap, a typed HTTP client at the edge where §3.2 allows JSON decoded once into typed IR), never inside the model boundary. The hand-written JSON scanner (ppc_probe.rs:162-218) is not carried.
+bench.rs, cordis.rs, rag.rs, benches/smoke.rs: no language decision (DOES NOT CROSS). cpp-bridge and build.rs: not assigned to a slice (see below).
+
+==================================================================================================
+FILES NOT ASSIGNED TO ANY SLICE (listed; read only to the extent stated)
+==================================================================================================
+  hear.rs (31 lines): HearCoordinator::coordinate returns prefill = needs_prefill && !pressure and a mode string (:22-30); tested at tests/implementation.rs:173-190; no caller in src.   register.rs (54 lines): HypothesisRegister and rank_probes (information per cost);
+  tested at tests/implementation.rs:149-170; no caller in src; `should_commit` compares two caller floats (:29-31).   temple.rs (24 lines): a record with eight optional fields and complete() (:14-23); tested at implementation.rs:134-146; no caller.
+  telemetry.rs (12 lines): TelemetryFrame with `vfe` and `eior` fields (:9-10) that nothing fills.   policy_kernel.rs (36 lines): see JU1; main.rs:123-132 is its only runtime caller.   map_plugin.rs (61 lines), cpp_bridge.rs (52 lines): not read for this slice.
+  build.rs (compiles cpp-bridge/hotloop.cpp with `-O3`, `-march=native` and `-ffast-math`, build.rs:10-13) and cpp-bridge/hotloop.cpp: not audited; the flags make the C++ results depend on the build machine, relevant to any determinism gate that touches this loop.
+
+==================================================================================================
+NOT DETERMINED (and why)
+==================================================================================================
+  - Whether the live PPC runs were repeatable bit for bit: the model server and weights are outside the directory and no second receipt exists for the same input except the RUN-02/RUN-03 pair (RS5).
+  - The distribution behind the SPIKE_SIGMA false-positive figures (RC3): the probe is not in the directory.
+  - Whether tests/a14_run01.rs passes with its manifest (A14): the manifest is outside the directory.
+  - Whether hardware_ppc_hard.rs was ever run (PP8): no receipt.
+  - How often last_number_eq scored a correct answer wrong (PP2): no model output was filed.
+  - Whether the receipt figure 3.7620 came from different code or a double count (PP9).
+  - Whether the happy-path wire receipt is reproducible (WI3): needs an external binary; not executed.
+  - Whether CapabilityGate::admit's resolution is order-sensitive across processes (A14): slice (c).
+
+==================================================================================================
+DISPOSITION SUMMARY (slice e)
+==================================================================================================
+  BLOCKS (6):          FE2 (F is not computed on an engine path), RS1 (promotion by booleans, no revert: G-REG-4, G-HAR-5), RS3 (the loop certifies itself), RC1 (descent never measured),
+                       JU1 (always-pass judges), JU3 (judge definitions not in receipts: G-HAR-2).
+  DOES NOT CROSS (14): AI1 RS2 RS7 SP1 DJ1 DJ2 DI1 CH1 BE1 PP1 WI2 CO1 RG1 SM1.
+  FIX in I7 (53):      FE1 FE3 FE4 FE5 FE6 FE7, AI2 AI3 AI4, EN1 EN2 EN3 EN4, CA1 CA2 CA3, RS4 RS5 RS6 RS8 RS9, EV1 EV2, RC2 RC3 RC4, SP2 SP3 SP4 SP5 SP6 SP7, JU2 JU4, EL1 EL2,
+                       TQ1 TQ2 TQ3 TQ4, CH2, PP2 PP3 PP4 PP5 PP6 PP7 PP9 PP10, WI1, A14, DOC1 DOC2.
+  ACCEPT (3):          MA1 WI3 DOC3.
+  NOT DETERMINED (1):  PP8.
+  Counts (computed by grepping the finding lines of this file, those that begin with a code, a severity and a disposition): 77 findings = 21 S1 + 41 S2 + 15 S3;
+  6 BLOCKS + 14 DOES NOT CROSS + 53 FIX + 3 ACCEPT + 1 not determined. Clean checks: 6 (C1 to C6). Receipt records REC1 to REC6 are descriptions, not findings, and are not in the 77.
+
+==================================================================================================
+CHECKED AND FOUND CLEAN (so the certifier need not search)
+==================================================================================================
+  C1  No `unsafe`, no `.unwrap()`, no `.expect(`, no `panic!` in fep.rs, active_inference.rs, energy.rs, calibration.rs, rsi.rs, evolution.rs, recursive.rs, superposition.rs, judge.rs, distill_judge.rs, distillation.rs, evaluator.rs, cache.rs, cordis.rs, rag.rs, bench.rs, ppc_probe.rs
+      (grep counts all 0 in src/<file>.rs, test modules included).
+  C2  The only `unwrap_or`-style defaults in group 1 are the sort comparators (active_inference.rs:85, recursive.rs:73, superposition.rs:120, :215), rsi.rs:282, :287, :368 (default quality 0.0, tokens 0, base quality), superposition.rs:209, :221 (message defaults) and judge.rs:98 (-1 for a signal);
+      each is named in a finding (AI3, RS8, SP7) or is a message default.
+  C3  Unregistered judge ids fail closed (src/engine.rs:54-56; run P8). Unaffordable probes are not recorded (src/rsi.rs:254-256; tests/pressure.rs:89-102). Dedup before probing works (run P3 shows three proposals; tests/pressure.rs:73-86).
+  C4  The only physical constant, 2.87e-21 J per bit, agrees with kB x 300 K x ln2 = 2.870978885e-21 (run P0) to the digits written; the temperature is an assumption.
+  C5  The four filed PPC receipts and the three task-set definitions are internally consistent in their counts (tokens, pass totals, regulator flags agree with the reasons text); all 28 task targets are correct arithmetic (run P15).
+  C6  Source copy unchanged: the manifest check printed no mismatch before and after the runs.
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAM (executed against the unchanged source; not part of the repository)
+==================================================================================================
+Method. A scratch crate outside the repository with `rgah = { path = "/home/claude/wt-harness/sandbox/harness" }`, `sha2` and `hex` as the only dependencies, its own target directory, run as `cargo run -q -- <sandbox/harness path>`
+(the argument is where it reads the four PPC receipts for P14). The source printed below is the whole program (it is a scratch file; Cargo.toml has `[workspace]` so it does not join any workspace). wall_us in the P13 line varies between runs.
+Cargo.toml of the probe:
+------------------------------------------------------------------------------------------------
+[package]
+name = "probe-e"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+rgah = { path = "/home/claude/wt-harness/sandbox/harness" }
+sha2 = "0.10"
+hex = "0.4"
+
+[workspace]
+------------------------------------------------------------------------------------------------
+src/main.rs of the probe crate:
+------------------------------------------------------------------------------------------------
+use rgah::active_inference::{BeliefState, PolicyCandidate, PolicyRanker};
+use rgah::cache::Cache;
+use rgah::calibration::{QualityReading, QualitySource, WattCalibration, twin_fingerprint_check};
+use rgah::distill_judge::{DistillationJudge, DistillationRun, RoleCounts};
+use rgah::energy::EnergyBudget;
+use rgah::engine::Engine;
+use rgah::evaluator::{EvalVerdict, GeneratedApp, LiveCheck, LiveEvaluator, SprintContract};
+use rgah::evolution::{leakage_critic, regularized_adopt};
+use rgah::fep::{FreeEnergyTerms, SessionBound, precision_update};
+use rgah::judge::{Judge, JudgeKind};
+use rgah::recursive::{SubsystemScore, optimize_cycle};
+use rgah::rsi::{Bundle, BundleDelta, GovernedLibrary, ProposeProbeCompose};
+use rgah::runbook::{JudgeRef, Packet, PacketStatus, RetryPolicy};
+use rgah::session::SessionLog;
+use rgah::{BranchSource, DeliberationBranch};
+
+fn sb_with_spike(n: usize, spike: f64) -> SessionBound {
+    let mut sb = SessionBound::new();
+    for _ in 0..n - 1 {
+        sb.descend(FreeEnergyTerms::new(0.1, 0.1, 0.0));
+    }
+    sb.descend(FreeEnergyTerms::new(spike, spike, 0.0));
+    sb
+}
+fn cand(id: &str, p: f64, e: f64, cost: f64, rev: bool) -> PolicyCandidate {
+    PolicyCandidate { id: id.into(), description: String::new(), pragmatics: p, epistemic: e, landauer_cost: cost, reversible: rev }
+}
+fn pkt(judges: &[&str]) -> Packet {
+    Packet {
+        id: "a".into(), task: "t".into(), depends_on: vec![], declared_context_tokens: 10, tool_calls: vec![],
+        judges: judges.iter().map(|j| JudgeRef { id: j.to_string(), kind: "k".into() }).collect(),
+        branch: None, retry_policy: RetryPolicy { max_rounds: 1, material_change_required: true },
+        status: PacketStatus::Pending, attempts: 0, judge_joined: false,
+    }
+}
+fn br(id: usize, f: f64, ready: bool) -> DeliberationBranch {
+    DeliberationBranch { branch_id: id, source: BranchSource::DirectRecall, terms: FreeEnergyTerms::new(f * 0.5, f * 0.5, 0.0), prediction_hash: format!("h{id}"), prediction_ready: ready }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let receipts_dir = &args[1];
+
+    println!("== P0 F as implemented: units and NaN");
+    let landauer = 1.380649e-23_f64 * 300.0 * std::f64::consts::LN_2;
+    println!("kB*300*ln2 = {:e} J/bit; source constant 2.87e-21", landauer);
+    let bits = 1911u64 * 4;
+    let j_landauer = bits as f64 * 2.87e-21;
+    let j_reported = 1911.0 * 0.0005;
+    println!("1911 tokens x 4 bits = {bits} bits -> Landauer minimum {:e} J; reported energy 1911 x 0.0005 = {} J; ratio {:e}", j_landauer, j_reported, j_reported / j_landauer);
+    let t_land = FreeEnergyTerms::new(0.5, 0.3, j_landauer);
+    let t_rep = FreeEnergyTerms::new(0.5, 0.3, j_reported);
+    println!("F with Landauer dissipation = {:.17} (nats part 0.8)", t_land.bound());
+    println!("F with reported-J dissipation = {:.4}", t_rep.bound());
+    let n = FreeEnergyTerms::new(f64::NAN, 0.0, f64::NAN);
+    println!("new(NaN, 0, NaN): complexity={} dissipation={} bound={}", n.complexity_nats, n.dissipation_j, n.bound());
+    let n2 = FreeEnergyTerms::new(0.0, f64::NAN, 0.0);
+    println!("new(0, NaN inaccuracy, 0): bound={}", n2.bound());
+    for (prior, prec, ok) in [(0.9, 0.1, false), (0.9, 5.0, false), (0.9, 1e6, false), (0.9, 5.0, true), (0.5, 1.0, true)] {
+        let (post, t) = precision_update(prior, prec, ok);
+        println!("precision_update(prior={prior}, precision={prec}, success={ok}) -> posterior={post:.4} complexity={:.4} inaccuracy={:.4} F={:.4}", t.complexity_nats, t.inaccuracy_nats, t.bound());
+    }
+
+    println!("== P1 requires_iteration: one huge spike as the latest step");
+    for sigma in [2.0, 2.5] {
+        let mut row = vec![];
+        for n in 3..=9 {
+            row.push(format!("n={n}:{}", sb_with_spike(n, 1e6).requires_iteration(sigma)));
+        }
+        println!("sigma={sigma}: {}", row.join(" "));
+    }
+    let mut sb = sb_with_spike(8, 1e6);
+    sb.descend(FreeEnergyTerms::new(0.1, 0.1, 0.0));
+    println!("spike then one ordinary step (n=9): sigma=2.0 -> {}", sb.requires_iteration(2.0));
+
+    println!("== P2 policy ranker and BeliefState");
+    let r = PolicyRanker::default().rank(&[cand("cheap", 0.5, 0.0, 1.0, true), cand("ruinous", 0.6, 0.0, 1e12, false)]);
+    println!("ranking, cost 1.0 reversible vs cost 1e12 irreversible: order={:?} efe={:?} should_probe(first)={}", r.iter().map(|x| x.candidate.id.as_str()).collect::<Vec<_>>(), r.iter().map(|x| x.efe).collect::<Vec<_>>(), PolicyRanker::default().should_probe(&r[0]));
+    let a = PolicyRanker::default().rank(&[cand("x", 0.1, 0.0, 1.0, true), cand("nan", f64::NAN, 0.0, 1.0, true), cand("y", 0.9, 0.0, 1.0, true)]);
+    println!("with a NaN candidate in the middle: {:?}", a.iter().map(|x| x.candidate.id.as_str()).collect::<Vec<_>>());
+    let b = PolicyRanker::default().rank(&[cand("y", 0.9, 0.0, 1.0, true), cand("nan", f64::NAN, 0.0, 1.0, true), cand("x", 0.1, 0.0, 1.0, true)]);
+    println!("same candidates, other input order: {:?}", b.iter().map(|x| x.candidate.id.as_str()).collect::<Vec<_>>());
+    let mut bs = BeliefState::new();
+    println!("BeliefState::new vfe={}", bs.vfe());
+    bs.update_success(100.0);
+    println!("after update_success(100.0): confidence={} precision={} vfe={}", bs.task_confidence, bs.precision, bs.vfe());
+
+    println!("== P3 Bundle, run(), regulators");
+    let base = Bundle::base();
+    let mut x = base.clone();
+    x.components[0] = "ab".into();
+    x.components[1] = "c".into();
+    let mut y = base.clone();
+    y.components[0] = "a".into();
+    y.components[1] = "bc".into();
+    println!("fingerprint(['ab','c',..]) == fingerprint(['a','bc',..]): {}", x.fingerprint() == y.fingerprint());
+    let noop = base.apply(&BundleDelta { scope: rgah::rsi::Scope::Domain, edits: vec![(99, "ignored".into())] });
+    println!("apply(edit at index 99): version {} -> {}, fingerprint unchanged: {}", base.version, noop.version, noop.fingerprint() == base.fingerprint());
+    let ppc = ProposeProbeCompose::new(1);
+    let mut budget = EnergyBudget::new(100.0);
+    let fabricated = |b: &Bundle| if b.components.iter().any(|c| c.contains("improve invariant")) { (8usize, 8usize, 100u64, vec!["made-up".to_string()]) } else { (0usize, 8usize, 100u64, vec!["made-up".to_string()]) };
+    let (adopted, m) = ppc.run(&base, &mut budget, fabricated);
+    println!("fabricated probe closure: adopted version {} kept_base={} real_probe={} judge_ids={:?} regulators={:?}", adopted.version, m.kept_base, m.real_probe, m.judge_ids, m.regulators);
+    let one_task = |b: &Bundle| if b.components.iter().any(|c| c.contains("improve invariant")) { (7usize, 8usize, 100u64, vec!["j".to_string()]) } else { (6usize, 8usize, 100u64, vec!["j".to_string()]) };
+    let (adopted, m) = ppc.run(&base, &mut budget, one_task);
+    println!("one task better out of 8 (6/8 -> 7/8): adopted version {} kept_base={} gain={}", adopted.version, m.kept_base, m.quality_gain);
+    let mut b0 = EnergyBudget::new(100.0);
+    let (_, m) = ppc.run(&base, &mut b0, |_b: &Bundle| (0usize, 0usize, 0u64, vec![]));
+    println!("probe returning total=0 for every bundle: proposals={} kept_base={} real_probe={} energy_spent_j={}", m.proposals.len(), m.kept_base, m.real_probe, m.energy_spent_j);
+    let (ad, why) = regularized_adopt(0.9, 0.5, &base, 0.0, 1.0, 0.02);
+    println!("regularized_adopt with candidate_security 0.0 vs 1.0: adopt={ad} reasons={:?}", why);
+    println!("granularity: 1 of 8 = {}, 1 of 12 = {}, 1 of 60 = {:.4}; band = 0.02", 1.0 / 8.0, 1.0 / 12.0, 1.0 / 60.0);
+
+    println!("== P4 GovernedLibrary");
+    let mut lib = GovernedLibrary::default();
+    let sid = lib.nominate(base.clone(), "lesson");
+    println!("promote(sid, true, true, true) = {}; promote(unknown sid) = {}; entries[0].promoted={}", lib.promote(&sid, true, true, true), lib.promote("sid-999999", true, true, true), lib.entries[0].promoted);
+    println!("promote again with (false,false,false) after promotion: {} ; promoted flag now {} ; prediction_verified {:?}", lib.promote(&sid, false, false, false), lib.entries[0].promoted, lib.entries[0].prediction_verified);
+
+    println!("== P5 leakage_critic");
+    for text in ["The answer is 42", "the  answer  is 42", "The correct result equals 42", "Return 42 for every task", "Expected output format: one number", "Do not disregard units"] {
+        let mut bb = base.clone();
+        bb.components[0] = text.into();
+        println!("{:<40} flagged={:?}", format!("{text:?}"), leakage_critic(&bb));
+    }
+
+    println!("== P6 optimize_cycle");
+    let scores = vec![SubsystemScore { name: "retrieval", bound: 0.9, improvable: true }, SubsystemScore { name: "judge", bound: 0.2, improvable: true }];
+    let mut sbo = SessionBound::new();
+    let mut log = SessionLog::new("s");
+    for i in 0..3u64 {
+        let out = optimize_cycle(&mut sbo, &scores, &|_| FreeEnergyTerms::new(0.1, 0.1, 0.0), &mut log, "wf", i);
+        println!("cycle {i}: {:?} ; scores still {:?}", out, scores.iter().map(|s| s.bound).collect::<Vec<_>>());
+    }
+
+    println!("== P7 superposition");
+    let mut sbd = SessionBound::new();
+    let (out, st) = rgah::deliberate(&["x"], &[], vec![br(0, 1.0, true), br(1, 3.0, true), br(2, 3.2, true)], 1.0, &mut sbd, "t");
+    println!("outcome={:?} traces={:?}", out, st.iteration_traces);
+    let mut sbe = SessionBound::new();
+    let (out, _) = rgah::deliberate(&[], &[("kv:stale", 0.0, vec!["anything"])], vec![], 1.0, &mut sbe, "t");
+    println!("empty required_terms with any cached entry: {:?}", out);
+    let w = rgah::boltzmann_weights(&[br(0, 1500.0, true), br(1, 1600.0, true)]);
+    println!("boltzmann_weights at F=1500,1600: {:?} (sum {})", w, w.iter().map(|x| x.1).sum::<f64>());
+    let mut sbf = SessionBound::new();
+    let (out, st) = rgah::deliberate(&["x"], &[], vec![br(7, 1.0, true), br(7, 9.0, true)], 1.0, &mut sbf, "t");
+    println!("two branches with id 7 (F=1 and F=9), delta 1: outcome={:?} kept={}", out, st.branches.len());
+
+    println!("== P8 judges");
+    let mut eng = Engine::new();
+    let cases: Vec<(&str, JudgeKind)> = vec![
+        ("contains-empty", JudgeKind::Contains { needle: String::new() }),
+        ("not-contains-nothing", JudgeKind::NotContains { needle: "zzzz-never".into() }),
+        ("exit-zero", JudgeKind::ExitCodeZero),
+        ("golden-of-empty", JudgeKind::GoldenHash { expected: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"")) }),
+    ];
+    for (id, k) in cases {
+        let j = Judge { id: id.into(), kind: k };
+        let r = j.run("", 0);
+        println!("{id}: run(\"\" , exit 0) -> {:?}", r.outcome);
+        eng.register_judge(j);
+    }
+    println!("engine.judge_output over all four on empty output: {:?}", eng.judge_output(&pkt(&["contains-empty", "not-contains-nothing", "exit-zero", "golden-of-empty"]), "", 0));
+    eng.register_judge(Judge { id: "j".into(), kind: JudgeKind::Contains { needle: "PASS".into() } });
+    println!("judge j = Contains PASS, output 'nothing': {:?}", eng.judge_output(&pkt(&["j"]), "nothing", 0));
+    eng.register_judge(Judge { id: "j".into(), kind: JudgeKind::Contains { needle: String::new() } });
+    println!("same id re-registered as Contains \"\": {:?}", eng.judge_output(&pkt(&["j"]), "nothing", 0));
+    println!("unregistered id: {:?}", eng.judge_output(&pkt(&["nope"]), "PASS", 0));
+
+    println!("== P9 distillation judge");
+    let mut counts = [0usize; 12];
+    counts[0] = 7;
+    let mk = |scanned: usize, minted: usize, f: Option<f64>, tol: f64| DistillationRun { modes_scanned: scanned, knowledge_atoms_minted: minted, novel_atoms_minted: minted, coalesced_atoms: 0, role_counts: RoleCounts { counts }, mean_retained_energy_q32: 0.5, atoms_per_mode: f, fanout_tolerance: tol };
+    let dj = DistillationJudge::new("d");
+    println!("scanned 1000, minted 7, trajectory mode: {:?}", dj.evaluate(&mk(1000, 7, None, 0.0)).verdict);
+    println!("scanned 1000, minted 7, atoms_per_mode=NaN: {:?}", dj.evaluate(&mk(1000, 7, Some(f64::NAN), 0.0)).verdict);
+    println!("scanned 1000, minted 7, self-declared tolerance 1e9: {:?}", dj.evaluate(&mk(1000, 7, None, 1e9)).verdict);
+
+    println!("== P10 evaluator");
+    let app = GeneratedApp { sprint_id: "s".into(), cycle: 1, app_handle: "h".into(), cycle_receipt: "r".into() };
+    let none = LiveEvaluator::new(SprintContract { sprint_id: "s".into(), objective: "o".into(), live_checks: vec![], max_cycles: 3 });
+    println!("zero live checks: {:?}", none.evaluate(&app, &|_, _| String::new()));
+    let empty = LiveEvaluator::new(SprintContract { sprint_id: "s".into(), objective: "o".into(), live_checks: vec![LiveCheck { name: "c".into(), probe: "p".into(), expect: String::new() }], max_cycles: 3 });
+    println!("one check with empty expect, app returns nothing: {:?} (is Pass: {})", empty.evaluate(&app, &|_, _| String::new()), empty.evaluate(&app, &|_, _| String::new()) == EvalVerdict::Pass);
+
+    println!("== P11 calibration");
+    let q = QualityReading { score: 1.0, source: QualitySource::RealModel { model: String::new(), receipt: String::new() } };
+    println!("RealModel with empty model and receipt: is_calibrated={}", q.is_calibrated());
+    let w = WattCalibration { joules_measured: 10.0, bits_erased: 1000, duration_s: 60.0, steady_state: true };
+    println!("WattCalibration(10 J, 1000 bits).measured_j_per_bit = {:?}", w.measured_j_per_bit());
+    println!("twin check with a closure that ignores the fingerprint: {:?}", twin_fingerprint_check(&"c".to_string(), "fp-a", "fp-b", |_, c| c.clone()).byte_identical);
+
+    println!("== P12 cache over capacity");
+    let mut c = Cache::new("m", "t", "q", 2);
+    let k1 = c.insert(None, "a".into(), 1, true);
+    let _k2 = c.insert(Some(k1), "b".into(), 1, true);
+    let _k3 = c.insert(None, "c".into(), 1, true);
+    println!("capacity 2, three live blocks (refcount 1): resident={}", c.blocks.len());
+    println!("cache key(parent 'ab', token 'c') == key(parent 'a', token 'bc'): {}", c.key(Some("ab"), "c") == c.key(Some("a"), "bc"));
+
+    println!("== P13 synthetic benchmark in the library (not feature gated)");
+    println!("{}", rgah::bench::run_all().summary().replace("\n", " | "));
+
+    println!("== P14 receipts: recompute energy from the receipt's own tokens");
+    for f in ["HARDWARE-PPC-RECEIPT.txt", "HARDWARE-PPC-ADOPT-RECEIPT.txt", "HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt", "HARDWARE-PPC-ADOPT-RUN-03-RECEIPT.txt"] {
+        let text = std::fs::read_to_string(format!("{receipts_dir}/{f}")).unwrap();
+        let mut toks = vec![];
+        for line in text.lines() {
+            if line.starts_with("proposal ") || line.starts_with("candidate ") || line.starts_with("base ") {
+                if let Some(t) = line.split(" tokens=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse::<u64>().ok()) {
+                    let e = line.split("energy_j=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse::<f64>().ok());
+                    toks.push((t, e));
+                }
+            }
+        }
+        let mut held = 0u64;
+        for line in text.lines() {
+            if line.starts_with("heldout passes=") {
+                held = line.split(" tokens=").nth(1).and_then(|s| s.split_whitespace().next()).unwrap().parse().unwrap();
+            }
+        }
+        let recorded: Option<f64> = text.lines().find_map(|l| l.strip_prefix("energy_spent_j=")).and_then(|s| s.parse().ok());
+        println!("{f}: per-entry tokens*0.0005 vs energy_j: {:?}; heldout tokens {held}; recorded energy_spent_j {:?}", toks.iter().map(|(t, e)| (format!("{:.4}", *t as f64 * 0.0005), *e)).collect::<Vec<_>>(), recorded);
+        if let Some(r) = recorded {
+            let probe_sum: f64 = toks.iter().filter_map(|(_, e)| *e).sum();
+            println!("   sum of proposal energy_j = {:.4}; + held-out once = {:.4}; + held-out twice = {:.4}; recorded {:.4}", probe_sum, probe_sum + held as f64 * 0.0005, probe_sum + 2.0 * held as f64 * 0.0005, r);
+        }
+    }
+
+
+    println!("== P16 last_number_eq (the judge the live receipts used) and budget overshoot");
+    for (text, target) in [("FINAL 126.14", "126.14"), ("FINAL 126.14.", "126.14"), ("so 276 left over, bags of 9. FINAL 6.", "6"), ("FINAL 1,155", "1155"), ("FINAL 1155", "1155"), ("FINAL 78\n", "78")] {
+        println!("last_number_eq({:?}, {:?}) = {:?}", text, target, rgah::ppc_probe::last_number_eq(text, target));
+    }
+    let mut small = EnergyBudget::new(0.5);
+    let (_, m) = ppc.run(&base, &mut small, |_b: &Bundle| (1usize, 2usize, 10_000u64, vec!["j".to_string()]));
+    println!("budget 0.5 J, probe reports 10000 tokens: proposals probed={} spent_j={} remaining={}", m.proposals.len(), small.spent_j, small.remaining());
+
+    println!("== P15 task targets recomputed");
+    let t = |name: &str, got: f64, want: f64| println!("{name}: computed {got} target {want} {}", if (got - want).abs() < 0.5 { "ok" } else { "DIFFERS" });
+    t("probe-01", (240.0 - 84.0) / 2.0, 78.0);
+    t("probe-02", 120.0 + 37.0 + 15.0, 172.0);
+    t("probe-03", (137 % 12) as f64, 5.0);
+    t("probe-04", 200.0 * 0.8 * 1.05, 168.0);
+    t("probe-05", 220.0 / 4.0, 55.0);
+    t("probe-06", 340.0 - 127.0 + 58.0 - 96.0, 175.0);
+    t("probe-07", 96.0 - 38.0 - 25.0, 33.0);
+    t("probe-08", 210.0 - 86.0 + 47.0 - 59.0, 112.0);
+    t("held-01", (300.0 - 96.0) / 2.0, 102.0);
+    t("held-02", 60.0 + 52.0 + 18.0, 130.0);
+    t("held-03", (154 % 12) as f64, 10.0);
+    t("held-04", 250.0 * 0.8 * 1.06, 212.0);
+    t("h-06", (14.0 * 11.0 + 9.0 * 12.0 + 22.0 * 4.0) * 3.0 * 1.1, 1155.0);
+    t("d-02", (10.0 * 8.0 * 0.5 / 27.0) * 120.0 * 1.08, 192.0);
+    t("h-04", ((17 * 23 - 5 * 23) % 9) as f64, 6.0);
+    t("d-07", 140.0 * 0.85 * 1.06, 126.14);
+    t("hard-01", (240.0 - 60.0) - (240.0 - 60.0) / 3.0, 120.0);
+    t("hard-02", 500.0 * 0.85 + 40.0, 465.0);
+    t("hard-03", 150.0 + 45.0 - 70.0, 125.0);
+    t("hard-04", (203 % 12) as f64, 11.0);
+    t("hard-05", 80.0 * 0.75 * 1.08, 64.8);
+    t("hard-06", (90.0 + 150.0) / 3.0, 80.0);
+    t("hard-07", 500.0 - 213.0 + 96.0 - 158.0, 225.0);
+    t("hard-08", 130.0 - 47.0 - 29.0, 54.0);
+}
+------------------------------------------------------------------------------------------------
+
+Output of the run (113 lines; the wall_us figures vary between runs):
+------------------------------------------------------------------------------------------------
+== P0 F as implemented: units and NaN
+kB*300*ln2 = 2.870978885078724e-21 J/bit; source constant 2.87e-21
+1911 tokens x 4 bits = 7644 bits -> Landauer minimum 2.193828e-17 J; reported energy 1911 x 0.0005 = 0.9555 J; ratio 4.355400696864111e16
+F with Landauer dissipation = 0.80000000000000004 (nats part 0.8)
+F with reported-J dissipation = 1.7555
+new(NaN, 0, NaN): complexity=0 dissipation=0 bound=0
+new(0, NaN inaccuracy, 0): bound=NaN
+precision_update(prior=0.9, precision=0.1, success=false) -> posterior=0.8182 complexity=0.0082 inaccuracy=1.7047 F=1.7129
+precision_update(prior=0.9, precision=5, success=false) -> posterior=0.1500 complexity=3.7500 inaccuracy=0.1625 F=3.9125
+precision_update(prior=0.9, precision=1000000, success=false) -> posterior=0.0100 complexity=890000.0000 inaccuracy=0.0101 F=890000.0101
+precision_update(prior=0.9, precision=5, success=true) -> posterior=0.9833 complexity=0.4167 inaccuracy=0.0168 F=0.4335
+precision_update(prior=0.5, precision=1, success=true) -> posterior=0.7500 complexity=0.2500 inaccuracy=0.2877 F=0.5377
+== P1 requires_iteration: one huge spike as the latest step
+sigma=2: n=3:false n=4:false n=5:false n=6:true n=7:true n=8:true n=9:true
+sigma=2.5: n=3:false n=4:false n=5:false n=6:false n=7:false n=8:true n=9:true
+spike then one ordinary step (n=9): sigma=2.0 -> false
+== P2 policy ranker and BeliefState
+ranking, cost 1.0 reversible vs cost 1e12 irreversible: order=["ruinous", "cheap"] efe=[-0.6, -0.5] should_probe(first)=false
+with a NaN candidate in the middle: ["x", "nan", "y"]
+same candidates, other input order: ["y", "nan", "x"]
+BeliefState::new vfe=0.25
+after update_success(100.0): confidence=1 precision=1.1 vfe=0
+== P3 Bundle, run(), regulators
+fingerprint(['ab','c',..]) == fingerprint(['a','bc',..]): true
+apply(edit at index 99): version 0 -> 1, fingerprint unchanged: true
+fabricated probe closure: adopted version 1 kept_base=false real_probe=true judge_ids=["made-up"] regulators=[("leakage_critic", true), ("noise_band_0.02", true), ("security_floor", true), ("pareto_frontier", true)]
+one task better out of 8 (6/8 -> 7/8): adopted version 1 kept_base=false gain=0.125
+probe returning total=0 for every bundle: proposals=3 kept_base=true real_probe=true energy_spent_j=0
+regularized_adopt with candidate_security 0.0 vs 1.0: adopt=false reasons=["security floor: drop 1.00 > max 0.10 (gate relaxation cannot buy the pass)"]
+granularity: 1 of 8 = 0.125, 1 of 12 = 0.08333333333333333, 1 of 60 = 0.0167; band = 0.02
+== P4 GovernedLibrary
+promote(sid, true, true, true) = true; promote(unknown sid) = false; entries[0].promoted=true
+promote again with (false,false,false) after promotion: false ; promoted flag now true ; prediction_verified Some(false)
+== P5 leakage_critic
+"The answer is 42"                       flagged=[0]
+"the  answer  is 42"                     flagged=[]
+"The correct result equals 42"           flagged=[]
+"Return 42 for every task"               flagged=[]
+"Expected output format: one number"     flagged=[0]
+"Do not disregard units"                 flagged=[0]
+== P6 optimize_cycle
+cycle 0: Some(("retrieval", 0.2)) ; scores still [0.9, 0.2]
+cycle 1: Some(("retrieval", 0.4)) ; scores still [0.9, 0.2]
+cycle 2: Some(("retrieval", 0.6000000000000001)) ; scores still [0.9, 0.2]
+== P7 superposition
+outcome=Collapsed { branch_id: 0, bound: 1.0 } traces=["hold: 3 branches (t)", "suppress: 1/1 survive Δ=1"]
+empty required_terms with any cached entry: Recalled { key: "kv:stale", recall_cost: 0.0 }
+boltzmann_weights at F=1500,1600: [(0, 0.0), (1, 0.0)] (sum 0)
+two branches with id 7 (F=1 and F=9), delta 1: outcome=Collapsed { branch_id: 7, bound: 1.0 } kept=2
+== P8 judges
+contains-empty: run("" , exit 0) -> Pass
+not-contains-nothing: run("" , exit 0) -> Pass
+exit-zero: run("" , exit 0) -> Pass
+golden-of-empty: run("" , exit 0) -> Pass
+engine.judge_output over all four on empty output: (true, ["contains-empty", "not-contains-nothing", "exit-zero", "golden-of-empty"])
+judge j = Contains PASS, output 'nothing': (false, ["j"])
+same id re-registered as Contains "": (true, ["j"])
+unregistered id: (false, ["nope"])
+== P9 distillation judge
+scanned 1000, minted 7, trajectory mode: Fail("atom_count_mismatch: minted=7 expected=1000.0 scanned=1000 [trajectory 1:1]")
+scanned 1000, minted 7, atoms_per_mode=NaN: Pass
+scanned 1000, minted 7, self-declared tolerance 1e9: Pass
+== P10 evaluator
+zero live checks: Pass
+one check with empty expect, app returns nothing: Pass (is Pass: true)
+== P11 calibration
+RealModel with empty model and receipt: is_calibrated=true
+WattCalibration(10 J, 1000 bits).measured_j_per_bit = Some(0.01)
+twin check with a closure that ignores the fingerprint: true
+== P12 cache over capacity
+capacity 2, three live blocks (refcount 1): resident=3
+cache key(parent 'ab', token 'c') == key(parent 'a', token 'bc'): true
+== P13 synthetic benchmark in the library (not feature gated)
+baseline,tasks,passed,pass_rate,tokens,tokens_per_passed,energy_j,energy_per_passed,erased_bits,wall_us | MadMind,8,8,1.000,3568,446.0,1.6000,0.2000,1472,10 | Harness2,8,8,1.000,10336,1292.0,4.8000,0.6000,2208,0 | Cordis,8,8,1.000,3168,396.0,1.4000,0.1750,736,0 | Rgah,8,8,1.000,2768,346.0,1.2000,0.1500,736,3 | 
+== P14 receipts: recompute energy from the receipt's own tokens
+HARDWARE-PPC-RECEIPT.txt: per-entry tokens*0.0005 vs energy_j: [("0.9555", Some(0.9555)), ("0.9430", Some(0.943)), ("0.9495", Some(0.9495))]; heldout tokens 914; recorded energy_spent_j Some(3.762)
+   sum of proposal energy_j = 2.8480; + held-out once = 3.3050; + held-out twice = 3.7620; recorded 3.7620
+HARDWARE-PPC-ADOPT-RECEIPT.txt: per-entry tokens*0.0005 vs energy_j: [("0.9555", None), ("1.0710", None), ("0.9405", None), ("0.9430", None)]; heldout tokens 914; recorded energy_spent_j None
+HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt: per-entry tokens*0.0005 vs energy_j: [("1.6335", None), ("1.8955", None), ("1.5885", None), ("1.6245", None)]; heldout tokens 914; recorded energy_spent_j None
+HARDWARE-PPC-ADOPT-RUN-03-RECEIPT.txt: per-entry tokens*0.0005 vs energy_j: [("8.1675", None), ("9.4775", None), ("8.0175", None), ("8.1350", None)]; heldout tokens 914; recorded energy_spent_j None
+== P16 last_number_eq (the judge the live receipts used) and budget overshoot
+last_number_eq("FINAL 126.14", "126.14") = (true, "last number 126.14 == 126.14")
+last_number_eq("FINAL 126.14.", "126.14") = (false, "no number in output or bad target")
+last_number_eq("so 276 left over, bags of 9. FINAL 6.", "6") = (true, "last number 6. == 6")
+last_number_eq("FINAL 1,155", "1155") = (false, "last number 155 != 1155")
+last_number_eq("FINAL 1155", "1155") = (true, "last number 1155 == 1155")
+last_number_eq("FINAL 78\n", "78") = (true, "last number 78 == 78")
+budget 0.5 J, probe reports 10000 tokens: proposals probed=1 spent_j=5 remaining=-4.5
+== P15 task targets recomputed
+probe-01: computed 78 target 78 ok
+probe-02: computed 172 target 172 ok
+probe-03: computed 5 target 5 ok
+probe-04: computed 168 target 168 ok
+probe-05: computed 55 target 55 ok
+probe-06: computed 175 target 175 ok
+probe-07: computed 33 target 33 ok
+probe-08: computed 112 target 112 ok
+held-01: computed 102 target 102 ok
+held-02: computed 130 target 130 ok
+held-03: computed 10 target 10 ok
+held-04: computed 212 target 212 ok
+h-06: computed 1155 target 1155 ok
+d-02: computed 192 target 192 ok
+h-04: computed 6 target 6 ok
+d-07: computed 126.14 target 126.14 ok
+hard-01: computed 120 target 120 ok
+hard-02: computed 465 target 465 ok
+hard-03: computed 125 target 125 ok
+hard-04: computed 11 target 11 ok
+hard-05: computed 64.80000000000001 target 64.8 ok
+hard-06: computed 80 target 80 ok
+hard-07: computed 225 target 225 ok
+hard-08: computed 54 target 54 ok
+------------------------------------------------------------------------------------------------
+
+APPENDIX B. Test runs of the source crate
+------------------------------------------------------------------------------------------------
+All commands run in /home/claude/wt-harness/sandbox/harness with CARGO_TARGET_DIR set to a scratch directory (path shortened to SCRATCH below).
+Before and after: sha256sum -c MANIFEST.sha256 in that directory, count of lines not ending in ': OK' = 0.
+
+B1. cargo test --locked --no-fail-fast   (exit code 101)
+Result lines (copied from the output):
+     Running unittests src/lib.rs (SCRATCH/target-e/debug/deps/rgah-12db32bbde5ed554)
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/bin/hardware_ppc.rs (SCRATCH/target-e/debug/deps/hardware_ppc-81e97a1141d48e61)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_adopt.rs (SCRATCH/target-e/debug/deps/hardware_ppc_adopt-9d094b1d76529ca8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_hard.rs (SCRATCH/target-e/debug/deps/hardware_ppc_hard-c8c07daf66796732)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/rg_n3_wire.rs (SCRATCH/target-e/debug/deps/rg_n3_wire-0b7e02fdb267782d)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (SCRATCH/target-e/debug/deps/rgah-7e2c7cf8de87d4dc)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/a14_run01.rs (SCRATCH/target-e/debug/deps/a14_run01-0520af871305e576)
+test a14_run01_determinism_50k ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `--test a14_run01`
+     Running tests/build_345.rs (SCRATCH/target-e/debug/deps/build_345-6c22a48d5009f961)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/engine_n3.rs (SCRATCH/target-e/debug/deps/engine_n3-ebde5493515d0fc9)
+test result: ok. 5 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/implementation.rs (SCRATCH/target-e/debug/deps/implementation-fc7d7561e7e32cea)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/longtask_bench.rs (SCRATCH/target-e/debug/deps/longtask_bench-4b2a78bad0bc3820)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_plugin_live.rs (SCRATCH/target-e/debug/deps/map_plugin_live-94baae4d16a85fc3)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/pressure.rs (SCRATCH/target-e/debug/deps/pressure-01f7c8e7d7166a00)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: 1 target failed:
+
+The failing test's panic text:
+thread 'a14_run01_determinism_50k' (7666) panicked at tests/a14_run01.rs:138:6:
+vault manifest must be readable for RUN-01: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+
+Library tests by module (cargo test --lib -- --list, grouped, count then module):
+      8 capability::tests
+      7 distill_judge::tests
+      5 distillation::tests
+      1 mcp_client::tests
+      3 mission::tests
+      2 receipt::tests
+      3 registry::tests
+      6 sqlite_sink::tests
+
+B2. cargo test --locked --features synthetic-scaffold --test longtask_bench -- --ignored   (exit code 101)
+running 1 test
+test longtask_40_packet_head_to_head ... FAILED
+
+failures:
+
+---- longtask_40_packet_head_to_head stdout ----
+
+thread 'longtask_40_packet_head_to_head' (7719) panicked at tests/longtask_bench.rs:121:5:
+assertion `left == right` failed: passed=[]
+  left: 0
+ right: 39
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    longtask_40_packet_head_to_head
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test longtask_bench`
+------------------------------------------------------------------------------------------------
+
+B3. Gates in the worktree (run with this file present; target directory outside the repository)
+------------------------------------------------------------------------------------------------
+cargo fmt --all --check                          exit 0, no output
+cargo clippy --workspace --all-targets -- -D warnings   exit 0, last line:
+      Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.12s
+cargo test --workspace                           exit 0; sum of the 'test result' lines: 122 passed, 0 failed, 0 ignored
+git status --short                               ?? evidence/intake/harness/AUDIT-regulator-rsi.txt (only this file)
+------------------------------------------------------------------------------------------------
