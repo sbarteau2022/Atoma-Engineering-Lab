@@ -277,7 +277,7 @@ fn the_crate_has_no_forbidden_dependency() {
         [
             "om-ir",
             "sha2",
-            "unicode-normalization",
+            "unicode-normalization-alignments",
             "unicode-general-category"
         ]
     );
