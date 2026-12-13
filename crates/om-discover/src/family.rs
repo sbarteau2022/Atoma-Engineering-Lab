@@ -166,12 +166,15 @@ pub(crate) enum SoftcapDefault {
 /// the family's `transformers` configuration class, which is what the format
 /// defines for an absent key (`PreTrainedConfig` fills every attribute it
 /// does not read from the file with the class default). The numbers were
-/// read on 2026-12-13 from `transformers` `main`
-/// (`https://raw.githubusercontent.com/huggingface/transformers/main/`
-/// `src/transformers/models/<name>/configuration_<name>.py`; the commit was
-/// not recorded, and the files are dataclass-style `@strict` classes); the
-/// line numbers in `read_from` are that read's. They have not been compared
-/// with the revision any particular checkpoint was written under, which is
+/// read on 2026-12-13 from `huggingface/transformers` at commit
+/// `70d0fc7446415764ff5161cdc45bfe3d8a7995a2` (the head of `main` that day, from `git ls-remote`),
+/// file `https://raw.githubusercontent.com/huggingface/transformers/70d0fc7446415764ff5161cdc45bfe3d8a7995a2/`
+/// `src/transformers/models/<name>/configuration_<name>.py`, and re-verified
+/// against that pinned text. The files are dataclass-style `@strict` classes;
+/// the line numbers in `read_from` are those of that text, and the sha-256 of
+/// each file's bytes is given there so a reader can tell they hold the same
+/// text. They have not been compared with the revision any particular
+/// checkpoint was written under, which is
 /// why each use is recorded as a [`Convention`] in the description.
 ///
 /// [`Convention`]: om_ir::model::Convention
@@ -211,7 +214,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: None,
         always_moe: false,
-        read_from: "transformers models/qwen2/configuration_qwen2.py, Qwen2Config: \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/qwen2/configuration_qwen2.py (sha256 ed455fd63d9f6eb17026537421347be6471fc6b84387aecb9e9a03162c004d11), Qwen2Config: \
                     `rms_norm_eps: float = 1e-6` (line 69), `tie_word_embeddings: bool = False` \
                     (line 71); no `final_logit_softcapping` attribute; no experts",
     },
@@ -224,7 +227,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: None,
         always_moe: false,
-        read_from: "transformers models/qwen3_5/configuration_qwen3_5.py, Qwen3_5TextConfig: \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/qwen3_5/configuration_qwen3_5.py (sha256 8124bf8c60552159339ea35d6f1e5ca46743473e83bd68a4311684c9e4f68178), Qwen3_5TextConfig: \
                     `rms_norm_eps: float = 1e-6` (line 90), `tie_word_embeddings: bool = False` \
                     (line 92; Qwen3_5Config the same, line 183); no `final_logit_softcapping` \
                     attribute; no experts",
@@ -238,7 +241,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: Some(8),
         always_moe: true,
-        read_from: "transformers models/qwen3_5_moe/configuration_qwen3_5_moe.py, \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/qwen3_5_moe/configuration_qwen3_5_moe.py (sha256 7fefc25d42b8b3f702c6fb2eafe9d7da550fd945f0e709bce18f060a2ac537c3), \
                     Qwen3_5MoeTextConfig: `rms_norm_eps: float = 1e-6` (line 93), \
                     `tie_word_embeddings: bool = False` (line 95; Qwen3_5MoeConfig the same, \
                     line 192), `num_experts_per_tok: int = 8` (line 107); no \
@@ -253,7 +256,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: Some(10),
         always_moe: true,
-        read_from: "transformers models/qwen3_next/configuration_qwen3_next.py, \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/qwen3_next/configuration_qwen3_next.py (sha256 ade88e12552545a416581f165ef82f9ae5e0c6dfaed917bff9f9c16aaa26ddac), \
                     Qwen3NextConfig: `rms_norm_eps: float = 1e-6` (line 97), \
                     `tie_word_embeddings: bool = False` (line 99), `num_experts_per_tok: int = \
                     10` (line 112); no `final_logit_softcapping` attribute",
@@ -267,7 +270,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "top_k_experts",
         top_k_default: None,
         always_moe: false,
-        read_from: "transformers models/gemma4/configuration_gemma4.py, Gemma4TextConfig: \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/gemma4/configuration_gemma4.py (sha256 24d9279592571e22b9d3377dede8d08dcfa78505d7ef18e26bbf344618f48c2a), Gemma4TextConfig: \
                     `rms_norm_eps: float = 1e-6` (line 157), `tie_word_embeddings: bool = True` \
                     (line 162; Gemma4Config the same, line 377), `final_logit_softcapping: \
                     float | None = None` (line 168), `top_k_experts: int | None = None` (line \
@@ -282,7 +285,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: Some(2),
         always_moe: false,
-        read_from: "transformers models/nemotron_h/configuration_nemotron_h.py, NemotronHConfig: \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/nemotron_h/configuration_nemotron_h.py (sha256 9ef5d8329720aedc02956e180d1c131fffe7e1390ef4606de508f6275324f532), NemotronHConfig: \
                     `layer_norm_epsilon: float = 1e-5` (line 149; the class has no \
                     `rms_norm_eps`), `tie_word_embeddings: bool = False` (line 101), \
                     `num_experts_per_tok: int = 2` (line 140); no `final_logit_softcapping` \
@@ -297,7 +300,7 @@ pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
         top_k_key: "num_experts_per_tok",
         top_k_default: None,
         always_moe: false,
-        read_from: "transformers models/muse_glimmer/configuration_muse_glimmer.py, \
+        read_from: "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/muse_glimmer/configuration_muse_glimmer.py (sha256 bbd28a7d861a73ecb738bb248d382e33d7006586bd077e3d1e5bf6d47980456c), \
                     MuseGlimmerTextConfig: `rms_norm_eps: float = 1e-5` (line 125), \
                     `tie_word_embeddings: bool = False` (line 130), `final_logit_softcapping: \
                     float = 20.0` (line 136); no experts. The class also has `output_multiplier` \
@@ -328,7 +331,11 @@ pub(crate) fn numeric_family(
 /// family: a `quantization` block with no `mode` is `affine`. Source: mlx-lm
 /// `mlx_lm/utils.py`, `load_model` (`_quantize`): `mode=quantization.get(
 /// "mode", "affine")`; mlx `nn.quantize(..., mode: str = "affine")`
-/// (`python/mlx/nn/layers/quantized.py`). Read from `main` on 2026-12-13.
+/// (`python/mlx/nn/layers/quantized.py`). Read on 2026-12-13 at pinned commits: mlx-lm `ba37bdb78c9990b248a22a3b9994eb30722ace08`,
+/// `mlx_lm/utils.py` line 485 (sha256 `36fe80257413c4e45f85656ecde035738ba4daf24783d5d9946ef52151905170`);
+/// mlx `afac18fc1745e424ed4ed8c5576cbf6d1680a180`, `python/mlx/nn/layers/quantized.py`
+/// `quantize(..., mode: str = "affine")` line 32 (sha256
+/// `8ca4574a212f14cbec4c446826474583ef0bf1e2cb1630574fd730c77af03b33`).
 pub(crate) const QUANTIZATION_DEFAULT_MODE: &str = "affine";
 
 #[cfg(test)]
@@ -351,8 +358,23 @@ mod tests {
     fn every_numeric_entry_cites_where_it_was_read_and_no_type_is_listed_twice() {
         let mut seen = Vec::new();
         for f in NUMERIC_FAMILIES {
+            // the pinned commit and the sha-256 of the file read there
             assert!(
-                f.read_from.contains("transformers models/"),
+                f.read_from.starts_with(
+                    "transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2, models/"
+                ),
+                "{:?}",
+                f.model_types
+            );
+            let hash = f
+                .read_from
+                .split("(sha256 ")
+                .nth(1)
+                .and_then(|r| r.get(..64));
+            assert!(
+                hash.is_some_and(|h| h
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
                 "{:?}",
                 f.model_types
             );

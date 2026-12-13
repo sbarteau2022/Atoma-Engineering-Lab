@@ -45,7 +45,7 @@ use om_ir::core::{
     WeightFormat,
 };
 use om_ir::harness::Digest32;
-use om_ir::model::{Dtype, F32Bits, LogitSoftcap};
+use om_ir::model::{Dtype, ExpertGeometry, F32Bits, LogitSoftcap};
 use std::collections::HashSet;
 
 fn hex(d: Digest32) -> String {
@@ -659,6 +659,79 @@ fn geometry_digest_matches_an_independent_statement_of_the_layout() {
         hex(geometry_digest(&fixed_geometry()).unwrap()),
         "10500315f2abd276f3fb4ad103ca1ba07dd261dd35343bf03b0dcc057ff6387e"
     );
+}
+
+/// Every other fixture has an even expert count and an even top-k, so a
+/// mutant that drops the low bit of either survives them. Here the values
+/// are odd. The pinned geometry bytes have `experts = not applicable` (one
+/// byte, `02`) at byte 90, the end of layer 0; the expected bytes are those
+/// with that byte replaced by `01 count:u32 top_k:u32` (a splice, not the
+/// encoder's own output), and the digests are those of an independent
+/// program (`sha256("om-core-geometry-digest-v1\0" + bytes)` in Python). The
+/// encoder does not check that a layer may have experts; the record does.
+#[test]
+fn an_odd_expert_count_and_top_k_survive_encode_decode_and_the_digest() {
+    let base = fixed_geometry();
+    let pinned = unhex(FIXED_GEOMETRY);
+    assert_eq!(&pinned[82..91], &unhex("00401c460000803f02")[..]);
+    assert_eq!(base.layers[0].experts, Fact::NotApplicable);
+    for (count, top_k, digest) in [
+        (
+            7,
+            3,
+            "47398193eb45cd5f9bee442dbfd829708bb898c10c35f13b2afd76d2bd1d02c8",
+        ),
+        (
+            7,
+            2,
+            "869f40f4d2249c189cd4ef4ca2d59c4a8c113c4734cf06dc116289d0bfc98ba3",
+        ),
+        (
+            6,
+            3,
+            "60e037ff2dd00559fab0379e455020597faaff5c0cbefd8dd48f55a4af034082",
+        ),
+        (
+            7,
+            4,
+            "9a5da2c16e52778f2d96c9fc11bc76f9c900b0df738036b37fb892b0799bb6d8",
+        ),
+        (
+            7,
+            1,
+            "398b3d01c26a55101fb2916c1864301ec7fc61e132a659306f69ae2235d667ae",
+        ),
+        (
+            15,
+            7,
+            "a258cd6171eb585eb19873d607b6c8925507eaecf4d86ce4921cdc23299a2bd8",
+        ),
+        (
+            8,
+            2,
+            "78b07465a9c505cd53ac575ed906d0d00ae4cbd67903aac742a7ef6974bef11d",
+        ),
+    ] {
+        let mut g = base.clone();
+        g.layers[0].experts = Fact::Known(ExpertGeometry { count, top_k });
+        let mut want = pinned[..90].to_vec();
+        want.push(0x01);
+        want.extend_from_slice(&count.to_le_bytes());
+        want.extend_from_slice(&top_k.to_le_bytes());
+        want.extend_from_slice(&pinned[91..]);
+        let bytes = g.encode().unwrap();
+        assert_eq!(bytes, want, "count={count} top_k={top_k}: the bytes");
+        assert_eq!(
+            Geometry::decode(&bytes, 0).unwrap(),
+            g,
+            "count={count} top_k={top_k}: the round trip"
+        );
+        assert_eq!(
+            hex(geometry_digest(&g).unwrap()),
+            digest,
+            "count={count} top_k={top_k}: the digest"
+        );
+    }
 }
 
 // ----------------------------------------------------------------- identity
