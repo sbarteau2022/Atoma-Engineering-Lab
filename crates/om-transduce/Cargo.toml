@@ -1,0 +1,21 @@
+[package]
+name = "om-transduce"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The boundary transducer: one run loop over a program compiled from a checkpoint's typed vocabulary. Inside the model boundary: no JSON, no regular-expression engine."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+sha2 = "0.10.9"
+# Unicode data tables only (no engine): canonical composition for NFC, and the
+# General_Category property for the split rule's letter, mark and number classes.
+unicode-normalization = "0.1.26"
+unicode-general-category = "1.1.0"
+
+[dev-dependencies]
+om-discover = { path = "../om-discover" }

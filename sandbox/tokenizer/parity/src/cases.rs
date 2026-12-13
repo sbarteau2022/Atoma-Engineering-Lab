@@ -16,13 +16,39 @@ fn case(name: impl Into<String>, text: impl Into<String>) -> Case {
 
 /// The 33 added tokens of Qwen3.5-0.8B, as its tokenizer.json lists them.
 pub const ADDED: &[&str] = &[
-    "<|endoftext|>", "<|im_start|>", "<|im_end|>", "<|object_ref_start|>", "<|object_ref_end|>",
-    "<|box_start|>", "<|box_end|>", "<|quad_start|>", "<|quad_end|>", "<|vision_start|>",
-    "<|vision_end|>", "<|vision_pad|>", "<|image_pad|>", "<|video_pad|>", "<tool_call>",
-    "</tool_call>", "<|fim_prefix|>", "<|fim_middle|>", "<|fim_suffix|>", "<|fim_pad|>",
-    "<|repo_name|>", "<|file_sep|>", "<tool_response>", "</tool_response>", "<think>", "</think>",
-    "<|audio_start|>", "<|audio_end|>", "<tts_pad>", "<tts_text_bos>", "<tts_text_eod>",
-    "<tts_text_bos_single>", "<|audio_pad|>",
+    "<|endoftext|>",
+    "<|im_start|>",
+    "<|im_end|>",
+    "<|object_ref_start|>",
+    "<|object_ref_end|>",
+    "<|box_start|>",
+    "<|box_end|>",
+    "<|quad_start|>",
+    "<|quad_end|>",
+    "<|vision_start|>",
+    "<|vision_end|>",
+    "<|vision_pad|>",
+    "<|image_pad|>",
+    "<|video_pad|>",
+    "<tool_call>",
+    "</tool_call>",
+    "<|fim_prefix|>",
+    "<|fim_middle|>",
+    "<|fim_suffix|>",
+    "<|fim_pad|>",
+    "<|repo_name|>",
+    "<|file_sep|>",
+    "<tool_response>",
+    "</tool_response>",
+    "<think>",
+    "</think>",
+    "<|audio_start|>",
+    "<|audio_end|>",
+    "<tts_pad>",
+    "<tts_text_bos>",
+    "<tts_text_eod>",
+    "<tts_text_bos_single>",
+    "<|audio_pad|>",
 ];
 
 pub fn named() -> Vec<Case> {
@@ -86,14 +112,29 @@ pub fn named() -> Vec<Case> {
     ];
     for t in ADDED {
         v.push(case(format!("added-alone {t}"), *t));
-        v.push(case(format!("added-in-text {t}"), format!("before{t}after")));
-        v.push(case(format!("added-spaced {t}"), format!("before {t} after\n{t}\n")));
+        v.push(case(
+            format!("added-in-text {t}"),
+            format!("before{t}after"),
+        ));
+        v.push(case(
+            format!("added-spaced {t}"),
+            format!("before {t} after\n{t}\n"),
+        ));
     }
     v.push(case("added-all-joined", ADDED.concat()));
     v.push(case("added-chat", "<|im_start|>system\nYou are helpful.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nHello!<|im_end|>\n"));
-    v.push(case("added-near-miss", "<|im_start <im_start|> <|IM_START|> <think <think >< think> <|endoftext|"));
-    v.push(case("added-overlap", "<tts_text_bos_single><tts_text_bos><tts_text_bos_single_x <<think>> <|<|im_end|>|>"));
-    v.push(case("added-with-marks", "<think>\u{301} e\u{301}<|im_end|>e\u{301}"));
+    v.push(case(
+        "added-near-miss",
+        "<|im_start <im_start|> <|IM_START|> <think <think >< think> <|endoftext|",
+    ));
+    v.push(case(
+        "added-overlap",
+        "<tts_text_bos_single><tts_text_bos><tts_text_bos_single_x <<think>> <|<|im_end|>|>",
+    ));
+    v.push(case(
+        "added-with-marks",
+        "<think>\u{301} e\u{301}<|im_end|>e\u{301}",
+    ));
     v
 }
 
@@ -125,17 +166,125 @@ pub fn spaces() -> Vec<Case> {
 
 /// The pieces the sampled strings are built from.
 const POOL: &[&str] = &[
-    "a", "b", "Z", "the", "ing", "tion", "e", "s", "t", "re", "ve", "m", "ll", "d", "S", "T", "RE",
-    "'", "'", "'", "\u{2019}", "\u{17f}", " ", " ", " ", " ", "  ", "\t", "\n", "\n", "\r", "\r\n",
-    "\u{a0}", "\u{3000}", "0", "1", "9", "42", ".", ",", "!", "?", ";", ":", "-", "_", "(", ")", "[",
-    "]", "{", "}", "<", ">", "|", "/", "\\", "\"", "#", "$", "%", "&", "*", "+", "=", "@", "^", "`",
-    "~", "\u{e9}", "e\u{301}", "\u{301}", "\u{308}", "\u{323}", "\u{f1}", "\u{df}", "\u{4e2d}",
-    "\u{6587}", "\u{3002}", "\u{3042}", "\u{30ab}", "\u{3099}", "\u{d55c}", "\u{1100}", "\u{1161}",
-    "\u{11a8}", "\u{645}", "\u{631}", "\u{64e}", "\u{661}", "\u{928}", "\u{94d}", "\u{93c}",
-    "\u{967}", "\u{e01}", "\u{e31}", "\u{436}", "\u{3b1}", "\u{5d0}", "\u{1f600}", "\u{200d}",
-    "\u{fe0f}", "\u{1f3fd}", "\u{20ac}", "\u{2192}", "\u{b2}", "\u{bd}", "\u{2160}", "\u{200b}",
-    "<|im_start|>", "<|im_end|>", "<think>", "</think>", "<|endoftext|>", "<tool_call>", "<|",
-    "|>", "<think", "im_end",
+    "a",
+    "b",
+    "Z",
+    "the",
+    "ing",
+    "tion",
+    "e",
+    "s",
+    "t",
+    "re",
+    "ve",
+    "m",
+    "ll",
+    "d",
+    "S",
+    "T",
+    "RE",
+    "'",
+    "'",
+    "'",
+    "\u{2019}",
+    "\u{17f}",
+    " ",
+    " ",
+    " ",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "\n",
+    "\r",
+    "\r\n",
+    "\u{a0}",
+    "\u{3000}",
+    "0",
+    "1",
+    "9",
+    "42",
+    ".",
+    ",",
+    "!",
+    "?",
+    ";",
+    ":",
+    "-",
+    "_",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "<",
+    ">",
+    "|",
+    "/",
+    "\\",
+    "\"",
+    "#",
+    "$",
+    "%",
+    "&",
+    "*",
+    "+",
+    "=",
+    "@",
+    "^",
+    "`",
+    "~",
+    "\u{e9}",
+    "e\u{301}",
+    "\u{301}",
+    "\u{308}",
+    "\u{323}",
+    "\u{f1}",
+    "\u{df}",
+    "\u{4e2d}",
+    "\u{6587}",
+    "\u{3002}",
+    "\u{3042}",
+    "\u{30ab}",
+    "\u{3099}",
+    "\u{d55c}",
+    "\u{1100}",
+    "\u{1161}",
+    "\u{11a8}",
+    "\u{645}",
+    "\u{631}",
+    "\u{64e}",
+    "\u{661}",
+    "\u{928}",
+    "\u{94d}",
+    "\u{93c}",
+    "\u{967}",
+    "\u{e01}",
+    "\u{e31}",
+    "\u{436}",
+    "\u{3b1}",
+    "\u{5d0}",
+    "\u{1f600}",
+    "\u{200d}",
+    "\u{fe0f}",
+    "\u{1f3fd}",
+    "\u{20ac}",
+    "\u{2192}",
+    "\u{b2}",
+    "\u{bd}",
+    "\u{2160}",
+    "\u{200b}",
+    "<|im_start|>",
+    "<|im_end|>",
+    "<think>",
+    "</think>",
+    "<|endoftext|>",
+    "<tool_call>",
+    "<|",
+    "|>",
+    "<think",
+    "im_end",
 ];
 
 pub fn sampled() -> Vec<Case> {
@@ -150,8 +299,29 @@ pub fn sampled() -> Vec<Case> {
     (0..2000)
         .map(|i| {
             let n = 1 + next(24);
-            let text: String = (0..n).map(|_| POOL[next(POOL.len() as u64) as usize]).collect();
+            let text: String = (0..n)
+                .map(|_| POOL[next(POOL.len() as u64) as usize])
+                .collect();
             case(format!("sampled-{i}"), text)
         })
         .collect()
 }
+
+/// Short inputs whose reference ids are written into the workspace's own test
+/// (`crates/om-transduce/tests/real_tokenizer_expected.in`) by the `expected`
+/// command of this harness.
+pub const PINNED: &[&str] = &[
+    "",
+    "Hello, world!",
+    "The quick brown fox jumps over the lazy dog.",
+    "it's don't WE'RE they'Ve I'm she'll he'd 'said",
+    "  two  spaces \t tab\n\nnewlines \r\n end  ",
+    "Cafe\u{301} na\u{ef}ve \u{c5}ngstr\u{f6}m",
+    "\u{4eca}\u{5929}\u{5929}\u{6c14}\u{5f88}\u{597d}\u{3002}",
+    "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947} \u{d55c}\u{ad6d}\u{c5b4}",
+    "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{2764}\u{fe0f}",
+    "3.14159 x 2026-12-13 = 0x1F",
+    "fn main() {\n    println!(\"{:?}\", vec![1, 2]);\n}\n",
+    "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nOk",
+    "a<|endoftext|> <tool_call>{}</tool_call> <|im_end",
+];

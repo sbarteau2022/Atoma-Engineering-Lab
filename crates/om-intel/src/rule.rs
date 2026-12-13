@@ -51,6 +51,8 @@ pub enum RuleId {
     Q2,
     Q3,
     V1,
+    X1,
+    X2,
 }
 
 impl RuleId {
@@ -74,6 +76,8 @@ impl RuleId {
         RuleId::Q2,
         RuleId::Q3,
         RuleId::V1,
+        RuleId::X1,
+        RuleId::X2,
     ];
 
     /// The id as written in ONE_MIND.md §3.4.4.
@@ -98,6 +102,8 @@ impl RuleId {
             RuleId::Q2 => "AI-Q2",
             RuleId::Q3 => "AI-Q3",
             RuleId::V1 => "AI-V1",
+            RuleId::X1 => "AI-X1",
+            RuleId::X2 => "AI-X2",
         }
     }
 
@@ -123,6 +129,8 @@ impl RuleId {
             RuleId::Q2 => "token_budget = prefill_chunk = 512, the values of the source's real-model drivers.",
             RuleId::Q3 => "prefix_cache = on, as in the source's real-model drivers.",
             RuleId::V1 => "Logits buffer = max_seqs_per_step x vocab_size x 4 bytes (float32 logits per sequence in the ABI); the working reserve may not be smaller.",
+            RuleId::X1 => "The tokenizer class is the model type and every normalizer and pre-tokenizer step the checkpoint's own files state; a step the transducer's compiler lacks is refused with H-TOKENIZER-01 naming it.",
+            RuleId::X2 => "The transducer program is compiled once per vocabulary; its identity is SHA-256 over the scheme name, the compiler version and the vocabulary digest.",
         }
     }
 }

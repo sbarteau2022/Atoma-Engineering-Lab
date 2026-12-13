@@ -214,12 +214,17 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
         ]
     );
 
-    // Every rule of the table shows up on some value.
+    // Every rule of the table shows up on some value, except the two
+    // tokenizer rules: they are resolved from a checkpoint's vocabulary by
+    // `tokenizer_plan`, not from the model description this plan is built on,
+    // and must not appear here.
     let values = a.values();
     for rule in RuleId::ALL {
-        assert!(
+        let from_vocabulary = matches!(rule, RuleId::X1 | RuleId::X2);
+        assert_eq!(
             values.iter().any(|v| v.rule == *rule),
-            "{rule} produced no value"
+            !from_vocabulary,
+            "{rule}: value present in the plan"
         );
     }
     assert_eq!(values[13].to_string(), "page_count=10463 [AI-P2 derived]");
