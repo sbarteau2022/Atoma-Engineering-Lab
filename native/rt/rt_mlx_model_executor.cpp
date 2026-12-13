@@ -272,6 +272,10 @@ void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
                                       .kv("moe_experts", w.moe_experts)
                                       .kv("moe_top_k", w.moe_top_k)
                                       .kv("moe_intermediate", w.moe_intermediate));
+    if (moe)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: a model with MoE feed-forward layers is refused: "
+                                  "no parity run of this executor covers the MoE path")
+                                 .kv("moe_experts", w.moe_experts));
     if (gd) {
         if (!w.gd_key_heads || !w.gd_value_heads || !w.gd_key_dim || !w.gd_value_dim || w.gd_conv_kernel < 2 ||
             w.gd_value_heads % w.gd_key_heads)
@@ -317,6 +321,24 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
     for (uint32_t i = 0; i < st.ignored_prefix_count; ++i)
         if (!st.ignored_prefixes[i] || !*st.ignored_prefixes[i])
             fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a settings.ignored_prefixes entry is empty").kv("index", i));
+}
+
+void validate_mlx_step(const rt_seq_plan& s) {
+    if (s.draft_count > 0)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: draft tokens are refused: no parity run of this executor "
+                                  "covers draft verification")
+                                 .kv("seq_id", s.seq_id)
+                                 .kv("draft_count", s.draft_count));
+    if (s.embed_count > 0)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: embed spans are refused: no parity run of this executor "
+                                  "covers them")
+                                 .kv("seq_id", s.seq_id)
+                                 .kv("embed_count", s.embed_count));
+    if (s.sample.kind != RT_SAMPLE_GREEDY)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: only greedy selection is accepted: no parity run of this "
+                                  "executor covers seeded sampling")
+                                 .kv("seq_id", s.seq_id)
+                                 .kv("kind", s.sample.kind));
 }
 
 rt_mlx_settings default_mlx_settings() {
@@ -1399,6 +1421,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             continue;
         }
         try {
+            validate_mlx_step(s);
             run_seq(plan, i, pages, snapshots, embeds, so);
         } catch (const Failure& e) {
             refuse(e.status, e.what());

@@ -191,6 +191,55 @@ fn the_4bit_checkpoint_runs_a_step_under_both_attention_reads() {
     runs_a_step("OM_MLX_MODEL_4BIT");
 }
 
+/// Seeded sampling has no parity run behind it: the step is refused by name
+/// and the engine still runs a greedy step afterwards.
+#[test]
+fn a_seeded_step_is_refused_by_name() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut engine = mlx_engine(
+        &real.identity,
+        real.checkpoint(),
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let pages = engine.alloc_pages(1).unwrap_or_else(|e| panic!("{e}"));
+    let snaps = engine.alloc_snapshots(1).unwrap_or_else(|e| panic!("{e}"));
+    let plan = StepPlan {
+        plan_id: 1,
+        seqs: vec![SeqPlan {
+            seq_id: 1,
+            context_len: 0,
+            tokens: vec![248_045, 846, 198],
+            pages: pages.clone(),
+            snapshot_in: None,
+            snapshot_out: Some(snaps[0]),
+            sample: Sample::Seeded {
+                seed: 1,
+                temperature: 0.7,
+                top_p: 0.9,
+                top_k: 40,
+            },
+            emit_logits: true,
+        }],
+    };
+    let said = match engine.run(&plan) {
+        Ok(_) => panic!("a seeded step was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(said.contains("only greedy selection is accepted"), "{said}");
+    assert!(said.contains("no parity run"), "{said}");
+    assert!(said.contains("seq_id=1"), "{said}");
+    engine.free_pages(&pages).unwrap_or_else(|e| panic!("{e}"));
+    engine
+        .free_snapshots(&snaps)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (logits, _) = step(&mut engine, 2, &[248_045, 846, 198]);
+    assert!(logits.iter().all(|v| v.is_finite()));
+}
+
 #[test]
 fn another_weights_digest_is_refused_with_both_values() {
     let Some(real) = real("OM_MLX_MODEL_8BIT") else {

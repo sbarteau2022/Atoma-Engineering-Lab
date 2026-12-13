@@ -28,8 +28,14 @@ void validate_weights(const rt_model_desc& model, const rt_weights_desc& weights
 // Failure(RT_INVALID_ARGUMENT). No MLX.
 void validate_mlx_settings(const rt_mlx_settings& settings);
 
-// The settings rt_engine_create_weighted stands for.
+// A valid settings value (paged read, fast MoE decode, no profile, no ignored
+// prefix). The engine never assumes it: rt_engine_create_mlx takes the caller's.
 rt_mlx_settings default_mlx_settings();
+
+// Refuses what a sequence step asks and no parity run of this executor covers:
+// draft tokens, embed spans, seeded sampling. Throws Failure(RT_UNSUPPORTED)
+// naming it. No MLX.
+void validate_mlx_step(const rt_seq_plan& seq);
 
 // Loads every shard, checks every tensor the forward reads and refuses every
 // tensor it does not, builds and runs the compiled functions once, then returns.

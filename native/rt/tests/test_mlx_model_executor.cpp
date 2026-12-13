@@ -209,6 +209,41 @@ RT_TEST(unimplemented_shapes_are_refused_by_name) {
             RT_UNSUPPORTED, "K/V sharing", "layer=1");
     // MoE layers with no MoE geometry in the weights descriptor.
     REFUSES(with([](Model& m) { m.layers[0].mlp_kind = RT_MLP_MOE; }), RT_INVALID_ARGUMENT, "MoE geometry");
+    // MoE layers with a usable geometry: refused, because no parity run covers the path.
+    REFUSES(([] {
+                Model model = small_model();
+                model.layers[0].mlp_kind = RT_MLP_MOE;
+                const rt_model_desc m = with_manifest(model);
+                Weights w({"a.safetensors"});
+                w.w.moe_experts = 8;
+                w.w.moe_top_k = 2;
+                w.w.moe_intermediate = 32;
+                rt::validate_weights(m, w.w);
+            }),
+            RT_UNSUPPORTED, "MoE feed-forward", "no parity run", "moe_experts=8");
+}
+
+// ---- sequence steps no parity run covers: refused by name -----------------------------------------------------
+
+RT_TEST(unproven_steps_are_refused_by_name) {
+    auto with = [](const std::function<void(rt_seq_plan&)>& change) {
+        return [change] {
+            rt_seq_plan s{};
+            s.seq_id = 7;
+            s.query_len = 1;
+            s.sample.kind = RT_SAMPLE_GREEDY;
+            change(s);
+            rt::validate_mlx_step(s);
+        };
+    };
+    with([](rt_seq_plan&) {})();  // a greedy step with no drafts and no embed spans is accepted
+    with([](rt_seq_plan& s) { s.emit_logits = 1; })();
+    REFUSES(with([](rt_seq_plan& s) { s.draft_count = 1; }), RT_UNSUPPORTED, "draft tokens", "no parity run",
+            "seq_id=7", "draft_count=1");
+    REFUSES(with([](rt_seq_plan& s) { s.embed_count = 2; }), RT_UNSUPPORTED, "embed spans", "no parity run",
+            "seq_id=7", "embed_count=2");
+    REFUSES(with([](rt_seq_plan& s) { s.sample.kind = RT_SAMPLE_SEEDED; }), RT_UNSUPPORTED, "only greedy",
+            "no parity run", "seq_id=7", "kind=1");
 }
 
 // ---- construction: what is found in the shards ----------------------------------------------------------------

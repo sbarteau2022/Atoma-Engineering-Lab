@@ -470,10 +470,9 @@ typedef struct rt_weights_desc {
     uint32_t tie_embeddings;          /* 0/1 */
 } rt_weights_desc; /* 104 bytes */
 
-/* Like rt_engine_create, with real weights. Requires pool.executor ==
- * RT_EXECUTOR_MLX, model.weights_manifest != NULL and an engine built with
- * rt-mlx (else RT_UNSUPPORTED). Loads and checks every tensor before
- * returning; a missing or mis-shaped tensor is RT_INVALID_ARGUMENT naming it. */
+/* Always refused (RT_UNSUPPORTED, after the descriptors are checked): this
+ * call states no executor settings and the engine assumes none. Real weights
+ * are opened by rt_engine_create_mlx. The symbol stays because ABI v3 has it. */
 rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weights_desc* weights,
                                      const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
                                      rt_error* err);
@@ -502,9 +501,15 @@ typedef struct rt_mlx_settings {
     const char* const* ignored_prefixes;
 } rt_mlx_settings; /* 32 bytes */
 
-/* Like rt_engine_create_weighted, with the executor's settings stated.
- * rt_engine_create_weighted is this call with attn_read = PAGED_DECODE,
- * moe_path = DECODE_FAST, profile = 0 and no ignored prefix. */
+/* Like rt_engine_create, with real weights and the executor's settings
+ * stated. Requires pool.executor == RT_EXECUTOR_MLX, model.weights_manifest
+ * != NULL and an engine built with rt-mlx (else RT_UNSUPPORTED). Loads and
+ * checks every tensor before returning; a missing or mis-shaped tensor is
+ * RT_INVALID_ARGUMENT naming it.
+ *
+ * Refused by name (RT_UNSUPPORTED) until a preregistered parity run covers
+ * it: a model with MoE layers (at this call), and a sequence step with draft
+ * tokens, embed spans or seeded sampling (in that sequence's result). */
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
                                 const rt_mlx_settings* settings, const rt_pool_desc* pool,
                                 rt_complete_fn on_complete, void* ctx, rt_error* err);
