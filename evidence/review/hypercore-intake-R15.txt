@@ -1,0 +1,37 @@
+REVIEW (R15): CoreLM source audit for the persistent model core, record IR-A-CORE-01
+Reviewer: the engine thread. Author of the reviewed text: a separate builder agent. The reviewer
+did not edit the reviewed file.
+
+PART 1  2026-12-13  Stages I2 to I4 (read audit), PLE-Harness runtime/core_lm: ACCEPTED
+
+Sources: PLE-Harness at 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72 (core_lm, with globalmind-runtime
+at survey depth) and Rust-TS-Tokio-Inference-Engine at e2ef7dc524.
+File: evidence/intake/hypercore/AUDIT.txt (1,575 lines; 35 findings: 9 S1, 17 S2, 9 S3; nine
+BLOCK, eight DO NOT CROSS, eighteen FIX). No sandbox copy was made: stage I1 is owed and is only
+needed for the parts marked REFERENCE that a later packet actually reads as an oracle.
+
+Checked by the reviewer, against the source at the pinned commit:
+- Fourteen citations, fourteen correct as to text: exact_kv.rs:15-20 (the cache has shapes and no
+  model or element type), artifact_digest.rs:61-67 (five file names written in the code),
+  model_config.rs:85 (an unknown layer type becomes LinearAttention) and :90 (unwrap_or(0)),
+  metal_quant.rs:123-126 (the 16 KB no-copy rule), :143 (a 4,096-entry cap), :313 (an unknown
+  dtype falls to a default arm), qwen_forward.rs:74 (the "fingerprint" is hidden size shifted, or
+  layer count) and :88 (a name formatted per call), backend.rs:20 ("NOT cryptographic"),
+  glimmer_forward.rs:352 (top 512 atoms), glimmer_model.rs:659-667 (an FNV over counts),
+  Cargo.toml:13 (metal 0.33 unconditional), serve_glimmer.rs:487-491 (64 sessions, oldest out).
+Not re-run by the reviewer: the out-of-tree probe crate (45 library tests and probes P1 to P15).
+Nothing of this audit was measured on Apple hardware; its section 10(e) lists the fifteen
+measurements that only the M1 can make.
+
+What the audit establishes:
+- CoreLM persists nothing across a process, has no step receipt, and its K/V carries no identity:
+  two models with the same numbers give the same digest. No module is ported. The exact forward
+  paths, the quantized kernel text, the wire framing discipline and the test design are read as
+  references; the gate, the fingerprints, the geometric attention routes and the bridge loss
+  report do not cross.
+- The requirement list of its section 10 (owned objects, the identity tuple, the step and request
+  receipt fields with a chained deterministic part and a measured part kept outside the chain) is
+  taken into ONE_MIND §3.4.5 as the specification of the persistent core.
+Naming: the source engine's documents use "HyperCore" for the embedded store; the plan uses it for
+the persistent model core. The plan's use stands; the store is named the global mind.
+Form: many lines of the audit are longer than 100 columns. Noted, not a cause to reject.
