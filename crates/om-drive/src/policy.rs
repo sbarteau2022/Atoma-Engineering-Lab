@@ -309,9 +309,9 @@ impl RegSide {
 pub(crate) struct Shared {
     pub reg: RegSide,
     pub know: Knowledge,
-    /// The first error a policy method met. A policy cannot return one; it
-    /// stores it, answers with the default, and the pipeline stops the driver
-    /// after the input.
+    /// The errors the policy methods met during one input, the first first. A
+    /// policy cannot return one; it stores it, answers with the default, and
+    /// the pipeline stops the driver after the input.
     pub fault: Option<OmError>,
 }
 
@@ -337,9 +337,11 @@ impl RegulatedPolicy {
             Ok(answer) => answer,
             Err(e) => {
                 let mut sh = self.shared.borrow_mut();
-                if sh.fault.is_none() {
-                    sh.fault = Some(e);
-                }
+                sh.fault = Some(match sh.fault.take() {
+                    None => e,
+                    // A second error in the same input is kept with the first.
+                    Some(first) => OmError::Refused(format!("{first}; then: {e}")),
+                });
                 default
             }
         }
@@ -536,5 +538,67 @@ impl Policy for RegulatedPolicy {
             Ok(Some(reps[chosen]))
         })();
         self.settle(default, asked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{regulator_policy, unit_weights};
+
+    fn policy() -> (RegulatedPolicy, Rc<RefCell<Shared>>) {
+        let reg =
+            RegSide::live(regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap());
+        let mut know = Knowledge::new();
+        know.measure(1_000_000, 100);
+        let shared = Rc::new(RefCell::new(Shared {
+            reg,
+            know,
+            fault: None,
+        }));
+        (
+            RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow),
+            shared,
+        )
+    }
+
+    fn view(request: u64) -> AdmissionView {
+        AdmissionView {
+            request,
+            pages_needed: 1,
+            pages_free: 8,
+            snapshots_needed: 0,
+            snapshots_free: 0,
+            hit_tokens: 0,
+            running: 1,
+            max_running: 2,
+        }
+    }
+
+    // Audit F18: a policy cannot return an error, so it stores one. A second
+    // error met during the same input used to be dropped; both are kept, in
+    // the order they happened, and the answer is the default each time.
+    #[test]
+    fn every_error_a_policy_meets_during_an_input_is_kept_in_order() {
+        let (p, shared) = policy();
+        // The driver knows no request 5 or 6: asking about them is an error.
+        assert_eq!(p.admission(&view(5)), Admission::Admit);
+        let first = shared.borrow().fault.clone().unwrap().to_string();
+        assert!(first.contains("request=5"), "{first}");
+        assert_eq!(p.admission(&view(6)), Admission::Admit);
+        let both = shared.borrow().fault.clone().unwrap().to_string();
+        assert!(both.starts_with(&first), "the first stays first: {both}");
+        assert!(both.contains("; then: "), "{both}");
+        assert!(both.contains("request=6"), "{both}");
+        // A third.
+        assert_eq!(p.admission(&view(7)), Admission::Admit);
+        let all = shared.borrow().fault.clone().unwrap().to_string();
+        assert!(
+            all.contains("request=5") && all.contains("request=6") && all.contains("request=7")
+        );
+        // A request the driver knows is no error and leaves the fault as it was.
+        shared.borrow_mut().know.known_len.insert(8, 10);
+        assert_eq!(p.admission(&view(8)), Admission::Admit);
+        assert_eq!(shared.borrow().fault.clone().unwrap().to_string(), all);
     }
 }

@@ -42,6 +42,10 @@ pub enum InvariantSite {
     CachedSnapshot = 10,
     /// A session was handed a receipt that does not continue its log.
     LogChain = 11,
+    /// The core answered an input with an output that input never gets: the
+    /// first number is the input's code, the second the output's (see
+    /// `machine::Session`).
+    UnexpectedOutput = 12,
 }
 
 impl InvariantSite {
@@ -64,6 +68,7 @@ impl InvariantSite {
             9 => InvariantSite::RequestMaps,
             10 => InvariantSite::CachedSnapshot,
             11 => InvariantSite::LogChain,
+            12 => InvariantSite::UnexpectedOutput,
             _ => return None,
         })
     }
@@ -81,6 +86,7 @@ impl InvariantSite {
             Some(InvariantSite::RequestMaps) => "request-maps",
             Some(InvariantSite::CachedSnapshot) => "cached-snapshot",
             Some(InvariantSite::LogChain) => "log-chain",
+            Some(InvariantSite::UnexpectedOutput) => "unexpected-output",
             None => "unknown",
         }
     }

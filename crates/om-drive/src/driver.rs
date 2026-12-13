@@ -27,7 +27,7 @@
 //! later call returns [`DriveError::Stopped`].
 
 use crate::config::{DriveConfig, EngineSpec};
-use crate::pipeline::{build_engine, Pipeline, Ran};
+use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
@@ -483,7 +483,20 @@ impl Driver {
 
     /// The text of the last whole-step failure, if any.
     pub fn last_failure(&self) -> Option<&str> {
-        self.pipe.last_failure.as_deref()
+        self.pipe.failures.back().map(|f| f.text.as_str())
+    }
+
+    /// The most recent plans the engine refused as a whole, oldest first, with
+    /// the engine's status and its own text for each (the text is in no log).
+    /// At most [`crate::MAX_FAILURES_KEPT`] are kept;
+    /// [`Driver::failures_lost`] counts the older ones.
+    pub fn failures(&self) -> &VecDeque<StepFailure> {
+        &self.pipe.failures
+    }
+
+    /// How many failures fell out of [`Driver::failures`].
+    pub fn failures_lost(&self) -> u64 {
+        self.pipe.failures_lost
     }
 
     /// Entries live in the regulator.

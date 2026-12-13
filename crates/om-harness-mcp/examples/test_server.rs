@@ -1,5 +1,9 @@
 //! A real, small MCP server over stdio, used by this crate's tests.
 //!
+//! It is an example target and not a shipped binary: a build of the crate or the
+//! workspace does not produce it, and it must not be installed. The tests build it
+//! (`tests/suite/common/mod.rs`) and run the program.
+//!
 //! It is a program the tests spawn, hash and talk to through the same client
 //! code a deployment uses. It serves four honest tools and, selected by
 //! `--mode NAME`, one specific misbehaviour at a time:

@@ -112,7 +112,7 @@ impl RuleId {
         match self {
             RuleId::S1 => "The substrate class is the operating system and CPU architecture the probe read; kernel certification is keyed by it.",
             RuleId::A1 => "The attention style is the set of mixers the layers use (global attention, sliding attention, gated-delta, Mamba2) and whether any feed-forward is a sparse MoE.",
-            RuleId::K1 => "A kernel set is eligible when its backend is compiled in, it accepts every layer and feed-forward kind in the model, and it holds a parity receipt for this substrate class.",
+            RuleId::K1 => "A kernel set is eligible when its backend is compiled in, it accepts every layer and feed-forward kind in the model, every attention layer states its query heads, attention scale and position scheme, and it holds a parity receipt for this substrate class.",
             RuleId::K2 => "Verifying may use the oracle. Serving needs a throughput-class set; with none eligible the answer is hole H-KERNEL-01, never the oracle.",
             RuleId::K3 => "K/V pages and state are stored in the chosen set's element type; a difference from the model's own type, or a model that states no type, is stated in the plan.",
             RuleId::T1 => "Edge worker threads = logical cores - 2 (one core for the engine's single worker thread, one for the planner thread), at least 1.",

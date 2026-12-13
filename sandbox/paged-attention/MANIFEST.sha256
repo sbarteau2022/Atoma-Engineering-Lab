@@ -1,7 +1,7 @@
-# Intake P2-33, stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# Intake stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
 # source: sbarteau2022/Rust-TS-Tokio-Inference-Engine
 # commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
-# verify: cd sandbox/paged-attention && grep -v '^#' MANIFEST.sha256 | shasum -a 256 -c
+# verify: cd paged-attention's parent path && shasum -a 256 -c MANIFEST.sha256 (skip comment lines)
+c7d52ff9f12996b216fdf0ea4674d9cbfad2fe7ab215231df5e04ee4ca960c8a  native/rt/rt_paged_attention.metal
 49436a0e5ce279fe55155adba8f59c56ccd1cdc5182d364b35e35a25a2b180b9  native/rt/rt_paged_sdpa.cpp
 3db8be33aca7edd15b8486ffb0cb62fbbeb099cb27f5180770bc9dee7f4e6409  native/rt/rt_paged_sdpa.h
-c7d52ff9f12996b216fdf0ea4674d9cbfad2fe7ab215231df5e04ee4ca960c8a  native/rt/rt_paged_attention.metal

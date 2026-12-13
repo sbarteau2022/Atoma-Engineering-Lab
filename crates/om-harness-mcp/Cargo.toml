@@ -19,6 +19,9 @@ sha2 = "0.10.9"
 # independent implementation in unit tests.
 serde_json = "1"
 
-[[bin]]
+# The test server is an example, not a binary: `cargo build` of this crate or
+# of the workspace does not produce it, and nothing installs it. The tests
+# build it (see tests/suite/common/mod.rs) and spawn the real program.
+[[example]]
 name = "om-mcp-test-server"
-path = "src/bin/test_server.rs"
+path = "examples/test_server.rs"

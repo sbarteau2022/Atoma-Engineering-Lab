@@ -94,6 +94,9 @@ enum Msg {
     },
     Cancel {
         request: u64,
+        /// Where the scheduler's answer goes. A dropped stream has no one to
+        /// answer; a client that cancels by ticket does.
+        ack: Option<Ack>,
     },
     Tick {
         now: u64,
@@ -226,8 +229,14 @@ impl Drop for TokenStream {
         if self.shared.lock().end.is_none() {
             // The same ordered ingress as every submit. If the driver thread
             // is gone the send fails and there is nothing left to cancel.
+            //
+            // No ack: nobody is waiting for it. The scheduler's answer is not
+            // lost with it: a refused cancel (the request ended first) is a
+            // `Refused` record in the decision log, and the stream's own
+            // outcome says how the request ended.
             let _ = self.tx.send(Msg::Cancel {
                 request: self.ticket,
+                ack: None,
             });
         }
     }
@@ -318,12 +327,24 @@ impl ServiceHandle {
         self.after_ack(id, shared, ack_rx)
     }
 
-    /// Cancels a request by ticket, on the ordered ingress. The request ends
-    /// with `FinishReason::Cancelled` unless it has ended already.
+    /// Cancels a request by ticket, on the ordered ingress, and waits for the
+    /// scheduler's answer. The request ends with `FinishReason::Cancelled`. A
+    /// ticket that is not live (it ended first, or never existed) or that is
+    /// already being finished is the scheduler's typed refusal, as
+    /// `SubmitError::Rejected(DriveError::Refused(..))`.
     pub fn cancel(&self, ticket: u64) -> Result<(), SubmitError> {
+        let (ack_tx, ack_rx) = sync_channel(1);
         self.tx
-            .send(Msg::Cancel { request: ticket })
-            .map_err(|_| SubmitError::Closed)
+            .send(Msg::Cancel {
+                request: ticket,
+                ack: Some(ack_tx),
+            })
+            .map_err(|_| SubmitError::Closed)?;
+        match ack_rx.recv() {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(SubmitError::Rejected(e)),
+            Err(_) => Err(SubmitError::Closed),
+        }
     }
 
     /// Advances the scheduler's logical clock, on the ordered ingress, and
@@ -338,6 +359,30 @@ impl ServiceHandle {
             Ok(Err(e)) => Err(SubmitError::Rejected(e)),
             Err(_) => Err(SubmitError::Closed),
         }
+    }
+}
+
+/// The text a panic carried, when it carried text.
+pub(crate) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "the panic carried no text".to_string()
+    }
+}
+
+/// What a joined driver thread says: its own result, or, if it panicked, a
+/// refusal that carries the panic's text.
+pub(crate) fn thread_end<T>(joined: std::thread::Result<Result<T, OmError>>) -> Result<T, OmError> {
+    match joined {
+        Ok(r) => r,
+        Err(payload) => Err(refuse(
+            "drive.service",
+            "the driver thread panicked",
+            format!("panic=\"{}\"", panic_text(payload.as_ref())),
+        )),
     }
 }
 
@@ -422,13 +467,17 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
                         }
                     }
                 }
-                Msg::Cancel { request } => match driver.cancel(request) {
-                    Ok(()) | Err(DriveError::Refused(_)) => {}
-                    Err(_) => {
+                Msg::Cancel { request, ack } => {
+                    let r = driver.cancel(request);
+                    let fatal = !matches!(r, Ok(()) | Err(DriveError::Refused(_)));
+                    if let Some(ack) = ack {
+                        answer(ack, r);
+                    }
+                    if fatal {
                         deliver(&mut driver, &mut sinks);
                         break 'serve;
                     }
-                },
+                }
                 Msg::Tick { now, ack } => {
                     let r = driver.tick(now);
                     let fatal = matches!(
@@ -532,17 +581,29 @@ impl Service {
                 join: Some(join),
             }),
             Ok(Err(e)) => {
-                let _ = join.join();
-                Err(e)
+                // The thread returns this same error right after sending it;
+                // anything else it says (a panic) is added, not dropped.
+                Err(match thread_end(join.join()) {
+                    Err(joined) if joined.to_string() != e.to_string() => refuse(
+                        "drive.service",
+                        "the driver thread refused to open and then ended otherwise",
+                        format!("open=\"{e}\", ended=\"{joined}\""),
+                    ),
+                    _ => e,
+                })
             }
-            Err(_) => {
-                let _ = join.join();
-                Err(refuse(
+            Err(_) => Err(match thread_end(join.join()) {
+                Err(joined) => refuse(
                     "drive.service",
                     "the driver thread ended before it was ready",
+                    format!("ended=\"{joined}\""),
+                ),
+                Ok(_) => refuse(
+                    "drive.service",
+                    "the driver thread ended before it was ready, without an error",
                     "",
-                ))
-            }
+                ),
+            }),
         }
     }
 
@@ -572,21 +633,128 @@ impl Service {
             mode,
             dir: dir.map(Path::to_path_buf),
         });
-        match join.join() {
-            Ok(r) => r,
-            Err(_) => Err(refuse("drive.service", "the driver thread panicked", "")),
-        }
+        thread_end(join.join())
     }
 }
 
 impl Drop for Service {
+    /// Cancels what is live and joins the thread. A drop cannot return the
+    /// thread's result; [`Service::shutdown`] does. What a client would have
+    /// learned from it, it has: every request that did not end got its
+    /// outcome, `DriverStopped` carrying the cause when the driver faulted.
     fn drop(&mut self) {
         if let Some(join) = self.join.take() {
+            // The thread may be gone already (a fault); then there is no one
+            // to message.
             let _ = self.handle.tx.send(Msg::Shutdown {
                 mode: ShutdownMode::Cancel,
                 dir: None,
             });
             let _ = join.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::TryRecvError;
+
+    fn spec() -> SubmitSpec {
+        SubmitSpec {
+            prompt: vec![1, 2, 3],
+            max_new_tokens: 2,
+            sampling: RequestSampling::Greedy,
+            stop_tokens: Vec::new(),
+            cache_salt: Vec::new(),
+            deadline: None,
+        }
+    }
+
+    fn handle(room: usize) -> (ServiceHandle, Receiver<Msg>) {
+        let (tx, rx) = sync_channel::<Msg>(room);
+        (
+            ServiceHandle {
+                tx,
+                next: Arc::new(AtomicU64::new(1)),
+            },
+            rx,
+        )
+    }
+
+    // Audit F6: the ingress is bounded and a full one is a typed answer, not a
+    // wait and not a drop. The integration test
+    // `backpressure_is_typed_at_the_ingress_and_at_the_queue` meets it through
+    // a racing driver thread; here the channel is full by construction.
+    #[test]
+    fn a_full_ingress_is_a_typed_refusal_that_sends_nothing() {
+        let (h, rx) = handle(1);
+        let filled =
+            h.tx.try_send(Msg::Cancel {
+                request: 99,
+                ack: None,
+            })
+            .is_ok();
+        assert!(filled);
+        assert_eq!(h.submit(spec()).err(), Some(SubmitError::IngressFull));
+        assert_eq!(h.submit(spec()).err(), Some(SubmitError::IngressFull));
+        // Only the message that was there is there: the refused submits left
+        // nothing behind, and nothing waited.
+        assert!(matches!(rx.try_recv(), Ok(Msg::Cancel { request: 99, .. })));
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        // With room again the same call goes in (it then waits for an answer
+        // no driver gives here, so it is checked on the channel, not awaited).
+        let h2 = h.clone();
+        let t = std::thread::spawn(move || h2.submit(spec()).err());
+        let Ok(Msg::Submit { ack, .. }) = rx.recv() else {
+            panic!("the submit did not arrive")
+        };
+        drop(ack);
+        assert_eq!(t.join().unwrap(), Some(SubmitError::Closed));
+        // A driver that is gone is Closed, not Full.
+        drop(rx);
+        assert_eq!(h.submit(spec()).err(), Some(SubmitError::Closed));
+    }
+
+    // Audit F18: a panic of the driver thread said only "panicked". Its text
+    // is the reason.
+    #[test]
+    fn a_panicked_driver_thread_is_a_refusal_that_carries_the_panic() {
+        let two = 2;
+        let formatted = std::thread::spawn(move || -> Result<(), OmError> {
+            panic!("the pool broke at page {two}")
+        })
+        .join();
+        let e = thread_end(formatted).unwrap_err().to_string();
+        assert!(
+            e.starts_with("drive.service: the driver thread panicked (panic=\""),
+            "{e}"
+        );
+        assert!(e.contains("the pool broke at page 2"), "{e}");
+
+        let plain = std::thread::spawn(|| -> Result<(), OmError> { panic!("plain text") }).join();
+        let e = thread_end(plain).unwrap_err().to_string();
+        assert!(e.contains("plain text"), "{e}");
+
+        let odd = std::thread::spawn(|| -> Result<(), OmError> {
+            std::panic::panic_any(5u32);
+        })
+        .join();
+        let e = thread_end(odd).unwrap_err().to_string();
+        assert!(e.contains("the panic carried no text"), "{e}");
+
+        // A thread that ended on its own error says that error, untouched; one
+        // that ended well says nothing.
+        let own = refuse("drive.service", "settling failed", "k=1");
+        let joined = std::thread::spawn({
+            let own = own.clone();
+            move || -> Result<u8, OmError> { Err(own) }
+        })
+        .join();
+        assert_eq!(thread_end(joined).unwrap_err().to_string(), own.to_string());
+        assert_eq!(
+            thread_end(std::thread::spawn(|| -> Result<u8, OmError> { Ok(3) }).join()).unwrap(),
+            3
+        );
     }
 }

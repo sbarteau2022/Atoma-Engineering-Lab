@@ -12,3 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-transduce = { path = "../om-transduce" }
+
+[dev-dependencies]
+# The real checkpoint configuration extracts, read the way a deployment reads
+# them, for the tests of rules that read model facts.
+om-discover = { path = "../om-discover" }
