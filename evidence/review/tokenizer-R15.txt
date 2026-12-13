@@ -1,0 +1,45 @@
+Independent review (R15) of the tokenizer submission (packet P2-23)
+Reviewed 2026-12-13. Subject: commit 2d29c80: crates/om-tokenizer/ (Cargo.toml, src/lib.rs, 189
+lines, tests/smoke.rs, 2 tests), the workspace member line and Cargo.lock. The reviewer did not
+write the submission.
+
+VERDICT
+Not accepted. The packet's done condition is not met, the intake it asks for first was not done,
+and the owner has since set a different design (see DIRECTION). The crate is kept, unchanged, as a
+parity reference outside the workspace: sandbox/tokenizer/reference/.
+
+DEFECTS
+T1  [S1] Done condition unmet. The packet asks that the token counts for the PR-BASE-1 prompts
+    equal what mlx-lm reported on Qwen3.5-0.8B (1,093 and 4,028). No test loads a real tokenizer
+    file; the two tests cover a missing file and a malformed one.
+T2  [S1] No intake. The packet says "intake first". The commit adds the Hugging Face `tokenizers`
+    crate 0.23 and with it 79 packages to the workspace lock (67 to 146) with no sandbox record, no
+    audit and no language certification (plan section 4.0: nothing is just pulled in).
+T3  [S1] `cargo fmt --all --check` fails on main with this commit. clippy is clean; 2 tests pass.
+T4  [S2] The chat template is read into a string and never rendered. `/v1/chat/completions` needs
+    the rendered prompt; a template that is held and not applied closes nothing of H-TOKENIZER-01.
+T5  [S2] Sixteen public names for three operations: five constructors on the type and five free
+    functions that all call `load`, four that all call `encode`, three that all count. No caller.
+T6  [S2] `decode` always skips special tokens (`decode(ids, true)`), with no way to ask otherwise
+    and nothing in the result that says tokens were left out. That is a silent drop.
+T7  [S2] The token ids leave as a bare Vec<u32>: no span kinds, no receipt of what was lost or
+    added (special tokens are added by default in `encode`). Nothing downstream can tell a system
+    span from a user turn.
+T8  [S3] The file is parsed as JSON once to "validate" it and then read again from disk by the
+    library; a comment in the code is an unfinished thought ("Write it to a temporary?"). No
+    Provenance line; refusals do not use the crate's field form; ONE_MIND.md and README untouched.
+
+WHAT IT IS GOOD FOR
+The `tokenizers` crate is the reference implementation of the checkpoint's own tokenization. Any
+tokenizer of ours has to produce the same ids on a pretrained checkpoint, so this wrapper is the
+reference side of a parity harness. That is what it now is.
+
+ACTION TAKEN (by the reviewer, 2026-12-13)
+Moved to sandbox/tokenizer/reference/ with its source and tests unchanged; only its Cargo.toml was
+rewritten, to make it a workspace of its own. The repository workspace and its Cargo.lock are back
+to what they were at f8ca701. fmt, clippy and the 118 workspace tests pass again.
+
+DIRECTION (owner, 2026-12-13)
+"think about the tokenizer and no json in the model boundary. its gotta be either sympletic or
+typed (or a combination of) IR. what I came up with before was a 'boundary semantic transducer'."
+The design is ONE_MIND.md section 3.4.6. P2-23 is replaced by packets P2-29 to P2-31.

@@ -1,0 +1,20 @@
+# The Hugging Face `tokenizers` crate behind a thin wrapper: the parity
+# reference for the boundary transducer (ONE_MIND.md §3.4.6), not a part of
+# the system. Submitted as a workspace crate (`crates/om-tokenizer`, packet
+# P2-23) and moved here unchanged apart from this file; see
+# `evidence/review/tokenizer-R15.txt`. It is its own workspace: the
+# repository's workspace never builds it, and nothing in the workspace
+# depends on it or on its 79 third-party packages.
+[workspace]
+
+[package]
+name = "om-tokenizer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Reference tokenizer for parity runs. Outside the model boundary and outside the workspace."
+
+[dependencies]
+om-ir = { path = "../../../crates/om-ir" }
+serde_json = "1"
+tokenizers = "0.23"
