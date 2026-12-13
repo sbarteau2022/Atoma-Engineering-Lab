@@ -182,3 +182,8 @@ The review accepted the sitting. There was no finding to apply to the run. Nothi
 The PR-M1-1 block was not edited. R-012 was not edited. Rows R-013 to R-016 are the four rows
 this review names. The one clause in section 3.4.5 is replaced with the sentence above. The
 at-most-58 and at-most-63 arithmetic is unchanged. P2-27 was not started.
+
+Before the push, origin/main gained its own ledger row R-013 (engine-shell cost after the F12
+change). Part 2's row numbers are left as the reviewer wrote them. The four rows are filed as
+R-014 (bandwidth), R-015 (probe), R-016 (parity) and R-017 (digests). Section 3.4.5 points at
+R-014, which is the bandwidth row.
