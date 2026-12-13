@@ -6,8 +6,8 @@
 //! IR-A-ADAPT-01 (ONE_MIND.md §4.6). The source file mirrors the whole
 //! header. This slice carries what model discovery builds: the layer, model,
 //! TPPE, injection, quantization and weights descriptors and their constants.
-//! The step, pool and result types join with the engine binding (packet
-//! P2-06).
+//! The pool, step and result types are here too, for the engine binding
+//! (`crate::engine`; packet P2-37).
 //!
 //! The source pinned each struct's size at compile time and nothing else, so
 //! two equally sized fields written in the wrong order would have passed.
@@ -53,6 +53,27 @@ pub const RT_DTYPE_F16: u32 = 3;
 
 pub const RT_INJECT_INPUT: u32 = 0;
 pub const RT_INJECT_AFTER_LAYER: u32 = 1;
+
+/// Status codes (`RT_OK` ... `RT_UNKNOWN_TICKET`).
+pub const RT_OK: i32 = 0;
+pub const RT_INVALID_ARGUMENT: i32 = 1;
+pub const RT_STALE_REF: i32 = 2;
+pub const RT_OUT_OF_PAGES: i32 = 3;
+pub const RT_BUSY: i32 = 4;
+pub const RT_NOT_READY: i32 = 5;
+pub const RT_UNSUPPORTED: i32 = 6;
+pub const RT_INTERNAL: i32 = 7;
+pub const RT_SHUTDOWN: i32 = 8;
+pub const RT_UNKNOWN_TICKET: i32 = 9;
+
+pub const RT_EXECUTOR_REFERENCE: u32 = 1;
+pub const RT_EXECUTOR_MLX: u32 = 2;
+
+pub const RT_MODE_DETERMINISTIC: u32 = 1;
+pub const RT_MODE_FAST: u32 = 2;
+
+pub const RT_SAMPLE_GREEDY: u32 = 0;
+pub const RT_SAMPLE_SEEDED: u32 = 1;
 
 /// Tensor naming: standard safetensors hybrid-MoE layout (`rt_abi.h`).
 pub const RT_TENSORS_SAFETENSORS_V1: u32 = 1;
@@ -159,6 +180,182 @@ pub struct rt_weights_desc {
     pub tie_embeddings: u32,
 }
 
+/// `rt_error`: a status and a NUL-terminated message.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_error {
+    pub status: i32,
+    pub message: [c_char; 256],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct rt_pool_desc {
+    pub page_tokens: u32,
+    pub page_count: u32,
+    pub host_page_count: u32,
+    pub snapshot_count: u32,
+    pub max_in_flight: u32,
+    pub executor: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct rt_engine_caps {
+    pub abi_version: u32,
+    pub layer_count: u32,
+    pub attention_layers: u32,
+    pub recurrent_layers: u32,
+    pub max_kv_heads: u32,
+    pub max_head_dim: u32,
+    pub page_tokens: u32,
+    pub page_count: u32,
+    pub snapshot_count: u32,
+    pub determinism_modes: u32,
+    pub max_in_flight: u32,
+    pub executor: u32,
+    pub page_bytes: u64,
+    pub snapshot_bytes: u64,
+    pub page_dtype: u32,
+    pub snapshot_dtype: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct rt_page_ref {
+    pub index: u32,
+    pub generation: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct rt_snapshot_ref {
+    pub index: u32,
+    pub generation: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct rt_embed_ref {
+    pub index: u32,
+    pub generation: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct rt_embed_span {
+    pub query_offset: u32,
+    pub rows: u32,
+    pub embed: rt_embed_ref,
+    pub embed_row: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct rt_sample_spec {
+    pub kind: u32,
+    pub temperature: f32,
+    pub top_p: f32,
+    pub top_k: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct rt_seq_plan {
+    pub seq_id: u64,
+    pub query_len: u32,
+    pub context_len: u32,
+    pub first_position: u32,
+    pub block_offset: u32,
+    pub block_count: u32,
+    pub flags: u32,
+    pub snapshot_in: rt_snapshot_ref,
+    pub snapshot_out: rt_snapshot_ref,
+    pub sample: rt_sample_spec,
+    pub draft_offset: u32,
+    pub draft_count: u32,
+    pub emit_logits: u32,
+    pub reserved: u32,
+    pub embed_offset: u32,
+    pub embed_count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_step_plan {
+    pub abi_version: u32,
+    pub mode: u32,
+    pub plan_id: u64,
+    pub seqs: *const rt_seq_plan,
+    pub seq_count: u32,
+    pub token_count: u32,
+    pub tokens: *const u32,
+    pub cu_seqlens: *const u32,
+    pub block_table: *const rt_page_ref,
+    pub block_table_len: u32,
+    pub draft_token_count: u32,
+    pub draft_tokens: *const u32,
+    pub embed_spans: *const rt_embed_span,
+    pub embed_span_count: u32,
+    pub reserved_v3: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct rt_seq_result {
+    pub seq_id: u64,
+    pub token_offset: u32,
+    pub token_count: u32,
+    pub accepted_drafts: u32,
+    pub status: i32,
+    pub snapshot_out: rt_snapshot_ref,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_step_result {
+    pub plan_id: u64,
+    pub status: i32,
+    pub seq_count: u32,
+    pub seqs: *mut rt_seq_result,
+    pub seq_capacity: u32,
+    pub token_capacity: u32,
+    pub tokens: *mut u32,
+    pub token_count: u32,
+    pub reserved: u32,
+    pub logits: *mut f32,
+    pub logits_capacity: u64,
+    pub logits_count: u64,
+    pub encode_ns: u64,
+    pub gpu_ns: u64,
+    pub receipt_sha256: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_step_detail {
+    pub ticket: u64,
+    pub prev_ticket: u64,
+    pub submit_ns: u64,
+    pub start_ns: u64,
+    pub exec_end_ns: u64,
+    pub done_ns: u64,
+    pub collect_ns: u64,
+    pub gap_ns: u64,
+    pub prev_callback_ns: u64,
+    pub submit_cost_ns: u64,
+    pub receipt_ns: u64,
+    pub gpu_ns: u64,
+    pub seq_count: u32,
+    pub failed_seqs: u32,
+    pub tokens_out: u32,
+    pub queue_depth: u32,
+    pub failure: rt_error,
+    pub reserved: u32,
+}
+
 // Size pins: equal to the RT_STATIC_ASSERT values in rt_abi.h.
 const _: () = {
     assert!(size_of::<rt_layer_desc>() == 64);
@@ -167,6 +364,19 @@ const _: () = {
     assert!(size_of::<rt_model_desc>() == 104);
     assert!(size_of::<rt_quant_rule>() == 16);
     assert!(size_of::<rt_weights_desc>() == 104);
+    assert!(size_of::<rt_error>() == 260);
+    assert!(size_of::<rt_pool_desc>() == 24);
+    assert!(size_of::<rt_engine_caps>() == 72);
+    assert!(size_of::<rt_page_ref>() == 8);
+    assert!(size_of::<rt_snapshot_ref>() == 8);
+    assert!(size_of::<rt_embed_ref>() == 8);
+    assert!(size_of::<rt_embed_span>() == 24);
+    assert!(size_of::<rt_sample_spec>() == 24);
+    assert!(size_of::<rt_seq_plan>() == 96);
+    assert!(size_of::<rt_step_plan>() == 88);
+    assert!(size_of::<rt_seq_result>() == 32);
+    assert!(size_of::<rt_step_result>() == 120);
+    assert!(size_of::<rt_step_detail>() == 376);
 };
 
 macro_rules! layout {
@@ -201,6 +411,38 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         quant_group_size, quant_bits, norm_eps, attn_output_gate, attn_qk_norm, moe_experts,
         moe_top_k, moe_intermediate, moe_shared_intermediate, moe_norm_topk_prob, gd_key_heads,
         gd_value_heads, gd_key_dim, gd_value_dim, gd_conv_kernel, tie_embeddings,
+    }
+    rt_error { status, message }
+    rt_pool_desc { page_tokens, page_count, host_page_count, snapshot_count, max_in_flight, executor }
+    rt_engine_caps {
+        abi_version, layer_count, attention_layers, recurrent_layers, max_kv_heads, max_head_dim,
+        page_tokens, page_count, snapshot_count, determinism_modes, max_in_flight, executor,
+        page_bytes, snapshot_bytes, page_dtype, snapshot_dtype,
+    }
+    rt_page_ref { index, generation }
+    rt_snapshot_ref { index, generation }
+    rt_embed_ref { index, generation }
+    rt_embed_span { query_offset, rows, embed, embed_row, reserved }
+    rt_sample_spec { kind, temperature, top_p, top_k, seed }
+    rt_seq_plan {
+        seq_id, query_len, context_len, first_position, block_offset, block_count, flags,
+        snapshot_in, snapshot_out, sample, draft_offset, draft_count, emit_logits, reserved,
+        embed_offset, embed_count,
+    }
+    rt_step_plan {
+        abi_version, mode, plan_id, seqs, seq_count, token_count, tokens, cu_seqlens, block_table,
+        block_table_len, draft_token_count, draft_tokens, embed_spans, embed_span_count,
+        reserved_v3,
+    }
+    rt_seq_result { seq_id, token_offset, token_count, accepted_drafts, status, snapshot_out }
+    rt_step_result {
+        plan_id, status, seq_count, seqs, seq_capacity, token_capacity, tokens, token_count,
+        reserved, logits, logits_capacity, logits_count, encode_ns, gpu_ns, receipt_sha256,
+    }
+    rt_step_detail {
+        ticket, prev_ticket, submit_ns, start_ns, exec_end_ns, done_ns, collect_ns, gap_ns,
+        prev_callback_ns, submit_cost_ns, receipt_ns, gpu_ns, seq_count, failed_seqs, tokens_out,
+        queue_depth, failure, reserved,
     }
 };
 
@@ -246,7 +488,8 @@ mod tests {
     fn the_mirror_has_the_layout_the_compiler_gave_the_header() {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
-        assert_eq!(header.len(), 77, "71 fields and 6 struct sizes");
+        assert_eq!(header.len(), LAYOUT.len());
+        assert_eq!(header.len(), 200, "177 fields and 23 struct sizes");
     }
 
     #[test]
@@ -264,7 +507,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=77, header=76)"
+             (rust=200, header=199)"
         );
     }
 }

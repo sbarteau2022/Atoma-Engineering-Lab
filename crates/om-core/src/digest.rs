@@ -1,0 +1,374 @@
+//! The digests of the persistent core, all SHA-256, each under its own
+//! domain string so that no two kinds of digest can collide.
+//!
+//! `om-ir` defines the bytes; this module hashes them. Every preimage starts
+//! with the scheme tag and one 0x00 byte. Integers are little-endian.
+//!
+//! | Digest | Scheme | Preimage after the tag and 0x00 |
+//! |---|---|---|
+//! | geometry | `om-core-geometry-digest-v1` | the canonical geometry bytes |
+//! | identity | `om-core-identity-digest-v1` | `weights`, `vocabulary`, `template`, `geometry digest`, canonical geometry bytes, element types, profile, adapter, each as `u64 length` then bytes |
+//! | page content | `om-core-page-content-v1` | `u64 length`, the page bytes |
+//! | page | `om-core-page-v1` | identity digest, page content digest |
+//! | state content | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
+//! | state | `om-core-state-v1` | identity digest, state content digest |
+//! | logits | `om-core-logits-v1` | `u32 rows`, `u32 vocab`, every logit of every row as its `f32` bits |
+//! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, restored pages, restored snapshots |
+//! | outputs | `om-core-outputs-v1` | `u32 count` and the output token ids |
+//! | step | none | the step's canonical encoding, which starts `om-core-step` |
+//! | request receipt | none | the request's canonical encoding, which starts `om-core-request` |
+//! | log link | `om-core-log-link-v1` | previous link, frame kind, digest, `u32` length and bytes of the measured part |
+//! | log start | `om-core-log-start-v1` | identity digest |
+//!
+//! The page digest is what the receipts carry. Its preimage contains the
+//! identity digest, so the same bytes under another identity are a different
+//! page (audit finding H2: the source's cache digest proved the numbers were
+//! the same, not that they belonged to the model about to read them).
+
+use om_ir::core::Geometry;
+use om_ir::core::{IdentityRecord, PageRef, RequestDeterministic, SamplingRule, StepDeterministic};
+use om_ir::harness::Digest32;
+use om_ir::OmError;
+use sha2::{Digest, Sha256};
+
+pub const GEOMETRY_DIGEST_SCHEME: &str = "om-core-geometry-digest-v1";
+pub const IDENTITY_DIGEST_SCHEME: &str = "om-core-identity-digest-v1";
+pub const PAGE_CONTENT_SCHEME: &str = "om-core-page-content-v1";
+pub const PAGE_SCHEME: &str = "om-core-page-v1";
+pub const STATE_CONTENT_SCHEME: &str = "om-core-state-content-v1";
+pub const STATE_SCHEME: &str = "om-core-state-v1";
+pub const LOGITS_SCHEME: &str = "om-core-logits-v1";
+pub const REQUEST_OPEN_SCHEME: &str = "om-core-request-open-v1";
+pub const OUTPUTS_SCHEME: &str = "om-core-outputs-v1";
+pub const LOG_LINK_SCHEME: &str = "om-core-log-link-v1";
+pub const LOG_START_SCHEME: &str = "om-core-log-start-v1";
+
+/// SHA-256 of `bytes`, nothing added.
+pub fn sha256(bytes: &[u8]) -> Digest32 {
+    Digest32(Sha256::digest(bytes).into())
+}
+
+fn tagged(scheme: &str) -> Sha256 {
+    let mut h = Sha256::new();
+    h.update(scheme.as_bytes());
+    h.update([0u8]);
+    h
+}
+
+fn put_bytes(h: &mut Sha256, bytes: &[u8]) {
+    h.update((bytes.len() as u64).to_le_bytes());
+    h.update(bytes);
+}
+
+fn finish(h: Sha256) -> Digest32 {
+    Digest32(h.finalize().into())
+}
+
+/// The digest of a geometry's canonical encoding. Refuses a geometry with an
+/// unknown field, which has none.
+pub fn geometry_digest(geometry: &Geometry) -> Result<Digest32, OmError> {
+    let bytes = geometry.encode()?;
+    let mut h = tagged(GEOMETRY_DIGEST_SCHEME);
+    h.update(&bytes);
+    Ok(finish(h))
+}
+
+/// The combined identity digest of a checked record.
+pub fn identity_digest(record: &IdentityRecord) -> Digest32 {
+    let p = record.parts();
+    let geometry = p
+        .geometry
+        .encode()
+        .expect("a checked identity record has a complete geometry");
+    let elements = p
+        .elements
+        .encode()
+        .expect("a checked identity record has complete element types");
+    let mut h = tagged(IDENTITY_DIGEST_SCHEME);
+    put_bytes(&mut h, &p.weights.0);
+    put_bytes(&mut h, &p.vocabulary.0);
+    put_bytes(&mut h, &p.template.0);
+    put_bytes(&mut h, &p.geometry_digest.0);
+    put_bytes(&mut h, &geometry);
+    put_bytes(&mut h, &elements);
+    put_bytes(&mut h, &p.profile.encode());
+    put_bytes(&mut h, &p.adapter.encode());
+    finish(h)
+}
+
+/// The digest of a page's bytes alone.
+pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
+    let mut h = tagged(PAGE_CONTENT_SCHEME);
+    put_bytes(&mut h, bytes);
+    finish(h)
+}
+
+/// The digest of a recurrent-state snapshot's bytes alone.
+pub fn state_content_digest(bytes: &[u8]) -> Digest32 {
+    let mut h = tagged(STATE_CONTENT_SCHEME);
+    put_bytes(&mut h, bytes);
+    finish(h)
+}
+
+pub(crate) fn page_digest(identity: Digest32, content: Digest32) -> Digest32 {
+    let mut h = tagged(PAGE_SCHEME);
+    h.update(identity.0);
+    h.update(content.0);
+    finish(h)
+}
+
+pub(crate) fn state_digest(identity: Digest32, content: Digest32) -> Digest32 {
+    let mut h = tagged(STATE_SCHEME);
+    h.update(identity.0);
+    h.update(content.0);
+    finish(h)
+}
+
+/// The digest over the logits of every row: `rows * vocab` floats, row after
+/// row, hashed as their bits. Refuses a slice of any other length.
+pub fn logits_digest(rows: u32, vocab: u32, logits: &[f32]) -> Result<Digest32, OmError> {
+    let expected = u64::from(rows) * u64::from(vocab);
+    if rows == 0 || vocab == 0 || logits.len() as u64 != expected {
+        return Err(OmError::Refused(format!(
+            "core.logits: the logits are not rows x vocab floats (rows={rows}, vocab={vocab}, \
+             expected={expected}, got={})",
+            logits.len()
+        )));
+    }
+    let mut h = tagged(LOGITS_SCHEME);
+    h.update(rows.to_le_bytes());
+    h.update(vocab.to_le_bytes());
+    for v in logits {
+        h.update(v.to_bits().to_le_bytes());
+    }
+    Ok(finish(h))
+}
+
+/// What a request is opened with. Its digest is step 0's `prev`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestOpen {
+    /// Assigned by the engine side; unique in one log.
+    pub request_id: u64,
+    pub prompt: Vec<u32>,
+    pub sampling: SamplingRule,
+    pub token_budget: u32,
+    pub time_budget_ms: u32,
+    /// Pages brought back from the store, each verified against the identity
+    /// before first use (`Identity::verify_page`).
+    pub pages_restored: Vec<PageRef>,
+    pub snapshots_restored: Vec<Digest32>,
+}
+
+/// The opening digest of a request under an identity.
+pub fn request_open_digest(identity: Digest32, open: &RequestOpen) -> Digest32 {
+    let mut h = tagged(REQUEST_OPEN_SCHEME);
+    h.update(identity.0);
+    h.update(open.request_id.to_le_bytes());
+    h.update(open.sampling.encode());
+    h.update(open.token_budget.to_le_bytes());
+    h.update(open.time_budget_ms.to_le_bytes());
+    h.update((open.prompt.len() as u32).to_le_bytes());
+    for t in &open.prompt {
+        h.update(t.to_le_bytes());
+    }
+    h.update((open.pages_restored.len() as u32).to_le_bytes());
+    for p in &open.pages_restored {
+        h.update(p.id.to_le_bytes());
+        h.update(p.digest.0);
+    }
+    h.update((open.snapshots_restored.len() as u32).to_le_bytes());
+    for s in &open.snapshots_restored {
+        h.update(s.0);
+    }
+    finish(h)
+}
+
+/// The digest of a request's output token ids.
+pub fn outputs_digest(tokens: &[u32]) -> Digest32 {
+    let mut h = tagged(OUTPUTS_SCHEME);
+    h.update((tokens.len() as u32).to_le_bytes());
+    for t in tokens {
+        h.update(t.to_le_bytes());
+    }
+    finish(h)
+}
+
+/// The digest of a step: SHA-256 of its deterministic canonical encoding. The
+/// measured part is not an input.
+pub fn step_digest(step: &StepDeterministic) -> Digest32 {
+    sha256(&step.encode())
+}
+
+/// The digest of a request receipt: SHA-256 of its deterministic canonical
+/// encoding.
+pub fn request_receipt_digest(request: &RequestDeterministic) -> Digest32 {
+    sha256(&request.encode())
+}
+
+/// The first link of a log, from its identity.
+pub(crate) fn log_start(identity: Digest32) -> Digest32 {
+    let mut h = tagged(LOG_START_SCHEME);
+    h.update(identity.0);
+    finish(h)
+}
+
+/// A frame's link: it covers the receipt digest and the measured bytes, so a
+/// stored time cannot be edited unnoticed even though the receipt digest does
+/// not cover it.
+pub(crate) fn log_link(prev: Digest32, kind: u8, digest: Digest32, measured: &[u8]) -> Digest32 {
+    let mut h = tagged(LOG_LINK_SCHEME);
+    h.update(prev.0);
+    h.update([kind]);
+    h.update(digest.0);
+    h.update((measured.len() as u32).to_le_bytes());
+    h.update(measured);
+    finish(h)
+}
+
+#[cfg(test)]
+mod tests {
+    //! The digests no caller outside the crate can reach, held to the same
+    //! standard as the public ones in `tests/digests.rs`: every bit of every
+    //! input, the boundaries between inputs, and a known answer computed by a
+    //! separate program from the layout in the module documentation
+    //! (`H(tag(scheme) + identity + content)`, and for the link
+    //! `H(tag(scheme) + prev + kind + digest + u32(len) + measured)`).
+    use super::*;
+    use std::collections::HashSet;
+
+    fn hex(d: Digest32) -> String {
+        d.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn ascending(from: u8) -> Digest32 {
+        let mut b = [0u8; 32];
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = from.wrapping_add(i as u8);
+        }
+        Digest32(b)
+    }
+
+    fn flipped(d: Digest32, bit: usize) -> Digest32 {
+        let mut b = d.0;
+        b[bit / 8] ^= 1 << (bit % 8);
+        Digest32(b)
+    }
+
+    fn distinct(what: &str, base: Digest32, others: &[Digest32]) {
+        let mut seen: HashSet<[u8; 32]> = HashSet::new();
+        seen.insert(base.0);
+        for (i, d) in others.iter().enumerate() {
+            assert!(seen.insert(d.0), "{what}: variant {i} repeats a digest");
+        }
+    }
+
+    #[test]
+    fn page_and_state_digests_depend_on_every_bit_of_both_inputs() {
+        for f in [page_digest, state_digest] {
+            let (id, content) = (ascending(0), ascending(32));
+            let base = f(id, content);
+            let mut variants = Vec::new();
+            for bit in 0..256 {
+                variants.push(f(flipped(id, bit), content));
+                variants.push(f(id, flipped(content, bit)));
+            }
+            // the two inputs exchanged
+            variants.push(f(content, id));
+            distinct("page or state digest", base, &variants);
+        }
+        assert_ne!(
+            page_digest(ascending(0), ascending(32)),
+            state_digest(ascending(0), ascending(32))
+        );
+    }
+
+    #[test]
+    fn log_start_depends_on_every_bit_of_the_identity() {
+        let id = ascending(0);
+        let variants: Vec<Digest32> = (0..256).map(|b| log_start(flipped(id, b))).collect();
+        distinct("log start", log_start(id), &variants);
+    }
+
+    #[test]
+    fn log_link_depends_on_every_bit_of_every_input() {
+        let (prev, digest) = (ascending(0), ascending(32));
+        let measured: Vec<u8> = b"measured\x01\x02".to_vec();
+        let base = log_link(prev, 7, digest, &measured);
+        let mut variants = Vec::new();
+        for bit in 0..256 {
+            variants.push(log_link(flipped(prev, bit), 7, digest, &measured));
+            variants.push(log_link(prev, 7, flipped(digest, bit), &measured));
+        }
+        for bit in 0..8 {
+            variants.push(log_link(prev, 7 ^ (1 << bit), digest, &measured));
+        }
+        for bit in 0..measured.len() * 8 {
+            let mut m = measured.clone();
+            m[bit / 8] ^= 1 << (bit % 8);
+            variants.push(log_link(prev, 7, digest, &m));
+        }
+        // the measured part cut short, lengthened, emptied
+        for n in 0..measured.len() {
+            variants.push(log_link(prev, 7, digest, &measured[..n]));
+        }
+        for extra in [0u8, 1] {
+            let mut m = measured.clone();
+            m.push(extra);
+            variants.push(log_link(prev, 7, digest, &m));
+        }
+        // the two digests exchanged
+        variants.push(log_link(digest, 7, prev, &measured));
+        distinct("log link", base, &variants);
+    }
+
+    /// Two variable-length inputs in a row: the bytes are the same, the cut is
+    /// not.
+    #[test]
+    fn a_length_prefix_separates_one_input_from_the_next() {
+        let hash = |parts: &[&[u8]]| {
+            let mut h = tagged("test-scheme");
+            for p in parts {
+                put_bytes(&mut h, p);
+            }
+            finish(h)
+        };
+        let base = hash(&[b"ab", b"c"]);
+        distinct(
+            "put_bytes",
+            base,
+            &[
+                hash(&[b"a", b"bc"]),
+                hash(&[b"abc", b""]),
+                hash(&[b"", b"abc"]),
+                hash(&[b"abc"]),
+                hash(&[b"c", b"ab"]),
+                hash(&[b"ab", b"c", b""]),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_unreachable_digests_match_an_independent_statement_of_the_layout() {
+        assert_eq!(
+            hex(page_digest(ascending(0), ascending(32))),
+            "0c3d1a3e4bab3a245bbd731dc2d3d5a8009051a5017e4e54612f674788ac368a"
+        );
+        assert_eq!(
+            hex(state_digest(ascending(0), ascending(32))),
+            "79545b16592d80b8eede203c58ca617df30d906fdd727f9cef429a5f271ebd9c"
+        );
+        assert_eq!(
+            hex(log_start(ascending(0))),
+            "6e8dbef61facd0db404ca1adf3edb3f1bc2a78edc71f8e6d1d4b105855bdcaf0"
+        );
+        assert_eq!(
+            hex(log_link(
+                ascending(0),
+                7,
+                ascending(32),
+                b"measured\x01\x02"
+            )),
+            "38267aa2acc7186c7b18fa8e8d31ad0b490de563e08196ed89dd57e0877e1101"
+        );
+    }
+}

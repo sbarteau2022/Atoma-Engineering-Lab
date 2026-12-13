@@ -1,0 +1,18 @@
+[package]
+name = "om-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The persistent model core's records: identity attached from bytes, sealed step and request receipts, a chained log verified against a held head, and a replay comparator."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-engine-sys = { path = "../om-engine-sys" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+om-discover = { path = "../om-discover" }

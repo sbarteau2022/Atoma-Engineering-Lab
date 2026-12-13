@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "C ABI bindings to native/rt. This slice: the hardware probe (rt_substrate_describe)."
+description = "C ABI bindings to native/rt: the hardware probe, the model and weights descriptors, and the engine shell with the CPU reference executor."
 build = "build.rs"
 
 # This is the one crate that crosses into C, so it cannot inherit the
