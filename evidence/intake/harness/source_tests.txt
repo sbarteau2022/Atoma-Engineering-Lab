@@ -1,0 +1,266 @@
+# IR-C-HAR-01 slice (a): the source's own tests, run on the sandbox copy, 2026-12-13. Output as printed; Compiling/Downloaded lines removed.
+# Host: darwin arm64 (M1, 8 GB). rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05).
+# Features that exist in Cargo.toml: default (empty), live-n3, live-map-plugin, synthetic-scaffold. Runs below use the default feature set unless stated.
+
+## 1. In place, inside the repository: does not build
+# cd sandbox/harness/research-grade-harness && CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-sandbox cargo test --locked --all-targets
+error: current package believes it's in a workspace when it's not:
+current:   /Users/alexbutkovich/dev/atoma-h1/sandbox/harness/research-grade-harness/Cargo.toml
+workspace: /Users/alexbutkovich/dev/atoma-h1/Cargo.toml
+
+this may be fixable by adding `sandbox/harness/research-grade-harness` to the `workspace.members` array of the manifest located at: /Users/alexbutkovich/dev/atoma-h1/Cargo.toml
+Alternatively, to keep it out of the workspace, add the package to the `workspace.exclude` array, or add an empty `[workspace]` table to the package's manifest.
+exit=101
+
+## 2. Same bytes, outside the repository (cp -R of sandbox/harness/research-grade-harness plus MANIFEST.sha256 to /Users/alexbutkovich/dev/targets/harness-sandbox-src; manifest verified there: 0 lines not OK)
+# cd /Users/alexbutkovich/dev/targets/harness-sandbox-src/research-grade-harness && CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-sandbox cargo test --locked --all-targets --no-fail-fast
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running unittests src/lib.rs (...)
+
+running 35 tests
+test capability::tests::deny_unknown_names_tool_and_families ... ok
+test capability::tests::family_edges_acyclic_and_roots_have_no_incoming ... ok
+test capability::tests::unknown_endpoint_is_rejected ... ok
+test capability::tests::cycle_is_detected ... ok
+test distill_judge::tests::fail_on_dropped_receipt ... ok
+test capability::tests::loads_six_nodes_two_families ... ok
+test capability::tests::resolve_hit_and_miss ... ok
+test capability::tests::gate_admits_known_and_denies_unknown ... ok
+test distill_judge::tests::fail_on_energy_range ... ok
+test distill_judge::tests::fail_on_role_sum ... ok
+test distill_judge::tests::fail_on_novelty_inflation ... ok
+test capability::tests::frozen_policy_denies_judge_family ... ok
+test distill_judge::tests::pass_on_balanced_run ... ok
+test distill_judge::tests::weight_mode_fanout_balances ... ok
+test distill_judge::tests::weight_mode_without_fanout_fails_loudly ... ok
+test distillation::tests::allocator_qwen40 ... ok
+test distillation::tests::allocator_sums_layers_and_budget ... ok
+test distillation::tests::cosh_gate_boundary ... ok
+test distillation::tests::live_pass_emits_l_minus_one_walks ... ok
+test distillation::tests::live_pass_no_walk_on_first_step ... ok
+test mcp_client::tests::envelope_helpers_behave ... ok
+test mission::tests::dry_run_passes_valid_plan ... ok
+test mission::tests::resume_does_not_rerun_passed_packets ... ok
+test mission::tests::run_mission_fails_closed_without_live_executor ... ok
+test receipt::tests::prior_accepts_pass_receipt_lines ... ok
+test receipt::tests::prior_ignores_bare_ids_and_non_pass ... ok
+test registry::tests::missing_entries_are_marked_not_live ... ok
+test registry::tests::registry_has_all_kinds ... ok
+test registry::tests::native_names_carry_no_vendor_or_path ... ok
+test sqlite_sink::tests::open_creates_empty_db_outside_worktree ... ok
+test sqlite_sink::tests::idempotent_rewrite_returns_original_seq ... ok
+test sqlite_sink::tests::record_chain_verifies_and_replays_in_order ... ok
+test sqlite_sink::tests::reopen_continues_chain_gaplessly ... ok
+test sqlite_sink::tests::replay_is_deterministic_and_side_effect_free ... ok
+test sqlite_sink::tests::tamper_is_detected_at_exact_seq ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/hardware_ppc.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/hardware_ppc_adopt.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/hardware_ppc_hard.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/rg_n3_wire.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/a14_run01.rs (...)
+
+running 1 test
+test a14_run01_determinism_50k ... FAILED
+
+failures:
+
+---- a14_run01_determinism_50k stdout ----
+
+thread 'a14_run01_determinism_50k' (488786) panicked at tests/a14_run01.rs:138:6:
+vault manifest must be readable for RUN-01: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a14_run01_determinism_50k
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test a14_run01`
+     Running tests/build_345.rs (...)
+
+running 10 tests
+test rag_real_vectors_cosine ... ok
+test session_chain_detects_tamper ... ok
+test dual_lane_same_contract ... ok
+test calibration_labels_and_twins ... ok
+test evaluator_operates_app_not_code ... ok
+test evolution_never_buys_pass_with_gate_relax ... ok
+test plugins_reversible_hot_swap ... ok
+test cpp_bridge_audit ... ok
+test superposition_holds_deliberation ... ok
+test session_chain_resume_fork_replay ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/engine_n3.rs (...)
+
+running 8 tests
+test live_daemon_dag_c_run01 ... ignored, requires live N3 hardware gate
+test live_joined_judging_merged_join ... ignored, requires live N3 hardware gate
+test live_n3_round_trip ... ignored, requires live N3 hardware gate
+test per_call_judging_stays_default ... ok
+test judge_output_pass_fail_missing_multi ... ok
+test spawn_missing_binary_fails_explained ... ok
+test sink_records_indexed_same_tool_calls ... ok
+test gate_denial_fails_packet_without_transport ... ok
+
+test result: ok. 5 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/implementation.rs (...)
+
+running 8 tests
+test hmr_gate ... ok
+test hear_coordination ... ok
+test engine_parallel_fails_closed_without_executor ... ok
+test temple_completeness_gate ... ok
+test governed_library_sid ... ok
+test register_probe_ranking_and_strike ... ok
+test engine_sequential_fails_closed_without_executor ... ok
+test mode_authorization_monotone ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/longtask_bench.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/map_plugin_live.rs (...)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pressure.rs (...)
+
+running 10 tests
+test plan_requires_judges ... ok
+test receipt_resume ... ok
+test judge_contains ... ok
+test active_inference_ranking ... ok
+test fpk_refuses ... ok
+test cache_exact_coverage ... ok
+test rsi_budget_enforced_no_record ... ok
+test rsi_dedup_fingerprint ... ok
+test rsi_keep_base_when_no_gain ... ok
+test rsi_leakage_blocks_adopt ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running benches/smoke.rs (...)
+hotloop N=2074 rust_scalar_us=243.3 cpp_batch_us=642.0 speedup=0.38x checksum=20157.217
+fep 1000 steps us=10137.0 final_bound=216.2204
+smoke done: hotloop + fep measured, see cargo test for gates
+error: 1 target failed:
+    `--test a14_run01`
+exit=101
+
+## 3. Same, plain cargo test (adds doc-tests), summary lines only
+# cargo test --locked --no-fail-fast
+     Running unittests src/lib.rs (...)
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/bin/hardware_ppc.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_adopt.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_hard.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/rg_n3_wire.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/a14_run01.rs (...)
+test a14_run01_determinism_50k ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/build_345.rs (...)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/engine_n3.rs (...)
+test live_daemon_dag_c_run01 ... ignored, requires live N3 hardware gate
+test live_joined_judging_merged_join ... ignored, requires live N3 hardware gate
+test live_n3_round_trip ... ignored, requires live N3 hardware gate
+test result: ok. 5 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/implementation.rs (...)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/longtask_bench.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_plugin_live.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/pressure.rs (...)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests rgah
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=101
+
+## 4. The failing test, run in place in the source clone at 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a (separate target dir, clone not modified: git status clean afterwards)
+# cd src-metahackathon/research-grade-harness && CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-source-check cargo test --locked --test a14_run01
+test a14_run01_determinism_50k ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.17s
+
+## 5. Feature synthetic-scaffold, outside copy, summary lines only
+# cargo test --locked --features synthetic-scaffold --no-fail-fast
+     Running unittests src/lib.rs (...)
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/bin/hardware_ppc.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_adopt.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/hardware_ppc_hard.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/rg_n3_wire.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/a14_run01.rs (...)
+test a14_run01_determinism_50k ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/build_345.rs (...)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/engine_n3.rs (...)
+test live_daemon_dag_c_run01 ... ignored, requires live N3 hardware gate
+test live_joined_judging_merged_join ... ignored, requires live N3 hardware gate
+test live_n3_round_trip ... ignored, requires live N3 hardware gate
+test result: ok. 5 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/implementation.rs (...)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/longtask_bench.rs (...)
+test longtask_40_packet_head_to_head ... ignored, historical synthetic scaffold; never acceptance evidence
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/map_plugin_live.rs (...)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/pressure.rs (...)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=101
+
+## Not run: --features live-n3 (needs HYPERMIND_MCP_BIN, an external hypermind-mcp binary), --features live-map-plugin (needs HYPERBOLIC_MAP_PLUGIN_BIN).
