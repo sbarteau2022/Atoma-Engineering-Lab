@@ -8,19 +8,25 @@
 //! real.
 
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
-use om_server::{intel, serve, EngineHandle, ServerConfig};
+use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use tokio::net::TcpListener;
 
-const USAGE: &str = "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N]
+const USAGE: &str =
+    "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800)
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
+  --tokenizer-dir read tokenizer.json, tokenizer_config.json and
+                  chat_template.jinja in DIR, once, at start; without it the
+                  text routes answer the hole H-TOKENIZER-01. A file the build
+                  does not implement stops the start and is named.
   intel           identify this machine, print what AtomaIntelligence resolves
                   for it and the hole behind everything it cannot resolve yet
   intel --model   read the checkpoint in DIR (config.json and the safetensors
@@ -44,12 +50,14 @@ enum Command {
     Serve {
         listen: SocketAddr,
         edge_threads: EdgeThreads,
+        tokenizer_dir: Option<PathBuf>,
     },
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
     let mut edge_threads = EdgeThreads::Auto;
+    let mut tokenizer_dir = None;
     let mut args = args.into_iter().peekable();
     if args.peek().map(String::as_str) == Some("intel") {
         args.next();
@@ -71,6 +79,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     },
                 };
             }
+            "--tokenizer-dir" => {
+                let v = args.next().ok_or("--tokenizer-dir needs a directory")?;
+                tokenizer_dir = Some(PathBuf::from(v));
+            }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -78,6 +90,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     Ok(Command::Serve {
         listen,
         edge_threads,
+        tokenizer_dir,
     })
 }
 
@@ -187,7 +200,7 @@ fn main() -> ExitCode {
     // probe answers with a hole, which is reported and does not stop the
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
-    let (listen, edge_threads) = match command {
+    let (listen, edge_threads, tokenizer_dir) = match command {
         Command::Help => unreachable!("handled above"),
         Command::Intel(None) => {
             print!("{}", intel::report(&machine, &accelerator));
@@ -210,7 +223,29 @@ fn main() -> ExitCode {
         Command::Serve {
             listen,
             edge_threads,
-        } => (listen, edge_threads),
+            tokenizer_dir,
+        } => (listen, edge_threads, tokenizer_dir),
+    };
+    // The tokenizer and the chat template are read before anything listens: a
+    // checkpoint this build cannot tokenize stops the start, naming why.
+    let text = match tokenizer_dir {
+        None => None,
+        Some(dir) => match TextEdge::load(&dir) {
+            Ok(edge) => {
+                eprintln!(
+                    "om-server: tokenizer and chat template loaded from {}",
+                    dir.display()
+                );
+                Some(Arc::new(edge))
+            }
+            Err(e) => {
+                eprintln!(
+                    "om-server: cannot load the tokenizer from {}: {e}",
+                    dir.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        },
     };
     let (threads, source) = match edge_threads {
         EdgeThreads::Auto => (
@@ -233,13 +268,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine, accelerator))
+    runtime.block_on(run(listen, machine, accelerator, text))
 }
 
 async fn run(
     listen: SocketAddr,
     machine: om_ir::substrate::Substrate,
     accelerator: intel::AcceleratorAnswer,
+    text: Option<Arc<TextEdge>>,
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -283,6 +319,7 @@ async fn run(
     let cfg = ServerConfig {
         machine: Some(machine),
         accelerator: Some(accelerator),
+        text,
         ..ServerConfig::default()
     };
     match serve(listener, engine, cfg, shutdown).await {
@@ -309,15 +346,29 @@ mod tests {
             parse(&[]),
             Ok(Command::Serve {
                 listen: default,
-                edge_threads: EdgeThreads::Auto
+                edge_threads: EdgeThreads::Auto,
+                tokenizer_dir: None
             })
         );
         assert_eq!(
             parse(&["--edge-threads", "3", "--listen", "0.0.0.0:9000"]),
             Ok(Command::Serve {
                 listen: "0.0.0.0:9000".parse().unwrap(),
-                edge_threads: EdgeThreads::Fixed(3)
+                edge_threads: EdgeThreads::Fixed(3),
+                tokenizer_dir: None
             })
+        );
+        assert_eq!(
+            parse(&["--tokenizer-dir", "/m/q"]),
+            Ok(Command::Serve {
+                listen: default,
+                edge_threads: EdgeThreads::Auto,
+                tokenizer_dir: Some("/m/q".into())
+            })
+        );
+        assert_eq!(
+            parse(&["--tokenizer-dir"]),
+            Err("--tokenizer-dir needs a directory".into())
         );
         assert_eq!(parse(&["intel"]), Ok(Command::Intel(None)));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));

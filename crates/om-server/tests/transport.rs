@@ -225,7 +225,7 @@ async fn engine_info_reports_the_machine_and_its_kernel_sets() {
 }
 
 #[tokio::test]
-async fn text_routes_are_the_tokenizer_hole() {
+async fn text_routes_with_no_tokenizer_loaded_are_the_tokenizer_hole() {
     let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
     for path in ["/v1/completions", "/v1/chat/completions"] {
         let resp = client(Version::HTTP_2)

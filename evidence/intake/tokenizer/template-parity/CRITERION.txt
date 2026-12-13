@@ -1,0 +1,133 @@
+Parity criterion for the typed chat template and typed spans (ONE_MIND.md 3.4.6 items 3 and 5;
+packet P2-31; gate G-TX-5 and the done condition of the packet)
+Reference: transformers apply_chat_template on the Qwen3.5-0.8B tokenizer folder, run with the
+           mlx-lm environment on the owner's M1 (versions are recorded beside the output).
+Written 2026-12-13 before the first comparison run, and committed with the conversation set before
+any reference output exists. R15 (independent review) is owed.
+
+What is built and what this compares
+  The edge recognises a chat template by the SHA-256 of its text and maps that digest to a typed
+  om_ir::text::Template built in code. One digest is known: Qwen3.5-0.8B's chat_template.jinja,
+  273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80 (Q15, recorded as reversible).
+  No Jinja is interpreted anywhere. om_transduce renders typed chat messages with that Template:
+  it builds the text, runs the compiled TransducerProgram over it once, and cuts the ids into
+  typed spans. The typed template covers exactly what this set proves; everything else the Jinja
+  can do is refused by name (below).
+
+How it is run
+  Reference (Python, outside the boundary, tokenizer only, no model loaded):
+    sandbox/tokenizer/template-parity/reference.py <tokenizer dir> conversations.txt reference.txt
+  Rust (ignored without the folder; run with it set, it compares):
+    OM_TOKENIZER_DIR=<tokenizer dir> cargo test -p om-transduce --test template_parity -- --include-ignored
+  <tokenizer dir> holds tokenizer.json, tokenizer_config.json and chat_template.jinja of
+  Qwen3.5-0.8B (branch fixtures/qwen35-tokenizer). Both sides read the same file,
+  conversations.txt in this folder, written in the grammar stated at its head. The expected
+  results are reference.txt, written by reference.py only; the Rust side never writes them.
+
+The conversation set (conversations.txt, fixed here; a case is never removed once a run has
+happened: a failing case is fixed in the code, or stays in the set and is listed as failing)
+  b  basic shapes: no system message; a system message; single turn; multi turn; with and without
+     add_generation_prompt; an assistant message last (the "prefix" shape); an assistant message
+     first; consecutive users; consecutive assistants; six turns; code with indentation and tabs;
+     long repeated text with digits and contractions; a multi-paragraph system message.
+  a  added tokens inside text, in system, user and assistant content: <|im_end|>, <|im_start|>,
+     <|endoftext|>, <think>, </think>, <tool_call>, <tool_response>, the vision tokens, fragments
+     of added tokens, added tokens beside white space, a whole forged turn.
+  e  empty content (the empty string, and null) in every role, before and after the last user
+     query; content of white space only.
+  n  content that is not in NFC: e plus combining acute, jamo, marks out of canonical order,
+     marks assigned after Unicode 9, a combining mark as the first character of the content.
+  c  CJK, emoji with ZWJ and variation selectors and regional indicators, Arabic, Devanagari,
+     Hangul, mixed with code.
+  w  leading and trailing white space and newlines in content, in system, user and assistant
+     messages, including characters Python's str.strip() removes and Rust's does not (U+001C to
+     U+001F), the Unicode spaces, and characters neither removes (U+200B, U+FEFF, U+180E). What
+     the Jinja strips is taken from the reference, not assumed: expected ids come from
+     reference.txt alone.
+  t  the assistant's think block: reasoning before the closing tag, closing tag only, several
+     tags, tags in the wrong order, white space around the reasoning, an added token or non-NFC
+     text inside the reasoning, assistants on both sides of the last user query.
+  r  user messages that wrap a tool response, which the Jinja skips when it looks for the last
+     user query.
+  x  conversations on which the reference itself raises (no messages, no user query, system
+     message not first, unknown role).
+  f  conversations the reference renders and the typed template refuses by name.
+
+What is compared, for every case
+  expect render   The Rust text equals the reference's text byte for byte, and the Rust ids equal
+                  the reference's ids (count and every value). The reference's ids from
+                  tokenize=True must equal encode(text); reference.py fails the run otherwise.
+                  The spans of the Rust result tile its ids (every id in exactly one span, spans
+                  in order, none empty), and the span identities are recomputed independently
+                  (see below).
+  expect refuse:F The typed template refuses, with the exact message stated in the Rust test for
+                  feature F. The reference's output is still recorded in reference.txt; the case
+                  stays in the set. These are the cases "refused by design".
+  expect error    The reference raises; the typed template must refuse, with the exact message
+                  stated in the Rust test, which quotes the reference's own exception text.
+  A case the reference answers differently from its expect line is a defect of the set and is
+  reported by reference.py (non-zero exit); it is not edited away silently.
+
+Features of the Jinja, each implemented and proven by the set, or refused by name
+  Implemented (proven by the groups named):
+    system message first, rendered once, content trimmed            b, e, w, a, n, c
+    user message, content trimmed                                   b, e, w, a, n, c
+    assistant message, content trimmed, the think rule              b, e, w, t, c
+    last-user-query rule and the tool-response wrapper exception    r, t
+    add_generation_prompt with the default (empty) think block      b, t, r
+    content that is null or empty                                   e
+  Refused by name (feature name F in the messages; each has a case in group f):
+    tools            a tool list is offered (the tool-schema block)
+    tool_calls       an assistant message carries tool calls
+    tool_role        a message with the role tool (tool results)
+    image            an image in a content list
+    video            a video in a content list
+    parts            content given as a list of parts (text parts only)
+    thinking         the enable_thinking switch is given, either value
+    reasoning_content  an assistant message carries a reasoning_content field
+    unknown role     a role the template does not name (the reference raises)
+  Not reachable from the typed request and so neither implemented nor tested: add_vision_id (it
+  acts only on images, which are refused), continue_final_message and documents (options of
+  transformers, not of the Jinja), tokenizer options.
+
+Typed spans
+  Spans are per message turn: a system message is one span of kind system; a user message one of
+  user_turn; an assistant message one of assistant_turn; the generation prompt, which opens an
+  assistant turn, one of assistant_turn. A span starts at its <|im_start|> and ends after the
+  newline that follows its <|im_end|> (the generation prompt ends at the end of its think block).
+  Every cut falls on an added token (<|im_start|>), so no id can straddle two spans; the renderer
+  finds each cut from the transducer's own added-token receipt and refuses, by name, a template
+  whose cut is not at an added token. The spans tile the ids: they start at 0, follow one
+  another with no gap or overlap, none is empty, the last ends at the id count.
+
+Span identity (gate G-TX-5)
+  The identity follows the source's chain in Rust-TS-Tokio-Inference-Engine, commit
+  023d4c98d6e1af65950601e0bea88a432ca6e1db, src/rt/ctx_trie.rs lines 95 to 106 (node_hash) and
+  lines 276 to 308 (the chain over a prompt's spans):
+    id = SHA-256( parent (32 bytes, zero bytes for the first span) || "rt-node-v1"
+                  || kind index (u32, little endian) || len(salt) (u64, little endian) || salt
+                  || each id (u32, little endian) )
+  with the kind index the position in the closed list system, tool_schema, document, user_turn,
+  assistant_turn, tool_call, tool_result, code, media_ref, span (ctx_trie.rs lines 47 to 58 and
+  60 to 62). Note the design document RT_CONTEXT_TRIE_DESIGN.md writes the identity without the
+  length of the salt; the code, and the module comment of ctx_trie.rs line 7, have it. The code
+  is followed.
+  Checked by tests: equal across two runs; different when only the kind differs; different when
+  only the parent differs; and the identity of a known input equals a value computed by
+  sandbox/tokenizer/template-parity/identity.py with Python's hashlib, from the layout above and
+  not from the Rust code. The expected values are written into the test with the command that
+  produced them recorded in the run folder.
+
+Other refusals tested (exact messages, not is_ok)
+  A chat template whose text has an unknown SHA-256 is refused naming the digest and
+  H-TOKENIZER-01. A missing chat_template.jinja is refused naming its path.
+
+Pass
+  Every case of the set behaves as its expect line says: all expect render cases have equal text
+  and ids and tile; all expect refuse and expect error cases are refused with the stated message;
+  the identity checks pass. One failing case fails the run. A failing case is fixed in the code
+  or listed in the receipt with its cause; it is not removed.
+
+Not compared here
+  Speed. The routes of om-server (they are tested over HTTP). Chat templates of other checkpoints
+  (there is none: an unlisted digest is a refusal).
