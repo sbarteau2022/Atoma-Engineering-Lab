@@ -1,0 +1,81 @@
+PR-M1-1, the preregistration for packet P2-24. Reviewed before any run under it.
+Reviewer: an agent that did not write the protocol. The reviewed text was the uncommitted draft.
+The reviewer did not run STREAM, the probe binary, cargo test, or --hash-weights.
+
+1. Verdict: not accepted as it stands.
+
+2. Findings
+
+S2. The rule that throws out a STREAM run matches text the program prints on every run, so a valid bandwidth can be discarded, or a timer-limited one kept, depending on which sentence a later reader follows.
+
+In ONE_MIND.md, PR-M1-1, arm (a): "If validation fails, or the program says the test is under 20 clock ticks, or `Number of Threads counted` is not 8, that is the result and the binary is not rebuilt and not run again. The ledger quotes the four printed rates." The reading line then says "Bandwidth has no pass line: the four printed rates are the result."
+
+In stream.c 5.10 the tick warning is not conditional. After printing `(= %d clock ticks)` it always prints "you are not getting at least 20 clock ticks per test." That sentence is advice. It is not a statement that this run was under 20 ticks. Read against the protocol's words, every run "says" the test is under 20 ticks, so the four rates are never the bandwidth. Read against "the four printed rates are the result," the rates are the bandwidth even when the integer on the clock-tick line is under 20, which is a timer-quantized rate and not the quantity the run rule asks for. Validation is the line `Solution Validates:` or `Failed Validation on array`.
+
+Exact change. Replace those two sentences with: "The four `Best Rate MB/s` figures are this machine's bandwidth only when the validation line begins `Solution Validates:`, the integer on the line `(= N clock ticks)` is at least 20, and `Number of Threads counted` is 8. The sentence `you are not getting at least 20 clock ticks per test` is printed on every run and is not that test. Otherwise the failure is the result, the four rates are quoted and are not the bandwidth, and the binary is not rebuilt and not run again. There is no pass threshold on the value of the rates."
+
+S2. The R-008 identity check is a cross product, so a file that is not the checkpoint named by that command can be labelled as the R-008 checkpoint. The digest then covers every weight file in the directory, not the one file the check names.
+
+In ONE_MIND.md, PR-M1-1, arm (c): "The file is the R-008 checkpoint when its size is 1,001,176,958 (8-bit) or 625,229,487 (4-bit) and its SHA-256 begins with `9a887c57` or `f5a0d9dd` and ends with `e656c` or `c5dd9e`, the abbreviations that row writes."
+
+R-008 pairs them: 8-bit is size 1,001,176,958 and `9a887c57…e656c`; 4-bit is size 625,229,487 and `f5a0d9dd…c5dd9e`. The sentence as written accepts any size with any of those prefixes and any of those suffixes. The 4-bit file therefore passes the check when it is the file read by the 8-bit command, and the ledger says it is the R-008 checkpoint. `Checkpoint::weights_digest` hashes every `*.safetensors` in the directory (`weight_files` in `crates/om-discover/src/checkpoint.rs`). The check looks only at `model.safetensors`. An extra weight file leaves the check passed and changes the digest. The abbreviated hash is the weakness the protocol already states ("R-008 does not record the full hash"); this finding is only the unpaired predicate and the single-file hole. The full `shasum` is still recorded, which is right.
+
+Exact change. Replace that sentence with: "For the 8-bit command, the file is the one R-008 names only when `model.safetensors` is the directory's only `*.safetensors`, its size is 1,001,176,958, and its SHA-256 begins with `9a887c57` and ends with `e656c`. For the 4-bit command, the only `*.safetensors` must be `model.safetensors`, size 625,229,487, beginning `f5a0d9dd` and ending `c5dd9e`. Any other combination fails the check. The raw output of each command is its full stdout and stderr." Leave the next sentence, that a failed check still computes the digest and the ledger says the file is not the one R-008 names.
+
+S2. "No other OpenMP variable is set" is not something the raw output can show, and a variable that leaves the thread count at 8 still changes the four rates.
+
+In ONE_MIND.md, PR-M1-1, arm (a): "No other OpenMP variable is set. The binary is executed once." The compile line sets only `OMP_NUM_THREADS=8`. libomp 22 also honors `OMP_PROC_BIND`, `OMP_PLACES`, `OMP_SCHEDULE`, `OMP_DYNAMIC`, and `KMP_AFFINITY`. Any of those can keep `Number of Threads counted = 8` and `Solution Validates` while the rates are the bandwidth of a pinned subset, which is not the eight-core run the array size was justified for. STREAM does not print those variables.
+
+Exact change. After "No other OpenMP variable is set." add: "Immediately before STREAM, record every environment variable whose name starts with `OMP_`, `KMP_`, or `GOMP_`. If any is set other than `OMP_NUM_THREADS`, record `ENV-INVALID` and do not run STREAM. `OMP_NUM_THREADS=8` is set on the command line and nowhere else."
+
+3. Checks that did not become findings
+
+STREAM_ARRAY_SIZE=20000000 meets the cited run rule. The caches named are 12,582,912 + 4,194,304 + 8,388,608 = 25,165,824 bytes. Four times that is 100,663,296 bytes, which is 12,582,912 doubles. The rule also requires at least 1,000,000 elements. 20,000,000 is above both. Per array that is 160,000,000 bytes, and 160,000,000 / 25,165,824 = 6.36 as written. Three arrays are 480,000,000 bytes. The same N still clears the rule if the 8 MB figure is dropped (the two L2s alone need 8,388,608 doubles) and if the system-level cache were twice what Wikipedia says (16,777,216 doubles). The 8 MB is used only to make N larger. It does not enter the printed rates. Using it is acceptable. Do not change N.
+
+The 8 MB citation is not an unmeasured input to the instrument. sysctl reporting no third level is what the protocol says, and the bandwidth result does not depend on the 8 MB except as the reason N is large.
+
+`-Xpreprocessor -fopenmp` is this compiler's real spelling, and it does not drop the pragmas. `/usr/bin/clang -fopenmp` returns `unsupported option '-fopenmp'`. The same compiler with `-Xpreprocessor -fopenmp` defines `_OPENMP 202011`. The unrun binary at `/tmp/om-p224/stream_compile_check` links `/opt/homebrew/opt/libomp/lib/libomp.dylib` and references `___kmpc_fork_call`, `___kmpc_for_static_init_8`, and `_omp_get_num_threads`. It was not executed. The compile line is the published source (`-O`, no `TUNED`, no `STREAM_TYPE`, no `NTIMES`, no `OFFSET`) plus `-DSTREAM_ARRAY_SIZE=`, which stream.c itself says may be set on the compile line without editing the file. That is not a tuned variant. The source hash `a52bae5e175bea3f7832112af9c085adab47117f7d2ce219165379849231692b` matches `/tmp/om-p224/stream.c`, and the file's id line is `$Id: stream.c,v 5.10 2013/01/17`.
+
+The source clone HEAD is `e2ef7dc5245bcd00abdec78bacff4f7a006b8f55`. The SHA-256 of `rt_metal4_tensorops.mm`, `rt_metal4_tensorops.h`, and `evidence/metal4/m1/probe_main.cc` match the three values in the protocol. The `.mm` includes only that header and system headers; the Metal sources are inside the hashed `.mm`. A different probe binary does not get through those checks plus the clean-tree rule. Do not add a second refuse sentence for the driver hash.
+
+The disclosure of the earlier compile, the `nm`, and the unrecorded `cargo test` is enough. None of those is written down as a rate, a `supported=` value, or a digest. The parity criterion was already in `evidence/intake/discover/parity/CRITERION.txt`. The unrecorded run did not set `OM_PARITY_OUT`, so it did not produce the trace this protocol keeps. `--hash-weights` is stated as not run. Section 11 says the same. Do not delete that paragraph.
+
+`om-freeze` (P0-07) is not built. The protocol's gate, a clean tree whose HEAD is the commit that introduced the block, is the rule that a measurement cannot start before the text is committed. Do not add a freeze-file step that cannot be run. The block is not that commit yet (`ONE_MIND.md` and `README.md` are modified; `evidence/metal4/` is untracked). That is what the gate is for. It is not itself a defect in the text.
+
+The parity crate's hardcoded differences match the 22 rows in `CRITERION.txt`, including the two D23 panics and the D24 fingerprint row. `sandbox/discover/src/rt/discover.rs` has 15 `#[test]` items, and `tests/parity.rs` has the one parity test. The protocol's "15 source tests, 1 parity test" matches the crate. The test checks `sandbox/discover/MANIFEST.sha256` before comparing.
+
+4. What the protocol already does that I could not break
+
+The result of arm (a) is the four printed `Best Rate MB/s` figures, not Triad alone and not a recomputed GB/s. `1.0E-06 * bytes / mintime` is 10^6 bytes per second, as the protocol says. "If the row mentions one, the arithmetic is the printed Triad rate divided by 1000, and it is labelled DERIVED" is a comparison with the §3.4.5 weight-read figure, and the protocol says it is not a substitute. Dividing by 1000 matches that figure's decimal gigabyte (the R-008 sizes divided by 10^9). Do not change the divisor to 1024.
+
+Arm (b) cannot come out as a timing. `probe_main.cc` calls `rt_metal4_probe` once and prints `supported`, `has_mtl_tensor`, `compiled_4_1`, and `error`. It does not call a bench function. `get_state` compiles pipelines and does not dispatch or print a duration. The bench sources and `run_m4_splitkv_bench.sh` are excluded.
+
+`supported=1` is the right gate for what P2-27 asks, given the rule that the metric is what the tool prints. In `get_state`, `supported` and `compiled_4_1` are set true only after the block-scaled matmul pipeline compiles, and a later MoE, split-kv, or GDN failure does not clear them. The header comment says the probe compiles all of the kernels. The protocol quotes that, says the decision is the printed field, and requires the other three lines and stderr beside it. Recomputing "all kernels compiled" would be a different quantity. A split-kv compile failure stays visible on stderr for the P2-27 author. Do not change the decision to something other than `supported=1`.
+
+Arm (c) is the packet's command. `OM_PARITY_OUT` writes `trace.txt` after the comparison and does not change pass or fail (`sandbox/discover/parity/tests/parity.rs`). `--offline` stops a download from changing the crate set; it does not change the assertions. Debug is what `cargo test` and `cargo run` do without `--release`, which is what the D23 panic cases require. The two digest commands are `intel --model DIR --hash-weights` with no other program flag, on both checkpoints R-008 names, and nothing is keyed on the digest. A refusal is not retried.
+
+The sitting is one order, arms do not overlap, and a low or high number is not a reason to repeat an arm. The arm (a) gate keeps the source script's three thresholds (mains, one-minute load average below 3.0, busiest process below 50 percent) and does not copy that script's `RT_BENCH_OWNER_OVERRIDE`. Waiting 60 seconds, at most 15 times, does not change the thresholds, and the wait happens before STREAM runs. Swap is recorded and is not a gate, which the protocol says on purpose; 480 MB is not a paging-sized run on 8 GB. Do not turn swap into a gate.
+
+The source engine clone was not modified. The two unrun binaries were not executed. `om-server intel --hash-weights` and `cargo test` were not run for this review.
+
+--------------------------------------------------------------------------------------------------
+CHECK OF THIS REVIEW, written by the author of the protocol after the review and before the commit
+--------------------------------------------------------------------------------------------------
+The three findings are fixed in the PR-M1-1 block, using the reviewer's sentences, before that
+block is committed. Nothing under the protocol has been run.
+
+- The clock-tick rule now keys off the integer on `(= N clock ticks)` and a validation line that
+  begins `Solution Validates:`. The advice sentence the program always prints is named as not the test.
+- The R-008 check is paired per command, and the directory must contain no other `*.safetensors`.
+- OpenMP, KMP, and GOMP variables are recorded immediately before STREAM, and any besides
+  `OMP_NUM_THREADS` is ENV-INVALID.
+
+Not changed, as the review said not to: the array size, the 8 MB figure's role, the OpenMP
+spelling, the decision `supported=1`, the debug build, `OM_PARITY_OUT`, `--offline`, and swap
+not being a gate.
+
+One addition the review could not see, because it was not in the working tree. While the review
+was being written, `origin/main` gained ledger row R-012, an earlier digest of the same two
+checkpoints with no raw output file. The disclosure paragraph is kept and extended to name R-012.
+The row is not edited. This protocol's digest is a new debug run, and the new ledger row says
+whether its hex equals R-012. It is not repeated in `--release`.
