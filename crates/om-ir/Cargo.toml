@@ -8,8 +8,3 @@ description = "Typed IR shared by every One Mind crate. This slice: errors and t
 
 [lints]
 workspace = true
-
-[dependencies]
-hex = "0.4"
-sha2 = "0.10.9"
-serde = { version = "1", features = ["derive"] }

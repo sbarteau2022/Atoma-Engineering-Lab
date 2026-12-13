@@ -72,7 +72,8 @@ F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every d
                  leases, chained receipts: S7 in ONE_MIND 3.4.1), which also makes the hash cost
                  constant, so no hardware SHA path was added for it. The source's real-model drivers
                  use page_tokens 16 (examples/rt_generate.rs, rt_moe_gates.rs), so this is the table
-                 size they run. The M1 figures after this change are owed.
+                 size they run. On the M1 after this change (timeline/m1.txt, ledger R-018): 107 to 108 us
+                 at 32,768, against 223 to 227 us before.
 F13 S3  ACCEPTED rt_page_pool / rt_snapshot_store / rt_embed_pool carry MLX storage inside
                  #ifdef RT_HAVE_MLX_EXECUTOR blocks. Those blocks were not touched: they cannot be
                  compiled in the sandbox, and an unbuilt edit is worse than a known structure. See I3.
@@ -100,7 +101,8 @@ F17 S3  FIXED    rt_complete_fn ran on the execution thread only, so a slow call
                  x86 host with the probe's cheap callback the hand-over made the gap between steps
                  13 to 90 us longer than inline (timeline/linux-x86_64.txt), so the mode pays only
                  when the callback is slower than a thread wake. Which mode the server uses is
-                 decided by the same probe on the M1, not assumed.
+                 decided by the same probe on the M1, not assumed. Read there (R-018): detached is equal
+                 or 1 to 7 us worse with the probe's callback, so the server stays on INLINE.
 
 F18 S1  FIXED    (found by the first M1 run) rt_substrate.cpp did not compile on macOS under -Werror:
                  copy_name was defined for every platform and used only in the Linux branch (unused

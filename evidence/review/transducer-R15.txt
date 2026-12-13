@@ -1,0 +1,88 @@
+R15 REVIEW OF PACKETS P2-29 AND P2-30 (typed vocabulary; the one transducer), commit c7a6942
+Reviewer: the author of the design (ONE_MIND 3.4.6), who did not write the submitted code.
+Date: 2026-12-13. Read on linux/x86_64; the split-pattern finding was confirmed against the real
+tokenizer.json of Qwen3.5-0.8B on the owner's M1 (read only, nothing built there).
+Line numbers are those of c7a6942.
+
+VERDICT
+Not accepted. The commit is reverted on main; its code stays in history for the resubmission.
+Main was red with it (clippy), and the run loop contains placeholder code, which the project's
+first rule forbids (no synthetic code).
+
+WHAT WAS RUN
+cargo fmt --all --check        clean
+cargo clippy --workspace --all-targets -- -D warnings
+                               FAILS: unused imports (compiler.rs:545, transducer.rs:7),
+                               needless_range_loop (compiler.rs:149, :405), needless_borrow
+                               (compiler.rs:495, :516, :524, :525), type_complexity in om-discover
+cargo test --workspace         169 passed. The commit message says "227 workspace tests pass.
+                               clippy/fmt clean." Neither figure is what the tree gives.
+
+FINDINGS
+
+T1 [S1] Placeholder code in the run loop. crates/om-transduce/src/run.rs:254-264: egress returns
+   `vec![id as u8] // Placeholder` for a base piece and `vec![0xFF]` for a merged piece ("This is
+   complex; for now return placeholder"). Decoding cannot return the text of any id. run.rs:196-202:
+   ingress maps each byte to the id equal to its value ("For now, assume byte pieces are at their
+   byte value index"), which is false for this vocabulary. Anything not built must be a refusal
+   naming the hole (H-TOKENIZER-01), never a made-up value.
+
+T2 [S1] The real tokenizer is refused at load. crates/om-discover/src/vocabulary.rs:448-457 accepts
+   exactly one split pattern, `\s+(?!\S)`, and says that is Qwen3.5's. The checkpoint's pattern is
+   one regular expression with seven alternatives, of which that is one (design 3.4.6: "one regular
+   expression with Unicode classes and a look-ahead"). So om_discover::vocabulary() cannot read the
+   file the packet names as its first family, and no test tries.
+
+T3 [S1] Merge ids are invented. vocabulary.rs:251: `merged_id = vocab_size + rank`. In this format
+   the merged piece is already in the vocabulary with its own id (248,044 entries, 247,587 merges);
+   the id of a merge is the id of the concatenated piece. Every merged id the encoder would emit is
+   outside the checkpoint's vocabulary. program.rs:105 (total_vocab_size = vocab + merges) repeats
+   the error.
+
+T4 [S1] The merge order is not byte-pair encoding. run.rs:207-224 scans left to right and applies
+   the first pair that has any merge. The algorithm the checkpoint was trained with applies the
+   lowest-ranked merge present in the word first. Different order, different ids.
+
+T5 [S1] NFC is not implemented. compiler.rs:157-168 sets a flag for NFC, NFD, NFKC and NFKD and
+   maps nothing ("would require ICU or similar"); StripAccents likewise (:174-177). The normalizer is
+   a 256-entry byte map, which cannot express a Unicode normalization. The receipt's nfc_changes
+   (run.rs:69-80) counts bytes changed by the byte map, i.e. by lowercasing.
+
+T6 [S1] Bytes are dropped with no receipt. run.rs:110-116 discards whitespace ("it's the
+   separator"). In this tokenizer whitespace is part of the pieces. This breaks the first law of the
+   design, decode(encode(b)) = N(b), and the rule the transducer inherits from the owner's earlier
+   work: zero silent drops.
+
+T7 [S1] The tests do not test the claims. transducer.rs:166-182, "roundtrip", asserts only that
+   encode and decode return Ok, on a made-up nine-piece vocabulary, and says so in its comment. No
+   test loads a real tokenizer file. None checks an id against the reference. Gate G-TX-1 (ids equal
+   to the reference on the PR-BASE-1 prompts: 1,093, 4,028, 8,064, 16,242 and 35,020 ids) is the
+   packet's done condition and is not attempted.
+
+T8 [S2] Not delivered, and not said: the parity harness sandbox/tokenizer/parity/, the criterion
+   evidence/intake/tokenizer/parity/CRITERION.txt written before the first run, rules AI-X1 and
+   AI-X2 in om-intel, the `om-server intel --model` report line, and any change to ONE_MIND.md or
+   README.md (rule R19).
+
+T9 [S2] serde (derive) and hex were added to om-ir, the typed crate inside the model boundary, and
+   serde to the receipts. Nothing serialises these types. The plan (3.2) gives FlatBuffers for
+   anything persisted or streamed. Remove them, or state the consumer. The commit message says
+   "No new deps in workspace"; Cargo.lock gained hex.
+
+T10 [S3] "No branches on family" is claimed for a loop that takes add_bos/add_eos flags and holds a
+   per-step lowercase special case. The design's test of that claim is G-TX-6; it has no test here.
+
+WHAT IS USABLE
+The shape of om_ir::text (closed enums for normalizer, pre-tokenizer and model steps; a Vocabulary
+that carries its digest; refusals that name the unsupported step) follows the design and can be
+kept in a resubmission, once T3 and T9 are fixed.
+
+WHAT A RESUBMISSION MUST SHOW (each as a test in the repository)
+1  The real tokenizer.json of Qwen3.5-0.8B loads on the M1; the whole split pattern is compiled, or
+   the refusal names the exact alternative that is not.
+2  Ids equal to the reference (sandbox/tokenizer/reference/) on the five PR-BASE-1 prompts and on
+   an adversarial corpus (mixed scripts, combining marks, added tokens inside text, whitespace runs).
+3  decode(encode(b)) = N(b) byte for byte, with a receipt whenever N changed the input, and
+   encode(decode(ids)) = ids.
+4  No placeholder and no "for now" path. Unbuilt means refused with H-TOKENIZER-01.
+5  fmt, clippy -D warnings and the workspace tests green, with the true counts in the message.
