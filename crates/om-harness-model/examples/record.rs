@@ -36,7 +36,9 @@
 //!   outputs, the summary), which replay reads;
 //! - `loop.log` and `loop.head`: the chained loop log and its head digest in
 //!   hex, which a later reader must hold to verify the log;
-//! - `run.txt`: the outcome and counts, and the result of the replay check.
+//! - `run.txt`: the outcome and counts, the result of the replay check, and
+//!   the words of each failed model call or tool dispatch (the log records
+//!   those by kind only).
 //!
 //! After the run it reads the log back against its head and replays it; both
 //! must succeed or the recorder exits non-zero. The loop's outcome (even a
@@ -293,10 +295,11 @@ fn run(args: Args) -> Result<(), String> {
     let mut clock = WallClock::new(args.cancel_file.clone());
     let mut tools = EnginePort::new(&engine);
 
-    let run = run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store)
-        .map_err(|e| format!("the loop could not run: {e}"))?;
+    let ran = run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store);
 
-    // The transcript: one pair per HTTP exchange, in order.
+    // The transcript: one pair per HTTP exchange, in order. It is written
+    // before the loop's own result is looked at, so a loop that could not
+    // run still leaves what was sent and received.
     let exchanges = port.take_exchanges();
     let mut sums = String::new();
     for (i, ex) in exchanges.iter().enumerate() {
@@ -323,6 +326,7 @@ fn run(args: Args) -> Result<(), String> {
         sums.push_str(&format!("{}  {meta_name}\n", sha256(meta.as_bytes())));
     }
     write(&out.join("transcript.sha256"), sums.as_bytes())?;
+    let run = ran.map_err(|e| format!("the loop could not run: {e}"))?;
 
     let head = run
         .log
@@ -365,6 +369,14 @@ fn run(args: Args) -> Result<(), String> {
         })
         .sum();
     text.push_str(&format!("failed_attempts: {failures}\n"));
+    // The words of each failure the chain records by kind only.
+    text.push_str(&format!("faults: {}\n", run.faults.len()));
+    for fault in &run.faults {
+        text.push_str(&format!(
+            "fault: turn={} site={:?} text={}\n",
+            fault.turn, fault.site, fault.text
+        ));
+    }
     write(&out.join("run.txt"), text.as_bytes())?;
     print!("{text}");
     println!("written under {}", out.display());

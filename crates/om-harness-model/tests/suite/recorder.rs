@@ -61,6 +61,7 @@ fn a_recorded_run_writes_the_transcript_the_log_and_the_store_and_they_agree() {
     assert!(run_txt.contains("tool_calls: 1"), "{run_txt}");
     assert!(run_txt.contains("http_exchanges: 2"), "{run_txt}");
     assert!(run_txt.contains("replay: the same chain"), "{run_txt}");
+    assert!(run_txt.contains("faults: 0\n"), "{run_txt}");
 
     // The shell really ran, in the work directory the recorder made.
     assert_eq!(
@@ -125,6 +126,14 @@ fn a_run_that_stops_for_a_reason_is_a_recorded_result_not_a_failure_of_the_recor
     let run_txt = std::fs::read_to_string(out.join("run.txt")).unwrap();
     assert!(run_txt.contains("outcome: ModelFailed(Auth)"), "{run_txt}");
     assert!(run_txt.contains("replay: the same chain"), "{run_txt}");
+    // The endpoint's own words for the failure are in run.txt, with the turn
+    // and the try; the log holds the kind only.
+    assert!(run_txt.contains("faults: 1\n"), "{run_txt}");
+    assert!(
+        run_txt.contains("fault: turn=1 site=ModelCall { attempt: 1 } text="),
+        "{run_txt}"
+    );
+    assert!(run_txt.contains("401"), "{run_txt}");
 }
 
 #[test]

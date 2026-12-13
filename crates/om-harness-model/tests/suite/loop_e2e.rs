@@ -15,8 +15,8 @@
 
 use super::common::*;
 use om_harness::{
-    replay_loop, run_loop, DirStore, Engine, EnginePort, Executor, LoopLog, LoopRun, ProcessConfig,
-    ProcessExecutor, ToolExecutor,
+    replay_loop, run_loop, DirStore, Engine, EnginePort, Executor, FaultSite, LoopLog, LoopRun,
+    ProcessConfig, ProcessExecutor, ToolExecutor,
 };
 use om_harness_mcp::{file_sha256, mcp_tool_id, McpConfig, McpStdio};
 use om_harness_model::{HttpConfig, HttpModelPort, WallClock};
@@ -340,6 +340,13 @@ fn a_busy_server_is_retried_by_the_loop_and_the_attempt_is_recorded() {
         t[0].failures,
         vec![ModelFailureKind::ServerError, ModelFailureKind::RateLimited]
     );
+    // Each failed try has the client's words beside the chain.
+    assert_eq!(run.faults.len(), 2);
+    for (fault, (attempt, status)) in run.faults.iter().zip([(1u32, "503"), (2, "429")]) {
+        assert_eq!(fault.turn, 1);
+        assert_eq!(fault.site, FaultSite::ModelCall { attempt });
+        assert!(fault.text.contains(status), "{}", fault.text);
+    }
     // Three requests went out for one turn, and they are the same request.
     assert_eq!(peer.request_body(1), peer.request_body(2));
     assert_eq!(peer.request_body(2), peer.request_body(3));

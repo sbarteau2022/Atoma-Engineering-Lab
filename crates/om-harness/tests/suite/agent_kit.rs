@@ -327,7 +327,7 @@ pub fn tools() -> Vec<ToolDecl> {
             offer: offer(
                 "counter",
                 vec![
-                    param("flag", ParamType::Bool, false),
+                    param("flag", ParamType::Bool, true),
                     param("n", ParamType::Int { lo: 0, hi: 100 }, true),
                 ],
             ),

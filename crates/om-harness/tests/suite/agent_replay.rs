@@ -60,6 +60,20 @@ fn a_run_replays_to_the_same_chain() {
     assert_eq!(again.outcome, run.outcome);
     assert_eq!(again.summary, run.summary);
     assert_eq!(again.tokens, run.tokens);
+    // The words of the one failed try are not in the chain. Replay has a
+    // fault at the same turn and site, and its text says it was recorded.
+    assert_eq!(run.faults.len(), 1);
+    assert_eq!(run.faults[0].text, "hand-built");
+    assert_eq!(again.faults.len(), 1);
+    assert_eq!(
+        (again.faults[0].turn, again.faults[0].site),
+        (run.faults[0].turn, run.faults[0].site)
+    );
+    assert!(
+        again.faults[0].text.starts_with("recorded failure"),
+        "{}",
+        again.faults[0].text
+    );
 }
 
 #[test]

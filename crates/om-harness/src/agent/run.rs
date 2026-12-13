@@ -60,6 +60,18 @@
 //! - A tool call's typed arguments and the `forward` bytes sent to the tool
 //!   server are produced together by the edge; the loop trusts that they
 //!   agree (the edge crate tests it).
+//! - A process tool's parameters become arguments as they are. A string the
+//!   model supplies may begin with `-` and be read by the program as an
+//!   option. The loop does not guess what a program takes for an option: the
+//!   plan's author ends the fixed arguments with `--` where the program
+//!   honours it, or names what to refuse in the deny list.
+//! - The log is built in memory and handed back when the run ends. An
+//!   `Intent` entry is minted before its call is made, which fixes the order
+//!   in the chain; it is not on disk before the call, so a process that dies
+//!   mid-run leaves no log. Writing each entry out as it is minted is the
+//!   caller's to add and is not built.
+//! - The words of a failure (a model port's detail, an executor's error) are
+//!   in [`LoopRun::faults`], beside the chain and not in it.
 
 use super::log::LoopLog;
 use super::ports::{Dispatched, ModelPort, RunControl, ToolPort};
@@ -99,6 +111,39 @@ pub struct LoopRun {
     /// `finish` claim, the bounded time summary, or the last assistant text
     /// beside a stop that is not a finish. Never a verdict.
     pub summary: Option<(SummaryLabel, Vec<u8>)>,
+    /// Why each failure happened, as the port or the executor said it. The
+    /// chain records a failure by its closed kind only, so that replay can
+    /// rebuild it; the words are here, beside the chain, for whoever reads
+    /// the run. See [`LoopFault`].
+    pub faults: Vec<LoopFault>,
+}
+
+/// The words of one failure the chain records only by kind.
+///
+/// Not part of the chain and not replayed: a replayed run carries faults at
+/// the same turns and sites, with the recorded ports' words in place of the
+/// live ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopFault {
+    /// The turn it happened in, from 1.
+    pub turn: u32,
+    pub site: FaultSite,
+    pub text: String,
+}
+
+/// Where in a turn a fault happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultSite {
+    /// The request of the turn has no encoding, so the model was not asked
+    /// (the chain records `Unrenderable`).
+    Request,
+    /// A try of the model call, from 1: the port's failure, or a reply that
+    /// has no encoding (the chain records the kind in `failures`).
+    ModelCall { attempt: u32 },
+    /// A call of the reply, from 0: the executor could not make it, or what
+    /// it gave back does not fit the call (the chain records
+    /// `ExecutorFailed`).
+    ToolCall { call: u32 },
 }
 
 /// What a turn decided about the run.
@@ -144,6 +189,7 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     same_fingerprints: u32,
     last_text: Vec<u8>,
     summary: Option<(SummaryLabel, Vec<u8>)>,
+    faults: Vec<LoopFault>,
 }
 
 /// Runs the plan to its one outcome.
@@ -209,6 +255,7 @@ pub fn run_loop<S: DeliverableStore + ?Sized>(
         same_fingerprints: 0,
         last_text: Vec::new(),
         summary: None,
+        faults: Vec::new(),
     };
     machine.run()
 }
@@ -236,7 +283,17 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             tool_calls: self.tool_calls,
             tokens: self.tokens,
             summary: self.summary,
+            faults: self.faults,
         })
+    }
+
+    /// Keeps the words of a failure the chain records by kind.
+    fn fault(&mut self, site: FaultSite, text: String) {
+        self.faults.push(LoopFault {
+            turn: self.turn_number(),
+            site,
+            text,
+        });
     }
 
     fn turn_number(&self) -> u32 {
@@ -376,7 +433,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let digest = self.store.put(&bytes)?;
                 Ok(Some((digest, bytes.len() as u64)))
             }
-            Err(_) => Ok(None),
+            Err(e) => {
+                self.fault(
+                    FaultSite::Request,
+                    format!("the request has no encoding: {e}"),
+                );
+                Ok(None)
+            }
         }
     }
 
@@ -399,15 +462,19 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             } else {
                 call_wall
             };
-            let kind = match self.model.complete(request, wall) {
+            let (kind, why) = match self.model.complete(request, wall) {
                 Ok(reply) => match reply.encode() {
                     Ok(bytes) => return Ok(CallEnd::Reply(Box::new(reply), bytes)),
-                    Err(_) => ModelFailureKind::Malformed,
+                    Err(e) => (
+                        ModelFailureKind::Malformed,
+                        format!("the reply has no encoding: {e}"),
+                    ),
                 },
-                Err(e) => e.kind,
+                Err(e) => (e.kind, e.detail),
             };
             failures.push(kind);
             let tried = failures.len() as u32;
+            self.fault(FaultSite::ModelCall { attempt: tried }, why);
             if !kind.retryable() || tried >= attempts.min(policy.max_attempts) {
                 return Ok(CallEnd::Gave(kind));
             }
@@ -808,14 +875,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
 
         match &decl.target {
             ToolTarget::Finish => {
-                let summary = values
-                    .iter()
-                    .find(|(n, _)| n.as_slice() == b"summary")
-                    .map(|(_, v)| match v {
-                        ArgValue::Str(s) => s.clone(),
-                        _ => Vec::new(),
-                    })
-                    .unwrap_or_default();
+                // `summary` is optional: absent is the empty claim. Present,
+                // the schema check above has passed it as a string.
+                let summary = match values.iter().find(|(n, _)| n.as_slice() == b"summary") {
+                    None => Vec::new(),
+                    Some((_, ArgValue::Str(s))) => s.clone(),
+                    Some((_, other)) => {
+                        return Err(refuse(
+                            "a finish summary passed the schema check and is not a string",
+                            format!("turn={}, call={index}, value={other:?}", self.turn_number()),
+                        ))
+                    }
+                };
                 let digest = self.store.put(&summary)?;
                 self.summary = Some((SummaryLabel::FinishClaim, summary));
                 let text = "ok";
@@ -825,19 +896,33 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 ))
             }
             ToolTarget::Process(process) => {
-                // Arguments after the fixed ones, one per supplied parameter,
-                // in the order of the declared parameters.
-                let mut supplied: Vec<Vec<u8>> = Vec::new();
-                for param in &decl.offer.params {
-                    let Some((_, value)) = values.iter().find(|(n, _)| *n == param.name) else {
-                        continue;
-                    };
+                // Arguments after the fixed ones: one per declared parameter,
+                // in the order of the declaration. The plan check makes every
+                // parameter of a process tool required and the schema check
+                // above has passed these values, so a parameter with no
+                // value, or a value of another type, is a broken rule of this
+                // crate and stops the run; it is never an empty argument.
+                let mut supplied: Vec<Vec<u8>> = Vec::with_capacity(decl.offer.params.len());
+                for (at, param) in decl.offer.params.iter().enumerate() {
+                    let value = values
+                        .iter()
+                        .find(|(n, _)| *n == param.name)
+                        .map(|(_, value)| value);
                     supplied.push(match (&param.ty, value) {
-                        (ParamType::Str { .. }, ArgValue::Str(s)) => s.clone(),
-                        (ParamType::Int { .. }, ArgValue::Int(n)) => n.to_string().into_bytes(),
-                        (ParamType::Bool, ArgValue::Bool(b)) => b.to_string().into_bytes(),
-                        // `check_schema` accepted the pair, so it is one of the above.
-                        _ => Vec::new(),
+                        (ParamType::Str { .. }, Some(ArgValue::Str(s))) => s.clone(),
+                        (ParamType::Int { .. }, Some(ArgValue::Int(n))) => {
+                            n.to_string().into_bytes()
+                        }
+                        (ParamType::Bool, Some(ArgValue::Bool(b))) => b.to_string().into_bytes(),
+                        (ty, other) => {
+                            return Err(refuse(
+                                "a process tool's parameter passed the checks and has no argument of its type",
+                                format!(
+                                    "turn={}, call={index}, param={at}, type={ty:?}, value={other:?}",
+                                    self.turn_number()
+                                ),
+                            ))
+                        }
                     });
                 }
                 let mut argv = process.fixed_args.clone();
@@ -904,6 +989,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 };
                 let dispatched = self.tools.call_process(&command, &budget);
                 self.after_dispatch(
+                    index,
                     id,
                     name,
                     argv_digest,
@@ -973,6 +1059,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 };
                 let dispatched = self.tools.call_tool(executor, &tool_call, &limits);
                 self.after_dispatch(
+                    index,
                     id,
                     name,
                     digest,
@@ -991,6 +1078,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     #[allow(clippy::too_many_arguments)]
     fn after_dispatch(
         &mut self,
+        index: u32,
         id: Digest32,
         name: Digest32,
         args: Digest32,
@@ -1013,8 +1101,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 text.to_string(),
             )
         };
+        let site = FaultSite::ToolCall { call: index };
         let done = match dispatched {
-            Dispatched::Failed(_) => return Ok(failed(shown::failed_text())),
+            Dispatched::Failed(e) => {
+                self.fault(site, e.to_string());
+                return Ok(failed(shown::failed_text()));
+            }
             Dispatched::Done(done) => done,
         };
         let fits = if is_tool {
@@ -1028,7 +1120,25 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 Ended::Exited(_) | Ended::Signaled | Ended::TimedOut | Ended::OutputLimit
             )
         };
-        if !fits || done.output.len() as u64 > bound {
+        if !fits {
+            self.fault(
+                site,
+                format!(
+                    "the executor's answer does not fit the kind of call (ended={:?}, kind={})",
+                    done.ended,
+                    if is_tool { "tool" } else { "process" }
+                ),
+            );
+            return Ok(failed(shown::failed_text()));
+        }
+        if done.output.len() as u64 > bound {
+            self.fault(
+                site,
+                format!(
+                    "the executor gave back more bytes than the bound it was given (len={}, max_output_bytes={bound})",
+                    done.output.len()
+                ),
+            );
             return Ok(failed(shown::failed_text()));
         }
         let output = self.store.put(&done.output)?;

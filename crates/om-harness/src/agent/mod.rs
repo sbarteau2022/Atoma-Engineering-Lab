@@ -33,4 +33,4 @@ pub(crate) mod shown;
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{Dispatched, EnginePort, ModelError, ModelPort, Reading, RunControl, ToolPort};
 pub use replay::replay_loop;
-pub use run::{run_loop, LoopRun};
+pub use run::{run_loop, FaultSite, LoopFault, LoopRun};

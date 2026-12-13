@@ -66,6 +66,7 @@
 //! tool      = name:bytes (1 ..= 64)  description:bytes (<= 1024, UTF-8)
 //!             param_count:u32 (<= 32)  param*  (strictly ascending by name)  target
 //! param     = name:bytes (1 ..= 64)  type  description:bytes (<= 512, UTF-8)  required:bool
+//!             (required is true for every param of a process tool)
 //! type      = 0x01 string max_bytes:u32 (1 ..= 1 MiB)
 //!           | 0x02 integer lo:i64 hi:i64 (lo <= hi)  | 0x03 boolean
 //! target    = 0x01 finish
@@ -360,7 +361,9 @@ pub enum Confinement {
 
 /// A tool that runs one fixed program. The model supplies typed parameters;
 /// each becomes one argument after the fixed ones, in the order of the
-/// parameters, with no shell in between.
+/// parameters, with no shell in between. Because the arguments are
+/// positional, every parameter of a process tool is required: a plan that
+/// declares an optional one is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessTool {
     /// An absolute path.
@@ -782,6 +785,21 @@ fn check_tool(index: usize, tool: &ToolDecl) -> Result<(), Broken> {
         }
         ToolTarget::Tool(_) => {}
         ToolTarget::Process(p) => {
+            // Arguments are positional: the n-th parameter is the n-th
+            // argument after the fixed ones. An optional parameter left out
+            // would move every later one, so there is none.
+            if let Some((at, optional)) = tool
+                .offer
+                .params
+                .iter()
+                .enumerate()
+                .find(|(_, param)| !param.required)
+            {
+                return Err(broken(
+                    "a process tool has an optional parameter (its arguments are positional, so every parameter is required)",
+                    format!("tool={index}, param={at}, name={}", shown(&optional.name)),
+                ));
+            }
             if p.program.first() != Some(&b'/') || p.program.len() > MAX_PROCESS_FIELD_BYTES {
                 return Err(broken(
                     "a process tool's program is not an absolute path of at most 4096 bytes",
@@ -2095,9 +2113,10 @@ pub enum EntryKind {
         elapsed_millis: u64,
         cancelled: bool,
     },
-    /// Written before a call that has a side effect is made, so a crash leaves
-    /// evidence that the call was about to be made. `args` is as in
-    /// [`CallRecord`].
+    /// Minted before a call that has a side effect is made, so the chain
+    /// holds that the call was about to be made ahead of what it gave back.
+    /// A crash leaves that evidence only where the holder of the log writes
+    /// each entry out as it is minted. `args` is as in [`CallRecord`].
     ///
     /// ```text
     /// 0x03 turn:u32 call:u32 executor:digest (not zero) dispatch args:digest
@@ -3046,6 +3065,16 @@ mod tests {
                 "a required finish summary",
                 |p| p.tools[0].offer.params[0].required = true,
                 "the finish tool takes at most",
+            ),
+            (
+                "an optional process parameter",
+                |p| {
+                    p.tools[2]
+                        .offer
+                        .params
+                        .push(param("arg", ParamType::Bool, false))
+                },
+                "a process tool has an optional parameter",
             ),
             (
                 "a relative program",

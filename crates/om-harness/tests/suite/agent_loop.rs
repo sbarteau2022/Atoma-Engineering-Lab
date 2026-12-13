@@ -5,7 +5,7 @@
 
 use super::agent_kit::*;
 use super::common::sha;
-use om_harness::{run_loop, Engine, EnginePort, LoopRun, ModelError};
+use om_harness::{run_loop, Engine, EnginePort, FaultSite, LoopFault, LoopRun, ModelError};
 use om_ir::harness::{Capability, CapabilitySet, Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, Message,
@@ -780,6 +780,15 @@ fn retryable_failures_are_retried_with_doubling_waits_and_recorded() {
         [InputPoint::AfterWait(1), InputPoint::AfterWait(2)]
     );
     assert_eq!(model.requests.len(), 3);
+    // The port's words for each failed try are beside the chain.
+    assert_eq!(
+        run.faults,
+        [1u32, 2].map(|attempt| LoopFault {
+            turn: 1,
+            site: FaultSite::ModelCall { attempt },
+            text: "hand-built failure".to_string(),
+        })
+    );
 }
 
 #[test]
@@ -844,6 +853,17 @@ fn a_reply_that_cannot_be_encoded_is_a_malformed_failure_not_a_pass() {
     assert_eq!(
         run.outcome,
         LoopOutcome::ModelFailed(ModelFailureKind::Malformed)
+    );
+    // Why it has no encoding is kept, with the try it was.
+    assert_eq!(run.faults.len(), 1);
+    assert_eq!(run.faults[0].turn, 1);
+    assert_eq!(run.faults[0].site, FaultSite::ModelCall { attempt: 1 });
+    assert!(
+        run.faults[0]
+            .text
+            .starts_with("the reply has no encoding: "),
+        "{}",
+        run.faults[0].text
     );
 }
 
@@ -955,6 +975,8 @@ fn an_answer_past_the_tools_output_bound_is_an_executor_failure() {
         Disposition::ExecutorFailed { .. }
     ));
     assert_eq!(run.tool_calls, 1, "the call was dispatched and counted");
+    assert_eq!(run.faults.len(), 1, "{:?}", run.faults);
+    assert_eq!(run.faults[0].site, FaultSite::ToolCall { call: 0 });
 }
 
 #[test]
@@ -1227,6 +1249,16 @@ fn an_executor_that_fails_is_recorded_and_fed_back_without_ending_the_run() {
         "error: the executor could not make the call"
     );
     assert_eq!(run.outcome, LoopOutcome::Finished);
+    // The model is shown the fixed text; the executor's own words are kept
+    // beside the chain, with the turn and the call.
+    assert_eq!(
+        run.faults,
+        [LoopFault {
+            turn: 1,
+            site: FaultSite::ToolCall { call: 0 },
+            text: "the server closed the pipe".to_string(),
+        }]
+    );
 }
 
 #[test]
@@ -1250,6 +1282,16 @@ fn an_answer_that_does_not_fit_the_kind_of_call_is_an_executor_failure() {
         turns(&run)[0].calls[0].disposition,
         Disposition::ExecutorFailed { .. }
     ));
+    assert_eq!(
+        run.faults,
+        [LoopFault {
+            turn: 1,
+            site: FaultSite::ToolCall { call: 0 },
+            text:
+                "the executor's answer does not fit the kind of call (ended=Exited(0), kind=tool)"
+                    .to_string(),
+        }]
+    );
     // An answer past the grant's bound too.
     let mut model = HandBuilt::replies(vec![calling(vec![remote_call("c1")]), finish_reply()]);
     let mut tools = HandBuiltTools::returning(exec, &"z".repeat(1001));
@@ -1266,6 +1308,15 @@ fn an_answer_that_does_not_fit_the_kind_of_call_is_an_executor_failure() {
         turns(&run)[0].calls[0].disposition,
         Disposition::ExecutorFailed { .. }
     ));
+    assert_eq!(
+        run.faults,
+        [LoopFault {
+            turn: 1,
+            site: FaultSite::ToolCall { call: 0 },
+            text: "the executor gave back more bytes than the bound it was given (len=1001, max_output_bytes=1000)"
+                .to_string(),
+        }]
+    );
 }
 
 #[test]
@@ -1447,10 +1498,38 @@ fn a_value_exactly_at_its_declared_limit_is_accepted_and_one_past_is_not() {
     // largest integer, the smallest, a string of exactly the limit.
     let at_limit = "a".repeat(200);
     for (call, ok) in [
-        (native("c1", "counter", &[("n", ArgValue::Int(100))]), true),
-        (native("c1", "counter", &[("n", ArgValue::Int(0))]), true),
-        (native("c1", "counter", &[("n", ArgValue::Int(-1))]), false),
-        (native("c1", "counter", &[("n", ArgValue::Int(101))]), false),
+        (
+            native(
+                "c1",
+                "counter",
+                &[("flag", ArgValue::Bool(false)), ("n", ArgValue::Int(100))],
+            ),
+            true,
+        ),
+        (
+            native(
+                "c1",
+                "counter",
+                &[("flag", ArgValue::Bool(false)), ("n", ArgValue::Int(0))],
+            ),
+            true,
+        ),
+        (
+            native(
+                "c1",
+                "counter",
+                &[("flag", ArgValue::Bool(false)), ("n", ArgValue::Int(-1))],
+            ),
+            false,
+        ),
+        (
+            native(
+                "c1",
+                "counter",
+                &[("flag", ArgValue::Bool(false)), ("n", ArgValue::Int(101))],
+            ),
+            false,
+        ),
         (native("c1", "echo", &[("text", s(&at_limit))]), true),
         (
             native("c1", "echo", &[("text", s(&format!("{at_limit}a")))]),

@@ -27,7 +27,9 @@
 //! - It cannot continue a cut-off run live: a log with no `Close` is refused.
 //!   Resuming here means replaying a finished ledger, not extending one.
 //! - The text of a failed model call and of an executor failure are not in the
-//!   chain, so they are not replayed (they are in the run's error report).
+//!   chain, so they are not replayed: the live run has them in
+//!   [`LoopRun::faults`]. The run replay returns has a fault at each of the
+//!   same turns and sites, and its text says that it was recorded.
 
 use super::log::LoopLog;
 use super::ports::{Dispatched, ModelError, ModelPort, Reading, RunControl, ToolPort};
@@ -64,7 +66,10 @@ impl ModelPort for RecordedModel {
     ) -> Result<ModelReply, ModelError> {
         match self.answers.pop_front() {
             Some(Ok(reply)) => Ok(reply),
-            Some(Err(kind)) => Err(ModelError::new(kind, "recorded failure")),
+            Some(Err(kind)) => Err(ModelError::new(
+                kind,
+                "recorded failure: the words of the live failure are not in the chain",
+            )),
             None => {
                 self.fault.get_or_insert_with(|| {
                     "the loop asked the model more often than the log records".to_string()
@@ -289,8 +294,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                             }
                         }
                         Disposition::ExecutorFailed { dispatch, executor } => {
-                            let failed =
-                                Dispatched::Failed(refuse("the executor failed", "recorded"));
+                            let failed = Dispatched::Failed(refuse(
+                                "the executor failed: the words of the live failure are not in the chain",
+                                "recorded",
+                            ));
                             match dispatch {
                                 Dispatch::Process => {
                                     steps.push_back(Step::ResolveProcess(Ok(*executor)));

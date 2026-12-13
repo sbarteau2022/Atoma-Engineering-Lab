@@ -13,7 +13,7 @@
 //! endpoint reported. The port takes it from the operator
 //! ([`HttpConfig::context_window`], stated and recorded as such) or asks
 //! `GET <base>/v1/models` and reads, from the entry whose `id` is the model
-//! (or from the only entry), the first of `max_model_len` (vLLM),
+//! and from no other entry, the first of `max_model_len` (vLLM),
 //! `context_length`, `context_window`, `max_context_length`, `n_ctx`, looked
 //! for in the entry and in its `meta` object. Finding none leaves the window
 //! unreported and the run refuses to open, saying so.
@@ -129,14 +129,13 @@ const WINDOW_KEYS: [&str; 5] = [
 pub fn window_from_models(body: &[u8], model: &str) -> Option<u32> {
     let root = json::parse(body).ok()?;
     let data = root.get("data")?.value.as_array()?;
-    let entry = data
-        .iter()
-        .find(|e| {
-            e.get("id")
-                .and_then(|m| m.value.as_str())
-                .is_some_and(|id| id == model)
-        })
-        .or_else(|| if data.len() == 1 { data.first() } else { None })?;
+    // Only the entry of this model: the window of another model the server
+    // also lists (or lists alone) says nothing about this one.
+    let entry = data.iter().find(|e| {
+        e.get("id")
+            .and_then(|m| m.value.as_str())
+            .is_some_and(|id| id == model)
+    })?;
     let find = |node: &json::Node| {
         WINDOW_KEYS.iter().find_map(|key| {
             node.get(key)

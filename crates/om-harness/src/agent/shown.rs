@@ -131,8 +131,8 @@ pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bou
     }
 }
 
-/// The executor was asked and could not do it. The cause is in the run's
-/// error report, not here: what the model is shown must be derivable from the
+/// The executor was asked and could not do it. The cause is in
+/// [`super::LoopRun::faults`], not here: what the model is shown must be derivable from the
 /// chain alone, or replay could not reproduce it.
 pub(crate) fn failed_text() -> &'static str {
     "error: the executor could not make the call"
