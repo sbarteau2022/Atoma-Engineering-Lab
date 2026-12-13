@@ -1,0 +1,328 @@
+//! Executors: what actually runs a packet's command.
+//!
+//! The trait is sealed. An engine's Pass receipt says "an executor ran this
+//! command and the judges accepted what came back"; that is only worth
+//! something if every executor really runs the command. The old harness
+//! accepted any process that answered one well-formed line (audit finding
+//! X1). Here the executors are the ones in this crate, each tested against
+//! real programs.
+//!
+//! [`ProcessExecutor`] is the one real implementation. It spawns the packet's
+//! program with its arguments directly (`std::process::Command`, never a
+//! shell string), with a cleared environment plus exactly the variables it was
+//! configured with, no stdin and no stderr, and reads stdout.
+//!
+//! # Identity, scheme `om-harness-process-executor-v1`
+//!
+//! SHA-256 over: the scheme text, one 0x00 byte, the working directory as
+//! `u32 length + bytes`, the number of environment entries as `u32`, each
+//! entry as key and value (each `u32 length + bytes`), and the output limit as
+//! `u64` little-endian. Changing how a process is spawned (stdin, stderr,
+//! signal handling) takes a new scheme text, so two identities are equal only
+//! if the same behaviour was configured.
+//!
+//! # What the wall budget does and does not bound
+//!
+//! The call returns when the process has exited and closed its stdout, or when
+//! the budget runs out, whichever is first. At the deadline the process is
+//! killed (SIGKILL) and reaped. A process the command started and left running
+//! is not killed: the harness has no process-group control, and does not claim
+//! one. Such a process can hold stdout open, so the call returns at the
+//! deadline without waiting for the pipe, and the output is what had arrived.
+
+use crate::sealed::Sealed;
+use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
+use om_ir::OmError;
+use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Hashed first in a process executor's identity; it names the scheme.
+pub const PROCESS_EXECUTOR_SCHEME: &str = "om-harness-process-executor-v1";
+
+/// The most output bytes a process executor may be configured to keep.
+pub const MAX_OUTPUT_LIMIT: u64 = 1 << 30;
+
+/// How often the wait loop looks at the process and the clock.
+const POLL: Duration = Duration::from_millis(2);
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("harness.exec: {what} ({detail})"))
+}
+
+fn shown(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
+}
+
+/// What running a command gave: how it ended and what it wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Execution {
+    pub ended: Ended,
+    /// Standard output. At most the executor's output limit.
+    pub output: Vec<u8>,
+}
+
+/// Something that runs a packet's command. Sealed; see the module docs.
+pub trait Executor: Sealed {
+    /// A digest of everything about this executor that can change a result.
+    /// Never all zero: that value is how a receipt says no executor ran.
+    fn identity(&self) -> Digest32;
+
+    /// Runs `command` for at most `budget.wall_millis`. A command that ran and
+    /// ended badly is an `Ok(Execution)`; `Err` means it could not be run.
+    fn execute(&self, command: &Command, budget: &Budget) -> Result<Execution, OmError>;
+}
+
+/// How a [`ProcessExecutor`] spawns processes.
+#[derive(Clone, Debug)]
+pub struct ProcessConfig {
+    /// The directory every command runs in. Absolute, and it must exist.
+    pub working_dir: PathBuf,
+    /// The whole environment of the command, in this order. Nothing is
+    /// inherited. Keys are non-empty, hold no `=` and no NUL, and are unique.
+    pub env: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The most stdout bytes kept, 1 ..= [`MAX_OUTPUT_LIMIT`]. A process that
+    /// writes more is killed.
+    pub max_output_bytes: u64,
+}
+
+/// Runs a packet's command as a child process.
+#[derive(Debug)]
+pub struct ProcessExecutor {
+    config: ProcessConfig,
+    identity: Digest32,
+}
+
+impl ProcessExecutor {
+    /// Checks the configuration and derives the identity. Refuses a working
+    /// directory that is relative or not a directory, a bad environment entry,
+    /// and an output limit of 0 or above [`MAX_OUTPUT_LIMIT`].
+    pub fn new(config: ProcessConfig) -> Result<ProcessExecutor, OmError> {
+        if !config.working_dir.is_absolute() {
+            return Err(refuse(
+                "the working directory is not absolute",
+                format!("dir={}", config.working_dir.display()),
+            ));
+        }
+        if !config.working_dir.is_dir() {
+            return Err(refuse(
+                "the working directory is not a directory",
+                format!("dir={}", config.working_dir.display()),
+            ));
+        }
+        if config.max_output_bytes == 0 || config.max_output_bytes > MAX_OUTPUT_LIMIT {
+            return Err(refuse(
+                "the output limit is outside its range",
+                format!(
+                    "max_output_bytes={}, allowed=1..={MAX_OUTPUT_LIMIT}",
+                    config.max_output_bytes
+                ),
+            ));
+        }
+        for (at, (key, value)) in config.env.iter().enumerate() {
+            let bad = if key.is_empty() {
+                Some("the key is empty")
+            } else if key.contains(&b'=') || key.contains(&0) {
+                Some("the key holds '=' or NUL")
+            } else if value.contains(&0) {
+                Some("the value holds NUL")
+            } else if config.env[..at].iter().any(|(earlier, _)| earlier == key) {
+                Some("the key occurs twice")
+            } else {
+                None
+            };
+            if let Some(why) = bad {
+                return Err(refuse(
+                    "an environment entry is not usable",
+                    format!("entry={at}, key={}, why={why}", shown(key)),
+                ));
+            }
+        }
+        let identity = identity_of(&config);
+        Ok(ProcessExecutor { config, identity })
+    }
+}
+
+fn put_field(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u32).to_le_bytes());
+    hasher.update(bytes);
+}
+
+fn identity_of(config: &ProcessConfig) -> Digest32 {
+    let mut hasher = Sha256::new();
+    hasher.update(PROCESS_EXECUTOR_SCHEME.as_bytes());
+    hasher.update([0u8]);
+    put_field(&mut hasher, config.working_dir.as_os_str().as_bytes());
+    hasher.update((config.env.len() as u32).to_le_bytes());
+    for (key, value) in &config.env {
+        put_field(&mut hasher, key);
+        put_field(&mut hasher, value);
+    }
+    hasher.update(config.max_output_bytes.to_le_bytes());
+    Digest32(hasher.finalize().into())
+}
+
+/// Kills the child and reaps it. Refuses, naming the cause, if the kill or
+/// the wait failed; a wait is only made after a kill that succeeded, so it
+/// cannot hang on a process that was not stopped.
+fn stop(child: &mut Child, program: &[u8]) -> Result<(), OmError> {
+    child.kill().map_err(|e| {
+        refuse(
+            "cannot kill the process",
+            format!("program={}, error=\"{e}\"", shown(program)),
+        )
+    })?;
+    child.wait().map(|_| ()).map_err(|e| {
+        refuse(
+            "cannot reap the killed process",
+            format!("program={}, error=\"{e}\"", shown(program)),
+        )
+    })
+}
+
+impl Sealed for ProcessExecutor {}
+
+impl Executor for ProcessExecutor {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn execute(&self, command: &Command, budget: &Budget) -> Result<Execution, OmError> {
+        let program = command.program.as_slice();
+        if program.first() != Some(&b'/') {
+            return Err(refuse(
+                "the program path is not absolute",
+                format!("program={}", shown(program)),
+            ));
+        }
+        if budget.wall_millis == 0 || budget.wall_millis > MAX_WALL_MILLIS {
+            return Err(refuse(
+                "the wall budget is outside its range",
+                format!(
+                    "wall_millis={}, allowed=1..={MAX_WALL_MILLIS}",
+                    budget.wall_millis
+                ),
+            ));
+        }
+        let mut child = std::process::Command::new(OsStr::from_bytes(program))
+            .args(command.args.iter().map(|a| OsStr::from_bytes(a)))
+            .current_dir(&self.config.working_dir)
+            .env_clear()
+            .envs(
+                self.config
+                    .env
+                    .iter()
+                    .map(|(k, v)| (OsStr::from_bytes(k), OsStr::from_bytes(v))),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| {
+                refuse(
+                    "the program cannot be started",
+                    format!("program={}, error=\"{e}\"", shown(program)),
+                )
+            })?;
+        let started = Instant::now();
+        let Some(mut stdout) = child.stdout.take() else {
+            stop(&mut child, program)?;
+            return Err(refuse(
+                "the process has no stdout pipe",
+                format!("program={}", shown(program)),
+            ));
+        };
+
+        let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>();
+        let reader = thread::Builder::new().spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match stdout.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        // If nobody is listening the run is already over.
+                        tx.send(Err(e)).ok();
+                        break;
+                    }
+                }
+            }
+        });
+        if let Err(e) = reader {
+            stop(&mut child, program)?;
+            return Err(refuse(
+                "cannot start the thread that reads the output",
+                format!("program={}, error=\"{e}\"", shown(program)),
+            ));
+        }
+
+        // At most 24 hours, so this cannot overflow the clock.
+        let deadline = started + Duration::from_millis(budget.wall_millis);
+        let limit = self.config.max_output_bytes as usize;
+        let mut output: Vec<u8> = Vec::new();
+        let mut status = None;
+        let mut closed = false;
+        let ended = loop {
+            if closed {
+                thread::sleep(POLL);
+            } else {
+                match rx.recv_timeout(POLL) {
+                    Ok(Ok(chunk)) => {
+                        let room = limit - output.len();
+                        if chunk.len() > room {
+                            output.extend_from_slice(&chunk[..room]);
+                            stop(&mut child, program)?;
+                            break Ended::OutputLimit;
+                        }
+                        output.extend_from_slice(&chunk);
+                    }
+                    Ok(Err(e)) => {
+                        stop(&mut child, program)?;
+                        return Err(refuse(
+                            "cannot read the process output",
+                            format!("program={}, error=\"{e}\"", shown(program)),
+                        ));
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => closed = true,
+                }
+            }
+            if status.is_none() {
+                match child.try_wait() {
+                    Ok(found) => status = found,
+                    Err(e) => {
+                        stop(&mut child, program)?;
+                        return Err(refuse(
+                            "cannot poll the process",
+                            format!("program={}, error=\"{e}\"", shown(program)),
+                        ));
+                    }
+                }
+            }
+            if let (Some(exit), true) = (status, closed) {
+                break match exit.code() {
+                    Some(code) => Ended::Exited(code),
+                    None => Ended::Signaled,
+                };
+            }
+            if Instant::now() >= deadline {
+                if status.is_none() {
+                    stop(&mut child, program)?;
+                }
+                break Ended::TimedOut;
+            }
+        };
+        Ok(Execution { ended, output })
+    }
+}

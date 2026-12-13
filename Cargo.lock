@@ -317,6 +317,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-harness"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2",
+]
+
+[[package]]
 name = "om-intel"
 version = "0.1.0"
 dependencies = [

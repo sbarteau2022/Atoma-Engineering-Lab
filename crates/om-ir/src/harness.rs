@@ -232,6 +232,15 @@ pub struct Packet {
 
 /// An ordered list of packets that has passed every rule in the module
 /// documentation. The fields are private: an unchecked plan cannot exist.
+///
+/// A struct literal is refused by the compiler:
+///
+/// ```compile_fail,E0451
+/// use om_ir::harness::{Packet, Plan};
+/// fn unchecked(packets: Vec<Packet>) -> Plan {
+///     Plan { packets }
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     packets: Vec<Packet>,
