@@ -1,0 +1,729 @@
+//! One run, four logs, one manifest; and the check that they agree.
+//!
+//! A run directory holds five files:
+//!
+//! | File | Content | Head |
+//! |---|---|---|
+//! | `inputs.log` | the scheduler's input log (`om_sched::InputLog`) | [`RunHeads::input`] |
+//! | `decisions.log` | the scheduler's decision log (`om_sched::DecisionLog`) | [`RunHeads::decision`] |
+//! | `core.log` | the persistent core's step and request receipts (`om_core::CoreLog`) | [`RunHeads::core`] |
+//! | `regulator.log` | the regulator's receipts (`om_regulator::RegulatorLog`) | [`RunHeads::regulator`] |
+//! | `manifest.bin` | [`RunManifest`], below | its own digest |
+//!
+//! # The manifest's encoding
+//!
+//! Integers are little endian.
+//!
+//! ```text
+//! manifest = "om-drive-run-manifest" (21 bytes)  version:u16 (=1)
+//!            input_head:32  decision_head:32  core_head:32  regulator_head:32
+//!            identity_digest:32
+//!            sched_policy_digest:32  regulator_policy_digest:32
+//!            regulator_mode:u8 (1 off, 2 shadow, 3 acting)
+//!            ms_per_tick:u32
+//!            inputs:u64  decisions:u64  core_entries:u64  regulator_receipts:u64
+//!            digest:32
+//! digest   = SHA-256( "om-drive-run-manifest-digest-v1" 0x00 || every byte before it )
+//! ```
+//!
+//! The digest is the manifest's own hash: it is what the caller keeps and
+//! hands to [`verify_run`]. Swapping two heads, or changing any byte, changes
+//! the digest. A manifest has no per-record positions: a refusal about it
+//! names the check that failed and the offset at which the check was made
+//! (the trailing digest), not the byte that was changed.
+//!
+//! # Verification
+//!
+//! [`verify_run`] trusts nothing the directory says about itself. It checks
+//! the manifest against the digest the caller holds, then reads each log
+//! against the head the manifest binds, then does the work again:
+//!
+//! 1. the scheduler's input log is replayed through the same
+//!    [`Pipeline`] that ran it, on a fresh engine and a regulator replaying
+//!    the logged tape; every input must reproduce its logged receipt, every
+//!    plan the scheduler builds is run again on the fresh engine and its
+//!    tokens, per-sequence statuses and engine receipt must equal the logged
+//!    result's (the measured `encode_ns` and `gpu_ns` are inputs and are fed
+//!    back as logged);
+//! 2. the decision log the replay produced must equal the one on disk, byte
+//!    for byte;
+//! 3. every regulator event the replay makes must reproduce the logged
+//!    receipt at the same place, every logged receipt must be consumed, and
+//!    `om_regulator::replay` of the log alone must succeed;
+//! 4. the core log the replay wrote must equal the one on disk under
+//!    `om_core::replay::compare` (measured parts are ignored by it).
+//!
+//! A whole step the engine refused is not re-run: its failure came from the
+//! engine's state at the time (a test breaks it on purpose), the replay's
+//! fresh engine would not fail the same way, and the logged `StepFailed`
+//! input is applied as logged.
+
+use crate::config::{DriveConfig, EngineSpec};
+use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
+use crate::policy::{refuse, RegSide};
+use om_core::replay::compare;
+use om_core::CoreLog;
+use om_ir::harness::Digest32;
+use om_ir::regulator::Mode;
+use om_ir::OmError;
+use om_regulator::RegulatorLog;
+use om_sched::abi::StepResult;
+use om_sched::record::InputEvent;
+use om_sched::{DecisionLog, InputLog, Output};
+use sha2::{Digest, Sha256};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const MANIFEST_MAGIC: &[u8; 21] = b"om-drive-run-manifest";
+pub const MANIFEST_VERSION: u16 = 1;
+const MANIFEST_DIGEST_DOMAIN: &[u8] = b"om-drive-run-manifest-digest-v1";
+
+pub const FILE_INPUTS: &str = "inputs.log";
+pub const FILE_DECISIONS: &str = "decisions.log";
+pub const FILE_CORE: &str = "core.log";
+pub const FILE_REGULATOR: &str = "regulator.log";
+pub const FILE_MANIFEST: &str = "manifest.bin";
+
+/// The head of each of the run's four logs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunHeads {
+    pub input: Digest32,
+    pub decision: Digest32,
+    pub core: Digest32,
+    pub regulator: Digest32,
+}
+
+/// How many records each log holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunCounts {
+    pub inputs: u64,
+    pub decisions: u64,
+    pub core_entries: u64,
+    pub regulator_receipts: u64,
+}
+
+/// What binds the four logs of a run together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunManifest {
+    pub heads: RunHeads,
+    /// The digest of the identity the core log was written under.
+    pub identity: Digest32,
+    /// The scheduler policy digest in every scheduler receipt.
+    pub sched_policy: Digest32,
+    /// The regulator policy digest in every regulator receipt.
+    pub regulator_policy: Digest32,
+    pub regulator_mode: Mode,
+    /// Milliseconds per scheduler tick used to convert deadlines for the
+    /// core log's `time_budget_ms`.
+    pub ms_per_tick: u32,
+    pub counts: RunCounts,
+}
+
+fn mode_tag(m: Mode) -> u8 {
+    match m {
+        Mode::Off => 1,
+        Mode::Shadow => 2,
+        Mode::Acting => 3,
+    }
+}
+
+fn mode_of(tag: u8) -> Option<Mode> {
+    match tag {
+        1 => Some(Mode::Off),
+        2 => Some(Mode::Shadow),
+        3 => Some(Mode::Acting),
+        _ => None,
+    }
+}
+
+fn manifest_digest(body: &[u8]) -> Digest32 {
+    let mut h = Sha256::new();
+    h.update(MANIFEST_DIGEST_DOMAIN);
+    h.update([0u8]);
+    h.update(body);
+    Digest32(h.finalize().into())
+}
+
+/// Bytes before the digest.
+const BODY_LEN: usize = 21 + 2 + 7 * 32 + 1 + 4 + 4 * 8;
+/// The whole encoding.
+pub const MANIFEST_LEN: usize = BODY_LEN + 32;
+
+impl RunManifest {
+    /// The canonical encoding, the digest last.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(MANIFEST_LEN);
+        out.extend_from_slice(MANIFEST_MAGIC);
+        out.extend_from_slice(&MANIFEST_VERSION.to_le_bytes());
+        for d in [
+            self.heads.input,
+            self.heads.decision,
+            self.heads.core,
+            self.heads.regulator,
+            self.identity,
+            self.sched_policy,
+            self.regulator_policy,
+        ] {
+            out.extend_from_slice(&d.0);
+        }
+        out.push(mode_tag(self.regulator_mode));
+        out.extend_from_slice(&self.ms_per_tick.to_le_bytes());
+        for n in [
+            self.counts.inputs,
+            self.counts.decisions,
+            self.counts.core_entries,
+            self.counts.regulator_receipts,
+        ] {
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        let digest = manifest_digest(&out);
+        out.extend_from_slice(&digest.0);
+        out
+    }
+
+    /// The manifest's own digest: what the caller keeps.
+    pub fn digest(&self) -> Digest32 {
+        let bytes = self.encode();
+        let mut d = [0u8; 32];
+        d.copy_from_slice(&bytes[BODY_LEN..]);
+        Digest32(d)
+    }
+
+    /// Reads a manifest and checks its own digest. Returns the manifest.
+    pub fn decode(bytes: &[u8]) -> Result<RunManifest, OmError> {
+        let site = "drive.manifest";
+        if bytes.len() != MANIFEST_LEN {
+            return Err(refuse(
+                site,
+                "the manifest is not the length of the encoding",
+                format!(
+                    "file={FILE_MANIFEST}, offset=0, length={}, expected={MANIFEST_LEN}",
+                    bytes.len()
+                ),
+            ));
+        }
+        if &bytes[..21] != MANIFEST_MAGIC {
+            return Err(refuse(
+                site,
+                "the file is not a run manifest",
+                format!("file={FILE_MANIFEST}, offset=0"),
+            ));
+        }
+        let version = u16::from_le_bytes([bytes[21], bytes[22]]);
+        if version != MANIFEST_VERSION {
+            return Err(refuse(
+                site,
+                "the manifest is another version",
+                format!("file={FILE_MANIFEST}, offset=21, version={version}, expected={MANIFEST_VERSION}"),
+            ));
+        }
+        let stored = &bytes[BODY_LEN..];
+        let computed = manifest_digest(&bytes[..BODY_LEN]);
+        if stored != computed.0 {
+            return Err(refuse(
+                site,
+                "the manifest's own digest does not match its bytes",
+                format!(
+                    "file={FILE_MANIFEST}, offset={BODY_LEN}, stored={}, computed={computed}",
+                    Digest32(
+                        stored
+                            .try_into()
+                            .map_err(|_| refuse(site, "digest length", ""))?
+                    )
+                ),
+            ));
+        }
+        let digest_at = |i: usize| -> Digest32 {
+            let at = 23 + 32 * i;
+            let mut d = [0u8; 32];
+            d.copy_from_slice(&bytes[at..at + 32]);
+            Digest32(d)
+        };
+        let mut at = 23 + 7 * 32;
+        let mode = mode_of(bytes[at]).ok_or_else(|| {
+            refuse(
+                site,
+                "the regulator mode is not a mode",
+                format!("file={FILE_MANIFEST}, offset={at}, tag={}", bytes[at]),
+            )
+        })?;
+        at += 1;
+        let ms_per_tick = u32::from_le_bytes(
+            bytes[at..at + 4]
+                .try_into()
+                .map_err(|_| refuse(site, "ms_per_tick", ""))?,
+        );
+        at += 4;
+        let mut n = [0u64; 4];
+        for slot in &mut n {
+            *slot = u64::from_le_bytes(
+                bytes[at..at + 8]
+                    .try_into()
+                    .map_err(|_| refuse(site, "count", ""))?,
+            );
+            at += 8;
+        }
+        Ok(RunManifest {
+            heads: RunHeads {
+                input: digest_at(0),
+                decision: digest_at(1),
+                core: digest_at(2),
+                regulator: digest_at(3),
+            },
+            identity: digest_at(4),
+            sched_policy: digest_at(5),
+            regulator_policy: digest_at(6),
+            regulator_mode: mode,
+            ms_per_tick,
+            counts: RunCounts {
+                inputs: n[0],
+                decisions: n[1],
+                core_entries: n[2],
+                regulator_receipts: n[3],
+            },
+        })
+    }
+}
+
+/// A written run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunRecord {
+    pub dir: PathBuf,
+    pub manifest: RunManifest,
+    /// The manifest's digest, which [`verify_run`] wants.
+    pub digest: Digest32,
+    /// Bytes of each file: inputs, decisions, core, regulator, manifest.
+    pub bytes: [u64; 5],
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
+    let io = |what: &str, e: std::io::Error| {
+        refuse(
+            "drive.run",
+            what,
+            format!("path={}, error=\"{e}\"", path.display()),
+        )
+    };
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| io("cannot create the file", e))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| io("cannot write the file", e))
+}
+
+pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunRecord, OmError> {
+    fs::create_dir_all(dir).map_err(|e| {
+        refuse(
+            "drive.run",
+            "cannot create the run directory",
+            format!("path={}, error=\"{e}\"", dir.display()),
+        )
+    })?;
+    let inputs = logs.inputs.encode();
+    let decisions = logs.decisions.encode();
+    let regulator = logs.regulator.encode();
+    let manifest = RunManifest {
+        heads: RunHeads {
+            input: logs.inputs.head(),
+            decision: logs.decisions.head(),
+            core: logs.core.head(),
+            regulator: logs.regulator.head(),
+        },
+        identity: logs.core.identity().digest(),
+        sched_policy: logs.sched_policy,
+        regulator_policy: om_regulator::policy_digest(logs.regulator.policy()),
+        regulator_mode: logs.regulator.policy().mode(),
+        ms_per_tick,
+        counts: RunCounts {
+            inputs: logs.inputs.len() as u64,
+            decisions: logs.decisions.len() as u64,
+            core_entries: logs.core.entries().len() as u64,
+            regulator_receipts: logs.regulator.receipts().len() as u64,
+        },
+    };
+    write_new(&dir.join(FILE_INPUTS), &inputs)?;
+    write_new(&dir.join(FILE_DECISIONS), &decisions)?;
+    let head = logs.core.write_new(&dir.join(FILE_CORE))?;
+    if head != manifest.heads.core {
+        return Err(refuse(
+            "drive.run",
+            "the core log's head changed between sealing and writing",
+            format!("sealed={}, written={head}", manifest.heads.core),
+        ));
+    }
+    write_new(&dir.join(FILE_REGULATOR), &regulator)?;
+    let encoded = manifest.encode();
+    write_new(&dir.join(FILE_MANIFEST), &encoded)?;
+    let core_len = fs::metadata(dir.join(FILE_CORE))
+        .map(|m| m.len())
+        .map_err(|e| {
+            refuse(
+                "drive.run",
+                "cannot stat the core log",
+                format!("error=\"{e}\""),
+            )
+        })?;
+    Ok(RunRecord {
+        dir: dir.to_path_buf(),
+        digest: manifest.digest(),
+        manifest,
+        bytes: [
+            inputs.len() as u64,
+            decisions.len() as u64,
+            core_len,
+            regulator.len() as u64,
+            encoded.len() as u64,
+        ],
+    })
+}
+
+/// What a verification checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verified {
+    pub manifest: RunManifest,
+    /// Inputs replayed.
+    pub inputs: usize,
+    /// Plans run again on the fresh engine.
+    pub plans_rerun: usize,
+    /// Whole steps the engine refused in the run, applied as logged.
+    pub plans_failed_as_logged: usize,
+    pub decisions: usize,
+    pub core_entries: usize,
+    pub regulator_receipts: usize,
+}
+
+fn named(file: &str, e: OmError) -> OmError {
+    match e {
+        OmError::Refused(m) => OmError::Refused(format!("drive.verify: file={file}: {m}")),
+        other => OmError::Refused(format!("drive.verify: file={file}: {other}")),
+    }
+}
+
+fn read(dir: &Path, file: &str) -> Result<Vec<u8>, OmError> {
+    fs::read(dir.join(file)).map_err(|e| {
+        refuse(
+            "drive.verify",
+            "cannot read the file",
+            format!("file={file}, error=\"{e}\""),
+        )
+    })
+}
+
+fn same_result(a: &StepResult, b: &StepResult) -> bool {
+    a.plan_id == b.plan_id
+        && a.status == b.status
+        && a.seqs == b.seqs
+        && a.tokens == b.tokens
+        && a.receipt_sha256 == b.receipt_sha256
+}
+
+/// Verifies a run directory against the digest of its manifest, which the
+/// caller holds. See the module documentation for what it checks. `spec`
+/// is the engine the run used: the model description is not in any log (the
+/// identity binds its geometry digest, not the description), so the caller
+/// states it, and the fresh engine's refusal or its different receipts say
+/// when it was not the one.
+pub fn verify_run(
+    dir: &Path,
+    expected_manifest_digest: Digest32,
+    spec: &EngineSpec,
+) -> Result<Verified, OmError> {
+    let manifest_bytes = read(dir, FILE_MANIFEST)?;
+    let manifest = RunManifest::decode(&manifest_bytes)?;
+    if manifest.digest() != expected_manifest_digest {
+        return Err(refuse(
+            "drive.verify",
+            "the manifest is not the one the caller holds",
+            format!(
+                "file={FILE_MANIFEST}, offset={BODY_LEN}, held={expected_manifest_digest}, found={}",
+                manifest.digest()
+            ),
+        ));
+    }
+    let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)
+        .map_err(|e| named(FILE_INPUTS, e))?;
+    let decisions =
+        DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, manifest.heads.decision)
+            .map_err(|e| named(FILE_DECISIONS, e))?;
+    let recorded = CoreLog::decode_verified(&read(dir, FILE_CORE)?, manifest.heads.core)
+        .map_err(|e| named(FILE_CORE, e))?;
+    let reg_log =
+        RegulatorLog::decode_verified(&read(dir, FILE_REGULATOR)?, manifest.heads.regulator)
+            .map_err(|e| named(FILE_REGULATOR, e))?;
+
+    for (file, what, found, held) in [
+        (
+            FILE_CORE,
+            "identity",
+            recorded.identity().digest(),
+            manifest.identity,
+        ),
+        (
+            FILE_REGULATOR,
+            "regulator policy",
+            om_regulator::policy_digest(reg_log.policy()),
+            manifest.regulator_policy,
+        ),
+    ] {
+        if found != held {
+            return Err(refuse(
+                "drive.verify",
+                "a log's own header disagrees with the manifest",
+                format!("file={file}, field={what}, log={found}, manifest={held}"),
+            ));
+        }
+    }
+    if reg_log.policy().mode() != manifest.regulator_mode {
+        return Err(refuse(
+            "drive.verify",
+            "the regulator log's mode is not the manifest's",
+            format!(
+                "file={FILE_REGULATOR}, log={:?}, manifest={:?}",
+                reg_log.policy().mode(),
+                manifest.regulator_mode
+            ),
+        ));
+    }
+    let counts = RunCounts {
+        inputs: inputs.len() as u64,
+        decisions: decisions.len() as u64,
+        core_entries: recorded.entries().len() as u64,
+        regulator_receipts: reg_log.receipts().len() as u64,
+    };
+    if counts != manifest.counts {
+        return Err(refuse(
+            "drive.verify",
+            "the logs hold other counts than the manifest states",
+            format!("logs={counts:?}, manifest={:?}", manifest.counts),
+        ));
+    }
+    let Some(first) = inputs.receipts().first() else {
+        return Err(refuse(
+            "drive.verify",
+            "the input log is empty",
+            format!("file={FILE_INPUTS}"),
+        ));
+    };
+    if first.body().policy != manifest.sched_policy {
+        return Err(refuse(
+            "drive.verify",
+            "the input log was made under another scheduler policy than the manifest names",
+            format!(
+                "file={FILE_INPUTS}, receipt=0, log={}, manifest={}",
+                first.body().policy,
+                manifest.sched_policy
+            ),
+        ));
+    }
+    let InputEvent::Open { config, .. } = &first.body().event else {
+        return Err(refuse(
+            "drive.verify",
+            "the first input is not an Open",
+            format!("file={FILE_INPUTS}, receipt=0"),
+        ));
+    };
+
+    // The replay: the same pipeline, fed the logged inputs.
+    let cfg = DriveConfig {
+        sched: config.clone(),
+        regulator: *reg_log.policy(),
+        ms_per_tick: manifest.ms_per_tick,
+    };
+    let identity = recorded.identity().clone();
+    let engine = build_engine(&cfg, spec, &identity).map_err(|e| named("engine", e))?;
+    let mut pipe = Pipeline::open(&cfg, engine, identity, RegSide::replaying(&reg_log))
+        .map_err(|e| named(FILE_INPUTS, e))?;
+    if pipe.inputs.receipts()[0].digest() != first.digest() {
+        return Err(refuse(
+            "drive.verify",
+            "the pools a fresh engine hands out are not the logged Open's",
+            format!("file={FILE_INPUTS}, receipt=0"),
+        ));
+    }
+    let receipts = inputs.receipts();
+    let mut plans_rerun = 0usize;
+    let mut plans_failed = 0usize;
+    let mut i = 1usize;
+    let check = |pipe: &Pipeline, i: usize| -> Result<(), OmError> {
+        let ours = pipe.inputs.receipts().get(i).map(|r| r.digest());
+        if ours != Some(receipts[i].digest()) {
+            return Err(refuse(
+                "drive.verify",
+                "an input does not reproduce",
+                format!(
+                    "file={FILE_INPUTS}, receipt={i}, logged={}, replayed={}",
+                    receipts[i].digest(),
+                    ours.map_or("none".to_string(), |d| d.to_string())
+                ),
+            ));
+        }
+        Ok(())
+    };
+    while i < receipts.len() {
+        let event = receipts[i].body().event.clone();
+        match &event {
+            InputEvent::StepResult(_) | InputEvent::StepFailed { .. } => {
+                return Err(refuse(
+                    "drive.verify",
+                    "a step's result is in the log where no plan was made",
+                    format!("file={FILE_INPUTS}, receipt={i}"),
+                ));
+            }
+            InputEvent::Open { .. } => {
+                return Err(refuse(
+                    "drive.verify",
+                    "a second Open",
+                    format!("file={FILE_INPUTS}, receipt={i}"),
+                ));
+            }
+            InputEvent::RequestStep => {
+                let out = pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
+                check(&pipe, i)?;
+                i += 1;
+                if let Output::Plan { plan, .. } = out {
+                    let Some(next) = receipts.get(i) else {
+                        return Err(refuse(
+                            "drive.verify",
+                            "the log ends with a plan whose result was never logged",
+                            format!(
+                                "file={FILE_INPUTS}, receipt={i}, plan_id={}",
+                                plan.plan_id()
+                            ),
+                        ));
+                    };
+                    match &next.body().event {
+                        InputEvent::StepResult(logged) => {
+                            let ex = pipe.execute(&plan).map_err(|e| named("engine", e))?;
+                            match &ex {
+                                Executed::Report { result, .. } if same_result(result, logged) => {}
+                                Executed::Report { result, .. } => {
+                                    return Err(refuse(
+                                        "drive.verify",
+                                        "the engine's result for a plan is not the logged one",
+                                        format!(
+                                            "file={FILE_INPUTS}, receipt={i}, plan_id={}, logged_receipt={}, rerun_receipt={}",
+                                            plan.plan_id(),
+                                            Digest32(logged.receipt_sha256),
+                                            Digest32(result.receipt_sha256)
+                                        ),
+                                    ));
+                                }
+                                Executed::Failed { status, text } => {
+                                    return Err(refuse(
+                                        "drive.verify",
+                                        "the engine refused a plan that the log says it ran",
+                                        format!(
+                                            "file={FILE_INPUTS}, receipt={i}, plan_id={}, status={status}, cause=\"{text}\"",
+                                            plan.plan_id()
+                                        ),
+                                    ));
+                                }
+                            }
+                            pipe.conclude(&plan, ex).map_err(|e| named(FILE_CORE, e))?;
+                            pipe.apply(next.body().event.clone())
+                                .map_err(|e| named(FILE_INPUTS, e))?;
+                            plans_rerun += 1;
+                        }
+                        InputEvent::StepFailed { status, .. } => {
+                            pipe.conclude(
+                                &plan,
+                                Executed::Failed {
+                                    status: *status,
+                                    text: "as logged".to_string(),
+                                },
+                            )
+                            .map_err(|e| named(FILE_CORE, e))?;
+                            pipe.apply(next.body().event.clone())
+                                .map_err(|e| named(FILE_INPUTS, e))?;
+                            plans_failed += 1;
+                        }
+                        _ => {
+                            return Err(refuse(
+                                "drive.verify",
+                                "the input after a plan is neither its result nor its failure",
+                                format!(
+                                    "file={FILE_INPUTS}, receipt={i}, plan_id={}",
+                                    plan.plan_id()
+                                ),
+                            ));
+                        }
+                    }
+                    check(&pipe, i)?;
+                    i += 1;
+                }
+            }
+            _ => {
+                pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
+                check(&pipe, i)?;
+                i += 1;
+            }
+        }
+    }
+    // The decision log.
+    let ours = &pipe.decisions;
+    for (n, (a, b)) in ours.receipts().iter().zip(decisions.receipts()).enumerate() {
+        if a.digest() != b.digest() {
+            return Err(refuse(
+                "drive.verify",
+                "a decision does not reproduce",
+                format!(
+                    "file={FILE_DECISIONS}, receipt={n}, logged={}, replayed={}",
+                    b.digest(),
+                    a.digest()
+                ),
+            ));
+        }
+    }
+    if ours.encode() != decisions.encode() {
+        return Err(refuse(
+            "drive.verify",
+            "the replayed decisions are not the logged ones",
+            format!(
+                "file={FILE_DECISIONS}, logged={}, replayed={}",
+                decisions.len(),
+                ours.len()
+            ),
+        ));
+    }
+    // The regulator's log.
+    match pipe.regulator_position() {
+        Some((at, total)) if at == total => {}
+        Some((at, total)) => {
+            return Err(refuse(
+                "drive.verify",
+                "the regulator log holds receipts the replay did not make",
+                format!("file={FILE_REGULATOR}, receipt={at}, logged={total}"),
+            ));
+        }
+        None => {
+            return Err(refuse(
+                "drive.verify",
+                "the replay's regulator is not replaying",
+                "",
+            ));
+        }
+    }
+    om_regulator::replay(&reg_log).map_err(|e| named(FILE_REGULATOR, e))?;
+    // The persistent core's log.
+    let report = compare(&recorded, pipe.core_log()).map_err(|e| named(FILE_CORE, e))?;
+    if let Some(d) = report.first_difference {
+        return Err(refuse(
+            "drive.verify",
+            "the core log does not reproduce",
+            format!("file={FILE_CORE}, difference=\"{d}\""),
+        ));
+    }
+    Ok(Verified {
+        manifest,
+        inputs: receipts.len(),
+        plans_rerun,
+        plans_failed_as_logged: plans_failed,
+        decisions: decisions.len(),
+        core_entries: recorded.entries().len(),
+        regulator_receipts: reg_log.receipts().len(),
+    })
+}

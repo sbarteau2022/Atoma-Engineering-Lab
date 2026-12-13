@@ -276,6 +276,81 @@ pub struct StepOutcome {
     pub timeline: Timeline,
 }
 
+/// One sequence's answer exactly as the engine gave it, status included.
+/// [`Engine::run`] turns any non-`RT_OK` status into an error; this keeps it
+/// as data, so a caller can end one sequence and carry on with the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeqReport {
+    pub seq_id: u64,
+    /// `rt_seq_result::status`: `RT_OK` (0) or the `RT_*` code that refused
+    /// this sequence.
+    pub status: i32,
+    /// The token the sequence produced; empty when `status` is not `RT_OK`.
+    pub tokens: Vec<u32>,
+    /// `rt_seq_result::accepted_drafts`. Always 0 here: no plan this binding
+    /// can build carries a draft.
+    pub accepted_drafts: u32,
+    pub snapshot_out: Option<SnapshotId>,
+}
+
+/// What a collected step returned, with every status kept: the plan's and each
+/// sequence's. [`Engine::run`] is this, refused whole unless every status is
+/// `RT_OK`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepReport {
+    pub plan_id: u64,
+    /// `rt_step_result::status`: the first failing sequence's status in plan
+    /// order, or `RT_OK`.
+    pub status: i32,
+    /// The engine's own text for the step's first failure
+    /// (`rt_step_detail::failure`), empty when nothing failed.
+    pub failure: String,
+    pub seqs: Vec<SeqReport>,
+    pub logits: Vec<f32>,
+    pub receipt_sha256: [u8; 32],
+    pub encode_ns: u64,
+    pub gpu_ns: u64,
+    pub timeline: Timeline,
+}
+
+/// An engine call the engine itself refused, with the `RT_*` status it
+/// returned and its own message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineRefusal {
+    /// The binding call that was refused: `submit` or `collect`.
+    pub site: &'static str,
+    pub status: i32,
+    pub message: String,
+}
+
+/// Why [`Engine::run_detailed`] returned no report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunFailure {
+    /// The engine refused the plan (its validator or its pool) or the
+    /// collection, with a status code. The engine is still sound.
+    Engine(EngineRefusal),
+    /// The binding could not build the plan, did not get an answer of the
+    /// shape it asked for, or ran out of time waiting. No `RT_*` status
+    /// describes this; it is a broken contract, not a refused plan.
+    Binding(OmError),
+}
+
+impl std::fmt::Display for RunFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RunFailure::Engine(r) => write!(
+                f,
+                "engine.{}: the engine refused (status={} ({}), message=\"{}\")",
+                r.site,
+                r.status,
+                status_name(r.status),
+                r.message
+            ),
+            RunFailure::Binding(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 /// Plain buffers for one `rt_submit`, built from a [`StepPlan`].
 struct PlanBuf {
     plan_id: u64,
@@ -914,85 +989,37 @@ impl Engine {
     /// Refuses when the engine rejects the plan, when a sequence or the plan
     /// fails (with the engine's own message), when the answer does not have
     /// the shape the plan asked for, or when the step is not done within
-    /// [`COLLECT_DEADLINE`].
+    /// [`COLLECT_DEADLINE`]. A caller that must end one sequence and keep the
+    /// others uses [`Engine::run_detailed`], which keeps every status.
     pub fn run(&mut self, plan: &StepPlan) -> Result<StepOutcome, OmError> {
-        let buf = PlanBuf::new(plan)?;
-        let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count();
-        let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
-            refuse(
-                "run",
-                "the logits size does not fit usize",
-                format!("seqs={emitting}"),
-            )
+        let report = self.run_detailed(plan).map_err(|f| match f {
+            RunFailure::Engine(r) => refuse(
+                r.site,
+                "the engine refused",
+                format!(
+                    "status={} ({}), message=\"{}\"",
+                    r.status,
+                    status_name(r.status),
+                    r.message
+                ),
+            ),
+            RunFailure::Binding(e) => e,
         })?;
-        let mut ticket = 0u64;
-        let mut err = blank_error();
-        let status = sys::submit(&mut self.handle, &buf, &mut ticket, &mut err);
-        if status != abi::RT_OK {
-            return Err(engine_error("submit", status, &err));
-        }
-        let mut result = ResultBuf::new(plan.seqs.len(), logits_floats);
-        let started = Instant::now();
-        loop {
-            let status = sys::collect_detail(&mut self.handle, ticket, &mut result, &mut err);
-            match status {
-                abi::RT_OK => break,
-                abi::RT_NOT_READY => {
-                    if started.elapsed() > COLLECT_DEADLINE {
-                        return Err(refuse(
-                            "collect",
-                            "the step was not done in time",
-                            format!(
-                                "ticket={ticket}, plan_id={}, waited_ms={}",
-                                plan.plan_id,
-                                started.elapsed().as_millis()
-                            ),
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_micros(50));
-                }
-                other => return Err(engine_error("collect", other, &err)),
-            }
-        }
-        let r = &result.result;
-        if r.status != abi::RT_OK {
+        if report.status != abi::RT_OK {
             return Err(refuse(
                 "run",
                 "the engine failed the step",
                 format!(
                     "plan_id={}, status={} ({}), message=\"{}\"",
                     plan.plan_id,
-                    r.status,
-                    status_name(r.status),
-                    message(&result.detail.failure)
+                    report.status,
+                    status_name(report.status),
+                    report.failure
                 ),
             ));
         }
-        if r.plan_id != plan.plan_id || r.seq_count as usize != plan.seqs.len() {
-            return Err(refuse(
-                "run",
-                "the result is not for the plan submitted",
-                format!(
-                    "plan_id={}, result_plan_id={}, seqs={}, result_seqs={}",
-                    plan.plan_id,
-                    r.plan_id,
-                    plan.seqs.len(),
-                    r.seq_count
-                ),
-            ));
-        }
-        if r.logits_count != logits_floats as u64 {
-            return Err(refuse(
-                "run",
-                "the engine returned another number of logits than the plan asked for",
-                format!(
-                    "plan_id={}, expected={logits_floats}, got={}",
-                    plan.plan_id, r.logits_count
-                ),
-            ));
-        }
-        let mut seqs = Vec::with_capacity(plan.seqs.len());
-        for (planned, got) in plan.seqs.iter().zip(&result.seqs) {
+        let mut seqs = Vec::with_capacity(report.seqs.len());
+        for (planned, got) in plan.seqs.iter().zip(report.seqs) {
             if got.seq_id != planned.seq_id || got.status != abi::RT_OK {
                 return Err(refuse(
                     "run",
@@ -1007,35 +1034,163 @@ impl Engine {
                     ),
                 ));
             }
-            let start = got.token_offset as usize;
-            let end = start
-                .checked_add(got.token_count as usize)
-                .filter(|e| *e <= (r.token_count as usize).min(result.tokens.len()))
-                .ok_or_else(|| {
-                    refuse(
-                        "run",
-                        "a sequence's tokens lie outside the returned tokens",
-                        format!(
-                            "plan_id={}, seq_id={}, token_offset={}, token_count={}, returned={}",
-                            plan.plan_id,
-                            got.seq_id,
-                            got.token_offset,
-                            got.token_count,
-                            r.token_count
-                        ),
-                    )
-                })?;
             seqs.push(SeqOutcome {
                 seq_id: got.seq_id,
                 status: got.status,
-                tokens: result.tokens[start..end].to_vec(),
-                snapshot_out: SnapshotId::from_raw(got.snapshot_out),
+                tokens: got.tokens,
+                snapshot_out: got.snapshot_out,
             });
         }
         Ok(StepOutcome {
-            plan_id: r.plan_id,
+            plan_id: report.plan_id,
             seqs,
-            logits: result.logits[..logits_floats].to_vec(),
+            logits: report.logits,
+            receipt_sha256: report.receipt_sha256,
+            encode_ns: report.encode_ns,
+            gpu_ns: report.gpu_ns,
+            timeline: report.timeline,
+        })
+    }
+
+    /// Submits `plan`, waits for it and returns the engine's answer with
+    /// every status kept: the plan's and each sequence's. A sequence the
+    /// engine refused is a [`SeqReport`] with its `RT_*` status and no token,
+    /// not an error, so the caller can end that sequence alone. What is an
+    /// error: the engine refusing the plan or the collection
+    /// ([`RunFailure::Engine`], with the status code), and a broken contract
+    /// of the binding ([`RunFailure::Binding`]: an unbuildable plan, an answer
+    /// for another plan or another number of sequences, a sequence's tokens
+    /// outside the returned tokens, no answer within [`COLLECT_DEADLINE`]).
+    pub fn run_detailed(&mut self, plan: &StepPlan) -> Result<StepReport, RunFailure> {
+        let buf = PlanBuf::new(plan).map_err(RunFailure::Binding)?;
+        let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count();
+        let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
+            RunFailure::Binding(refuse(
+                "run",
+                "the logits size does not fit usize",
+                format!("seqs={emitting}"),
+            ))
+        })?;
+        let mut ticket = 0u64;
+        let mut err = blank_error();
+        let status = sys::submit(&mut self.handle, &buf, &mut ticket, &mut err);
+        if status != abi::RT_OK {
+            return Err(RunFailure::Engine(EngineRefusal {
+                site: "submit",
+                status,
+                message: message(&err),
+            }));
+        }
+        let mut result = ResultBuf::new(plan.seqs.len(), logits_floats);
+        let started = Instant::now();
+        loop {
+            let status = sys::collect_detail(&mut self.handle, ticket, &mut result, &mut err);
+            match status {
+                abi::RT_OK => break,
+                abi::RT_NOT_READY => {
+                    if started.elapsed() > COLLECT_DEADLINE {
+                        return Err(RunFailure::Binding(refuse(
+                            "collect",
+                            "the step was not done in time",
+                            format!(
+                                "ticket={ticket}, plan_id={}, waited_ms={}",
+                                plan.plan_id,
+                                started.elapsed().as_millis()
+                            ),
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+                other => {
+                    return Err(RunFailure::Engine(EngineRefusal {
+                        site: "collect",
+                        status: other,
+                        message: message(&err),
+                    }))
+                }
+            }
+        }
+        let r = &result.result;
+        if r.plan_id != plan.plan_id || r.seq_count as usize != plan.seqs.len() {
+            return Err(RunFailure::Binding(refuse(
+                "run",
+                "the result is not for the plan submitted",
+                format!(
+                    "plan_id={}, result_plan_id={}, seqs={}, result_seqs={}",
+                    plan.plan_id,
+                    r.plan_id,
+                    plan.seqs.len(),
+                    r.seq_count
+                ),
+            )));
+        }
+        let failed_step = r.status != abi::RT_OK;
+        // A failed step may return fewer logits than it was asked for; the
+        // count is checked only for a step that succeeded.
+        if !failed_step && r.logits_count != logits_floats as u64 {
+            return Err(RunFailure::Binding(refuse(
+                "run",
+                "the engine returned another number of logits than the plan asked for",
+                format!(
+                    "plan_id={}, expected={logits_floats}, got={}",
+                    plan.plan_id, r.logits_count
+                ),
+            )));
+        }
+        let mut seqs = Vec::with_capacity(plan.seqs.len());
+        for (planned, got) in plan.seqs.iter().zip(&result.seqs) {
+            if got.seq_id != planned.seq_id {
+                return Err(RunFailure::Binding(refuse(
+                    "run",
+                    "a sequence's result is not the sequence planned",
+                    format!(
+                        "plan_id={}, seq_id={}, result_seq_id={}",
+                        plan.plan_id, planned.seq_id, got.seq_id
+                    ),
+                )));
+            }
+            let tokens = if got.status == abi::RT_OK {
+                let start = got.token_offset as usize;
+                let end = start
+                    .checked_add(got.token_count as usize)
+                    .filter(|e| *e <= (r.token_count as usize).min(result.tokens.len()))
+                    .ok_or_else(|| {
+                        RunFailure::Binding(refuse(
+                            "run",
+                            "a sequence's tokens lie outside the returned tokens",
+                            format!(
+                                "plan_id={}, seq_id={}, token_offset={}, token_count={}, returned={}",
+                                plan.plan_id,
+                                got.seq_id,
+                                got.token_offset,
+                                got.token_count,
+                                r.token_count
+                            ),
+                        ))
+                    })?;
+                result.tokens[start..end].to_vec()
+            } else {
+                Vec::new()
+            };
+            seqs.push(SeqReport {
+                seq_id: got.seq_id,
+                status: got.status,
+                tokens,
+                accepted_drafts: got.accepted_drafts,
+                snapshot_out: SnapshotId::from_raw(got.snapshot_out),
+            });
+        }
+        let logits = if failed_step {
+            Vec::new()
+        } else {
+            result.logits[..logits_floats].to_vec()
+        };
+        Ok(StepReport {
+            plan_id: r.plan_id,
+            status: r.status,
+            failure: message(&result.detail.failure),
+            seqs,
+            logits,
             receipt_sha256: r.receipt_sha256,
             encode_ns: r.encode_ns,
             gpu_ns: r.gpu_ns,

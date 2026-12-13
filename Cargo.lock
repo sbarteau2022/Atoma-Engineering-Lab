@@ -320,6 +320,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-drive"
+version = "0.1.0"
+dependencies = [
+ "om-core",
+ "om-discover",
+ "om-engine-sys",
+ "om-ir",
+ "om-regulator",
+ "om-sched",
+ "sha2",
+]
+
+[[package]]
 name = "om-engine-sys"
 version = "0.1.0"
 dependencies = [

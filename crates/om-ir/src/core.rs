@@ -1921,6 +1921,14 @@ pub enum StopReason {
     Budget,
     Time,
     Refusal,
+    /// The caller cancelled the request (added for the scheduler driver: a
+    /// cancel is neither a budget, a time limit nor a refusal).
+    Cancelled,
+    /// The scheduler took the request's pages back to run another sequence
+    /// and put it in the queue to be recomputed from its prompt and the
+    /// tokens it had produced. The receipts of the recompute are another
+    /// request in the log (its prompt holds those tokens).
+    Preempted,
 }
 
 impl StopReason {
@@ -1929,6 +1937,8 @@ impl StopReason {
         StopReason::Budget,
         StopReason::Time,
         StopReason::Refusal,
+        StopReason::Cancelled,
+        StopReason::Preempted,
     ];
 
     const fn tag(self) -> u8 {
@@ -1937,6 +1947,8 @@ impl StopReason {
             StopReason::Budget => 2,
             StopReason::Time => 3,
             StopReason::Refusal => 4,
+            StopReason::Cancelled => 5,
+            StopReason::Preempted => 6,
         }
     }
 }
@@ -2900,6 +2912,8 @@ impl RequestDeterministic {
             2 => StopReason::Budget,
             3 => StopReason::Time,
             4 => StopReason::Refusal,
+            5 => StopReason::Cancelled,
+            6 => StopReason::Preempted,
             tag => return Err(r.unknown_tag("stop reason", at, tag)),
         };
         let weight_bytes_read =
@@ -4222,7 +4236,7 @@ mod tests {
         let phases: Vec<u8> = Phase::ALL.iter().map(|p| phase_tag(*p)).collect();
         assert_eq!(phases, [1, 2, 3]);
         let stops: Vec<u8> = StopReason::ALL.iter().map(|s| s.tag()).collect();
-        assert_eq!(stops, [1, 2, 3, 4]);
+        assert_eq!(stops, [1, 2, 3, 4, 5, 6]);
         // step fields and request fields are listed once each
         let step_names: Vec<&str> = step().fields().iter().map(|f| f.0.name()).collect();
         let all: Vec<&str> = StepField::ALL.iter().map(|f| f.name()).collect();

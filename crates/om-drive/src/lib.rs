@@ -1,0 +1,68 @@
+//! `om-drive`: the scheduler driver.
+//!
+//! One loop runs the planning core ([`om_sched`]) against the CPU reference
+//! engine ([`om_engine_sys`]) with the regulator ([`om_regulator`]) attached
+//! at the scheduler's four decision points, and writes one set of receipts:
+//! the scheduler's input log and decision log, the persistent core's step and
+//! request log ([`om_core`]), and the regulator's log, bound by one
+//! [`run::RunManifest`] that [`run::verify_run`] checks.
+//!
+//! # What this proves, and what it does not
+//!
+//! The executor behind the engine is the CPU **reference executor**: a
+//! stand-in that proves the machinery (the ABI mapping, the logs, the replay,
+//! the isolation of failures), not a model's numbers. Its tokens are the
+//! reference executor's tokens for a small synthetic model. Nothing here says
+//! how a trained model, a GPU executor or a real workload would behave, how
+//! fast it would run, or what any regulator option would save. The timings
+//! the driver records are of the reference executor on whatever CPU ran the
+//! test.
+//!
+//! The regulator observes nothing about speculation here: the reference
+//! engine plans and reports no drafts, so every observation is a `Skip` with
+//! the typed reason `NoDrafts`, carrying no acceptance rate. Its decisions
+//! are real, over the options the scheduler would accept (see [`policy`]).
+//!
+//! # Map
+//!
+//! - [`config`]: [`config::DriveConfig`], [`config::EngineSpec`].
+//! - [`driver`]: [`driver::Driver`], the synchronous loop.
+//! - [`front`]: [`front::Service`], the thread front: std threads and bounded
+//!   std channels, no runtime.
+//! - [`map`]: the ABI mapping, field by field.
+//! - [`policy`]: the regulated policy, and every decision point's options.
+//! - [`record`]: how steps become `om_core` receipts.
+//! - [`run`]: the run directory, the manifest, [`run::verify_run`].
+//!
+//! # Stated limits
+//!
+//! - **One step in flight.** Depth-2 planning is forbidden (PR-SCHED-1) and
+//!   not built; the engine is run synchronously.
+//! - **No async, no store.** Pages are never restored from a store; a prefix
+//!   hit is read as context. A step refused by the engine writes no core
+//!   step receipt (the core log has no shape for it).
+//! - **Logs are kept in memory and written at the end** ([`driver::Driver::finish`]).
+//!   A crash before it loses the run; there is no write-ahead log.
+//! - **A chain without a key.** The heads detect edits relative to a manifest
+//!   digest the caller holds; they do not authenticate a writer.
+//! - **Measured values are not reproduced.** Engine timings are inputs to a
+//!   replay (the scheduler's logged step result, the regulator's logged
+//!   costs); a replay checks that everything else follows from them.
+
+#![forbid(unsafe_code)]
+
+pub mod config;
+pub mod driver;
+pub mod front;
+pub mod map;
+mod pipeline;
+pub mod policy;
+pub mod record;
+pub mod run;
+
+pub use config::{regulator_policy, unit_weights, DriveConfig, EngineSpec};
+pub use driver::{
+    DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
+};
+pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
+pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
