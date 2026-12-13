@@ -127,6 +127,7 @@ pub fn compile(vocab: &Vocabulary) -> Result<TransducerProgram, CompileError> {
     let program = TransducerProgram {
         vocab_digest: vocab.digest,
         vocab_size,
+        pieces: vocab.pieces.clone(),
         normalizer,
         pre_tokenizer,
         special_tokens,
@@ -513,7 +514,7 @@ pub fn program_digest(
         hasher.update(at.id.to_le_bytes());
         hasher.update((at.content.len() as u32).to_le_bytes());
         hasher.update(&at.content);
-        hasher.update(&[(at.flags.special as u8)
+        hasher.update([(at.flags.special as u8)
             | ((at.flags.single_word as u8) << 1)
             | ((at.flags.lstrip as u8) << 2)
             | ((at.flags.rstrip as u8) << 3)
@@ -521,9 +522,9 @@ pub fn program_digest(
     }
     hasher.update((program.merges.len() as u32).to_le_bytes());
     for m in &program.merges {
-        hasher.update(&m.first.to_le_bytes());
-        hasher.update(&m.second.to_le_bytes());
-        hasher.update(&m.merged.to_le_bytes());
+        hasher.update(m.first.to_le_bytes());
+        hasher.update(m.second.to_le_bytes());
+        hasher.update(m.merged.to_le_bytes());
     }
     hasher.update(program.bos_id.unwrap_or(0xFFFFFFFF).to_le_bytes());
     hasher.update(program.eos_id.unwrap_or(0xFFFFFFFF).to_le_bytes());

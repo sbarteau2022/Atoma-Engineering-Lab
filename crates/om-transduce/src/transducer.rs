@@ -4,7 +4,7 @@
 
 use crate::compiler::{compile, CompileError};
 use crate::program::TransducerProgram;
-use crate::receipt::{Decoded, EgressReceipt, IngressReceipt, Transduced};
+use crate::receipt::{Decoded, Transduced};
 use crate::run::{transduce_egress, transduce_ingress, EgressState, IngressState};
 use om_ir::text::Vocabulary;
 use om_ir::OmError;

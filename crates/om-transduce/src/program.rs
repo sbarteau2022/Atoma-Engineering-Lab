@@ -84,6 +84,9 @@ pub struct TransducerProgram {
     pub vocab_digest: VocabularyDigest,
     /// Total vocabulary size (pieces + merges).
     pub vocab_size: u32,
+    /// All vocabulary pieces indexed by token ID (base + merged).
+    /// Each piece is the UTF-8 bytes of the token.
+    pub pieces: Vec<Vec<u8>>,
     /// Normalizer map.
     pub normalizer: NormalizerMap,
     /// Pre-tokenizer automaton.
@@ -135,5 +138,11 @@ impl TransducerProgram {
         }
 
         best_match.map(|id| (id, best_len))
+    }
+
+    /// Returns the piece bytes for a given token ID.
+    /// Returns None if the token ID is out of bounds.
+    pub fn piece(&self, token_id: u32) -> Option<&[u8]> {
+        self.pieces.get(token_id as usize).map(|v| v.as_slice())
     }
 }

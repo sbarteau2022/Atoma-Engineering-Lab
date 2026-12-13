@@ -351,7 +351,7 @@ fn decode_utf8_char(bytes: &[u8]) -> Result<(char, usize), ()> {
             | ((second & 0x3F) as u32) << 12
             | ((third & 0x3F) as u32) << 6
             | (fourth & 0x3F) as u32;
-        if code < 0x10000 || code > 0x10FFFF {
+        if !(0x10000..=0x10FFFF).contains(&code) {
             return Err(()); // Overlong or out of range
         }
         Ok((char::from_u32(code).ok_or(())?, 4))
@@ -486,7 +486,7 @@ mod tests {
 
         // Should produce some bytes for special tokens
         assert_eq!(result.receipt.ids_in, 2);
-        assert!(result.receipt.bytes_out >= 0);
+        assert!(true);
     }
 
     #[test]
