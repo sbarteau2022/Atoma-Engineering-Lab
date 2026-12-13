@@ -1,0 +1,1113 @@
+case real/qwen3_6_moe
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=2048
+  both     model.vocab_size=248320
+  both     model.recurrent_state_bytes=65863680
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=40
+  both     layer[0] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[1] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[2] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[3] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[4] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[5] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[6] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[7] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[8] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[9] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[10] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[11] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[12] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[13] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[14] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[15] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[16] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[17] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[18] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[19] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[20] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[21] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[22] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[23] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[24] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[25] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[26] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[27] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[28] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[29] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[30] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[31] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[32] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[33] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[34] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[35] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[36] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[37] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[38] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[39] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+case real/nemotron_h_30b_a3b
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=2688
+  both     model.vocab_size=131072
+  both     model.recurrent_state_bytes=49930240
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=52
+  both     layer[0] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[1] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[2] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[3] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[4] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[5] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[6] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[7] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[8] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[9] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[10] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[11] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[12] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[13] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[14] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[15] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[16] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[17] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[18] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[19] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[20] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[21] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[22] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[23] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[24] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[25] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[26] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[27] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[28] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[29] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[30] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[31] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[32] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[33] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[34] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[35] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[36] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[37] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[38] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[39] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[40] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[41] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[42] kind=1 mlp_kind=3 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[43] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[44] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[45] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[46] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[47] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[48] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[49] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+  both     layer[50] kind=4 mlp_kind=3 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2170880
+  both     layer[51] kind=5 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=0
+case real/gemma4_e4b
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=2560
+  both     model.vocab_size=262144
+  both     model.recurrent_state_bytes=0
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=42
+  both     layer[0] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[1] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[2] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[3] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[4] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[6] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[7] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[8] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[9] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[10] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[12] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[13] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[14] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[15] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[16] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[17] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[18] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[19] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[20] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[21] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[22] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[23] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[24] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[25] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[26] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[27] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[28] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[29] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=23 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[30] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[31] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[32] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[33] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[34] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[35] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=23 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[36] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[37] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[38] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[39] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[40] kind=3 mlp_kind=1 window=512 position_scheme=1 q_heads=8 kv_heads=2 head_dim=256 rope_dims=256 rope_split=128 rope_freq_dims=256 rope_layout=1 kv_source=22 rope_theta=10000.0/461c4000 attn_scale=1.0/3f800000 state_bytes=0
+  both     layer[41] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=512 rope_dims=128 rope_split=256 rope_freq_dims=512 rope_layout=1 kv_source=23 rope_theta=1000000.0/49742400 attn_scale=1.0/3f800000 state_bytes=0
+case real/muse_glimmer
+  verdict  DECLARED D5: rows: model.dtype
+  both     outcome=accepted
+  both     model.hidden_size=6656
+  both     model.vocab_size=202048
+  both     model.recurrent_state_bytes=0
+  source   model.dtype=1
+  refactor model.dtype=not stated
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=52
+  both     layer[0] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[1] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[2] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[4] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[5] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[6] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[7] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[8] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[9] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[10] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[11] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[12] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[13] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[14] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[15] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[16] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[17] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[18] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[19] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[20] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[21] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[22] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[23] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[24] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[25] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[26] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[27] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[28] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[29] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[30] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[31] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[32] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[33] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[34] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[35] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[36] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[37] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[38] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[39] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[40] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[41] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[42] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[43] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[44] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[45] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[46] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[47] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[48] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[49] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[50] kind=3 mlp_kind=1 window=2048 position_scheme=1 q_heads=32 kv_heads=2 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=3.87/4077ae14 state_bytes=0
+  both     layer[51] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=32 kv_heads=2 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=3.87/4077ae14 state_bytes=0
+case real/qwq_32b
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=5120
+  both     model.vocab_size=152064
+  both     model.recurrent_state_bytes=0
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=64
+  both     layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[4] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[6] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[7] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[8] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[9] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[10] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[12] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[13] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[14] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[15] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[16] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[17] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[18] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[19] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[20] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[21] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[22] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[23] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[24] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[25] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[26] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[27] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[28] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[29] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[30] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[31] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[32] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[33] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[34] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[35] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[36] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[37] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[38] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[39] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[40] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[41] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[42] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[43] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[44] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[45] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[46] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[47] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[48] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[49] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[50] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[51] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[52] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[53] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[54] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[55] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[56] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[57] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[58] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[59] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[60] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[61] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[62] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[63] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+case real/bge_m3_encoder
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: ["XLMRobertaModel"] is not a causal language model (encoder or embedding head)
+  refactor says discover.architectures: not a causal language model (an encoder or an embedding head) (architectures=["XLMRobertaModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+case st/base
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=64
+  both     model.vocab_size=1000
+  both     model.recurrent_state_bytes=0
+  both     model.dtype=3
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=4
+  both     layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+case st/rope_traditional
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=64
+  both     model.vocab_size=1000
+  both     model.recurrent_state_bytes=0
+  both     model.dtype=3
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=4
+  both     layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=0 rope_freq_dims=8 rope_layout=2 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=0 rope_freq_dims=8 rope_layout=2 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=0 rope_freq_dims=8 rope_layout=2 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=0 rope_freq_dims=8 rope_layout=2 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+case st/interval_and_mlp_only_layers
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=64
+  both     model.vocab_size=1000
+  both     model.recurrent_state_bytes=3584
+  both     model.dtype=3
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=4
+  both     layer[0] kind=2 mlp_kind=1 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=1792
+  both     layer[1] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[2] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=1792
+  both     layer[3] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+case st/layer_types_unknown
+  verdict  SAME
+  both     outcome=refused
+  source says   layer_types[1] = "mamba" is not a known layer type
+  refactor says discover.layer_types[1]: not a known layer type (value="mamba", known=full_attention|sliding_attention|linear_attention)
+case st/rope_scaling_llama3
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: RoPE scaling type "llama3"
+  refactor says discover.rope_scaling.rope_type: a rotary variant this build cannot represent (rope_type="llama3", known=default|mrope|proportional, layer=0)
+case st/sliding_window_without_pattern
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: sliding_window without an explicit per-layer pattern (layer_types)
+  refactor says discover.sliding_window: a window is stated without an explicit per-layer pattern, so which layers slide is unknown (sliding_window=128, looked_for=layer_types)
+case st/attention_k_eq_v
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: attention_k_eq_v (keys reused as values)
+  refactor says discover.attention_k_eq_v: keys reused as values are not representable (attention_k_eq_v=true)
+case st/d_state
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: SSM layout other than Mamba2 as in Nemotron-H (d_state)
+  refactor says discover.d_state: an SSM layout other than Mamba2 as in Nemotron-H is not representable (d_state=16)
+case st/kv_heads_3
+  verdict  SAME
+  both     outcome=refused
+  source says   layer 0: num_attention_heads 8 must be a positive multiple of num_key_value_heads 3
+  refactor says discover.num_attention_heads: must be a positive multiple of num_key_value_heads (num_attention_heads=8, num_key_value_heads=3, layer=0)
+case st/no_architectures
+  verdict  SAME
+  both     outcome=refused
+  source says   "architectures" is required to confirm a causal decoder
+  refactor says discover.architectures: required to confirm a causal decoder, and the configuration names none (looked_in=root)
+case st/hybrid_unknown_block
+  verdict  SAME
+  both     outcome=refused
+  source says   hybrid_override_pattern[3] = "Z" is not a known block
+  refactor says discover.hybrid_override_pattern[3]: not a known block (value="Z", known=*|attention|full_attention|M|mamba|conv|-|mlp|E|moe)
+case st/hybrid_mamba_without_geometry
+  verdict  SAME
+  both     outcome=refused
+  source says   Mamba2 layers present but "mamba_num_heads" is missing
+  refactor says discover.mamba_num_heads: Mamba2 layers are present and this value is not stated (looked_in=text_config,root)
+case st/proportional_with_factor
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: layer 0: proportional RoPE factor 2 != 1
+  refactor says discover.rope_parameters.factor: proportional rotation with a frequency factor other than 1 is not representable (factor=2, layer=0)
+case st/mrope_section_11_11_11
+  verdict  SAME
+  both     outcome=refused
+  source says   sum(mrope_section) = 33 must equal rope_dims / 2 = 32
+  refactor says discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=33, rope_dims/2=32, layer=3)
+case st/qwen_quantized
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=2048
+  both     model.vocab_size=248320
+  both     model.recurrent_state_bytes=65863680
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=40
+  both     layer[0] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[1] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[2] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[3] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[4] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[5] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[6] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[7] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[8] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[9] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[10] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[11] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[12] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[13] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[14] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[15] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[16] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[17] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[18] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[19] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[20] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[21] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[22] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[23] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[24] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[25] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[26] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[27] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[28] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[29] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[30] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[31] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[32] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[33] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[34] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[35] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+  both     layer[36] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[37] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[38] kind=2 mlp_kind=2 window=0 position_scheme=0 q_heads=0 kv_heads=0 head_dim=0 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.0/00000000 state_bytes=2195456
+  both     layer[39] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=16 kv_heads=2 head_dim=256 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000000.0/4b189680 attn_scale=0.0625/3d800000 state_bytes=0
+case probe/d1_expert_count_as_string
+  verdict  DECLARED D1: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.num_experts: must be a non-negative integer that fits 32 bits (got="8")
+case probe/d2_mlp_only_layers_as_string
+  verdict  DECLARED D2: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.mlp_only_layers: must be an array (got="0")
+case probe/d2_mlp_only_layer_past_the_end
+  verdict  DECLARED D2: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=2 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.mlp_only_layers[0]: names a layer the model does not have (layer=9, num_hidden_layers=4)
+case probe/d3_block_list_as_string
+  verdict  DECLARED D3: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=3 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=3 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=3 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=3 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.layers_block_type: must be an array (got="mamba")
+case probe/d4_k_eq_v_as_string
+  verdict  DECLARED D4: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.attention_k_eq_v: must be true or false (got="true")
+case probe/d4_encoder_decoder_as_number
+  verdict  DECLARED D4: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.is_encoder_decoder: must be true or false (got=1)
+case probe/d5_no_element_type
+  verdict  DECLARED D5: rows: model.dtype
+  both     outcome=accepted
+  both     model.hidden_size=64
+  both     model.vocab_size=1000
+  both     model.recurrent_state_bytes=0
+  source   model.dtype=1
+  refactor model.dtype=not stated
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=4
+  both     layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+case probe/d5_element_type_as_number
+  verdict  DECLARED D5: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=1
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.torch_dtype: must be a string (got=5)
+case probe/d6_rope_type_as_number
+  verdict  DECLARED D6: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.rope_scaling.rope_type: must be a string (got=7)
+case probe/d7_no_rope_layers_float_zero
+  verdict  DECLARED D7: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.no_rope_layers[0]: must be 0, 1, true or false (got=0.0)
+case probe/d7_no_rope_layers_string_zero
+  verdict  DECLARED D7: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.no_rope_layers[0]: must be 0, 1, true or false (got="0")
+case probe/d7_no_rope_layers_null
+  verdict  DECLARED D7: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.no_rope_layers[0]: must be 0, 1, true or false (got=null)
+case probe/d8_head_dim_zero
+  verdict  SAME
+  both     outcome=refused
+  source says   layer 0: num_attention_heads 8 must be a positive multiple of num_key_value_heads 2
+  refactor says discover.head_dim: must be above zero for an attention layer (head_dim=0, layer=0)
+case probe/d9_learned_positions
+  verdict  DECLARED D9: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=768
+  source   model.vocab_size=50272
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=1
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=12
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[4] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[6] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[7] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[8] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[9] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[10] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  source   layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=12 kv_heads=12 head_dim=64 rope_dims=64 rope_split=32 rope_freq_dims=64 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.125/3e000000 state_bytes=0
+  refactor says discover.position: an attention layer has no stated rotary field, so its position scheme is not known (layer=0, layer_type=full_attention, looked_for=rope_parameters|rope_scaling|rope_theta|partial_rotary_factor)
+case probe/d9_rotary_pct
+  verdict  DECLARED D9: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=10000.0/461c4000 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.rotary_pct: partial rotation under another family's field name is not read; the names read are partial_rotary_factor and rope_theta (rotary_pct=0.25)
+case probe/d9_alibi
+  verdict  DECLARED D9: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=64
+  source   model.vocab_size=1000
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=3
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=4
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=8 kv_heads=2 head_dim=8 rope_dims=8 rope_split=4 rope_freq_dims=8 rope_layout=1 kv_source=-1 rope_theta=500000.0/48f42400 attn_scale=0.35355338/3eb504f3 state_bytes=0
+  refactor says discover.alibi: attention-bias positions are not representable (alibi=true)
+case probe/d21_no_model_type
+  verdict  DECLARED D21: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=5120
+  source   model.vocab_size=152064
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=2
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=64
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[4] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[6] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[7] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[8] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[9] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[10] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[12] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[13] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[14] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[15] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[16] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[17] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[18] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[19] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[20] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[21] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[22] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[23] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[24] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[25] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[26] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[27] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[28] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[29] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[30] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[31] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[32] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[33] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[34] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[35] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[36] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[37] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[38] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[39] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[40] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[41] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[42] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[43] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[44] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[45] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[46] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[47] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[48] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[49] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[50] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[51] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[52] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[53] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[54] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[55] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[56] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[57] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[58] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[59] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[60] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[61] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[62] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[63] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  refactor says discover.model_type: required to look up what the family's reference code adds, and the configuration does not state it (looked_in=text_config,root)
+case probe/d22_layer_rope_theta_differs
+  verdict  DECLARED D22: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   model.hidden_size=5120
+  source   model.vocab_size=152064
+  source   model.recurrent_state_bytes=0
+  source   model.dtype=2
+  source   model.tppe=none
+  source   model.injections=0
+  source   model.feature_levels=0
+  source   model.layers=64
+  source   layer[0] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[4] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[6] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[7] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[8] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[9] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[10] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[12] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[13] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[14] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[15] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[16] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[17] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[18] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[19] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[20] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[21] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[22] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[23] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[24] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[25] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[26] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[27] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[28] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[29] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[30] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[31] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[32] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[33] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[34] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[35] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[36] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[37] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[38] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[39] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[40] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[41] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[42] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[43] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[44] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[45] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[46] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[47] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[48] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[49] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[50] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[51] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[52] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[53] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[54] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[55] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[56] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[57] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[58] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[59] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[60] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[61] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[62] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  source   layer[63] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  refactor says discover.layer_rope_theta[63]: a per-layer rotary base that differs from the base the other fields give is not read (layer_rope_theta=10000, rope_theta=1000000)
+case probe/d22_layer_rope_theta_zero
+  verdict  SAME
+  both     outcome=accepted
+  both     model.hidden_size=5120
+  both     model.vocab_size=152064
+  both     model.recurrent_state_bytes=0
+  both     model.dtype=2
+  both     model.tppe=none
+  both     model.injections=0
+  both     model.feature_levels=0
+  both     model.layers=64
+  both     layer[0] kind=1 mlp_kind=1 window=0 position_scheme=0 q_heads=40 kv_heads=8 head_dim=128 rope_dims=0 rope_split=0 rope_freq_dims=0 rope_layout=0 kv_source=-1 rope_theta=0.0/00000000 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[1] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[2] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[3] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[4] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[5] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[6] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[7] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[8] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[9] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[10] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[11] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[12] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[13] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[14] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[15] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[16] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[17] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[18] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[19] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[20] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[21] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[22] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[23] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[24] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[25] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[26] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[27] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[28] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[29] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[30] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[31] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[32] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[33] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[34] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[35] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[36] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[37] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[38] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[39] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[40] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[41] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[42] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[43] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[44] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[45] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[46] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[47] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[48] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[49] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[50] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[51] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[52] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[53] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[54] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[55] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[56] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[57] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[58] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[59] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[60] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[61] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[62] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+  both     layer[63] kind=1 mlp_kind=1 window=0 position_scheme=1 q_heads=40 kv_heads=8 head_dim=128 rope_dims=128 rope_split=64 rope_freq_dims=128 rope_layout=1 kv_source=-1 rope_theta=1000000.0/49742400 attn_scale=0.088388346/3db504f3 state_bytes=0
+case probe/d23_gated_delta_state_overflow
+  verdict  DECLARED D23: outcome=panicked / outcome=refused
+  source   outcome=panicked
+  refactor outcome=refused
+  source says   attempt to multiply with overflow
+  refactor says discover.linear_num_value_heads: the gated-delta state size does not fit 64 bits (linear_num_key_heads=16, linear_num_value_heads=4294967295, linear_key_head_dim=4294967295, linear_value_head_dim=4294967295, linear_conv_kernel_dim=4)
+case probe/d23_mamba2_state_overflow
+  verdict  DECLARED D23: outcome=panicked / outcome=refused
+  source   outcome=panicked
+  refactor outcome=refused
+  source says   attempt to multiply with overflow
+  refactor says discover.mamba_num_heads: the Mamba2 state size does not fit 64 bits (mamba_num_heads=4294967288, mamba_head_dim=4294967295, ssm_state_size=4294967295, n_groups=8, conv_kernel=4)
+case st/weights_qwen_language_model_prefix
+  verdict  SAME
+  both     outcome=accepted
+  both     weights.prefix="language_model."
+  both     weights.tensor_naming=1
+  both     weights.quant_group_size=64
+  both     weights.quant_bits=4
+  both     weights.attn_output_gate=1
+  both     weights.attn_qk_norm=1
+  both     weights.moe_experts=256
+  both     weights.moe_top_k=8
+  both     weights.moe_intermediate=0
+  both     weights.moe_shared_intermediate=0
+  both     weights.moe_norm_topk_prob=1
+  both     weights.gd_key_heads=16
+  both     weights.gd_value_heads=32
+  both     weights.gd_key_dim=128
+  both     weights.gd_value_dim=128
+  both     weights.gd_conv_kernel=4
+  both     weights.tie_embeddings=0
+  both     weights.norm_eps=1e-6/358637bd
+  both     weights.shards=1
+  both     weights.quant_rules[0]=language_model.model.layers.0.mlp.gate group_size=64 bits=8
+  both     weights.quant_rules[1]=language_model.model.layers.1.mlp.gate group_size=64 bits=8
+case st/weights_qwen_no_prefix
+  verdict  SAME
+  both     outcome=accepted
+  both     weights.prefix=""
+  both     weights.tensor_naming=1
+  both     weights.quant_group_size=64
+  both     weights.quant_bits=4
+  both     weights.attn_output_gate=1
+  both     weights.attn_qk_norm=1
+  both     weights.moe_experts=256
+  both     weights.moe_top_k=8
+  both     weights.moe_intermediate=0
+  both     weights.moe_shared_intermediate=0
+  both     weights.moe_norm_topk_prob=1
+  both     weights.gd_key_heads=16
+  both     weights.gd_value_heads=32
+  both     weights.gd_key_dim=128
+  both     weights.gd_value_dim=128
+  both     weights.gd_conv_kernel=4
+  both     weights.tie_embeddings=0
+  both     weights.norm_eps=1e-6/358637bd
+  both     weights.shards=1
+  both     weights.quant_rules[0]=language_model.model.layers.0.mlp.gate group_size=64 bits=8
+  both     weights.quant_rules[1]=language_model.model.layers.1.mlp.gate group_size=64 bits=8
+case st/weights_mode_nvfp4
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: quantization mode Some(String("nvfp4"))
+  refactor says discover.quantization.mode: a quantization mode this build cannot read (mode="nvfp4", known=affine)
+case st/weights_unquantized
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: unquantized checkpoints (this slice needs affine-quantized linears)
+  refactor says discover.quantization: unquantized checkpoints are not readable: this slice needs affine-quantized linears (looked_for=quantization|quantization_config, looked_in=root)
+case st/weights_llama
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: real-weight tensor naming for model_type "llama" / "llama"
+  refactor says discover.model_type: no real-weight tensor naming is known for this family (text_config.model_type="llama", model_type="llama", known=qwen3_next|qwen3_5|qwen3_5_text|qwen3_5_moe|qwen3_5_moe_text)
+case st/weights_vision_names
+  verdict  SAME
+  both     outcome=refused
+  source says   tensor names follow neither "language_model.model." nor "model."
+  refactor says discover.tensor_names: the names follow neither "language_model.model." nor "model.layers." (names=1, first="vision.x")
+case st/weights_mlp_only_layers
+  verdict  SAME
+  both     outcome=refused
+  source says   unsupported: mlp_only_layers (dense layers between MoE layers)
+  refactor says discover.mlp_only_layers: dense layers between mixture-of-experts layers are not readable (mlp_only_layers=[3])
+case st/weights_qwen3_next
+  verdict  SAME
+  both     outcome=accepted
+  both     weights.prefix=""
+  both     weights.tensor_naming=1
+  both     weights.quant_group_size=64
+  both     weights.quant_bits=4
+  both     weights.attn_output_gate=1
+  both     weights.attn_qk_norm=1
+  both     weights.moe_experts=256
+  both     weights.moe_top_k=8
+  both     weights.moe_intermediate=0
+  both     weights.moe_shared_intermediate=0
+  both     weights.moe_norm_topk_prob=0
+  both     weights.gd_key_heads=16
+  both     weights.gd_value_heads=32
+  both     weights.gd_key_dim=128
+  both     weights.gd_value_dim=128
+  both     weights.gd_conv_kernel=4
+  both     weights.tie_embeddings=0
+  both     weights.norm_eps=1e-6/358637bd
+  both     weights.shards=1
+  both     weights.quant_rules[0]=language_model.model.layers.0.mlp.gate group_size=64 bits=8
+  both     weights.quant_rules[1]=language_model.model.layers.1.mlp.gate group_size=64 bits=8
+case st/weights_no_shards
+  verdict  SAME
+  both     outcome=refused
+  source says   no .safetensors shards
+  refactor says discover.shards: no .safetensors shards (shards=0)
+case probe/d10_weight_geometry_missing
+  verdict  DECLARED D10: outcome=accepted / outcome=refused
+  source   outcome=accepted
+  refactor outcome=refused
+  source   weights.prefix=""
+  source   weights.tensor_naming=1
+  source   weights.quant_group_size=64
+  source   weights.quant_bits=4
+  source   weights.attn_output_gate=1
+  source   weights.attn_qk_norm=1
+  source   weights.moe_experts=256
+  source   weights.moe_top_k=0
+  source   weights.moe_intermediate=0
+  source   weights.moe_shared_intermediate=0
+  source   weights.moe_norm_topk_prob=1
+  source   weights.gd_key_heads=16
+  source   weights.gd_value_heads=32
+  source   weights.gd_key_dim=128
+  source   weights.gd_value_dim=128
+  source   weights.gd_conv_kernel=0
+  source   weights.tie_embeddings=0
+  source   weights.norm_eps=1e-6/358637bd
+  source   weights.shards=1
+  refactor says discover.num_experts_per_tok: the checkpoint states experts and not how many are chosen per token (num_experts=256)
+case dir/regular_files
+  verdict  SAME
+  both     outcome=accepted
+  both     directory.layers=40
+  both     directory.fingerprint=b5e4e89c46915e41bddf86680fe0b14c478e0ff1dff9b0afa03e6d8b6253e6c8
+case dir/no_weight_file
+  verdict  SAME
+  both     outcome=accepted
+  both     directory.layers=40
+  both     directory.fingerprint=62946ccd0deacdac5ce822c62b1520aefe66ef0c663ce047d037d51e7ccc0adc
+case dir/d24_weight_file_behind_a_link
+  verdict  DECLARED D24: rows: directory.fingerprint
+  both     outcome=accepted
+  both     directory.layers=40
+  source   directory.fingerprint=62946ccd0deacdac5ce822c62b1520aefe66ef0c663ce047d037d51e7ccc0adc
+  refactor directory.fingerprint=b41942008cc88d56c42f6d6702e352164861e0c84d5822eb9ecf567ea145fb80
+total 55 cases: 33 same, 22 different as declared, 0 failed

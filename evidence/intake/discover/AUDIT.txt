@@ -251,3 +251,7 @@ Contract of the refactor as built. Three differences from the signatures listed 
 Added to the safetensors header checks beyond D12 (LIT-A-ADAPT-02): the tensors' byte ranges must
 cover the data after the header exactly, with no hole and no overlap. Not checked: a tensor's byte
 length against its shape and element type (no element-size table was read for this intake).
+
+Added 2026-12-13 with stage I8. D21 to D24 are now shown on the unchanged source by the parity
+trace (evidence/intake/discover/parity/trace.txt, cases probe/d21, probe/d22, probe/d23 and
+dir/d24). D23 is a panic at discover.rs:510 and discover.rs:531 in a debug build.

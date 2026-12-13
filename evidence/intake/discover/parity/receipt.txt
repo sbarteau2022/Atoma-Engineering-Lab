@@ -1,0 +1,37 @@
+Intake IR-A-ADAPT-01, stage I8: parity receipt for model discovery
+Date        2026-12-13
+Host        cloud container, Linux x86_64, rustc 1.97.0 (2d8144b78 2026-07-07), debug build
+Commit      852e5a3 (crate and criterion committed at b1a7d9b; source copies restored and guarded at 852e5a3)
+Command     cd sandbox/discover/parity && OM_PARITY_OUT=<this folder> cargo test
+Criterion   CRITERION.txt in this folder, committed before this run
+
+Result      PASS
+  Source copies       8 of 8 match sandbox/discover/MANIFEST.sha256 (checked by the test before it compares)
+  Source's own tests  15 of 15 pass as found, compiled from the unchanged files
+  Side-by-side trace  55 cases: 33 same, 22 different as declared, 0 failed
+                      real/   6 cases: 5 same (4 accepted with identical descriptors, the encoder
+                              refused by both), 1 declared (Muse Glimmer: element type not stated)
+                      st/    24 cases: 24 same (every input of the source's own tests)
+                      probe/ 22 cases: 2 same, 20 declared (audit findings D1 to D10, D21 to D23)
+                      dir/    3 cases: 2 same (fingerprints equal), 1 declared (D24)
+  trace.txt           sha256 fe88adb2db301d816a239a6a776df80394bf40ab34c8a44acb03cf4713286bde
+  run.log             the test summary lines of this run
+
+What "same" means here: for an accepted input, every field of every layer descriptor and every
+model and weights scalar is equal, floats by their bits; for a refused input, both sides refuse.
+
+Findings first shown on the unchanged source by this run (they had no probe before it):
+  D21  a configuration with no model_type is accepted
+  D22  a per-layer rotary base that differs from the global one is accepted and ignored
+  D23  the state-size arithmetic overflows: "attempt to multiply with overflow" at discover.rs:510
+       (gated delta) and discover.rs:531 (Mamba2) in a debug build
+  D24  a weight file behind a symbolic link is left out of the fingerprint
+
+One defect of this proof's own making, found and fixed before this run: at b1a7d9b a formatter run
+inside the parity crate rewrote the two sandbox source files through their #[path] mounts. They
+were restored at 852e5a3, the mounts now carry rustfmt::skip, and the test refuses to run against
+a source copy that is not the manifest's bytes. The first, unrecorded run (see CRITERION.txt) was
+on the unchanged bytes and gave the same trace hash as this one.
+
+Not covered, and owed: see the last section of CRITERION.txt. Also owed: this run on the M1
+(T-M1), and an independent review (R15).
