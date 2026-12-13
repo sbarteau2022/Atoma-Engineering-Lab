@@ -522,3 +522,33 @@ fn a_reply_cut_by_the_output_limit_is_truncated_even_when_it_holds_calls() {
     assert_eq!(r.calls[0].args, CallArgs::Malformed(ArgFault::NotJson));
     assert_eq!(r.calls[0].call.raw_arguments, br#"{"q":"#);
 }
+
+#[test]
+fn only_the_typed_context_length_code_on_a_client_error_is_a_context_failure() {
+    // Hand-built protocol cases for the reader: the body is the evidence, and
+    // only the one documented code in the one documented place counts.
+    let kind = |status: u16, body: &[u8]| status_failure(status, body).kind;
+    use ModelFailureKind::*;
+    assert_eq!(
+        kind(400, br#"{"error":{"code":"context_length_exceeded"}}"#),
+        ContextLength
+    );
+    assert_eq!(
+        kind(400, br#"{"error":{"code":"invalid_api_key"}}"#),
+        BadRequest
+    );
+    assert_eq!(kind(400, br#"{"error":{"code":null}}"#), BadRequest);
+    assert_eq!(
+        kind(400, br#"{"error":{"message":"context_length_exceeded"}}"#),
+        BadRequest
+    );
+    assert_eq!(
+        kind(400, br#"{"code":"context_length_exceeded"}"#),
+        BadRequest
+    );
+    assert_eq!(kind(400, b"not json"), BadRequest);
+    assert_eq!(
+        kind(500, br#"{"error":{"code":"context_length_exceeded"}}"#),
+        ServerError
+    );
+}

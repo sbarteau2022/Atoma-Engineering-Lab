@@ -1526,3 +1526,22 @@ fn the_run_wide_call_budget_refuses_the_call_past_it_before_any_gate_for_both_ki
         assert_eq!(run.tool_calls, 1);
     }
 }
+
+#[test]
+fn the_time_warning_comes_when_the_time_left_is_exactly_the_plans_margin_and_not_before() {
+    // Hand-built protocol case with a clock the test sets: wall 60 s, margin
+    // 10 s. At 50 s elapsed the time left is exactly the margin; at 49.999 s
+    // it is one millisecond more.
+    for (elapsed, warned) in [(50_000u64, true), (49_999, false)] {
+        let mut rig = Rig::new("warn-edge");
+        let plan = plan(parts());
+        let mut model = HandBuilt::replies(vec![finish_reply()]);
+        let run = rig.run(&plan, &mut model, &mut Clock::at(&[elapsed]));
+        assert_eq!(run.outcome, LoopOutcome::Finished);
+        assert_eq!(
+            turns(&run)[0].lead_notice,
+            warned.then_some(NoticeRole::TimeWarning),
+            "elapsed={elapsed}"
+        );
+    }
+}
