@@ -1,0 +1,60 @@
+Independent review (R15) of intake IR-A-MLX-01, stages I1 to I4: the MLX model executor
+Reviewed 2026-12-13. Subject: commit 3320c72 (packet P2-21), files sandbox/mlx-executor/ and
+evidence/intake/mlx-executor/AUDIT.md (submitted as p2-21.md; renamed, content untouched).
+The reviewer did not write the audit and changed none of its text. Two reads were made: one in a
+cloud sandbox against the source at e2ef7dc524, one on the owner's M1 against the owner's local
+clone. Nothing was compiled or run in either.
+
+VERDICT
+Accepted as stages I1 to I4 with the corrections below owed by the audit's author. It is a reading
+audit and unchanged copies. It contains no working code, closes no hole (H-KERNEL-01 stays open) and
+is not a result.
+
+CHECKED AND FOUND RIGHT
+- I1: the four sandbox files verify against MANIFEST.sha256 and are byte-identical to the source at
+  e2ef7dc524 (cmp) and to the owner's local clone. Nothing in the cargo workspace refers to sandbox/.
+- Citations: 38 cited lines checked across the two reads (13 and 25). 37 say what the audit claims.
+- Counts: 7 mx::eval calls, 8 mx::compile subgraphs and 3 Metal kernels in rt_mlx_model_executor.cpp.
+- The eight environment switches the findings rest on are in the source at the lines given
+  (lines 608, 924, 946, 1016, 1156, 1505, 1515, 1518, 1519, 1520).
+- F2 (the forward graph is rebuilt on every run_seq and evaluated at line 958), F3, F4 (line 711-713
+  falls to paged_sdpa_grouped with no refusal), F5 (execute() drops both messages, lines 1544-1554),
+  F6 (lines 336-337), F12 (sort when L * k >= 64, line 617), F13 (line 1271) hold as written.
+- init_compiled() runs on the first execute(), not at construction (lines 1526-1529): right, and it
+  is the plainest breach of K-R4.
+
+CORRECTIONS OWED (each is a defect of the audit, not of the source)
+C1  [wrong, S2] "the count reported by rt_count_graph_nodes (47)" (section 5.3). No such number is in
+    the sandboxed files or cited from anywhere. An uncited figure in an audit that labels everything
+    else is to be removed or given its source.
+C2  [overstated, S2] F1 says the real-weight executor "has no tests at all" and "no parity receipt".
+    True of native unit tests: nothing under native/rt/tests names MlxModelExecutor. But the source
+    drives it end to end through the Rust examples rt_s1_gates.rs, rt_b1_gates.rs, rt_moe_gates.rs
+    and rt_v3_gates.rs, with admitted gates recorded under evidence/rt-s1-opt and evidence/rt-b2
+    (the source's own comment at line 1516 cites U-BIT, E-ID and H-S1b as passed). F1 should say:
+    no unit tests and no test in the sandbox; end-to-end gates exist in the source and are INHERITED,
+    not reproduced here. This matters for I8: those gate programs are the parity reference.
+C3  [inconsistent, S3] The totals line says "14 OPEN, 0 FIXED, 1 ACCEPTED"; the table marks all 15
+    OPEN.
+C4  [format, S2] The packet's done condition asks for a label (read, derived, hypothesis) on every
+    finding. Section 0 defines the labels and no finding carries one. F7's "silently treated as the
+    non-HF layout, flipping norm semantics" and F8's readiness reading are inferences and should be
+    marked DERIVED; the rest are READ.
+C5  [wrong row, S3] Section 6 row S3 has its columns reversed (FOSCAR is the opt-in, not the
+    fallback) and cites "701-699". Rows S9 and S10 are design switches, as the audit itself says,
+    and do not belong in a table of silent fallbacks: the count of silent fallbacks is 12, not 14.
+C6  [unverified, S3] "requires macOS 13+" (header) is not cited. Line 329 is the try above the
+    safetensors load, one line off.
+C7  [record, S2] The section 4.6 row as submitted listed rt_paged_sdpa.* among the record's files.
+    They are not in the sandbox and the audit says so itself. The row has been corrected in
+    ONE_MIND.md by the reviewer (plan text, not audit text).
+
+NOT REVIEWABLE BY READING
+Whether the graph build is a large share of a decode step (K-E3), whether MLX already factors the
+quantization scale (K-E2, P2-20), and every statement the audit marks as hypothesis.
+
+WHAT THE REVIEW ADDS FOR THE NEXT STAGE
+- The four questions at the end of the audit are the owner's. The one that blocks I7 is whether
+  kernel selection moves to Rust first with MLX kept as a named backend; the audit recommends it and
+  section 3.4.5 (K-R1, K-R3) already requires it.
+- I5 (deepdive) is already covered by FRONTIER.md A-KERN and A-ATTN; I6 (novelty decision) is next.
