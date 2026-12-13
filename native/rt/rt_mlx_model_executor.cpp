@@ -1050,11 +1050,17 @@ private:
                 const uint64_t cv_n = uint64_t(K - 1) * cd;
                 const auto ts = clk::now();
                 const mx::array& snap_pool = snapshots.device_array();
+                // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
+                // its gates are float32): with bfloat16 gates a decay near 1 has 8 bits and the error grows with
+                // the prompt (PR-MLX-1 run 04, p1-1024). The snapshot row stays bfloat16; it is widened here and
+                // rounded to nearest even when written back.
                 mx::array state = has_snap_in
-                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
-                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
-                                  {1, Hv, Dv, Dk}, *s_)
-                    : mx::zeros({1, Hv, Dv, Dk}, mx::bfloat16, *s_);
+                    ? mx::astype(
+                          mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
+                                                {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
+                                      {1, Hv, Dv, Dk}, *s_),
+                          mx::float32, *s_)
+                    : mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_);
                 mx::array conv = has_snap_in
                     ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
                                             {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)}, *s_),
@@ -1304,8 +1310,8 @@ private:
                 auto beta = mx::sigmoid(in[1], s);
                 auto a_f32 = mx::astype(in[0], mx::float32, s);
                 auto softplus = mx::logaddexp(mx::add(a_f32, in[2], s), zero, s);
-                auto g = mx::astype(
-                    mx::exp(mx::negative(mx::multiply(mx::exp(in[3], s), softplus, s), s), s), mx::bfloat16, s);
+                // g stays float32 (see the state read in run_seq).
+                auto g = mx::exp(mx::negative(mx::multiply(mx::exp(in[3], s), softplus, s), s), s);
                 return {g, beta};
             },
             true);
