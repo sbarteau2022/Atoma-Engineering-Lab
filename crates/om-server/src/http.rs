@@ -559,3 +559,26 @@ fn text(status: StatusCode, body: &'static str) -> Response<Body> {
     );
     resp
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_event_reports_is_a_typed_status_with_its_code_and_retry_hint() {
+        let busy = Failure::of_event(&Event::Backpressure("sched.submit: full (k=1)".into()))
+            .expect("backpressure is a failure");
+        assert_eq!(busy.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(busy.error["code"], "busy");
+        assert!(busy.retry_after);
+
+        let fault = Failure::of_event(&Event::EngineFault("drive.outcome: stopped (k=1)".into()))
+            .expect("a fault is a failure");
+        assert_eq!(fault.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(fault.error["code"], "engine_fault");
+        assert_eq!(fault.error["message"], "drive.outcome: stopped (k=1)");
+        assert!(!fault.retry_after);
+
+        assert!(Failure::of_event(&Event::Token(1)).is_none());
+    }
+}

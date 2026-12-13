@@ -74,6 +74,18 @@ fn count_cancels(inputs: &InputLog) -> usize {
         .count()
 }
 
+/// The cache salt of every submit the input log holds.
+fn submit_salts(inputs: &InputLog) -> Vec<Vec<u8>> {
+    inputs
+        .receipts()
+        .iter()
+        .filter_map(|r| match &r.body().event {
+            InputEvent::Submit(req) => Some(req.cache_salt.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn count_submits(inputs: &InputLog) -> usize {
     inputs
         .receipts()
@@ -633,6 +645,7 @@ async fn many_clients_each_get_exactly_one_outcome_and_the_record_holds_them_all
         outcomes += 1;
     }
     assert_eq!(outcomes, CLIENTS);
+    let salt = srv.identity.digest().0.to_vec();
     let (end, dir, spec) = srv.shutdown().await;
     assert_eq!(end.stats.submitted, u64::from(CLIENTS));
     assert_eq!(end.stats.ended, u64::from(CLIENTS));
@@ -641,6 +654,8 @@ async fn many_clients_each_get_exactly_one_outcome_and_the_record_holds_them_all
     let (inputs, core) = read_logs(&rec);
     assert_eq!(count_submits(&inputs), CLIENTS as usize);
     assert_eq!(count_cancels(&inputs), 0);
+    // Every request is isolated in the prefix cache by the identity digest.
+    assert_eq!(submit_salts(&inputs), vec![salt; CLIENTS as usize]);
     // One close per request, each by its budget or its end token, none twice.
     let c = closed(&core);
     let distinct: std::collections::BTreeSet<_> = c.iter().map(|x| x.0).collect();
@@ -777,11 +792,7 @@ async fn the_regulator_is_shadow_by_default_and_can_be_off() {
         let rec = end.record.unwrap();
         assert_eq!(rec.manifest.regulator_mode, mode);
         // Off writes its (empty-handed) receipts too; what differs is the mode
-        // the manifest binds.
-        assert_ne!(
-            rec.manifest.regulator_mode == Mode::Off,
-            mode == Mode::Shadow
-        );
+        // the manifest binds, and it verifies either way.
         om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
     }
     assert_eq!(
@@ -836,6 +847,39 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
             "server.reference: the scheduler could hold more live requests than the pump threads allow (max_waiting={MAX_LIVE}, max_running=4, max_live={MAX_LIVE})"
         )
     );
+
+    // The bound is inclusive: exactly MAX_LIVE live requests start, one more
+    // does not.
+    let edge = Dir::new("start-edge");
+    let (backend, _engine) = Reference::start(
+        identity.clone(),
+        spec.clone(),
+        ReferenceConfig {
+            max_waiting: MAX_LIVE - 4,
+            max_running: 4,
+            ..ReferenceConfig::default()
+        },
+        &edge.0,
+    )
+    .expect("max_waiting + max_running == MAX_LIVE starts");
+    backend
+        .shutdown()
+        .await
+        .expect("an idle backend shuts down");
+    let over = Dir::new("start-over");
+    let e = Reference::start(
+        identity.clone(),
+        spec.clone(),
+        ReferenceConfig {
+            max_waiting: MAX_LIVE - 3,
+            max_running: 4,
+            ..ReferenceConfig::default()
+        },
+        &over.0,
+    )
+    .err()
+    .expect("one above MAX_LIVE is refused");
+    assert!(e.to_string().contains("max_live=256"), "{e}");
 
     // A model the reference executor refuses: its vocabulary is above 4096.
     // The refusal is the engine's own, passed through.
