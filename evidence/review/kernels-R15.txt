@@ -285,3 +285,25 @@ WHAT THIS DOES NOT CHANGE
 PR-MLX-1. Its five failing checks are the same on the gather read, which never calls this kernel,
 and the paged and gather logits were bit-identical. A kernel change with no new parity run cannot
 move that result.
+
+PART 5, 2026-12-13: submit/kernel-network at 25f83f6 (exact cost ties refused; planted-fault script)
+Author: the owner's kernel agent. Reviewer: the engine thread's cloud side.
+
+VERDICT
+Accepted and merged. Exact ties on measured time and bytes per row are now refused with H-CALIB-01
+naming the tied variants, instead of being given to the lower variant id. This replaces a DESIGNED
+rule with a refusal, which is what the no-guess rule asks: neither variant is measured to win.
+
+CHECKED
+- Read the whole diff (kernels.rs, om-server intel.rs, scripts/verify/kernel_network_faults.sh).
+- On Linux, main merged with 25f83f6: fmt clean, clippy -D warnings clean, cargo test --workspace
+  1,135 passed, 0 failed, 22 ignored. The author's script: 29 of 29 planted faults killed, the same
+  count the author reports on the M1.
+- Reviewer's own faults: E7 (a tie judged on time alone) killed. E8 (the tied list not re-sorted)
+  and E9 (variant id dropped from the sort key) survive and are equivalent: each removes one of two
+  orderings that both hold, so either alone changes nothing; both together are caught by the
+  order-independence test.
+NOTES
+- The script counts a mutant that fails to compile as killed. That is right for this set (each
+  mutation compiles; checked by reading) but a future mutant must be checked to build.
+- With no third variant, a tie of three cannot be tested; take_while covers it by reading.
