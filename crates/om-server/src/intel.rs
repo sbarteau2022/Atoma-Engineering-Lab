@@ -157,6 +157,8 @@ pub struct ModelRequest {
     pub device_budget_bytes: Option<u64>,
     pub working_reserve_bytes: Option<u64>,
     pub max_running: Option<u32>,
+    /// Report a SHA-256 of the weight tensors (reads every byte; never on by default).
+    pub hash_weights: bool,
 }
 
 fn hex(bytes: &[u8; 32]) -> String {
@@ -257,6 +259,14 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         "  manifest_fingerprint={} (config bytes, file names and sizes; not a hash of the weights)",
         hex(&checkpoint.manifest_fingerprint)
     );
+    if request.hash_weights {
+        let digest = checkpoint.weights_digest()?;
+        let _ = writeln!(
+            out,
+            "  weights_digest={} (SHA-256 over tensor data in name order; read because --hash-weights)",
+            om_discover::digest::hex(&digest)
+        );
+    }
 
     let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
     match om_discover::discover_weights(&request.dir) {
@@ -542,6 +552,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                hash_weights: false,
             }
         }
     }
