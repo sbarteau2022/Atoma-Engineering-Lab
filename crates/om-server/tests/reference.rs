@@ -160,10 +160,13 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
     let edge = text_edge();
     for v in BOTH {
         for (path, body) in [
-            ("/v1/completions", r#"{"prompt":"abc ab","max_tokens":7}"#),
+            (
+                "/v1/completions",
+                r#"{"prompt":"abc ab","temperature":0,"max_tokens":7}"#,
+            ),
             (
                 "/v1/chat/completions",
-                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":7}"#,
+                r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":7}"#,
             ),
         ] {
             let route = if path == "/v1/completions" {
@@ -177,20 +180,20 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
             let want = expected(
                 &srv,
                 &cfg,
-                &prepared.prompt_tokens,
+                &prepared.request.prompt_tokens,
                 7,
-                &prepared.stop_tokens,
+                &prepared.request.stop_tokens,
             );
             let a = post_json(v, srv.addr, path, body).await;
             assert_eq!(a.status, StatusCode::OK, "{path} {v:?}: {:?}", a.body);
             assert_eq!(a.header("x-om-engine"), HEADER);
             let j = a.json();
             assert_eq!(tokens_of(&j), want, "{path} {v:?}");
-            assert_eq!(j["prompt_tokens"], prepared.prompt_tokens.len());
+            assert_eq!(j["prompt_tokens"], prepared.request.prompt_tokens.len());
             assert_eq!(j["engine"]["label"], LABEL);
             assert_eq!(
                 j["text_reply"],
-                "not built (hole=H-TOKENIZER-01, feature=text_reply): the reply is ids only"
+                "not made: the reference executor's ids are not a model's output; the reply is ids only"
             );
             for key in ["text", "choices", "message", "usage", "object"] {
                 assert!(
@@ -199,20 +202,44 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
                 );
             }
         }
-        // A streamed text reply is still refused by name, not answered.
+        // A streamed text request is answered as `/v1/generate` streams: ids,
+        // under the label, and never a chunk that reads like a model's text.
         let a = post_json(
             v,
             srv.addr,
             "/v1/completions",
-            r#"{"prompt":"ab","max_tokens":3,"stream":true}"#,
+            r#"{"prompt":"ab","temperature":0,"max_tokens":3,"stream":true}"#,
         )
         .await;
-        assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(a.status, StatusCode::OK);
+        assert_eq!(a.header("content-type"), "text/event-stream");
+        let ev = parse_sse(&a.body);
+        assert_eq!(ev[0].0, "engine");
+        assert_eq!(ev[0].1["label"], LABEL);
+        assert_eq!(ev.last().unwrap().0, "done");
+        let prepared = edge
+            .prepare(
+                om_server::TextRoute::Completions,
+                br#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
+                1000,
+                100,
+            )
+            .unwrap();
         assert_eq!(
-            a.json()["error"]["message"],
-            "text routes: streamed replies are not built (hole=H-TOKENIZER-01, feature=stream)"
+            streamed_tokens(&ev),
+            expected(
+                &srv,
+                &cfg,
+                &prepared.request.prompt_tokens,
+                3,
+                &prepared.request.stop_tokens
+            )
         );
-        assert_eq!(a.json()["engine"]["label"], LABEL);
+        assert!(
+            ev.iter()
+                .all(|(name, _)| name == "engine" || name == "token" || name == "done"),
+            "{ev:?}"
+        );
     }
     srv.shutdown().await;
 
@@ -230,7 +257,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
         Version::HTTP_11,
         srv.addr,
         "/v1/completions",
-        r#"{"prompt":"ab","max_tokens":3}"#,
+        r#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
     )
     .await;
     assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
@@ -315,10 +342,13 @@ async fn without_the_flag_every_generation_request_is_still_the_engine_hole() {
                 "/v1/generate",
                 r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#,
             ),
-            ("/v1/completions", r#"{"prompt":"ab","max_tokens":3}"#),
+            (
+                "/v1/completions",
+                r#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
+            ),
             (
                 "/v1/chat/completions",
-                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":3}"#,
+                r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":3}"#,
             ),
         ] {
             let a = post_json(v, addr, path, body).await;

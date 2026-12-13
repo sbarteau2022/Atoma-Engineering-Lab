@@ -19,64 +19,67 @@ pub struct EgressReceipt {
     pub bytes_held: usize,
 }
 
-/// Incremental egress. A character whose bytes are spread over several ids is
-/// held until its last byte arrives, so no call returns half a character.
-pub struct Egress<'p> {
-    program: &'p TransducerProgram,
+/// The state of an incremental egress, without a borrow of the program: what
+/// a long-lived reader (a response stream) keeps between ids. Every call takes
+/// the program; giving a different program between calls is the caller's
+/// error and is not detected.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EgressState {
     held: Vec<u8>,
     receipt: EgressReceipt,
 }
 
-impl<'p> Egress<'p> {
-    pub fn new(program: &'p TransducerProgram) -> Self {
-        Egress {
-            program,
-            held: Vec::new(),
-            receipt: EgressReceipt::default(),
-        }
+impl EgressState {
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Takes one id and returns the text that is now complete, which may be
     /// empty. Refuses an id outside the vocabulary, naming it, and bytes that
-    /// cannot be UTF-8, naming the offset.
-    pub fn push(&mut self, id: TokenId) -> Result<String, OmError> {
-        let bytes = self.program.bytes_of(id).ok_or_else(|| {
+    /// cannot be UTF-8, naming the offset. A refused id changes nothing.
+    pub fn push(&mut self, program: &TransducerProgram, id: TokenId) -> Result<String, OmError> {
+        let bytes = program.bytes_of(id).ok_or_else(|| {
             refuse(
                 "egress",
                 "an id is outside the vocabulary",
                 format!(
                     "id={id}, index={}, ids={}",
                     self.receipt.ids_in,
-                    self.program.id_count()
+                    program.id_count()
                 ),
             )
         })?;
-        self.receipt.ids_in += 1;
-        if self.program.is_special(id) {
-            self.receipt.special_ids += 1;
-        }
+        let before = self.held.len();
         self.held.extend_from_slice(bytes);
         let ready = match std::str::from_utf8(&self.held) {
             Ok(_) => self.held.len(),
             Err(e) if e.error_len().is_none() => e.valid_up_to(),
             Err(e) => {
+                let at = self.receipt.bytes_out + e.valid_up_to();
+                self.held.truncate(before);
                 return Err(refuse(
                     "egress",
                     "the ids do not spell UTF-8",
-                    format!(
-                        "offset={}, id={id}, index={}",
-                        self.receipt.bytes_out + e.valid_up_to(),
-                        self.receipt.ids_in - 1
-                    ),
-                ))
+                    format!("offset={at}, id={id}, index={}", self.receipt.ids_in),
+                ));
             }
         };
+        self.receipt.ids_in += 1;
+        if program.is_special(id) {
+            self.receipt.special_ids += 1;
+        }
         let rest = self.held.split_off(ready);
         let text = String::from_utf8(std::mem::replace(&mut self.held, rest))
             .expect("the prefix up to `ready` was just checked to be UTF-8");
         self.receipt.bytes_out += text.len();
         self.receipt.bytes_held = self.held.len();
         Ok(text)
+    }
+
+    /// The account so far. `bytes_held` is not zero while a character is
+    /// unfinished.
+    pub fn receipt(&self) -> EgressReceipt {
+        self.receipt
     }
 
     /// Ends the egress. Refuses if a character is still unfinished.
@@ -93,6 +96,32 @@ impl<'p> Egress<'p> {
             ));
         }
         Ok(self.receipt)
+    }
+}
+
+/// Incremental egress. A character whose bytes are spread over several ids is
+/// held until its last byte arrives, so no call returns half a character.
+pub struct Egress<'p> {
+    program: &'p TransducerProgram,
+    state: EgressState,
+}
+
+impl<'p> Egress<'p> {
+    pub fn new(program: &'p TransducerProgram) -> Self {
+        Egress {
+            program,
+            state: EgressState::new(),
+        }
+    }
+
+    /// As [`EgressState::push`], with the program this egress was made for.
+    pub fn push(&mut self, id: TokenId) -> Result<String, OmError> {
+        self.state.push(self.program, id)
+    }
+
+    /// Ends the egress. Refuses if a character is still unfinished.
+    pub fn finish(self) -> Result<EgressReceipt, OmError> {
+        self.state.finish()
     }
 }
 
