@@ -49,6 +49,7 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | M1 measurements (bandwidth, Metal 4.1 probe, discovery parity, weights digests) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | The protocol was reviewed before the run; the run and its evidence were checked afterwards: sound. |
 | Harness intake (research-grade harness, Elle survey) | [harness-intake-R15.txt](evidence/review/harness-intake-R15.txt) | All five slices and the Elle survey accepted. The source meets neither G-HAR-1 nor G-HAR-2, so the engine and receipts are rebuilt, not ported. |
 | Harness core (`om-harness`, `om_ir::harness`) | [harness-R15.txt](evidence/review/harness-R15.txt) | Accepted. With no executor no Pass receipt can be made; a log replays to the same decisions; every bit flip and truncation of a log is refused against the held head. |
+| Scheduler intake (request scheduler and determinism) | [scheduler-intake-R15.txt](evidence/review/scheduler-intake-R15.txt) | Accepted. The planning core is carried; the driver is rebuilt, because one error ends it and fails every waiting request. |
 | Regulator intake (conviction law and prediction operator) | [regulator-intake-R15.txt](evidence/review/regulator-intake-R15.txt) | Accepted. The law is carried unchanged; the source computes no F and nothing consumes it, so receipts, verdict, replay and the F ledger are built. |
 
 Where each kind of file goes is in section 3.3 of the plan.

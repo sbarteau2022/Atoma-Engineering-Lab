@@ -1,0 +1,40 @@
+REVIEW (R15): request scheduler source intake, record IR-A-SCHED-01
+Reviewer: the engine thread. Author of the reviewed text: a separate builder agent. The reviewer
+did not edit the reviewed files.
+
+PART 1  2026-12-13  Stages I1 to I4, src/rt/scheduler.rs and determinism.rs: ACCEPTED
+
+Source: Rust-TS-Tokio-Inference-Engine at e2ef7dc5245bcd00abdec78bacff4f7a006b8f55.
+Files: sandbox/scheduler/ (44 copied files with MANIFEST.sha256, plus harness/, a crate with its
+own workspace and lock file that mounts the unchanged copies and the unchanged C++ engine of
+sandbox/engine-core), evidence/intake/scheduler/{AUDIT.txt (761 lines, 24 findings: 5 S1, 10 S2,
+9 S3), source_tests.txt, probes/}.
+
+Run by the reviewer:
+- sha256sum -c of the manifest: 44 OK.
+- The harness, offline and locked: 195 passed, 0 failed, 4 ignored; the eleven probe tests pass.
+  Equal to the builder's figures. This is a run of the copies through a harness of ours; the
+  source package itself does not build on Linux (an unconditional metal dependency), as recorded
+  for the regulator intake too.
+- Seventeen citations read against the source, seventeen correct: scheduler.rs:727 (only the
+  prompt is checked against the pool at submit), :1318-1321 (pool exhausted during generation is
+  an error of the whole core), :1360 (plans carry no drafts), :1498 ("nothing applied" only for
+  the result mismatch), :1509-1511 (the per-sequence engine finish), :1626-1629 (a submission is
+  a request and a reply channel; no cancel), :1854, :1857, :1860, :1873, :1877 (each a `?` that
+  ends the single driver task); engine.rs:545-549 (any non-OK collected status is a step error);
+  RT_BATCHING_TRACKS_DESIGN.md:9 (the source's own estimate is 20 to 35 percent).
+Not re-run: the two-process replay comparison and the release-mode timing probe (P10).
+
+What the audit establishes, for stages I5 to I7:
+- Carried as design and as tested logic: the core's planning (admission order, page accounting,
+  plan construction) and the determinism digests.
+- Rebuilt: the driver. One error anywhere ends the task and fails every waiting request (F1); a
+  request that outgrows the pool takes the core down (F2); a refusal for one sequence becomes a
+  failure of the step (F3); complete_step can fail half applied (F4); a running request cannot
+  be cancelled (F5); no backpressure, no deadline, no record of any decision (F6, F9, F10).
+- The B4 and M6 policy flags are off by default, have no caller, and rest on simulated evidence:
+  they do not cross as results.
+- Corrections owed to ONE_MIND §3.4.1 from the audit's section g: the encode share is 20 to 35
+  percent by the source's own bound, not "up to about 40"; the source does claim and test replay
+  determinism at core level, the gap is that the driver logs no inputs; a dropped request runs to
+  completion before its pages are released.
