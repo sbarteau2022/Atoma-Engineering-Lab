@@ -55,10 +55,18 @@ pub fn server_path() -> PathBuf {
 
 fn build_server() -> PathBuf {
     let exe = std::env::current_exe().expect("test server: the test's own path is unknown");
-    // <target>/<profile>/deps/<this test> -> <target>/<profile>
+    // The profile directory is the nearest directory above the test that
+    // cargo marks as one: it holds `.fingerprint`, or it sits directly under
+    // the target root (which holds `CACHEDIR.TAG`). The number of levels
+    // between it and the test executable is not fixed: older cargo puts tests
+    // in <profile>/deps/, newer cargo in <profile>/build/<package>/<hash>/out/.
     let profile_dir = exe
-        .parent()
-        .and_then(Path::parent)
+        .ancestors()
+        .skip(1)
+        .find(|d| {
+            d.join(".fingerprint").is_dir()
+                || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
+        })
         .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()));
     let profile = profile_dir
         .file_name()
