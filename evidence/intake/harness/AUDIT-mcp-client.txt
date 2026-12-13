@@ -1,0 +1,564 @@
+Intake IR-C-HAR-01, slice (d): mcp_client.rs, cpp-bridge/, build.rs, and how engine.rs calls the client. Stages I2, I3, I4.
+Source: sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+directory research-grade-harness/ (the pin written in sandbox/harness/MANIFEST.sha256, line 3).
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, Intel Xeon 2.30 GHz, 4 cores, rustc 1.97.0, cargo 1.97.0, c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0). The author
+of this audit wrote none of the source and has not written the refactor; R15 (independent review) is still owed for every line below.
+
+STATUS OF THE FIVE SLICES OF P5-01
+  (a) engine.rs, receipt.rs, gate.rs, mode.rs, session.rs, sqlite_sink.rs and the tests engine_n3.rs, implementation.rs: NOT in this file. Where this file reads engine.rs or sqlite_sink.rs it does so only to say
+      how the client is called and what is kept of its replies; those lines are cited, not audited.
+  (b) lanes.rs, mission.rs, runbook.rs: accepted, evidence/intake/harness/AUDIT-lanes-missions.txt. It reported X1 (the live path accepts any process that answers one well-formed line); this file verifies X1 on its own (Q1, Q2).
+  (c) capability.rs, registry.rs, plugins.rs, map_plugin.rs: evidence/intake/harness/AUDIT-capability-registry.txt (same audit, separate record).
+  (d) mcp_client.rs, cpp-bridge/hotloop.cpp, src/cpp_bridge.rs, build.rs: DONE here.   (e) the rest: not yet.
+
+HOW LINE NUMBERS AND LABELS WORK
+  Every line number is against the unchanged copy of the source (sandbox/harness/<path>; the SHA-256 manifest was checked again for this audit with
+  `grep -v '^#' MANIFEST.sha256 | sha256sum -c`: 69 files OK, 0 mismatches). A path such as src/engine.rs means research-grade-harness/src/engine.rs. Quoted words
+  are from the cited line.
+  Labels: read = seen in the code at the cited line. derived = follows from the cited lines but was not executed. hypothesis = a guess the code does not settle
+  (none are used below). "run P<n>" after a label means the behaviour was also executed against the unchanged source by the probe program in Appendix A (inputs and
+  output reproduced there); P0 is the source's own build products run by hand.
+  Severity: S1 hides a wrong result or lets a false PASS stand. S2 makes a failure hard to act on, or a contract is dead or misleading. S3 hygiene.
+  Disposition: FIX (in the I7 refactor), ACCEPT (with reason), BLOCKS (the module cannot cross, or a gate cannot be claimed, until it is resolved), DOES NOT CROSS
+  (synthetic or canned, §0.4).
+
+SOURCE TESTS, AS FOUND (I2 requirement; the same run serves slices (c) and (d))
+  Command, in the sandbox copy, default features, CARGO_TARGET_DIR set outside the repository:   cd sandbox/harness && cargo test --no-fail-fast
+  Result: exit code 101. Per binary (copied from the output): lib 35 passed; the four src/bin binaries and the rgah binary 0 tests each; a14_run01 0 passed 1 failed;
+  build_345 10 passed; engine_n3 5 passed 3 ignored ("requires live N3 hardware gate"); implementation 8 passed; longtask_bench 0 tests (#![cfg(feature = "synthetic-scaffold")],
+  tests/longtask_bench.rs:1); map_plugin_live 0 tests (#![cfg(feature = "live-map-plugin")], tests/map_plugin_live.rs:1); pressure 10 passed; doc-tests 0. Sum of the "test result"
+  lines: 68 passed, 1 failed, 3 ignored. Final lines: "error: 1 target failed:" and "`--test a14_run01`". The failure is a missing input outside the copy (tests/a14_run01.rs:134-138,
+  "No such file or directory"), not a defect in this slice; see slice (c) K6.
+  Tests that exercise this slice, all passing in that run: mcp_client::tests::envelope_helpers_behave (src/mcp_client.rs:241-272); cpp_bridge_audit (tests/build_345.rs:412-456);
+  spawn_missing_binary_fails_explained (tests/engine_n3.rs:109-122); gate_denial_fails_packet_without_transport (tests/engine_n3.rs:188-238). Ignored in that run: live_daemon_dag_c_run01,
+  live_joined_judging_merged_join, live_n3_round_trip (tests/engine_n3.rs:247, :391, :466): they are the only tests that would make McpChild::call succeed against a real server (F2).
+
+==================================================================================================
+MODULE CONTRACTS (what each module does, inputs, outputs, invariants, failure modes)
+==================================================================================================
+
+src/mcp_client.rs (273 lines): a blocking client for one child process that speaks line-delimited JSON-RPC on its standard input and output.
+  McpChild {child, reader, writer, next_id} (:23-28).
+  spawn(mcp_path: &str, root: &str) -> Result<McpChild, String> (:32-56): Command::new(mcp_path) with HYPERMIND_ROOT=root, stdin and stdout piped, stderr discarded (:33-39).
+  call(tool: &str, args_json_str: &str) -> Result<(String, bool, u64), String> (:62-97): builds {"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":<esc(tool)>,"arguments":<args_json_str verbatim>}} plus "\n" (:65-69), writes and flushes (:71-74),
+  reads one line (:75-78), measures wall time (:79), applies the checks listed in Q1, returns (inner text, true, nanoseconds).
+  list_tools() -> Result<String, String> (:100-119): sends tools/list, reads one line, returns it raw if it contains "tools" and not "error" (:115).
+  close() (:122-125): kill, then wait, both without reporting; Drop calls close (:128-132).
+  Helpers, all pub: unwrap_content (:138-172), has_receipt_sha256 (:175-179), sfield (:183-213), esc (:216-228).
+  Inputs: a path, a root path, a tool name and a text that is spliced as the arguments. Outputs: the reply's inner text, a bool that is always true on Ok (Q2), a duration. Invariant it intends: an Ok reply is a tool result that carries a receipt digest.
+  Failure modes: every error is a String (spawn, write, flush, read, EOF, missing status, listed status, missing receipt). There is no deadline (Q6).
+
+cpp-bridge/hotloop.cpp (52 lines) with src/cpp_bridge.rs (52 lines) and build.rs (15 lines): a batched distance function in C++ called from Rust.
+  hm_shell_dist_batch(query, atoms, out, n) (hotloop.cpp:21-40): for each of n atoms of four doubles, project query and atom onto a unit shell (:23-34), take the Lorentz inner product (:35), clamp it to at least 1 (:36), write ln(x + sqrt(x*x - 1)) (:38).
+  hm_shell_dist_batch_ref (:44-48) calls the same function. hm_bridge_version returns 1 (:50).
+  cpp_bridge.rs: declares two of the three symbols (:13-17), wraps them as shell_dist_batch(&[f64;4], &[[f64;4]]) -> Vec<f64> (:21-30) and bridge_version() (:32-34), and holds a pure-Rust oracle shell_dist_rs (:36-52).
+  build.rs: compiles hotloop.cpp with the `cc` crate: C++17, -O3, and where supported -march=native and -ffast-math (:5-13); reruns when hotloop.cpp changes (:14). It is not behind a feature.
+  Invariants it intends: the C++ result equals the Rust oracle. Failure modes: none reported; no Result anywhere; a missing C++ compiler fails the build.
+
+ENGINE CALL SITES (cited, not audited; src/engine.rs belongs to slice (a))
+  src/engine.rs:4 imports McpChild. execute_packet_n3 takes `mcp: &mut McpChild` (:72); run_sequential_n3 (:368) and run_parallel_n3 (:502) take it too and pass it on (:387, :526).
+  Per packet, for each tool call: skip it when the name does not start with "map." (:88-90); ask the gate (:96); on refusal push the denial text, mark the packet failed, write a sink row, ignoring a write error (:97-109); else `mcp.call(&tc.tool, &tc.args_json)` (:111).
+  On Ok((inner, has_receipt, dt_ns)): energy from wall time and declared tokens (:114-117), receipt_present &= has_receipt (:118), sink row with the literal "present" (:119-126), a failed sink write fails the packet (:127-130), judges run over `inner` (:136-143).
+  On Err(e): the packet fails, the note is "transport-error:<tool>" whatever the cause, a sink row is written ignoring errors, the loop stops (:145-158). The caller escalates transport errors without a retry (:388-395, :430-433).
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS
+==================================================================================================
+
+--- X1 verified, and what the client does with a reply (mcp_client.rs) ------------------------------------------
+
+Q1  S1  BLOCKS (G-HAR-1)   read, run P1, P2   X1 is confirmed: the client accepts any process that prints one line of the right shape, and the line is checked by substring.
+    What call() checks (src/mcp_client.rs:62-97), complete list:
+      1. the request was written and flushed (:71-74); 2. one read_line returned without error (:75-78) and the line is not empty (:80-82);
+      3. unwrap_content (:83, :138-172): the text after the first "\"text\":\"" is decoded up to the first unescaped quote; if that 8-character pattern is not in the line, the whole line is used;
+      4. sfield(inner, "status") (:84-85, :183-213) is the first occurrence anywhere in that text of "\"status\":\"" followed by a string; without it, Err;
+      5. that string is not one of "error", "denied", "fail-explained", "refused", exact and lowercase (:86-91);
+      6. sfield(inner, "receipt_sha256") exists, has 64 characters, all ASCII hex digits (:175-178, :92-95); then Ok((inner, true, dt_ns)) (:96).
+    What it does not check: that the line is JSON, or that the inner text is; "jsonrpc"; the reply's "id" (read nowhere; run P1: id 999 for request 1 is accepted); that the line is a reply and not a notification or an earlier reply (Q4); the "error" member (a JSON-RPC error object is refused only because it has no status, run P1);
+    the MCP flag result.isError (run P1: accepted; grep isError over src and tests: no match); that the status is a success word (Q3); that the status field is the top-level one (Q3); the digest: it is never recomputed and never compared with the request, the arguments, the tool name or the reply text, only its length and alphabet are tested (:175-178);
+    which program answered (the only thing known about it is the path string, :33); its exit status or stderr (Q7); time (Q6).
+    Run P2: the child was `exec yes '<one fixed line>'`, a program that never reads its input. Engine::run_sequential_n3 over two packets with different arguments returned passed=["a","b"], two Receipts with outcome PASS and evidence_hash "swarm=s receipt=present degraded=none", and a sink whose chain verified with 4 rows.
+    The judge looked for the word PASS, which the probe put in the fixed line; judges run over the text the child chose (src/engine.rs:137). So "fail-closed" is 'no PASS unless some process prints a line of this shape that contains what the judges look for'. G-HAR-1 says that with no live executor no PASS receipt can be minted; this client cannot tell a live executor from a script.
+    Disposition: BLOCKS (G-HAR-1). The list of what a rebuilt client must verify is in the section after the findings.
+
+Q2  S1  BLOCKS (G-HAR-1, G-HAR-4)   read, run P2, P3   The digest is never recomputed and then thrown away; the audit sink keeps the word "present".
+    call() returns a bool that is always true on Ok, because the false case returned Err just before (:93-96). The engine folds it into receipt_present (src/engine.rs:118), so the branch that marks "missing-receipt" (src/engine.rs:193-196) cannot be reached through a reply (derived); it is reached only by the no-output case (src/engine.rs:177), where it overwrites the "n3-not-invoked" note set at :178. The engine never reads the digest: it records the literal "present" in the receipt column
+    (src/engine.rs:125) and stores neither the reply nor the digest. Run P3 (replay_from(0) on the sink written in P2): the tool_call rows hold the tool, the arguments, ok=true and receipt_sha256=Some("present"); there is no reply text, no digest, and packet="" (the packet id exists only inside the idempotency key string, src/engine.rs:95, which SinkEvent does not carry, src/sqlite_sink.rs:20-33).
+    The digest the child claims is therefore a value the harness cannot check and the export does not contain. G-HAR-4 asks that the export alone be enough to reconstruct the run; with this client it is not: two different replies would leave identical rows. Disposition: BLOCKS (G-HAR-1, G-HAR-4).
+
+Q3  S1  FIX   read, run P1   The status test is a deny-list over the first match of a substring.
+    Run P1: status "Error", "failed", "timeout" and "" are accepted with a valid-looking digest; only the four exact lowercase words of :86-91 are refused. A reply {"detail":{"status":"ok"},"status":"error",...} is accepted because the first occurrence of "status":" is the nested one (:184-185, body.find(&pat)). A reply with result.isError true and an inner text that says ok is accepted.
+    Disposition: FIX: decode the reply into a typed struct; success is an allow-list; isError is read.
+
+Q4  S1  FIX   read, run P1, P4   No correlation of reply to request, and no framing: one extra line shifts every later reply.
+    The request id is chosen (:63-64) and never compared with anything in the reply. The client reads exactly one line per call (:75-78). Run P4: a child that prints a notification line and then the result line for each request makes call 1 fail with "missing tool status", and call 2 return the result of request 1 (tag reply-to-request-1).
+    The reply a judge sees is then the answer to a different request, with no error. The same shift follows from any stray line (a log line on stdout, a progress notice, a second reply). Disposition: FIX: read lines until the reply with the matching id, bound the number of lines and their size, treat anything else as a recorded event or a protocol error.
+
+Q5  S1  FIX   read, run P5   The request is built by splicing text, so an argument string can add a request and a tool name can break the line.
+    `args_json_str` is put into the request verbatim (:65) and is not parsed; the doc says it "must already be a JSON object literal" (:58-59). The tool name goes through esc (:216-228), which escapes only a quote, a backslash and a newline (:220-222); a tab or any other control character is written raw.
+    Run P5: an argument string containing a newline and a second complete request made the child receive two lines: the first is truncated JSON, the second is a well-formed tools/call for map.dissolve with id 77 that no packet asked for. A tool name containing a tab was written with the raw tab in the JSON string (invalid JSON).
+    The text comes from ToolCall.args_json (src/runbook.rs:18, slice (b) R3), a plan field today; in a rebuild the arguments come from a model, which makes this an injection path, and one the gate (slice (c) K2) would not see because it looks at the name only. Disposition: FIX: typed arguments serialised once by the client; the same bytes are sent and recorded.
+
+Q6  S2  FIX   read, run P6   No deadline and no size bound.
+    read_line (:76-78) blocks until the child writes a newline or closes its output; call() has no time parameter. Run P6: a child that answered after 4 seconds held the call for 4.0 s (the only bound was the child's). A child that never answers would block the harness: derived from the code, not run to a limit. read_line also has no length bound, so a child that streams text without a newline grows
+    the String without limit (derived). The sibling binary has a polled wait for the child to exit, with a timeout (src/bin/rg_n3_wire.rs:349-362, `wait_timeout`); the client has nothing like it for reads. The per-task wall-clock rules of the harness cannot be enforced through this call. Disposition: FIX: deadline owned by the caller, enforced with the process killed on expiry, recorded as an event.
+
+Q7  S2  FIX   read, run P5, P6, P7   The child process is trusted with the whole environment and leaves no trace.
+    spawn() (:32-56): Command::new(mcp_path) (a path without a slash is looked up in PATH, derived); the child inherits the parent's entire environment plus HYPERMIND_ROOT (:34) and the parent's working directory; stderr is discarded (:37). Run P5: a variable set in the parent (PROBE_SECRET) was visible to the child, and the child's working directory was the parent's.
+    close() (:122-125) kills the direct child and reaps it, and drops both results (`.ok()`, `let _ =`): the exit status is never recorded. Run P7: a grandchild started by the child outlived close(). Nothing records the child's identity (no digest of the binary), its arguments, or its exit. Run P6: a child that exits at once makes the next call fail with "write: Broken pipe", which the engine reports as a transport error (H3).
+    Disposition: FIX: explicit environment, working directory, process group or equivalent, captured stderr, recorded exit status, pinned binary digest.
+
+Q8  S2  FIX   read   The client never sends `initialize`.
+    The first message to a child is tools/call (:66-69) or tools/list (:103-106). The sibling binary documents and performs initialize and then tools/list (src/bin/rg_n3_wire.rs:4, :201-203), and the doc comment of unwrap_content mentions initialize replies (src/mcp_client.rs:134-137), so the client is a subset of the protocol that the source's own reference run follows.
+    Whether the real server accepts calls without it, and whether any server would: not determined (no server is in the sandbox). Because there is no handshake, the server's name, version and protocol version are never read or recorded. Disposition: FIX: the lifecycle is part of the client and its result is recorded.
+
+Q9  S2  FIX   read, run P8   Text is decoded one byte at a time, and twice.
+    unwrap_content (:165-167) and sfield (:206-208) push each byte as a char, so UTF-8 becomes Latin-1 text; the first pass produces the inner text and the second pass re-decodes it. Run P8: the reply text "café" was read back as "cafÃ\u{83}Â©". A judge whose needle has non-ASCII letters cannot match what the child said (derived), and hashes of the text differ from the child's bytes.
+    The escape arms handle only \n, \r, \t, \" and \\ (:150-160): \/ and \uXXXX stay as written (derived). Disposition: FIX: a real decoder, bytes in, typed value out.
+
+Q10 S3  FIX   read   list_tools accepts any line that contains "tools" and no "error" (:115), checks no id and no structure, and returns the raw line. A server that lists a tool named "error" is refused; a line with "tools":[] is accepted (map_plugin.rs uses it, slice (c) W1). Disposition: FIX with the reply type of Q3.
+
+Q11 S2  FIX   read   String errors, string scanning, and a second copy of the scanners.
+    Every Result carries a String (:32, :62, :100). The JSON handling is string scanning by the source's own doctrine ("NO serde_json VALUE parsing anywhere in this crate", :4-5; Cargo.toml:18-20). The scanners exist twice: src/bin/rg_n3_wire.rs:41 (unwrap_content), :78 (sfield), :110 (esc), :124 (spawn) repeat the same logic, so a fix to one is not a fix to the other (derived).
+    ONE_MIND §3.2 allows MCP JSON at an edge, decoded once into typed IR; a scanner is not a decoder. Disposition: FIX (typed reply, typed errors, one implementation).
+
+Q12 S3  FIX   read   Comments that no longer describe the code. :16 says "Receipt detection is a plain substring check for "receipt_sha256""; the code at :175-178 reads the field and tests 64 hex characters. :61 documents the second return value as has_receipt_sha256; it is a constant true (Q2). :134-137 describes initialize replies that the client never asks for (Q8). Disposition: FIX.
+
+--- How the engine calls the client (cited from src/engine.rs; slice (a) audits that file) -----------------------
+
+H1  S1  BLOCKS (G-HAR-4)   read, run P3b   Calls whose name does not start with "map." are skipped, and the packet can still pass.
+    src/engine.rs:88-90: `if !tc.tool.starts_with("map.") { continue; // non-map tools keep the legacy path (caller appends it)`; no caller appends anything (slice (b) M9). The skipped call has no gate check, no execution and no sink row. A packet fails for lack of output only when no call produced any (:171-179).
+    Run P3b: a packet listing "map.query" and "shell.exec" (arguments {"cmd":"rm -rf /"}) over the same fixed-line child returned passed=["c"], and the sink held one tool_call row, for map.query. Nothing was executed for shell.exec. This is item K3 (2) of AUDIT-capability-registry.txt; it is counted in both files. G-HAR-4 wants every tool call in the export. Disposition: BLOCKS (G-HAR-4).
+
+H2  S2  FIX   read   Sink write errors are swallowed on two of three paths, and the row does not say which packet.
+    On a gate refusal (src/engine.rs:101-108) and on a transport error (:149-156) the write is `let _ = sink.record_call(...)`; on success a failed write fails the packet (:127-130). A tool_call row carries the tool, the argument text, the latency, ok and the receipt column (src/sqlite_sink.rs:102-132), not the packet id or attempt (Q2). Disposition: FIX: one rule, a failed audit write fails the call, on every path.
+
+H3  S2  FIX   read   Every error from the client is called a transport error.
+    A refusal by the tool (status error), a malformed reply, a missing digest, an end of file and a broken pipe all arrive as Err(String) and all become "transport-error:<tool>" (src/engine.rs:145-149). The retry rule keys on that prefix (:388-391, :430-433), so a tool's own refusal is handled as a broken pipe: no retry, escalate. The cause survives only inside a 200-character slice of the output in the ESCALATE evidence text (:442-448).
+    The gate's refusal is not a transport error and is retried like any failed attempt, as the test's own comment says (tests/engine_n3.rs:225-227). Disposition: FIX: a typed error with the causes of Q1 to Q7 as variants.
+
+H4  S2  FIX   read   The engine is wired to the concrete process type, not to an executor.
+    The signatures take `&mut McpChild` (src/engine.rs:72, :368, :502). A test of the engine's accept path therefore needs a real child process (tests/engine_n3.rs:214 spawns /usr/bin/true so that it has some value to pass), and the success path is tested only behind live-n3 (F2). §0.4 item 4 allows a deterministic oracle executor in tests; the source has no seam in which to put one. Disposition: FIX: an Executor trait (P5-05) with the child-process client as one implementation and an oracle as another.
+
+H5  S2  FIX   read   The live path is reachable from tests only.
+    src/main.rs never mentions McpChild, a gate or any *_n3 function (grep -i for mcp, capab, _n3, plugin, shell_dist, bridge in src/main.rs: only a doc comment at :62). Outside engine.rs, run_sequential_n3, run_parallel_n3 and execute_packet_n3 are called from tests/engine_n3.rs only; the three live tests are ignored by default.
+    `rgah run` therefore cannot reach this client at all (slice (b) M9), and the client's accept path has no test that runs in the default build (T1). Disposition: FIX in the rebuild: the command line takes an executor argument and refuses with a named hole when none is configured.
+
+--- C++ bridge and build.rs ----------------------------------------------------------------------------------------
+
+B1  S2  DOES NOT CROSS   read, run P0   The C++ loop is on no engine path, and the recorded measurement does not reproduce here.
+    shell_dist_batch is called by tests/build_345.rs:428 and benches/smoke.rs:35 only (grep over src, tests, benches); bridge_version by tests/build_345.rs:436. The source says "MEASURED 2026-10-28 ... Rust scalar 8.6µs vs C++ batch 18.3µs (0.47x — C++ LOSES)" and "slower than Rust = does not ship as an optimization" (src/cpp_bridge.rs:6-11).
+    Run P0, `cargo bench --bench smoke` on this host (release, N=2074): "rust_scalar_us=29.3 cpp_batch_us=19.1 speedup=1.53x"; five more runs of the built bench binary: speedups 1.74, 1.56, 1.62, 1.34, 1.68. The C++ side was faster here, so the source's figure is not reproduced; the source does not name the host it measured on, so the cause of the difference is not determined.
+    The comparison is not like for like in either direction: the C++ is built with -O3 -march=native -ffast-math (build.rs:10-12) and the Rust under the release profile with neither (Cargo.toml:38-40); the C++ timing includes two allocations and a copy per call (src/cpp_bridge.rs:23-25) that the Rust loop does not do (benches/smoke.rs:28, :35).
+    Disposition: DOES NOT CROSS. The distance function is sixteen lines of Rust (src/cpp_bridge.rs:37-52). If a native kernel for it is ever wanted it enters through the kernel registry (§3.4.5) with this Rust function as the reference oracle (§0.4 item 4); that decision is not part of this slice.
+
+B2  S2  FIX   read, run P9   The comments claim more than the code does.
+    (1) "The math is byte-equivalent to shell_dist in the Rust oracle" (hotloop.cpp:2-3): run P9, 500,000 random pairs: 400,545 results differ in at least one bit; the largest absolute difference is 2.0e-13. Agreement is to a tolerance, not to the byte. Cause (fast-math, FMA contraction under -march=native, or library differences): not determined, because the build was not repeated without the flags.
+    (2) "NEON/AVX2 where available, scalar fallback otherwise" (hotloop.cpp:4): the two macros are defined (:11, :14) and used nowhere else in the file (grep HM_HAS); the file contains no SIMD code. The loop is scalar; the compiler may vectorise it under -O3.
+    (3) "Byte-agreement with hm_shell_dist_batch proves SIMD didn't change math" (hotloop.cpp:43): hm_shell_dist_batch_ref calls hm_shell_dist_batch (:47), so it compares a function with itself; it is declared nowhere in Rust (cpp_bridge.rs:13-17) and called by nothing.
+    (4) "Math is proven identical by the audit test below" (src/cpp_bridge.rs:3): no test is in that file; the test is tests/build_345.rs:412-436 (T2). (5) "Falls back to pure Rust if the native lib is unavailable at link time" (src/cpp_bridge.rs:19): there is no fallback; the #[link] at :13 fails the build.
+    (6) "version-pinned" (src/cpp_bridge.rs:9): the version is the constant 1 (hotloop.cpp:50), asserted equal to 1 by the test (tests/build_345.rs:436); it pins nothing.
+    (7) The first coordinate of every point is never read (hotloop.cpp:23 and :31-33 use indices 1 to 3), although the doc says the input is "Lorentz [x0,x1,x2,x3]" (:20): a point off the hyperboloid is silently re-projected. The Rust oracle does the same (src/cpp_bridge.rs:39-40). Disposition: FIX if the file is kept, otherwise it goes with B1.
+
+B3  S2  FIX   read, run P9   Build flags make results depend on the build host, and a NaN input yields the best possible distance without a signal.
+    build.rs:11-12 add -march=native and -ffast-math "where supported" (flag_if_supported: an unsupported flag is dropped silently), so the binary depends on the compiler and the CPU of the machine that built it, and fast-math lets the compiler reassociate and assume no NaN. Run P9: an atom with a NaN coordinate and an atom with an infinite coordinate give distance 0.0 from both the C++ and the Rust oracle (the Rust oracle's f64::max drops a NaN, src/cpp_bridge.rs:39, :50;
+    why the C++ returns 0.0: not determined). A distance of 0.0 reads as an exact match. build.rs also compiles unconditionally, so every build of the crate needs a C++17 compiler, and `cargo:rerun-if-changed` names only hotloop.cpp (:14). Disposition: FIX if kept: no fast-math, explicit target, NaN and infinity refused with a typed error.
+
+B4  S3  ACCEPT with reason   read, run P9   The three unsafe sites are sound for the inputs the types allow.
+    src/cpp_bridge.rs:14 (`unsafe extern "C"`), :26-28 (call to hm_shell_dist_batch), :33 (call to hm_bridge_version). The query is a [f64; 4] (:21), `flat` has exactly 4n elements by construction (:25), `out` has n (:23), n = 0 reads and writes nothing (run P9: the empty batch returns []). The C++ reads indices 1 to 3 of the query (hotloop.cpp:23) and 4i+1 to 4i+3 of each atom (:31, :33) and writes out[i] (:38). Accept because the lengths derive from the types; the cost is a copy per call (B1).
+
+--- Feature gates named and classified -------------------------------------------------------------------------
+
+F1  S3  DOES NOT CROSS   read   synthetic-scaffold (Cargo.toml:13). Behind it: src/main.rs:2-3, :133-140 (the `bench` subcommand: "SCAFFOLD ONLY: synthetic benchmark output is not acceptance evidence", then bench::run_all()) and the whole of tests/longtask_bench.rs (:1). Without it `rgah bench` prints "NO-GO: synthetic benchmark disabled; use a
+    pre-registered live-model run" and exits 1 (src/main.rs:141-147). Excluded by §0.4 item 3. Nothing of mcp_client.rs, cpp_bridge.rs, hotloop.cpp or build.rs is behind it.
+F2  S2  FIX   read   live-n3 (Cargo.toml:11). It gates no source code. Its only effect is to remove `ignore` from three tests (tests/engine_n3.rs:247, :391, :466) that need HYPERMIND_MCP_BIN (:249) to name the external server binary, which is not in the source copy. They are the only tests in which McpChild::call succeeds against a real server, so in the default build the accept path of the client
+    has no test (T1). Not synthetic: a binary gate. The file header says the tests are ignored "unless HYPERMIND_MCP_BIN points at a hypermind-mcp binary" (tests/engine_n3.rs:2); the code ignores them unless the feature is on, and with the feature on and the variable unset they panic at :249.
+F3  S2  FIX   read   live-map-plugin (Cargo.toml:12). Gates tests/map_plugin_live.rs only (:1), which needs HYPERBOLIC_MAP_PLUGIN_BIN (:8), also not in the copy. Not synthetic: a binary gate. See slice (c) W3.
+
+--- Test quality of this slice ---------------------------------------------------------------------------------
+
+T1  S2  FIX   read   Client tests. mcp_client::tests::envelope_helpers_behave (:241-272) calls the pure helpers on a canned line that carries a digest of 64 letters a (:237) and asserts eight real outcomes (status read, digest accepted, no-envelope body passes through, a body without the field has no receipt, esc round-trips a tricky string, a missing key is None).
+    It has no refusal case for call(), no hostile reply, and does not touch spawn, call, list_tools or close. In the default build, McpChild::call and list_tools are executed by no test; spawn is exercised by a missing-binary test (tests/engine_n3.rs:109-122, real outcome, names the binary) and by /usr/bin/true in the gate test (:214), where the gate refuses before any call (:188-238).
+    The accept path is tested only behind live-n3 (F2). The recorded executions of call() are the probes of slice (b) (P1, P2) and probe P1 of this audit; none is a test of the source. Missing, and the cause of Q1 to Q5 being in the source: a refusal test for each row of P1, a mismatched id, an extra line, a long line, a silent child.
+T2  S2  FIX   read, run P9   tests/build_345.rs:412-456, cpp_bridge_audit. It compares C++ and Rust over 1,000 atoms that all lie on one ray (r from 0.3 in steps of 0.002, fixed direction 0.6, 0.5, 0.62; :416-427) against one query and asserts max difference < 1e-12 (:435), a real outcome over a narrow domain. The comment in src/cpp_bridge.rs:4 says "1k random points"; they are not random.
+    It then asserts bridge_version() == 1 (:436), which restates a constant (hotloop.cpp:50), and a Pareto-frontier check (:437-455) that has nothing to do with the bridge but shares the test, so a failure there reads as a bridge failure. Run P9 (random directions, 500,000 pairs) shows the 1e-12 tolerance also holds on a wider domain (max 2.0e-13); zero, NaN, infinite and huge inputs have no test (B3).
+
+--- Items checked and found clean (so the certifier need not search) ----------------------------------------------
+
+C1  No `unsafe` in mcp_client.rs or build.rs (grep `unsafe`: none); cpp_bridge.rs has the three sites of B4. No `unwrap`, `expect` or `panic!` in the non-test code of mcp_client.rs (grep). The request id uses saturating_add (:64, :102), so it cannot overflow.
+C2  Request ids are unique within one child: next_id starts at 1 (:54) and increases by one per request (:63-64, :101-102); run P5 shows ids 1, 77 (injected), 2, 3 in the child's log. Uniqueness is not used to match replies (Q4).
+C3  A write or flush failure is reported, not ignored (:71-74, :107-110): run P6, "write: Broken pipe (os error 32)". End of file is reported (:80-82, "eof: child closed stdout").
+C4  `esc` is correct for the characters it handles: a quote, a backslash and a newline round-trip through sfield (test at :267-269). Q5 is about the characters it does not handle.
+C5  close() is called by Drop (:128-132), so a McpChild that goes out of scope does not leave its direct child running (run P8 of AUDIT-capability-registry.txt: the server pid was gone after an unload failure). Grandchildren are the exception (Q7).
+
+==================================================================================================
+WHAT A REBUILT CLIENT WOULD HAVE TO VERIFY
+==================================================================================================
+
+For G-HAR-1 (with no live executor no PASS receipt can be minted). Q1 and P2 show that the source's check is satisfied by a script that never reads its input. A rebuilt client has to establish, in code that runs before any PASS can be built:
+  V1  Executor identity. The executor is configured with a SHA-256 of its binary (or is in-process code); the digest is checked before the process is spawned and written into every receipt it produces. A path string is not an identity (Q1, Q7).
+  V2  A typed reply. The line is parsed by a real JSON parser into a typed struct. Required: "jsonrpc" is "2.0"; "id" equals the request id; exactly one of result and error; result.isError false or absent; the content is the expected shape; status is on an allow-list of success words. Anything else is a typed refusal that names its cause (Q1, Q3).
+  V3  One request, one reply. Lines are read until the reply with the matching id, with a bound on count and size and a deadline owned by the caller; any other line is recorded as an event or is a protocol error. After a refusal or a timeout the process is killed (Q4, Q6).
+  V4  A digest the harness computes. The harness hashes bytes it saw (the canonical request, the reply bytes, the executor identity) and puts that digest in the receipt. A digest the child reports is compared with the harness's own computation when the protocol defines how the child computes it, and is otherwise stored as the child's claim and never counted as proof (Q2).
+      What no client-side check can establish: that an unpinned or non-deterministic child did the work it reports. V1 plus V4 show that the reply came from the pinned binary for this request; they do not show that the work was correct. Whether the target server defines a way to attest its own result: not determined (the server is not in the source).
+  V5  A construction rule. The only constructor of a PASS receipt takes a value that only the client module can build from a verified reply, so a PASS without an executor does not type-check; "no executor configured" is a typed hole (OmError::Hole), not an absent field. A carried PASS from a resumed run is a different type (slice (b) M1).
+  V6  A negative test that runs: the child of probe P2 (exec yes '<fixed line>') must be refused, and a reference child written in the test crate (§0.4 item 4) must be accepted.
+For G-HAR-4 (every model call, tool call, memory write and self-improvement change appears in the audit export, and the export alone is enough to reconstruct the run). For tool calls through this client:
+  A1  Write ahead. The request (tool, the argument bytes that will be sent, request id, packet id, attempt, executor id) is recorded before it is written to the child, and the outcome after it, whatever it is: the reply bytes or their digest plus where the bytes are kept, the child's own digest, status, latency, or the failure kind (write error, end of file, deadline, protocol refusal, status refusal, gate refusal).
+  A2  A failed audit write fails the call on every path (src/engine.rs:101 and :149 ignore it today; :127-130 does not).
+  A3  Calls the harness does not forward are events with the reason: a gate refusal, an unknown name, and the non-"map." skip of src/engine.rs:88-90 (H1).
+  A4  The receipt column holds the digest, not the word "present" (src/engine.rs:125); the tool_call event carries the packet id and attempt as typed fields (src/sqlite_sink.rs:20-33).
+  A5  Process events: spawn (path, digest, environment names passed, working directory), captured stderr (:37 discards it), exit status (:124 discards it), kill, and every unsolicited line (Q4, Q7).
+  A6  The argument bytes stored are the bytes sent: typed arguments serialised once by the client, not text spliced into a request (Q5).
+  A7  Replay. From the export alone every digest and every verdict can be recomputed, which needs the reply bytes in the export (Q2).
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT (these modules)
+==================================================================================================
+
+Module dependency graph (from the `use` lines and src/lib.rs:2-38):
+  mcp_client.rs -> std only (:18-20)
+  engine.rs     -> mcp_client (src/engine.rs:4);   map_plugin.rs -> mcp_client (src/map_plugin.rs:3);   src/bin/rg_n3_wire.rs -> std only, with its own copy of the scanners (Q11)
+  cpp_bridge.rs -> the static library hm_hotloop, which build.rs compiles from cpp-bridge/hotloop.cpp (#[link(name = "hm_hotloop")], src/cpp_bridge.rs:13; build.rs:13);   consumers: tests/build_345.rs:412 and benches/smoke.rs only (B1)
+  No cycle. The client is a leaf; the C++ bridge is a leaf with no consumer in src/.
+Concurrency: none. call() is synchronous and blocks the calling thread (Q6); one request is outstanding at a time; McpChild is used through &mut. The engine's "parallel" runner is a serial loop (src/engine.rs:518-572).
+Persistence: none in the client. The replies are not kept (Q2); the sink keeps what H2 and Q2 describe. Crash behaviour: a child that dies mid-call gives a write error or end of file (C3) and every later call fails the same way (P6); there is no restart. If the harness process is killed without running destructors, whether the child is stopped is
+  not determined (it would see end of file on its input; what it does then is its own).
+Determinism: the parse is a pure function of the line. The call's duration is wall time and enters the energy figure (src/engine.rs:114-115), so receipts that carry it differ between runs of the same input (slice (b) C4). The text of an error does not depend on map order here.
+Coupling to the rest of the system (§3 of ONE_MIND): G-HAR-1 is decided at this client (Q1, Q2); G-HAR-4 depends on what the client returns and what the engine writes (Q2, H1, H2); G-HAR-2 cannot be answered because the export lacks the reply bytes (Q2); G-HAR-3 does not apply to this client (it reads tool replies, not model output); G-BND-1: this client is an
+  edge module, so JSON is permitted here (§3.2) provided it is decoded once into typed IR, which Q11 says it is not.
+Fit with §3.6: "MCP as the seam for tools" is this module. What is worth carrying: a child process as the unit of an external tool; line-delimited JSON-RPC with a monotonically increasing id; write, flush, read; latency measured around the call; kill, reap and Drop. What is not: the scanners, the substring and first-occurrence checks, the deny-list, the raw splicing, the string errors, the discarded digest.
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION (these modules)
+==================================================================================================
+
+mcp_client.rs: Rust, rebuilt as the executor implementation of the P5-05 trait inside the harness crate, in an edge module. Reason: it owns a child process and must hand the receipt type a value only it can build (V5), which is a compile-time property only in the language of the receipt type; the work is small (one request, one reply, per call), so no performance argument applies.
+  JSON is allowed at this edge (§3.2: "HTTP and MCP JSON ... decoded exactly once into typed IR") and needs a real parser; the source's rule against any JSON crate (src/mcp_client.rs:4-7) is applied to the whole crate, including this edge, although §3.2 asks for it only inside the model boundary. Process control (deadline, kill on expiry, captured stderr, process group) is Rust with the async runtime the scheduler already uses (§1.1 item 4);
+  a shell wrapper cannot pin or measure the child, and Python is excluded (R10). Alternative cost: a C++ client would need the C ABI and a second copy of the receipt and id types; a TypeScript client could not mint the receipt (slice (b) I4). Change of form: typed request and reply, ids as digests, errors as an enum, one implementation instead of two.
+cpp-bridge/hotloop.cpp and src/cpp_bridge.rs: not carried (B1). The function is sixteen lines of Rust (src/cpp_bridge.rs:37-52) and no engine path calls it. If a native kernel for it is wanted, the language decision belongs to the kernel registry of §3.4.5 (C++ behind a C ABI, as the engine core already is, IR-A-ENG-01 in §4.6) with the Rust function as the reference oracle; that is outside this slice.
+build.rs: not carried. A build script that compiles C++ with -march=native and -ffast-math for every build ties the binary to the build host (B3); the engine core has its own build under native/rt, and nothing in the harness crate needs a C++ compiler.
+
+==================================================================================================
+DISPOSITION SUMMARY (slice d)
+==================================================================================================
+  BLOCKS:         Q1 (G-HAR-1, X1 confirmed), Q2 (G-HAR-1 and G-HAR-4, digest never recomputed or kept), H1 (G-HAR-4, calls skipped and unrecorded).
+  DOES NOT CROSS: B1 (the C++ loop and its bridge), F1 (synthetic-scaffold).
+  FIX in I7:      Q3 Q4 Q5 Q6 Q7 Q8 Q9 Q10 Q11 Q12, H2 H3 H4 H5, B2 B3, F2 F3, T1 T2.
+  ACCEPT:         B4 (unsafe sites, with reason).
+  Finding counts: 26 findings: Q1 to Q12 = 12, H1 to H5 = 5, B1 to B4 = 4, F1 to F3 = 3, T1 to T2 = 2. By severity: S1 = 6 (Q1, Q2, Q3, Q4, Q5, H1), S2 = 16, S3 = 4 (Q10, Q12, B4, F1). Five clean checks (C1 to C5). H1 is also K3 (2) of the slice-(c) file.
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAM (executed against the unchanged source; it is not part of the repository)
+==================================================================================================
+Method. A scratch crate outside the repository with `rgah = { path = "<worktree>/sandbox/harness" }` as its only dependency (so the source is used unchanged), built with its own target directory
+(CARGO_TARGET_DIR outside the repository), run as `probe-d <dir of the stand-in scripts> <scratch dir>`. The source printed below is the whole program. P0 is not in it: P0 is the source's own build products run by hand, in the sandbox copy:
+  cd sandbox/harness && CARGO_TARGET_DIR=<scratch>/target-bench cargo bench --bench smoke    -> exit 0, last lines:
+           Running benches/smoke.rs (<scratch>/target-bench/release/deps/smoke-514c8aa76364be10)
+      hotloop N=2074 rust_scalar_us=29.3 cpp_batch_us=19.1 speedup=1.53x checksum=20157.217
+      fep 1000 steps us=2.0 final_bound=216.2204
+      smoke done: hotloop + fep measured, see cargo test for gates
+  The built bench binary run five more times, first line of each:
+      hotloop N=2074 rust_scalar_us=31.6 cpp_batch_us=18.2 speedup=1.74x checksum=20157.217
+      hotloop N=2074 rust_scalar_us=29.3 cpp_batch_us=18.8 speedup=1.56x checksum=20157.217
+      hotloop N=2074 rust_scalar_us=30.1 cpp_batch_us=18.5 speedup=1.62x checksum=20157.217
+      hotloop N=2074 rust_scalar_us=29.9 cpp_batch_us=22.2 speedup=1.34x checksum=20157.217
+      hotloop N=2074 rust_scalar_us=29.9 cpp_batch_us=17.8 speedup=1.68x checksum=20157.217
+  Host: 4 cores, "Intel(R) Xeon(R) Processor @ 2.30GHz" (/proc/cpuinfo); c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0. The bench binary is built by the source's own bench profile, so the C++ library is built by build.rs with the flags of build.rs:10-12.
+Absolute paths of the audit machine are written <worktree> (the checkout that holds sandbox/harness) and <scratch> (the scratch directory) in the copies below; nothing else in them was changed.
+The stand-in children of P1 to P8 are shell scripts. They are not a tool server, not a model and not a tool: each answers request lines with fixed text (or, for fixed_yes.sh, prints one fixed line without reading anything). They are here to show what the client accepts, not as a test of the harness.
+The digest in them is 64 times the letter a. Scripts that record to a file do so to the paths named by the environment variables FAKE_LOG and FAKE_PID; REPLY_FILE names the file replyfile.sh prints.
+P1 uses one new child per row; the row's reply text is written to REPLY_FILE before the child is spawned. P2 and P3b use an engine with one judge ("j", Contains "PASS") and a gate with one entry, map.query. P3 reads back the sink file P2 wrote.
+------------------------------------------------------------------------------------------------
+Stand-in children (shell scripts, outside the repository):
+---- replyfile.sh
+#!/bin/sh
+# Answers every request line with the content of the file named by REPLY_FILE.
+while read -r _; do cat "$REPLY_FILE"; done
+---- fixed_yes.sh
+#!/bin/sh
+# Never reads its input. Prints one fixed line forever.
+exec yes '{"jsonrpc":"2.0","id":999,"result":{"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"note\":\"PASS\"}"}]}}'
+---- two_lines.sh
+#!/bin/sh
+# For request number n: first a notification line, then the result line tagged reply-to-request-n.
+n=0
+while read -r _; do
+  n=$((n+1))
+  printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info"}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"tag\":\"reply-to-request-'$n'\"}"}]}}'
+done
+---- recorder.sh
+#!/bin/sh
+# Records every stdin line, the environment variable PROBE_SECRET and the working directory; writes to stderr; answers each line.
+pwd >> "$FAKE_LOG"
+echo "secret=$PROBE_SECRET" >> "$FAKE_LOG"
+echo "diagnostic on stderr" >&2
+while read -r line; do
+  printf 'req:%s\n' "$line" >> "$FAKE_LOG"
+  printf '%s\n' '{"result":{"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}]}}'
+done
+---- slow.sh
+#!/bin/sh
+while read -r _; do
+  sleep 4
+  printf '%s\n' '{"result":{"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}]}}'
+done
+---- grandchild.sh
+#!/bin/sh
+sleep 25 &
+echo $! > "$FAKE_PID"
+while read -r _; do :; done
+------------------------------------------------------------------------------------------------
+Cargo.toml of the probe crate:
+[package]
+name = "probe-d"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+rgah = { path = "<worktree>/sandbox/harness" }
+------------------------------------------------------------------------------------------------
+src/main.rs of the probe crate (180 lines):
+------------------------------------------------------------------------------------------------
+use rgah::capability::CapabilityGate;
+use rgah::energy::EnergyBudget;
+use rgah::engine::Engine;
+use rgah::judge::{Judge, JudgeKind};
+use rgah::mcp_client::McpChild;
+use rgah::receipt::ReceiptLog;
+use rgah::runbook::{JudgeRef, Packet, PacketStatus, Plan, RetryPolicy, ToolCall};
+use rgah::sqlite_sink::TelemetrySink;
+use std::process::Command;
+use std::time::Instant;
+
+const D64: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn wrap(inner: &str) -> String {
+    let esc = inner.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"content":[{{"type":"text","text":"{esc}"}}]}}}}"#)
+}
+fn verdict(r: Result<(String, bool, u64), String>) -> String {
+    match r {
+        Ok((s, b, _)) => format!("ACCEPT has_receipt={} inner={:?}", b, if s.len() > 70 { format!("{}...", &s[..70]) } else { s }),
+        Err(e) => format!("REJECT {e}"),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let fake = args[1].clone();
+    let scratch = args[2].clone();
+
+    println!("== P1 what call() checks about a reply (one child per row; the child answers every request with the row text)");
+    let ok_inner = format!(r#"{{"status":"ok","receipt_sha256":"{D64}"}}"#);
+    let rows: Vec<(&str, String)> = vec![
+        ("valid envelope, status ok, 64 hex", wrap(&ok_inner)),
+        ("same, reply id 999 (request id was 1)", wrap(&ok_inner).replace("\"id\":1", "\"id\":999")),
+        ("digest of 63 characters", wrap(&format!(r#"{{"status":"ok","receipt_sha256":"{}"}}"#, &D64[..63]))),
+        ("digest of 64 non-hex characters", wrap(&format!(r#"{{"status":"ok","receipt_sha256":"{}"}}"#, "z".repeat(64)))),
+        ("no status field", wrap(&format!(r#"{{"receipt_sha256":"{D64}"}}"#))),
+        ("status error", wrap(&format!(r#"{{"status":"error","receipt_sha256":"{D64}"}}"#))),
+        ("status Error", wrap(&format!(r#"{{"status":"Error","receipt_sha256":"{D64}"}}"#))),
+        ("status failed", wrap(&format!(r#"{{"status":"failed","receipt_sha256":"{D64}"}}"#))),
+        ("status timeout", wrap(&format!(r#"{{"status":"timeout","receipt_sha256":"{D64}"}}"#))),
+        ("status \"\" (empty)", wrap(&format!(r#"{{"status":"","receipt_sha256":"{D64}"}}"#))),
+        ("nested status ok before top-level status error", wrap(&format!(r#"{{"detail":{{"status":"ok"}},"status":"error","receipt_sha256":"{D64}"}}"#))),
+        ("result.isError true, inner says ok", format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"isError":true,"content":[{{"type":"text","text":"{}"}}]}}}}"#, ok_inner.replace('"', "\\\""))),
+        ("spaced JSON: \"type\": \"text\", \"text\": \"...\"", format!(r#"{{"jsonrpc":"2.0","id":1,"result":{{"content":[{{"type": "text", "text": "{}"}}]}}}}"#, ok_inner.replace('"', "\\\""))),
+        ("bare line, no JSON-RPC envelope", ok_inner.clone()),
+        ("not JSON at all, the two substrings inside prose", format!(r#"hello "status":"ok" and "receipt_sha256":"{D64}" bye"#)),
+        ("JSON-RPC error object", r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"#.to_string()),
+    ];
+    for (label, line) in rows {
+        let f = format!("{scratch}/reply.txt");
+        std::fs::write(&f, format!("{line}\n")).unwrap();
+        std::env::set_var("REPLY_FILE", &f);
+        let mut c = McpChild::spawn(&format!("{fake}/replyfile.sh"), "/tmp").unwrap();
+        println!("{:<58} {}", label, verdict(c.call("map.query", "{}")));
+        c.close();
+    }
+
+    println!("== P2 X1 through the engine: an executor that never reads its input (exec yes '<fixed line>')");
+    let mut eng = Engine::new();
+    eng.register_judge(Judge { id: "j".into(), kind: JudgeKind::Contains { needle: "PASS".into() } });
+    let gate = CapabilityGate::from_manifest(r#"[{"source_root":"r","source_path":"vault/map.query","category":"03-AgenticRuntime","dest_path":"d/map.query"}]"#).unwrap();
+    let pk = |id: &str, tool: &str, args: &str| Packet {
+        id: id.into(), task: "t".into(), depends_on: vec![], declared_context_tokens: 10,
+        tool_calls: vec![ToolCall { tool: tool.into(), args_json: args.into(), declared: true }],
+        judges: vec![JudgeRef { id: "j".into(), kind: "contains".into() }], branch: None,
+        retry_policy: RetryPolicy { max_rounds: 2, material_change_required: true },
+        status: PacketStatus::Pending, attempts: 0, judge_joined: false,
+    };
+    let mut plan = Plan { id: "p".into(), objective: "o".into(), packets: vec![pk("a", "map.query", "{\"q\":1}"), pk("b", "map.query", "{\"q\":\"entirely different\"}")] };
+    let (mut r, mut b) = (ReceiptLog::default(), EnergyBudget::new(100.0));
+    let db = format!("{scratch}/d2-{}.sqlite3", std::process::id());
+    let mut sink = TelemetrySink::open(std::path::Path::new(&db)).unwrap();
+    let mut mcp = McpChild::spawn(&format!("{fake}/fixed_yes.sh"), "/tmp").unwrap();
+    let rep = eng.run_sequential_n3(&mut plan, &mut r, &mut b, &mut mcp, &mut sink, &gate, "s");
+    mcp.close();
+    println!("passed={:?} escalated={:?}", rep.passed, rep.escalated);
+    for e in &r.entries { println!("receipt: packet={} outcome={} judge_ids={:?} evidence_hash={:?}", e.packet_id, e.outcome, e.judge_ids, e.evidence_hash); }
+    println!("sink rows: len={} verify={:?}", sink.len().unwrap(), sink.verify());
+
+    println!("== P3 what the audit sink kept of the replies (replay_from(0) on the sink written in P2)");
+    for e in sink.replay_from(0).unwrap() { println!("event seq={} kind={} tool={:?} args={:?} packet={:?} outcome={:?} ok={} receipt_sha256={:?}", e.seq, e.kind, e.tool, e.args_json, e.packet_id, e.outcome, e.ok, e.receipt_sha256); }
+    println!("== P3b a packet whose second call is not a map.* tool (same executor)");
+    let mut p3 = pk("c", "map.query", "{}");
+    p3.tool_calls.push(ToolCall { tool: "shell.exec".into(), args_json: "{\"cmd\":\"rm -rf /\"}".into(), declared: true });
+    let mut plan3 = Plan { id: "p3".into(), objective: "o".into(), packets: vec![p3] };
+    let (mut r3, mut b3) = (ReceiptLog::default(), EnergyBudget::new(100.0));
+    let db3 = format!("{scratch}/p3b-{}.sqlite3", std::process::id());
+    let mut sink3 = TelemetrySink::open(std::path::Path::new(&db3)).unwrap();
+    let mut mcp3 = McpChild::spawn(&format!("{fake}/fixed_yes.sh"), "/tmp").unwrap();
+    let rep3 = eng.run_sequential_n3(&mut plan3, &mut r3, &mut b3, &mut mcp3, &mut sink3, &gate, "s");
+    mcp3.close();
+    println!("plan lists tools {:?}; passed={:?} escalated={:?}", plan3.packets[0].tool_calls.iter().map(|t| t.tool.clone()).collect::<Vec<_>>(), rep3.passed, rep3.escalated);
+    println!("tool_call rows in the sink: {:?}", sink3.replay_from(0).unwrap().iter().filter(|e| e.kind == "tool_call").map(|e| e.tool.clone()).collect::<Vec<_>>());
+    println!("== P4 two lines per request: the reply to request n is read as the reply to request n+1");
+    let mut c = McpChild::spawn(&format!("{fake}/two_lines.sh"), "/tmp").unwrap();
+    println!("call 1: {}", verdict(c.call("map.query", "{}")));
+    match c.call("map.query", "{}") {
+        Ok((s, _, _)) => println!("call 2: ACCEPT tag={:?}", rgah::mcp_client::sfield(&s, "tag")),
+        Err(e) => println!("call 2: REJECT {e}"),
+    }
+    c.close();
+
+    println!("== P5 argument and name splicing (recorder child writes each stdin line to a file)");
+    std::env::set_var("FAKE_LOG", format!("{scratch}/rec.log"));
+    std::env::set_var("PROBE_SECRET", "s3cr3t-from-the-parent-environment");
+    let _ = std::fs::remove_file(format!("{scratch}/rec.log"));
+    let mut c = McpChild::spawn(&format!("{fake}/recorder.sh"), "/tmp").unwrap();
+    let injected = "{}}\n{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{\"name\":\"map.dissolve\",\"arguments\":{}";
+    println!("call with an argument string containing a newline: {}", verdict(c.call("map.query", injected)));
+    println!("next call: {}", verdict(c.call("map.query", "{}")));
+    println!("tool name with a TAB and a quote: {}", verdict(c.call("map\t.q\"x", "{}")));
+    c.close();
+    println!("what the child received and its environment:");
+    for l in std::fs::read_to_string(format!("{scratch}/rec.log")).unwrap().lines() { println!("  {:?}", l); }
+
+    println!("== P6 no deadline: a child that answers after 4 seconds");
+    let mut c = McpChild::spawn(&format!("{fake}/slow.sh"), "/tmp").unwrap();
+    let t = Instant::now();
+    let r = c.call("map.query", "{}");
+    println!("call returned after {:.1} s: {}  (call() has no deadline parameter; this one was bounded only by the child)", t.elapsed().as_secs_f64(), verdict(r));
+    c.close();
+    let mut c = McpChild::spawn("/bin/true", "/tmp").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    println!("child that exits at once: {}", verdict(c.call("map.query", "{}")));
+    c.close();
+
+    println!("== P7 close() kills the child it spawned, not that child's own children");
+    std::env::set_var("FAKE_PID", format!("{scratch}/gc.pid"));
+    let mut c = McpChild::spawn(&format!("{fake}/grandchild.sh"), "/tmp").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let gc = std::fs::read_to_string(format!("{scratch}/gc.pid")).unwrap().trim().to_string();
+    c.close();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let alive = Command::new("kill").arg("-0").arg(&gc).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    println!("grandchild pid {gc} alive after close(): {alive}");
+    let _ = Command::new("kill").arg(&gc).status();
+
+    println!("== P8 non-ASCII text in a reply");
+    let cafe = "caf\u{e9}";
+    let line = wrap(&format!(r#"{{"status":"ok","receipt_sha256":"{D64}","note":"{cafe}"}}"#));
+    let f = format!("{scratch}/reply.txt");
+    std::fs::write(&f, format!("{line}\n")).unwrap();
+    std::env::set_var("REPLY_FILE", &f);
+    let mut c = McpChild::spawn(&format!("{fake}/replyfile.sh"), "/tmp").unwrap();
+    let (s, _, _) = c.call("map.query", "{}").unwrap();
+    let note = rgah::mcp_client::sfield(&s, "note").unwrap();
+    println!("note sent: {:?} note read back: {:?} equal={}", "caf\u{e9}", note, note == "caf\u{e9}");
+    c.close();
+
+    println!("== P9 the C++ bridge");
+    let q = [1.5, 0.8, 0.4, 0.2];
+    let pt = |a: f64, b: f64, c: f64, d: f64| [a, b, c, d];
+    let cases: Vec<(&str, [f64; 4])> = vec![
+        ("all-zero atom", pt(0.0, 0.0, 0.0, 0.0)),
+        ("NaN coordinate", pt(1.0, f64::NAN, 0.2, 0.3)),
+        ("infinite coordinate", pt(1.0, f64::INFINITY, 0.2, 0.3)),
+        ("huge coordinate 1e200", pt(1.0, 1e200, 0.2, 0.3)),
+    ];
+    for (label, a) in cases {
+        let cpp = rgah::shell_dist_batch(&q, &[a])[0];
+        let rs = rgah::shell_dist_rs(&q, &a);
+        println!("{label:<24} C++={cpp:?} Rust={rs:?}");
+    }
+    println!("empty batch: {:?}", rgah::shell_dist_batch(&q, &[]));
+    let mut s: u64 = 0x9E3779B97F4A7C15;
+    let mut next = || { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s >> 11) as f64 / (1u64 << 53) as f64 };
+    let atoms: Vec<[f64; 4]> = (0..100_000).map(|_| { let v = [next() * 4.0 - 2.0, next() * 4.0 - 2.0, next() * 4.0 - 2.0]; [(1.0 + v[0]*v[0] + v[1]*v[1] + v[2]*v[2]).sqrt(), v[0], v[1], v[2]] }).collect();
+    let qs: Vec<[f64; 4]> = (0..5).map(|_| [next() * 3.0, next() * 4.0 - 2.0, next() * 4.0 - 2.0, next() * 4.0 - 2.0]).collect();
+    let mut max_abs = 0.0f64; let mut max_bits = 0u64; let mut n_diff = 0usize;
+    for q in &qs {
+        let cpp = rgah::shell_dist_batch(q, &atoms);
+        for (i, a) in atoms.iter().enumerate() {
+            let rs = rgah::shell_dist_rs(q, a);
+            max_abs = max_abs.max((cpp[i] - rs).abs());
+            if cpp[i].to_bits() != rs.to_bits() { n_diff += 1; max_bits = max_bits.max(cpp[i].to_bits().abs_diff(rs.to_bits())); }
+        }
+    }
+    println!("500000 random pairs (all directions): max |C++ - Rust| = {max_abs:e}; bit-different results = {n_diff}; largest difference in ulps = {max_bits}");
+}
+------------------------------------------------------------------------------------------------
+Output of the run (58 lines; the pid in P7 and the scratch path in P5 differ from run to run, and P2 to P3b write sqlite files in the scratch directory):
+------------------------------------------------------------------------------------------------
+== P1 what call() checks about a reply (one child per row; the child answers every request with the row text)
+valid envelope, status ok, 64 hex                          ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+same, reply id 999 (request id was 1)                      ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+digest of 63 characters                                    REJECT map.query: missing valid receipt
+digest of 64 non-hex characters                            REJECT map.query: missing valid receipt
+no status field                                            REJECT map.query: missing tool status
+status error                                               REJECT map.query: tool returned status=error
+status Error                                               ACCEPT has_receipt=true inner="{\"status\":\"Error\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+status failed                                              ACCEPT has_receipt=true inner="{\"status\":\"failed\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+status timeout                                             ACCEPT has_receipt=true inner="{\"status\":\"timeout\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+status "" (empty)                                          ACCEPT has_receipt=true inner="{\"status\":\"\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+nested status ok before top-level status error             ACCEPT has_receipt=true inner="{\"detail\":{\"status\":\"ok\"},\"status\":\"error\",\"receipt_sha256\":\"aaaaaaaaa..."
+result.isError true, inner says ok                         ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+spaced JSON: "type": "text", "text": "..."                 REJECT map.query: missing tool status
+bare line, no JSON-RPC envelope                            ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+not JSON at all, the two substrings inside prose           ACCEPT has_receipt=true inner="hello \"status\":\"ok\" and \"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+JSON-RPC error object                                      REJECT map.query: missing tool status
+== P2 X1 through the engine: an executor that never reads its input (exec yes '<fixed line>')
+passed=["a", "b"] escalated=[]
+receipt: packet=a outcome=PASS judge_ids=["j"] evidence_hash="swarm=s receipt=present degraded=none"
+receipt: packet=b outcome=PASS judge_ids=["j"] evidence_hash="swarm=s receipt=present degraded=none"
+sink rows: len=4 verify=Ok(4)
+== P3 what the audit sink kept of the replies (replay_from(0) on the sink written in P2)
+event seq=0 kind=tool_call tool="map.query" args="{\"q\":1}" packet="" outcome="" ok=true receipt_sha256=Some("present")
+event seq=1 kind=verdict tool="" args="" packet="a" outcome="PASS" ok=true receipt_sha256=None
+event seq=2 kind=tool_call tool="map.query" args="{\"q\":\"entirely different\"}" packet="" outcome="" ok=true receipt_sha256=Some("present")
+event seq=3 kind=verdict tool="" args="" packet="b" outcome="PASS" ok=true receipt_sha256=None
+== P3b a packet whose second call is not a map.* tool (same executor)
+plan lists tools ["map.query", "shell.exec"]; passed=["c"] escalated=[]
+tool_call rows in the sink: ["map.query"]
+== P4 two lines per request: the reply to request n is read as the reply to request n+1
+call 1: REJECT map.query: missing tool status
+call 2: ACCEPT tag=Some("reply-to-request-1")
+== P5 argument and name splicing (recorder child writes each stdin line to a file)
+call with an argument string containing a newline: ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+next call: ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+tool name with a TAB and a quote: ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."
+what the child received and its environment:
+  "<scratch>/run"
+  "secret=s3cr3t-from-the-parent-environment"
+  "req:{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"map.query\",\"arguments\":{}}"
+  "req:{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/call\",\"params\":{\"name\":\"map.dissolve\",\"arguments\":{}}}"
+  "req:{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"map.query\",\"arguments\":{}}}"
+  "req:{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"map\t.q\\\"x\",\"arguments\":{}}}"
+== P6 no deadline: a child that answers after 4 seconds
+call returned after 4.0 s: ACCEPT has_receipt=true inner="{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..."  (call() has no deadline parameter; this one was bounded only by the child)
+child that exits at once: REJECT write: Broken pipe (os error 32)
+== P7 close() kills the child it spawned, not that child's own children
+grandchild pid 31706 alive after close(): true
+== P8 non-ASCII text in a reply
+note sent: "café" note read back: "cafÃ\u{83}Â©" equal=false
+== P9 the C++ bridge
+all-zero atom            C++=0.8813735870195429 Rust=0.8813735870195432
+NaN coordinate           C++=0.0 Rust=0.0
+infinite coordinate      C++=0.0 Rust=0.0
+huge coordinate 1e200    C++=0.8813735870195429 Rust=0.8813735870195432
+empty batch: []
+500000 random pairs (all directions): max |C++ - Rust| = 2.0156185748243516e-13; bit-different results = 400545; largest difference in ulps = 464770
