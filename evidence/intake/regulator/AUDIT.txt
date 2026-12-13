@@ -1,0 +1,1336 @@
+Intake IR-C-REG-01: the free-energy regulator's Rust source (src/rt/predict/). Stages I2, I3, I4.
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55 (git rev-parse HEAD of the source clone, 2026-12-13; `git status --short`
+of the clone was empty after every command below). TypeScript original: elle-worker @ 58b1ee934a2e61a7a21e86fdc20b8f0aa372dd1c (git rev-parse HEAD, clean tree).
+Owner text: KAPPA_AUTOMATON_AMENDMENT-2026-11-30.md (Amendment A1), sha256 af5d6f4e1d670e516ec06fadf2905661482bb68fa56a037880b82eafc695946b. The source's own
+design document cites that file by its prefix at DESIGN.md:578 "sha256 `af5d6f4e…`", so the file read here carries the prefix the source reconciled to (derived: only
+the prefix is stated, not the whole digest of the source's copy). The original contract KAPPA_AUTOMATON_IMMUTABLE_CONTRACT.md is NOT AVAILABLE
+(ONE_MIND.md:586 "is not in any attached repo or the project files", ONE_MIND.md:1289 asks for it as Q3). Everything below that depends on its wording (its law
+numbers, its section 2 interval text, its section 3 rule that a changed constant is a new CONV_DEF, its section 3.3 estimator) is taken from what A1 and the source's
+DESIGN.md quote of it, and is marked where it matters.
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, Intel Xeon 2.30 GHz VM, rustc 1.97.0, cargo 1.97.0, node v22.23.5). The author of this audit wrote none of the
+source and has not written the refactor; R15 (independent review) is still owed for every line below.
+
+SCOPE
+  In this record: src/rt/predict/{bindings,elle_parity,fixed,law,mod,observe,operator,operator_tests,receipts,tests}.rs (2,167 lines in 10 files),
+  schema/predict_receipt.fbs, and the fixture fixtures/predict/elle_conviction_v1.txt that elle_parity.rs reads at compile time (elle_parity.rs:14 "include_str!").
+  All 12 files are in sandbox/regulator/ (MANIFEST.sha256: 12 entries; every hash was compared with `git show e2ef7dc524:<path>`, twice; see I1 below).
+  Read for comparison and not copied: docs/prediction-operator/DESIGN.md (the source's contract, 681 lines), elle-worker src/regulator.ts, conviction.ts,
+  recovery.ts, predict.ts, kappa-dynamics.ts, kappa-turn.ts, and the invariants of docs/DUAL_ROUTER_ARCHITECTURE_SPEC.md section 1.3.
+  Outside this record, named where they matter and NOT audited: src/rt/active_inference.rs (the source repository's only other free-energy code), src/rt/scheduler.rs,
+  src/cordic.rs (intake P1-01), native/rt.
+  I1 (copy and manifest): sandbox/regulator/ holds the 12 files at their relative paths. Not copied, and why: src/cordic.rs and src/cordic_tables.rs (another record, P1-01),
+  DESIGN.md (plan-like markdown, G-DOC-1), scripts/predict/gen_elle_vectors.mjs and the generated bindings/*.ts (outside the model boundary; see I4). No TypeScript is in the repository.
+  The sandbox is not a workspace member and builds nothing.
+
+HOW LINE NUMBERS AND LABELS WORK
+  Every line number is against the unchanged file of the pinned commit. For the 12 files of this record that file is the sandbox copy (sandbox/regulator/<same path>);
+  for other files it is the source clone, the elle-worker clone, /mnt/project-files, or this worktree, at the commit named above.
+  A citation is written NAME:LINE "words" or NAME:FIRST-LAST "words": the quoted words occur in that line, or in that range for a range (a range is joined with single
+  spaces and its leading comment marks are dropped). NAME is the file's last path component, with these exceptions: mod.rs is src/rt/predict/mod.rs, rt/mod.rs is src/rt/mod.rs,
+  srcREADME.md, srcCargo.toml and srclib.rs are the source clone's README.md, Cargo.toml and src/lib.rs, A1 is the amendment file, DESIGN.md is
+  docs/prediction-operator/DESIGN.md, om-engine-sys/Cargo.toml and om-engine-sys/lib.rs are crates/om-engine-sys/Cargo.toml and src/lib.rs of this worktree, and ONE_MIND.md and Cargo.toml
+  (no prefix) are in this worktree. A script outside the repository (scratchpad probe-reg/verify_citations.sh) reads this file, resolves every NAME:LINE pattern against those
+  files and prints a line for any that does not match; its output for the committed text is the last lines of Appendix F.
+  Absolute paths of the machine are written <source clone> (the Rust-TS-Tokio-Inference-Engine clone), <worktree>, <elle clone> (the elle-worker clone) and <scratch> (a scratch directory outside the repository).
+  Labels: read = seen in the code at the cited line. derived = follows from the cited lines but was not executed. hypothesis = a guess the code does not settle.
+  "run P<n>" after a label means the behaviour was also executed against the unchanged source by the probe programs of Appendix A to E (inputs and output reproduced there).
+  "run H1, H2, H3" are the source's own test runs below. "Not determined" is written where the code, the runs and the cited documents do not settle a point, with the reason.
+  Severity: S1 hides a wrong result, lets a false record stand, or means a plan claim is not supported by the source. S2 makes a failure hard to act on, or a contract is dead or
+  misleading. S3 hygiene. Disposition: FIX (in the I7 refactor), ACCEPT (with reason), BLOCKS (the module cannot cross, or a gate cannot be claimed, until it is resolved),
+  DOES NOT CROSS (synthetic or canned, section 0.4), OWNER (needs a ruling nobody else can give).
+
+THE SHORT ANSWER
+  What the source calls the prediction operator is the kappa half of the regulator only: a leaky log-odds integrator (conviction law asym_logodds_v1), fed with the prediction
+  error of draft acceptance, whose output is a pair of caps on speculation depth and MTP lanes plus a three-valued status. Free energy F is not in it (F1). Nothing in the source
+  repository calls it: it is compiled out by default and has no call site (V1). Of the four decisions ONE_MIND.md:635 lists for the regulator, the source has an input for one,
+  "how far to speculate" (answer i). The law and its f64 arithmetic are bit-identical to Elle's TypeScript on 18,310 recorded steps and a 408-case grid (run H2, run P10); 38 of 38
+  of the source's own default tests pass when the unchanged files are built outside the source crate (H2); on the source's own crate the command cannot run on Linux (H1).
+  What is missing for the plan is larger than what is there: F and its ledger, the drift estimator (the widening half of A1.5), the rho estimator (PR-REG-1), shadow mode, an
+  enumerated plan-choice type, persistence that replays, a chained receipt log, and a consumer. The law, its fixed-point control projection and the decode adapter are sound
+  and carry across; one ruling is owed on the trading machinery A1.6 says to discard (L3).
+
+==================================================================================================
+ANSWERS TO THE NINE QUESTIONS (a to i)
+==================================================================================================
+(a) THE CONVICTION LAW, point by point against A1.
+  What it is (read). CONV_DEF = asym_logodds_v1 (law.rs:9 "pub const CONV_DEF: &str"). One state variable z (log-odds), one update, law.rs:74-78: z' = (1 - rho) z + w * impulse, with
+  impulse = -(phi s) on Strain and s / phi on Recover, s = rho z_max / phi (law.rs:68 "let s = (ASYM_RHO * ASYM_Z_MAX) / PHI;"). Parameters: PHI law.rs:13 "pub const PHI: f64 = 1.618_033_988_749_895;",
+  rho law.rs:15 "pub const ASYM_RHO: f64 = 0.10;", z_max law.rs:17 "pub const ASYM_Z_MAX: f64 = 3.0;", neutral kappa law.rs:19 "pub const KAPPA_NEUTRAL: f64 = 0.5;",
+  Wilder window law.rs:22 "pub const CONVICTION_ATR_N: f64 = 22.0;", trim floor law.rs:24 "pub const TRIM_MIN_FRACTION: f64 = 0.05;", status thresholds on z (never on kappa)
+  law.rs:26 "pub const STRAINED_Z: f64 = -ASYM_Z_MAX / 2.0;" and law.rs:28 "pub const CHARGED_Z: f64 = ASYM_Z_MAX / (2.0 * PHI * PHI);"; all eight bound by one SHA-256,
+  law.rs:31-32 "CONSTANTS_DIGEST_HEX", checked by tests.rs:67 "CONSTANTS_DIGEST_HEX".
+  Numbers (run P1, Appendix A): s = 0.18541019662496847, strain impulse -0.30000000000000004, recover impulse 0.11458980337503155, fixed points -3.0 and 1.1458980337503155,
+  kappa = 0.04742587317756677 and 0.75876087869343656 there, kappa at the status thresholds 0.182426 (Strained below) and 0.639443 (Charged above).
+  Fixed or float. State z is f64 (observe.rs:14 "pub z: f64,"). The control path projects z to Q32.31 (fixed.rs:14 "pub fn z_q(z: f64) -> Q32_31"), computes kappa and status in integers
+  (fixed.rs:18 "integer arithmetic only", fixed.rs:19 "pub fn kappa_q", fixed.rs:31 "pub fn status_q"), and the caps read only those (operator.rs:110 "Caps from the Q32.31 kappa only"). f64 kappa
+  (law.rs:84 "1.0 / (1.0 + (-z).exp())") is report-only (law.rs:81 "Report-only: never used for a control decision").
+  Interval: by construction, not by clamp (read, run P2, run P3). The update returns the expression itself (law.rs:74-78); |impulse| is bounded and (1 - rho) contracts, so the rails are
+  fixed points the recurrence approaches and never passes. The only clamps are the weight to [0,1] (law.rs:72 "weight.max(0.0).min(1.0)") and the cap floor (operator.rs:120 "scaled.max(1) as u32").
+  The interval holds for states the law produced; the state fields are public, so a planted z = 50 is outside it and takes 36 leak steps to come back (run P3; L1).
+  Against A1:
+    A1.1 interval about (0.047, 0.759) .......... HAS. tests.rs:88 "0.047_425_873_177_566_78" and tests.rs:89 "0.758_760_878_693_436_6" assert it; run P1 reproduces it. No 0.953 in the code.
+    A1.1 CONV_DEF unchanged, no constant moves ... HAS. law.rs:9, digest law.rs:31-32; DESIGN.md:581 "frozen digest `d8a81ff0…` is unchanged". Passing P-C1 means the digest still matches (run H2).
+    A1.2 kappa is a term of no F; F objective, kappa state ... SILENT in code (there is no F, F1). Consistent: DESIGN.md:390 "no blend with free energy F". The one-regulator framing is
+         not in the source (DESIGN.md:74 "Any energy or free-energy claim" is a non-goal), see F1.
+    A1.3 the leaky operator at three levels ..... SILENT (a statement about structure, not code).
+    A1.4 rho = 0.10 uncalibrated, estimator, new CONV_DEF if far ... SILENT. law.rs:14 "Leak per observation" carries no calibration status and no estimator exists (L5).
+    A1.5 kappa throttles when Strained; a drift estimator widens ... PARTLY. Throttling is proportional below kappa 1/2 and not on the Strained band (operator.rs:110-111; DESIGN.md:102);
+         the drift estimator is absent (L7).
+    A1.6 KEEP: tagging (L7), de-risk only (L1), L3, L4, phi/phi-inverse asymmetry (law.rs:76-77), pure law ... HAS. Float-identical persistence (L8) ... ABSENT (Q1). Two-instrument typing: tags
+         only, no types (V3).
+    A1.6 FIX: observation is prediction error, not price ... HAS in the decode path (observe.rs:112 "let e = q - mu_prev;"); Elle's price adapter survives in a test-only module (L4).
+    A1.6 FIX: seam kappa gets its own tag ... tag exists (mod.rs:30 "pub const KAPPA_DEF_SEAM: &str"), nothing uses it (V3).
+    A1.6 DISCARD: CONVICTION_ATR_N, prev_price, entry_qty, the ATR machinery ... CONTRADICTS by letter. CONVICTION_ATR_N is kept and is in the digest (law.rs:39 "CONVICTION_ATR_N={}"),
+         dev_scale is the ATR renamed (observe.rs:10-11 "Elle names it `atr`"); prev_price and entry_qty live only in the test module (elle_parity.rs:27 "prev_price: f64,"). OWNER ruling (L3).
+    A1.6 DISCARD: L6 side/thesis ... HAS. The decode adapter has no side input; direction is the sign of the error (observe.rs:113 "e < 0.0").
+    A1.6 UNDECIDED: TRIM_MIN_FRACTION ... the source decided "no floor" (DESIGN.md:623-625) and kept the constant in the digest (law.rs:39 "TRIM_MIN_FRACTION={:016X}"), used by the parity module only
+         (elle_parity.rs:55 "TRIM_MIN_FRACTION"). A1:100-101 says "If not, discard." Same ruling as L3.
+
+(b) THE OBSERVATION (observe.rs). What: one completed verify step of speculative decoding for one (sequence, key): `drafted` tokens offered, `accepted` kept (observe.rs:91-95). The signal is the
+  acceptance rate q = accepted / drafted (observe.rs:102 "let q = f64::from(accepted) / f64::from(drafted);"), its Wilder level mu with window 22 (observe.rs:114 "let mu = mu_prev + (q - mu_prev) / CONVICTION_ATR_N;"),
+  and the prediction error e = q - mu_prev (observe.rs:112) of which only the sign (adverse = e < 0, observe.rs:113) and the size relative to a running scale (observe.rs:43, observe.rs:46) enter the law.
+  Units: dimensionless fractions in [0,1]; e in [-1,1] (derived from observe.rs:96 "if drafted > MAX_DRAFTS || accepted > drafted {" and :102); f64 (the design's own wording of Q32.31 for a rejection share,
+  DESIGN.md:405, is superseded by A1.1, O3). The first observation of a key sets mu only and takes no law step (observe.rs:105 "state: SpecState { conv: st.conv, mu: Some(q) },").
+  Real or canned: the function takes its counts as arguments and keeps nothing canned. No real signal appears anywhere in this record: every stream is generated (tests.rs:34 "splitmix64: deterministic, dependency-free test stream."),
+  and Elle's fixture is generated price paths (gen_elle_vectors.mjs:74 "seeded synthetic price paths through observeCycle"). Where the real counts would come from exists in the engine ABI and one executor (V1). O1.
+
+(c) THE PREDICTION OPERATOR (operator.rs). It predicts nothing in the sense of a forecast: it holds, per (sequence id, 32-byte proposer key), the state of the law and turns it into caps. Inputs: policy bases
+  (l_base in 1..=16, lanes_base) and a policy version at construction (operator.rs:134 "pub fn new(bases: Bases, policy_version: PolicyVersion)"), then per verify step (seq_id, key, drafted, accepted)
+  (operator.rs:198 "pub fn observe_outcome"), plus admit and release of a sequence (operator.rs:150, :155), plus caller-recorded skips (operator.rs:233 "pub fn skip"). Outputs: a Reading with status, z, kappa,
+  z_q, kappa_q, l_cap, lanes_cap, mu and the three definition tags (operator.rs:52-74), and an Outcome that is Observed or Skipped, both receipted (operator.rs:103-108). Caps: base while kappa_q >= 1/2, proportionally smaller
+  below, never below 1, never above the base (operator.rs:110-111, :112-123). Determinism: BTreeMap, no clock, no RNG (operator.rs:3 "Deterministic: `BTreeMap`, no clock, no RNG."); the only wall-clock number is passed in by the caller
+  and goes into receipts (E2). Cost: one observe took 349.7 ns on this host in a release build, 299.8 ns of it the integer kappa (run P8; machine-dependent, not a bound anywhere else; Q3); release() is linear in all live entries (Q2).
+
+(d) IS F COMPUTED, AND WHERE DOES THE PLAN EXPECT IT. No. F is not computed, stored, received or named anywhere in the 12 files (grep, Appendix E1, no line). ONE_MIND.md:465 "F is its objective" puts F in the regulator (section 3.6),
+  ONE_MIND.md:180 lists the crate as "FEP regulator: F objective, kappa state, active-inference policy", and ONE_MIND.md:1120 lists a "free-energy ledger" in Phase 4. The plan does not say what F is made of; PR-REG-2 only sets
+  F0 cost-only against F1 policy (ONE_MIND.md:793) and forbids inferring physical energy from token counts (ONE_MIND.md:794). Two F's exist outside this record: Elle's regulator.ts F over a coherence triad (F2) and the engine's
+  free_energy_q3231 (F3). F1.
+
+(e) THE VERDICT TYPE, CONSUMERS, CALL SITES. The module's verdict is `Reading` (operator.rs:52) whose decision content is status (Strained/Holding/Charged, law.rs:59-63) and two integer caps (operator.rs:70-71). It is not the plan's typed
+  continue / revise / stop / reject (A1:37) and not a choice from an enumerated set of plans (ONE_MIND.md:715) (V2). Consumers in src/rt: none. The only reference to the module in the source repository is rt/mod.rs:125 "pub mod predict;" behind
+  rt/mod.rs:124 "feature" (the feature is rt-predict, srcCargo.toml:17 "rt-predict = []", off by default), and the source's README says it outright (srcREADME.md:20 "not wired yet"). Call sites of any item of the module outside
+  src/rt/predict: none (run grep, Appendix E2). V1.
+
+(f) RECEIPTS. What is bound: a FlatBuffers table RTPR of 29 fields per observe or skip (predict_receipt.fbs:14 "table PredictReceipt {", receipts.rs:58-88): ids, the 32-byte engine step receipt, key, the three tags, counts, q, mu_prev, e, w, dir,
+  z_prev, z, z_q, kappa_q, status, caps, operator_ns, step, mu. Digest: SHA-256 of that record's own bytes (receipts.rs:345 "let digest = receipt_digest(bytes);"), stored behind the record (receipts.rs:6). It binds operator_ns, a measured
+  time (E2). It does not bind dev_scale, the bases, admit or release events, or the previous record (Q1, Q4, E1). Replay bit-for-bit (G-REG-1): the operator is deterministic and two live runs on the same stream give equal bytes
+  (operator_tests.rs:242-247), but replaying the log into a fresh operator reproduces the live z only when the stream had no release (run P5: 3000 of 3000 identical without release; with 16 releases the replay differs in z at 2908 of 3000 records); state restored from a
+  receipt differs (dev_scale is not in it). Tests that assert on receipts: P-C7, four tests (operator_tests.rs:242, :250, :270, :327): same stream twice gives equal bytes; round trip of every field; log read-back with a bit flip and a tail cut
+  refused; a golden digest (operator_tests.rs:324 "const GOLDEN_RECEIPT_SHA256: &str") that passes here (run H2: 0586f31e8e6c75fa967f36261692d29835d224f6550dfd5d5c4d3a476db14d68). Q1, E1 to E6.
+
+(g) elle_parity. Parity of the law and the shared Wilder core with Elle's TypeScript, through Elle's price adapter re-implemented in the test module (elle_parity.rs:3-5 "lives here and nowhere else"), against a text fixture of recorded Elle outputs.
+  Vectors: 408 grid lines of stepAsymmetricZ (elle_parity.rs:171 "assert_eq!(n, 408);") and 1,200 seeded paths (O lines per step, R lines per replay, T lines per replay bar). Exact or tolerance: z, step, dev_scale (Elle's atr), prev_price, status
+  and trim are compared bit for bit (elle_parity.rs:197 "st.conv.z.to_bits()", elle_parity.rs:199 "st.conv.dev_scale.to_bits()", elle_parity.rs:210 "trim_qty(qty, st.entry_qty, k).to_bits()"); kappa and target fraction within 2 ulp
+  (elle_parity.rs:20 "const KAPPA_ULP_BOUND: u64 = 2;", elle_parity.rs:204 "assert!(du <= KAPPA_ULP_BOUND"). Run H2: 18,310 steps, 1,196 replays (4 null), 17,775 bars; kappa ulp histogram {0: 17491, 1: 577, 2: 242}.
+  Three vectors checked by reading and by running the unchanged TypeScript (run P10, Appendix C): (1) stepAsymmetricZ(z = 0, strain, w = 0.5) = bits BFC3333333333334, fixture line elle_conviction_v1.txt:17 "BFC3333333333334"; by hand,
+  -(phi s) = -0.30000000000000004, times 0.5, is -0.15000000000000002, which is those bits; recovery.ts:219 "(1 - rho) * z0 + w * (dir === 'recover' ? s / PHI : -(PHI * s))" is the expression of law.rs:74-78 in the same operation order.
+  (2) stepAsymmetricZ(z = 3.0, strain, w = 1) = bits 4003333333333334, elle_conviction_v1.txt:211 "4003333333333334". (3) path 0, four observeCycle steps, elle_conviction_v1.txt:420-423: z/step/atr 0/0/0, 0/1/0,
+  3FAD55C1E1F369A8/2/3F97DF705512AB85, BFBF77F663AA2242/3/3F980CCADC1FBD8F, with kappa bits 3FE0754ED08E4D44 and 3FDE0922A9181684 at the last two; conviction.ts:114-119 "const atrPrev = state.step === 0 || state.atr === 0 ? absRet : state.atr;"
+  is observe.rs:42 term for term, and conviction.ts:119 "const atr = atrPrev + (absRet - atrPrev) / CONVICTION_ATR_N;" is observe.rs:46. The unchanged TypeScript, the fixture and the Rust gave the same bits on all three (Appendix C).
+  Limits: Y1 (what is not covered), Y2 (synthetic), Y3 (2 ulp), O5 (a non-finite return differs).
+
+(h) TEST QUALITY, per file (41 tests: tests.rs 20, operator_tests.rs 14, elle_parity.rs 4, bindings.rs 3; 38 run by default).
+  tests.rs, 20: strong for the law. P-C1 pins every constant to its bits and the digest (tests.rs:52-68); P-C2 anchors the impulses, rails, status step counts and 5000-step values to literals (tests.rs:73-132); P-C3 runs a million maximal
+  steps and a million seeded mixed steps inside the rails (tests.rs:137-155); P-C4 bounds the integer kappa against f64 to 2^-28 over 10,001 points (tests.rs:167-187); P-C6 covers the adapter: first observation, seeding, skips, 200,000 random valid
+  counts (tests.rs:205-290). Gap: nothing tests the adapter against an independent oracle (it has none).
+  operator_tests.rs, 14: caps over the whole kappa range (operator_tests.rs:42), L3 two ways (:67, :81), the integer-only control (:134, :290), skips (:189), admit/release (:169), bases (:35), and P-C7 (:242-336). Weak: the R3 test asserts only
+  that status never reaches Strained (operator_tests.rs:130 "assert!(min_z >= -1.5);"); the L12 test cannot fail (T1); the log test does not try deletion or reordering (E1); the receipt stream uses invented timings (Q3); P-C7 does not replay (Q1).
+  Four of twelve scratch mutants survive (T2).
+  elle_parity.rs, 4: strong for what it covers, bit-level against recorded Elle output (Y1, Y2).
+  bindings.rs, 3 (feature ts-bindings): display types only; the export test needs committed TypeScript files that are not in the sandbox (T3).
+
+(i) WHAT om-regulator NEEDS. See I3 for the typed signature list, the changes for A1 and for "kappa is state, never a term of F", and the decision-point table. In one line each: it needs the law, the integer projection, the decode adapter,
+  the operator and the receipt schema (all carry across, with the changes of I3); it needs F, its ledger, the drift and rho estimators, a mode (off, shadow, acting), an enumerated plan-choice type and a chained, replayable log (all missing); and of the
+  four decisions of ONE_MIND.md:635 the module has an input for one.
+
+==================================================================================================
+SOURCE TESTS, AS FOUND (I2 requirement)
+==================================================================================================
+  H1  The source's own command, in the unmodified source clone, Linux x86_64:
+        cd <source clone> && CARGO_TARGET_DIR=<scratch>/reg-target \
+          cargo test --locked --lib --features rt-predict rt::predict
+      Result: exit code 101 before any test is built. Output (copied):
+        error[E0455]: link kind `framework` is only supported on Apple targets
+          --> .../core-graphics-types-0.2.0/src/geometry.rs:169:69
+        error: could not compile `core-graphics-types` (lib) due to 1 previous error
+      Cause, read: srcCargo.toml:28 "metal = " is an unconditional dependency of the one package; `cargo tree -i core-graphics-types` gives core-graphics-types v0.2.0 <- metal v0.33.0 <- rust-server v2.0.0.
+      The failure is the dependency's, not the module's, and it stops every test of the package, not only this module's. The clone was not edited. The same cause is recorded for the discovery intake
+      (ONE_MIND.md:597 "the source crate needs macOS", row IR-A-ADAPT-01). The feature gates that select these tests: srcCargo.toml:17 "rt-predict = []" and srcCargo.toml:19 "ts-bindings = [".
+  H2  The same tests, from the same unchanged files, built outside the source crate. A scratch crate in <scratch>/probe-reg/harness (Appendix B: Cargo.toml and lib.rs, 13 lines)
+      mounts, with #[path], the source clone's src/cordic_tables.rs, src/cordic.rs and src/rt/predict/mod.rs. Nothing is copied or edited; the module's `#[cfg(test)]` tests are the source's own. Dependencies are the source's versions
+      (flatbuffers 25.12.19, sha2 0.10.9, ts-rs =12.0.1 for the feature).
+        cd .../probe-reg/harness && CARGO_TARGET_DIR=.../scratchpad/reg-target/harness cargo test --lib rt::predict -- --nocapture --test-threads=1
+          -> "test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out"   (the 3 filtered out are the cordic tests, not this module)
+        the same with --features ts-bindings
+          -> "test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out"
+      The source's README states 38 tests for the default feature set (srcREADME.md:203 "38 tests: P-C1 to P-C7, P-E1"); that figure and this run agree.
+      Tests per file (grep `#[test]` in the sandbox copy, summing to 41): tests.rs 20, operator_tests.rs 14, elle_parity.rs 4, bindings.rs 3 (bindings.rs compiles only with ts-bindings). The 41st test, export_bindings, compares against the committed TypeScript
+      files under bindings/prediction-operator/ (bindings.rs:303 "bindings/prediction-operator"), which are not in the sandbox; the harness run gave it a copy of that directory from the source clone.
+      Lines the tests print with --nocapture (copied from the run):
+        P-E1: 18310 observeCycle steps, 1196 replays (4 null), 17775 replay bars; statuses strained/holding/charged = [1601, 15299, 1410]; kappa ulp histogram vs Elle = {0: 17491, 1: 577, 2: 242}
+        P-E1/A2: exp V8 3FF73E9EE14A3D52 Rust 3FF73E9EE14A3D53; kappa Elle 3FDA17BEB90D5AAB Rust 3FDA17BEB90D5AA9
+        P-C4: max |kappa_q - kappa_f64| = 8.614918223237567e-10 (bound 3.725290298461914e-9); status disagreements within one Q step of a threshold: []
+        P-C5/L3: 1309 arrivals at Strained, all >= 7 observations after z >= 0
+        P-C5/L9: 7102 z values where f64 kappa would change the cap; all followed Q32.31
+        P-C5/R3: constant rejection, min z = -0.8564019238821108
+        P-C7 golden receipt: 384 bytes, sha256 0586f31e8e6c75fa967f36261692d29835d224f6550dfd5d5c4d3a476db14d68
+  H3  The sandbox copy, not the source clone: the scratch crate of Appendix A mounts sandbox/regulator/src/rt/predict/mod.rs (cordic still from the source clone, because it is not part of this record) and
+      `cargo test --lib rt::predict` gives "test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out". So the copied files are the files that pass. The manifest was verified again after every probe run (0 mismatches).
+  Fixture platform: the fixture was generated with Node v26.0.0 on macOS arm64 (elle_conviction_v1.txt:5 "node=v26.0.0", DESIGN.md:656 "Node v26.0.0,", DESIGN.md:657 "macOS arm64"); it passes here on Linux x86_64 (run H2). So z, step, dev_scale,
+  prev_price, status and every trim of 18,310 steps are bit-identical between those two platforms (derived from the passing assertions elle_parity.rs:197, :199, :206, :210). The golden receipt digest was recorded on macOS arm64
+  (srcREADME.md:203 "macOS arm64") and matches here, so one receipt's bytes, f64 fields included, are equal on both platforms (derived from operator_tests.rs:335 "assert_eq!(hex, GOLDEN_RECEIPT_SHA256);"). The law uses only + - * / and max/min
+  (law.rs:4 "no `mul_add`, no"), which is why that holds; the oracle of the engine core is not bit-identical across the same platforms (ONE_MIND.md:1193 "The CPU oracle's floating-point results are not bit-identical across platforms.") and nothing here says why the law is, beyond that.
+
+==================================================================================================
+MODULE CONTRACTS (what each file does, inputs, outputs, invariants, failure modes)
+==================================================================================================
+  mod.rs (32 lines): declares the modules and four tags: OPERATOR_DEF mod.rs:26 "pub const OPERATOR_DEF: &str", OBS_DEF mod.rs:28 "pub const OBS_DEF: &str", KAPPA_DEF_SEAM mod.rs:30 "pub const KAPPA_DEF_SEAM: &str", KAPPA_DEF_TEXT mod.rs:32 "pub const KAPPA_DEF_TEXT: &str".
+    The last two are used by nothing (grep over the whole source clone, E3; V3). The status paragraph at mod.rs:7 "The operator, caps, receipts and wiring are not built." contradicts mod.rs:15 "pub mod operator;" (W1).
+  law.rs (97 lines): CONV_DEF law.rs:9; constants law.rs:13-28; CONSTANTS_DIGEST_HEX law.rs:31-32 and canonical_constants() law.rs:36-48; Dir {Strain, Recover} law.rs:52-55; Status {Strained, Holding, Charged} law.rs:59-63;
+    step_asymmetric_z(z: f64, dir: Dir, weight: f64) -> f64, law.rs:67 "pub fn step_asymmetric_z(z: f64, dir: Dir, weight: f64) -> f64", the only z update; kappa_f64(z) -> f64 law.rs:83; status_of(z) -> Status law.rs:89.
+    Pure, total on every f64 input (a non-finite z restarts at 0 and a non-finite weight is 0, law.rs:73 "let z0 = if z.is_finite() { z } else { 0.0 };"), no allocation except canonical_constants.
+  fixed.rs (39 lines): the Q32.31 control projection: STRAINED_Z_Q fixed.rs:8 and CHARGED_Z_Q fixed.rs:10, z_q(f64) -> Q32_31 fixed.rs:14, kappa_q(Q32_31) -> Q32_31 fixed.rs:19, status_q(Q32_31) -> Status fixed.rs:31.
+    Depends on crate::cordic::q32_31 (fixed.rs:5 "use crate::cordic::q32_31::{exp_neg, Q32_31};"), outside this record.
+  observe.rs (122 lines): ConvState {z, step, dev_scale} observe.rs:13-18; StepDetail {w, dir, z_prev} observe.rs:27-31; observe_return and observe_return_detail observe.rs:35-48, the shared core; MAX_DRAFTS = 16 observe.rs:51;
+    SpecState {conv, mu} observe.rs:55-59; AdapterSkip {NoDrafts, InvalidCounts} observe.rs:68-73; SpecObservation observe.rs:77-87; observe_spec(st, drafted: u32, accepted: u32) -> Result<SpecObservation, AdapterSkip> observe.rs:91-95.
+    Every field is pub. Failure mode: a bad count is a returned skip, state unchanged (observe.rs:96-101).
+  operator.rs (241 lines): PredictionOperator {bases, policy_version, state: BTreeMap<(u64, KeyDigest), SpecState>} operator.rs:127-131; new refuses l_base outside 1..=16 (operator.rs:135); admit and release operator.rs:150-157;
+    caps operator.rs:166-171; observe_outcome -> Outcome operator.rs:198-221; observe -> Result<Reading, NoObservation> operator.rs:224-229; skip operator.rs:233-235; caps_for(bases, kq) -> (l_cap, lanes_cap) operator.rs:112-123.
+  receipts.rs (369 lines): Receipt (29 fields) receipts.rs:58-88, ReceiptContext {step_plan_id, step_receipt, operator_ns} receipts.rs:49-54, receipt_of receipts.rs:115-189, encode receipts.rs:192-232, receipt_digest receipts.rs:235-237,
+    decode receipts.rs:287-341, append_record receipts.rs:344-351 and read_records receipts.rs:354-369; log format receipts.rs:6 "records of `u32 LE length | FlatBuffer bytes | 32-byte digest`".
+  predict_receipt.fbs (47 lines): the same 29 fields, table at predict_receipt.fbs:14-44, root_type and file_identifier at predict_receipt.fbs:46-47.
+  bindings.rs (369 lines, feature ts-bindings): ts-rs display types and three tests; display only (bindings.rs:4-5 "These are display types, not a storage format").
+  elle_parity.rs (272 lines, cfg(test)): Elle's price adapter (observe_cycle elle_parity.rs:36-44, trim_qty elle_parity.rs:51-59, replay_bars elle_parity.rs:82-123) re-implemented for the parity tests, and four tests.
+  tests.rs (290 lines, 20 tests) and operator_tests.rs (336 lines, 14 tests): the component gates P-C1 to P-C7.
+  Contract of the whole module (inputs, outputs, invariants, failure modes, determinism, persistence, coupling, fit): I3.
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS
+==================================================================================================
+Groups: F free energy, V verdict and consumers, L law and Amendment A1, O observation, Q operator state, E receipts, Y parity, T tests, W hygiene.
+
+--- F  Free energy (question d) ---------------------------------------------------------------------------------
+
+F1  S1  BLOCKS (section 3.6, Phase 4)   read, run grep E1   The module is the kappa half of the regulator. Free energy F is not in it.
+    No file of the record computes, stores, receives or names F: the search of Appendix E1 (free.energy, free_energy, dissipat, energy, entropy over src/ and schema/) returns no line. The source says so on purpose:
+    DESIGN.md:74 "Any energy or free-energy claim" is a non-goal, DESIGN.md:390 "no blend with free energy F" is law L5, and DESIGN.md:564 "No energy, entropy or" free-energy quantity is "not claimed".
+    The plan puts F in the same regulator: ONE_MIND.md:465 "F is its objective", ONE_MIND.md:180 "FEP regulator: F objective, kappa state, active-inference policy", ONE_MIND.md:1120 "free-energy ledger", and A1:31 "F is the regulator's objective."
+    with A1:32 "κ is a state variable of the regulator." So what the plan calls the regulator does not exist in this source; the module is one state variable and a mapping from it to two caps. The plan also does not say what F is made of
+    (ONE_MIND.md:793 only sets "F0 cost-only against F1 policy"; ONE_MIND.md:794 "Physical energy or entropy is never inferred from token counts"): not determined from the plan, so the F side cannot be ported, only specified and built.
+    Disposition: BLOCKS the claim that the source implements the regulator and G-REG-5 (which needs a policy). The F side is a rebuild from the plan after the owner states F's terms (see F2, F3); the kappa side crosses.
+
+F2  S2  OWNER   read   Elle's TypeScript has an F, and it is a different object, never ported.
+    regulator.ts:10 "F(c) = U(c) − T·S(c)" with regulator.ts:84 "const F = U + T * A;": an energy over three coherence values (regulator.ts:17 "c = (structural, relational, harmonic) coherence,") taken from graph reports
+    (regulator.ts:279 "export function coherenceFromReports("). Its consumer in Elle is active-inference.ts:40 "import { freeEnergy, regulate, PHI_WEIGHTS". It has no kappa and no observation of draft acceptance. A second TypeScript module is also called a
+    prediction operator and is not this one: predict.ts:2 "the prediction operator" is a manifold forecaster (predict.ts:11 "v2 ProductPredictor"). Nothing in the record uses either. Whether the F of section 3.6 is this F, the engine's F (F3) or a new one
+    is not determined: the plan does not say. Disposition: OWNER states which; not copied.
+
+F3  S3  ACCEPT (pointer, outside the record)   read   The source repository's other F has no kappa in it.
+    active_inference.rs:152 "F = complexity + beta * dissipation - accuracy" is computed by active_inference.rs:154 "pub fn free_energy_q3231(" from complexity, dissipation, accuracy and beta (active_inference.rs:161 "(complexity.0 as i128) + diss_term - (accuracy.0 as i128)"), in Q32.31.
+    It takes no kappa, so "kappa is state, never a term of F" holds there by its signature. Its selector active_inference.rs:89 "pub fn select_action(" ranks candidates by active_inference.rs:86 "Fail-closed Q32.31 selector minimizing" a tuple led by cost, not by F.
+    ONE_MIND.md:637 already says the engine's active_inference.rs is to be split before porting. Not audited here: it is another intake. Named because it is where F lives in this source.
+
+--- V  Verdict, consumers and call sites (question e) --------------------------------------------------------------
+
+V1  S1  BLOCKS (G-REG-5)   read, run grep E2   Nothing calls the module, and by default it is not compiled.
+    The one reference to it in the source repository is rt/mod.rs:125 "pub mod predict;" behind rt/mod.rs:124 "#[cfg(feature", and the feature is srcCargo.toml:17 "rt-predict = []", described at srcCargo.toml:16 "Off until QUALIFIED."; the source's README says
+    srcREADME.md:20 "not wired yet". The design's own last step is unbuilt (DESIGN.md:550 "Wire into the scheduler/driver behind `rt-predict`"; srcREADME.md:220 "and wiring into the scheduler"). A grep of the whole clone for every exported name and
+    the feature (Appendix E2) finds, outside the module, its design, its bindings, its schema and its fixtures, only the feature lines of the manifest, README text, and a TypeScript type-check script that formats a reading for display from hand-written sample values
+    (consumer.ts:18 "l_cap: 13, lanes_cap: 3"); that script is not a runtime consumer.
+    The signal it would need exists in two places and is read by nothing: the plan the scheduler builds carries no drafts (scheduler.rs:1360 "drafts: Vec::new(),"), the reference executor reports none accepted (rt_reference_executor.cpp:245 "so.accepted_drafts = 0;"),
+    the MLX model executor reports them (rt_mlx_model_executor.cpp:1007 "so.accepted_drafts = accepted;"), and the ABI has both counts (abi.rs:275 "pub draft_count: u32,", abi.rs:308 "pub accepted_drafts: u32,").
+    Disposition: BLOCKS any claim of a working regulator, G-REG-5 (off, shadow and acting are not distinguishable because nothing acts) and PR-REG-2. The library crosses; the wiring is owed in om-regulator, behind a mode.
+
+V2  S1  BLOCKS (G-REG-5)   read   The verdict is a pair of integer caps and a status band. It is not a typed verdict and not a choice from an enumerated set.
+    Reading (operator.rs:52 "pub struct Reading {") carries status (Strained, Holding, Charged; law.rs:59-63), operator.rs:70 "pub l_cap: u32," and operator.rs:71 "pub lanes_cap: u32," plus report fields. A1:37 "typed continue / revise / stop / reject" names the regulator's
+    output, and ONE_MIND.md:715 requires that "the regulator's only outputs are plan choices from a typed, enumerated set". Neither appears: the only occurrence of "continue" in the 12 files is a Rust loop keyword (elle_parity.rs:219 "continue;"), and there is
+    no plan type. A cap is an upper bound on a count; the engine would still choose a number up to it. Whether "continue / revise / stop / reject" (a verdict on an agent's output, A1.2) and "plan choice" (G-REG-5, a verdict on an execution plan) are the same type or
+    two is not determined; ONE_MIND.md:465 says "a typed verdict" and does not list the variants. Disposition: BLOCKS G-REG-5; the type is designed in I3 as a question for the owner.
+
+V3  S2  FIX   read   Definition tags exist for three instruments and are enforced for none.
+    mod.rs:30 "pub const KAPPA_DEF_SEAM: &str" and mod.rs:32 "pub const KAPPA_DEF_TEXT: &str" are used by no code (Appendix E3: the only hits are their own lines and the design text). mod.rs:31 says text kappa is "Never a control input (law L4)." and mod.rs:29 "Reserved tag for the PAMI/PFAR seam kappa",
+    but nothing in the types stops a text or seam value from being passed where a conviction state goes: Reading carries the conviction, observation and operator tags (operator.rs:55 "pub conv_def: &'static str,", operator.rs:57 "pub op_def: &'static str,") and no kappa-instrument tag, and
+    the receipt has the same three strings (receipts.rs:64 "pub conv_def: String,"). A1:89 "Give the PAMI/PFAR **seam κ** its own `KAPPA_DEF` tag" is met by a constant, not by a type. Disposition: FIX: an enumerated instrument tag (I3) and control entry points that accept only the conviction kind.
+
+--- L  The law and Amendment A1 (question a) -----------------------------------------------------------------------
+
+L1  S2  FIX (G-REG-1)   read, run P3   The open interval is a property of the law's own trajectories, not of the state type.
+    The update is a contraction with bounded input (law.rs:74 "(1.0 - ASYM_RHO) * z0"; run P1, P2), so from fresh state z cannot leave the rails: tests.rs:139 "for _ in 0..1_000_000 {" maximal steps and a seeded million mixed steps stay inside (tests.rs:150),
+    and 200,000 random valid counts through the adapter do too (tests.rs:272 "for _ in 0..200_000 {"). But every field of the state is public (observe.rs:14 "pub z: f64,", observe.rs:16 "pub step: u64,", observe.rs:17 "pub dev_scale: f64,", observe.rs:56 "pub conv: ConvState,"), so a state
+    planted at z = 50 reads kappa 1.0 and takes 36 leak steps to re-enter the interval (run P3). Nothing validates a state that is restored, and no restore path exists (Q1). ONE_MIND.md:711 "κ stays in its open interval (L2)" is therefore true of runs, not of the type.
+    Disposition: FIX: private fields and a constructor that refuses a z outside the rails and a non-finite or negative dev_scale (O5).
+
+L2  S3  ACCEPT   read, run P2   In f64 the rails are approached and not reached, shown not proved.
+    Maximal strain from z = 0 settles at z = -2.99999999999999734 after 325 steps (gap 2.66e-15) and maximal recovery at 1.14589803375031396 after 322 (gap 1.55e-15), both inside the open interval (run P2), the values pinned at tests.rs:113 "assert_eq!(run(0.0, Dir::Strain, 5000).to_bits()".
+    The strictness is a property of the rounded recurrence and is checked, not proven, by tests.rs:139 and tests.rs:150. Accepted: the gate says "stays strictly inside" and the million-step tests measure that.
+
+L3  S1  OWNER   read   The trading machinery that A1.6 says to discard is partly kept, and A1.6 cannot be followed to the letter without a new CONV_DEF.
+    A1:93 "**DISCARD:** `CONVICTION_ATR_N`, `prev_price`, `entry_qty`, and the ATR" with A1:94 "no analogue in this engine." and ONE_MIND.md:465 "the trading-only machinery and law L6 are dropped". In the source: CONVICTION_ATR_N is kept (law.rs:22 "pub const CONVICTION_ATR_N: f64 = 22.0;") and is a
+    line of the frozen digest (law.rs:39 "CONVICTION_ATR_N={}"), as is KAPPA_NEUTRAL (law.rs:39 "KAPPA_NEUTRAL={:016X}") and TRIM_MIN_FRACTION (law.rs:39 "TRIM_MIN_FRACTION={:016X}"). dev_scale is the ATR under a new name (observe.rs:10-11 "Elle names it `atr`") and enters the weight
+    (observe.rs:43 "(abs_ret / (2.0 * scale_prev)).min(1.0)"). The source defends the scale (DESIGN.md:589 "The running scale stays", at risk R3, DESIGN.md:109 "R3 the operator detects deterioration *relative to a proposer's own history*") and keeps the constant because
+    removing it changes the digest (DESIGN.md:624 "only because removing it would change the digest"). A1:5 says "no constant moves", so A1 cannot also drop CONVICTION_ATR_N without a new CONV_DEF; A1 gives no replacement for the weight. Which is intended is not determined.
+    A second difference, derived: DESIGN.md:602 says the constant is read in the decode path "only as the Wilder window n = 22 of dev_scale" but observe.rs:114 "let mu = mu_prev + (q - mu_prev) / CONVICTION_ATR_N;" uses it for the acceptance level mu as well (the mutation that changes
+    that window to 21 is caught, run P11, m01).
+    Disposition: OWNER ruling between (i) keep dev_scale and mu as designed and amend the plan sentence at ONE_MIND.md:465 to say what is dropped (price, quantity, side, trim), or (ii) a new CONV_DEF without the scale, with a new digest and a rederivation of the cap behaviour in O2.
+    Until ruled, the plan's "dropped" claim is not supported by the source. TRIM_MIN_FRACTION is the same ruling (A1:100-101 "If not, discard.").
+
+L4  S3  ACCEPT   read   Elle's price adapter is test-only, as A1.6 asks of the decode path.
+    The decode adapter takes counts and has no price, quantity or trim field (observe.rs:5-6 "The decode path has no price, quantity or trim field."). Elle's adapter is behind cfg(test) (mod.rs:18 "#[cfg(test)]", mod.rs:19 "mod elle_parity;") and says so (elle_parity.rs:3-5 "lives here and nowhere else").
+    It holds prev_price and entry_qty (elle_parity.rs:27 "prev_price: f64,", elle_parity.rs:28 "entry_qty: f64,") and trim (elle_parity.rs:55 "TRIM_MIN_FRACTION"). Disposition: ACCEPT as a test oracle; DOES NOT CROSS into om-regulator proper. It is the one thing that links the law to a recorded reference.
+
+L5  S1  BLOCKS (PR-REG-1)   read   rho = 0.10 carries no calibration status and there is no estimator.
+    law.rs:15 "pub const ASYM_RHO: f64 = 0.10;" is documented only as law.rs:14 "Leak per observation". A1:57 "OPEN: ρ = 0.10 has never been calibrated for this domain" and ONE_MIND.md:786 "Run the §3.3 estimator of the kappa contract" ask for an estimate beside it, reported and never applied
+    (DESIGN.md:610 "never feeds back into the law"). The source's design adds that gate (DESIGN.md:607 "New report gate **P-R1**") and the code has none: no covariance, Bartlett, sigma, rho-hat or drift-estimator code appears in the 12 files (Appendix E1b; the one hit of the word, operator_tests.rs:322 "must never drift", is about a byte encoding). The series it needs exists:
+    the prediction error e is returned (operator.rs:84 "pub e: Option<f64>,") and written (receipts.rs:75 "pub e: f64,"), though absent values are coded 0.0 (E4). ONE_MIND.md:1120 lists "ρ̂ estimator" in Phase 4.
+    Disposition: BLOCKS PR-REG-1 and that Phase 4 item until built in om-regulator, from receipts, in shadow mode. Not determined: whether rho-hat is estimable from real prediction errors; nothing here is real telemetry (O1).
+
+L6  S2  OWNER   read   Three numberings are in use and the original contract that fixes them is not available.
+    The owner's file has A1.1 to A1.7 (A1:7 "## A1.1 Arithmetic correction", A1:22 "## A1.2 L5 reframed", A1:57 "## A1.4 OPEN", A1:71 "## A1.5 Governor direction split", A1:80 "## A1.6 Keep / fix / discard", A1:103 "## A1.7 Merge policy unchanged"). The source numbers its own reconciliation
+    A1.1 to A1.5 with other meanings (DESIGN.md:587 "### A1.1 Deviation scale", DESIGN.md:605 "### A1.2 ρ calibration", DESIGN.md:614 "### A1.3 Seam κ", DESIGN.md:621 "### A1.4 No new floor", DESIGN.md:627 "### A1.5 Receipts are typed binary"), citing the owner's sections inside each heading.
+    So a code comment such as law.rs:23 "Parity use only (Amendment A1.4)" points, in the owner's file, at the rho text. The laws differ the same way: the design's L6 is DESIGN.md:391 "the decode loop uses only `spec_accept_dev_v1`" (and the code is v2, mod.rs:28 "pub const OBS_DEF: &str"), A1's L6 is the side/thesis law (A1:94), and
+    the law the code calls L9 (law.rs:5 "report-only (law L9)") is not among those A1 names (A1:84 "float-identical persistence (L8)" is the highest). Which numbering is frozen is not determined (ONE_MIND.md:586). Disposition: OWNER; until then the refactor labels every law as "source law n" and cites the owner's section by its file text.
+
+L7  S2  OWNER   read   A1.5's split is half built, and the half that is built throttles continuously, not on a band.
+    A1:76 "WO-E's leaky drift estimator widens" and A1:77 "when status is `Strained`.": the drift estimator that widens is absent (Appendix E1b), and the throttle acts below kappa 1/2, not below the Strained threshold: operator.rs:110-111 "proportionally smaller below, never below 1 (L2), never above the base (L1)."
+    Run P4 shows the status Holding with l_cap 14 of 16 after one total rejection (z = -0.15) and Holding with l_cap 9 at the lowest row printed (22 rejections, z = -0.8266). The source chose proportional deliberately (DESIGN.md:102 "A band switch is a cliff; Elle uses the proportional fraction"). The direction is the same as A1.5 intends (de-risk only; ONE_MIND.md:712
+    "κ only throttles and the drift estimator only widens"), so the difference is of degree. Disposition: OWNER: A1.5 as written ("when Strained") or the source's proportional rule. The widening half is a rebuild; G-REG-2 cannot be tested until it exists.
+
+--- O  The observation (question b) ---------------------------------------------------------------------------------
+
+O1  S1  DOES NOT CROSS (as evidence)   read   No real signal appears anywhere in the record.
+    Every stream the tests use is generated: tests.rs:34 "splitmix64: deterministic, dependency-free test stream.", operator_tests.rs:25 "fn counts(&mut self) -> (u32, u32) {". Elle's fixture is generated price paths (gen_elle_vectors.mjs:74 "seeded synthetic price paths through observeCycle"; gen_elle_vectors.mjs:75 "Paths 0..999 are random walks."),
+    and the live replay is unbuilt (srcREADME.md:220 "live Elle D1 replay (P-E2)"; DESIGN.md:549 "P-E2 live Elle replay (read-only)"). The design calls the transfer to decoding untested (DESIGN.md:566 "transfer to decoding is the hypothesis H-K1, untested."). So every statement about what kappa does on a real proposer
+    is a hypothesis; the thresholds and rho come from trading. Disposition: the code crosses; nothing here is evidence of behaviour on this engine (section 0.4). The first real evidence is PR-REG-1's shadow run.
+
+O2  S2  FIX (measure in PR-REG-2)   read, run P4, P9, P12   The operator reads deterioration relative to the key's own history, with two consequences.
+    (1) An always-rejecting proposer is not throttled for long. After one clean step then 2000 rejections of 16 drafts (A=0, D=16), run P4 gives z = -0.015664, status Holding, l_cap 15 of 16, lanes_cap 3 of 4; the lowest z in the run was -0.856. The source's own test asserts only that status never reaches Strained
+    (operator_tests.rs:130 "assert!(min_z >= -1.5);") and says the level estimate of another component handles it (operator_tests.rs:119 "G0's level estimate handles a uniformly bad proposer."), a component that is not built (srcREADME.md:220 "the `src/rt/gate` automaton port"). Alone, the operator re-admits near-full depth to
+    a proposer that has stopped being accepted, which spends verify rows (derived). This is the design's stated R3 (DESIGN.md:109), accepted there on the strength of that other component.
+    (2) After a long clean stretch the scale collapses, so a small miss is a maximal one. After 300 clean steps dev_scale is 7.17e-7 and a single-token miss at q = 0.9375 (e = -0.0625) gets w = 1.000; four such misses cut l_cap from 16 to 13, 11, 9, 8 after 100 or 300 clean steps, and from 16 to 15, 15, 14, 14 after 30 (run P9). The scale shrinks to about 1e-15 and not to 0 after 40,000 clean steps (run P12b).
+    That is "how unusual a deviation is for this key" (DESIGN.md:589 "how unusual a deviation is *for this key*") working as designed.
+    Whether either helps throughput is unmeasured (O1). Disposition: FIX in the sense of a measurement: PR-REG-2 compares against cost-only control; om-regulator must not claim to throttle a bad proposer on its own, and must keep the other component's input as a stated dependency.
+
+O3  S3  ACCEPT   read   The design's own units text and the amended adapter disagree; the amendment governs.
+    DESIGN.md:405 "rejection share `e = (D − A)/D`" stored as Q32.31 is the v1 text; the code and the amendment use the prediction error of the acceptance rate (DESIGN.md:597 "The observation is the prediction error `e_t = q − μ_prev`"; observe.rs:112 "let e = q - mu_prev;") in f64, and the design leaves the v1 text as written
+    (DESIGN.md:581 "all v1.0.0 text above stays as written."). Two different quantities carry the letter e in one document. Accepted as superseded; the refactor uses A1's.
+
+O4  S3  FIX   read, run P12a   step counts law steps, not observations, against its own documentation.
+    observe.rs:15 "Observations taken." and predict_receipt.fbs:42 "observations taken for this (sequence, key)", but the first observation of a key only sets the level and leaves the step unchanged (observe.rs:105 "state: SpecState { conv: st.conv, mu: Some(q) },"). Run P12a: Reading.step is 0, 1, 2 on observations 1, 2, 3.
+    Disposition: FIX the comment or the counter; the receipt has first_observation to tell them apart.
+
+O5  S3  FIX   read, run P13   A non-finite return differs from Elle on the first step and then poisons the scale in both.
+    observe.rs:43 "(abs_ret / (2.0 * scale_prev)).min(1.0)": Rust's min returns the other operand when one is NaN, so an infinite return on a fresh state (inf / inf) gives w = 1; Elle's conviction.ts:115 "Math.min(1, absRet / (2 * atrPrev))" gives NaN, which stepAsymmetricZ turns into 0
+    (recovery.ts:217 "Number.isFinite(weight)"). Run P13: Rust z = 3FBD55C1E1F369A8, Elle z = 0. Afterwards both keep dev_scale = NaN for ever (observe.rs:42 compares only with 0.0; run P13 "after three ordinary moves") and take w = 0. It cannot happen through observe_spec, whose e lies in [-1, 1] (observe.rs:96, :102), and the fixture never reaches it
+    (elle_parity.rs:37 "if !price.is_finite() || price <= 0.0 || st.prev_price <= 0.0 {" skips non-finite prices; Elle has the same guard at conviction.ts:106 "if (!Number.isFinite(price) || price <= 0"), but observe_return is public. Disposition: FIX: a validated return type so a non-finite value is not representable; state with a non-finite scale is refused (L1).
+
+--- Q  The operator's state (question c) ---------------------------------------------------------------------------------
+
+Q1  S1  BLOCKS (G-REG-1)   read, run P5   The operator's state cannot be persisted, restored or replayed from what is written.
+    (1) There is no persistence code and no state record: append_record writes to a caller's Write (receipts.rs:344 "pub fn append_record<W: Write>") and nothing reads state back into an operator; the design's own rule has no implementation (DESIGN.md:399 "Persisted state whose digest or tags do not verify is refused").
+    (2) The receipt holds z, step and mu but not dev_scale (receipts.rs:58-88 lists the 29 fields, none of them dev_scale), so state restored from a receipt steps differently: run P5 gives next z BFEF7B0851A71BE4 live and BFEAAE3B84DA4F17 restored.
+    (3) admit and release change the state (operator.rs:150 "pub fn admit(&mut self, seq_id: u64) {", operator.rs:155 "pub fn release(&mut self, seq_id: u64) {") and write nothing; none of the 29 fields names such an event (run P5). Replaying the logged (sequence, drafted, accepted) into a fresh operator reproduces z, z_q, kappa_q and the caps bit for bit
+    at 3000 of 3000 records when the stream had no release, and differs in z at 2908 of 3000 when it had 16 (first at record 64).
+    The source's own determinism gate does not replay: it runs the same stream twice live (operator_tests.rs:242-247), over a stream that contains releases (operator_tests.rs:234 "if rng.next().is_multiple_of(500) {", operator_tests.rs:235 "o.release(seq);").
+    ONE_MIND.md:711 asks for the law to be "float-identical to its frozen definition across persistence (L8)". Elle persists z, step, atr and the last price in a row and steps it with the same pure function (recovery.ts:208 "exported so persisted state (a z stored in D1 between"); this module has no equivalent.
+    Disposition: BLOCKS the persistence half of G-REG-1. FIX: admit and release are logged events in the chain, the state record holds everything the next step reads and carries its own digest, and a replay test runs from the log alone.
+
+Q2  S3  FIX   read, run P8   release is linear in all live entries.
+    operator.rs:156 "self.state.retain(|&(s, _), _| s != seq_id);" visits every (sequence, key); admit calls it (operator.rs:151 "self.release(seq_id);"). Run P8: 36.7 microseconds per call with 20,000 live entries on this host (machine-dependent). The map is ordered by (sequence, key) (operator.rs:130), so removal by sequence is a range removal (derived).
+    Disposition: FIX in the rebuild; immaterial at tens of sequences.
+
+Q3  S2  FIX (G-REG-3)   read, run P8   No test bounds the cost per step, and the timing the receipts carry has no producer here.
+    ONE_MIND.md:713 "Regulator cost per step is bounded and never blocks the decode path" has no test in the record. Measured, release build, one key, this Xeon VM (not a bound anywhere else): 349.7 ns per observe, 299.8 ns of it the integer kappa, status and projection (run P8). The operator keeps no clock: operator.rs:3-4 "Time spent is measured by the caller and"
+    "only recorded in receipts."; the tests invent the number (operator_tests.rs:214 "operator_ns: 250 + (i % 7)"). Disposition: FIX: a cost-bound test in om-regulator on the target machine; a measured time recorded outside the chained body (E2).
+
+Q4  S2  FIX   read   The policy version does not determine the bases, and the receipt does not carry them.
+    operator.rs:22 "Bases never change within one version." is a comment: PredictionOperator::new takes both bases and the version freely (operator.rs:134), and the receipt has l_cap and lanes_cap but no base (receipts.rs:58-88). A cap cannot be rederived from a receipt alone, and two operators with equal tags and different bases write receipts
+    that look comparable, which L7 (DESIGN.md:392 "Series with different tags are never differenced, compared, or combined.") forbids. Validation covers l_base only (operator.rs:36 "`l_base` must be in `1..=16`"); lanes_base is free and may be 0 (operator_tests.rs:38 "lanes_base: 0"). Disposition: FIX: bases are part of the version, in the receipt or in the version's digest.
+
+--- E  Receipts (question f) ------------------------------------------------------------------------------------------
+
+E1  S1  FIX   read, run P7   The log has no chain; whole records can be removed, swapped or repeated and the log still reads.
+    Each record carries the digest of its own bytes (receipts.rs:345 "let digest = receipt_digest(bytes);") and read_records checks each against its body only (receipts.rs:362 "if receipt_digest(body) != digest {"). Run P7: with the middle record removed, two swapped, the last removed or one repeated, read_records returns Ok.
+    "Fails closed" (receipts.rs:353 "Fails closed.") is true of a flipped bit and a cut record only, which is all the test tries (operator_tests.rs:283 "flipped[4 + 40] ^= 0x01;", operator_tests.rs:285 "log.len() - 1"). Section 3.6 asks for receipts as evidence that replay to the same decisions. Disposition: FIX: each record's digest binds the previous record's.
+
+E2  S1  FIX   read, run P6   The digest binds a wall-clock measurement, so equal decisions give unequal digests.
+    receipts.rs:3-4 "so equal receipts are equal bytes" holds only if operator_ns is equal: it is a field of the table (receipts.rs:53 "pub operator_ns: u64,") written into the bytes that are hashed (receipts.rs:226 "b.push_slot_always::<u64>(VT_OPERATOR_NS, r.operator_ns);"), supplied by the caller as measured time (receipts.rs:48 "measured operator time"; predict_receipt.fbs:41
+    "measured by the caller; the operator has no clock"). Run P6: the same outcome with 250 and 251 ns gives different digests. A replay can reproduce every decision and still not the digest. Disposition: FIX: the chained body holds the deterministic fields only; the timing goes in a record outside the chain, or in a separate annex.
+
+E3  S1  BLOCKS (as written; workspace lint)   read   receipts.rs has five unsafe sites and the workspace forbids unsafe.
+    receipts.rs:242 "unsafe fn follow", receipts.rs:244 "ReceiptTable(unsafe { Table::new(buf, loc) })", receipts.rs:296 "let g = |vt| unsafe", receipts.rs:297 "let s = |vt| unsafe", receipts.rs:300 "unsafe { t.get::<$ty>($vt, None) }" (the FlatBuffers table is built by hand, receipts.rs:2-3 "Built by hand with the builder, like"),
+    each justified by a comment that the verifier ran first (receipts.rs:243 "SAFETY: `loc` comes from a verified root offset"). The workspace says Cargo.toml:18 "unsafe_code =" forbid. The one precedent for an exception is a crate that denies unsafe crate-wide and allows it in one module (om-engine-sys/Cargo.toml:10-12 "allowed only inside the `ffi` module.", om-engine-sys/lib.rs:66 "#![allow(unsafe_code)]").
+    Disposition: BLOCKS the file crossing as written. FIX in I7 by one of the two ways of I4; the choice is recorded there.
+
+E4  S3  FIX   read, run P4   Absent values are written as 0 and 0.0.
+    receipts.rs:114 "fields that do not apply are 0" and receipts.rs:161 "r.mu_prev = o.mu_prev.unwrap_or(0.0);", receipts.rs:162 "r.e = o.e.unwrap_or(0.0);", receipts.rs:175 "r.mu = rd.mu.unwrap_or(0.0);"; the schema says the same (predict_receipt.fbs:8 "Fields that do not apply are written as 0:"). A real e of 0.0 or a real mu of 0.0 (run P4 reaches mu = 0.000000) is
+    the same bytes as an absent one; they differ only through the observed and first_observation flags. A reader of the series (the rho estimator, L5) must filter on the flags. Disposition: FIX: options in the type, or a reader that returns Option from the flags.
+
+E5  S2  FIX   read, run P7   A torn tail makes the whole log unreadable, with no rule to recover.
+    append_record issues three separate writes (receipts.rs:347 "log.write_all(&len.to_le_bytes())?;", receipts.rs:348 "log.write_all(bytes)?;", receipts.rs:349 "log.write_all(&digest)?;"), so a crash can leave a partial record, and read_records then fails the entire log (run P7: "cut mid-record: Err("truncated digest")"; receipts.rs:361 "truncated digest").
+    Failing closed is right for corruption; for a torn final record the good prefix is lost with it. Disposition: FIX: a defined recovery (a log reader that reports the verified prefix and the torn tail separately, and a writer that commits one record per write).
+
+E6  S2  FIX (G-BND-1)   read   Definition tags and errors are strings.
+    The receipt's three tags are String (receipts.rs:64 "pub conv_def: String,"), written as strings (receipts.rs:196 "let conv_def = b.create_string(&r.conv_def);"), the operator's are &'static str (operator.rs:55) and decode returns Result<Receipt, String> (receipts.rs:287 "pub fn decode(bytes: &[u8]) -> Result<Receipt, String> {").
+    ONE_MIND.md:663 "no `String`-typed id or op in `om-ir`" forbids that type for ids. Disposition: FIX: tags are enums in the types; the string form exists at the display edge and in the digest line only; errors are a typed enum.
+
+--- Y  Parity (question g) -----------------------------------------------------------------------------------------------
+
+Y1  S2  ACCEPT   read   Parity covers the law and the shared Wilder core, and nothing above them.
+    Covered, bit for bit: the 408-line grid of the update (elle_parity.rs:171 "assert_eq!(n, 408);") and, through Elle's price adapter, the shared core on 1,200 seeded paths (elle_parity.rs:250 "assert!(obs >= 18_000"; run H2: 18,310 steps, 1,196 replays, 17,775 bars). Not covered: the decode adapter (Elle has no counterpart), the integer kappa and status (checked against f64 to 2^-28,
+    tests.rs:170 "let bound = 2f64.powi(-28);", not against Elle), caps, the operator, the receipts. The decode adapter's correctness therefore rests on the unit tests of tests.rs:205-290 and on sharing observe_return_detail with the parity path (observe.rs:113). Accepted; the claim in the plan must be "law and core parity", not "operator parity".
+
+Y2  S2  ACCEPT   read   The parity fixture is synthetic and was recorded on one machine.
+    elle_conviction_v1.txt:5 "# node=v26.0.0", elle_conviction_v1.txt:7 "# seed=5eede11e"; paths are random walks and planted trends (gen_elle_vectors.mjs:75 "Paths 0..999 are random walks."). The recording platform is macOS arm64 (DESIGN.md:657 "macOS arm64") and it passes on Linux x86_64 (run H2), which is the one cross-platform fact the law has here.
+    No recording from Elle's real D1 (P-E2) exists. Accepted for the law; it says nothing about decode telemetry (O1).
+
+Y3  S3  ACCEPT   read, run H2   f64 kappa differs from Elle by up to 2 ulp and the control path does not use it.
+    The ulp histogram is {0: 17491, 1: 577, 2: 242} (run H2); the cause is exp, which V8 and Rust's libm round one ulp apart at z = 0xBFD7E72C173645AC (run H2, P-E1/A2; elle_parity.rs:18 "Amendment A2: f64 kappa and target fraction may differ from Elle by at most 2 ulp"). f64 kappa is report-only (law.rs:81 "Report-only: never used for a control decision"), the control path is integer
+    (fixed.rs:18 "integer arithmetic only"), and the receipt carries no f64 kappa (receipts.rs:58-88: z, z_q, kappa_q only). Accepted. The 2-ulp bound is a measured bound on 18,310 steps, not a proof (hypothesis that no larger gap exists).
+
+Y4  S3  ACCEPT   read   Elle's own comment still states the wrong interval.
+    recovery.ts:187 "(0.047, 0.953)" while the code gives 0.759 (A1:16 "Correct interval: ≈ (0.047, 0.759)."; DESIGN.md:97 "0.953 is logistic(+3)"). Not in this repository and not copied; recorded so no later reader takes 0.953 from Elle's file.
+
+--- T  Test quality (question h) --------------------------------------------------------------------------------------------
+
+T1  S2  FIX   read   The L12 test cannot fail.
+    operator_tests.rs:161 "let _family = if swap { 1 - label } else { label };" computes a value that is never used; the operator call that follows (operator_tests.rs:162 "o.observe(9, pooled_key(), d, a)") does not depend on it, so run(false) and run(true) are the same computation and operator_tests.rs:165 "assert_eq!(run(false), run(true));" holds whatever the operator does.
+    The property (the operator never sees a proposer label) is true because observe takes none, which is a property of the signature, not of this test. It is one of the 38. Disposition: FIX: drop it, or make the type carry the guarantee.
+
+T2  S2  FIX   run P11   Four of twelve scratch mutants survive the source's own tests.
+    Twelve one-line mutants, each on a scratch copy outside the repository, run against the default 38 tests (Appendix D). Killed (8): mu window 21 (m01), error sign (m02), cap clamp to one (m03), release as a no-op (m04), direction codes swapped (m07), dev_scale window 23 (m08), key ignored (m09), operator_ns zeroed (m12).
+    SURVIVED (4): m05 swapping the skip codes of Cancelled and RollbackFailure (receipts.rs:94 "NoObservation::Cancelled => 3,", receipts.rs:95 "NoObservation::RollbackFailure => 4,"); m06 swapping the status codes of Strained and Charged (receipts.rs:101 "Status::Strained => 1,", receipts.rs:103 "Status::Charged => 3,");
+    m10 taking the reading's status from the f64 function instead of the integer one (operator.rs:189 "status: status_q(zq),"; near-equivalent: the two differ only within one Q step of a threshold, tests.rs:179-182, so killing it needs a z there); m11 writing the bases into a skip record instead of the caps in force (operator.rs:238 "let (l_cap, lanes_cap) = self.caps(seq_id, key);").
+    The round-trip test cannot see a code swap made inside the same functions that encode and decode, and no test asserts the numeric value of a skip or status code except the golden receipt, which is an observed step. The source's README claims srcREADME.md:218 "Mutation checks: eight mutations, all caught." for a different list of eight that no script in the repository reproduces.
+    Disposition: FIX: assert the numeric codes, a skip's caps, and a status near a threshold.
+
+T3  S3  ACCEPT   read   One of the three feature-gated tests needs files that are not in the sandbox.
+    export_bindings compares generated TypeScript with committed files under bindings/prediction-operator (bindings.rs:303 "bindings/prediction-operator"); the sandbox has the generator and not its output, by decision (no TypeScript in the repository). In the harness run it was given a copy (H2). The refactor's equivalent is G-BND-2 (ONE_MIND.md:664
+    "ts-rs output is regenerated and identical to the committed `bindings/`"), which belongs to the typing work, not to this record.
+
+--- W  Hygiene ---------------------------------------------------------------------------------------------------------------
+
+W1  S3  FIX   read   Stale headers.
+    mod.rs:7 "The operator, caps, receipts and wiring are not built." while mod.rs:15 "pub mod operator;" and mod.rs:16 "pub mod receipts;" declare them; srcREADME.md:220 lists "ts-rs bindings" as not built while srcREADME.md:20 lists "ts-rs display types" in the tree and bindings.rs exists; DESIGN.md:391 names OBS_DEF v1 where the code has v2 (L6).
+    Disposition: FIX in the refactor's own docs; the sandbox copy is unchanged.
+
+W2  S3  ACCEPT   read, run H1   The source package does not build on Linux, and the module has no part in the cause.
+    srcCargo.toml:28 "metal = " is unconditional (H1). The module's dependencies are flatbuffers, sha2, ts-rs (feature) and crate::cordic; none is Apple-only. Accepted; the harness of H2 is how its tests were run.
+
+==================================================================================================
+CLEAN CHECKS (searched for and not found, or confirmed)
+==================================================================================================
+C1  No clock, no randomness, no hash-ordered container, no mul_add, no JSON or serde in the 12 files (Appendix E1c: the only hit is the comment law.rs:4 "no `mul_add`, no"). exp appears at law.rs:84 (report path) and in a test (elle_parity.rs:262 "let rust_exp = (-z).exp();").
+C2  The control path is integer: caps read kappa_q (operator.rs:176 "let (l_cap, lanes_cap) = caps_for(self.bases, kq);"), status comes from status_q (operator.rs:189), and the test at operator_tests.rs:290 finds 7,102 z values where an f64 path would change a cap (run H2) and shows the operator follows the integer value.
+C3  The receipts hold no f64 kappa, so no platform-dependent exp reaches the log (receipts.rs:58-88: z f64, z_q and kappa_q i64).
+C4  Unsafe appears only in receipts.rs (Appendix E1c).
+C5  No Python and no JSON in the model-facing path; the fixture and the schema are text and FlatBuffers (predict_receipt.fbs:1-2 "typed binary, no JSON inside the model boundary").
+C6  The law is pure and total over f64 input: the update sanitizes z and weight (law.rs:72-73), and all arithmetic is + - * / with max and min.
+C7  A skip never changes state (operator.rs:233 "pub fn skip(&self"; the test at operator_tests.rs:189 runs 2,000 random steps with skips interleaved and compares with a run without them).
+C8  The first-observation rule is consistent between code, tests and design: the level is set and no law step is taken (observe.rs:105, tests.rs:205 "fn p_c6_first_observation_sets_the_level_and_takes_no_step()", DESIGN.md:597).
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT
+==================================================================================================
+What it is. A deterministic state machine of one number per (sequence, proposer key): a leaky log-odds integrator of the surprise in draft acceptance, with an integer projection that maps it to two caps. It holds state in memory, reads no file and no clock, and has no caller in the source.
+
+Module dependency graph (from the `use` lines):
+  law.rs       -> std only (no use line)
+  fixed.rs     -> law (fixed.rs:4 "use super::law::Status;"), cordic::q32_31 (fixed.rs:5)                   [cordic is another record, P1-01]
+  observe.rs   -> law (observe.rs:8 "use super::law::{step_asymmetric_z, Dir, CONVICTION_ATR_N};")
+  operator.rs  -> fixed, law, observe, mod tags, cordic::q32_31, sha2 (operator.rs:6-12; sha2 is used once, for the pooled key, operator.rs:19 "Sha256::digest(b"), BTreeMap
+  receipts.rs  -> law, operator, flatbuffers, sha2, std::io::Write (receipts.rs:8-12)
+  bindings.rs  -> law, observe, operator, receipts, ts_rs (bindings.rs:15-19), feature ts-bindings only
+  mod.rs       -> declares all of the above and the test modules (mod.rs:10-23)
+  No cycle. law is the centre; observe, fixed and operator build on it; receipts sits on top of operator; nothing depends on receipts but bindings.
+
+Inputs. Per verify step: sequence id (u64), proposer key (32 bytes), drafted (0..=16) and accepted (<= drafted) token counts; admit and release of a sequence; caller-recorded skips; at construction the bases (l_base, lanes_base) and a policy version. For a receipt: the engine step plan id, the engine step receipt (32 bytes), and a measured time.
+Outputs. Reading (status, z, kappa, z_q, kappa_q, l_cap, lanes_cap, mu, step, three tags); Outcome (Observed or Skipped); a receipt (29 fields) with a digest; a log of those.
+Invariants the source keeps and tests (read): the one update; z restarts at 0 on a non-finite value (law.rs:73); the weight is in [0,1] (law.rs:72); caps in 1..=base and equal to the base while kappa_q >= 1/2 (operator_tests.rs:42); one observation from neutral cuts a cap by at most ceil(0.149 base) (operator_tests.rs:67); Strained needs
+  at least 7 observations after z >= 0 (operator_tests.rs:81); skips leave state unchanged (operator_tests.rs:189); absent or released state is neutral (operator_tests.rs:169); caps follow the integer kappa (operator_tests.rs:134, :290).
+Failure modes. A bad count is a returned skip (observe.rs:96-101), a bad base is a returned error (operator.rs:135), a bad log is a returned error (receipts.rs:354-369). There is no panic on input in the operator; two `.unwrap()` in read_records follow a length-checked slice (receipts.rs:358 "try_into().unwrap()", derived to be unreachable).
+  Not handled: a non-finite scale (O5), a state outside the rails (L1), a torn log tail (E5), a swapped or missing record (E1).
+Determinism. The operator depends on its inputs only; the order of its map is by (sequence, key) (operator.rs:130 "state: BTreeMap<(u64, KeyDigest), SpecState>,"). z is bit-identical with Elle's and across macOS arm64 and Linux x86_64 on the recorded streams (run H2). f64 kappa is not, by up to 2 ulp (Y3), and is not used for control.
+Concurrency. None. The operator is a plain struct with `&mut self` writers (operator.rs:198 "pub fn observe_outcome(&mut self"); no lock, atomic, shared pointer or thread appears in the record (Appendix E1c); a caller with several decode threads needs its own lock or one operator per thread (derived).
+Persistence. None (Q1). A crash loses the state; a restarted sequence starts neutral, which is the design's fail-safe (DESIGN.md:399 "absent state → fresh neutral state"), and it is not a replay.
+Data flow of a verify step: engine step output (drafted, accepted) -> observe_spec (q, e, adverse, w) -> step_asymmetric_z (z) -> z_q, kappa_q, status_q (integers) -> caps_for (l_cap, lanes_cap) -> Reading -> receipt_of -> encode -> append_record. Nothing leaves the loop: no caller reads the caps (V1).
+Coupling to the rest of the system. Upstream: the executor's accepted_drafts and draft_count (V1). Downstream: the design says the caps go into the candidate set of the speculative selector (DESIGN.md:550 "caps passed into G0's candidate"), which is not in this record and not built (srcREADME.md:220). Sideways: the engine step receipt is bound into every
+  receipt (receipts.rs:62 "pub step_receipt: [u8; 32],"), which names the step that produced the counts and checks nothing about it.
+Fit with section 3.6. Present: a deterministic state that is not a prompt persona and does not certify itself (the numbers come from the verifier's own counts); a typed reading; a frozen law with a digest. Absent: F and the policy, the verdict type, off and shadow modes, the drift estimator, the rho estimator, the outcome ledger with scars, and the link
+  from a confidence change to an external verifier receipt (G-REG-4 needs a typed verified outcome; the module has the engine step receipt field and no check).
+Fit with section 5.0, decisions of the regulator (ONE_MIND.md:635 "which requests to admit, the step budget, which pages to keep or spill, how far to speculate"; Q12 at ONE_MIND.md:1298 "(reuse, rows per pass, draft length)"):
+  decision                                  input in the source                                              where
+  which requests to admit                   none. `admit` resets one sequence's state; it decides nothing   operator.rs:150 "pub fn admit(&mut self, seq_id: u64) {"
+  the step budget                           none (no token, row or time budget field)                        none; the search of Appendix E4 finds no budget word in the files
+  which pages to keep or spill              none (the module has no page, block or store concept)           none; the search of Appendix E4 finds no page, spill or kv_ word
+  how far to speculate (draft length)       YES: l_cap, per (sequence, key), de-risk only                    operator.rs:70 "pub l_cap: u32,"
+  MTP lanes per pass (an item of Q12)       YES: lanes_cap                                                    operator.rs:71 "pub lanes_cap: u32,"
+  reuse; rows per pass                      none                                                             none
+  So the module can bound one of the decisions, and as a bound (a cap), not as a choice among plans. G-REG-5 needs the choice itself, from a typed, enumerated set, identical output off, shadow and acting.
+
+Contract of the refactor (typed signatures; the record's I3 output; names are proposals, the crate for the types is om-ir::regulator, ONE_MIND.md:1060 "crates/om-ir/src/regulator.rs", and for the behaviour om-regulator, ONE_MIND.md:180):
+  Types (no strings; every tag an enum):
+    enum ConvDef { AsymLogOddsV1 }        enum ObsDef { SpecAcceptDevV2 }        enum OpDef { PredOpV2 }
+    enum KappaDef { Conv, Text, Seam }    control entry points accept the Conv kind only (V3)
+    enum Dir { Strain, Recover }          enum Status { Strained, Holding, Charged }
+    struct SeqId(u64)   struct ProposerKey([u8; 32])   struct PolicyVersion(u32)
+    struct Bases { l_base: u8 /* 1..=16 */, lanes_base: u8 }     with a digest that binds Bases and PolicyVersion together (Q4)
+    struct VerifyCounts { drafted: u8 /* 1..=16 */, accepted: u8 /* <= drafted */ }     VerifyCounts::new(drafted: u32, accepted: u32) -> Result<VerifyCounts, CountsError>  (CountsError: NoDrafts, InvalidCounts)
+    struct Weight(f64)                    finite, in [0,1]; Weight::new(f64) -> Weight
+    struct ConvState { z: f64, step: u64, dev_scale: f64 }     private fields; ConvState::restore(z: f64, step: u64, dev_scale: f64) -> Result<ConvState, StateError> refuses z outside the rails and a non-finite or negative scale (L1, O5)
+    struct SpecState { conv: ConvState, mu: Option<f64> }
+    struct Reading { seq: SeqId, key: ProposerKey, conv: ConvDef, obs: ObsDef, op: OpDef, policy: PolicyVersion, step: u64, z: f64 /* report */, z_q: Q32_31, kappa_q: Q32_31, status: Status, l_cap: u8, lanes_cap: u8, mu: Option<f64> }
+    enum Skip { NoDrafts, EngineError, Cancelled, RollbackFailure }
+    enum RegEvent { Admit(SeqId), Release(SeqId), Observed(ObservationRecord), Skipped(SkipRecord) }     the unit of the log (Q1)
+    enum Mode { Off, Shadow, Acting }
+    enum PlanChoice { ... }               one variant per exact plan the engine can run; its members are not determined by this audit; the one the source supports is SpeculationBound { l_cap: u8, lanes_cap: u8 } (V2)
+    struct Verdict { mode: Mode, choice: PlanChoice }          whether "continue / revise / stop / reject" (A1:37) is a second type or a variant set of this one: owner question
+    struct FreeEnergyTerms { ... }        F's terms are not determined (F1); no kappa field, so kappa cannot be a term of F by construction
+    struct RhoReport { rho_hat: Option<f64>, interval: Option<(f64, f64)>, readout: Estimable | NotYetEstimable }
+  om-regulator functions:
+    law::step_z(z: f64, dir: Dir, w: Weight) -> f64                       the one update, same operation order as law.rs:74-78
+    law::kappa_report(z: f64) -> f64                                      report only, never a control input
+    fixed::z_q(z: f64) -> Q32_31          fixed::kappa_q(zq: Q32_31) -> Q32_31          fixed::status_q(zq: Q32_31) -> Status       (cordic from P1-01)
+    observe::observe_spec(st: &SpecState, c: VerifyCounts) -> SpecObservation
+    operator::PredictionOperator::new(b: Bases, v: PolicyVersion) -> Result<PredictionOperator, BasesError>
+      .admit(&mut self, s: SeqId) -> RegEvent        .release(&mut self, s: SeqId) -> RegEvent        (range removal, Q2)
+      .observe_outcome(&mut self, s: SeqId, k: ProposerKey, drafted: u32, accepted: u32) -> (Outcome, RegEvent)
+      .skip(&self, s: SeqId, k: ProposerKey, why: Skip) -> SkipRecord        .caps(&self, s: SeqId, k: ProposerKey) -> (u8, u8)
+      .snapshot(&self) -> StateRecord        PredictionOperator::restore(r: &StateRecord, b: Bases, v: PolicyVersion) -> Result<PredictionOperator, StateError>        (the record holds every field the next step reads and its own digest; a bad digest or tag is refused, DESIGN.md:399)
+    receipts::encode_body(b: &ReceiptBody) -> Vec<u8>        receipts::decode_body(bytes: &[u8]) -> Result<ReceiptBody, ReceiptError>        ReceiptBody holds the deterministic fields only; timing is a separate Timing record outside the chain (E2)
+    receipts::ChainWriter::append(&mut self, ev: &RegEvent) -> [u8; 32]        the digest binds the previous record's digest (E1)
+    receipts::verify_chain(log: &[u8]) -> Result<VerifiedLog, ChainError>       VerifiedLog { records, torn_tail: Option<usize> } separates a good prefix from a torn final record (E5)
+    receipts::replay(v: &VerifiedLog, b: Bases, p: PolicyVersion) -> Result<PredictionOperator, ReplayError>      G-REG-1 from the log alone, admit and release included (Q1)
+    estimators::rho_hat(e: &[f64]) -> RhoReport                   PR-REG-1, from the e of recorded observations (L5)
+    estimators::drift(...) -> DriftEstimate                       the widening half of A1.5; its design is not in this audit (L7)
+    regulator::Regulator::decide(&self, at: DecisionPoint, inputs: &Inputs) -> Verdict      holds kappa as state and the ledger of F as objective in separate fields; Inputs has no kappa; in Shadow it computes and records and the engine does not obey (G-REG-5)
+  Test-only, staying in a parity crate and not in om-regulator: PriceState, observe_cycle, trim_qty, target_fraction, replay_bars, TRIM_MIN_FRACTION and the fixture reader (elle_parity.rs:24-123), the ts-rs display types (bindings.rs), and the deterministic stream generator of the tests.
+
+What must change for Amendment A1 and for "kappa is state, never a term of F":
+  1. One regulator type with two separate members: kappa state (ConvState per (sequence, key), the operator) and F's ledger. FreeEnergyTerms has no kappa field, so the sum cannot include it (A1:24-26 "κ is not a term summed into F's objective"); the policy may read both and combine them in a choice, never inside F.
+  2. A1.1: the interval written 0.759 everywhere; no 0.953 (the source already does this; Elle's comment does not, Y4).
+  3. A1.4: the rho estimator and its readout "not yet estimable" (L5); the ledger of its reports; rho never feeds the law.
+  4. A1.5: the drift estimator as the only widening, kappa as the only throttle, and a test that they never push the same direction (G-REG-2); the throttle rule per the owner's ruling (L7).
+  5. A1.6: an instrument tag as a type, price machinery in a test crate, side input absent, and the ruling on CONVICTION_ATR_N and TRIM_MIN_FRACTION (L3).
+  6. L6: one numbering of the laws, taken from the owner's ruling (L6).
+What is missing for "the regulator chooses among exact plans": the F ledger and policy; the PlanChoice type and the Verdict; a mode; inputs for three of the four decisions (admission, step budget, pages) and for reuse and rows per pass; the outcome ledger with scars; a consumer in the scheduler (V1); and the external-verifier link for confidence (G-REG-4).
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION
+==================================================================================================
+law.rs, fixed.rs, observe.rs, operator.rs: Rust, in om-regulator, with the plain types in om-ir. Reason: G-REG-1 asks for bit-identity across persistence and the control path is integer; these files are arithmetic over a few numbers per key and sit beside a decode loop whose engine is reached over a C ABI from Rust (abi.rs:308 "pub accepted_drafts: u32,"), so Rust
+  is the caller's language. Elle's TypeScript is the oracle, not the implementation: it runs in a Worker, its exp differs from the engine's (Y3), and the plan keeps the regulator outside the model but inside the engine's process. Cost of the alternatives: C++ would need a second copy of the integer CORDIC (which is Rust, intake P1-01) and of the receipt chain;
+  TypeScript would put the control path where the engine cannot call it without a process boundary. Python: excluded (R10).
+receipts.rs and predict_receipt.fbs: Rust, with FlatBuffers kept as the wire contract (DESIGN.md:631 "Receipts are a FlatBuffers table `PredictReceipt`"; no JSON inside the boundary). The five unsafe sites (E3) have two ways out. (a) Keep the flatbuffers crate in one leaf crate that denies unsafe crate-wide and allows it in a single module, the shape of
+  om-engine-sys (om-engine-sys/Cargo.toml:14 "unsafe_code ="; om-engine-sys/lib.rs:66 "#![allow(unsafe_code)]"), the workspace lint staying forbid for everything else. (b) A hand-written, fixed-layout little-endian codec in safe Rust, which drops flatbuffers and changes what DESIGN.md:631 froze. Decision: (a). The schema is already the contract and has readers; the unsafe
+  surface is five lines, each after a verifier run (receipts.rs:243 "SAFETY: `loc` comes from a verified root offset"); (b) buys a clean lint at the price of a format change nobody asked for. Cost of (a): an exception to the workspace lint, to be approved by the owner (R15). The type changes of E6 (enum tags) and the body/timing split of E2 apply to either.
+bindings.rs: ts-rs display types for TypeScript consumers, Rust-generated (R11); display only (bindings.rs:4-5 "These are display types, not a storage format"). Not carried in this stage; it belongs to the typing step and G-BND-2.
+elle_parity.rs and the fixture: Rust test code and a text fixture of recorded Elle outputs. The generator scripts/predict/gen_elle_vectors.mjs is Node and drives Elle's own unmodified TypeScript; it stays outside the model boundary and is not copied (no TypeScript in the repository). The fixture header pins Elle's commit and the two source hashes
+  (elle_conviction_v1.txt:2 "# elle_worker_commit=58b1ee934a2e61a7a21e86fdc20b8f0aa372dd1c"), so a parity run needs no Node. Whether to keep regeneration tooling is an owner question; the fixture is 3,946,467 bytes.
+tests.rs, operator_tests.rs: Rust.
+Shell, Python: none in the record. C++: none in the record; the signal it reads is produced by the engine's executors (rt_mlx_model_executor.cpp:1007 "so.accepted_drafts = accepted;") and reaches Rust over the C ABI, which om-engine-sys already mirrors.
+
+==================================================================================================
+NOT DETERMINED (and why)
+==================================================================================================
+  - Which numbering of the laws and of the amendment is frozen: the original contract is not available (L6).
+  - What A1.6's "discard" means for CONVICTION_ATR_N and TRIM_MIN_FRACTION given "no constant moves": needs the owner (L3).
+  - What F is made of, and whether it is Elle's, the engine's or new: the plan does not say (F1, F2, F3).
+  - Whether "continue / revise / stop / reject" and the enumerated plan choice are one type (V2).
+  - Whether rho is estimable from real prediction errors, and what the law does on real draft-acceptance telemetry, and whether any of it changes throughput: no real telemetry is in the record (L5, O1, O2).
+  - Elle's own TypeScript tests were not run (no installed dependencies in the clone). The unchanged recovery.ts and conviction.ts were driven directly for the three vectors (Appendix C), which is not the same thing.
+  - The M1 run of these tests, and a release-mode run of the source's tests: not done. Timings of run P8 are from one Linux VM and say nothing about the M1 or the 4x L4 scorer.
+  - Whether the 2-ulp bound on f64 kappa holds beyond the 18,310 recorded steps: a measured bound, not a proof (Y3).
+  - Whether the source README's eight mutations were run as it says: no script in the repository reproduces them (T2).
+
+==================================================================================================
+DISPOSITION SUMMARY
+==================================================================================================
+  BLOCKS:         F1 (no F, no regulator), V1 (no consumer; G-REG-5), V2 (no typed verdict; G-REG-5), L5 (no rho estimator; PR-REG-1), Q1 (no persistence or replay; G-REG-1), E3 (unsafe against the workspace lint, as written).
+  OWNER:          F2 (which F), L3 (A1.6 discard against the frozen digest), L6 (numbering), L7 (A1.5 throttle rule and the missing widening half).
+  DOES NOT CROSS: O1 (no real signal in the record, as evidence of behaviour).
+  FIX in I7:      V3 L1 O2 O4 O5 Q2 Q3 Q4 E1 E2 E4 E5 E6 T1 T2 W1.
+  ACCEPT:         F3 (pointer), L2, L4, O3, Y1, Y2, Y3, Y4, T3, W2.
+  Finding counts: 37 findings (F 3, V 3, L 7, O 5, Q 4, E 6, Y 4, T 3, W 2), eight clean checks (C1 to C8). By severity: S1 10 (F1, V1, V2, L3, L5, O1, Q1, E1, E2, E3), S2 14, S3 13; by disposition 6 BLOCKS, 4 OWNER, 1 DOES NOT CROSS, 16 FIX, 10 ACCEPT.
+  What crosses: law, fixed projection, decode adapter, operator and receipt schema, with the changes of I3, and the fixture and the four test files as the parity and component gates. What does not: Elle's price adapter (test oracle only), the ts-rs types (typing step), the README claims, the unbuildable package.
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAMS P1 TO P9, P12, P13 (executed against the unchanged sandbox copy; they are not part of the repository)
+==================================================================================================
+Method. A scratch crate outside the repository (probe-reg/probes, package reg_probes) mounts the sandbox copy of src/rt/predict/mod.rs with #[path] (lib.rs below) and the source clone's cordic.rs and cordic_tables.rs (not part of this record), so the source is used unchanged.
+Built and run with its own target directory: `cargo run -q --release` (src/main.rs: P1 to P9), `cargo run -q --release --bin p12`, `cargo run -q --release --bin p13`. P8 is a timing and so a release build; every other probe is arithmetic and gives the same output in debug.
+What each probe tests:
+  P1  the law's own numbers from the constants of law.rs (impulses, fixed points, kappa at the rails and at the status thresholds)
+  P2  the f64 fixed points of maximal strain and maximal recovery from z = 0
+  P3  whether the interval belongs to the type: a planted state, and non-finite z
+  P4  a proposer that always rejects, after one clean step (what status and caps the operator reports once settled)
+  P5  what a receipt log can replay: replay of the logged counts with and without release events, and a state restored from a receipt
+  P6  what the receipt digest binds (operator_ns 250 against 251)
+  P7  log integrity: removal, swap, repetition, truncation
+  P8  cost of one observe, of the integer projection alone, and of release with 20,000 live entries (this host only)
+  P9  one clean stretch, then single-token misses: the weight and the caps
+  P12 what `step` counts, and whether dev_scale reaches 0 after a long clean stretch
+  P13 an infinite return on the shared core, against Elle's TypeScript (the TypeScript half is in Appendix C)
+P10 (vectors) is Appendix C, P11 (mutants) is Appendix D.
+------------------------------------------------------------------------------------------------
+probes/Cargo.toml:
+------------------------------------------------------------------------------------------------
+[package]
+name = "reg_probes"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+flatbuffers = "25.12.19"
+sha2 = "0.10.9"
+
+[profile.release]
+debug = false
+------------------------------------------------------------------------------------------------
+probes/src/lib.rs:
+------------------------------------------------------------------------------------------------
+// Mounts the UNCHANGED sandbox copy of the regulator source (worktree sandbox/regulator) by #[path].
+// cordic comes from the source clone because it is not part of this record (intake P1-01).
+#![allow(clippy::all)]
+#[path = "<source clone>/src/cordic_tables.rs"]
+mod cordic_tables;
+#[path = "<source clone>/src/cordic.rs"]
+pub mod cordic;
+pub mod rt {
+    #[path = "<worktree>/sandbox/regulator/src/rt/predict/mod.rs"]
+    pub mod predict;
+}
+------------------------------------------------------------------------------------------------
+probes/src/main.rs (P1 to P9, 225 lines):
+------------------------------------------------------------------------------------------------
+use reg_probes::rt::predict::fixed::{kappa_q, status_q, z_q};
+use reg_probes::rt::predict::law::*;
+use reg_probes::rt::predict::observe::*;
+use reg_probes::rt::predict::operator::*;
+use reg_probes::rt::predict::receipts::*;
+use std::time::Instant;
+
+fn hx(x: f64) -> String { format!("{:016X}", x.to_bits()) }
+
+fn main() {
+    // ---------------------------------------------------------------- P1
+    println!("== P1 the law's own numbers (law.rs constants, nothing assumed)");
+    let s = (ASYM_RHO * ASYM_Z_MAX) / PHI;
+    let strain = -(PHI * s);
+    let recover = s / PHI;
+    println!("s={s:.17} strain_impulse={strain:.17} recover_impulse={recover:.17}");
+    println!("fixed points impulse/rho: lo={:.17} hi={:.17}", strain / ASYM_RHO, recover / ASYM_RHO);
+    println!("kappa at fixed points: lo={:.17} hi={:.17}", kappa_f64(strain / ASYM_RHO), kappa_f64(recover / ASYM_RHO));
+    println!("STRAINED_Z={STRAINED_Z} CHARGED_Z={CHARGED_Z:.17} CONV_DEF={CONV_DEF} N={CONVICTION_ATR_N}");
+    println!("kappa at the status thresholds: strained={:.6} charged={:.6}", kappa_f64(STRAINED_Z), kappa_f64(CHARGED_Z));
+
+    // ---------------------------------------------------------------- P2
+    println!("== P2 f64 fixed points of maximal strain and maximal recovery from z=0");
+    for (name, dir, rail) in [("strain", Dir::Strain, -3.0f64), ("recover", Dir::Recover, 3.0 / (PHI * PHI))] {
+        let mut z = 0.0f64;
+        let mut n = 0u64;
+        loop {
+            let nz = step_asymmetric_z(z, dir, 1.0);
+            n += 1;
+            if nz == z || n > 10_000_000 { break; }
+            z = nz;
+        }
+        let gap = (z - rail).abs();
+        println!("{name}: f64 fixed point z={z:.17} (bits {}) reached after {n} steps; |z - rail|={gap:e}; inside open interval: {}",
+            hx(z), if rail < 0.0 { z > rail } else { z < rail });
+    }
+
+    // ---------------------------------------------------------------- P3
+    println!("== P3 is the interval a property of the law or of the starting state? (ConvState fields are pub)");
+    let planted = SpecState { conv: ConvState { z: 50.0, step: 5, dev_scale: 0.1 }, mu: Some(0.5) };
+    let mut st = planted;
+    let mut steps_to_enter = 0;
+    println!("planted z=50: kappa_f64={:.12e}", kappa_f64(50.0));
+    // feed zero-error observations (leak only): q == mu
+    loop {
+        let o = observe_spec(&st, 2, 1).unwrap();
+        st = o.state;
+        steps_to_enter += 1;
+        if st.conv.z < 3.0 / (PHI * PHI) || steps_to_enter > 1000 { break; }
+    }
+    println!("leak-only steps until z is back under the upper rail 1.1459: {steps_to_enter} (0.9^n decay; no clamp acted)");
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let z = step_asymmetric_z(bad, Dir::Recover, 1.0);
+        println!("z={bad}: step gives {z:.17} (restarts at 0 before the step, law.rs:73)");
+    }
+    println!("z=1e300 one leak step: {:e}; z=-1e300: {:e}", step_asymmetric_z(1e300, Dir::Recover, 0.0), step_asymmetric_z(-1e300, Dir::Strain, 0.0));
+
+    // ---------------------------------------------------------------- P4
+    println!("== P4 a proposer that always rejects: what does the regulator say after it has settled?");
+    let key = pooled_key();
+    for base in [16u32] {
+        let mut o = PredictionOperator::new(Bases { l_base: base, lanes_base: 4 }, PolicyVersion(1)).unwrap();
+        o.observe(1, key, 16, 16).unwrap();
+        let mut min_z = 0.0f64;
+        let mut first_cut = None;
+        for i in 1..=2000u32 {
+            let r = o.observe(1, key, 16, 0).unwrap();
+            min_z = min_z.min(r.z);
+            if first_cut.is_none() && r.l_cap < base { first_cut = Some(i); }
+            if [1, 5, 10, 22, 50, 100, 500, 2000].contains(&i) {
+                println!("after {i:4} total rejections (A=0, D=16): mu={:.6} z={:.6} kappa={:.4} status={:?} l_cap={} lanes_cap={}",
+                    r.mu.unwrap(), r.z, r.kappa, r.status, r.l_cap, r.lanes_cap);
+            }
+        }
+        println!("min z over the run = {min_z:.6}; first observation with l_cap < base: {first_cut:?}");
+    }
+
+    // ---------------------------------------------------------------- P9
+    println!("== P9 one clean stretch, then single-token misses (D=16, A=15, q=0.9375)");
+    for clean in [30u32, 100, 300] {
+        let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(1)).unwrap();
+        o.observe(1, key, 16, 16).unwrap();
+        o.observe(1, key, 16, 8).unwrap(); // one early deviation seeds dev_scale
+        for _ in 0..clean { o.observe(1, key, 16, 16).unwrap(); }
+        let mut line = format!("after {clean:3} clean steps following one early miss:");
+        for k in 1..=4 {
+            let r = o.observe(1, key, 16, 15).unwrap();
+            line += &format!(" miss{k}: z={:.3} l_cap={}", r.z, r.l_cap);
+        }
+        println!("{line}");
+    }
+    // same, printing the weight actually applied
+    {
+        let mut st = SpecState::FRESH;
+        for (d, a) in [(16u32, 16u32), (16, 8)] { st = observe_spec(&st, d, a).unwrap().state; }
+        for _ in 0..300 { st = observe_spec(&st, 16, 16).unwrap().state; }
+        println!("dev_scale after 300 clean steps = {:e}", st.conv.dev_scale);
+        for k in 1..=3 {
+            let o = observe_spec(&st, 16, 15).unwrap();
+            println!("single-token miss {k}: e={:.4} w={:.3}", o.e.unwrap(), o.detail.unwrap().w);
+            st = o.state;
+        }
+    }
+
+    // ---------------------------------------------------------------- P5
+    println!("== P5 replay from receipts: what the log holds and what it does not");
+    // a stream that includes admit/release, like the source's own p_c7 stream does (operator_tests.rs:234-236)
+    #[derive(Clone, Copy)] enum Ev { Obs(u64, u32, u32), Rel(u64) }
+    let mut evs = Vec::new();
+    let mut x = 0x1234_5678_9ABC_DEF0u64;
+    let mut nx = || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
+    for _ in 0..3000 {
+        let seq = 1 + nx() % 3;
+        let d = 1 + (nx() % 16) as u32;
+        let a = (nx() % (d as u64 + 1)) as u32;
+        evs.push(Ev::Obs(seq, d, a));
+        if nx() % 200 == 0 { evs.push(Ev::Rel(seq)); }
+    }
+    let run = |evs: &[Ev], with_release: bool| {
+        let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+        let mut out = Vec::new();
+        for e in evs {
+            match *e {
+                Ev::Obs(seq, d, a) => {
+                    let oc = o.observe_outcome(seq, key, d, a);
+                    out.push((seq, d, a, oc));
+                }
+                Ev::Rel(seq) => if with_release { o.release(seq) },
+            }
+        }
+        out
+    };
+    let live = run(&evs, true);
+    let ctx = |i: u64| ReceiptContext { step_plan_id: i, step_receipt: [0; 32], operator_ns: 100 };
+    let mut log = Vec::new();
+    for (i, (_, _, _, oc)) in live.iter().enumerate() {
+        append_record(&mut log, &encode(&receipt_of(oc, &ctx(i as u64)))).unwrap();
+    }
+    let recs = read_records(&log).unwrap();
+    println!("log: {} records, {} bytes; receipt fields that name an admit or a release event: none (schema lists 29 fields, predict_receipt.fbs:14-44)", recs.len(), log.len());
+    // replay from the decoded receipts only: (seq_id, drafted, accepted) of each record, no release events (the log has none)
+    let replayed = {
+        let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+        recs.iter().map(|(r, _)| o.observe_outcome(r.seq_id, key, r.drafted, r.accepted)).collect::<Vec<_>>()
+    };
+    let mut diverge = None;
+    let mut n_diff = 0;
+    for (i, ((_, _, _, a), b)) in live.iter().zip(&replayed).enumerate() {
+        let (za, zb) = match (a, b) { (Outcome::Observed(x), Outcome::Observed(y)) => (x.reading.z, y.reading.z), _ => (0.0, 0.0) };
+        if za.to_bits() != zb.to_bits() { n_diff += 1; if diverge.is_none() { diverge = Some(i); } }
+    }
+    println!("stream with {} release events: replay of receipts alone differs from the live run in z at {} of {} records; first at record {:?}", evs.iter().filter(|e| matches!(e, Ev::Rel(_))).count(), n_diff, live.len(), diverge);
+    // same without any release: must be bit identical
+    let evs2: Vec<Ev> = evs.iter().copied().filter(|e| matches!(e, Ev::Obs(..))).collect();
+    let live2 = run(&evs2, true);
+    let mut o2 = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+    let mut same = 0usize;
+    for (seq, d, a, oc) in &live2 {
+        let r = o2.observe_outcome(*seq, key, *d, *a);
+        if let (Outcome::Observed(x), Outcome::Observed(y)) = (oc, &r) {
+            if x.reading.z.to_bits() == y.reading.z.to_bits() && x.reading.z_q == y.reading.z_q && x.reading.kappa_q == y.reading.kappa_q && x.reading.l_cap == y.reading.l_cap { same += 1; }
+        }
+    }
+    println!("stream with no release: replay from (seq, drafted, accepted) is bit identical in z, z_q, kappa_q, l_cap at {same} of {} records", live2.len());
+
+    // restoring state from a receipt: dev_scale is not in it
+    let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+    let mut last = None;
+    for (d, a) in [(8u32, 8u32), (8, 6), (8, 3), (8, 5), (8, 8), (8, 2)] { last = Some(o.observe(1, key, d, a).unwrap()); }
+    let last = last.unwrap();
+    let truth = o.observe(1, key, 8, 0).unwrap();
+    let restored = SpecState { conv: ConvState { z: last.z, step: last.step, dev_scale: 0.0 }, mu: last.mu };
+    let rs = observe_spec(&restored, 8, 0).unwrap();
+    println!("restore from receipt fields (z, step, mu; dev_scale unknown, set 0): next z live={} restored={} equal={}", hx(truth.z), hx(rs.state.conv.z), truth.z.to_bits() == rs.state.conv.z.to_bits());
+
+    // ---------------------------------------------------------------- P6
+    println!("== P6 what the receipt digest binds");
+    let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+    o.observe(1, key, 8, 8).unwrap();
+    let oc = o.observe_outcome(1, key, 8, 2);
+    let d1 = receipt_digest(&encode(&receipt_of(&oc, &ReceiptContext { step_plan_id: 1, step_receipt: [9; 32], operator_ns: 250 })));
+    let d2 = receipt_digest(&encode(&receipt_of(&oc, &ReceiptContext { step_plan_id: 1, step_receipt: [9; 32], operator_ns: 251 })));
+    println!("same outcome, operator_ns 250 vs 251: digests equal = {}", d1 == d2);
+
+    // ---------------------------------------------------------------- P7
+    println!("== P7 log integrity: records are independent, there is no chain");
+    let mk = |i: u64| { let oc = Outcome::Skipped(o.skip(1, key, NoObservation::Cancelled)); encode(&receipt_of(&oc, &ReceiptContext { step_plan_id: i, step_receipt: [i as u8; 32], operator_ns: 1 })) };
+    let recs: Vec<Vec<u8>> = (0..4).map(mk).collect();
+    let build = |idx: &[usize]| { let mut l = Vec::new(); for &i in idx { append_record(&mut l, &recs[i]).unwrap(); } l };
+    let ids = |l: &[u8]| read_records(l).map(|v| v.iter().map(|(r, _)| r.step_plan_id).collect::<Vec<_>>());
+    println!("full log           : {:?}", ids(&build(&[0, 1, 2, 3])));
+    println!("middle record gone : {:?}", ids(&build(&[0, 2, 3])));
+    println!("two records swapped: {:?}", ids(&build(&[0, 2, 1, 3])));
+    println!("last record gone   : {:?}", ids(&build(&[0, 1, 2])));
+    println!("a record repeated  : {:?}", ids(&build(&[0, 1, 1, 2, 3])));
+    let full = build(&[0, 1, 2, 3]);
+    println!("empty log          : {:?}", read_records(&[]).map(|v| v.len()));
+    println!("cut mid-record     : {:?}", read_records(&full[..full.len() - 1]).map(|v| v.len()));
+
+    // ---------------------------------------------------------------- P8
+    println!("== P8 cost of one observe (release build, this host; not a bound on any other machine)");
+    let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+    let n = 2_000_000u64;
+    let mut sink = 0u64;
+    let t = Instant::now();
+    let mut y = 1u64;
+    for _ in 0..n {
+        y ^= y << 13; y ^= y >> 7; y ^= y << 17;
+        let d = 1 + (y % 16) as u32; let a = ((y >> 8) % (d as u64 + 1)) as u32;
+        sink = sink.wrapping_add(o.observe(1, key, d, a).unwrap().l_cap as u64);
+    }
+    let el = t.elapsed();
+    println!("{n} observes on one key: {:.1} ns each (sink {sink})", el.as_nanos() as f64 / n as f64);
+    let t = Instant::now();
+    let mut acc = 0i64;
+    for i in 0..n { let zq = z_q(-3.0 + 4.146 * (i % 1000) as f64 / 1000.0); acc = acc.wrapping_add(kappa_q(zq).0).wrapping_add(status_q(zq) as i64); }
+    println!("kappa_q + z_q + status_q alone: {:.1} ns each (sink {acc})", t.elapsed().as_nanos() as f64 / n as f64);
+    let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(7)).unwrap();
+    let t = Instant::now();
+    for s in 0..20_000u64 { o.observe(s, key, 8, 4).unwrap(); }
+    let build_t = t.elapsed();
+    let t = Instant::now();
+    for s in 0..2_000u64 { o.release(s); }
+    println!("release() with 20000 live (seq,key) entries: {:.1} us per call ({} calls); observe building them {:.1} ns each", t.elapsed().as_nanos() as f64 / 2000.0 / 1000.0, 2000, build_t.as_nanos() as f64 / 20000.0);
+}
+------------------------------------------------------------------------------------------------
+output of main.rs (probes_output.txt, copied):
+------------------------------------------------------------------------------------------------
+== P1 the law's own numbers (law.rs constants, nothing assumed)
+s=0.18541019662496847 strain_impulse=-0.30000000000000004 recover_impulse=0.11458980337503155
+fixed points impulse/rho: lo=-3.00000000000000044 hi=1.14589803375031551
+kappa at fixed points: lo=0.04742587317756677 hi=0.75876087869343656
+STRAINED_Z=-1.5 CHARGED_Z=0.57294901687515776 CONV_DEF=asym_logodds_v1 N=22
+kappa at the status thresholds: strained=0.182426 charged=0.639443
+== P2 f64 fixed points of maximal strain and maximal recovery from z=0
+strain: f64 fixed point z=-2.99999999999999734 (bits C007FFFFFFFFFFFA) reached after 325 steps; |z - rail|=2.6645352591003757e-15; inside open interval: true
+recover: f64 fixed point z=1.14589803375031396 (bits 3FF255992D382202) reached after 322 steps; |z - rail|=1.5543122344752192e-15; inside open interval: true
+== P3 is the interval a property of the law or of the starting state? (ConvState fields are pub)
+planted z=50: kappa_f64=1.000000000000e0
+leak-only steps until z is back under the upper rail 1.1459: 36 (0.9^n decay; no clamp acted)
+z=NaN: step gives 0.11458980337503155 (restarts at 0 before the step, law.rs:73)
+z=inf: step gives 0.11458980337503155 (restarts at 0 before the step, law.rs:73)
+z=-inf: step gives 0.11458980337503155 (restarts at 0 before the step, law.rs:73)
+z=1e300 one leak step: 9e299; z=-1e300: -9e299
+== P4 a proposer that always rejects: what does the regulator say after it has settled?
+after    1 total rejections (A=0, D=16): mu=0.954545 z=-0.150000 kappa=0.4626 status=Holding l_cap=14 lanes_cap=3
+after    5 total rejections (A=0, D=16): mu=0.792470 z=-0.557854 kappa=0.3640 status=Holding l_cap=11 lanes_cap=2
+after   10 total rejections (A=0, D=16): mu=0.628009 z=-0.787830 kappa=0.3126 status=Holding l_cap=10 lanes_cap=2
+after   22 total rejections (A=0, D=16): mu=0.359357 z=-0.826600 kappa=0.3044 status=Holding l_cap=9 lanes_cap=2
+after   50 total rejections (A=0, D=16): mu=0.097686 z=-0.526753 kappa=0.3713 status=Holding l_cap=11 lanes_cap=2
+after  100 total rejections (A=0, D=16): mu=0.009542 z=-0.286427 kappa=0.4289 status=Holding l_cap=13 lanes_cap=3
+after  500 total rejections (A=0, D=16): mu=0.000000 z=-0.061666 kappa=0.4846 status=Holding l_cap=15 lanes_cap=3
+after 2000 total rejections (A=0, D=16): mu=0.000000 z=-0.015664 kappa=0.4961 status=Holding l_cap=15 lanes_cap=3
+min z over the run = -0.856402; first observation with l_cap < base: Some(1)
+== P9 one clean stretch, then single-token misses (D=16, A=15, q=0.9375)
+after  30 clean steps following one early miss: miss1: z=-0.049 l_cap=15 miss2: z=-0.107 l_cap=15 miss3: z=-0.159 l_cap=14 miss4: z=-0.204 l_cap=14
+after 100 clean steps following one early miss: miss1: z=-0.280 l_cap=13 miss2: z=-0.552 l_cap=11 miss3: z=-0.797 l_cap=9 miss4: z=-1.017 l_cap=8
+after 300 clean steps following one early miss: miss1: z=-0.286 l_cap=13 miss2: z=-0.557 l_cap=11 miss3: z=-0.801 l_cap=9 miss4: z=-1.021 l_cap=8
+dev_scale after 300 clean steps = 7.165841100479729e-7
+single-token miss 1: e=-0.0625 w=1.000
+single-token miss 2: e=-0.0597 w=1.000
+single-token miss 3: e=-0.0569 w=1.000
+== P5 replay from receipts: what the log holds and what it does not
+log: 3000 records, 1260000 bytes; receipt fields that name an admit or a release event: none (schema lists 29 fields, predict_receipt.fbs:14-44)
+stream with 16 release events: replay of receipts alone differs from the live run in z at 2908 of 3000 records; first at record Some(64)
+stream with no release: replay from (seq, drafted, accepted) is bit identical in z, z_q, kappa_q, l_cap at 3000 of 3000 records
+restore from receipt fields (z, step, mu; dev_scale unknown, set 0): next z live=BFEF7B0851A71BE4 restored=BFEAAE3B84DA4F17 equal=false
+== P6 what the receipt digest binds
+same outcome, operator_ns 250 vs 251: digests equal = false
+== P7 log integrity: records are independent, there is no chain
+full log           : Ok([0, 1, 2, 3])
+middle record gone : Ok([0, 2, 3])
+two records swapped: Ok([0, 2, 1, 3])
+last record gone   : Ok([0, 1, 2])
+a record repeated  : Ok([0, 1, 1, 2, 3])
+empty log          : Ok(0)
+cut mid-record     : Err("truncated digest")
+== P8 cost of one observe (release build, this host; not a bound on any other machine)
+2000000 observes on one key: 349.7 ns each (sink 23770647)
+kappa_q + z_q + status_q alone: 299.8 ns each (sink 1421278034246000)
+release() with 20000 live (seq,key) entries: 36.7 us per call (2000 calls); observe building them 185.1 ns each
+------------------------------------------------------------------------------------------------
+probes/src/bin/p12.rs:
+------------------------------------------------------------------------------------------------
+use reg_probes::rt::predict::observe::*;
+use reg_probes::rt::predict::operator::*;
+
+fn main() {
+    // P12a: what `step` counts. Receipt schema comment: "observations taken for this (sequence, key)" (predict_receipt.fbs:42).
+    let key = pooled_key();
+    let mut o = PredictionOperator::new(Bases { l_base: 16, lanes_base: 4 }, PolicyVersion(1)).unwrap();
+    for (i, (d, a)) in [(8u32, 8u32), (8, 4), (8, 4)].iter().enumerate() {
+        let r = o.observe(1, key, *d, *a).unwrap();
+        println!("P12a observation number {} (1-based): Reading.step = {}", i + 1, r.step);
+    }
+    // P12b: does dev_scale reach exactly 0.0 after a long perfectly clean stretch, and what weight does the next miss get?
+    let mut st = SpecState::FRESH;
+    for (d, a) in [(16u32, 16u32), (16, 8)] { st = observe_spec(&st, d, a).unwrap().state; }
+    let mut first_zero = None;
+    for i in 1..=40_000u32 {
+        st = observe_spec(&st, 16, 16).unwrap().state;
+        if first_zero.is_none() && st.conv.dev_scale == 0.0 { first_zero = Some(i); }
+    }
+    println!("P12b clean steps after the seeding miss until dev_scale == 0.0 exactly: {first_zero:?}; dev_scale after 40000 = {:e}", st.conv.dev_scale);
+    let o = observe_spec(&st, 16, 15).unwrap();
+    println!("P12b next single-token miss: e={:.4} w={:.3} (a reseed gives 0.5; a collapsed-but-positive scale gives 1.0)", o.e.unwrap(), o.detail.unwrap().w);
+    let st1 = {
+        let mut s = SpecState::FRESH;
+        for (d, a) in [(16u32, 16u32), (16, 8)] { s = observe_spec(&s, d, a).unwrap().state; }
+        for _ in 0..16_000 { s = observe_spec(&s, 16, 16).unwrap().state; }
+        s
+    };
+    let o1 = observe_spec(&st1, 16, 15).unwrap();
+    println!("P12b same after 16000 clean steps: dev_scale={:e} w={:.3}", st1.conv.dev_scale, o1.detail.unwrap().w);
+}
+------------------------------------------------------------------------------------------------
+output of p12 (cargo warnings about the probe crate's own feature flags omitted):
+------------------------------------------------------------------------------------------------
+P12a observation number 1 (1-based): Reading.step = 0
+P12a observation number 2 (1-based): Reading.step = 1
+P12a observation number 3 (1-based): Reading.step = 2
+P12b clean steps after the seeding miss until dev_scale == 0.0 exactly: None; dev_scale after 40000 = 1.1102230246251585e-15
+P12b next single-token miss: e=-0.0625 w=1.000 (a reseed gives 0.5; a collapsed-but-positive scale gives 1.0)
+P12b same after 16000 clean steps: dev_scale=1.1102230246251585e-15 w=1.000
+------------------------------------------------------------------------------------------------
+probes/src/bin/p13.rs:
+------------------------------------------------------------------------------------------------
+use reg_probes::rt::predict::observe::*;
+
+fn hx(x: f64) -> String { format!("{:016X}", x.to_bits()) }
+
+fn main() {
+    // P13: an infinite move on a fresh state, the shared core, adverse = false (a recover step).
+    let (st, d) = observe_return_detail(&ConvState::FRESH, f64::INFINITY, false);
+    println!("P13 Rust observe_return_detail(FRESH, +inf, recover): w={} z={} dev_scale_is_nan={}", d.w, hx(st.z), st.dev_scale.is_nan());
+    // and then three ordinary moves: does the scale recover?
+    let mut s = st;
+    for ret in [0.01f64, -0.02, 0.03] {
+        s = observe_return(&s, ret, ret < 0.0);
+    }
+    println!("P13 Rust after three ordinary moves: z={} dev_scale_is_nan={}", hx(s.z), s.dev_scale.is_nan());
+}
+------------------------------------------------------------------------------------------------
+output of p13 (Rust half):
+------------------------------------------------------------------------------------------------
+P13 Rust observe_return_detail(FRESH, +inf, recover): w=1 z=3FBD55C1E1F369A8 dev_scale_is_nan=true
+P13 Rust after three ordinary moves: z=3FB5629CF4D89DAA dev_scale_is_nan=true
+
+==================================================================================================
+APPENDIX B  THE SOURCE'S OWN TESTS (H1, H2, H3)
+==================================================================================================
+H1, the end of the log of the source's command (the full log is 70 lines, mostly 'Compiling'); exit=101 is the shell's exit code printed by the wrapper:
+------------------------------------------------------------------------------------------------
+   --> /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/core-graphics-types-0.2.0/src/geometry.rs:169:69
+    |
+169 |     #[cfg_attr(feature = "link", link(name = "CoreGraphics", kind = "framework"))]
+    |                                                                     ^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0455`.
+error: could not compile `core-graphics-types` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+exit=101
+------------------------------------------------------------------------------------------------
+harness/Cargo.toml (H2):
+------------------------------------------------------------------------------------------------
+[package]
+name = "reg_harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[features]
+default = []
+rt-predict = []
+ts-bindings = ["rt-predict", "dep:ts-rs"]
+
+[dependencies]
+flatbuffers = "25.12.19"
+sha2 = "0.10.9"
+ts-rs = { version = "=12.0.1", optional = true }
+------------------------------------------------------------------------------------------------
+harness/src/lib.rs (H2):
+------------------------------------------------------------------------------------------------
+// Out-of-repository harness for IR-C-REG-01 stage I2. It mounts the UNCHANGED source files of
+// Rust-TS-Tokio-Inference-Engine @ e2ef7dc524 by #[path], so the source's own tests run without
+// the source crate's macOS-only dependencies (metal, core-graphics-types).
+// SRC is the source clone; nothing in it is written.
+#![allow(clippy::all)]
+#[path = "<source clone>/src/cordic_tables.rs"]
+mod cordic_tables;
+#[path = "<source clone>/src/cordic.rs"]
+pub mod cordic;
+pub mod rt {
+    #[path = "<source clone>/src/rt/predict/mod.rs"]
+    pub mod predict;
+}
+------------------------------------------------------------------------------------------------
+H2, default features, cargo test --lib rt::predict -- --nocapture --test-threads=1 (predict_default.log, copied):
+------------------------------------------------------------------------------------------------
+   Compiling reg_harness v0.0.0 (<scratch>/probe-reg/harness)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.22s
+     Running unittests src/lib.rs (<scratch>/reg-target/harness/debug/deps/reg_harness-55cce5e38e1daaad)
+
+running 38 tests
+test rt::predict::elle_parity::p_e1_a2_root_cause_is_a_one_ulp_exp_difference ... P-E1/A2: exp V8 3FF73E9EE14A3D52 Rust 3FF73E9EE14A3D53; kappa Elle 3FDA17BEB90D5AAB Rust 3FDA17BEB90D5AA9
+ok
+test rt::predict::elle_parity::p_e1_fixture_is_pinned_to_elle_source ... ok
+test rt::predict::elle_parity::p_e1_observe_cycle_and_replay_match_elle ... P-E1: 18310 observeCycle steps, 1196 replays (4 null), 17775 replay bars; statuses strained/holding/charged = [1601, 15299, 1410]; kappa ulp histogram vs Elle = {0: 17491, 1: 577, 2: 242}
+ok
+test rt::predict::elle_parity::p_e1_step_asymmetric_z_grid_is_bitwise ... ok
+test rt::predict::operator_tests::p_c5_bases_are_validated ... ok
+test rt::predict::operator_tests::p_c5_l12_source_labels_do_not_matter_under_the_pooled_key ... ok
+test rt::predict::operator_tests::p_c5_l14_absent_or_released_state_is_neutral ... ok
+test rt::predict::operator_tests::p_c5_l1_l2_caps_stay_in_one_to_base_over_the_whole_kappa_range ... ok
+test rt::predict::operator_tests::p_c5_l3_one_observation_from_neutral_cuts_at_most_ceil_0_149_base ... ok
+test rt::predict::operator_tests::p_c5_l3_strained_is_never_reached_in_fewer_than_seven_observations_from_z_nonneg ... P-C5/L3: 1309 arrivals at Strained, all >= 7 observations after z >= 0
+ok
+test rt::predict::operator_tests::p_c5_l9_caps_come_only_from_the_q32_31_projection ... ok
+test rt::predict::operator_tests::p_c5_l9_caps_use_the_integer_kappa_even_where_f64_would_round_differently ... P-C5/L9: 7102 z values where f64 kappa would change the cap; all followed Q32.31
+ok
+test rt::predict::operator_tests::p_c5_r3_a_uniformly_failing_proposer_reads_neutral_not_strained ... P-C5/R3: constant rejection, min z = -0.8564019238821108
+ok
+test rt::predict::operator_tests::p_c5_skips_never_change_state ... ok
+test rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable ... P-C7 golden receipt: 384 bytes, sha256 0586f31e8e6c75fa967f36261692d29835d224f6550dfd5d5c4d3a476db14d68
+ok
+test rt::predict::operator_tests::p_c7_log_reads_back_and_fails_closed_on_corruption ... ok
+test rt::predict::operator_tests::p_c7_receipts_round_trip_every_field ... ok
+test rt::predict::operator_tests::p_c7_same_input_stream_gives_identical_receipts ... ok
+test rt::predict::tests::p_c1_canonical_constants_digest_is_frozen ... ok
+test rt::predict::tests::p_c1_phi_bits_are_the_exact_golden_ratio ... ok
+test rt::predict::tests::p_c2_five_thousand_maximal_steps ... ok
+test rt::predict::tests::p_c2_impulses_and_ratio ... ok
+test rt::predict::tests::p_c2_one_maximal_strain_from_neutral ... ok
+test rt::predict::tests::p_c2_rails_kappa_range_and_fraction_floor ... ok
+test rt::predict::tests::p_c2_step_counts_between_statuses ... ok
+test rt::predict::tests::p_c2_weight_and_z_sanitisation ... ok
+test rt::predict::tests::p_c3_million_maximal_steps_stay_strictly_inside ... ok
+test rt::predict::tests::p_c3_seeded_mixed_million_never_leaves ... ok
+test rt::predict::tests::p_c4_kappa_q_error_bound_and_status_agreement ... P-C4: max |kappa_q - kappa_f64| = 8.614918223237567e-10 (bound 3.725290298461914e-9); status disagreements within one Q step of a threshold: []
+ok
+test rt::predict::tests::p_c4_threshold_constants_rederive ... ok
+test rt::predict::tests::p_c6_all_rejected_and_all_accepted ... ok
+test rt::predict::tests::p_c6_any_valid_count_stream_stays_inside_the_rails ... ok
+test rt::predict::tests::p_c6_first_deviation_seeds_the_scale_at_half_weight ... ok
+test rt::predict::tests::p_c6_first_observation_sets_the_level_and_takes_no_step ... ok
+test rt::predict::tests::p_c6_skips_leave_no_observation ... ok
+test rt::predict::tests::p_c6_step_zero_always_seeds_from_the_first_move ... ok
+test rt::predict::tests::p_c6_zero_error_is_a_leak_only_recover_step ... ok
+test rt::predict::tests::p_c6_zero_first_deviation_waits_for_a_nonzero_one ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.77s
+
+------------------------------------------------------------------------------------------------
+H2, --features ts-bindings, last 6 lines (predict_tsb.log):
+------------------------------------------------------------------------------------------------
+test rt::predict::tests::p_c6_step_zero_always_seeds_from_the_first_move ... ok
+test rt::predict::tests::p_c6_zero_error_is_a_leak_only_recover_step ... ok
+test rt::predict::tests::p_c6_zero_first_deviation_waits_for_a_nonzero_one ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.80s
+
+------------------------------------------------------------------------------------------------
+H3, the sandbox copy (sandbox_copy_tests.txt), last 4 lines:
+------------------------------------------------------------------------------------------------
+test rt::predict::operator_tests::p_c7_log_reads_back_and_fails_closed_on_corruption ... ok
+test rt::predict::operator_tests::p_c5_l1_l2_caps_stay_in_one_to_base_over_the_whole_kappa_range ... ok
+test rt::predict::operator_tests::p_c7_same_input_stream_gives_identical_receipts ... ok
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.58s
+
+==================================================================================================
+APPENDIX C  VECTORS AGAINST ELLE'S TYPESCRIPT (P10)
+==================================================================================================
+The unchanged elle-worker/src/recovery.ts and conviction.ts (clone at 58b1ee934a, read-only) are imported by Node v22.23.5 with a small resolve hook that adds the .ts extension to extensionless imports; the hook is part of the probe and changes no source. The Rust half is a bin of the probe crate; conviction.ts:106-120 is transcribed
+there for V3 because elle_parity.rs's price adapter is private to its test module. The expected values printed by the TypeScript probe are copied from the fixture lines named.
+------------------------------------------------------------------------------------------------
+probes/src/bin/vec.rs:
+------------------------------------------------------------------------------------------------
+use reg_probes::rt::predict::law::*;
+use reg_probes::rt::predict::observe::*;
+
+fn fh(h: &str) -> f64 { f64::from_bits(u64::from_str_radix(h, 16).unwrap()) }
+fn hx(x: f64) -> String { format!("{:016X}", x.to_bits()) }
+
+fn main() {
+    println!("V1 step_asymmetric_z(z=0, Strain, w=0x3FE0..)  Rust bits {}", hx(step_asymmetric_z(fh("0000000000000000"), Dir::Strain, fh("3FE0000000000000"))));
+    println!("V2 step_asymmetric_z(z=3.0, Strain, w=1)       Rust bits {}", hx(step_asymmetric_z(fh("4008000000000000"), Dir::Strain, fh("3FF0000000000000"))));
+    // V3: the same four prices of fixture path 0 (long, p0 = 0). conviction.ts:106-120 transcribed for this probe:
+    // elle_parity.rs observe_cycle is test-only and private, so it cannot be called from outside.
+    let mut st = ConvState::FRESH;
+    let mut prev = fh("0000000000000000");
+    for (i, p) in ["4049000000000000", "4049000000000000", "404995347E13B4B0", "4048E39801A3A31D"].iter().enumerate() {
+        let price = fh(p);
+        if !price.is_finite() || price <= 0.0 || prev <= 0.0 {
+            prev = if price.is_finite() && price > 0.0 { price } else { prev };
+        } else {
+            let ret = (price - prev) / prev;
+            st = observe_return(&st, ret, ret < 0.0);
+            prev = price;
+        }
+        println!("V3.{i} Rust z/step/dev_scale {} {} {}  kappa bits {} status {:?}", hx(st.z), st.step, hx(st.dev_scale), hx(kappa_f64(st.z)), status_of(st.z));
+    }
+}
+------------------------------------------------------------------------------------------------
+ts_probe.mjs:
+------------------------------------------------------------------------------------------------
+// Drives the UNCHANGED elle-worker/src/recovery.ts and conviction.ts (read-only clone, commit 58b1ee934a)
+// and prints IEEE-754 bits, for comparison with the fixture lines and with the Rust law.
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+registerHooks({
+  resolve(spec, ctx, next) {
+    try { return next(spec, ctx); }
+    catch (e) { if (spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', ctx); throw e; }
+  },
+});
+const dir = '<elle clone>/src';
+const rec = await import(pathToFileURL(`${dir}/recovery.ts`).href);
+const conv = await import(pathToFileURL(`${dir}/conviction.ts`).href);
+const view = new DataView(new ArrayBuffer(8));
+const hx = (x) => { view.setFloat64(0, x); return view.getBigUint64(0).toString(16).toUpperCase().padStart(16, '0'); };
+const fh = (h) => { view.setBigUint64(0, BigInt('0x' + h)); return view.getFloat64(0); };
+
+console.log('V1 stepAsymmetricZ(z=0, strain, w=0x3FE0..(0.5))   TS bits', hx(rec.stepAsymmetricZ(fh('0000000000000000'), 'strain', fh('3FE0000000000000'))), ' fixture line 17: BFC3333333333334');
+console.log('V2 stepAsymmetricZ(z=3.0, strain, w=1)              TS bits', hx(rec.stepAsymmetricZ(fh('4008000000000000'), 'strain', fh('3FF0000000000000'))), ' fixture line 211: 4003333333333334');
+// V3: path 0 of the fixture, long, qty 0x4076B000.. (350), p0 = 0: first four O records
+let st = conv.freshState('X0', fh('0000000000000000'), fh('4076B00000000000'));
+const prices = ['4049000000000000', '4049000000000000', '404995347E13B4B0', '4048E39801A3A31D'];
+const want = [
+  '0000000000000000 0 0000000000000000',
+  '0000000000000000 1 0000000000000000',
+  '3FAD55C1E1F369A8 2 3F97DF705512AB85',
+  'BFBF77F663AA2242 3 3F980CCADC1FBD8F',
+];
+prices.forEach((p, i) => {
+  const r = conv.observeCycle(st, fh(p), 'long');
+  st = r.state;
+  console.log(`V3.${i} observeCycle  TS z/step/atr ${hx(st.z)} ${st.step} ${hx(st.atr)}  fixture lines ${420 + i}: ${want[i]}  kappa bits ${hx(r.kappa)} status ${r.status}`);
+});
+------------------------------------------------------------------------------------------------
+output of vec (Rust):
+------------------------------------------------------------------------------------------------
+V1 step_asymmetric_z(z=0, Strain, w=0x3FE0..)  Rust bits BFC3333333333334
+V2 step_asymmetric_z(z=3.0, Strain, w=1)       Rust bits 4003333333333334
+V3.0 Rust z/step/dev_scale 0000000000000000 0 0000000000000000  kappa bits 3FE0000000000000 status Holding
+V3.1 Rust z/step/dev_scale 0000000000000000 1 0000000000000000  kappa bits 3FE0000000000000 status Holding
+V3.2 Rust z/step/dev_scale 3FAD55C1E1F369A8 2 3F97DF705512AB85  kappa bits 3FE0754ED08E4D44 status Holding
+V3.3 Rust z/step/dev_scale BFBF77F663AA2242 3 3F980CCADC1FBD8F  kappa bits 3FDE0922A9181684 status Holding
+------------------------------------------------------------------------------------------------
+output of ts_probe.mjs (TypeScript):
+------------------------------------------------------------------------------------------------
+V1 stepAsymmetricZ(z=0, strain, w=0x3FE0..(0.5))   TS bits BFC3333333333334  fixture line 17: BFC3333333333334
+V2 stepAsymmetricZ(z=3.0, strain, w=1)              TS bits 4003333333333334  fixture line 211: 4003333333333334
+V3.0 observeCycle  TS z/step/atr 0000000000000000 0 0000000000000000  fixture lines 420: 0000000000000000 0 0000000000000000  kappa bits 3FE0000000000000 status holding
+V3.1 observeCycle  TS z/step/atr 0000000000000000 1 0000000000000000  fixture lines 421: 0000000000000000 1 0000000000000000  kappa bits 3FE0000000000000 status holding
+V3.2 observeCycle  TS z/step/atr 3FAD55C1E1F369A8 2 3F97DF705512AB85  fixture lines 422: 3FAD55C1E1F369A8 2 3F97DF705512AB85  kappa bits 3FE0754ED08E4D44 status holding
+V3.3 observeCycle  TS z/step/atr BFBF77F663AA2242 3 3F980CCADC1FBD8F  fixture lines 423: BFBF77F663AA2242 3 3F980CCADC1FBD8F  kappa bits 3FDE0922A9181684 status holding
+------------------------------------------------------------------------------------------------
+ts_probe13.mjs (P13, TypeScript half):
+------------------------------------------------------------------------------------------------
+// P13 TS half: the unchanged elle-worker conviction.ts, a move that overflows to +Infinity on step 0.
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+registerHooks({
+  resolve(spec, ctx, next) {
+    try { return next(spec, ctx); }
+    catch (e) { if (spec.startsWith('.') && !spec.endsWith('.ts')) return next(spec + '.ts', ctx); throw e; }
+  },
+});
+const conv = await import(pathToFileURL('<elle clone>/src/conviction.ts').href);
+const view = new DataView(new ArrayBuffer(8));
+const hx = (x) => { view.setFloat64(0, x); return view.getBigUint64(0).toString(16).toUpperCase().padStart(16, '0'); };
+let st = conv.freshState('X0', 1e-320, 10);
+let r = conv.observeCycle(st, 1e300, 'long');
+console.log('P13 TS observeCycle(prev=1e-320, price=1e300, long): z=' + hx(r.state.z), 'step=' + r.state.step, 'atr_is_nan=' + Number.isNaN(r.state.atr));
+st = r.state;
+for (const p of [1e300 * 1.01, 1e300 * 0.99, 1e300 * 1.02]) { r = conv.observeCycle(st, p, 'long'); st = r.state; }
+console.log('P13 TS after three ordinary moves: z=' + hx(st.z), 'atr_is_nan=' + Number.isNaN(st.atr));
+------------------------------------------------------------------------------------------------
+output of ts_probe13.mjs (Node's module-type warning omitted):
+------------------------------------------------------------------------------------------------
+P13 TS observeCycle(prev=1e-320, price=1e300, long): z=0000000000000000 step=1 atr_is_nan=true
+P13 TS after three ordinary moves: z=0000000000000000 atr_is_nan=true
+
+==================================================================================================
+APPENDIX D  MUTATION PROBE (P11)
+==================================================================================================
+Twelve one-line mutants of the copies of the sandbox sources, each under probe-reg/mut/<name>/ (outside the repository), each built with the cordic of the source clone and run against the source's own default tests (38). A mutant is killed when at least one test fails. The sandbox is never edited.
+------------------------------------------------------------------------------------------------
+mut/run_mutants.sh:
+------------------------------------------------------------------------------------------------
+#!/bin/bash
+# Mutation probe. Copies of the sandbox sources live under $P/mut/<name>/ (outside the repository); one line of
+# one copy is changed with sed; the source's own tests (default features, i.e. without ts-bindings) are run against it.
+P=<scratch>/probe-reg
+SB=<worktree>/sandbox/regulator
+export CARGO_TARGET_DIR=<scratch>/reg-target/mut
+run() { # name file sed-expression
+  name=$1; file=$2; expr=$3
+  d=$P/mut/$name; rm -rf $d; mkdir -p $d/src/rt $d/hsrc; cp -r $SB/src/rt/predict $d/src/rt/; ln -s $SB/fixtures $d/fixtures
+  sed -i "$expr" $d/src/rt/predict/$file
+  if cmp -s $SB/src/rt/predict/$file $d/src/rt/predict/$file; then echo "$name: SED CHANGED NOTHING"; return; fi
+  cat > $d/Cargo.toml <<EOT
+[package]
+name = "mut_$name"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+flatbuffers = "25.12.19"
+sha2 = "0.10.9"
+EOT
+  cat > $d/hsrc/lib.rs <<EOT
+#![allow(clippy::all)]
+#[path = "<source clone>/src/cordic_tables.rs"] mod cordic_tables;
+#[path = "<source clone>/src/cordic.rs"] pub mod cordic;
+pub mod rt { #[path = "$d/src/rt/predict/mod.rs"] pub mod predict; }
+EOT
+  sed -i 's#^\[workspace\]#[lib]\npath = "hsrc/lib.rs"\n[workspace]#' $d/Cargo.toml
+  out=$(cd $d && cargo test --lib rt::predict 2>&1)
+  res=$(echo "$out" | grep -E '^test result' | head -1)
+  failed=$(echo "$out" | grep -E '^test .* FAILED' | sed 's/^test //; s/ \.\.\. FAILED//' | tr '\n' ' ')
+  if echo "$out" | grep -q 'could not compile'; then echo "$name: BUILD ERROR"; echo "$out" | grep -A5 '^error' | head; return; fi
+  echo "$name [$file: $expr] => $res ${failed:+| failed: $failed}"
+}
+run m01_mu_window_21        observe.rs   's#let mu = mu_prev + (q - mu_prev) / CONVICTION_ATR_N;#let mu = mu_prev + (q - mu_prev) / 21.0;#'
+run m02_error_sign          observe.rs   's#let e = q - mu_prev;#let e = mu_prev - q;#'
+run m03_cap_above_base      operator.rs  's#kq.0.clamp(0, Q32_31::HALF.0)#kq.0.clamp(0, Q32_31::ONE.0)#'
+run m04_release_keeps_state operator.rs  's#self.state.retain(|&(s, _), _| s != seq_id);#let _ = seq_id;#'
+run m05_skip_code_swap      receipts.rs  's#NoObservation::Cancelled => 3,#NoObservation::Cancelled => 4,#; s#NoObservation::RollbackFailure => 4,#NoObservation::RollbackFailure => 3,#'
+run m06_status_code_swap    receipts.rs  's#Status::Strained => 1,#Status::Strained => 3,#; s#Status::Charged => 3,#Status::Charged => 1,#'
+run m07_dir_code_swap       receipts.rs  's#Dir::Strain => 1,#Dir::Strain => 2,#; s#Dir::Recover => 2,#Dir::Recover => 1,#'
+run m08_dev_scale_uses_scale_prev_twice observe.rs 's#let dev_scale = scale_prev + (abs_ret - scale_prev) / CONVICTION_ATR_N;#let dev_scale = scale_prev + (abs_ret - scale_prev) / (CONVICTION_ATR_N + 1.0);#'
+run m09_key_ignored_in_state operator.rs 's#self.state.get(&(seq_id, key)).copied().unwrap_or(SpecState::FRESH)#self.state.get(\&(seq_id, [0u8; 32])).copied().unwrap_or(SpecState::FRESH)#'
+run m10_no_status_use_f64   operator.rs  's#status: status_q(zq),#status: super::law::status_of(st.conv.z),#'
+run m11_skip_changes_caps_to_base operator.rs 's#let (l_cap, lanes_cap) = self.caps(seq_id, key);#let (l_cap, lanes_cap) = (self.bases.l_base, self.bases.lanes_base);#'
+run m12_receipt_drops_operator_ns receipts.rs 's#b.push_slot_always::<u64>(VT_OPERATOR_NS, r.operator_ns);#b.push_slot_always::<u64>(VT_OPERATOR_NS, 0);#'
+------------------------------------------------------------------------------------------------
+output (mutants_output.txt, copied; each line: name [file: sed expression] => test result | tests that failed):
+------------------------------------------------------------------------------------------------
+m01_mu_window_21 [observe.rs: s#let mu = mu_prev + (q - mu_prev) / CONVICTION_ATR_N;#let mu = mu_prev + (q - mu_prev) / 21.0;#] => test result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s | failed: rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable rt::predict::tests::p_c6_first_deviation_seeds_the_scale_at_half_weight result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s 
+m02_error_sign [observe.rs: s#let e = q - mu_prev;#let e = mu_prev - q;#] => test result: FAILED. 31 passed; 7 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s | failed: rt::predict::operator_tests::p_c5_l14_absent_or_released_state_is_neutral rt::predict::operator_tests::p_c5_l3_strained_is_never_reached_in_fewer_than_seven_observations_from_z_nonneg rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable rt::predict::operator_tests::p_c7_receipts_round_trip_every_field rt::predict::tests::p_c6_all_rejected_and_all_accepted rt::predict::tests::p_c6_first_deviation_seeds_the_scale_at_half_weight rt::predict::tests::p_c6_zero_first_deviation_waits_for_a_nonzero_one result: FAILED. 31 passed; 7 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s 
+m03_cap_above_base [operator.rs: s#kq.0.clamp(0, Q32_31::HALF.0)#kq.0.clamp(0, Q32_31::ONE.0)#] => test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.37s | failed: rt::predict::operator_tests::p_c5_l1_l2_caps_stay_in_one_to_base_over_the_whole_kappa_range result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.37s 
+m04_release_keeps_state [operator.rs: s#self.state.retain(|&(s, _), _| s != seq_id);#let _ = seq_id;#] => test result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s | failed: rt::predict::operator_tests::p_c5_l14_absent_or_released_state_is_neutral result: FAILED. 37 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s 
+m05_skip_code_swap [receipts.rs: s#NoObservation::Cancelled => 3,#NoObservation::Cancelled => 4,#; s#NoObservation::RollbackFailure => 4,#NoObservation::RollbackFailure => 3,#] => test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s 
+m06_status_code_swap [receipts.rs: s#Status::Strained => 1,#Status::Strained => 3,#; s#Status::Charged => 3,#Status::Charged => 1,#] => test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.44s 
+m07_dir_code_swap [receipts.rs: s#Dir::Strain => 1,#Dir::Strain => 2,#; s#Dir::Recover => 2,#Dir::Recover => 1,#] => test result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.47s | failed: rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable rt::predict::operator_tests::p_c7_receipts_round_trip_every_field result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.47s 
+m08_dev_scale_uses_scale_prev_twice [observe.rs: s#let dev_scale = scale_prev + (abs_ret - scale_prev) / CONVICTION_ATR_N;#let dev_scale = scale_prev + (abs_ret - scale_prev) / (CONVICTION_ATR_N + 1.0);#] => test result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.48s | failed: rt::predict::elle_parity::p_e1_observe_cycle_and_replay_match_elle rt::predict::tests::p_c6_zero_error_is_a_leak_only_recover_step result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.48s 
+m09_key_ignored_in_state [operator.rs: s#self.state.get(&(seq_id, key)).copied().unwrap_or(SpecState::FRESH)#self.state.get(\&(seq_id, [0u8; 32])).copied().unwrap_or(SpecState::FRESH)#] => test result: FAILED. 34 passed; 4 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.39s | failed: rt::predict::operator_tests::p_c5_l14_absent_or_released_state_is_neutral rt::predict::operator_tests::p_c5_l3_strained_is_never_reached_in_fewer_than_seven_observations_from_z_nonneg rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable rt::predict::operator_tests::p_c7_receipts_round_trip_every_field result: FAILED. 34 passed; 4 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.39s 
+m10_no_status_use_f64 [operator.rs: s#status: status_q(zq),#status: super::law::status_of(st.conv.z),#] => test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.42s 
+m11_skip_changes_caps_to_base [operator.rs: s#let (l_cap, lanes_cap) = self.caps(seq_id, key);#let (l_cap, lanes_cap) = (self.bases.l_base, self.bases.lanes_base);#] => test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.40s 
+m12_receipt_drops_operator_ns [receipts.rs: s#b.push_slot_always::<u64>(VT_OPERATOR_NS, r.operator_ns);#b.push_slot_always::<u64>(VT_OPERATOR_NS, 0);#] => test result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.41s | failed: rt::predict::operator_tests::p_c7_golden_receipt_encoding_is_stable rt::predict::operator_tests::p_c7_receipts_round_trip_every_field result: FAILED. 36 passed; 2 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.41s 
+
+==================================================================================================
+APPENDIX E  SEARCHES OVER THE SOURCE (run in the sandbox copy and in the source clone)
+==================================================================================================
+E1  grep -rn -i "free.energy\|free_energy\|dissipat\|energy\|entropy" src schema
+------------------------------------------------------------------------------------------------
+[exit 1 ; 1 means no line matched]
+E1b grep -rn -i "bartlett\|cov(\|covariance\|rho_hat\|rho-hat\|sigma\|drift\|estimator" src schema
+------------------------------------------------------------------------------------------------
+src/rt/predict/operator_tests.rs:322:/// Encoding anchor: a fixed receipt's canonical bytes must never drift. A change here is a new
+E1c grep -rn "Instant\|SystemTime\|rand\b\|thread_rng\|HashMap\|HashSet\|mul_add\|serde\|json\|unsafe\|Mutex\|Arc\b\|Atomic\|thread" src
+------------------------------------------------------------------------------------------------
+src/rt/predict/receipts.rs:242:    unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+src/rt/predict/receipts.rs:244:        ReceiptTable(unsafe { Table::new(buf, loc) })
+src/rt/predict/receipts.rs:296:    let g = |vt| unsafe { t.get::<Bytes<'_>>(vt, None) }.map(|v| v.bytes().to_vec()).unwrap_or_default();
+src/rt/predict/receipts.rs:297:    let s = |vt| unsafe { t.get::<Str<'_>>(vt, None) }.unwrap_or_default().to_string();
+src/rt/predict/receipts.rs:300:            unsafe { t.get::<$ty>($vt, None) }.ok_or_else(|| format!("missing field at vtable {}", $vt))?
+src/rt/predict/law.rs:4://! Arithmetic order matches `elle-worker/src/recovery.ts::stepAsymmetricZ`: no `mul_add`, no
+E4  grep -rn -i "page\|spill\|kv_\|budget" src schema
+------------------------------------------------------------------------------------------------
+[exit 1 ; 1 means no line matched]
+E2  in the source clone: every exported name and the feature, outside the module, its design, its bindings, schema and fixtures
+    grep -rn "rt-predict\|PredictionOperator\|l_cap\|lanes_cap\|KAPPA_DEF\|predict_receipt\|RtPredict\|rt::predict\|predict::" . | grep -v (.git, target, src/rt/predict, docs/prediction-operator, bindings/prediction-operator, schema/predict_receipt.fbs, fixtures/predict)
+------------------------------------------------------------------------------------------------
+./src/rt/mod.rs:124:#[cfg(feature = "rt-predict")]
+./Cargo.toml:17:rt-predict = []
+./Cargo.toml:19:ts-bindings = ["rt-predict", "dep:ts-rs"]
+./README.md:20:  ├── predict/          ──► Prediction operator (feature rt-predict, off until QUALIFIED): conviction law, Q32.31 projection, decode adapter, o
+./README.md:167:`src/rt/predict/` (Cargo feature `rt-predict`, off by default) starts the prediction operator specified in `docs/prediction-operator/DESIGN.md` (v1.0.0 + 
+./README.md:169:Run `cargo test --features rt-predict predict` (12 tests: gates P-C1 to P-C4). Verified 2026-12-08 on macOS arm64, rustc 1.100.1: 12/12 passed. Every anch
+./README.md:177:Run `cargo test --features rt-predict predict` (24 tests: P-C1 to P-C4, P-C6, P-E1). Verified 2026-12-08 on macOS arm64, rustc 1.100.1, Node v26.0.0: 24/2
+./README.md:201:`src/rt/predict/receipts.rs` writes one typed FlatBuffers receipt per observe or skip (`schema/predict_receipt.fbs`, file id `RTPR`; Amendment A1.5, no JS
+./README.md:203:Run `cargo test --features rt-predict predict` (38 tests: P-C1 to P-C7, P-E1). Verified 2026-12-08 on macOS arm64, rustc 1.100.1: 38/38 passed.
+./scripts/predict/ts-check/consumer.ts:18:  z_q: "-644245094", kappa_q: "913872300", status: "holding", l_cap: 13, lanes_cap: 3, mu: null,
+./scripts/predict/ts-check/consumer.ts:26:  l_cap: 16, lanes_cap: 4, operator_ns: "1152921504606846976", step: "0", mu: 0, receipt_digest: "cd".repeat(32),
+./scripts/predict/ts-check/consumer.ts:36:    case "strained": return `strained ${r.l_cap}/${bases.l_base}`;
+./scripts/predict/ts-check/consumer.ts:37:    case "holding": return `holding ${r.l_cap}`;
+./scripts/predict/ts-check/consumer.ts:38:    case "charged": return `charged ${r.l_cap}`;
+E3  grep -rn "KAPPA_DEF" . (source clone, outside .git and target)
+------------------------------------------------------------------------------------------------
+./src/rt/predict/mod.rs:30:pub const KAPPA_DEF_SEAM: &str = "seam_v1";
+./src/rt/predict/mod.rs:32:pub const KAPPA_DEF_TEXT: &str = "lex2";
+./docs/prediction-operator/DESIGN.md:430:# 10. Text κ (`KAPPA_DEF = "lex2"`): diagnostic boundary
+./docs/prediction-operator/DESIGN.md:584:`OPERATOR_DEF = "pred_op_v2"` replaces `pred_op_v1`. `KAPPA_DEF = "seam_v1"` is reserved. `"spec_accept_dev_v1"`
+./docs/prediction-operator/DESIGN.md:616:`KAPPA_DEF = "seam_v1"` is reserved for the PAMI/PFAR cross-modal seam κ (a third instrument). L7 is
+
+==================================================================================================
+APPENDIX F  CHECKS OF THIS RECORD ITSELF
+==================================================================================================
+F1  The manifest (sandbox/regulator/MANIFEST.sha256, 12 entries), checked with sha256sum, and each entry compared with the object at the pinned commit with git show:
+------------------------------------------------------------------------------------------------
+fixtures/predict/elle_conviction_v1.txt: OK
+schema/predict_receipt.fbs: OK
+src/rt/predict/bindings.rs: OK
+src/rt/predict/elle_parity.rs: OK
+src/rt/predict/fixed.rs: OK
+src/rt/predict/law.rs: OK
+src/rt/predict/mod.rs: OK
+src/rt/predict/observe.rs: OK
+src/rt/predict/operator.rs: OK
+src/rt/predict/operator_tests.rs: OK
+src/rt/predict/receipts.rs: OK
+src/rt/predict/tests.rs: OK
+e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+compared with git show e2ef7dc524: 12 files, 0 differ
+source clone, lines of git status --short: 0
+------------------------------------------------------------------------------------------------
+F2  The citation check. verify_citations.sh (outside the repository, scratchpad probe-reg) finds every NAME:LINE and NAME:FIRST-LAST in this file, including the ones inside the appendices, resolves NAME against the files named in the header,
+    and for a quoted piece checks that the words occur in the cited line or range. Its output for the text above this appendix (it prints a MISMATCH line for each failure and a total last):
+------------------------------------------------------------------------------------------------
+citations checked: 493 (with quoted words: 331); mismatches: 0
+verify exit=0
+------------------------------------------------------------------------------------------------
+F3  Prose rule: the four words the repository rules bar from own prose, and any model name, were searched for case-insensitively in the text above this appendix (the pattern is in finish.sh outside the repository). Lines matching:
+    0
