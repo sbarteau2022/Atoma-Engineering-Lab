@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| Version | 0.6.9 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3, AtomaIntelligence first slice §3.4.4, run on the cloud host and on the M1; model discovery rebuilt, proven at parity with its source and connected to `om-server intel --model` on the cloud host, its M1 run on a real checkpoint owed) |
+| Version | 0.6.10 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3, AtomaIntelligence first slice §3.4.4, run on the cloud host and on the M1; model discovery rebuilt, proven at parity with its source and connected to `om-server intel --model` on the cloud host, its M1 run on a real checkpoint owed) |
 | Date | 2026-12-13 |
 | Owner | Stewart Barteau |
 | Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
@@ -134,7 +134,8 @@ Collected from the project instructions and the owner's recorded rules. Each has
         │       governors, propose → verify → accept → write-back loop
         ▼
  om-dag  ◄────► om-store     Recurrent context-relational typed IR DAG = KV reuse structure
-        │                    and storage policy. Tiers: GPU page pool, SSD, embedded graph store.
+        │                    and storage policy. Tiers: GPU page pool, SSD page files, embedded graph
+        │                    store; each store has a canonical home on a server (§3.5.1).
         ▼  C ABI (typed structs, zero JSON in C++)
  native/rt      C++20 / ObjC++ / Metal now, CUDA later. Layer-primitive dispatch on model
                 description discovered at load. Reference CPU oracle for bitwise gates.
@@ -472,6 +473,42 @@ The SemDAG paper is the reference. The implementation is a **recurrent, context-
 - The same DAG is what the active-inference forward-pass policy reads (beliefs about reuse) and writes (outcomes).
 - The mind (atoms and trajectories distilled from several models) is model agnostic; K/V tensors are never shared across models.
 
+### 3.5.1 Three names and one store topology (owner, 2026-12-13; design recorded, nothing ported)
+
+**The three names.** They were used loosely in this file and in the thread, and one of them wrongly; this is the meaning from here on.
+
+| Name | What it is | Where it is specified |
+|---|---|---|
+| **HyperCore** (written "HyperCore LM" in the owner's build order) | Not a model. The persistent core: the state the engine keeps alive for the life of the process so that nothing is rebuilt per step. It exists to remove the lazy graph that MLX servers rebuild for every token. It holds the mapped weights, the identity record, the kernel registry, warm step programs, the K/V page pool, recurrent state snapshots, the session table and the receipt log. | §3.4.5, "The persistent core with receipts" and "Persistent graphs in place of lazy builds" |
+| **GlobalMind** | The shared, model-agnostic typed graph: content atoms, a versioned address for each (a hyperbolic point and a torus phase), typed edges, trajectories. Several models and agents read and write it. | this section, §4.3 (source: MetaHackathon `hypermind-nested-kv`, PLE-Harness `globalmind-runtime`) |
+| **Nested KV** | A model's K/V pages and state snapshots, addressed inside the GlobalMind: each page row points at an atom address. The bytes belong to one model identity and are never shared across models; the address is what is shared. | §3.5, §3.4.5 item 2 |
+
+The name CoreLM comes from `runtime/core_lm` in the harness repo, which is forward-pass code. Its audit (IR-A-CORE-01) ported nothing; the persistent core is specified from requirements.
+
+**The topology: local first, one pattern for every store.** Owner, verbatim: "the server is how it stays persistant.  a canocial home that is cloned at server start up and operates locally without a dependency." "its the same for the qdrant and qdrant edgew".
+
+| Store | Canonical home (durable, on a server) | Local working copy (what the runtime uses, no server needed) |
+|---|---|---|
+| HyperCore state and GlobalMind | SurrealDB server | an embedded copy in the engine's process |
+| Nested KV: tensor bytes | deposited to the home under storage pressure | content-addressed page and snapshot files on local SSD, digest checked |
+| Nested KV: identity and roster | SurrealDB server | rebuilt at start-up, every digest checked before bytes reach the engine |
+| Research library | Qdrant server | one Qdrant Edge shard on disk |
+
+Rules that follow, each one a gate when it is built:
+
+1. No store call on the per-token path. A step receipt counts store calls and the count is zero (§3.4.5 item 3).
+2. The local copy is filled by a clone from the home at start-up and written behind afterwards. A clone is checked by counts and digests, is resumable, and a partial or corrupt clone is refused block by block while the run continues by recomputing.
+3. A cold start with no server reachable works from the local copy alone.
+4. Coordinates name, hashes authorize: an address may locate a page, but bytes are reused only on an exact identity and prefix match (§3.5, second bullet).
+5. All hyperbolic distance, ranking and nearest-neighbour search is ours, in Rust, on `om-fixed` integers. The database holds typed records and edges. No vector index of a database is relied on: none offers a hyperbolic distance, and in the source's own measurement the cosine top 8 and the geometric top 8 were disjoint.
+6. Strings and JSON appear only at the sync edge between the local copy and the home, outside the model boundary (§3.2). Store choice and mode are typed settings, not environment variables.
+
+**What exists in the read-only sources (read 2026-12-13, not re-measured here).** Engine repo @ `e2ef7dc`: the topology in `docs/RT_MASTER_DESIGN_SPEC.md` §1 (owner, 2026-11-29), the gates T-P1 to T-P5 in `docs/RT_PERSISTENT_MIND_LOOP_PLAN.md`, the SSD page tier built and measured (`docs/RT_B1_SSD_KV_TIER.md`), write-behind K/V and restart hydration component-tested (`docs/RT_STORES_INTEGRATION_DESIGN.md`). PLE-Harness @ `8dc2ff0`: `runtime/globalmind-runtime` (typed admission, roster hydration), Qdrant Edge through the Python package 0.9.0 with a server-to-Edge copy that checks counts and bytes. MetaHackathon @ `3a2ceca`: `hypermind-nested-kv`, a SurrealDB 3.3.5 server reached over HTTP in three modes (off, shadow, on), ranking in Rust.
+
+**What is not built anywhere.** The embedded SurrealDB copy (chosen by the owner 2026-11-19, no SurrealDB crate in any lockfile), so the cold-start and clone gates have never run. The start-up clone policy for the mind: what is cloned, what is written back and when, what is evicted (owner, 2026-12-13: "the policy is still to be built, it was how i theorized removing the lazy graphs"). The Rust API of Qdrant Edge in place of the Python package. Scale past 2,079 atoms was never measured in the source.
+
+**Order.** This section is design only. The owner's roadmap holds the store work until the regulator, the persistent core, the served small model and the unified loop are done (§8). Intake of the representation follows `om-fixed` (P1-01 to P1-03) and PR-MEM-3.
+
 ### 3.6 Pillar C: the regulator and the harness
 
 **Regulator.** One deterministic dissipative FEP regulator sits outside the model. F is its objective. Conviction κ is a state variable of the regulator, not a term in F. Its contraction rate is ρ. It emits a typed verdict. It is never a prompt persona and never certifies itself. The kappa contract `CONV_DEF = asym_logodds_v1` is carried unchanged, with Amendment A1 (2026-11-30) applied: interval ≈ (0.047, 0.759); observation is prediction error, not price; the PAMI/PFAR seam κ gets its own definition tag; the trading-only machinery and law L6 are dropped; ρ = 0.10 is uncalibrated for this domain (PR-REG-1).
@@ -503,6 +540,20 @@ The served model keeps its own architecture and RoPE. Our architecture work ente
 3. Stretch: toroidal isotropic attention as a replacement attention primitive.
 
 The HNPA and toroidal transformer repos are Python research code. They are **mathematical references only**; anything adopted is re-derived and implemented in Rust or C++ under gates.
+
+**The two model tracks (owner, 2026-12-13; direction recorded, nothing started).** Owner, verbatim: "Im aware that we will either have to 'break and retrain a model that is of the standard systems architecture' today to run on the server natively, and im ready for that mountain to climb.  while we build the the novel transformer and make the global hyperbolics and fep forward native to the system from first principles rather than ad-hoc".
+
+| Track | What it is | What it is for |
+|---|---|---|
+| **D-0, control** | A pretrained checkpoint served exactly as published (its own tokenizer, RoPE, element types). This is the paragraph at the head of this section and everything built so far. | The floor and the measuring stick. Every claim of the other two tracks is a difference against it. |
+| **D-1, break and retrain** | A standard-architecture model changed where the system needs it to be native, then retrained or distilled to recover its quality. | The bridge: a model that runs natively on this server before the new architecture exists. |
+| **D-2, native architecture** | The new transformer in which the hyperbolic and torus geometry, the typed boundary and the FEP forward pass are part of the design from first principles. | The goal. |
+
+Stated plainly so it does not drift: the three ordered steps above (page geometry, superposition holding, toroidal attention) are experiments on D-0 and D-1 and are the evidence D-2 is designed from. None of them is D-2.
+
+What D-1 has to settle before any training run, each as a preregistration with the unmodified checkpoint as teacher and control: which parts are broken (candidates read from the sources: position encoding, since the K/V page schema declares RoPE inadmissible and Qwen uses RoPE; the token vocabulary, toward the byte carriers of §3.4.6; the element type and rounding order, so that the engine's arithmetic is the model's own and parity is by construction); what quality loss is accepted and on which battery; where it trains. The 8 GB M1 serves and measures; it does not train a model of this size, so D-1 needs a training tier that this plan does not have (§3.8, Q20).
+
+Nothing in D-1 or D-2 starts before the owner's build order reaches it (§8), and D-2 starts from results, not from this paragraph.
 
 **Fallback (R8).** A generic MLX executor path may exist for a layer kind the native engine does not yet cover. It is selected explicitly, never silently, and stamps `fallback=mlx` into every step receipt. Any benchmark row produced with a fallback active says so in the ledger.
 
@@ -1467,6 +1518,9 @@ What changed and why, kept for the preprint.
 | 2026-12-13 | PR-MLX-1 run and **failed**; the MLX executor merged to main as an unlinked backend (cargo feature `mlx`, off by default, not in `om-server`), with its 14 parity runs as evidence. The criterion is left as frozen. A successor (PR-MLX-2) is the owner's call and would be a new preregistration. | Five checks fail out of several hundred, all on gates 3 and 6, all at positions where the bfloat16 reference's own values are within one bfloat16 step of each other; the error against a float32 pass (gate 8) holds everywhere. The reviewer wrote gates 3 and 6 without the near-tie rule gate 1 has. Changing a gate after seeing the figures is what a preregistration exists to prevent, so the fail is recorded and the code is kept where it can be fixed and re-run but cannot be served. Review part 2 lists seven findings; environment reads in the paged attention read and reachable paths no run covers (drafts, embed spans, sampling, MoE) are closed before any further run. `H-KERNEL-01` stays open. |
 | 2026-12-13 | Source of the hyperbolic representation changed: the SurrealDB store in the MetaHackathon repo (`hypermind-nested-kv`) is what is taken in; the Dynamic Hyperbolic Neural Graph repo is reference only (§4.3 rows and track B-GEO amended). | Owner, verbatim: "the dnhg is reference, the surreal db in the metahackathon repo is the representation to pull from". The earlier row had the graph repo as a rebuild. That store already carries versioned H3 x T2 addresses, typed edges and K/V pages nested under the same workspace, which is the shape the roadmap's last stage names (KV cache nested in the global mind). Nothing is ported by this row; it goes through intake like every other source, after `om-fixed`. |
 | 2026-12-13 | Store topology recorded as the owner designed it: **local first**. Each store has a canonical home on a server (SurrealDB `:8000` for the mind and the tensor K/V index; the hosted Qdrant for the research library) and an embedded local copy that the runtime uses with no server dependency (embedded SurrealDB; the Qdrant Edge shard). The local copy is cloned from the home to pre-warm, written behind, and deposited back under storage pressure. Tensor bytes live in content-addressed files (`DiskBlobStore`, `.rtkv` and `.rtst`), not in database records. No store call is allowed on the decode path. | Owner, 2026-12-13, verbatim: "the server is how it stays persistant.  a canocial home that is cloned at server start up and operates locally without a dependency." "its the same for the qdrant and qdrant edgew". The design is already written in the read-only engine repo `Rust-TS-Tokio-Inference-Engine` @ `e2ef7dc`: `docs/RT_MASTER_DESIGN_SPEC.md` §1 (owner, 2026-11-29) and §4.2 to §4.3, `docs/RT_PERSISTENT_MIND_LOOP_PLAN.md` (gates T-P1 to T-P5), `docs/RT_B1_SSD_KV_TIER.md`, `docs/RT_STORES_INTEGRATION_DESIGN.md`. State read there, not re-measured here: every SurrealDB client in the source repos still speaks HTTP to `:8000` and no `surrealdb` or `surrealkv` crate is in any lockfile; the embedded store (their Option A, chosen 2026-11-19) is PROPOSED, so T-P2 (embedded cold start) and T-P3 (clone pre-warm with digest checks) have not been run; the SSD page tier is built and live-measured there; Qdrant Edge runs in the PLE harness through the Python package 0.9.0 (BM25 text, one process owner) and is not wired to a server. The engine thread had read only the HTTP client of the hackathon repo and judged the design by it; that reading was incomplete and is corrected by this row. Nothing is ported by this row. |
+| 2026-12-13 | v0.6.10. New §3.5.1: the three names (HyperCore is the persistent core and not a model; GlobalMind; Nested KV), the local-first topology as one pattern for every store, its six rules, what the sources hold and what is unbuilt. §3.1 picture amended. | Owner: "make sure this is all updated in the one_mind.md so we dont drift". The engine thread had called HyperCore a model and had judged the store design by one HTTP client; both were wrong and the owner corrected both ("i wasn't aware the core lm was the model itself.  I figured it was the graph that was constantly regenerated in the apple server implementations"). The plan's §3.4.5 already specified the persistent core correctly; what was missing was the name tied to it and the topology. | §3.5.1, §3.1 |
+| 2026-12-13 | §3.7 gains the two model tracks beside the control: D-1 break and retrain a standard model to run natively, D-2 the native architecture from first principles. Q20 opened for what D-1 changes first and where it trains. Nothing is started. | Owner's direction, verbatim in §3.7. Recorded now because every result so far is on an unmodified checkpoint, and without the tracks written down the three experiments of §3.7 could be read as the new architecture. | §3.7, §13 Q20 |
+| 2026-12-13 | A second opinion on the database choice was asked for and given; no change of store. SQLite was offered as an alternative for the graph and withdrawn: it has no server home to clone from, so it does not fit the topology. | Owner's question, then the owner's correction of the reading. Kept as a row so the alternative is not proposed again. | §3.5.1 |
 
 ---
 
@@ -1514,3 +1568,4 @@ A source repo is decommissioned only when every box is ticked and the owner sign
 | Q17 | Is the PLE sub-profile a restriction of the one harness (A: one compaction mechanism; Rust PLE results are then not like-for-like with the old Python numbers), or a behaviour-compatible port (B: a second, lossy policy and the scorer's nudges, tested and replayed twice)? Is a PLE evaluation still a target at all? | Built to A (recommended). Asked 2026-12-13. |
 | Q18 | What is the regulator's F made of? The source of the conviction law computes no F at all. Two unrelated ones exist: Elle's `regulator.ts` (over a coherence triad, never ported) and the engine's `active_inference.rs` (no κ argument). | Assumed until answered: F is expected surprise plus expected cost, in nats, over the enumerated plan choices of one decision point, each term computed from measured telemetry of this engine (prediction error of the draft, tokens, time, pages), with κ outside F as state (§3.6). Shadow mode logs every term so the choice can be revisited on data. Open. |
 | Q19 | Amendment A1.6 says the trading-only machinery is discarded, yet `CONVICTION_ATR_N` and `TRIM_MIN_FRACTION` are inside the frozen digest of `CONV_DEF`, and A1 also says no constant moves. And A1.5 throttles "when Strained" while the source throttles in proportion below κ = ½. Which governs? | Assumed: the digest stays as frozen (the constants remain as inert parts of the definition; the scale they feed is used as the prediction-error scale), and the throttle acts on the Strained band as A1.5 is written, with the proportional rule measured beside it in shadow mode. Open. |
+| Q20 | The two model tracks of §3.7 (owner, 2026-12-13). (a) Which parts of a standard model does "break and retrain" change first: position encoding, vocabulary, element type and rounding order, or all three in one step? (b) On what hardware does it train: the M1 cannot. (c) Which model is broken first? | (a) One part per experiment, position first, because the K/V page schema already refuses RoPE and one change at a time keeps the cause of any loss readable. (b) Unset; nothing is scheduled until a training tier is named. (c) Qwen3.5-0.8B, the model already served and measured. |
