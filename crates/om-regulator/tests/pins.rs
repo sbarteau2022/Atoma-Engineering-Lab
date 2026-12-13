@@ -29,7 +29,9 @@ fn the_frozen_definition_tag_and_digest_are_unchanged() {
     // Frozen constants by value.
     assert_eq!(ASYM_Z_MAX, 3.0);
     assert_eq!(STRAINED_Z, -1.5);
-    assert_eq!(PHI, 1.618_033_988_749_895);
+    // By bits: the nearest f64 to the golden ratio. A decimal literal here is
+    // rejected by newer toolchains as an approximated constant.
+    assert_eq!(PHI.to_bits(), 0x3FF9_E377_9B97_F4A8);
 }
 
 #[test]
