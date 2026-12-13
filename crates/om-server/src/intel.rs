@@ -321,6 +321,40 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         );
     }
 
+    let _ = writeln!(out, "\ntokenizer, as discovery read it from the checkpoint");
+    match om_discover::vocabulary(&request.dir).and_then(|v| {
+        let plan = om_intel::tokenizer_plan(&v)?;
+        Ok((v, plan))
+    }) {
+        Ok((v, plan)) => {
+            let _ = writeln!(out, "  class ({}): {}", RuleId::X1, plan.class);
+            let _ = writeln!(
+                out,
+                "  pieces={} merges={} added_tokens={}",
+                v.piece_count(),
+                v.merges().len(),
+                v.added().len()
+            );
+            let _ = writeln!(
+                out,
+                "  vocabulary_digest={} ({})",
+                hex(v.digest()),
+                om_discover::VOCAB_DIGEST_SCHEME
+            );
+            let _ = writeln!(
+                out,
+                "  transducer_program={} ({}, compiler version {}; {})",
+                hex(plan.program.digest()),
+                om_transduce::PROGRAM_DIGEST_SCHEME,
+                om_transduce::COMPILER_VERSION,
+                RuleId::X2
+            );
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  not resolved: {e}");
+        }
+    }
+
     let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
     match om_discover::discover_weights(&request.dir) {
         Err(_) if checkpoint.shards.is_empty() => {
@@ -704,7 +738,13 @@ mod tests {
         };
         let text = model_report(&machine, &stated).unwrap();
         println!("{text}");
-        assert!(!text.contains("not resolved"), "{text}");
+        // The plan is resolved. The one thing that is not is the tokenizer:
+        // this test's checkpoint folder holds no tokenizer.json.
+        assert_eq!(text.matches("not resolved").count(), 1, "{text}");
+        assert!(
+            text.contains("  not resolved: discover.tokenizer.json: cannot be read (path="),
+            "{text}"
+        );
         assert!(
             text.contains("full_attention -> reference-oracle"),
             "{text}"

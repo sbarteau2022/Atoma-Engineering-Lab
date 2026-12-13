@@ -1,0 +1,21 @@
+# Intake IR-C-REG-01, stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine
+# commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+# scope: src/rt/predict/ (10 files), schema/predict_receipt.fbs, and fixtures/predict/elle_conviction_v1.txt
+#   (elle_parity.rs reads that fixture at compile time with include_str!("../../../fixtures/predict/..."), so the copy
+#   needs it at the same relative path). Not copied: src/cordic.rs and src/cordic_tables.rs (fixed.rs and operator.rs
+#   import crate::cordic::q32_31; they are intake P1-01), docs/prediction-operator/DESIGN.md (plan-like markdown, G-DOC-1;
+#   read from the pinned commit), scripts/predict/*.mjs|*.sh|*.ts and bindings/prediction-operator/*.ts (JavaScript and TypeScript).
+# verify: cd sandbox/regulator && grep -v '^#' MANIFEST.sha256 | sha256sum -c
+4ba9b4308194ac4555e8534366dd06be728adf083c51dcdf8d9313d6c862ebcd  fixtures/predict/elle_conviction_v1.txt
+ec1a05801f62cc1310052b3dd6144f4b4eed830d77c8020a509983598edaaad7  schema/predict_receipt.fbs
+cdff0535389a0eade476812c441acce4e4e1c6b8aec708f3aa32fdedcdcf2715  src/rt/predict/bindings.rs
+3c54e37d114c0a33ec87ff72e5a1a78575592c6c2d8dc574daef94b55deb6daf  src/rt/predict/elle_parity.rs
+2b2ed5137f51ae650cfee98b6d3639eeb44413c27913ddca6f198312c87dfb57  src/rt/predict/fixed.rs
+3cadeb5d5ba3db6e6e40989d37b188f49b77ee0242da07419c05b12b5b7c38e6  src/rt/predict/law.rs
+97fdfcdbc4748a68dd6548dd2a0c2dc1dd28c61b04dbf6c26240ddfa265c6da4  src/rt/predict/mod.rs
+38c3357f0a4658788a43c84b03f0f04203865efccc9d5c988553d64c8d531199  src/rt/predict/observe.rs
+966a5b33407d00b375ca1ff408e6636ad74419eb80c65871af4072cea3d6b7a7  src/rt/predict/operator.rs
+73611d360a28ad8bc75f66e3de54a62f179110f2b6fe4a9b813eccff25d51101  src/rt/predict/operator_tests.rs
+10a27feef04caa1ac6be482fa2669608ff3692aafcb389f41b7041d39ca9f3be  src/rt/predict/receipts.rs
+be0cdff5c834e52fe90300e9c30f62fd33c642e731b702d95d2fece42a5ea453  src/rt/predict/tests.rs

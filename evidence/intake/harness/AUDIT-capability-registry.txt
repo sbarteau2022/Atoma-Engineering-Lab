@@ -1,0 +1,573 @@
+Intake IR-C-HAR-01, slice (c): capability.rs, registry.rs, plugins.rs, map_plugin.rs. Stages I2, I3, I4.
+Source: sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+directory research-grade-harness/ (the pin written in sandbox/harness/MANIFEST.sha256, line 3).
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, rustc 1.97.0, cargo 1.97.0, c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0). The author of this
+audit wrote none of the source and has not written the refactor; R15 (independent review) is still owed for every line below.
+
+STATUS OF THE FIVE SLICES OF P5-01
+  (a) engine.rs, receipt.rs, gate.rs, mode.rs, session.rs, sqlite_sink.rs and the tests engine_n3.rs, implementation.rs: NOT in this file. Where this file
+      reads engine.rs, main.rs, mcp_client.rs or sqlite_sink.rs it does so only to say how the modules of this slice are called; those lines are cited, not audited.
+  (b) lanes.rs, mission.rs, runbook.rs: accepted, evidence/intake/harness/AUDIT-lanes-missions.txt.
+  (c) capability.rs, registry.rs, plugins.rs: DONE here. map_plugin.rs is added to this slice because it is the only user of plugins.rs apart from one test.
+  (d) mcp_client.rs, cpp-bridge/, build.rs: evidence/intake/harness/AUDIT-mcp-client.txt (same audit, separate record). Findings of this file that depend on the client's
+      behaviour say so and point to it.   (e) the rest: not yet.
+
+HOW LINE NUMBERS AND LABELS WORK
+  Every line number is against the unchanged copy of the source (sandbox/harness/<path>; the SHA-256 manifest was checked again for this audit with
+  `grep -v '^#' MANIFEST.sha256 | sha256sum -c`: 69 files OK, 0 mismatches). A path such as src/engine.rs means research-grade-harness/src/engine.rs. Quoted words
+  are from the cited line.
+  Labels: read = seen in the code at the cited line. derived = follows from the cited lines but was not executed. hypothesis = a guess the code does not settle
+  (none are used below). "run P<n>" after a label means the behaviour was also executed against the unchanged source by the probe program in Appendix A (inputs and
+  output reproduced there); P0 is the source's own binary run by hand.
+  Severity: S1 hides a wrong result or lets a false PASS stand. S2 makes a failure hard to act on, or a contract is dead or misleading. S3 hygiene.
+  Disposition: FIX (in the I7 refactor), ACCEPT (with reason), BLOCKS (the module cannot cross, or a gate cannot be claimed, until it is resolved), DOES NOT CROSS
+  (synthetic or canned, §0.4).
+
+SOURCE TESTS, AS FOUND (I2 requirement; the same run serves slices (c) and (d))
+  Command, in the sandbox copy, default features, CARGO_TARGET_DIR set outside the repository:   cd sandbox/harness && cargo test --no-fail-fast
+  Result: exit code 101. Per binary (copied from the output): lib 35 passed; the four src/bin binaries and the rgah binary 0 tests each; a14_run01 0 passed 1 failed;
+  build_345 10 passed; engine_n3 5 passed 3 ignored ("requires live N3 hardware gate"); implementation 8 passed; longtask_bench 0 tests (the file is gated by
+  #![cfg(feature = "synthetic-scaffold")], tests/longtask_bench.rs:1); map_plugin_live 0 tests (#![cfg(feature = "live-map-plugin")], tests/map_plugin_live.rs:1);
+  pressure 10 passed; doc-tests 0. Sum of the "test result" lines: 68 passed, 1 failed, 3 ignored. Final lines: "error: 1 target failed:" and "`--test a14_run01`".
+  The one failure: tests/a14_run01.rs:134-138 reads concat!(env!("CARGO_MANIFEST_DIR"), "/../CapabilityTreeSitter/capability-tree-manifest.json") and calls
+  .expect("vault manifest must be readable for RUN-01"); the output is "panicked at tests/a14_run01.rs:138:6 ... Os { code: 2, kind: NotFound, message: "No such file or directory" }".
+  The path is outside the copied directory. It is a missing input, not a defect found in the code under test. This test is the source's only test of the gate's
+  determinism, so what it would have shown is not determined here (see K6).
+  Tests that exercise this slice, all passing in that run: capability::tests::{loads_six_nodes_two_families, family_edges_acyclic_and_roots_have_no_incoming,
+  cycle_is_detected, unknown_endpoint_is_rejected, resolve_hit_and_miss, deny_unknown_names_tool_and_families, frozen_policy_denies_judge_family,
+  gate_admits_known_and_denies_unknown} (src/capability.rs:383-559); registry::tests::{registry_has_all_kinds, native_names_carry_no_vendor_or_path,
+  missing_entries_are_marked_not_live} (src/registry.rs:290-346); plugins_reversible_hot_swap (tests/build_345.rs:81-114); and, for the gate's use by the engine,
+  gate_denial_fails_packet_without_transport (tests/engine_n3.rs:188-238). map_plugin.rs has no test in this run: its only test is behind a feature (T4).
+
+==================================================================================================
+MODULE CONTRACTS (what each module does, inputs, outputs, invariants, failure modes)
+==================================================================================================
+
+src/capability.rs (560 lines): a manifest of named tools, a fixed graph of seven families, and the gate that says yes or no to a tool name.
+  Types: CapabilityNode {id, family, skill_path, source_root, digest: String} (:58-69, every field pub); CapabilityDag {nodes: Vec<CapabilityNode>,
+  edges: Vec<(String, String)>} (:73-77, pub); CapabilityGate {dag} (:339-341, pub). KNOWN_FAMILIES: seven names (:25-33). family_edges(): twelve fixed edges (:36-54).
+  CapabilityDag::load_from_manifest(&str) -> Result<Self, String> (:202-233): cuts the text into top-level {...} slices (split_objects, :161-197), reads four string
+  fields from each with a hand scanner (field, :101-157), sets id = category + "/" + last path segment of source_path, or of dest_path when that is empty (:213-219),
+  computes a digest (:220) and attaches the fixed edges (:229-232). The only error is "manifest object N missing field 'X'" (:206-212).
+  validate_dag(&self) -> Result<(), String> (:237-296): every node family and every edge endpoint must be in KNOWN_FAMILIES (:238-259), then Kahn's algorithm over the families.
+  resolve_tool(&str) -> Option<&CapabilityNode> (:300-312): trim, then the first node whose id equals it, then whose id leaf equals it, then whose skill_path equals it, then
+  whose skill_path leaf equals it. deny_unknown(&str) -> String (:316-327): a text that names the tool and the sorted, de-duplicated families. CapabilityGate::admit(&str) ->
+  Result<&CapabilityNode, String> (:354-358) is resolve_tool, or deny_unknown as the Err. check_mutation (the function at :81-83; the methods at :330-332 and :360-362 call it) builds a default FrozenPolicyKernel and asks it.
+  Invariants it states: only tools named in the manifest are admitted; the family graph is acyclic and closed over seven families; "07-SecuritySandbox depends on all (policy gate)" (:20).
+  Which of these admit() enforces: the first only (K1). Failure modes: every error is a String; no panic except three HashMap unwraps (:273, :274, :285) that cannot fail (C1).
+
+src/registry.rs (347 lines): a fixed list of native-name entries, printed by one command.
+  Types: RegistryKind (7 variants, :17-26); RegistryEntry {native, current: String, kind, role: String, live: bool} (:28-39). registry() -> Vec<RegistryEntry> (:41-278) builds 31 entries
+  with a closure `add` (:43-51) from literals (run P6: 31 entries, 23 with live=true, 8 with live=false; run P0: `rgah registry` prints the same 31 lines). native_names() (:282-284).
+  Invariants it states (:1-13, :37): native names carry no vendor or path; an entry with `live: false` "stops a run at Step 0" (Y1: the code does not do this).
+  Inputs: none. Outputs: the same Vec on every call. Failure modes: none (no Result anywhere).
+
+src/plugins.rs (180 lines): a map of "plugins" (a name, a version, dependency names, provided names) with load, unload and swap, and a log of receipts.
+  Types: PluginSpec {name, version, depends_on: Vec<String>, provides: Vec<String>} (:11-19); PluginReceipt {plugin, op: String, inverse_held: bool, session_continued: bool} (:21-27);
+  PluginRegistry {active: HashMap<String, PluginSpec>, log: Vec<PluginReceipt>}, both fields pub (:30-33).
+  load(spec) (:52-71): Err if the name is active or if some dependency is neither an active plugin's name nor in its provides (deps_satisfied, :43-49); else insert and log "load".
+  unload(name) (:82-118): Err if some other active plugin lists as a dependency this name, or a capability that only this plugin provides (:88-104); else remove and log "unload".
+  swap(old, new_spec) (:122-173): Err if an active plugin that lists `old` by name as a dependency cannot be served by new_spec (:125-137); else remove old, load new, log; on a load failure
+  put old back and log "rollback" (:158-171). Nothing executes: a PluginSpec is data with no code or effect attached (U2).
+  Failure modes: Strings; no panic (C1).
+
+src/map_plugin.rs (61 lines): load and unload of one external server as a plugin.
+  MapPlugin::load(binary, root, registry) -> Result<(MapPlugin, PluginReceipt), String> (:22-50): requires absolute paths and that `binary` is a file (:27); spawns it through McpChild (:32-35);
+  calls list_tools and requires five quoted tool names in the raw reply line (:36-41); calls `map.health` (:42); registers a constant PluginSpec (:43-48). client_mut() hands out the raw client (:52-54).
+  unload(self, registry) (:56-60): registry.unload, then close the child. Failure modes: Strings.
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS
+==================================================================================================
+
+--- Capability gate (capability.rs) ----------------------------------------------------------------------------
+
+K1  S2  FIX   read, run P1, P3   admit() is a name lookup and nothing else; the family graph, the digest and the "policy gate" decide nothing.
+    resolve_tool compares the trimmed tool name with four strings per node (:301-311: "n.id == t", leaf of id, "n.skill_path == t", leaf of skill_path) and returns the first match.
+    It does not look at the arguments, the caller, the packet, the family, or the edges. validate_dag (:237-296), the only code that reads `edges`, is called by neither load_from_manifest (:202-233),
+    from_manifest (:348-352) nor admit (:354-358); its only callers are three unit tests (:416, :447, :461). Run P3: a manifest entry with category "99-Nope" loads and is admitted
+    (admit("evil") = Ok(99-Nope/evil)) while validate_dag on the same dag returns Err("unknown family endpoint '99-Nope' ..."). The header's "07-SecuritySandbox depends on all (policy gate)" (:20)
+    is therefore a comment: no family approves anything. Disposition: FIX: a capability is a typed grant (below, DIRECT ANSWERS); if a family order is wanted it is checked where the grant is made, or dropped.
+
+K2  S2  FIX   read, run P2   The name that was admitted is not the name that is executed.
+    admit() trims whitespace (:301) and falls back to leaf matches (:305, :311), so a different string can resolve to the node. The engine keeps only the yes or no, `gate.admit(&tc.tool).is_err()`
+    (src/engine.rs:96), and then sends the original string, `mcp.call(&tc.tool, &tc.args_json)` (src/engine.rs:111). Run P2: admit("  map.query ") and admit("map.query\n") are both Ok(03-AgenticRuntime/map.query).
+    "map.query\n" passes the engine's own prefix filter (src/engine.rs:88, starts_with("map.")) and would reach the server with the newline in the tool name. What a given server does with that name:
+    not determined (no server is in the sandbox). The audit sink stores the raw name (src/engine.rs:121), so the record names a tool the gate did not literally approve.
+    Disposition: FIX: admission returns the canonical tool id; the executed id is that id; a name that is not exactly an id is refused.
+
+K3  S1  BLOCKS (G-HAR-4)   read, run P8 (and P3b of AUDIT-mcp-client.txt)   Two ways a tool call is made or declared without passing the gate.
+    (1) McpChild::call is pub and takes no gate (src/mcp_client.rs:62). MapPlugin::client_mut returns the raw client (src/map_plugin.rs:52-54), and MapPlugin::load itself calls tools/list (:36) and
+    map.health (:42) without admit. Run P8: after a successful load, client_mut().call("map.dissolve", "{}") is accepted and the server's log shows the request; no gate is in the path, and map_plugin.rs
+    imports nothing from capability.rs (:3-5).
+    (2) The engine skips every tool call whose name does not start with "map." (src/engine.rs:88-90: "non-map tools keep the legacy path (caller appends it)"; nothing appends it). The call gets no admit, no
+    execution and no sink row, and a packet with at least one executed call is judged only on that call's output (src/engine.rs:171-179 fails a packet only when there is no output at all). AUDIT-mcp-client.txt
+    run P3b: a packet listing "map.query" and "shell.exec" passes with one tool_call row in the sink. Slice (a) owns the engine; the consequence for this slice is that "gate admits every call" is false.
+    G-HAR-4 wants every tool call in the audit export. Disposition: BLOCKS (G-HAR-4) until a call is either admitted and recorded or refused and recorded, whatever its name.
+
+K4  S2  FIX   read, run P2   The manifest loader accepts malformed input silently.
+    Run P2: "" and "garbage" load as Ok with 0 nodes (no error, no count check); a manifest cut off in the middle of its second entry loads as Ok with 1 node (the cut piece is dropped,
+    split_objects :161-197 only emits objects that close); a manifest wrapped as {"entries":[a,b]} loads as 1 node, the first (the whole text is one top-level object and field() reads the first occurrence of each key);
+    the same entry twice loads as 2 nodes with no error, and validate_dag on it is Ok. Only a missing field is an error (:206-212). The result for a truncated or wrapped manifest is a smaller grant set with no signal;
+    a gate with 0 nodes denies everything with "searched 0 nodes across 0 families" (:316-327), which does not say the manifest was empty. Disposition: FIX: a typed manifest, a count recorded in the receipt, errors on
+    trailing text, duplicate ids and unknown families.
+
+K5  S2  FIX   read, run P4   The hand scanner reads the first occurrence of a key anywhere in the entry, and reads bytes as characters.
+    field() searches the whole object slice for the key (:105-116, "First well-formed occurrence wins", :100), nested objects included. Run P4: an entry {"meta":{"category":"07-SecuritySandbox"}, ..., "category":"03-AgenticRuntime", ...}
+    loads with family 07-SecuritySandbox. Strings are copied one byte at a time with `out.push(c as char)` (:148-150), so UTF-8 becomes Latin-1 text: run P4, a manifest leaf "café" loads as id "03-AgenticRuntime/cafÃ©" and
+    admit("café") is denied. \u escapes are not decoded: an unknown escape keeps the backslash and the letter (:140-143). The doctrine that causes this ("NO serde_json anywhere in this crate", :9-13; Cargo.toml:18-20) is
+    the source's rule; ONE_MIND §3.2 allows JSON at an edge decoded once into typed IR, which this scanner is not. The failure direction here is deny (a mangled name never matches), except the family case, which is a wrong grant.
+    Disposition: FIX: decode the manifest once, in an edge crate, with a real parser, into typed IR.
+
+K6  S2  FIX   read, run P1   Which node answers depends on manifest order, and ambiguity is silent.
+    All four lookups use Iterator::find over the nodes in manifest order (:302-311). Run P1: two entries with the same leaf "x" in families 03 and 05 admit "x" to 03 when listed first and to 05 when listed second.
+    Nothing rejects two nodes with the same id or the same leaf. tests/a14_run01.rs describes itself as a "Tool Registry Determinism probe" (:2) but it builds one gate (:141) and asks it the same 94 inputs in one process
+    (:143-178); it cannot see an order effect or a difference between processes, and it needs a manifest that is not in the copy (:134-138), so it did not run here. What the real manifest would have shown: not determined.
+    Disposition: FIX: ids unique at load (error otherwise); resolution by exact id; the grant list sorted by id before it is digested.
+
+K7  S3  FIX   read, run P4   The digest is ambiguous and is read by nothing.
+    digest_of joins four fields with "|" and no length or escape (:92). Run P4: an entry with source_root "r|x" and dest_path "d", and an entry with source_root "x" and dest_path "d|r", give the same digest.
+    The digest is computed from the manifest's own fields at load (:220), so it cannot detect a changed manifest. No code outside the test at :402-408 reads it (grep `.digest` over src, tests, benches). Disposition: FIX: drop it,
+    or make it the SHA-256 of the skill file's bytes and compare it at admission.
+
+K8  S2  FIX   read, run P5   The frozen-policy hook is an exact match on four lowercase words, and no engine path asks it.
+    check_mutation builds FrozenPolicyKernel::default() (:82), whose test is `target == "judge"` and three more (src/policy_kernel.rs:22-33). Run P5: "Judge", "judge " and "judges" are allowed; "judge" and "receipt" are refused.
+    Callers: the `fpk-check` command (src/main.rs:123-132) and tests (tests/pressure.rs:156-157, capability.rs:519-535); nothing in engine.rs, mission.rs or the gate calls it. Targets are free strings.
+    Disposition: FIX: a closed enum of mutation targets, asked by the code that would mutate.
+
+K9  S2  FIX   read, run P3   Nothing in the crate decides where a manifest comes from, and any holder of the gate can add to it.
+    CapabilityGate::from_manifest is called only by tests (tests/engine_n3.rs:193, :259, :399, :478; tests/a14_run01.rs:141; capability.rs:380 in its unit tests); src/main.rs and src/bin/*.rs never build a gate (grep `from_manifest`,
+    `CapabilityGate`, `capab` in src/main.rs: no match). The engine functions that take a gate (src/engine.rs:74, :370, :504) are called from tests only (grep). So for a real run: who writes the manifest, who may change it, and when it is read:
+    not determined. The struct fields are pub (:339-341, :60-68, :74, :76): run P3 pushes a node whose digest is "not-a-digest" into gate.dag.nodes and admit() then returns Ok. Disposition: FIX: the grant list is built by one function
+    from a verified source and is immutable once handed to the executor.
+
+K10 S2  FIX   read   String-typed ids, a closed set typed as strings, errors as strings.
+    id, family, skill_path, source_root, digest, tool names and every error are String (:60-68, :202, :354). `family` is one of seven values (:25-33) and is checked only in validate_dag (K1). ONE_MIND §3.2 forbids stringly typed
+    ids or ops inside the boundary. Disposition: FIX (tool ids as digests, families as an enum, typed errors).
+
+--- Registry (registry.rs) -------------------------------------------------------------------------------------
+
+Y1  S2  DOES NOT CROSS   read, run P0, P6   The `live` flag is a literal that nothing reads, and the module promises a stop that does not exist.
+    The header says an entry marked `live: false` "stops a run at Step 0, with the entry named" (:11-13) and the field says "Whether it is verified live. False means Step 0 stops the run." (:37). The flag is set by a literal in each
+    add(...) call (23 of them `true`, 8 `false`; run P6) and its only reader is a println (src/main.rs:223-231; grep `.live` over src and tests: that line only). No code checks any entry, and no run is stopped at any step. The values read as
+    measurements ("verified live") and are constants, which is what §0.4 item 1 excludes from a shipped path. Disposition: DOES NOT CROSS as status data. In the rebuild an unavailable server is a typed hole that names its id and section.
+
+Y2  S2  DOES NOT CROSS   read   Three Policy entries are marked live and have no code behind them in this crate.
+    "frozen-kernel" with "kernel mutation refusals, checked before every run" (:243-247): FrozenPolicyKernel is asked only by `fpk-check` and tests (K8), not before a run. "go-no-go" with "brief, judges, tools, budgets, kernel, all present or no-go"
+    (:250-254): the go/no-go the crate has is dry_run, which validates the plan only (slice (b) M11). "abort" with "abort on judge failure, kernel violation, budget breach, or operator command" (:264-268): grep -i abort over src and tests,
+    outside registry.rs, has no match. Disposition: DOES NOT CROSS. The roles are statements of intent that G-HAR gates or holes can be written against.
+
+Y3  S3  FIX   read, run P6   The registry has no consumer inside a run, and its keys are strings that nothing keeps unique.
+    Consumers: `rgah registry` (src/main.rs:223-231) and the module's own tests (native_names is called only at registry.rs:323). The engine, mission and gate never read it. native and current are String (:30-32); uniqueness of native is
+    not enforced anywhere (the three tests, :290-346, do not check it); run P6 shows the 31 entries have 31 distinct names today. Disposition: FIX: ids as a closed enum or digests if a registry survives; otherwise drop.
+
+--- Plugins (plugins.rs) ---------------------------------------------------------------------------------------
+
+U1  S2  FIX   read, run P7   swap() checks dependents by name only, so a swap can leave a dependent with no provider.
+    unload() blocks on a dependent that lists a capability only this plugin provides (:93-95). swap() builds its `blocked` list from dependents that list the old plugin's name (:128: "d == old") and only then asks whether the new one
+    serves them (:129-132). A dependent that lists a capability name is never in the list. Run P7: "model" provides "infer"; "loop" depends on "infer"; swap("model", spec "model-bad" that provides nothing) returns Ok, "loop" stays active, and no
+    active plugin provides "infer". The one test that swaps (tests/build_345.rs:100-110) replaces a provider by one that provides the same capability, so the case is untested. Disposition: FIX: one dependency rule used by load, unload and swap.
+
+U2  S2  DOES NOT CROSS   read, run P7, P8   The receipts claim an inverse is held and a session continued; both are constants.
+    `inverse_held: true` and `session_continued: true` are written as literals in every receipt the module builds (:66-67, :110-111, :145-146, :166-167); the module header says "Unload fully undoes a plugin (inverse held by the runtime, not the plugin)"
+    (:3-4). PluginRegistry holds only `active` and `log` (:30-33): no inverse is stored anywhere, and unload is HashMap::remove (:105). A PluginSpec has no code, state or effect to undo (:11-19), and no session exists in the crate for it to continue.
+    Run P7 and P8 print receipts with both fields true. These are canned attestations (§0.4 item 1). Disposition: DOES NOT CROSS. If reversible plugins are wanted, the inverse is a value the runtime stores and a test exercises.
+
+U3  S2  FIX   read, run P7   The log does not record the order of events, records some twice, drops some, and nothing reads it.
+    load() pushes its own "load" receipt (:69); swap() then also extends the log with "swap_out" and "swap_in" (:155). Run P7: after the swap the log is [load:model, load:loop, load:model-bad, swap_out:model, swap_in:model-bad], so the new plugin is
+    logged as loaded before the old one is swapped out, and appears twice. On the failure path the swap_out receipt is built (:142-147) but never logged, while the old plugin was removed and restored (:141, :160-162); only "rollback" is logged (:169); run P7:
+    log [load:old, rollback:new]. swap() of a plugin that is not loaded takes no swap_out step and returns Ok([swap_in]) (:139): run P7 swap("ghost", ...) logs load:fresh, swap_in:fresh. `log` is read by no code in the crate (grep `.log`). Disposition: FIX: one receipt per
+    step, appended in the order the steps happen, by one function, and read by the replay.
+
+U4  S3  FIX   read, run P7 (six processes)   HashMap order reaches an error text.
+    The dependent lists in the unload and swap errors are collected from `self.active.values()` (:88-98, :125-134) and printed with {:?} (:100-103, :136). Run P7 with four dependents, six separate processes: six different orders of ["d1","d2","d3","d4"].
+    The decision (refuse) does not change; the text does. A receipt that stores that text would not replay byte for byte (G-HAR-2). Disposition: FIX: sort, or keep the plan order.
+
+U5  S3  FIX   read   Unread fields, mixed namespaces, string ids.
+    PluginSpec.version is read by nothing (grep `.version` finds only unrelated types). `depends_on` is matched against both plugin names and provided capability names with plain equality (:44-47, :76), so a capability and a plugin that share a name satisfy each other.
+    op is a String with the legal values in a comment (:24). PluginRegistry is used by one test (tests/build_345.rs:83) and MapPlugin; neither the engine nor main.rs reaches it (grep). Disposition: FIX in the rebuild, typed op, typed ids.
+
+--- Map plugin (map_plugin.rs) ---------------------------------------------------------------------------------
+
+W1  S1  BLOCKS (G-HAR-1)   read, run P8   load() accepts any process that answers two lines in the right shape, and registers constants it did not get from that process.
+    The doc says it registers "only after the separate executable advertises both map and KV tools and returns a receipted health response" (:20-21). The check of "advertises" is `listed.contains("\"map.ingest\"")` and four more (:36-41) on the whole raw reply
+    line, which McpChild::list_tools accepts if it contains "tools" and no "error" (src/mcp_client.rs:115). Run P8: a server whose reply has "tools":[] and the five names in an unrelated array "unrelated":[...] loads (Ok, op=load). The "receipted health response" is
+    McpChild::call's check (status not one of four words, a 64-hex field; X1 of slice (b), verified in AUDIT-mcp-client.txt) and its value is thrown away (`let _ = client.call("map.health", "{}")?`, :42). The registered spec is a literal: name, version "0.1.0", provides
+    the five names (:43-48); run P8 shows version="0.1.0" and provides=5 for a stand-in that said nothing about its version. Disposition: BLOCKS (G-HAR-1) as far as "a plugin is live" is meant to be evidence; the rebuild pins the binary's SHA-256, parses tools/list, and records the server's own name and version.
+
+W2  S2  FIX   read, run P8   A failed unload leaves the registry saying the plugin is active and the server dead.
+    unload() runs registry.unload(...)? first (:57) and closes the child after it (:58). When the registry refuses (a dependent exists), the function returns at :57; `self` is dropped on return and McpChild's Drop kills the server (src/mcp_client.rs:128-132). Run P8: with a dependent
+    "consumer" registered, unload returns Err("cannot unload hyperbolic-map-nested-kv: dependents [\"consumer\"]"), registry.active still contains the plugin, and the server's pid is no longer alive. Disposition: FIX: close only after the registry accepted, and return the client to the caller on refusal.
+
+W3  S2  FIX   read   MapPlugin is reachable only from a test that needs a binary the source does not contain.
+    MapPlugin has no caller in src/ (lib.rs:75 re-exports it; main.rs and engine.rs do not use it). Its one test, tests/map_plugin_live.rs, is behind `#![cfg(feature = "live-map-plugin")]` (:1) and starts with
+    std::env::var("HYPERBOLIC_MAP_PLUGIN_BIN").expect(...) (:8); the binary is not in the source copy, so the success path of load() ran in no test of this audit. The probe's stand-in servers (Appendix A, fake_map.sh) are the only execution of load() recorded here;
+    they are shell scripts, not the plugin. The binary check is is_absolute and is_file (:27): no executable bit, no digest, symlinks followed (derived). Disposition: FIX in the rebuild: a test with a reference server written in the test crate (a deterministic oracle, §0.4 item 4), and the pinned digest.
+
+--- Feature gates named and classified -------------------------------------------------------------------------
+
+F1  S3  DOES NOT CROSS   read   synthetic-scaffold (Cargo.toml:13). Behind it: src/main.rs:2-3 (use rgah::bench), src/main.rs:133-140 (the `bench` subcommand prints "SCAFFOLD ONLY: synthetic benchmark output is not acceptance evidence", then runs bench::run_all()),
+    and the whole of tests/longtask_bench.rs (:1). Without the feature `rgah bench` prints "NO-GO: synthetic benchmark disabled; use a pre-registered live-model run" and exits 1 (src/main.rs:141-147; slice (b) ran it). A synthetic benchmark is excluded by §0.4 item 3.
+    No code of capability.rs, registry.rs, plugins.rs or map_plugin.rs is behind it. src/bench.rs itself is compiled in every build (src/lib.rs:3).
+F2  S2  FIX   read   live-n3 (Cargo.toml:11). Gates no source code: its only effect is to remove `ignore` from three tests in tests/engine_n3.rs (:247, :391, :466), which need the environment variable HYPERMIND_MCP_BIN (:249) naming the external server binary, which is not in the
+    source copy. These tests are the only ones in the crate that make the gate admit a call and the client accept a reply from a real server; with default features that path has no passing test (T1). The file's own header says they are ignored "unless HYPERMIND_MCP_BIN points at a
+    hypermind-mcp binary" (:2); the code ignores them unless the feature is on, and with the feature on and the variable unset they panic at :249. Not synthetic; a hardware or binary gate. Disposition: the rebuild carries an oracle executor in the test crate so the accept path runs in every CI.
+F3  S2  FIX   read   live-map-plugin (Cargo.toml:12). Gates tests/map_plugin_live.rs only (:1); see W3. Not synthetic; an external-binary gate.
+
+--- Test quality of this slice ---------------------------------------------------------------------------------
+
+T1  S2  FIX   read   src/capability.rs tests (:365-559). The eight tests call the real functions on an inline six-entry manifest (:370-377: input data, not a fake executor) and assert real outcomes: node count and families (:387-397), distinct 64-character digests (:402-408),
+    a cycle injected as an edge is detected (:440-454), an unknown endpoint is named (:457-469), hit and miss of resolve_tool (:472-488), the denial text (:491-512), the hook (:515-535), admit and deny (:538-559). Two assertions restate constants: that the roots
+    have no incoming edge and that 07 depends on the other six (:419-436) read the same fixed edges the code wrote. Not tested, which is why K1 and K4 to K7 are in the source: a manifest that is empty, truncated, wrapped, duplicated or has a nested key or non-ASCII text; two nodes with one leaf;
+    validate_dag after load; non-ASCII or whitespace names; any call through the engine's admit with an allowed tool (that is behind live-n3, F2). tests/a14_run01.rs: see K6.
+T2  S3  FIX   read   src/registry.rs tests (:286-346). registry_has_all_kinds (:290-308) and missing_entries_are_marked_not_live (:335-346) check literals the same file wrote; they cannot fail unless someone edits the list. native_names_carry_no_vendor_or_path (:310-333) checks a
+    real rule over the `native` strings. None checks `live` against anything.
+T3  S2  FIX   read   plugins.rs has no test of its own. tests/build_345.rs:81-114 is one happy path: load two plugins, unload is refused, swap a provider by one with the same capability, unload the dependent, unload of a missing name is refused. It asserts `receipts.is_ok()` (:108) and key presence
+    (:109-110); it does not read a receipt or the log, and has no failed swap and no capability-loss swap (U1, U3).
+T4  S2  FIX   read   map_plugin.rs has no default test (F3, W3). The test behind the feature asserts real outcomes against a real server (round trip, receipt present, rejected empty arguments and unknown tool, unload empties the registry, :14-38), which is the right kind of test and did not run.
+
+--- Items checked and found clean (so the certifier need not search) ----------------------------------------------
+
+C1  No `unsafe` in capability.rs, registry.rs, plugins.rs or map_plugin.rs (grep `unsafe`: none). Non-test unwraps: capability.rs:273, :274, :285 (HashMap lookups of endpoints that validate_dag inserted at :261-271, so they cannot fail, derived); plugins.rs:87 `unwrap_or_default()` on a missing plugin
+    (gives an empty list, then the function returns "not loaded" at :116). No `expect` or `panic!` outside tests.
+C2  No `let _ =` in capability.rs, registry.rs or plugins.rs. In map_plugin.rs one: the health reply is discarded at :42 (W1).
+C3  No clock, randomness or I/O in capability.rs, registry.rs or plugins.rs. The manifest text is a parameter; the module reads no file.
+C4  The gate's unknown-tool refusal is deterministic text: families are sorted and de-duplicated before they are joined (:317-319).
+C5  validate_dag's verdict does not depend on HashMap order: the HashSet and HashMap at :261-271 seed a queue whose pop order changes the order of visits but not the count `seen` (derived); the error strings of :240-258 come from Vec order.
+
+==================================================================================================
+DIRECT ANSWERS
+==================================================================================================
+
+What a capability is.
+  In capability.rs, a CapabilityNode (:58-69): a tool or skill name recorded as id = "<category>/<leaf>", with its family (the category string), the path it came from, and a digest of those fields. It names a tool; it carries no right, scope, holder, expiry or argument constraint.
+  In plugins.rs the word means a string in PluginSpec.provides or depends_on (:16-18). The two meanings do not meet: the plugin registry never consults a CapabilityGate and the gate never consults a PluginRegistry.
+How it is granted.
+  By being an entry in the manifest text passed to CapabilityGate::from_manifest (:348-352). There is no signature, no check of the skill file, no per-run or per-packet grant; the dag and its nodes are pub and can be extended by any holder (K9, run P3).
+  Which manifest a real run uses, and who writes it: not determined, because no code in the crate builds a gate outside tests (K9).
+How it is checked.
+  CapabilityGate::admit(tool) (:354-358): the tool string, trimmed, equals a node's id, the leaf of its id, its skill_path, or the leaf of its skill_path, first match in manifest order. Nothing else is checked at admission: not the family, not the edges, not the digest, not the arguments (K1, K2, K6, K7).
+Whether any call path bypasses the check.
+  Yes. (1) McpChild::call is pub and has no gate parameter; MapPlugin::client_mut exposes it, and MapPlugin::load makes two calls before any admit (K3, run P8). (2) Inside the engine, tool calls not named "map.*" are neither admitted nor executed nor recorded (K3, src/engine.rs:88-90), and the packet can still pass.
+  (3) The admitted name and the executed name can differ by whitespace or by leaf match (K2, run P2). The only gated path is execute_packet_n3's loop for names starting "map." (src/engine.rs:96), which is reachable from tests only (K9).
+Whether the registry is deterministic.
+  capability.rs: resolution is a pure function of the node list, but it depends on the order of that list and silently picks the first of several matches (K6, run P1); Kahn's verdict is order-independent (C5); the denial text is sorted (C4). Run P6, six separate processes: the SHA-256 over the node ids and digests of a two-entry manifest is
+  0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e in every process. Hashing: digests are SHA-256 over "family|id|skill_path|source_root" with no field separator escaping (K7); nothing hashes through HashMap's RandomState and the test's DefaultHasher is used on denial text in one process (tests/a14_run01.rs:116-118).
+  registry.rs: registry() builds a Vec in a fixed order from literals (:41-277). Run P6, six processes: the SHA-256 of the rendered 31 lines is b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369 in every process.
+  plugins.rs: not deterministic in its error text, because `active` is a HashMap and the dependent lists are built by iterating it (U4, run P7: six different orders in six processes). The decisions (Ok or Err) did not vary in the runs made.
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT (these four modules)
+==================================================================================================
+
+Module dependency graph (from the `use` lines and src/lib.rs:2-38):
+  capability.rs -> serde, sha2, hex (inside digest_of, :91-95), crate::policy_kernel (:82)
+  registry.rs   -> serde
+  plugins.rs    -> serde, std::collections
+  map_plugin.rs -> mcp_client (:3), plugins (:4)
+  engine.rs     -> capability (src/engine.rs:1), mcp_client (:4);   main.rs -> registry (src/main.rs:8, :224);   lib.rs declares all four (:6, :20, :24, :31) and re-exports three (:47-50, :75, :78)
+  No cycle. Consumers inside src/: the engine's live path takes a &CapabilityGate (src/engine.rs:74, :370, :504); main.rs prints the registry; nothing else reaches plugins.rs or map_plugin.rs. Of the four modules only the registry list is reachable from the command line.
+Concurrency: none. The gate and the registry are plain values; McpChild is used through &mut. The engine's "parallel" runner is a serial loop (src/engine.rs:518-572; slice (b), I3).
+Persistence: none. The manifest is a parameter, the plugin log is in memory and read by nothing (U3), the registry is rebuilt on every call. Crash behaviour: a crash loses the in-memory plugin set and log; the plugin server child is killed by Drop when the owner is dropped (src/mcp_client.rs:128-132) and is not found again.
+Determinism: see DIRECT ANSWERS. The one nondeterminism in this slice is the text order of plugin errors (U4).
+Coupling to the rest of the system (§3 of ONE_MIND): G-HAR-1 is touched by W1 (a plugin counted live on a one-line check) and by the gate's place in the engine path; G-HAR-4 by K3; G-HAR-2 by U3, U4 (a log that is not an ordered record cannot be replayed). G-HAR-3 does not apply (no module here reads model output).
+Fit with §3.6: "capability registry" and "MCP as the seam for tools" are the two phrases of §3.6 that this slice covers. What is worth carrying: the idea that a tool call is admitted by a check that is separate from the executor and answers with a named refusal; the hot-swap contract as a specification (dependents are checked, a failed swap
+  returns to the old set); the rule that native names carry no vendor. What is not: the manifest scanner, the family graph as written (it gates nothing), the registry's literals, the plugin receipts.
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION (these four modules)
+==================================================================================================
+
+capability.rs: Rust, rebuilt. Reason: the gate sits between the typed plan and the executor, both Rust in the harness crate (§3.6, P5-04, P5-05); it is a lookup over a few hundred typed ids plus the decision to refuse, with no performance need, and it must live in the same crate as the receipt type so that a PASS can only be built from an admitted call
+  (a C++ gate would need a C ABI and a second copy of the id type; a TypeScript gate would put the check in the front end). The manifest decoder is a separate part: JSON is allowed at the edge (§3.2), decoded once into typed IR, so the decoder belongs in the edge crate (om-server's side) and the gate sees only typed ids. Change of form: ids become fixed-size digests, the grant list is an immutable sorted
+  value, families become an enum or disappear, errors are typed (K1 to K10).
+registry.rs: not carried. The list of intended names can seed hole ids in §8.6; a literal table with a `live` flag is what §0.4 excludes. If a registry of tools survives, it is the grant list above.
+plugins.rs: Rust, rebuilt only if the harness needs hot-swappable executors; the design (dependency check on load, unload and swap; rollback to the prior set; one receipt per step) is worth keeping as a specification, the file is not (U1 to U5). A plugin that has an effect to undo needs an inverse stored by the runtime and a test of it.
+map_plugin.rs: Rust, rebuilt on the executor trait of P5-05 as one implementation of it: pin the binary's SHA-256, parse tools/list, record the server's own name and version, close only after the registry accepts (W1, W2). Python and a shell wrapper are excluded (R10, and a wrapper could not pin the child).
+The cpp-bridge and build.rs are in slice (d).
+
+==================================================================================================
+DISPOSITION SUMMARY (slice c)
+==================================================================================================
+  BLOCKS:         K3 (G-HAR-4: calls that are never admitted or recorded), W1 (G-HAR-1: a plugin is counted live on a one-line shape check).
+  DOES NOT CROSS: Y1 (literal live flags), Y2 (policy entries with no code), U2 (constant receipt claims), F1 (synthetic-scaffold).
+  FIX in I7:      K1 K2 K4 K5 K6 K7 K8 K9 K10, Y3, U1 U3 U4 U5, W2 W3, F2 F3, T1 T2 T3 T4.
+  ACCEPT:         none.
+  Finding counts: 28 findings: K1 to K10 = 10, Y1 to Y3 = 3, U1 to U5 = 5, W1 to W3 = 3, F1 to F3 = 3, T1 to T4 = 4. By severity: S1 = 2 (K3, W1), S2 = 20, S3 = 6 (K7, Y3, U4, U5, F1, T2).
+  Five clean checks (C1 to C5). No finding of the slice-(b) file is re-opened; X1 is verified in AUDIT-mcp-client.txt and enters this file through W1.
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAM (executed against the unchanged source; it is not part of the repository)
+==================================================================================================
+Method. A scratch crate outside the repository with `rgah = { path = "<worktree>/sandbox/harness" }`, `sha2` and `hex` as its dependencies (so the source is used unchanged), built with its own target directory
+(CARGO_TARGET_DIR outside the repository), run as `probe-c <dir of the stand-in scripts> <scratch dir>`. The source printed below is the whole program. P0 is not in it: P0 is the built source binary run by hand:
+  target/debug/rgah registry   -> exit 0, 31 lines; `grep -c live=true` = 23, `grep -c live=false` = 8; first line "route | atoma-tool-router | McpServer | route, search catalog, execute, lane.mint | live=true"
+  target/debug/rgah fpk-check  -> exit 0; "REFUSE judge -> FPK: judges immutable", "REFUSE safety ...", "REFUSE egress ...", "REFUSE receipt ...", "ALLOW other"
+Absolute paths of the audit machine are written <worktree> (the checkout that holds sandbox/harness) and <scratch> (the scratch directory) in the copies below; nothing else in them was changed.
+The stand-in servers of P8 are shell scripts. They are not a plugin, not a model and not a tool: each answers every request line with one fixed line, to show what MapPlugin::load accepts, not as a test of the harness.
+The digest in them is 64 times the letter a. fake_map.sh also records each request line to the file named by FAKE_LOG and its own pid to FAKE_PID.
+------------------------------------------------------------------------------------------------
+Stand-in servers (shell scripts, outside the repository):
+---- fake_map.sh
+#!/bin/sh
+# Stand-in for a map plugin server. Not a model and not a tool. It records each request line and answers every line
+# with one fixed line that lists the five tool names and carries status ok and a made-up 64-character digest.
+echo $$ > "$FAKE_PID"
+while read -r line; do
+  printf '%s\n' "$line" >> "$FAKE_LOG"
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"map.ingest"},{"name":"map.query"},{"name":"map.read_euclid"},{"name":"map.kv_store"},{"name":"map.kv_fetch"}],"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"}]}}'
+done
+---- fake_map_lie.sh
+#!/bin/sh
+# Advertises an EMPTY tools array; the five names appear only inside an unrelated array. Bare top-level status and digest.
+echo $$ > "$FAKE_PID"
+while read -r line; do
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"tools":[],"unrelated":["map.ingest","map.query","map.read_euclid","map.kv_store","map.kv_fetch"],"status":"ok","receipt_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+done
+------------------------------------------------------------------------------------------------
+Cargo.toml of the probe crate:
+[package]
+name = "probe-c"
+version = "0.0.0"
+edition = "2021"
+
+[dependencies]
+rgah = { path = "<worktree>/sandbox/harness" }
+sha2 = "0.10"
+hex = "0.4"
+------------------------------------------------------------------------------------------------
+src/main.rs of the probe crate (159 lines):
+------------------------------------------------------------------------------------------------
+use rgah::capability::{CapabilityGate, CapabilityNode};
+use rgah::plugins::{PluginRegistry, PluginSpec};
+use rgah::registry::{RegistryKind, registry};
+use rgah::MapPlugin;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::process::Command;
+
+fn entry(cat: &str, leaf: &str) -> String {
+    format!(
+        r#"{{"source_root":"r","source_path":"vault/{leaf}","category":"{cat}","dest_path":"d/{cat}/{leaf}"}}"#
+    )
+}
+fn manifest(es: &[(&str, &str)]) -> String {
+    format!("[{}]", es.iter().map(|(c, l)| entry(c, l)).collect::<Vec<_>>().join(","))
+}
+fn adm(g: &CapabilityGate, t: &str) -> String {
+    match g.admit(t) {
+        Ok(n) => format!("Ok({})", n.id),
+        Err(_) => "Err(denied)".into(),
+    }
+}
+fn spec(name: &str, deps: &[&str], prov: &[&str]) -> PluginSpec {
+    PluginSpec {
+        name: name.into(),
+        version: "1".into(),
+        depends_on: deps.iter().map(|s| s.to_string()).collect(),
+        provides: prov.iter().map(|s| s.to_string()).collect(),
+    }
+}
+fn ops(r: &PluginRegistry) -> Vec<String> {
+    r.log.iter().map(|x| format!("{}:{}", x.op, x.plugin)).collect()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let fake = args.get(1).expect("dir of fake scripts").clone();
+    let scratch = args.get(2).expect("scratch dir").clone();
+
+    println!("== P1 admit() takes the first manifest match; order of the manifest decides");
+    let g1 = CapabilityGate::from_manifest(&manifest(&[("03-AgenticRuntime", "x"), ("05-Verification", "x")])).unwrap();
+    let g2 = CapabilityGate::from_manifest(&manifest(&[("05-Verification", "x"), ("03-AgenticRuntime", "x")])).unwrap();
+    println!("order A,B admit(x)={}   order B,A admit(x)={}", adm(&g1, "x"), adm(&g2, "x"));
+
+    println!("== P2 duplicate entries; whitespace; wrapped manifest; garbage; truncation");
+    let one = entry("03-AgenticRuntime", "map.query");
+    let gd = CapabilityGate::from_manifest(&format!("[{one},{one}]")).unwrap();
+    println!("duplicate entry twice: nodes={} validate_dag={:?}", gd.dag.nodes.len(), gd.dag.validate_dag());
+    let g = CapabilityGate::from_manifest(&format!("[{one}]")).unwrap();
+    println!("admit(\"  map.query \")={}   admit(\"map.query\\n\")={}", adm(&g, "  map.query "), adm(&g, "map.query\n"));
+    let two = format!("{},{}", entry("03-AgenticRuntime", "a"), entry("03-AgenticRuntime", "b"));
+    let gw = CapabilityGate::from_manifest(&format!(r#"{{"entries":[{two}]}}"#)).unwrap();
+    println!("wrapped as an object with two entries: nodes={} ids={:?}", gw.dag.nodes.len(), gw.dag.nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>());
+    for (label, text) in [("empty text", String::new()), ("not json", "garbage".to_string())] {
+        println!("{label}: {:?}", CapabilityGate::from_manifest(&text).map(|g| g.dag.nodes.len()));
+    }
+    let trunc = format!("[{},{{\"source_root\":\"r\",\"sour", entry("03-AgenticRuntime", "a"));
+    println!("second entry cut off mid-key: {:?}", CapabilityGate::from_manifest(&trunc).map(|g| g.dag.nodes.len()));
+    let miss = r#"[{"source_root":"r","source_path":"vault/a","category":"03-AgenticRuntime"}]"#;
+    println!("entry without dest_path: {:?}", CapabilityGate::from_manifest(miss).map(|g| g.dag.nodes.len()));
+
+    println!("== P3 family and edges are not consulted by admit; validate_dag is not called by load or admit");
+    let gu = CapabilityGate::from_manifest(&manifest(&[("99-Nope", "evil")])).unwrap();
+    println!("family 99-Nope: load Ok, admit(evil)={}, validate_dag={:?}", adm(&gu, "evil"), gu.dag.validate_dag());
+    let mut gm = CapabilityGate::from_manifest("[]").unwrap();
+    println!("empty gate admit(map.query)={}", adm(&gm, "map.query"));
+    gm.dag.nodes.push(CapabilityNode {
+        id: "03-AgenticRuntime/map.query".into(),
+        family: "03-AgenticRuntime".into(),
+        skill_path: "p".into(),
+        source_root: "r".into(),
+        digest: "not-a-digest".into(),
+    });
+    println!("after pushing a node by hand (all fields are pub, digest \"not-a-digest\"): admit(map.query)={}", adm(&gm, "map.query"));
+
+    println!("== P4 hand scanner: nested key earlier in the entry; non-ASCII bytes");
+    let spoof = r#"[{"meta":{"category":"07-SecuritySandbox"},"source_root":"r","source_path":"vault/spoof","category":"03-AgenticRuntime","dest_path":"d/spoof"}]"#;
+    let gs = CapabilityGate::from_manifest(spoof).unwrap();
+    println!("entry whose real category is 03-AgenticRuntime: loaded family={}", gs.dag.nodes[0].family);
+    let ge = CapabilityGate::from_manifest(&manifest(&[("03-AgenticRuntime", "caf\u{e9}")])).unwrap();
+    println!("manifest leaf \"caf\\u{{e9}}\": node id={:?} admit(\"caf\\u{{e9}}\")={}", ge.dag.nodes[0].id, adm(&ge, "caf\u{e9}"));
+    let da = CapabilityGate::from_manifest(r#"[{"source_root":"r|x","source_path":"vault/k","category":"03-AgenticRuntime","dest_path":"d"}]"#).unwrap();
+    let db = CapabilityGate::from_manifest(r#"[{"source_root":"x","source_path":"vault/k","category":"03-AgenticRuntime","dest_path":"d|r"}]"#).unwrap();
+    println!("two entries with different source_root and dest_path, same digest: {}", da.dag.nodes[0].digest == db.dag.nodes[0].digest);
+
+    println!("== P5 frozen-policy hook is an exact string match");
+    for t in ["judge", "Judge", "judge ", "judges", "receipt", "mission"] {
+        println!("capability_check_mutation({t:?}) = {:?}", rgah::capability_check_mutation(t));
+    }
+
+    println!("== P6 registry(): what the list says, what reads it");
+    let r = registry();
+    let kinds = [RegistryKind::McpServer, RegistryKind::Tool, RegistryKind::Skill, RegistryKind::Hook, RegistryKind::Runbook, RegistryKind::Workflow, RegistryKind::Policy];
+    let per: Vec<String> = kinds.iter().map(|k| format!("{:?}={}", k, r.iter().filter(|e| &e.kind == k).count())).collect();
+    println!("entries={} live=true:{} live=false:{} {}", r.len(), r.iter().filter(|e| e.live).count(), r.iter().filter(|e| !e.live).count(), per.join(" "));
+    println!("live=false: {:?}", r.iter().filter(|e| !e.live).map(|e| e.native.clone()).collect::<Vec<_>>());
+    let mut names: Vec<&str> = r.iter().map(|e| e.native.as_str()).collect();
+    names.sort();
+    names.dedup();
+    println!("distinct native names={}", names.len());
+    let render: String = r.iter().map(|e| format!("{}|{}|{:?}|{}|{}\n", e.native, e.current, e.kind, e.role, e.live)).collect();
+    println!("sha256 of the rendered list (this process) = {}", hex::encode(Sha256::digest(render.as_bytes())));
+    let canned: String = {
+        let g = CapabilityGate::from_manifest(&manifest(&[("03-AgenticRuntime", "x"), ("05-Verification", "y")])).unwrap();
+        g.dag.nodes.iter().map(|n| format!("{}|{}\n", n.id, n.digest)).collect()
+    };
+    println!("sha256 of node ids and digests of a two-entry manifest (this process) = {}", hex::encode(Sha256::digest(canned.as_bytes())));
+
+    println!("== P7 PluginRegistry");
+    let mut reg = PluginRegistry::new();
+    let r0 = reg.load(spec("model", &[], &["infer"])).unwrap();
+    println!("load receipt: {:?}", r0);
+    reg.load(spec("loop", &["infer"], &["run"])).unwrap();
+    let sw = reg.swap("model", spec("model-bad", &[], &[]));
+    println!("swap model -> model-bad (provides nothing; loop depends on capability infer): ok={} active={:?}", sw.is_ok(), { let mut k: Vec<_> = reg.active.keys().cloned().collect(); k.sort(); k });
+    let still = reg.active.values().any(|a| a.provides.iter().any(|p| p == "infer"));
+    println!("some active plugin still provides infer: {}", still);
+    println!("log after that swap: {:?}", ops(&reg));
+    let mut reg2 = PluginRegistry::new();
+    let sw2 = reg2.swap("ghost", spec("fresh", &[], &[]));
+    println!("swap of a plugin that is not loaded: {:?} log={:?}", sw2.map(|v| v.iter().map(|r| r.op.clone()).collect::<Vec<_>>()), ops(&reg2));
+    let mut reg3 = PluginRegistry::new();
+    reg3.load(spec("old", &[], &[])).unwrap();
+    let sw3 = reg3.swap("old", spec("new", &["missing"], &[]));
+    println!("swap to a spec with an unsatisfied dependency: {:?} active={:?} log={:?}", sw3, { let mut k: Vec<_> = reg3.active.keys().cloned().collect(); k.sort(); k }, ops(&reg3));
+    let mut reg4 = PluginRegistry::new();
+    reg4.load(spec("base", &[], &["cap"])).unwrap();
+    for n in ["d1", "d2", "d3", "d4"] {
+        reg4.load(spec(n, &["cap"], &[])).unwrap();
+    }
+    println!("unload with four dependents: {:?}", reg4.unload("base"));
+
+    println!("== P8 MapPlugin with stand-in servers (shell scripts); registry after");
+    std::env::set_var("FAKE_LOG", format!("{scratch}/map.log"));
+    std::env::set_var("FAKE_PID", format!("{scratch}/map.pid"));
+    let _ = std::fs::remove_file(format!("{scratch}/map.log"));
+    let root = Path::new("/tmp");
+    let mut registry = PluginRegistry::new();
+    let (mut plugin, rec) = MapPlugin::load(Path::new(&format!("{fake}/fake_map.sh")), root, &mut registry).unwrap();
+    println!("load Ok: receipt={:?} registry version={:?} provides={:?}", rec, registry.active["hyperbolic-map-nested-kv"].version, registry.active["hyperbolic-map-nested-kv"].provides.len());
+    let direct = plugin.client_mut().call("map.dissolve", "{}");
+    println!("client_mut().call(\"map.dissolve\") with no gate in the path: {:?}", direct.map(|(s, b, _)| (s.len(), b)));
+    registry.load(spec("consumer", &["map.query"], &[])).unwrap();
+    let pid = std::fs::read_to_string(format!("{scratch}/map.pid")).unwrap().trim().to_string();
+    let un = plugin.unload(&mut registry);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let alive = Command::new("kill").arg("-0").arg(&pid).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    println!("unload with a dependent present: {:?}; plugin still in registry.active={}; server process {} alive={}", un, registry.active.contains_key("hyperbolic-map-nested-kv"), pid, alive);
+    println!("request lines the server saw:");
+    for l in std::fs::read_to_string(format!("{scratch}/map.log")).unwrap().lines() {
+        println!("  {}", l);
+    }
+    let mut registry = PluginRegistry::new();
+    match MapPlugin::load(Path::new(&format!("{fake}/fake_map_lie.sh")), root, &mut registry) {
+        Ok((p, rec)) => { println!("server with tools:[] and the names in an unrelated array: load Ok op={}", rec.op); drop(p); }
+        Err(e) => println!("server with tools:[]: Err({e})"),
+    }
+    println!("relative path: {:?}", MapPlugin::load(Path::new("fake_map.sh"), root, &mut PluginRegistry::new()).err());
+}
+------------------------------------------------------------------------------------------------
+Output of the run (49 lines; the pid in P8 differs from run to run):
+------------------------------------------------------------------------------------------------
+== P1 admit() takes the first manifest match; order of the manifest decides
+order A,B admit(x)=Ok(03-AgenticRuntime/x)   order B,A admit(x)=Ok(05-Verification/x)
+== P2 duplicate entries; whitespace; wrapped manifest; garbage; truncation
+duplicate entry twice: nodes=2 validate_dag=Ok(())
+admit("  map.query ")=Ok(03-AgenticRuntime/map.query)   admit("map.query\n")=Ok(03-AgenticRuntime/map.query)
+wrapped as an object with two entries: nodes=1 ids=["03-AgenticRuntime/a"]
+empty text: Ok(0)
+not json: Ok(0)
+second entry cut off mid-key: Ok(1)
+entry without dest_path: Err("manifest object 0 missing field 'dest_path'")
+== P3 family and edges are not consulted by admit; validate_dag is not called by load or admit
+family 99-Nope: load Ok, admit(evil)=Ok(99-Nope/evil), validate_dag=Err("unknown family endpoint '99-Nope' on node '99-Nope/evil'")
+empty gate admit(map.query)=Err(denied)
+after pushing a node by hand (all fields are pub, digest "not-a-digest"): admit(map.query)=Ok(03-AgenticRuntime/map.query)
+== P4 hand scanner: nested key earlier in the entry; non-ASCII bytes
+entry whose real category is 03-AgenticRuntime: loaded family=07-SecuritySandbox
+manifest leaf "caf\u{e9}": node id="03-AgenticRuntime/cafÃ©" admit("caf\u{e9}")=Err(denied)
+two entries with different source_root and dest_path, same digest: true
+== P5 frozen-policy hook is an exact string match
+capability_check_mutation("judge") = Err("FPK: judges immutable")
+capability_check_mutation("Judge") = Ok(())
+capability_check_mutation("judge ") = Ok(())
+capability_check_mutation("judges") = Ok(())
+capability_check_mutation("receipt") = Err("FPK: receipts immutable")
+capability_check_mutation("mission") = Ok(())
+== P6 registry(): what the list says, what reads it
+entries=31 live=true:23 live=false:8 McpServer=6 Tool=3 Skill=5 Hook=6 Runbook=4 Workflow=2 Policy=5
+live=false: ["master-skill", "tree-sitter", "top-mcp", "plugin", "skill", "hook", "tail", "delta-h-ablation"]
+distinct native names=31
+sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+== P7 PluginRegistry
+load receipt: PluginReceipt { plugin: "model", op: "load", inverse_held: true, session_continued: true }
+swap model -> model-bad (provides nothing; loop depends on capability infer): ok=true active=["loop", "model-bad"]
+some active plugin still provides infer: false
+log after that swap: ["load:model", "load:loop", "load:model-bad", "swap_out:model", "swap_in:model-bad"]
+swap of a plugin that is not loaded: Ok(["swap_in"]) log=["load:fresh", "swap_in:fresh"]
+swap to a spec with an unsatisfied dependency: Err("swap failed, rolled back: unsatisfied deps for new: [\"missing\"]") active=["old"] log=["load:old", "rollback:new"]
+unload with four dependents: Err("cannot unload base: dependents [\"d4\", \"d1\", \"d2\", \"d3\"]")
+== P8 MapPlugin with stand-in servers (shell scripts); registry after
+load Ok: receipt=PluginReceipt { plugin: "hyperbolic-map-nested-kv", op: "load", inverse_held: true, session_continued: true } registry version="0.1.0" provides=5
+client_mut().call("map.dissolve") with no gate in the path: Ok((99, true))
+unload with a dependent present: Err("cannot unload hyperbolic-map-nested-kv: dependents [\"consumer\"]"); plugin still in registry.active=true; server process 27868 alive=false
+request lines the server saw:
+  {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+  {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"map.health","arguments":{}}}
+  {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"map.dissolve","arguments":{}}}
+server with tools:[] and the names in an unrelated array: load Ok op=load
+relative path: Some("plugin binary must be a file and binary/root paths must be absolute")
+------------------------------------------------------------------------------------------------
+Six more processes, same binary, only the two hash lines of P6 and the dependent list of P7 kept
+(for i in 1 2 3 4 5 6; do probe-c <fakes> <scratch> | grep -E '^unload with four|^sha256' | sed "s/^/process $i: /"; done):
+------------------------------------------------------------------------------------------------
+process 1: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 1: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 1: unload with four dependents: Err("cannot unload base: dependents [\"d4\", \"d3\", \"d1\", \"d2\"]")
+process 2: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 2: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 2: unload with four dependents: Err("cannot unload base: dependents [\"d3\", \"d4\", \"d1\", \"d2\"]")
+process 3: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 3: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 3: unload with four dependents: Err("cannot unload base: dependents [\"d4\", \"d2\", \"d1\", \"d3\"]")
+process 4: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 4: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 4: unload with four dependents: Err("cannot unload base: dependents [\"d1\", \"d4\", \"d2\", \"d3\"]")
+process 5: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 5: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 5: unload with four dependents: Err("cannot unload base: dependents [\"d1\", \"d2\", \"d4\", \"d3\"]")
+process 6: sha256 of the rendered list (this process) = b80fa5d555ac43cb5a0f188cd9db2f67afb9c84633c0f67f07b01e4a4d829369
+process 6: sha256 of node ids and digests of a two-entry manifest (this process) = 0989bba7b1495e920b4f0f1fe94793dc38d6cd7869c2d9d95e8f049f949e7c3e
+process 6: unload with four dependents: Err("cannot unload base: dependents [\"d2\", \"d4\", \"d3\", \"d1\"]")

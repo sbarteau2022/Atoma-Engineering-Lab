@@ -1,0 +1,48 @@
+REVIEW (R15): regulator source intake, record IR-C-REG-01
+Reviewer: the engine thread. Author of the reviewed text: a separate builder agent. The reviewer
+did not edit the reviewed files.
+
+PART 1  2026-12-13  Stages I1 to I4, the prediction operator of src/rt/predict: ACCEPTED
+
+Source: Rust-TS-Tokio-Inference-Engine at e2ef7dc5245bcd00abdec78bacff4f7a006b8f55 (clone clean).
+Files: sandbox/regulator/ (12 files with MANIFEST.sha256: ten .rs files of src/rt/predict, the
+receipt schema, and the Elle parity fixture that elle_parity.rs includes at compile time, 3.9 MB)
+and evidence/intake/regulator/AUDIT.txt (1,336 lines, 37 findings: 10 S1, 14 S2, 13 S3).
+
+Checked by the reviewer:
+- Manifest: sha256sum -c gives 12 OK in the builder's tree.
+- Seventeen citations read against the source at the pinned commit, seventeen correct:
+  law.rs:15 (ASYM_RHO = 0.10), :22 and :24 (CONVICTION_ATR_N and TRIM_MIN_FRACTION kept), :39-45
+  (both in the frozen digest text), :72-73 (weight to [0,1], non-finite z to 0); operator.rs:52-74
+  (Reading is a status and two integer caps), :120 (cap floor of 1), :150-157 (admit and release
+  discard state and write nothing); rt/mod.rs:124-125 (module behind the feature rt-predict);
+  Cargo.toml:17 (the feature is empty and off) and :28 (metal 0.33 unconditional);
+  scheduler.rs:1360 (plans built with no drafts); abi.rs:308 (accepted_drafts exists in the ABI);
+  receipts.rs:242, 244, 296, 297, 300 (five unsafe sites).
+- grep of the twelve files for a free-energy quantity: no hit. No 0.953 in the code.
+
+Not re-run by the reviewer: the builder's probes P1 to P13, the 38 source tests through the
+out-of-crate harness, the mutation probe, the Elle TypeScript vectors. They are reported with
+their programs in the audit's appendices and are reproducible from them.
+
+Form: 492 lines of the audit are longer than 110 columns. Not a cause to reject; noted.
+
+What the audit establishes, for stages I5 to I7:
+- The source is the kappa half only. No free energy F is computed in it, nothing consumes its
+  output, and by default it is not compiled. The plan's regulator (§3.6) is therefore BUILT, with
+  the conviction law carried unchanged and proven by the Elle parity fixture.
+- Carried unchanged: law.rs (asym_logodds_v1, rho 0.10, z_max 3, the Q32.31 control path),
+  fixed.rs, the Wilder level of observe.rs, the parity test and its fixture.
+- Rebuilt: receipts (no chain, a wall-clock value inside the digest, state that cannot be
+  restored, five unsafe sites against the workspace's forbid), the verdict type (an enumerated
+  plan choice, G-REG-5), persistence and replay (G-REG-1), the drift estimator and the rho
+  estimator (G-REG-2, PR-REG-1), shadow mode, the F ledger.
+- Does not cross as evidence: every number produced on generated streams or synthetic price paths.
+
+Rulings made by the reviewer on engineering grounds (recorded in ONE_MIND §3.6):
+- Receipts use the workspace's canonical typed encoding with a hash chain, no FlatBuffers and no
+  unsafe. Measured durations are recorded beside the digest, never inside it.
+- admit and release are logged events, so a log replays to the same state.
+Put to the owner (ONE_MIND §13): what F is made of (Q18); whether Amendment A1.6's "discard" of
+the trading constants overrides the frozen digest that still contains them, and whether the
+throttle acts on the Strained band or in proportion (Q19).

@@ -58,3 +58,50 @@ Note for readers of both audit files: slice (b) cites src/<file> meaning
 sandbox/harness/research-grade-harness/src/<file>.
 Both slices reach the same central finding independently (H1 here, M1 in slice b): a prior-receipt
 text file with hand-written PASS lines is accepted by `resume` with no executor run.
+
+PART 3  2026-12-13  P5-01 slice (e), regulator and self-improvement parts and the survey of the rest: ACCEPTED
+File: evidence/intake/harness/AUDIT-regulator-rsi.txt (1,067 lines; 77 findings: S1 21, S2 41, S3 15;
+6 BLOCKS, 14 DOES NOT CROSS; probes P0 to P16 reproduced in its appendix).
+Eleven citations read against the sandbox copy, eleven correct: fep.rs:22 (beta 1.0), :50-52 (the
+bound adds nats and beta times joules), :127 (complexity is |change| times precision, not a
+divergence); active_inference.rs:72 (efe = -pragmatics - 0.5 epistemic); rsi.rs:92-107 (promote
+takes three caller booleans), :314-315 (both security arguments literal 1.0), :375 (real_probe:
+true, a literal); engine.rs:114-115 (energy = wall seconds plus tokens times 0.0005, called
+"Measured"); bin/rg_n3_wire.rs:169 (the acceptance line is a literal string) and its imports (std
+only); engine.rs:1-8 (no fep import). A search of src, tests and benches for "kappa" and
+"conviction" finds nothing, as the audit says.
+Not re-run by the certifier: the probes, and the forced long-task test the audit reports failing
+(0 of 39), which contradicts the VERIFIED rows of the source's LONGTASK-BENCH-RESULTS.md.
+
+What it settles (the certifier's reading):
+- Nothing here is a free-energy regulator in the plan's sense. F is a sum of nats and joules that
+  no engine path computes; "active inference" is a sort of caller-supplied numbers that no engine
+  path calls; the kappa automaton was never ported into this tree. om-regulator is built from the
+  conviction law of Rust-TS-Tokio-Inference-Engine src/rt/predict (its own intake) and from §3.6,
+  not from this code.
+- Energy figures of this source are constants times counts and are never quoted as measurements.
+- Self-improvement certifies itself and cannot revert: G-HAR-5 and G-REG-4 need a new ledger.
+- Carried as ideas only: the four deterministic judge predicates, and evolution.rs's Pareto, prune
+  and noise-band functions.
+
+PART 4  2026-12-13  P5-01 slices (c) and (d), capability and registry, MCP client: ACCEPTED
+Files: evidence/intake/harness/AUDIT-capability-registry.txt (573 lines, 28 findings, 2 S1) and
+AUDIT-mcp-client.txt (564 lines, 26 findings, 6 S1), each with its probes in an appendix.
+Ten citations read against the sandbox copy, ten correct: mcp_client.rs:84-96 (status is a deny
+list of four words; has_receipt is all that is asked of the digest), :175-178 (64 hex characters,
+nothing recomputed), :65 (the request is built by text splicing); engine.rs:88-90 (a tool not
+named "map." is skipped), :125 (the literal "present" is stored); map_plugin.rs:36-48 (load
+accepts a listing that contains the five names, discards the health reply, registers literals);
+capability.rs:300-312 (resolution by trimmed name, first match in manifest order; the function at
+those lines is resolve_tool, which admit calls); validate_dag is called at :416, :447, :461 only,
+all tests; plugins.rs:128 (dependents checked by name), :66-67 (inverse_held and session_continued
+are literal true).
+Not re-run by the certifier: the probes.
+
+With this part the intake stages I1 to I4 of record IR-C-HAR-01 are complete for all five slices.
+What the five audits say together, for stages I6 and I7: the engine, receipts, MCP client,
+capability gate, judges registry and self-improvement ledger are REBUILT; the plan and packet
+shapes, the four judge predicates and the chain idea of the session log are carried as designs;
+the regulator comes from another source. A rebuilt MCP client needs a pinned executor identity, a
+typed parse with matching ids and an allow-list of statuses, a digest computed by the harness
+over the bytes it saw, write-ahead audit rows including refusals and skips, and a deadline.

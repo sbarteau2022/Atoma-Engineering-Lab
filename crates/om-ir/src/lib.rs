@@ -8,5 +8,6 @@ pub mod error;
 pub mod harness;
 pub mod model;
 pub mod substrate;
+pub mod text;
 
 pub use error::{HoleId, OmError};

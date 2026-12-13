@@ -32,6 +32,7 @@
 pub mod registry;
 pub mod resolve;
 pub mod rule;
+pub mod tokenizer;
 
 pub use registry::{KernelClass, KernelSet, KernelSetId, SubstrateClass, REGISTRY};
 pub use resolve::{
@@ -40,3 +41,4 @@ pub use resolve::{
     Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS,
 };
 pub use rule::{Evidence, RuleId};
+pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-transduce = { path = "../om-transduce" }
