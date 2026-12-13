@@ -1,0 +1,28 @@
+# Output of: cd <outside copy of sandbox/harness/research-grade-harness> && CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-sandbox cargo test --locked --test audit_probes_a -- --nocapture --test-threads=1
+# rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05), darwin arm64, 2026-12-13
+
+running 10 tests
+test probe_h10_identical_retry_and_missing_fail_receipt ... H10 escalated=["a"] attempts=2 receipts=[(2, "ESCALATE")] sink=["tool_call::", "verdict:a:FAIL", "tool_call::", "verdict:a:FAIL"]
+ok
+test probe_h14_session_hash_ambiguity ... H14 922e16dd4d857cfd1f182ca64665c83c71018cdb85bd7d7443ee910e49ab45fd 922e16dd4d857cfd1f182ca64665c83c71018cdb85bd7d7443ee910e49ab45fd
+ok
+test probe_h15_sink_payload_ambiguity ... H15 93b5b1c1f58a6e1cb5198e9a4f842dcffa73c48d602e55d8cc98b284f76ceb3c 93b5b1c1f58a6e1cb5198e9a4f842dcffa73c48d602e55d8cc98b284f76ceb3c tools="a|b" "a"
+ok
+test probe_h15_uncovered_columns ... H15 columns verify=Ok(1) ok=true dt_ns=99
+ok
+test probe_h16_truncated_tail_verifies ... H16 events=2 verify_chain=None
+ok
+test probe_h17_empty_key_once_only ... H17 second empty-key insert: Err("insert: UNIQUE constraint failed: events.idempotency_key")
+H17 same key twice: seq 1 then 1; stored outcome of seq 1 = PASS
+ok
+test probe_h21_gate_message_misleads ... H21 ["coverage 0.95 < theta 0.80", "missing term: alpha"]
+ok
+test probe_h8_diamond_skips_unrun_packet ... H8 escalated=["A", "B"] skipped=["C", "C", "D"] receipts=2
+ok
+test probe_h9_parallel_dependent_unreported ... H9 failed=["a"] skipped=[] passed=[] escalated=[] b_status=Pending
+ok
+test probe_h9_sequential_transitive_dependent_unreported ... H9 sequential escalated=["A"] skipped=["B"] c_status=Pending
+ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

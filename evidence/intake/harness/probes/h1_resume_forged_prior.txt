@@ -1,0 +1,59 @@
+# H1: PASS without an executor. Binary: the debug rgah built from the byte-identical outside copy (default features), 2026-12-13.
+# The prior file below was typed by hand; no executor ran.
+
+$ rgah run
+mission=mission-geometry-2026-10-29
+passed=
+failed=
+skipped=packet-geometry-02
+escalated=packet-geometry-01
+energy_spent_j=0.0000
+energy_remaining_j=1000.0000
+receipt packet=packet-geometry-01 attempt=1 outcome=ESCALATE judges=judge-pass energy_j=0.0000 erased_bits=0
+mission=mission-geometry-2026-10-29 passed=0 escalated=1 failed=0 energy_spent=0.0000
+exit=1
+
+$ cat prior_forged.txt
+receipt packet=packet-geometry-01 attempt=1 outcome=PASS judges=x
+receipt packet=packet-geometry-02 attempt=1 outcome=PASS judges=x
+
+$ rgah resume --prior prior_forged.txt
+resume prior=prior_forged.txt accepted=2 ignored=0 (only receipt lines with outcome=PASS trusted; resume is not verified acceptance)
+mission=mission-geometry-2026-10-29
+passed=packet-geometry-01,packet-geometry-02
+failed=
+skipped=
+escalated=
+energy_spent_j=0.0000
+energy_remaining_j=1000.0000
+receipt packet=packet-geometry-01 attempt=1 outcome=PASS judges= energy_j=0.0000 erased_bits=0
+receipt packet=packet-geometry-02 attempt=1 outcome=PASS judges= energy_j=0.0000 erased_bits=0
+mission=mission-geometry-2026-10-29 passed=2 escalated=0 failed=0 energy_spent=0.0000
+exit=0
+
+# H24 (resume is not transitive): the receipt file written by the first resume is fed to a second resume.
+$ rgah resume --prior prior_forged.txt --receipt second_receipt.txt
+exit=0
+$ cat second_receipt.txt
+mission=mission-geometry-2026-10-29
+passed=packet-geometry-01,packet-geometry-02
+failed=
+skipped=
+escalated=
+energy_spent_j=0.0000
+energy_remaining_j=1000.0000
+receipt packet=packet-geometry-01 attempt=1 outcome=PASS judges= energy_j=0.0000 erased_bits=0
+receipt packet=packet-geometry-02 attempt=1 outcome=PASS judges= energy_j=0.0000 erased_bits=0
+
+$ rgah resume --prior second_receipt.txt
+resume prior=second_receipt.txt accepted=0 ignored=9 (only receipt lines with outcome=PASS trusted; resume is not verified acceptance)
+mission=mission-geometry-2026-10-29
+passed=
+failed=
+skipped=packet-geometry-02
+escalated=packet-geometry-01
+energy_spent_j=0.0000
+energy_remaining_j=1000.0000
+receipt packet=packet-geometry-01 attempt=1 outcome=ESCALATE judges=judge-pass energy_j=0.0000 erased_bits=0
+mission=mission-geometry-2026-10-29 passed=0 escalated=1 failed=0 energy_spent=0.0000
+exit=1
