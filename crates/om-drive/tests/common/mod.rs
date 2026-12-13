@@ -12,8 +12,8 @@ use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, MathClass, NumericProfile, WeightFormat,
 };
 use om_ir::model::{
-    Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription, Origin,
-    Position, RopeLayout, RopeOrigin, RotaryPairs, Span,
+    Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
+    ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
 use om_ir::text::{
     AddedToken, Merge, ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern, Template,
@@ -167,6 +167,8 @@ fn attention() -> LayerDescription {
             head_dim: 8,
             scale: 1.0 / (8.0f32).sqrt(),
             position: Position::Rope {
+                kind: RopeKind::Default,
+                fraction: 1.0,
                 pairs: RotaryPairs {
                     dims: 8,
                     freq_dims: 8,
@@ -206,6 +208,8 @@ pub fn model() -> ModelDescription {
         tppe: None,
         injections: vec![],
         feature_levels: 0,
+        numerics: ModelNumerics::UNKNOWN,
+        experts: Fact::NotApplicable,
     }
 }
 
@@ -275,6 +279,8 @@ pub fn dense_model() -> ModelDescription {
         tppe: None,
         injections: vec![],
         feature_levels: 0,
+        numerics: ModelNumerics::UNKNOWN,
+        experts: Fact::NotApplicable,
     }
 }
 

@@ -315,3 +315,44 @@ write the per-family reference-default table. D13 open part: the owner's call on
 weights at attach. New small items: record or cite the :855/:857 global-geometry fallbacks;
 intel.rs theta line under future per-family defaults; `intel --help`; repeated-flag rule.
 None of these is a wrong description on an input read.
+
+
+==================================================================================================
+PART 4. GEOMETRY, NUMERIC AND ELEMENT-TYPE FACTS (branch facts-geometry), 2026-12-13: ACCEPTED
+==================================================================================================
+Author: a separate builder agent (commits 5235e16, eea1004, 1cd09ee). Reviewer: the engine thread.
+The reviewer did not edit the reviewed code; it applied the author's own patch to om-engine-sys
+test literals (8791f8e) because the builder had been told not to edit that crate.
+
+What it is: ModelFacts and ModelDescription now carry hidden size, norm epsilon, logit softcap,
+tied embeddings, rope scaling, the weight format (dense, affine, affine with per-module
+overrides and a digest of the overrides), and per layer the query heads, attention scale, rotary
+kind and fraction, and expert count and top-k. Floats follow rule F32-1 (nearest f64 of the
+decimal text, then to f32, carried as bits). om_core::Identity::attach now succeeds on a real
+configuration plus weight headers and refuses a configuration without weight files, naming
+element_types.weights under H-DISCOVER-01.
+
+Checked by the reviewer (linux x86_64):
+- fmt clean, clippy --workspace --all-targets -D warnings clean, 835 passed and 17 ignored on
+  the first submission, 852 with the tokenizer files and --include-ignored (both run, not summed).
+- Reviewer mutant 1 (expert count encoded where top-k belongs): caught by two tests.
+- Reviewer mutant 2 (low bit of top-k cleared in the encoding): SURVIVED, every fixture used
+  even values. Finding F2, fixed in 1cd09ee by a test over odd values with digests from an
+  independent encoder.
+- Finding F1: the table of family defaults (NUMERIC_FAMILIES) cited transformers "main" with no
+  commit. Fixed in 1cd09ee: pinned to huggingface/transformers 70d0fc7446415764ff5161cdc45bfe3d8a7995a2,
+  each entry carries the file's sha256, and a unit test requires both. The author reports the
+  pinned files byte-identical to the first read. The reviewer did not re-fetch them.
+
+Stated limits:
+- A family default is the upstream configuration class's default for a key the checkpoint leaves
+  out. It is recorded as a convention in the description, never as a fact read from the
+  checkpoint, and a family not in the table gets Unknown.
+- No real weight file and no real Qwen3.5-0.8B config.json exist in the cloud session. The
+  configurations are the five extracts in crates/om-discover/testdata; the safetensors headers
+  in the tests are hand-built to the format and labelled so. The strict shape-against-config
+  check has not met a real MLX checkpoint. Owed on the M1: om-server intel --model on both
+  Qwen3.5-0.8B folders and om-core's real_model test with the tokenizer folder.
+- Geometry and identity encodings changed, so their digests changed; none was recorded as
+  evidence before, and the weights digest is unchanged.
+- om-intel's candidate rules do not read the new facts yet.

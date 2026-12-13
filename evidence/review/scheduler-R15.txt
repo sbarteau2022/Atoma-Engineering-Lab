@@ -42,3 +42,52 @@ One real defect found and fixed by the builder during the work: the decision dec
 bytes per eviction victim where the encoder writes 43.
 Owed: the driver (the engine binding now exists in om-engine-sys), then the regulator attached
 to the four decision points in shadow mode.
+
+
+PART 2  2026-12-13  The driver, crates/om-drive, with the regulator at the four decision points: ACCEPTED
+
+Author: a separate builder agent (branch sched-driver, commits c28b82e, bbb5b10, b9b5552). The
+reviewer did not edit the reviewed code; the one integration edit is named below.
+
+What it is: a synchronous single-owner Driver (no async runtime) that feeds the planning core,
+runs each plan on the engine through om-engine-sys, writes the core step and request receipts,
+and asks the regulator at admission, take, evict and preempt. A std-thread front (Service,
+ServiceHandle, TokenStream) gives bounded ingress with typed backpressure; a dropped stream
+sends a cancel down the same ordered ingress. A run ends as four logs (inputs, decisions, core,
+regulator) and a 316-byte manifest that binds their heads, the identity, both policy digests, the
+mode and the tick length. verify_run checks the manifest digest, decodes every log against its
+head, re-runs the input log on a fresh engine with the regulator replaying its logged tape, and
+compares the decision log receipt by receipt.
+
+Checked by the reviewer (linux x86_64, branch merged with main):
+- cargo fmt clean, clippy --workspace --all-targets -D warnings clean, 824 passed, 15 ignored
+  (796 before; 27 new in om-drive, 1 in om-engine-sys). Source scan: forbid(unsafe_code), no
+  todo, no JSON, no async.
+- Two reviewer mutants in verify_run (skip the regulator-mode check; skip the counts check):
+  each caught by the_other_manifest_fields_are_checked_against_the_logs.
+- The author's 13 caught mutants and 4 survivors were read. The survivors are a guard the type
+  already enforces (M01) and compares made redundant by the head chains (M15, M18); accepted
+  as defensive.
+- Not written: an independent probe program outside the test suite.
+
+G-REG-5 on the reference engine (the author's figures, test greg5.rs, passing here): 14 requests,
+21 admissions, 7 preemptions; tokens identical in Off, Shadow and Acting; Off and Shadow decision
+logs byte-identical; 65 steps in Off and Shadow, 311 in Acting.
+
+Accepted additive changes outside the crate: Engine::run_detailed in om-engine-sys (per-sequence
+statuses kept as data); om_ir StopReason tags 5 Cancelled and 6 Preempted.
+Integration edit by the reviewer: om-drive/tests/common/mod.rs gained the rotary kind and fraction
+and the numerics and experts fields that the geometry-facts change (merged the same day) added
+to the model description. Fixture literals only.
+
+Stated limits, to be read with every number above:
+- The reference executor loads no weights. The regulator observed only Skip(NoDrafts) and
+  Skip(EngineError); no draft acceptance exists to observe, predicted error is 0 everywhere.
+- Acting with cost-only choices always picks the smallest option (311 steps against 65). It
+  proves replay and plumbing and is not a policy anyone should run.
+- The per-sequence engine refusal path is reached only by a hand-built report, not by the engine.
+- Logs are held in memory until finish. Request ids must be below 2^48. A change of tick length
+  is detectable only when some request has a deadline.
+- Audit findings F6, F10 and F18 of the scheduler intake were not mapped to tests by the author;
+  F1, F3, F5 and F9 are closed by named tests.
+- No depth-2 loop (PR-SCHED-1 stands).
