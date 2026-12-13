@@ -15,7 +15,9 @@
 //!   supplies, behind the capability gate in [`Engine`];
 //! - [`DirStore`] keeps output bytes under their SHA-256;
 //! - [`replay`] and [`re_execute`] check a log against the plan and the store
-//!   (gate G-HAR-2).
+//!   (gate G-HAR-2);
+//! - [`agent`] is the agent loop: a state machine over a model port, a tool
+//!   port and a run control, with its own chained receipts and replay.
 //!
 //! Provenance: ours. The research-grade harness
 //! (`sandbox/harness/research-grade-harness`, audit
@@ -65,8 +67,10 @@
 //! - **Unix only.** Programs and arguments are raw bytes handed to
 //!   `std::process::Command`.
 //! - **Not built:** lanes, missions, a capability registry beyond the plan's
-//!   own set, self-improvement, the agent loop, any model call, and a command
-//!   line. The MCP stdio transport is the edge crate `om-harness-mcp`.
+//!   own set, self-improvement, the context archive, the verifier call after a
+//!   `finish`, and a command line. The agent loop is [`agent`] (stated limits
+//!   there); the one model port is the edge crate `om-harness-model`; the MCP
+//!   stdio transport is the edge crate `om-harness-mcp`.
 //!
 //! # Stated decision: no FlatBuffers yet
 //!
@@ -92,6 +96,7 @@
 #[cfg(not(unix))]
 compile_error!("om-harness hands raw byte paths to the operating system and builds only on unix");
 
+pub mod agent;
 pub mod digest;
 pub mod engine;
 pub mod executor;
@@ -107,6 +112,10 @@ pub(crate) mod sealed {
     pub trait Sealed {}
 }
 
+pub use agent::{
+    replay_loop, run_loop, Dispatched, EnginePort, LoopLog, LoopReceipt, LoopRun, ModelError,
+    ModelPort, Reading, RunControl, ToolPort,
+};
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{

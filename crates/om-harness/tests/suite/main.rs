@@ -8,6 +8,9 @@
 
 mod common;
 
+mod agent_kit;
+mod agent_loop;
+mod agent_replay;
 mod digests;
 mod encoding;
 mod executor;

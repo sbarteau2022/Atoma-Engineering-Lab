@@ -1,0 +1,172 @@
+//! What the loop is handed: a model, tools and a run control. The loop owns no
+//! I/O and reads no clock; everything it learns from outside comes through
+//! these three traits.
+//!
+//! - [`ModelPort`]: typed request in, typed reply out. The one real
+//!   implementation is the HTTP edge crate `om-harness-model`.
+//! - [`ToolPort`]: dispatches the calls the loop has already validated and
+//!   gated. [`EnginePort`] sends them to the executors of an [`Engine`] (the
+//!   process executor, and tool executors such as the MCP stdio one); replay
+//!   serves the recorded answers.
+//! - [`RunControl`]: the clock and the cancel flag as inputs. Every reading
+//!   the loop acts on is recorded in the chain.
+
+use crate::engine::Engine;
+use crate::executor::{CallLimits, Execution};
+use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
+use om_ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use om_ir::OmError;
+
+/// A failed model call: the closed kind the chain records, and text for the
+/// run report (the text is not in the chain).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelError {
+    pub kind: ModelFailureKind,
+    pub detail: String,
+}
+
+impl ModelError {
+    pub fn new(kind: ModelFailureKind, detail: impl Into<String>) -> ModelError {
+        ModelError {
+            kind,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ModelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "model call failed ({:?}): {}", self.kind, self.detail)
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// A model: typed request in, typed reply out.
+pub trait ModelPort {
+    /// A digest of everything about this model endpoint that can change a
+    /// reply (what it is, which weights it names, how it is reached). Not
+    /// zero.
+    fn identity(&self) -> Digest32;
+
+    /// The context window the engine reports, in tokens, or `None` if it
+    /// reports none. A run does not open without one (C103 a).
+    fn context_window(&self) -> Option<u32>;
+
+    /// One call. `wall_millis` is the budget of this call: the port enforces
+    /// it and answers [`ModelFailureKind::TimedOut`] when it passes. The port
+    /// does not retry; the loop does, by policy.
+    fn complete(
+        &mut self,
+        request: &ModelRequest,
+        wall_millis: u64,
+    ) -> Result<ModelReply, ModelError>;
+}
+
+/// One reading of the run control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    /// Milliseconds since the run began, by whatever clock the caller keeps.
+    pub elapsed_millis: u64,
+    /// A cooperative cancel has been asked for (C74).
+    pub cancelled: bool,
+}
+
+/// The clock and the cancel flag, as inputs.
+pub trait RunControl {
+    fn read(&mut self) -> Reading;
+
+    /// Waits `millis` (the pause between two attempts of a model call). The
+    /// loop never sleeps itself.
+    fn pause(&mut self, millis: u64);
+}
+
+/// What a dispatch gave back.
+#[derive(Debug)]
+pub enum Dispatched {
+    /// The executor answered. The loop checks that the way it ended fits the
+    /// kind of call and that the bytes are within the bound.
+    Done(Execution),
+    /// The executor was asked and could not do it.
+    Failed(OmError),
+}
+
+/// Where validated, gated calls go.
+pub trait ToolPort {
+    /// The identity of the executor that would take a call under `grant`, or
+    /// the refusal (`ExecutorNotAttached`, `ToolNotOffered`) if there is none
+    /// that offers the tool. The loop finds the grant and checks its
+    /// `max_calls` before it asks this.
+    fn resolve_tool(&mut self, grant: &Capability) -> Result<Digest32, RefusalKind>;
+
+    /// The identity of the process executor, or `ExecutorNotAttached`.
+    fn resolve_process(&mut self) -> Result<Digest32, RefusalKind>;
+
+    /// Makes the call through the executor `resolve_tool` named.
+    fn call_tool(&mut self, executor: Digest32, call: &ToolCall, limits: &CallLimits)
+        -> Dispatched;
+
+    fn call_process(&mut self, command: &Command, budget: &Budget) -> Dispatched;
+}
+
+/// The tools of an [`Engine`]: its process executor and its tool executors.
+pub struct EnginePort<'e> {
+    engine: &'e Engine,
+}
+
+impl<'e> EnginePort<'e> {
+    pub fn new(engine: &'e Engine) -> EnginePort<'e> {
+        EnginePort { engine }
+    }
+}
+
+impl ToolPort for EnginePort<'_> {
+    fn resolve_tool(&mut self, grant: &Capability) -> Result<Digest32, RefusalKind> {
+        let Some(executor) = self.engine.tool_executor(grant.executor) else {
+            return Err(RefusalKind::ExecutorNotAttached);
+        };
+        if !executor.offers(&grant.tool) {
+            return Err(RefusalKind::ToolNotOffered);
+        }
+        Ok(executor.identity())
+    }
+
+    fn resolve_process(&mut self) -> Result<Digest32, RefusalKind> {
+        self.engine
+            .process_executor()
+            .map(|e| e.identity())
+            .ok_or(RefusalKind::ExecutorNotAttached)
+    }
+
+    fn call_tool(
+        &mut self,
+        executor: Digest32,
+        call: &ToolCall,
+        limits: &CallLimits,
+    ) -> Dispatched {
+        // `resolve_tool` found this executor a moment ago; an engine is not
+        // changed while it is borrowed.
+        match self.engine.tool_executor(executor) {
+            Some(executor) => match executor.call_tool(call, limits) {
+                Ok(done) => Dispatched::Done(done),
+                Err(e) => Dispatched::Failed(e),
+            },
+            None => Dispatched::Failed(OmError::Refused(format!(
+                "harness.loop: the executor is not attached at dispatch (executor={executor})"
+            ))),
+        }
+    }
+
+    fn call_process(&mut self, command: &Command, budget: &Budget) -> Dispatched {
+        match self.engine.process_executor() {
+            Some(executor) => match executor.execute(command, budget) {
+                Ok(done) => Dispatched::Done(done),
+                Err(e) => Dispatched::Failed(e),
+            },
+            None => Dispatched::Failed(OmError::Refused(
+                "harness.loop: no process executor is attached at dispatch (executor=none)"
+                    .to_string(),
+            )),
+        }
+    }
+}
