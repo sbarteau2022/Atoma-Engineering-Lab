@@ -1454,6 +1454,19 @@ fn spellings_of_one_number_are_one_record_and_two_numbers_are_two() {
     // 0x3f800001.
     let d = spelled("1.00000005960464478");
     assert_eq!(d.numerics.norm_eps, Known(bits(ONE)));
+    // The f64 step needs the correctly rounded text-to-f64 conversion
+    // (serde_json's `float_roundtrip`): 53794.919921875 is exactly halfway
+    // between two f32s, and a reader that is one f64 ulp off lands on the
+    // other side (0x475222eb). The tie goes to the even neighbour,
+    // 0x475222ec, as `struct.pack('<f', float(text))` gives.
+    for text in [
+        "5.3794919921875e4",
+        "53794.919921875",
+        "5.3794919921875000000000e+04",
+    ] {
+        let d = spelled(text);
+        assert_eq!(d.numerics.norm_eps, Known(bits(0x4752_22ec)), "{text}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1486,7 +1499,10 @@ fn each_stated_rotary_type_is_read_as_its_own_kind_and_nothing_else_moves() {
         else {
             panic!("rope")
         };
-        assert_eq!((x.pairs, x.theta, x.fraction), (y.pairs, y.theta, y.fraction));
+        assert_eq!(
+            (x.pairs, x.theta, x.fraction),
+            (y.pairs, y.theta, y.fraction)
+        );
     }
     // GEMMA4 states "proportional" for its full-attention layers.
     let g = read(GEMMA4);
