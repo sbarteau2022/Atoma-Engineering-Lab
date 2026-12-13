@@ -1,0 +1,858 @@
+//! The reference-executor backend, end to end over real loopback sockets:
+//! the server is started as `om-server --engine reference` starts it (the
+//! same attach, the same backend, the same listener), and requests go through
+//! HTTP, the edge, the bridge, the scheduler driver and the CPU reference
+//! executor and back.
+//!
+//! The reference executor loads no weights. Every token in these tests is the
+//! reference executor's, checked against the scheduler driver run alone on the
+//! same request (the oracle in `common`), and none is a model's output.
+
+mod common;
+
+use common::*;
+use http_body_util::BodyExt;
+use hyper::{StatusCode, Version};
+use om_core::{CoreLog, Entry};
+use om_ir::core::StopReason;
+use om_ir::regulator::Mode;
+use om_sched::{InputEvent, InputLog};
+use om_server::reference::{ReferenceConfig, RegulatorChoice};
+use om_server::{serve, EngineHandle, ServerConfig};
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+const LABEL: &str = "reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output";
+const HEADER: &str = "reference-executor; loads-no-weights";
+
+/// The tokens and finish reason a request must get on this model and pool.
+fn expected(
+    srv: &Running,
+    cfg: &ReferenceConfig,
+    prompt: &[u32],
+    max_new: u32,
+    stop: &[u32],
+) -> Vec<u32> {
+    oracle(&srv.spec, &srv.identity, cfg, prompt, max_new, stop).0
+}
+
+fn tokens_of(j: &serde_json::Value) -> Vec<u32> {
+    j["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t.as_u64().unwrap() as u32)
+        .collect()
+}
+
+/// The logs of a written run, each read against the head the manifest binds.
+fn read_logs(rec: &om_drive::RunRecord) -> (InputLog, CoreLog) {
+    let rd = |f: &str| std::fs::read(rec.dir.join(f)).unwrap();
+    (
+        InputLog::decode_verified(&rd(om_drive::run::FILE_INPUTS), rec.manifest.heads.input)
+            .unwrap(),
+        CoreLog::decode_verified(&rd(om_drive::run::FILE_CORE), rec.manifest.heads.core).unwrap(),
+    )
+}
+
+/// `(request id, stop reason, output tokens)` of every request the record closed.
+fn closed(core: &CoreLog) -> Vec<(u64, StopReason, u32)> {
+    core.entries()
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Request(r) => Some((r.body().request_id, r.body().stop, r.body().output_tokens)),
+            Entry::Step(_) => None,
+        })
+        .collect()
+}
+
+fn count_cancels(inputs: &InputLog) -> usize {
+    inputs
+        .receipts()
+        .iter()
+        .filter(|r| matches!(r.body().event, InputEvent::Cancel { .. }))
+        .count()
+}
+
+fn count_submits(inputs: &InputLog) -> usize {
+    inputs
+        .receipts()
+        .iter()
+        .filter(|r| matches!(r.body().event, InputEvent::Submit(_)))
+        .count()
+}
+
+// ------------------------------------------------------------- the answers
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_generate_request_runs_through_the_driver_and_says_what_engine_it_is() {
+    let cfg = ReferenceConfig::default();
+    let srv = start("basic", Options::default()).await;
+    let p = prompt(3, 40);
+    let want = expected(&srv, &cfg, &p, 6, &[]);
+    assert_eq!(want.len(), 6, "the oracle ran the whole budget");
+    for v in BOTH {
+        let a = post_json(v, srv.addr, "/v1/generate", &generate_body(&p, 6, false)).await;
+        assert_eq!(a.status, StatusCode::OK, "{v:?}");
+        assert_eq!(a.header("x-om-engine"), HEADER);
+        assert!(a.headers.contains_key("x-om-request-id"));
+        let j = a.json();
+        assert_eq!(tokens_of(&j), want, "{v:?}");
+        assert_eq!(j["reason"], "length");
+        assert_eq!(j["engine"]["kind"], "reference-executor");
+        assert_eq!(j["engine"]["loads_weights"], false);
+        assert_eq!(j["engine"]["label"], LABEL);
+        // The second request on the same prompt is served from the prefix
+        // cache: the engine that answers is the scheduler's, not a canned one.
+        if v == Version::HTTP_2 {
+            assert!(j["prefix_hit_tokens"].as_u64().unwrap() >= 16, "{j}");
+        }
+    }
+    srv.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_request_opens_with_the_label_and_ends_with_it() {
+    let cfg = ReferenceConfig::default();
+    let srv = start("stream", Options::default()).await;
+    let p = prompt(5, 20);
+    let want = expected(&srv, &cfg, &p, 40, &[]);
+    for v in BOTH {
+        let a = post_json(v, srv.addr, "/v1/generate", &generate_body(&p, 40, true)).await;
+        assert_eq!(a.status, StatusCode::OK, "{v:?}");
+        assert_eq!(a.header("content-type"), "text/event-stream");
+        assert_eq!(a.header("x-om-engine"), HEADER);
+        let ev = parse_sse(&a.body);
+        assert_eq!(
+            ev.first().unwrap().0,
+            "engine",
+            "{v:?}: the stream opens with the label"
+        );
+        assert_eq!(ev[0].1["label"], LABEL);
+        assert_eq!(ev[0].1["loads_weights"], false);
+        assert_eq!(streamed_tokens(&ev), want, "{v:?}");
+        let (name, done) = ev.last().unwrap();
+        assert_eq!(name, "done");
+        assert_eq!(done["reason"], "length");
+        assert_eq!(done["tokens"], 40);
+        assert_eq!(done["engine"]["label"], LABEL);
+        assert_eq!(ev.iter().filter(|(n, _)| n == "done").count(), 1);
+    }
+    srv.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_model() {
+    let cfg = ReferenceConfig::default();
+    let srv = start("text", Options::default()).await;
+    let edge = text_edge();
+    for v in BOTH {
+        for (path, body) in [
+            ("/v1/completions", r#"{"prompt":"abc ab","max_tokens":7}"#),
+            (
+                "/v1/chat/completions",
+                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":7}"#,
+            ),
+        ] {
+            let route = if path == "/v1/completions" {
+                om_server::TextRoute::Completions
+            } else {
+                om_server::TextRoute::ChatCompletions
+            };
+            let prepared = edge
+                .prepare(route, body.as_bytes(), 1000, 100)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let want = expected(
+                &srv,
+                &cfg,
+                &prepared.prompt_tokens,
+                7,
+                &prepared.stop_tokens,
+            );
+            let a = post_json(v, srv.addr, path, body).await;
+            assert_eq!(a.status, StatusCode::OK, "{path} {v:?}: {:?}", a.body);
+            assert_eq!(a.header("x-om-engine"), HEADER);
+            let j = a.json();
+            assert_eq!(tokens_of(&j), want, "{path} {v:?}");
+            assert_eq!(j["prompt_tokens"], prepared.prompt_tokens.len());
+            assert_eq!(j["engine"]["label"], LABEL);
+            assert_eq!(
+                j["text_reply"],
+                "not built (hole=H-TOKENIZER-01, feature=text_reply): the reply is ids only"
+            );
+            for key in ["text", "choices", "message", "usage", "object"] {
+                assert!(
+                    j.get(key).is_none(),
+                    "{path}: a reference answer has no {key}"
+                );
+            }
+        }
+        // A streamed text reply is still refused by name, not answered.
+        let a = post_json(
+            v,
+            srv.addr,
+            "/v1/completions",
+            r#"{"prompt":"ab","max_tokens":3,"stream":true}"#,
+        )
+        .await;
+        assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            a.json()["error"]["message"],
+            "text routes: streamed replies are not built (hole=H-TOKENIZER-01, feature=stream)"
+        );
+        assert_eq!(a.json()["engine"]["label"], LABEL);
+    }
+    srv.shutdown().await;
+
+    // With no tokenizer attached the text routes still answer the tokenizer
+    // hole, the reference executor or not.
+    let srv = start(
+        "text-none",
+        Options {
+            tokenizer: false,
+            ..Options::default()
+        },
+    )
+    .await;
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/completions",
+        r#"{"prompt":"ab","max_tokens":3}"#,
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(a.json()["error"]["hole"], "H-TOKENIZER-01");
+    srv.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_response_carries_the_label_and_the_engine_report_says_what_was_asked() {
+    let srv = start("label", Options::default()).await;
+    let (identity, _) = attached(&checkpoint("label-oracle", 260));
+    for v in BOTH {
+        for (name, req, status) in [
+            ("healthz", get(srv.addr, "/healthz"), StatusCode::OK),
+            ("engine", get(srv.addr, "/v1/engine"), StatusCode::OK),
+            ("404", get(srv.addr, "/nope"), StatusCode::NOT_FOUND),
+            (
+                "405",
+                post(srv.addr, "/healthz", ""),
+                StatusCode::METHOD_NOT_ALLOWED,
+            ),
+            (
+                "400",
+                post(srv.addr, "/v1/generate", "{"),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let a = send(v, req).await;
+            assert_eq!(a.status, status, "{name} {v:?}");
+            assert_eq!(a.header("x-om-engine"), HEADER, "{name} {v:?}");
+        }
+    }
+    let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+        .await
+        .json();
+    assert_eq!(info["linked"], true);
+    assert_eq!(info["engine"]["kind"], "reference-executor");
+    assert_eq!(info["engine"]["loads_weights"], false);
+    assert_eq!(info["engine"]["label"], LABEL);
+    assert_eq!(info["engine"]["regulator"], "shadow");
+    assert_eq!(info["engine"]["identity"], identity.digest().to_string());
+    assert_eq!(info["engine"]["pages"], 256);
+    assert_eq!(info["engine"]["page_tokens"], 16);
+    assert_eq!(info["engine"]["max_running"], 4);
+    assert_eq!(info["engine"]["max_waiting"], 64);
+    assert_eq!(info["engine"]["ingress"], 64);
+    assert_eq!(
+        info["engine"]["run_dir"],
+        srv.run_dir.0.display().to_string()
+    );
+    // The error bodies of the generation routes carry the label too.
+    let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", "{").await;
+    assert_eq!(a.json()["engine"]["label"], LABEL);
+    srv.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_the_flag_every_generation_request_is_still_the_engine_hole() {
+    // The server as it is started with no `--engine`: an unlinked handle.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(serve(
+        listener,
+        EngineHandle::unlinked(),
+        ServerConfig {
+            text: Some(text_edge()),
+            ..ServerConfig::default()
+        },
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+    for v in BOTH {
+        for (path, body) in [
+            (
+                "/v1/generate",
+                r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#,
+            ),
+            ("/v1/completions", r#"{"prompt":"ab","max_tokens":3}"#),
+            (
+                "/v1/chat/completions",
+                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":3}"#,
+            ),
+        ] {
+            let a = post_json(v, addr, path, body).await;
+            assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED, "{path} {v:?}");
+            assert!(!a.headers.contains_key("x-om-engine"), "{path} {v:?}");
+            // The exact bytes (keys sorted), as before this backend existed.
+            assert_eq!(
+                std::str::from_utf8(&a.body).unwrap(),
+                r#"{"error":{"code":"hole","hole":"H-ENGINE-01","message":"hole H-ENGINE-01: specified in ONE_MIND.md section 3.4, not built","section":"3.4"}}"#,
+                "{path} {v:?}"
+            );
+        }
+        let info = send(v, get(addr, "/v1/engine")).await;
+        assert!(!info.headers.contains_key("x-om-engine"));
+        let j = info.json();
+        assert_eq!(j["linked"], false);
+        assert!(
+            j.get("engine").is_none(),
+            "no engine object without the flag"
+        );
+    }
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
+}
+
+// ------------------------------------------------------ typed refusals
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_scheduler_refuses_for_its_content_is_a_typed_400_with_the_house_text() {
+    let srv = start(
+        "refuse",
+        Options {
+            reference: ReferenceConfig {
+                pages: 8,
+                ..ReferenceConfig::default()
+            },
+            ..Options::default()
+        },
+    )
+    .await;
+    // A prompt token outside the model's vocabulary (260 ids).
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&[1, 5000], 3, false),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        a.json()["error"],
+        serde_json::json!({
+            "code": "invalid",
+            "message": "invalid request: sched.submit: a prompt token is not below vocab_size (request=1, token=5000, vocab_size=260)"
+        })
+    );
+    assert_eq!(a.json()["engine"]["label"], LABEL);
+    assert!(a.headers.contains_key("x-om-request-id"));
+    // Prompt plus budget cannot fit 8 pages of 16 tokens.
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&prompt(1, 100), 100, false),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        a.json()["error"]["message"],
+        "invalid request: sched.submit: prompt plus max_new_tokens cannot fit the page pool (request=2, need_pages=13, pool_pages=8, page_tokens=16)"
+    );
+    // The server is whole afterwards.
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&prompt(1, 10), 4, false),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::OK);
+    let (end, _dir, _spec) = srv.shutdown().await;
+    assert_eq!(end.stats.refused, 2);
+    assert_eq!(end.stats.submitted, 1);
+    assert_eq!(end.stats.ended, 1);
+}
+
+/// Opens a streamed request and returns it once the first frames are in, so
+/// the request is known to be running. Dropping the result closes the
+/// connection.
+struct Open {
+    _client: HttpClient,
+    body: hyper::body::Incoming,
+    /// What has been read of the stream so far.
+    seen: String,
+}
+
+async fn open_stream(v: Version, addr: std::net::SocketAddr, prompt: &[u32], max_new: u32) -> Open {
+    let client = client(v);
+    let resp = tokio::time::timeout(
+        WAIT,
+        client.request(post(
+            addr,
+            "/v1/generate",
+            &generate_body(prompt, max_new, true),
+        )),
+    )
+    .await
+    .expect("the status line arrives with the first token")
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut body = resp.into_body();
+    // The label frame, then at least one frame of tokens.
+    let mut text = String::new();
+    while !text.contains("event: token") {
+        let frame = tokio::time::timeout(WAIT, body.frame())
+            .await
+            .expect("a frame arrives")
+            .expect("the stream is not over")
+            .unwrap();
+        if let Some(d) = frame.data_ref() {
+            text.push_str(std::str::from_utf8(d).unwrap());
+        }
+    }
+    assert!(text.starts_with("event: engine\n"), "{text}");
+    Open {
+        _client: client,
+        body,
+        seen: text,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_full_waiting_queue_is_a_typed_429_with_retry_after_and_no_request_is_lost() {
+    let cfg = ReferenceConfig {
+        max_running: 1,
+        max_waiting: 1,
+        pages: 4400,
+        ..ReferenceConfig::default()
+    };
+    let srv = start(
+        "queuefull",
+        Options {
+            reference: cfg.clone(),
+            ..Options::default()
+        },
+    )
+    .await;
+    // One request holds the single running slot for a long time.
+    let long = open_stream(Version::HTTP_11, srv.addr, &prompt(1, 8), 65_000).await;
+    // Two more at once: one waits, the other finds the queue full.
+    let (a, b) = (srv.addr, srv.addr);
+    let p = prompt(2, 8);
+    let (pa, pb) = (p.clone(), p.clone());
+    let mut r1 = tokio::spawn(async move {
+        post_json(
+            Version::HTTP_11,
+            a,
+            "/v1/generate",
+            &generate_body(&pa, 8, false),
+        )
+        .await
+    });
+    let mut r2 = tokio::spawn(async move {
+        post_json(
+            Version::HTTP_2,
+            b,
+            "/v1/generate",
+            &generate_body(&pb, 8, false),
+        )
+        .await
+    });
+    // The refused one answers at once; the other is still waiting its turn.
+    let (refused, mut waiting) = tokio::select! {
+        r = &mut r1 => (r.unwrap(), r2),
+        r = &mut r2 => (r.unwrap(), r1),
+    };
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.header("retry-after"), "1");
+    assert_eq!(refused.header("x-om-engine"), HEADER);
+    assert_eq!(
+        refused.json()["error"],
+        serde_json::json!({
+            "code": "busy",
+            "message": "sched.submit: the waiting queue is full (request=3, waiting=1, max_waiting=1)"
+        })
+    );
+    assert_eq!(refused.json()["engine"]["label"], LABEL);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut waiting)
+            .await
+            .is_err(),
+        "the other request is waiting behind the long one, not answered"
+    );
+    // The long client leaves: it is cancelled, the waiting one runs and ends.
+    drop(long);
+    let done = tokio::time::timeout(WAIT, waiting)
+        .await
+        .expect("the waiting request runs once the long one is cancelled")
+        .unwrap();
+    assert_eq!(done.status, StatusCode::OK);
+    assert_eq!(done.json()["tokens"].as_array().unwrap().len(), 8);
+    let (end, dir, spec) = srv.shutdown().await;
+    assert_eq!(end.stats.refused, 1);
+    assert_eq!(end.stats.submitted, 2);
+    assert_eq!(end.stats.ended, 2);
+    let rec = end.record.unwrap();
+    let (inputs, core) = read_logs(&rec);
+    // The refused submit is an input of the log like any other.
+    assert_eq!(count_submits(&inputs), 3);
+    let mut reasons: Vec<_> = closed(&core).iter().map(|c| c.1).collect();
+    reasons.sort_by_key(|r| format!("{r:?}"));
+    assert_eq!(reasons, [StopReason::Budget, StopReason::Cancelled]);
+    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+}
+
+// ---------------------------------------------------- disconnect is cancel
+
+async fn disconnect_cancels_running_and_waiting_requests(v: Version) {
+    let cfg = ReferenceConfig {
+        max_running: 1,
+        max_waiting: 4,
+        pages: 4400,
+        ..ReferenceConfig::default()
+    };
+    let srv = start(
+        "cancel",
+        Options {
+            reference: cfg,
+            ..Options::default()
+        },
+    )
+    .await;
+    // R1 runs; R2 waits behind it, its response not yet begun.
+    let running = open_stream(v, srv.addr, &prompt(1, 8), 65_000).await;
+    let addr = srv.addr;
+    let waiting = tokio::spawn(async move {
+        post_json(
+            v,
+            addr,
+            "/v1/generate",
+            &generate_body(&prompt(2, 8), 65_000, false),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "R2 is waiting behind R1");
+    // Both clients go away.
+    drop(running);
+    waiting.abort();
+    let _ = waiting.await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (end, dir, spec) = srv.shutdown().await;
+    assert_eq!(end.stats.submitted, 2, "{v:?}");
+    assert_eq!(end.stats.ended, 2, "{v:?}");
+    let rec = end.record.unwrap();
+    let (inputs, core) = read_logs(&rec);
+    assert_eq!(
+        count_cancels(&inputs),
+        2,
+        "{v:?}: one cancel per departed client, no more"
+    );
+    // R1 ran and was cancelled mid-flight. R2 never left the queue, so the
+    // core log (which opens a request at its first step) holds no receipt for
+    // it; the scheduler's own count of ended requests does (above).
+    let c = closed(&core);
+    assert_eq!(c.len(), 1, "{v:?}");
+    assert_eq!((c[0].0, c[0].1), (1, StopReason::Cancelled), "{v:?}");
+    assert!(c[0].2 < 65_000, "{v:?}: stopped early, not run out");
+    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_disconnects_cancels_its_request_on_http1() {
+    disconnect_cancels_running_and_waiting_requests(Version::HTTP_11).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_that_disconnects_cancels_its_request_on_http2() {
+    disconnect_cancels_running_and_waiting_requests(Version::HTTP_2).await;
+}
+
+// ------------------------------------------------------------ concurrency
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_clients_each_get_exactly_one_outcome_and_the_record_holds_them_all() {
+    const CLIENTS: u32 = 40;
+    let cfg = ReferenceConfig::default();
+    let srv = start("many", Options::default()).await;
+    let mut jobs = Vec::new();
+    for i in 0..CLIENTS {
+        let p = prompt(i + 1, 4 + (i * 7) % 40);
+        let max_new = 1 + (i * 5) % 24;
+        let want = expected(&srv, &cfg, &p, max_new, &[]);
+        let addr = srv.addr;
+        let v = if i % 2 == 0 {
+            Version::HTTP_11
+        } else {
+            Version::HTTP_2
+        };
+        let stream = i % 3 == 0;
+        jobs.push(tokio::spawn(async move {
+            let a = post_json(v, addr, "/v1/generate", &generate_body(&p, max_new, stream)).await;
+            (i, stream, want, a)
+        }));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    let mut outcomes = 0;
+    for job in jobs {
+        let (i, stream, want, a) = job.await.unwrap();
+        assert_eq!(a.status, StatusCode::OK, "client {i}: {:?}", a.body);
+        assert_eq!(a.header("x-om-engine"), HEADER);
+        let got = if stream {
+            let ev = parse_sse(&a.body);
+            assert_eq!(
+                ev.iter().filter(|(n, _)| n == "done").count(),
+                1,
+                "client {i}"
+            );
+            assert!(ev.iter().all(|(n, _)| n != "error"), "client {i}");
+            streamed_tokens(&ev)
+        } else {
+            tokens_of(&a.json())
+        };
+        assert_eq!(got, want, "client {i}");
+        assert!(
+            ids.insert(a.header("x-om-request-id").to_string()),
+            "client {i}: id reused"
+        );
+        outcomes += 1;
+    }
+    assert_eq!(outcomes, CLIENTS);
+    let (end, dir, spec) = srv.shutdown().await;
+    assert_eq!(end.stats.submitted, u64::from(CLIENTS));
+    assert_eq!(end.stats.ended, u64::from(CLIENTS));
+    assert_eq!(end.stats.refused, 0);
+    let rec = end.record.unwrap();
+    let (inputs, core) = read_logs(&rec);
+    assert_eq!(count_submits(&inputs), CLIENTS as usize);
+    assert_eq!(count_cancels(&inputs), 0);
+    // One close per request, each by its budget or its end token, none twice.
+    let c = closed(&core);
+    let distinct: std::collections::BTreeSet<_> = c.iter().map(|x| x.0).collect();
+    assert_eq!(c.len(), CLIENTS as usize);
+    assert_eq!(distinct.len(), CLIENTS as usize);
+    assert!(c
+        .iter()
+        .all(|x| matches!(x.1, StopReason::Budget | StopReason::EndToken)));
+    let v = om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    assert!(v.plans_rerun > 0);
+}
+
+// ------------------------------------------------------- shutdown and record
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_detects_edits() {
+    let cfg = ReferenceConfig::default();
+    let mut srv = start(
+        "drain",
+        Options {
+            reference: cfg.clone(),
+            ..Options::default()
+        },
+    )
+    .await;
+    let p = prompt(7, 12);
+    let want = expected(&srv, &cfg, &p, 800, &[]);
+    // A long request is running (its first tokens are in) when the backend is
+    // shut down; hundreds of steps remain.
+    let mut open = open_stream(Version::HTTP_11, srv.addr, &p, 800).await;
+    let end = srv.backend.take().unwrap().shutdown().await.unwrap();
+    // Drain: the request ran to its end and the client got every token.
+    let mut text = std::mem::take(&mut open.seen);
+    while !text.contains("event: done") {
+        let frame = tokio::time::timeout(WAIT, open.body.frame())
+            .await
+            .expect("a frame arrives")
+            .expect("the stream ends with its done event")
+            .unwrap();
+        if let Some(d) = frame.data_ref() {
+            text.push_str(std::str::from_utf8(d).unwrap());
+        }
+    }
+    let ev = parse_sse(text.as_bytes());
+    assert_eq!(ev.last().unwrap().0, "done", "drained, not cut off");
+    assert_eq!(streamed_tokens(&ev), want);
+    assert_eq!(end.stats.submitted, 1);
+    assert_eq!(end.stats.ended, 1);
+    // A request after the shutdown never reaches the driver: a typed 503.
+    let a = post_json(
+        Version::HTTP_11,
+        srv.addr,
+        "/v1/generate",
+        &generate_body(&p, 3, false),
+    )
+    .await;
+    assert_eq!(a.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(a.json()["error"]["code"], "engine_gone");
+    assert_eq!(a.json()["engine"]["label"], LABEL);
+
+    let rec = end
+        .record
+        .expect("a run directory was given, a record was written");
+    assert_eq!(rec.dir, srv.run_dir.0);
+    for f in [
+        om_drive::run::FILE_INPUTS,
+        om_drive::run::FILE_DECISIONS,
+        om_drive::run::FILE_CORE,
+        om_drive::run::FILE_REGULATOR,
+        om_drive::run::FILE_MANIFEST,
+    ] {
+        assert!(rec.dir.join(f).is_file(), "{f}");
+    }
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 5);
+    assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
+    assert!(rec.manifest.counts.regulator_receipts > 0);
+    let (_, core) = read_logs(&rec);
+    let c = closed(&core);
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].1, c[0].2), (StopReason::Budget, 800));
+    let v = om_drive::verify_run(&srv.run_dir.0, rec.digest, &srv.spec).unwrap();
+    assert_eq!(v.manifest, rec.manifest);
+    assert!(v.plans_rerun > 0);
+
+    // The digest the caller holds is checked: the wrong one is refused.
+    let wrong = om_ir::harness::Digest32([9; 32]);
+    let e = om_drive::verify_run(&srv.run_dir.0, wrong, &srv.spec).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("the manifest is not the one the caller holds"),
+        "{e}"
+    );
+    // An edited log is refused.
+    let path = rec.dir.join(om_drive::run::FILE_INPUTS);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let at = bytes.len() / 2;
+    bytes[at] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    assert!(om_drive::verify_run(&srv.run_dir.0, rec.digest, &srv.spec).is_err());
+    // Stop the listener (its backend is already gone).
+    srv.stop_listener().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_regulator_is_shadow_by_default_and_can_be_off() {
+    for (choice, mode, name) in [
+        (RegulatorChoice::Shadow, Mode::Shadow, "shadow"),
+        (RegulatorChoice::Off, Mode::Off, "off"),
+    ] {
+        let srv = start(
+            "regulator",
+            Options {
+                reference: ReferenceConfig {
+                    regulator: choice,
+                    ..ReferenceConfig::default()
+                },
+                ..Options::default()
+            },
+        )
+        .await;
+        let a = post_json(
+            Version::HTTP_11,
+            srv.addr,
+            "/v1/generate",
+            &generate_body(&prompt(1, 10), 5, false),
+        )
+        .await;
+        assert_eq!(a.status, StatusCode::OK);
+        let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+            .await
+            .json();
+        assert_eq!(info["engine"]["regulator"], name);
+        let (end, dir, spec) = srv.shutdown().await;
+        let rec = end.record.unwrap();
+        assert_eq!(rec.manifest.regulator_mode, mode);
+        // Off writes its (empty-handed) receipts too; what differs is the mode
+        // the manifest binds.
+        assert_ne!(
+            rec.manifest.regulator_mode == Mode::Off,
+            mode == Mode::Shadow
+        );
+        om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    }
+    assert_eq!(
+        ReferenceConfig::default().regulator,
+        RegulatorChoice::Shadow
+    );
+}
+
+// ----------------------------------------------------------------- start
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_backend_refuses_to_start_naming_the_cause() {
+    use om_server::reference::{attach, Reference, MAX_LIVE};
+    let ck = checkpoint("start-refusals", 260);
+    let (identity, spec) = attached(&ck);
+
+    // A run directory that already holds something is never written over.
+    let busy = Dir::new("start-busy");
+    std::fs::write(busy.file("old.log"), b"x").unwrap();
+    let e = Reference::start(
+        identity.clone(),
+        spec.clone(),
+        ReferenceConfig::default(),
+        &busy.0,
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(
+        e.to_string(),
+        format!(
+            "server.run_dir: the run directory is not empty; a run record is written once (path={})",
+            busy.0.display()
+        )
+    );
+
+    // More live requests than the pump threads allow.
+    let fresh = Dir::new("start-live");
+    let e = Reference::start(
+        identity.clone(),
+        spec.clone(),
+        ReferenceConfig {
+            max_waiting: MAX_LIVE,
+            ..ReferenceConfig::default()
+        },
+        &fresh.0,
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(
+        e.to_string(),
+        format!(
+            "server.reference: the scheduler could hold more live requests than the pump threads allow (max_waiting={MAX_LIVE}, max_running=4, max_live={MAX_LIVE})"
+        )
+    );
+
+    // A model the reference executor refuses: its vocabulary is above 4096.
+    // The refusal is the engine's own, passed through.
+    let big = checkpoint("start-big", 5000);
+    let e = attach(
+        om_discover::discover(&big.0).unwrap(),
+        &vocabulary(),
+        &template(),
+    )
+    .unwrap();
+    let fresh = Dir::new("start-big-run");
+    let e = Reference::start(e.0, e.1, ReferenceConfig::default(), &fresh.0)
+        .err()
+        .expect("refused");
+    assert!(
+        e.to_string()
+            .contains("vocab_size above the CPU oracle limit (got=5000, max=4096)"),
+        "{e}"
+    );
+}
