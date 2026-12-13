@@ -1,0 +1,18 @@
+[package]
+name = "om-regulator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The regulator: the conviction law carried unchanged, typed events with chained sealed receipts, a replayable log, a typed free-energy verdict with off, shadow and acting modes."
+
+# The workspace forbids unsafe code. This crate's library keeps that with
+# `#![forbid(unsafe_code)]` in lib.rs; only the allocation-counting test
+# binary (tests/alloc.rs) needs `unsafe impl GlobalAlloc`, so the package
+# level is `deny` and that one file allows it, as om-engine-sys does for ffi.
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+sha2 = "0.10.9"

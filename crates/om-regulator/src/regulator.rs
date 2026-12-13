@@ -1,0 +1,438 @@
+//! The regulator: one deterministic dissipative state machine outside the
+//! model (ONE_MIND.md §3.6). Kappa is state; F is the objective; the only
+//! output is a [`Verdict`] naming one of the options of a [`Decision`].
+//!
+//! Every state change is one typed event ([`EventBody`]): `admit`, `observe`,
+//! `skip`, `release`, `decide`. Each returns one sealed [`Receipt`] chained to
+//! the one before. [`replay`] rebuilds a regulator from a [`RegulatorLog`] by
+//! running each recorded event again and requiring the same receipt digest, so
+//! a replayed state is bit-identical to the live one for any interleaving of
+//! the five events, releases included (audit Q1).
+//!
+//! # Cost (gate G-REG-3)
+//!
+//! `observe`, `skip` and `decide` are O(log n) in live entries (one ordered
+//! map lookup), allocate nothing on the heap (every list is a fixed array, the
+//! receipt is returned by value and hashed by streaming), take no lock and
+//! perform no I/O. `admit` allocates the entries it reserves and `release`
+//! frees them, O(k log n) for the k keys of the sequence. The caller's
+//! [`RegulatorLog::append`] is the caller's allocation. The receipt carries no
+//! duration: a caller that measures one records it outside the chain.
+//!
+//! # Modes (gate G-REG-5)
+//!
+//! The mode is part of the policy and so of every receipt's policy digest.
+//! Off returns the caller's default and writes no decision receipt. Shadow
+//! computes F for every option and the throttle, writes the receipt with what
+//! it would choose, and returns the default. Acting returns its choice. The
+//! other four events are receipted in every mode: state tracking does not
+//! depend on the mode.
+
+use crate::drift::{compose, Throttle, Widening};
+use crate::free_energy::{argmin, terms_of};
+use crate::law::Status;
+use crate::observe::observe_spec;
+use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
+use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
+use om_ir::harness::Digest32;
+use om_ir::regulator::{
+    AdmitBody, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody, FreeEnergyTerms,
+    KappaDef, KeyList, Mode, ObsDef, ObservationSource, ObserveBody, OpDef, OptionTerms,
+    PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId, SkipBody,
+    SkipReason, SpecState, Subject, ThrottleRecord, ThrottleRule, Verdict, MAX_OPTIONS,
+};
+use om_ir::OmError;
+
+fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+/// What a decision returns: the verdict and the receipt that recorded it
+/// (none in Off).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decided {
+    pub verdict: Verdict,
+    pub receipt: Option<Receipt>,
+}
+
+/// The regulator. Plain data: equality compares every field, with every `f64`
+/// by its bits, so two regulators are equal exactly when they are
+/// bit-identical.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Regulator {
+    policy: Policy,
+    policy_digest: Digest32,
+    op: PredictionOperator,
+    head: Digest32,
+    next_seq: u64,
+}
+
+impl Regulator {
+    pub fn new(policy: Policy) -> Regulator {
+        Regulator {
+            policy_digest: policy_digest(&policy),
+            op: PredictionOperator::new(policy.bases(), policy.version()),
+            policy,
+            head: Digest32::ZERO,
+            next_seq: 0,
+        }
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// The digest of the last receipt this regulator minted, zero if none.
+    pub fn head(&self) -> Digest32 {
+        self.head
+    }
+
+    /// The sequence number the next receipt will carry.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Live (sequence, key) entries.
+    pub fn live_entries(&self) -> usize {
+        self.op.len()
+    }
+
+    pub fn state_of(&self, seq: SeqId, key: ProposerKey) -> Option<&SpecState> {
+        self.op.state_of(seq, key)
+    }
+
+    /// The integer reading of one entry, `None` if it is not live.
+    pub fn reading(&self, seq: SeqId, key: ProposerKey) -> Option<Reading> {
+        self.op
+            .state_of(seq, key)
+            .map(|st| reading_of(self.policy.bases(), st))
+    }
+
+    fn ensure_seq(&self) -> Result<(), OmError> {
+        if self.next_seq == u64::MAX {
+            return Err(refuse(
+                "regulator.seal",
+                "the receipt sequence number would wrap",
+                format!("seq={}", self.next_seq),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Mints the receipt of an event that has already passed every check and
+    /// advances the chain. Callers have run `ensure_seq`.
+    fn seal_event(&mut self, event: EventBody) -> Receipt {
+        let receipt = seal(ReceiptBody {
+            conv_def: ConvDef::AsymLogOddsV1,
+            obs_def: ObsDef::SpecAcceptDevV2,
+            op_def: OpDef::PredOpV2,
+            kappa_def: KappaDef::Conv,
+            policy: self.policy_digest,
+            prev: self.head,
+            seq: self.next_seq,
+            event,
+        });
+        self.head = receipt.digest();
+        self.next_seq += 1;
+        receipt
+    }
+
+    /// Event Admit: fresh neutral state for each of `keys` (strictly
+    /// ascending) of a sequence that is not live. Refuses a live sequence and
+    /// a policy's `max_entries` overrun. This is where entries are allocated.
+    pub fn admit(&mut self, seq: SeqId, keys: &[ProposerKey]) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let list = KeyList::new(keys)?;
+        if self.op.is_live(seq) {
+            return Err(refuse(
+                "regulator.admit",
+                "the sequence is already admitted",
+                format!("seq={}", seq.0),
+            ));
+        }
+        let after = self.op.len() + keys.len();
+        if after > self.policy.max_entries() as usize {
+            return Err(refuse(
+                "regulator.admit",
+                "the policy's entry limit would be exceeded",
+                format!(
+                    "live={}, adding={}, max={}",
+                    self.op.len(),
+                    keys.len(),
+                    self.policy.max_entries()
+                ),
+            ));
+        }
+        for &key in keys {
+            self.op.reserve(seq, key);
+        }
+        Ok(self.seal_event(EventBody::Admit(AdmitBody { seq, keys: list })))
+    }
+
+    /// Event Observe: one verified observation of an admitted key. The
+    /// source is the only way confidence changes (G-REG-4).
+    pub fn observe(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        source: ObservationSource,
+    ) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let st = *self
+            .op
+            .state_of(seq, key)
+            .ok_or_else(|| not_admitted("regulator.observe", seq, key))?;
+        let (drafted, accepted) = source.counts();
+        let obs = observe_spec(&st, u32::from(drafted), u32::from(accepted)).map_err(|skip| {
+            refuse(
+                "regulator.observe",
+                "the law refused a step that the source type already checked",
+                format!("seq={}, skip={skip:?}", seq.0),
+            )
+        })?;
+        let body = ObserveBody {
+            seq,
+            key,
+            source,
+            state: obs.state,
+            q: obs.q,
+            mu_prev: obs.mu_prev,
+            e: obs.e,
+            law: obs.detail,
+            reading: reading_of(self.policy.bases(), &obs.state),
+        };
+        self.op.replace(seq, key, obs.state)?;
+        Ok(self.seal_event(EventBody::Observe(body)))
+    }
+
+    /// Engine telemetry of one decode step as the engine reported it. Zero
+    /// drafted is a Skip, not an observation; counts outside the contract and
+    /// a missing receipt are a Skip with reason `EngineError`.
+    pub fn observe_engine(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        drafted: u32,
+        accepted: u32,
+        engine_receipt: Digest32,
+    ) -> Result<Receipt, OmError> {
+        match EngineTelemetry::new(drafted, accepted, engine_receipt) {
+            Ok(t) => self.observe(seq, key, ObservationSource::EngineTelemetry(t)),
+            Err(e) => self.skip_counts(seq, key, e.skip_reason(), drafted, accepted),
+        }
+    }
+
+    /// Event Skip: a step the caller knows is not an observation. No state
+    /// change; the receipt records the state and the caps in force.
+    pub fn skip(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        why: SkipReason,
+    ) -> Result<Receipt, OmError> {
+        self.skip_counts(seq, key, why, 0, 0)
+    }
+
+    fn skip_counts(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        why: SkipReason,
+        drafted: u32,
+        accepted: u32,
+    ) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let state = *self
+            .op
+            .state_of(seq, key)
+            .ok_or_else(|| not_admitted("regulator.skip", seq, key))?;
+        let r = reading_of(self.policy.bases(), &state);
+        Ok(self.seal_event(EventBody::Skip(SkipBody {
+            seq,
+            key,
+            why,
+            drafted,
+            accepted,
+            state,
+            l_cap: r.l_cap,
+            lanes_cap: r.lanes_cap,
+        })))
+    }
+
+    /// Event Release: all state of the sequence is discarded, in O(k log n)
+    /// for its k keys. Refuses a sequence that is not live.
+    pub fn release(&mut self, seq: SeqId) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let (keys, n) = self.op.release_keys(seq)?;
+        let list = KeyList::new(&keys[..n])?;
+        Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
+    }
+
+    /// Event Decide. See the module documentation for the three modes.
+    ///
+    /// Kappa is read only to throttle: for a speculation decision the caps of
+    /// the policy's [`ThrottleRule`] mark options inadmissible, and F is
+    /// computed from the options' costs and the policy's weights alone. The
+    /// verdict names the lowest-F admissible option, ties to the lowest
+    /// index; Acting with no admissible option is a refusal.
+    pub fn decide(&mut self, subject: Subject, decision: &Decision) -> Result<Decided, OmError> {
+        let options = decision.options();
+        if self.policy.mode() == Mode::Off {
+            let verdict = Verdict::new(decision, Mode::Off, decision.default_index(), None, &[])?;
+            return Ok(Decided {
+                verdict,
+                receipt: None,
+            });
+        }
+        self.ensure_seq()?;
+        let weights = self.policy.weights().value_uncalibrated();
+
+        let mut throttle: Option<ThrottleRecord> = None;
+        if decision.point() == om_ir::regulator::DecisionPoint::Speculation {
+            let Subject::Stream { seq, key } = subject else {
+                return Err(refuse(
+                    "regulator.decide",
+                    "a speculation decision is about one stream",
+                    "subject=Engine",
+                ));
+            };
+            let state = *self
+                .op
+                .state_of(seq, key)
+                .ok_or_else(|| not_admitted("regulator.decide", seq, key))?;
+            throttle = Some(self.throttle_record(state));
+        }
+
+        let filler = OptionTerms {
+            admissible: false,
+            terms: FreeEnergyTerms {
+                surprise: 0,
+                tokens: 0,
+                micros: 0,
+                pages: 0,
+                total: 0,
+            },
+        };
+        let mut terms = [filler; MAX_OPTIONS];
+        for (slot, option) in terms.iter_mut().zip(options) {
+            let admissible = match (&throttle, option.action()) {
+                (Some(t), PlanAction::Speculate { draft_len, lanes }) => {
+                    draft_len <= t.caps_used.draft && lanes <= t.caps_used.lanes
+                }
+                _ => true,
+            };
+            *slot = OptionTerms {
+                admissible,
+                terms: terms_of(&weights, &option.cost())?,
+            };
+        }
+        let terms = &terms[..options.len()];
+        let proposed = argmin(terms);
+        let mode = self.policy.mode();
+        let chosen = match mode {
+            Mode::Shadow | Mode::Off => decision.default_index(),
+            Mode::Acting => proposed.ok_or_else(|| {
+                refuse(
+                    "regulator.decide",
+                    "no option is admissible under the throttle",
+                    format!("point={:?}, options={}", decision.point(), options.len()),
+                )
+            })?,
+        };
+        let verdict = Verdict::new(decision, mode, chosen, proposed, terms)?;
+        let body = DecideBody::new(subject, *decision, verdict, throttle)?;
+        let receipt = self.seal_event(EventBody::Decide(body));
+        Ok(Decided {
+            verdict,
+            receipt: Some(receipt),
+        })
+    }
+
+    /// What kappa does to the caps of one stream. Kappa only subtracts
+    /// ([`Throttle`]); the widening is zero while no drift estimator exists
+    /// (`H-REGULATOR-01`, [`DriftEstimator`]).
+    fn throttle_record(&self, state: SpecState) -> ThrottleRecord {
+        let bases = self.policy.bases();
+        let reading = reading_of(bases, &state);
+        let base = Caps {
+            draft: bases.l_base(),
+            lanes: bases.lanes_base(),
+        };
+        let (pl, pn) = caps_for(bases, reading.kappa_q);
+        let proportional = Caps {
+            draft: pl as u8,
+            lanes: pn as u8,
+        };
+        let band = if reading.status == Status::Strained {
+            proportional
+        } else {
+            base
+        };
+        let rule = self.policy.rule();
+        let in_force = match rule {
+            ThrottleRule::StrainedBand => band,
+            ThrottleRule::Proportional => proportional,
+        };
+        let widening = Widening::NONE;
+        let used = compose(base, Throttle::from_caps(base, in_force), widening);
+        ThrottleRecord {
+            state,
+            reading,
+            rule,
+            caps_band: band,
+            caps_proportional: proportional,
+            caps_used: used,
+            widening: widening.caps(),
+        }
+    }
+
+    /// Runs a recorded event again. [`replay`] uses it.
+    pub fn apply(&mut self, event: &EventBody) -> Result<Receipt, OmError> {
+        match event {
+            EventBody::Admit(b) => self.admit(b.seq, b.keys.keys()),
+            EventBody::Observe(b) => self.observe(b.seq, b.key, b.source),
+            EventBody::Skip(b) => self.skip_counts(b.seq, b.key, b.why, b.drafted, b.accepted),
+            EventBody::Release(b) => self.release(b.seq),
+            EventBody::Decide(b) => {
+                self.decide(b.subject(), b.decision())?
+                    .receipt
+                    .ok_or_else(|| {
+                        refuse(
+                            "regulator.replay",
+                            "the log holds a decision receipt but the policy's mode is Off",
+                            "mode=Off",
+                        )
+                    })
+            }
+        }
+    }
+}
+
+/// Rebuilds a regulator from a verified log by running every recorded event
+/// again under the log's policy and requiring each minted receipt to equal
+/// the logged one. The result is bit-identical to the regulator that wrote the
+/// log (gate G-REG-1). The first divergence is a refusal naming the receipt.
+pub fn replay(log: &RegulatorLog) -> Result<Regulator, OmError> {
+    let mut regulator = Regulator::new(*log.policy());
+    for (index, logged) in log.receipts().iter().enumerate() {
+        let minted = regulator.apply(&logged.body().event).map_err(|cause| {
+            refuse(
+                "regulator.replay",
+                "an event could not be run again",
+                format!("receipt={index}, cause=\"{cause}\""),
+            )
+        })?;
+        if minted.digest() != logged.digest() {
+            return Err(refuse(
+                "regulator.replay",
+                "a replayed receipt differs from the logged one",
+                format!(
+                    "receipt={index}, logged={}, replayed={}",
+                    logged.digest(),
+                    minted.digest()
+                ),
+            ));
+        }
+    }
+    Ok(regulator)
+}

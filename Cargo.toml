@@ -5,6 +5,7 @@ members = [
     "crates/om-intel",
     "crates/om-discover",
     "crates/om-harness",
+    "crates/om-regulator",
     "crates/om-transduce",
     "crates/om-server",
 ]
