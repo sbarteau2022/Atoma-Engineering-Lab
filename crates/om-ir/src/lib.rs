@@ -5,6 +5,7 @@
 //! No JSON and no `String` identifiers live here (gate G-BND-1).
 
 pub mod error;
+pub mod harness;
 pub mod model;
 pub mod substrate;
 
