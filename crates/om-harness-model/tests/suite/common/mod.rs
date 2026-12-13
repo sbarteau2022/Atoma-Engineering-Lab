@@ -40,47 +40,26 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
-/// The cargo profile directory a test executable was built into: the nearest
-/// directory above it that cargo marks as one. It holds `.fingerprint`, or it
-/// sits directly under the target root (which holds `CACHEDIR.TAG`). The
-/// depth is not fixed: older cargo puts tests in `<profile>/deps/`, cargo
-/// 1.100 in `<profile>/build/<package>/<hash>/out/`. The same rule, with its
-/// tests over real layouts, is in om-harness-mcp's suite; a fixed depth here
-/// failed 28 tests of this suite on the M1.
-fn profile_dir_of(exe: &Path) -> Option<&Path> {
-    exe.ancestors().skip(1).find(|d| {
-        d.join(".fingerprint").is_dir()
-            || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
-    })
-}
-
-/// Builds `example` of `package` with the cargo that runs the tests, into the
-/// same target directory and profile, and returns where cargo put it.
+/// Builds `example` of `package` with the cargo that runs the tests and
+/// returns the path cargo itself reports for the built program. Nothing
+/// about the layout of the target directory is assumed: cargo 1.100 changed
+/// it, and a helper that inferred the profile directory from markers failed
+/// on the M1 whenever a script, not cargo, had created the target directory.
+/// The profile follows the test build: release when debug assertions are
+/// off, else the default; the path is cargo's in either case.
 fn build_example(package: &str, example: &str) -> PathBuf {
-    let exe = std::env::current_exe().expect("the test's own path is unknown");
-    let profile_dir = profile_dir_of(&exe)
-        .unwrap_or_else(|| panic!("no profile directory above {}", exe.display()));
-    let profile = profile_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_else(|| panic!("unreadable profile directory {}", profile_dir.display()));
     let mut cargo = Command::new(env!("CARGO"));
     cargo.args([
         "build",
         "--offline",
+        "--message-format=json-render-diagnostics",
         "--package",
         package,
         "--example",
         example,
     ]);
-    match profile {
-        "debug" => {}
-        "release" => {
-            cargo.arg("--release");
-        }
-        other => {
-            cargo.args(["--profile", other]);
-        }
+    if !cfg!(debug_assertions) {
+        cargo.arg("--release");
     }
     let out = cargo
         .output()
@@ -91,7 +70,26 @@ fn build_example(package: &str, example: &str) -> PathBuf {
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
-    let path = profile_dir.join("examples").join(example);
+    let stdout = String::from_utf8(out.stdout)
+        .unwrap_or_else(|e| panic!("cargo wrote output that is not UTF-8 (error=\"{e}\")"));
+    let mut found = None;
+    for line in stdout.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| {
+            panic!("cargo wrote a line that is not JSON (error=\"{e}\", line=\"{line}\")")
+        });
+        let is_example = v["target"]["kind"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|x| x == "example"));
+        if v["reason"] == "compiler-artifact" && v["target"]["name"] == example && is_example {
+            let exe = v["executable"].as_str().unwrap_or_else(|| {
+                panic!("cargo reported the example {example} with no executable")
+            });
+            found = Some(PathBuf::from(exe));
+        }
+    }
+    let path = found.unwrap_or_else(|| {
+        panic!("cargo reported no artifact for the example {example} (package={package})")
+    });
     assert!(path.is_file(), "the example is not at {}", path.display());
     path
 }

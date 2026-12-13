@@ -45,75 +45,79 @@ const SERVER: &str = "om-mcp-test-server";
 /// Cargo sets `CARGO_BIN_EXE_*` for binaries only, and builds examples for a
 /// plain `cargo test` but not for `cargo test --test suite`, so the first
 /// call builds the example (a no-op when it is current) with the cargo that
-/// runs the tests, into the same target directory and profile, and returns
-/// where cargo put it. A build that fails, or leaves nothing where cargo
-/// puts examples, is a panic that says so.
+/// runs the tests, into the same target directory, and returns the path cargo
+/// reports. A build that fails, or reports no program, is a panic that says
+/// so.
 pub fn server_path() -> PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(build_server).clone()
 }
 
-/// The cargo profile directory a test executable was built into: the nearest
-/// directory above it that cargo marks as one. It holds `.fingerprint`, or it
-/// sits directly under the target root (which holds `CACHEDIR.TAG`). The
-/// number of levels between it and the executable is not fixed: older cargo
-/// puts tests in `<profile>/deps/`, cargo 1.100 in
-/// `<profile>/build/<package>/<hash>/out/`. Reading the profile from a fixed
-/// depth failed every test of this suite on that cargo.
-pub fn profile_dir_of(exe: &Path) -> Option<&Path> {
-    exe.ancestors().skip(1).find(|d| {
-        d.join(".fingerprint").is_dir()
-            || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
-    })
-}
-
-fn build_server() -> PathBuf {
-    let exe = std::env::current_exe().expect("test server: the test's own path is unknown");
-    let profile_dir = profile_dir_of(&exe)
-        .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()));
-    let profile = profile_dir
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_else(|| {
-            panic!(
-                "test server: unreadable profile directory {}",
-                profile_dir.display()
-            )
-        });
+/// Builds `example` of `package` with the cargo that runs the tests and
+/// returns the path cargo itself reports for the built program. Nothing
+/// about the layout of the target directory is assumed: cargo 1.100 changed
+/// it, and a helper that inferred the profile directory from markers failed
+/// on the M1 whenever a script, not cargo, had created the target directory.
+/// The profile follows the test build: release when debug assertions are
+/// off, else the default; the path is cargo's in either case.
+fn build_example(package: &str, example: &str) -> PathBuf {
     let mut cargo = std::process::Command::new(env!("CARGO"));
     cargo.args([
         "build",
         "--offline",
+        "--message-format=json-render-diagnostics",
         "--package",
-        "om-harness-mcp",
+        package,
         "--example",
-        SERVER,
+        example,
     ]);
-    match profile {
-        "debug" => {}
-        "release" => {
-            cargo.arg("--release");
-        }
-        other => {
-            cargo.args(["--profile", other]);
-        }
+    if !cfg!(debug_assertions) {
+        cargo.arg("--release");
     }
     let out = cargo
         .output()
         .unwrap_or_else(|e| panic!("test server: cannot run cargo (error=\"{e}\")"));
     assert!(
         out.status.success(),
-        "test server: building the example failed (status={}, stderr=\"{}\")",
+        "test server: building the example {example} failed (status={}, stderr=\"{}\")",
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
-    let path = profile_dir.join("examples").join(SERVER);
+    let stdout = String::from_utf8(out.stdout).unwrap_or_else(|e| {
+        panic!("test server: cargo wrote output that is not UTF-8 (error=\"{e}\")")
+    });
+    let mut found = None;
+    for line in stdout.lines() {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| {
+            panic!(
+                "test server: cargo wrote a line that is not JSON (error=\"{e}\", line=\"{line}\")"
+            )
+        });
+        let is_example = v["target"]["kind"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|x| x == "example"));
+        if v["reason"] == "compiler-artifact" && v["target"]["name"] == example && is_example {
+            let exe = v["executable"].as_str().unwrap_or_else(|| {
+                panic!("test server: cargo reported the example {example} with no executable")
+            });
+            found = Some(PathBuf::from(exe));
+        }
+    }
+    let path = found.unwrap_or_else(|| {
+        panic!(
+            "test server: cargo reported no artifact for the example {example} (package={package})"
+        )
+    });
     assert!(
         path.is_file(),
-        "test server: the example is not where cargo puts examples (path={})",
+        "test server: the example is not at {}",
         path.display()
     );
     path
+}
+
+fn build_server() -> PathBuf {
+    build_example("om-harness-mcp", SERVER)
 }
 
 /// SHA-256 by `sha2` directly.
@@ -424,72 +428,4 @@ pub fn process_executor(dir: &Path) -> ProcessExecutor {
 pub fn run(engine: &Engine, plan: &Plan, dir: &Path, name: &str) -> RunReport {
     let mut store = store(dir, name);
     engine.run(plan, &mut store).unwrap()
-}
-
-/// The layouts `profile_dir_of` must read, built as real directories.
-mod profile_dir_tests {
-    use super::{profile_dir_of, TempDir};
-    use std::fs;
-
-    fn layout(tag: &str, marker: &str, exe: &str) -> (TempDir, std::path::PathBuf) {
-        let root = TempDir::new(tag);
-        let exe = root.path().join(exe);
-        fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(&exe, b"").unwrap();
-        let marker = root.path().join(marker);
-        if marker.extension().is_some() || marker.ends_with("CACHEDIR.TAG") {
-            fs::create_dir_all(marker.parent().unwrap()).unwrap();
-            fs::write(&marker, b"").unwrap();
-        } else {
-            fs::create_dir_all(&marker).unwrap();
-        }
-        (root, exe)
-    }
-
-    #[test]
-    fn the_profile_is_found_at_the_older_depth_by_its_fingerprint_directory() {
-        let (root, exe) = layout("pd-old", "t/debug/.fingerprint", "t/debug/deps/suite-1");
-        assert_eq!(
-            profile_dir_of(&exe),
-            Some(root.path().join("t/debug").as_path())
-        );
-    }
-
-    #[test]
-    fn the_profile_is_found_at_the_cargo_1_100_depth_by_the_target_root_tag() {
-        let (root, exe) = layout(
-            "pd-new",
-            "t/CACHEDIR.TAG",
-            "t/debug/build/om-harness-mcp/ed22d8bd799efaf7/out/suite-1",
-        );
-        assert_eq!(
-            profile_dir_of(&exe),
-            Some(root.path().join("t/debug").as_path())
-        );
-    }
-
-    #[test]
-    fn a_custom_profile_under_a_target_triple_is_found_by_its_fingerprint_directory() {
-        let (root, exe) = layout(
-            "pd-triple",
-            "t/aarch64-apple-darwin/bench/.fingerprint",
-            "t/aarch64-apple-darwin/bench/deps/suite-1",
-        );
-        assert_eq!(
-            profile_dir_of(&exe),
-            Some(root.path().join("t/aarch64-apple-darwin/bench").as_path())
-        );
-    }
-
-    #[test]
-    fn a_path_with_no_cargo_marker_above_it_has_no_profile() {
-        let root = TempDir::new("pd-none");
-        let exe = root.path().join("a/b/c/suite-1");
-        fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(&exe, b"").unwrap();
-        // Only this tree is asserted on: nothing is claimed about the
-        // directories above the temporary root.
-        let inside = profile_dir_of(&exe).is_some_and(|p| p.starts_with(root.path()));
-        assert!(!inside);
-    }
 }
