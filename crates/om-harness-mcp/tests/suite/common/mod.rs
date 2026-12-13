@@ -7,6 +7,7 @@ use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -36,9 +37,72 @@ impl Drop for TempDir {
     }
 }
 
-/// The real test server program, built by cargo for this test run.
+const SERVER: &str = "om-mcp-test-server";
+
+/// The real test server program: this crate's example, built by cargo for
+/// this test run and spawned as a process like any other MCP server.
+///
+/// Cargo sets `CARGO_BIN_EXE_*` for binaries only, and builds examples for a
+/// plain `cargo test` but not for `cargo test --test suite`, so the first
+/// call builds the example (a no-op when it is current) with the cargo that
+/// runs the tests, into the same target directory and profile, and returns
+/// where cargo put it. A build that fails, or leaves nothing where cargo
+/// puts examples, is a panic that says so.
 pub fn server_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_om-mcp-test-server"))
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(build_server).clone()
+}
+
+fn build_server() -> PathBuf {
+    let exe = std::env::current_exe().expect("test server: the test's own path is unknown");
+    // <target>/<profile>/deps/<this test> -> <target>/<profile>
+    let profile_dir = exe
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()));
+    let profile = profile_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_else(|| {
+            panic!(
+                "test server: unreadable profile directory {}",
+                profile_dir.display()
+            )
+        });
+    let mut cargo = std::process::Command::new(env!("CARGO"));
+    cargo.args([
+        "build",
+        "--offline",
+        "--package",
+        "om-harness-mcp",
+        "--example",
+        SERVER,
+    ]);
+    match profile {
+        "debug" => {}
+        "release" => {
+            cargo.arg("--release");
+        }
+        other => {
+            cargo.args(["--profile", other]);
+        }
+    }
+    let out = cargo
+        .output()
+        .unwrap_or_else(|e| panic!("test server: cannot run cargo (error=\"{e}\")"));
+    assert!(
+        out.status.success(),
+        "test server: building the example failed (status={}, stderr=\"{}\")",
+        out.status,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let path = profile_dir.join("examples").join(SERVER);
+    assert!(
+        path.is_file(),
+        "test server: the example is not where cargo puts examples (path={})",
+        path.display()
+    );
+    path
 }
 
 /// SHA-256 by `sha2` directly.

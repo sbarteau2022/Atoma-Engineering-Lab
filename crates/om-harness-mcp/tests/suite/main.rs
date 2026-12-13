@@ -1,5 +1,5 @@
 //! Tests of the MCP edge on real processes: the test server in
-//! `src/bin/test_server.rs`, spawned and hashed by the same code a
+//! `examples/test_server.rs`, built by these tests and spawned and hashed by the same code a
 //! deployment uses, behind the real engine. No fakes: every misbehaviour is
 //! a mode of a real server program.
 
@@ -13,3 +13,4 @@ mod handshake;
 mod identity;
 mod protocol;
 mod replay_tools;
+mod shape;
