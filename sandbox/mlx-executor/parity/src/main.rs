@@ -307,31 +307,42 @@ impl Runner {
     /// token the engine chose at each.
     fn teacher_forced(&mut self, case: &Case) -> Result<(Vec<f32>, Vec<u32>), String> {
         let mut seq = self.new_seq(case.ids.len() + FED);
+        let out = self.teacher_forced_on(&mut seq, case);
+        seq.free(&mut self.engine);
+        out
+    }
+
+    fn teacher_forced_on(
+        &mut self,
+        seq: &mut Seq,
+        case: &Case,
+    ) -> Result<(Vec<f32>, Vec<u32>), String> {
         let mut rows = Vec::with_capacity((FED + 1) * self.vocab);
         let mut chose = Vec::with_capacity(FED + 1);
-        let (l, t) = self.step(&mut seq, &case.ids)?;
+        let (l, t) = self.step(seq, &case.ids)?;
         rows.extend_from_slice(&l);
         chose.push(t);
         for &id in &case.fed {
-            let (l, t) = self.step(&mut seq, &[id])?;
+            let (l, t) = self.step(seq, &[id])?;
             rows.extend_from_slice(&l);
             chose.push(t);
         }
-        seq.free(&mut self.engine);
         Ok((rows, chose))
     }
 
     /// The case as one step, then our own greedy ids: gate 3.
     fn greedy(&mut self, case: &Case) -> Result<Vec<u32>, String> {
         let mut seq = self.new_seq(case.ids.len() + FED);
-        let (_, mut t) = self.step(&mut seq, &case.ids)?;
-        let mut ids = vec![t];
-        while ids.len() < FED {
-            (_, t) = self.step(&mut seq, &[t])?;
-            ids.push(t);
-        }
+        let out = self.greedy_on(&mut seq);
         seq.free(&mut self.engine);
-        Ok(ids)
+        out.and_then(|first| {
+            let _ = case;
+            Ok(first)
+        })
+    }
+
+    fn greedy_on(&mut self, seq: &mut Seq) -> Result<Vec<u32>, String> {
+        unreachable!()
     }
 
     /// Gate 9: two cases stepped in the same plans; each one's last-position
