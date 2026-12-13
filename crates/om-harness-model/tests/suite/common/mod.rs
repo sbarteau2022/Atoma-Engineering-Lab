@@ -40,13 +40,25 @@ pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
+/// The cargo profile directory a test executable was built into: the nearest
+/// directory above it that cargo marks as one. It holds `.fingerprint`, or it
+/// sits directly under the target root (which holds `CACHEDIR.TAG`). The
+/// depth is not fixed: older cargo puts tests in `<profile>/deps/`, cargo
+/// 1.100 in `<profile>/build/<package>/<hash>/out/`. The same rule, with its
+/// tests over real layouts, is in om-harness-mcp's suite; a fixed depth here
+/// failed 28 tests of this suite on the M1.
+fn profile_dir_of(exe: &Path) -> Option<&Path> {
+    exe.ancestors().skip(1).find(|d| {
+        d.join(".fingerprint").is_dir()
+            || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
+    })
+}
+
 /// Builds `example` of `package` with the cargo that runs the tests, into the
 /// same target directory and profile, and returns where cargo put it.
 fn build_example(package: &str, example: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path is unknown");
-    let profile_dir = exe
-        .parent()
-        .and_then(Path::parent)
+    let profile_dir = profile_dir_of(&exe)
         .unwrap_or_else(|| panic!("no profile directory above {}", exe.display()));
     let profile = profile_dir
         .file_name()
