@@ -91,3 +91,34 @@ Stated limits, to be read with every number above:
 - Audit findings F6, F10 and F18 of the scheduler intake were not mapped to tests by the author;
   F1, F3, F5 and F9 are closed by named tests.
 - No depth-2 loop (PR-SCHED-1 stands).
+
+
+PART 3  2026-12-13  Intake findings F6, F10 and F18 against om-sched and om-drive: ACCEPTED
+
+Author: a separate builder agent (branch batch-tidy, commit 438815f). The reviewer did not edit
+the reviewed code.
+
+F6 (no backpressure, no bounds): closed. Named tests in the core (the five f6_* tests) and the
+driver (a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves, a_deadline_is_a_tick_
+and_ends_the_request_typed); the ingress test that depended on timing now has a deterministic
+companion (a_full_ingress_is_a_typed_refusal_that_sends_nothing).
+F10 (no decision recorded): closed. New tests in om-drive/tests/records.rs show every plan leaves
+its engine receipt and timings in two chained logs, a refused input is a decision before it is an
+error, and a hold, a cancel and a finish are records with reasons.
+F18 (lost reasons): closed after fixes. The author listed every place a reason is produced and
+fixed the ones that dropped it: the driver kept only the last failed step's text (now a queue of
+64 with a count of the ones that fell out); a second policy error in one input was dropped (now
+chained in order); ServiceHandle::cancel ignored the scheduler's answer (now returned); a panic
+in the driver thread lost its text (now carried in the refusal); Session catch-all arms returned a
+made-up Ok (now a typed invariant naming input and output); persistence work with no store is
+refused when the driver opens.
+
+Checked by the reviewer (linux x86_64, merged with main): fmt clean, clippy -D warnings clean,
+882 passed, 17 ignored (864 before). Reviewer mutant (the newest failure dropped from the queue
+instead of the oldest): caught by only_the_most_recent_failures_are_kept_and_the_older_ones_
+are_counted. The author's 13 mutants were read; the one survivor is a guard the config check
+makes unreachable.
+
+What stands: the engine's text for a refused step is in no log, only in the bounded queue;
+BlockManager::release is silent on an unknown page (finding F19, guarded by check_conservation);
+the front ignores lock poisoning by documented choice.

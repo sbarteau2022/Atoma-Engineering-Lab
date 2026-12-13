@@ -1,9 +1,9 @@
 intake: IR-A-ENG-01  stage: I8 parity
-date_utc: 2026-12-13T05:27:09Z
-repo_commit: a45ffdbc9ae234714e6aab793a5afd8a73e2a30766e02fd2c8ad93788da9b458 (tree may hold uncommitted changes; see refactored_tree_sha256)
+date_utc: 2026-12-13T15:19:04Z
+repo_commit: 3a8d20c50a16c425c8586e12ef33fdb19333b240e1475a8a5a3ec3868f2cf2c5 (tree may hold uncommitted changes; see refactored_tree_sha256)
 source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
 manifest_sha256: 61a03166efd6e9790047690e1348928eec97e1db5c1be975269d879f4f63644d
-refactored_tree_sha256: bf0ef241a975e977fe189961e6e1c9634872cf27228802298a48e6761bdcb18b
+refactored_tree_sha256: 1a675711311a9847087bd0fa9e1bbfbe5a19308cb2922c8f666d372880437dd4
 compiler: Apple clang version 21.0.0 (clang-2100.4.1.1)
 host: Darwin 27.2.0 arm64
 flags: -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING

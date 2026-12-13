@@ -356,3 +356,23 @@ Stated limits:
 - Geometry and identity encodings changed, so their digests changed; none was recorded as
   evidence before, and the weights digest is unchanged.
 - om-intel's candidate rules do not read the new facts yet.
+
+
+==================================================================================================
+PART 5. THE RESOLVER READS THE NEW FACTS (branch batch-tidy, commit c386186), 2026-12-13: ACCEPTED
+==================================================================================================
+Rule AI-K1 (KernelSet::eligible in om-intel) now refuses an attention layer whose query heads,
+attention scale or position scheme is not a known fact, naming the layer and the fact under
+H-DISCOVER-01. These are the three new facts ABI v3 hands a kernel with no value for "unknown".
+Tests read the five real configuration extracts. The plan's AI-K1 row was updated by the reviewer
+to the code's statement.
+No rule was invented for the other new facts, and the author says why for each: hidden size (a
+reserve from it would be a new rule, H-CALIB-01); norm epsilon and logit softcap (ABI v3 has no
+field for them: an ABI gap to close before a kernel can honour them); weight format bits and
+group size (AI-M3 uses the measured tensor bytes, a size derived from bits would be an estimate);
+rope scaling (only "none" is representable); experts (the ABI carries no expert geometry).
+Checked by the reviewer: the gate (882 passed). A reviewer mutant that swapped the field checked
+did not compile, the types forbid it. The author's six mutants were read; one survivor led to the
+check becoming "not known" and a test for a fact marked not applicable.
+Open item raised by this part: norm epsilon and the logit softcap are read and bound into the
+identity but cannot reach a kernel through ABI v3.

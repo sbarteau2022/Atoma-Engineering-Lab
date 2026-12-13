@@ -1,0 +1,4 @@
+command: cargo run -q -p om-server -- intel --model /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit --hash-weights
+exit 0
+repo_commit: 3a8d20c
+date_utc: 2026-12-13

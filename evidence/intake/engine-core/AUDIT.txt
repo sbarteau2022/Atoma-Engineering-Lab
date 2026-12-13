@@ -72,7 +72,7 @@ F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every d
                  leases, chained receipts: S7 in ONE_MIND 3.4.1), which also makes the hash cost
                  constant, so no hardware SHA path was added for it. The source's real-model drivers
                  use page_tokens 16 (examples/rt_generate.rs, rt_moe_gates.rs), so this is the table
-                 size they run. On the M1 after this change (timeline/m1.txt, ledger R-018): 107 to 108 us
+                 size they run. On the M1 after this change (timeline/m1.txt in the history up to 64624d8, ledger R-018): 107 to 108 us
                  at 32,768, against 223 to 227 us before.
 F13 S3  ACCEPTED rt_page_pool / rt_snapshot_store / rt_embed_pool carry MLX storage inside
                  #ifdef RT_HAVE_MLX_EXECUTOR blocks. Those blocks were not touched: they cannot be

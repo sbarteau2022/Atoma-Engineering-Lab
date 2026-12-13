@@ -1,0 +1,8 @@
+# Intake stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine
+# commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+# verify: cd qmv-rows's parent path && shasum -a 256 -c MANIFEST.sha256 (skip comment lines)
+f4ed3619839a441df00eaf0c024712c993015aabe4c9b743b6382a4180b3b92c  native/rt/rt_qmv_rows.cpp
+fc78542678be3b14b3236cc4c641686fefe0ef29de9b133b00db015d02449161  native/rt/rt_qmv_rows.h
+559769d2b5d19bee2adf27171539f4ee24a65882fea2df39f20234aa3c19f737  native/rt/tests/probe_row_invariance.cpp
+8b6bd3b195be5743b7fba1ff4db452021260e92ae421b66974311d1b1db75ac1  scripts/bench/row_invariance.sh

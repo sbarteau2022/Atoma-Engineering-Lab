@@ -1087,3 +1087,72 @@ fn eviction_is_leaf_first_and_never_orphans_a_block() {
     }
     assert_eq!(c.stats().evicted_pages, 3);
 }
+
+// ---------------------------------------------------------------------- F18
+
+// F18: the source's wrappers turned answers they did not expect into success
+// or into a reason of no name. A session method that meets an output its input
+// never gets reports it as a typed invariant that names the input and the
+// output; it does not call it success. The core never produces such a pair
+// (every arm is exercised by the real flows of the other tests), so the pairing
+// is tested on the function that names it, over every output the core has.
+#[test]
+fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
+    let mut c = session(cfg(false, false));
+    c.submit(req(1, vec![1, 2, 3], 2)).unwrap();
+    let plan = step(&mut c);
+    let one = Refusal::of(RefusalKind::QueueFull);
+    let outputs = [
+        Output::Opened,
+        Output::Queued,
+        Output::Refused(one),
+        Output::Cancelled { finished: vec![] },
+        Output::Ticked { finished: vec![] },
+        Output::Plan {
+            plan,
+            finished: vec![],
+        },
+        Output::NoPlan {
+            reason: NoPlanReason::Idle,
+            finished: vec![],
+        },
+        Output::Stepped { finished: vec![] },
+        Output::StepFailed { finished: vec![] },
+        Output::Adopted {
+            hash: [7; 32],
+            page: PageRef {
+                index: 0,
+                generation: 1,
+            },
+            snapshot: None,
+        },
+    ];
+    let mut codes = BTreeSet::new();
+    for o in &outputs {
+        assert!(
+            codes.insert(o.code()),
+            "two outputs share code {}",
+            o.code()
+        );
+        let r = unexpected(InputCode::Cancel, o);
+        assert_eq!(r.kind, RefusalKind::Invariant);
+        assert!(r.is_fault(), "an unexpected output is a bug, not an input");
+        assert_eq!(
+            r.detail,
+            [
+                InvariantSite::UnexpectedOutput.code(),
+                InputCode::Cancel as u64,
+                o.code()
+            ]
+        );
+    }
+    assert_eq!(codes.len(), 10);
+    assert_eq!(
+        unexpected(InputCode::Adopt, &Output::Queued).to_string(),
+        "sched.invariant: an internal invariant broke (site=unexpected-output, a=7, b=2)"
+    );
+    assert_eq!(
+        InvariantSite::from_code(InvariantSite::UnexpectedOutput.code()),
+        Some(InvariantSite::UnexpectedOutput)
+    );
+}
