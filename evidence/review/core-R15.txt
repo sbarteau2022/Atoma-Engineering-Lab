@@ -1,0 +1,53 @@
+REVIEW (R15): the persistent core's records, crates/om-core, om_ir::core, and the engine binding
+in om-engine-sys (packet P2-37)
+Reviewer: the engine thread. Author: a separate builder agent (branch core-build, commits
+2451105 and 7082215). The reviewer did not edit the reviewed code.
+
+PART 1  2026-12-13  Identity record, step and request receipts, chained log, replay, engine
+binding: ACCEPTED after one round
+
+What it is: om_ir::core (the typed geometry and identity records; step and request receipt bodies
+split into a deterministic part and a measured part; a value the engine does not report is typed
+NotReported with a reason, never zero; an unknown geometry field has no encoding and makes the
+identity refuse). om-core (digests; an identity computed at attach from the weights digest, the
+vocabulary and template digests and the typed facts, never taken from a caller; page and state
+tags whose digest preimage contains the identity; sealed receipts; a log verified against a held
+head; a replay comparator that names the first entry and field that differ and refuses to compare
+across identities or numeric profiles; bytes read per output token derived from receipts).
+om-engine-sys now compiles the portable engine core of native/rt and binds the engine shell with
+the CPU reference executor behind a safe typed API: twelve unsafe blocks, one per C call, each
+with its reason, all in one private module. The ABI mirror is checked against the compiler's own
+layout (200 entries).
+
+Round 1. Gate on the tree merged with main: fmt and clippy clean, 770 passed. Reviewer's mutant:
+outputs_digest changed to hash each token with its lowest bit cleared; every test still passed.
+Finding F1 (S2, a gap in the tests, not a defect in the code): no test pinned that a digest
+depends on every bit of its inputs. Sent back.
+Round 2 (7082215, tests only). The same mutant is now caught by three tests. Known answers for
+each digest function were computed outside the Rust code from the documented layout. Gate on the
+merged tree, run by the reviewer:
+  cargo fmt --all --check: clean.  cargo clippy --workspace --all-targets -- -D warnings: clean.
+  cargo test --workspace: 796 passed, 0 failed, 15 ignored.
+Seen by the reviewer in the engine test's own output: 98 entries (95 steps, 90 of them decode,
+80 batched over two requests) recorded from the reference engine, written, read back against the
+head and replayed in a fresh engine with no difference in any deterministic field while all 98
+measured parts differed; a swap of two steps of one request with forged links is refused by the
+step index rule.
+Not re-run by the reviewer: the builder's 18 + 18 mutants and the ten-run loops.
+
+What this does and does not show.
+- It shows the receipt, chain, identity and replay machinery on a real engine run through the
+  real C ABI. It does not show anything about a model's numbers: the reference executor is a
+  hash-based stand-in with a vocabulary of at most 4,096, and it ignores the weights.
+- Fields the engine cannot report today are recorded as NotReported with the reason: kernel band,
+  per-launch operation, variant and bytes read, store calls, compiles and graph builds, GPU time,
+  K/V bytes read, logits of rows other than the last. The kernel set has to supply them; until
+  then bytes read per output token answers "not reported", not a number.
+- pages_read is what the binding read before the step, an over-statement for a sliding window.
+- An engine step failure ends the request with the engine's message; there is no refusal receipt
+  for it yet.
+- A real attach is refused today under H-DISCOVER-01: ModelFacts does not carry hidden size, norm
+  epsilon, logit soft cap, tied embeddings, RoPE scaling, per-layer query heads, attention scale
+  and position kind, expert count and top-k, or the element types. Those are to be added by the
+  discover owner (this thread) before an identity can be built for Qwen3.5.
+To run on the M1: the workspace gate, since om-engine-sys now compiles the engine core there.
