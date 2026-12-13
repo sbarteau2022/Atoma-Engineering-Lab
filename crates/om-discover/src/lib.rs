@@ -22,6 +22,7 @@ mod checkpoint;
 mod describe;
 mod digest;
 mod family;
+mod numerics;
 pub mod safetensors;
 pub mod template;
 pub mod vocabulary;
@@ -32,6 +33,7 @@ pub use checkpoint::{
 };
 pub use describe::{family_of, from_config_json, FamilyNote};
 pub use digest::WEIGHTS_DIGEST_SCHEME;
+pub use numerics::{overrides_digest, QUANT_OVERRIDES_SCHEME};
 pub use template::{
     template, template_digest, template_for_digest, template_from_source,
     QWEN35_CHAT_TEMPLATE_SHA256,

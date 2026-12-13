@@ -20,12 +20,13 @@
 //! sections must tile half the rotated dimensions; that is checked.
 
 use crate::cfg::{
-    as_array, as_bool, as_f64, as_object, as_str, as_u32, parse, present, refuse, show, Cfg, Obj,
+    as_array, as_bool, as_f64, as_object, as_str, as_u32, f32_bits, parse, present, refuse, show,
+    Cfg, Obj,
 };
 use crate::family::{description_family, DescriptionFamily};
 use om_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
-    Origin, Position, RopeLayout, RopeOrigin, RotaryPairs, Span,
+    Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
 use om_ir::OmError;
 use serde_json::Value;
@@ -49,6 +50,11 @@ pub struct FamilyNote {
 pub(crate) struct Described {
     pub description: ModelDescription,
     pub family: FamilyNote,
+    /// What the configuration says about quantization, for the weight
+    /// headers to be read against.
+    pub quantization: Option<crate::numerics::Quantization>,
+    /// `tie_word_embeddings` as the configuration states it.
+    pub stated_tie: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -415,10 +421,18 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             Origin::ReferenceDefault
         }
     };
+    let kind = match rope_type {
+        "mrope" => RopeKind::MRope,
+        "proportional" => RopeKind::Proportional,
+        // "default": stated or not (`origin.scheme` says which).
+        _ => RopeKind::Default,
+    };
     Ok((
         Position::Rope {
+            kind,
             pairs,
-            theta: theta as f32,
+            theta: f32_bits("rope_theta", theta)?.value(),
+            fraction: f32_bits("partial_rotary_factor", fraction)?.value(),
             origin: RopeOrigin {
                 scheme: origin(stated_type.is_some()),
                 theta: origin(stated_theta.is_some()),
@@ -782,6 +796,18 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
         .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
         .transpose()?
         .unwrap_or(0);
+    if n_experts == 0
+        && crate::family::numeric_family(model_type, root_type).is_some_and(|f| f.always_moe)
+    {
+        return Err(refuse(
+            "num_experts",
+            "the family's configuration class is a sparse-expert class and the configuration \
+             states no expert count, which would read every feed-forward layer as dense",
+            format!(
+                "model_type={named_type}, looked_for=num_experts|num_local_experts|n_routed_experts"
+            ),
+        ));
+    }
     let mut mlp_only = vec![false; n];
     if let Some(v) = c.get("mlp_only_layers") {
         let field = "mlp_only_layers";
@@ -998,6 +1024,10 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
         }
     }
 
+    let moe_layers = layers.iter().filter(|l| l.ffn == FfnKind::Moe).count();
+    let stated = crate::numerics::from_config(&c, model_type, root_type, moe_layers, n_experts)?;
+    conventions.extend(stated.conventions);
+
     let description = ModelDescription {
         layers,
         hidden_size,
@@ -1008,11 +1038,15 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
         tppe: None,
         injections: Vec::new(),
         feature_levels: 0,
+        numerics: stated.numerics,
+        experts: stated.experts,
     };
     description.validate()?;
     Ok(Described {
         description,
         family: family_note,
+        quantization: stated.quantization,
+        stated_tie: c.bool_opt("tie_word_embeddings")?,
     })
 }
 

@@ -15,9 +15,10 @@
 //! - the tokenizer: [`Vocabulary::digest`] (`om-vocab-digest-v1`) and
 //!   [`Template::source_digest`] (SHA-256 of the template text);
 //! - the geometry: [`Geometry::from_facts`] or [`Geometry::from_description`]
-//!   of the model, plus the model-level facts only the caller can state
-//!   ([`GeometryExtras`]);
-//! - the element types, the numeric profile and the adapter.
+//!   of the model, which carries every fact the checkpoint's files state,
+//!   merged with what the caller states ([`GeometryExtras`]);
+//! - the element types ([`ElementTypes::for_model`] builds them from the
+//!   model and the kernel set), the numeric profile and the adapter.
 //!
 //! Anything the typed inputs do not state is `Unknown` and the attach is
 //! refused (`core.identity: ... hole=H-DISCOVER-01`).
@@ -31,6 +32,7 @@ use om_ir::core::{
     KernelFamily, NumericProfile, RopeScaling,
 };
 use om_ir::harness::Digest32;
+use om_ir::model::{F32Bits, LogitSoftcap};
 use om_ir::model::{ModelDescription, ModelFacts};
 use om_ir::text::{Template, Vocabulary};
 use om_ir::OmError;
@@ -38,26 +40,42 @@ use om_ir::OmError;
 /// The typed model the geometry is derived from.
 #[derive(Clone, Copy, Debug)]
 pub enum ModelSource<'a> {
-    /// What selection reads. Hidden size, query heads, the attention scale and
-    /// the position schemes stay unknown, so a real attach from facts alone is
-    /// refused.
+    /// What selection reads. Selection's own constructors leave the query
+    /// heads, the attention scale and the position schemes `Unknown`, so an
+    /// attach from facts built there is refused; facts built by discovery
+    /// (`ModelDescription::facts`) state them.
     Facts(&'a ModelFacts),
     /// The full description discovery builds.
     Description(&'a ModelDescription),
 }
 
-/// The model-level geometry facts no typed model description holds yet. They
-/// are the caller's statement, in the open.
+/// What the caller states about the model-level numeric facts, beside what
+/// the model's own files state.
+///
+/// The files state the facts now ([`om_ir::model::ModelNumerics`], read by
+/// `om-discover` from `config.json`, the family's named rules and the weight
+/// files' headers), so an attach with [`GeometryExtras::UNKNOWN`] takes every
+/// one of them from the model. What a caller can still do, each in the open
+/// and in the record:
+///
+/// - state nothing (`Unknown`): the model's fact is used, `Unknown` or not;
+/// - state `NotApplicable`: the executor has no such part (the CPU reference
+///   executor, [`GeometryExtras::REFERENCE_EXECUTOR`]), whatever the files say;
+/// - state a value: it fills a fact the files leave `Unknown`, and it must
+///   equal the files' value where they state one. A disagreement is refused
+///   naming the field and both values, never resolved by taking one.
+///
+/// It no longer supplies any value the files can give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GeometryExtras {
-    pub norm_eps: Fact<u32>,
-    pub logit_softcap: Fact<u32>,
+    pub norm_eps: Fact<F32Bits>,
+    pub logit_softcap: Fact<LogitSoftcap>,
     pub tied_embeddings: Fact<bool>,
     pub rope_scaling: Fact<RopeScaling>,
 }
 
 impl GeometryExtras {
-    /// Nothing stated. An attach with these is refused for every model.
+    /// Nothing stated: every fact is the model's.
     pub const UNKNOWN: GeometryExtras = GeometryExtras {
         norm_eps: Fact::Unknown,
         logit_softcap: Fact::Unknown,
@@ -75,6 +93,35 @@ impl GeometryExtras {
         tied_embeddings: Fact::NotApplicable,
         rope_scaling: Fact::NotApplicable,
     };
+}
+
+/// The model's fact and the caller's statement of it, merged by the rule on
+/// [`GeometryExtras`]. `show` writes a value for a refusal.
+fn merge<T: Copy + PartialEq>(
+    field: &str,
+    model: Fact<T>,
+    caller: Fact<T>,
+    show: impl Fn(&T) -> String,
+) -> Result<Fact<T>, OmError> {
+    let say = |f: &Fact<T>| match f {
+        Fact::Known(v) => show(v),
+        Fact::NotApplicable => "not applicable".to_string(),
+        Fact::Unknown => "unknown".to_string(),
+    };
+    match (model, caller) {
+        (_, Fact::Unknown) => Ok(model),
+        (_, Fact::NotApplicable) => Ok(Fact::NotApplicable),
+        (Fact::Unknown, known) => Ok(known),
+        (Fact::Known(a), Fact::Known(b)) if a == b => Ok(model),
+        (model, caller) => Err(refuse(
+            "the caller and the model's files state different values",
+            format!(
+                "field={field}, model={}, caller={}",
+                say(&model),
+                say(&caller)
+            ),
+        )),
+    }
 }
 
 /// Everything an attach reads.
@@ -172,10 +219,45 @@ impl Identity {
                 ),
             ));
         }
-        geometry.norm_eps = input.extras.norm_eps;
-        geometry.logit_softcap = input.extras.logit_softcap;
-        geometry.tied_embeddings = input.extras.tied_embeddings;
-        geometry.rope_scaling = input.extras.rope_scaling;
+        let x = input.extras;
+        // The record carries the bits of the epsilon.
+        geometry.norm_eps = merge(
+            "geometry.norm_eps",
+            geometry.norm_eps,
+            match x.norm_eps {
+                Fact::Known(e) => Fact::Known(e.bits()),
+                Fact::NotApplicable => Fact::NotApplicable,
+                Fact::Unknown => Fact::Unknown,
+            },
+            |bits| F32Bits::from_bits(*bits).to_string(),
+        )?;
+        geometry.logit_softcap = merge(
+            "geometry.logit_softcap",
+            geometry.logit_softcap,
+            x.logit_softcap,
+            |c| format!("{c:?}"),
+        )?;
+        geometry.tied_embeddings = merge(
+            "geometry.tied_embeddings",
+            geometry.tied_embeddings,
+            x.tied_embeddings,
+            |t| t.to_string(),
+        )?;
+        geometry.rope_scaling = merge(
+            "geometry.rope_scaling",
+            geometry.rope_scaling,
+            x.rope_scaling,
+            |r| format!("{r:?}"),
+        )?;
+        // The weight format is the weight files' fact, held by the model;
+        // the caller's statement is merged the same way.
+        let mut elements = input.elements;
+        elements.weights = merge(
+            "element_types.weights",
+            facts.numerics.weights,
+            elements.weights,
+            |w| format!("{w:?}"),
+        )?;
         // The reference executor has no checkpoint, so a configuration that
         // states no element type has nothing to be unknown about.
         if input.profile.kernel_family == KernelFamily::CpuReference
@@ -191,7 +273,7 @@ impl Identity {
             // Replaced below, once the rules have shown the geometry is
             // complete and so has an encoding to hash.
             geometry_digest: Digest32::ZERO,
-            elements: input.elements,
+            elements,
             profile: input.profile,
             adapter: input.adapter,
         };

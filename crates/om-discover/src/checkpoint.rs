@@ -172,9 +172,18 @@ pub fn discover(dir: &Path) -> Result<Checkpoint, OmError> {
             header,
         });
     }
+    let mut description = described.description;
+    let tensors: Vec<&crate::safetensors::Tensor> =
+        shards.iter().flat_map(|s| &s.header.tensors).collect();
+    crate::numerics::apply_headers(
+        &mut description,
+        described.stated_tie,
+        described.quantization.as_ref(),
+        &tensors,
+    )?;
     Ok(Checkpoint {
         dir: dir.to_path_buf(),
-        description: described.description,
+        description,
         family: described.family,
         manifest_fingerprint,
         shards,

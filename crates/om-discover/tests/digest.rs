@@ -230,21 +230,30 @@ fn a_weight_file_with_no_tensor_is_refused() {
 #[test]
 fn the_checkpoint_dir_format_cases_move_the_digest_and_not_the_manifest() {
     // The two shards in `tests/checkpoint_dir.rs` (`first_shard`, `second_shard`):
-    // embed U32 of 24 bytes, scales BF16 of 4, norm BF16 of 8.
+    // embed U32 of 64 bytes, scales and biases BF16 of 4, norm BF16 of 8,
+    // read against the quantization block that file writes.
     const EMBED: &str = "language_model.model.embed_tokens.weight";
     const SCALES: &str = "language_model.model.embed_tokens.scales";
+    const BIASES: &str = "language_model.model.embed_tokens.biases";
     const NORM: &str = "language_model.model.layers.0.input_layernorm.weight";
     let shard = |fill: u8| {
         (
             safetensors(&[
-                (EMBED, "U32", &[2, 3], &[fill; 24]),
+                (EMBED, "U32", &[2, 8], &[fill; 64]),
                 (SCALES, "BF16", &[2, 1], &[fill; 4]),
+                (BIASES, "BF16", &[2, 1], &[fill; 4]),
             ]),
             safetensors(&[(NORM, "BF16", &[4], &[fill; 8])]),
         )
     };
+    let quantized = || {
+        let mut v: Value = serde_json::from_str(QWEN36).unwrap();
+        v["quantization"] = json!({"group_size": 64, "bits": 4, "mode": "affine"});
+        v.to_string()
+    };
     let (a, b) = shard(0);
     let split = Dir::new("format-split");
+    split.write("config.json", quantized().as_bytes());
     split.write("model-00001-of-00002.safetensors", &a);
     split.write("model-00002-of-00002.safetensors", &b);
     let ck = discover(&split.0).unwrap();
@@ -253,12 +262,14 @@ fn the_checkpoint_dir_format_cases_move_the_digest_and_not_the_manifest() {
 
     // One file, the same bytes laid out in a different order. Same digest.
     let whole = Dir::new("format-whole");
+    whole.write("config.json", quantized().as_bytes());
     whole.write(
         "model.safetensors",
         &safetensors(&[
             (NORM, "BF16", &[4], &[0; 8]),
+            (BIASES, "BF16", &[2, 1], &[0; 4]),
             (SCALES, "BF16", &[2, 1], &[0; 4]),
-            (EMBED, "U32", &[2, 3], &[0; 24]),
+            (EMBED, "U32", &[2, 8], &[0; 64]),
         ]),
     );
     assert_eq!(whole.digest().unwrap(), digest);
@@ -267,6 +278,7 @@ fn the_checkpoint_dir_format_cases_move_the_digest_and_not_the_manifest() {
     // fingerprint does not move, and the weights digest must.
     let (a2, b2) = shard(0xA5);
     let filled = Dir::new("format-filled");
+    filled.write("config.json", quantized().as_bytes());
     filled.write("model-00001-of-00002.safetensors", &a2);
     filled.write("model-00002-of-00002.safetensors", &b2);
     let ck2 = discover(&filled.0).unwrap();

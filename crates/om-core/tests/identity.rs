@@ -7,7 +7,7 @@ use common::*;
 use om_core::{Attach, GeometryExtras, Identity, ModelSource, PageTag};
 use om_ir::core::{Fact, KernelFamily, MathClass};
 use om_ir::harness::Digest32;
-use om_ir::model::Dtype;
+use om_ir::model::{Dtype, FfnKind, LayerFacts, ModelFacts, ModelNumerics};
 
 fn err(r: Result<Identity, om_ir::OmError>) -> String {
     r.unwrap_err().to_string()
@@ -17,24 +17,43 @@ fn err(r: Result<Identity, om_ir::OmError>) -> String {
 fn an_attach_from_the_typed_facts_alone_is_refused_naming_the_first_hole() {
     let dir = Dir::new("facts-only");
     let inputs = Inputs::new(&dir);
-    let facts = inputs.model.facts();
-    let m = err(Identity::attach(Attach {
-        weights_digest: inputs.weights,
-        vocabulary: &inputs.vocabulary,
-        template: &inputs.template,
-        model: ModelSource::Facts(&facts),
-        extras: GeometryExtras::REFERENCE_EXECUTOR,
-        elements: inputs.elements,
-        profile: inputs.profile,
-        adapter: inputs.adapter,
-    }));
-    println!("{m}");
+    // Facts as selection builds them, from the layer shapes alone: the query
+    // heads, the attention scale and the position scheme are not stated.
+    let selection = ModelFacts {
+        layers: vec![
+            LayerFacts::full_attention(FfnKind::Dense, 2, 8),
+            LayerFacts::gated_delta(FfnKind::Dense, 64),
+        ],
+        vocab_size: 260,
+        dtype: Some(Dtype::F32),
+        hidden_size: 32,
+        numerics: ModelNumerics::UNKNOWN,
+    };
+    let attach = |facts: &ModelFacts, extras: GeometryExtras| {
+        Identity::attach(Attach {
+            weights_digest: inputs.weights,
+            vocabulary: &inputs.vocabulary,
+            template: &inputs.template,
+            model: ModelSource::Facts(facts),
+            extras,
+            elements: inputs.elements,
+            profile: inputs.profile,
+            adapter: inputs.adapter,
+        })
+    };
+    let m = err(attach(&selection, GeometryExtras::REFERENCE_EXECUTOR));
     assert!(
         m.starts_with("core.identity:")
-            && m.contains("field=geometry.hidden_size")
+            && m.contains("field=geometry.layers[0].q_heads")
             && m.contains("hole=H-DISCOVER-01"),
         "{m}"
     );
+    // The facts of a discovered description state them: the same attach is
+    // accepted, and is the attach of the description itself.
+    let from_description = attach(&inputs.model.facts(), GeometryExtras::REFERENCE_EXECUTOR)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(from_description, inputs.attach().unwrap());
+
     // With nothing stated about the model-level fields either, the first
     // refusal is still a named field and the same hole.
     let m = err(Identity::attach(Attach {

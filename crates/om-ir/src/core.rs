@@ -22,18 +22,24 @@
 //!
 //! ## Unknown is not a default
 //!
-//! The geometry of the audit's 10(b) holds fields the typed
-//! [`ModelFacts`] cannot state (hidden size, query heads, norm epsilon, RoPE
-//! base and fraction, logit soft cap, tying, expert count and top-k). Each
-//! such field is a [`Fact`]: `Known(value)`, `NotApplicable` or `Unknown`.
-//! `Geometry::from_facts` leaves them `Unknown`, and an `Unknown` anywhere
-//! makes [`IdentityRecord::new`] refuse, naming the field and hole
-//! `H-DISCOVER-01`. No field has a default value. `NotApplicable` is derived
-//! from a layer's kind where that is a fact (a recurrent layer has no query
-//! heads), and for the fields of a model that has no such part it is accepted
-//! only under the one kernel family that has none: the CPU reference
-//! executor, whose numbers are a hash and not a transformer
-//! (`native/rt/rt_reference_executor.cpp`, header).
+//! Each geometry field is a [`Fact`]: `Known(value)`, `NotApplicable` or
+//! `Unknown`. [`Geometry::from_facts`] states every field the typed
+//! [`ModelFacts`] state (hidden size, norm epsilon, logit soft cap, tying,
+//! rotary scaling, and per layer the query heads, attention scale, position
+//! scheme and experts) and leaves `Unknown` exactly the ones the facts leave
+//! `Unknown`: `om-discover` leaves a fact `Unknown` when no file states it
+//! and no named family rule supplies it, or when only a weight file can
+//! (the weights' scale and bias types; tying, when neither the
+//! configuration nor the family says). An `Unknown` anywhere makes
+//! [`IdentityRecord::new`] refuse, naming the field, the file and key that
+//! supply it, and hole `H-DISCOVER-01`. No field has a default value.
+//! `NotApplicable` is derived from a layer's kind where that is a fact (a
+//! recurrent layer has no query heads), and for the fields of a model that
+//! has no such part it is accepted only under the one kernel family that
+//! has none: the CPU reference executor, whose numbers are a hash and not a
+//! transformer (`native/rt/rt_reference_executor.cpp`, header). "No logit
+//! cap" is not `NotApplicable`: it is the value [`LogitSoftcap::Absent`], so
+//! a real kernel family can be attached with it.
 //!
 //! # What is checked when
 //!
@@ -74,17 +80,20 @@
 //! geometry     = "om-core-geometry" (16)  version:u16 (=1)
 //!                layer_count:u32 (1 ..= 4096)  vocab_size:u32
 //!                checkpoint_dtype:fact<dtype>  hidden_size:fact<u32>
-//!                norm_eps:fact<u32 bits>  logit_softcap:fact<u32 bits>
+//!                norm_eps:fact<u32 bits>  logit_softcap:fact<softcap>
 //!                tied_embeddings:fact<u8 0|1>  rope_scaling:fact<scaling:u8>
 //!                layer*
+//! softcap      = 0x01 absent | 0x02 cap:u32 bits
 //! layer        = kind:u8 ffn:u8 kv_heads:u32 head_dim:u32 window:u32
 //!                kv_source:u8 (0 none | 1 then u32)  state_elems:u64
 //!                q_heads:fact<u32>  attn_scale:fact<u32 bits>
 //!                position:fact<position>  experts:fact<count:u32 top_k:u32>
-//! position     = 0x01 none | 0x02 rope pairs theta:u32 bits
+//! position     = 0x01 none | 0x02 kind:u8 (1 default | 2 mrope | 3 proportional)
+//!                pairs theta:u32 bits fraction:u32 bits
 //! pairs        = dims:u32 freq_dims:u32 (0x01 half-split offset:u32 | 0x02 interleaved)
 //! elements     = kv state activation accumulation:fact<dtype>  weights:fact<weights>
 //! weights      = 0x01 dense dtype | 0x02 affine bits:u8 group:u32 scale:dtype bias:dtype
+//!              | 0x03 affine-overridden bits:u8 group:u32 scale:dtype bias:dtype overrides:digest
 //! profile      = kernel_family:u8  math_class:u8
 //! adapter      = 0x01 none | 0x02 digest
 //!
@@ -124,13 +133,20 @@
 //! request_time = "om-core-request-time" (20)  version:u16 (=1)  total_wall_ns:u64
 //! ```
 //!
+//! Every float of a record is the bit pattern of an `f32` made by rule F32-1
+//! (`om_ir::model::F32Bits`): the nearest `f64` to the text, then the nearest
+//! `f32`, positive and finite, so two spellings of one number are one record.
+//!
 //! `decode(encode(x)) == x` and `encode(decode(b)) == b` for every accepted
 //! `b`. The first bytes carry the kind and version, so a step and a request
 //! can never share a digest.
 
 use crate::harness::Digest32;
-use crate::model::{Dtype, FfnKind, LayerKind, ModelDescription, ModelFacts};
-use crate::model::{Mixer, Position, RopeLayout};
+use crate::model::{
+    Dtype, F32Bits, FfnKind, LayerKind, LogitSoftcap, ModelDescription, ModelFacts, PositionFacts,
+    RopeKind, RopeLayout,
+};
+pub use crate::model::{ExpertGeometry, RopeScaling, WeightFormat};
 use crate::{HoleId, OmError};
 use std::fmt;
 
@@ -182,14 +198,6 @@ impl<T> Fact<T> {
     }
 }
 
-/// How a rotary scaling extension of the checkpoint is stated. Only "none" is
-/// stated today; a checkpoint with a scaling extension has no value to put
-/// here, so its field stays [`Fact::Unknown`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RopeScaling {
-    None,
-}
-
 /// How the two halves of a rotated pair are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PairLayout {
@@ -211,18 +219,14 @@ pub struct PairsGeometry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionGeometry {
     None,
-    /// `theta_bits` are the bits of the `f32` base.
+    /// `theta_bits` are the bits of the `f32` base, `fraction_bits` those of
+    /// the rotated share of a head (rule F32-1 of `om_ir::model`).
     Rope {
+        kind: RopeKind,
         pairs: PairsGeometry,
         theta_bits: u32,
+        fraction_bits: u32,
     },
-}
-
-/// A mixture-of-experts feed-forward part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExpertGeometry {
-    pub count: u32,
-    pub top_k: u32,
 }
 
 /// Everything that decides the numbers of one layer.
@@ -252,8 +256,8 @@ pub struct Geometry {
     pub hidden_size: Fact<u32>,
     /// Bits of the `f32` normalisation epsilon.
     pub norm_eps: Fact<u32>,
-    /// Bits of the `f32` logit soft cap.
-    pub logit_softcap: Fact<u32>,
+    /// The tanh cap on the logits, or the statement that there is none.
+    pub logit_softcap: Fact<LogitSoftcap>,
     pub tied_embeddings: Fact<bool>,
     pub rope_scaling: Fact<RopeScaling>,
 }
@@ -352,8 +356,63 @@ impl fmt::Display for GeometryField {
     }
 }
 
+impl GeometryField {
+    /// Which file and key supply the field, said where an unknown one is
+    /// refused so that the refusal names what to read. The keys are
+    /// `config.json`'s (or `om-discover`'s family table, which may name the
+    /// family's own key); the weight files are the checkpoint's
+    /// `*.safetensors`.
+    pub const fn supplied_by(self) -> &'static str {
+        match self {
+            GeometryField::LayerCount => "config.json num_hidden_layers",
+            GeometryField::VocabSize => "config.json vocab_size",
+            GeometryField::CheckpointDtype => "config.json torch_dtype or dtype",
+            GeometryField::HiddenSize => "config.json hidden_size",
+            GeometryField::NormEps => {
+                "config.json rms_norm_eps (or the family's own key), else the family table"
+            }
+            GeometryField::LogitSoftcap => {
+                "config.json final_logit_softcapping, else the family table"
+            }
+            GeometryField::TiedEmbeddings => {
+                "config.json tie_word_embeddings, else the family table, else the weight files' \
+                 tensor names"
+            }
+            GeometryField::RopeScaling => "config.json rope_parameters or rope_scaling",
+            GeometryField::Layer(_, field) => match field {
+                LayerField::QHeads => "config.json num_attention_heads",
+                LayerField::AttnScale => "config.json head_dim and the family's query scale",
+                LayerField::Position => {
+                    "config.json rope_parameters, rope_theta, partial_rotary_factor"
+                }
+                LayerField::Experts => {
+                    "config.json num_experts (or its family alias) and num_experts_per_tok (or \
+                     the family's own key), else the family table"
+                }
+                LayerField::Kind
+                | LayerField::Ffn
+                | LayerField::KvHeads
+                | LayerField::HeadDim
+                | LayerField::Window
+                | LayerField::KvSource
+                | LayerField::StateElems => "config.json layer pattern and head fields",
+            },
+        }
+    }
+}
+
+fn pairs_geometry(pairs: &crate::model::RotaryPairs) -> PairsGeometry {
+    PairsGeometry {
+        dims: pairs.dims,
+        freq_dims: pairs.freq_dims,
+        layout: match pairs.layout {
+            RopeLayout::HalfSplit { partner_offset } => PairLayout::HalfSplit { partner_offset },
+            RopeLayout::Interleaved => PairLayout::Interleaved,
+        },
+    }
+}
+
 fn layer_geometry(facts: &crate::model::LayerFacts) -> LayerGeometry {
-    let attention = facts.kind.is_attention();
     LayerGeometry {
         kind: facts.kind,
         ffn: facts.ffn,
@@ -362,56 +421,51 @@ fn layer_geometry(facts: &crate::model::LayerFacts) -> LayerGeometry {
         window: facts.window,
         kv_source: facts.kv_source,
         state_elems: facts.state_elems,
-        // What the typed facts cannot say is unknown; what a layer's kind
-        // rules out is not applicable.
-        q_heads: if attention {
-            Fact::Unknown
-        } else {
-            Fact::NotApplicable
-        },
-        attn_scale: if attention {
-            Fact::Unknown
-        } else {
-            Fact::NotApplicable
-        },
-        position: if attention {
-            Fact::Unknown
-        } else {
-            Fact::NotApplicable
-        },
-        experts: if facts.ffn == FfnKind::Moe {
-            Fact::Unknown
-        } else {
-            Fact::NotApplicable
-        },
+        q_heads: facts.q_heads,
+        attn_scale: map_fact(facts.attn_scale, F32Bits::bits),
+        position: map_fact(facts.position, |p| match p {
+            PositionFacts::None => PositionGeometry::None,
+            PositionFacts::Rope(r) => PositionGeometry::Rope {
+                kind: r.kind,
+                pairs: pairs_geometry(&r.pairs),
+                theta_bits: r.theta.bits(),
+                fraction_bits: r.fraction.bits(),
+            },
+        }),
+        experts: facts.experts,
+    }
+}
+
+fn map_fact<T, U>(fact: Fact<T>, f: impl FnOnce(T) -> U) -> Fact<U> {
+    match fact {
+        Fact::Known(v) => Fact::Known(f(v)),
+        Fact::NotApplicable => Fact::NotApplicable,
+        Fact::Unknown => Fact::Unknown,
     }
 }
 
 impl Geometry {
-    /// The geometry the typed [`ModelFacts`] can state. Everything the facts
-    /// do not hold is [`Fact::Unknown`]: hidden size, query heads, the
-    /// attention scale, position, expert count and top-k, norm epsilon, logit
-    /// soft cap, tying and rope scaling. The checkpoint element type is
-    /// `Known` when the facts state one.
+    /// The geometry the typed [`ModelFacts`] state: every field of the
+    /// record is a field of the facts, so a field the facts do not state
+    /// (`Fact::Unknown`) is unknown here, and an unknown field makes an
+    /// identity refuse. Nothing is defaulted.
     pub fn from_facts(facts: &ModelFacts) -> Geometry {
+        let n = &facts.numerics;
         Geometry {
             layers: facts.layers.iter().map(layer_geometry).collect(),
             vocab_size: facts.vocab_size,
             checkpoint_dtype: facts.dtype.map_or(Fact::Unknown, Fact::Known),
-            hidden_size: Fact::Unknown,
-            norm_eps: Fact::Unknown,
-            logit_softcap: Fact::Unknown,
-            tied_embeddings: Fact::Unknown,
-            rope_scaling: Fact::Unknown,
+            hidden_size: Fact::Known(facts.hidden_size),
+            norm_eps: map_fact(n.norm_eps, F32Bits::bits),
+            logit_softcap: n.logit_softcap,
+            tied_embeddings: n.tied_embeddings,
+            rope_scaling: n.rope_scaling,
         }
     }
 
-    /// The geometry the full description states: [`Geometry::from_facts`]
-    /// plus the hidden size, and per attention layer the query heads, the
-    /// attention scale and the position scheme. A layer that uses the
-    /// toroidal phase encoder keeps its position `Unknown`. A description
-    /// with feature injections is refused: what they inject changes the
-    /// numbers and the record has no field for it.
+    /// The geometry the full description states: the geometry of its facts.
+    /// A description with feature injections is refused: what they inject
+    /// changes the numbers and the record has no field for it.
     pub fn from_description(model: &ModelDescription) -> Result<Geometry, OmError> {
         if !model.injections.is_empty() || model.feature_levels != 0 {
             return Err(OmError::Refused(format!(
@@ -421,32 +475,7 @@ impl Geometry {
                 model.feature_levels
             )));
         }
-        let mut geometry = Geometry::from_facts(&model.facts());
-        geometry.hidden_size = Fact::Known(model.hidden_size);
-        for (layer, described) in geometry.layers.iter_mut().zip(&model.layers) {
-            if let Mixer::Attention(a) = &described.mixer {
-                layer.q_heads = Fact::Known(a.q_heads);
-                layer.attn_scale = Fact::Known(a.scale.to_bits());
-                layer.position = match &a.position {
-                    Position::None => Fact::Known(PositionGeometry::None),
-                    Position::Rope { pairs, theta, .. } => Fact::Known(PositionGeometry::Rope {
-                        pairs: PairsGeometry {
-                            dims: pairs.dims,
-                            freq_dims: pairs.freq_dims,
-                            layout: match pairs.layout {
-                                RopeLayout::HalfSplit { partner_offset } => {
-                                    PairLayout::HalfSplit { partner_offset }
-                                }
-                                RopeLayout::Interleaved => PairLayout::Interleaved,
-                            },
-                        },
-                        theta_bits: theta.to_bits(),
-                    }),
-                    Position::Tppe { .. } => Fact::Unknown,
-                };
-            }
-        }
-        Ok(geometry)
+        Ok(Geometry::from_facts(&model.facts()))
     }
 
     /// Every field with its canonical bytes, in encoding order. The first
@@ -497,8 +526,12 @@ impl Geometry {
         )?;
         model_fact(
             GeometryField::LogitSoftcap,
-            fact_bytes(logit_softcap, keyed, |o, v| {
-                o.extend_from_slice(&v.to_le_bytes())
+            fact_bytes(logit_softcap, keyed, |o, v| match v {
+                LogitSoftcap::Absent => o.push(0x01),
+                LogitSoftcap::Tanh(cap) => {
+                    o.push(0x02);
+                    o.extend_from_slice(&cap.bits().to_le_bytes());
+                }
             }),
         )?;
         model_fact(
@@ -567,8 +600,14 @@ impl Geometry {
                 LayerField::Position,
                 fact_bytes(position, keyed, |o, p| match p {
                     PositionGeometry::None => o.push(0x01),
-                    PositionGeometry::Rope { pairs, theta_bits } => {
+                    PositionGeometry::Rope {
+                        kind,
+                        pairs,
+                        theta_bits,
+                        fraction_bits,
+                    } => {
                         o.push(0x02);
+                        o.push(rope_kind_tag(*kind));
                         o.extend_from_slice(&pairs.dims.to_le_bytes());
                         o.extend_from_slice(&pairs.freq_dims.to_le_bytes());
                         match pairs.layout {
@@ -579,6 +618,7 @@ impl Geometry {
                             PairLayout::Interleaved => o.push(0x02),
                         }
                         o.extend_from_slice(&theta_bits.to_le_bytes());
+                        o.extend_from_slice(&fraction_bits.to_le_bytes());
                     }
                 }),
             )?;
@@ -649,7 +689,16 @@ impl Geometry {
         let checkpoint_dtype = read_fact(&mut r, "checkpoint dtype", read_dtype)?;
         let hidden_size = read_fact(&mut r, "hidden size", |r, f| r.u32(f))?;
         let norm_eps = read_fact(&mut r, "norm epsilon", |r, f| r.u32(f))?;
-        let logit_softcap = read_fact(&mut r, "logit soft cap", |r, f| r.u32(f))?;
+        let logit_softcap = read_fact(&mut r, "logit soft cap", |r, f| {
+            let at = r.at();
+            match r.u8(f)? {
+                0x01 => Ok(LogitSoftcap::Absent),
+                0x02 => Ok(LogitSoftcap::Tanh(F32Bits::from_bits(
+                    r.u32("logit soft cap")?,
+                ))),
+                tag => Err(r.unknown_tag(f, at, tag)),
+            }
+        })?;
         let tied_embeddings = read_fact(&mut r, "tied embeddings", |r, f| {
             let at = r.at();
             match r.u8(f)? {
@@ -735,6 +784,13 @@ fn read_position(r: &mut Reader<'_>, field: &str) -> Result<PositionGeometry, Om
     match r.u8(field)? {
         0x01 => Ok(PositionGeometry::None),
         0x02 => {
+            let at = r.at();
+            let kind = match r.u8("rope kind")? {
+                0x01 => RopeKind::Default,
+                0x02 => RopeKind::MRope,
+                0x03 => RopeKind::Proportional,
+                tag => return Err(r.unknown_tag("rope kind", at, tag)),
+            };
             let dims = r.u32("rope dims")?;
             let freq_dims = r.u32("rope frequency dims")?;
             let at = r.at();
@@ -746,16 +802,27 @@ fn read_position(r: &mut Reader<'_>, field: &str) -> Result<PositionGeometry, Om
                 tag => return Err(r.unknown_tag("rope layout", at, tag)),
             };
             let theta_bits = r.u32("rope theta")?;
+            let fraction_bits = r.u32("rope rotated share")?;
             Ok(PositionGeometry::Rope {
+                kind,
                 pairs: PairsGeometry {
                     dims,
                     freq_dims,
                     layout,
                 },
                 theta_bits,
+                fraction_bits,
             })
         }
         tag => Err(r.unknown_tag(field, at, tag)),
+    }
+}
+
+const fn rope_kind_tag(k: RopeKind) -> u8 {
+    match k {
+        RopeKind::Default => 0x01,
+        RopeKind::MRope => 0x02,
+        RopeKind::Proportional => 0x03,
     }
 }
 
@@ -829,19 +896,6 @@ fn read_fact<'a, T>(
 
 // ---------------------------------------------------- element types, profile
 
-/// How the weights are stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeightFormat {
-    Dense(Dtype),
-    /// Affine quantisation: `w = scale * q + bias` per group.
-    Affine {
-        bits: u8,
-        group_size: u32,
-        scale: Dtype,
-        bias: Dtype,
-    },
-}
-
 /// The element types a page or a replay is valid for (audit 10(b), "Element
 /// type").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -855,7 +909,42 @@ pub struct ElementTypes {
     pub weights: Fact<WeightFormat>,
 }
 
+/// What the kernel set computes in. These are not facts of a checkpoint: no
+/// file states them, the executor that runs the model chooses them
+/// (ONE_MIND.md §3.4.4, rule AI-K3: pages and state are stored in the chosen
+/// set's element type).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KernelTypes {
+    /// K/V pages and recurrent state.
+    pub store: Dtype,
+    pub activation: Dtype,
+    pub accumulation: Dtype,
+}
+
 impl ElementTypes {
+    /// The element types of a model run by a kernel set: K/V and state in
+    /// the set's store type, only where the model has the part; the weight
+    /// format as the model's facts state it (`Unknown` when no weight file
+    /// has been read).
+    pub fn for_model(facts: &ModelFacts, kernels: KernelTypes) -> ElementTypes {
+        let attention = facts.layers.iter().any(|l| l.kind.is_attention());
+        let recurrent = facts.layers.iter().any(|l| l.kind.is_recurrent());
+        let part = |has: bool| {
+            if has {
+                Fact::Known(kernels.store)
+            } else {
+                Fact::NotApplicable
+            }
+        };
+        ElementTypes {
+            kv: part(attention),
+            state: part(recurrent),
+            activation: Fact::Known(kernels.activation),
+            accumulation: Fact::Known(kernels.accumulation),
+            weights: facts.numerics.weights,
+        }
+    }
+
     /// Nothing stated.
     pub const UNKNOWN: ElementTypes = ElementTypes {
         kv: Fact::Unknown,
@@ -884,6 +973,24 @@ impl ElementField {
         ElementField::Accumulation,
         ElementField::Weights,
     ];
+
+    /// Which input supplies the field, said where an unknown one is
+    /// refused. The kernel set chooses the first four; only the weight
+    /// files' headers give the weights' scale and bias types.
+    pub const fn supplied_by(self) -> &'static str {
+        match self {
+            ElementField::Kv | ElementField::State => {
+                "the kernel set (ElementTypes::for_model, store type)"
+            }
+            ElementField::Activation | ElementField::Accumulation => {
+                "the kernel set (ElementTypes::for_model, math types)"
+            }
+            ElementField::Weights => {
+                "config.json quantization and the weight files' tensor headers \
+                 (*.scales and *.biases element types)"
+            }
+        }
+    }
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -948,6 +1055,20 @@ impl ElementTypes {
                         o.push(dtype_tag(*scale));
                         o.push(dtype_tag(*bias));
                     }
+                    WeightFormat::AffineOverridden {
+                        bits,
+                        group_size,
+                        scale,
+                        bias,
+                        overrides,
+                    } => {
+                        o.push(0x03);
+                        o.push(*bits);
+                        o.extend_from_slice(&group_size.to_le_bytes());
+                        o.push(dtype_tag(*scale));
+                        o.push(dtype_tag(*bias));
+                        o.extend_from_slice(overrides);
+                    }
                 })
                 .ok_or(ElementField::Weights)?,
             ),
@@ -977,6 +1098,13 @@ impl ElementTypes {
                     group_size: r.u32("weight group size")?,
                     scale: read_dtype(r, "scale dtype")?,
                     bias: read_dtype(r, "bias dtype")?,
+                }),
+                0x03 => Ok(WeightFormat::AffineOverridden {
+                    bits: r.u8("weight bits")?,
+                    group_size: r.u32("weight group size")?,
+                    scale: read_dtype(r, "scale dtype")?,
+                    bias: read_dtype(r, "bias dtype")?,
+                    overrides: r.digest("weight overrides digest")?.0,
                 }),
                 tag => Err(r.unknown_tag(f, at, tag)),
             }
@@ -1294,8 +1422,11 @@ impl IdentityRecord {
     }
 }
 
-fn hole_detail(field: impl fmt::Display) -> String {
-    format!("field={field}, hole={}", HoleId::Discover01)
+fn hole_detail(field: impl fmt::Display, supplied_by: &str) -> String {
+    format!(
+        "field={field}, hole={}, supplied_by={supplied_by}",
+        HoleId::Discover01
+    )
 }
 
 impl IdentityParts {
@@ -1326,7 +1457,7 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
         return Err(refuse(
             site,
             "a geometry field the model facts cannot state is unknown",
-            hole_detail(format_args!("geometry.{field}")),
+            hole_detail(format_args!("geometry.{field}"), field.supplied_by()),
         ));
     }
     // A model-level field that does not exist is accepted only for the one
@@ -1417,7 +1548,10 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
         return Err(refuse(
             site,
             "an element type is unknown",
-            hole_detail(format_args!("element_types.{}", field.name())),
+            hole_detail(
+                format_args!("element_types.{}", field.name()),
+                field.supplied_by(),
+            ),
         ));
     }
     let attention = g.layers.iter().any(|l| l.kind.is_attention());
@@ -1450,9 +1584,14 @@ fn check_complete(p: &IdentityParts) -> Result<(), OmError> {
             ));
         }
     }
-    if let Fact::Known(WeightFormat::Affine {
-        bits, group_size, ..
-    }) = e.weights
+    if let Fact::Known(
+        WeightFormat::Affine {
+            bits, group_size, ..
+        }
+        | WeightFormat::AffineOverridden {
+            bits, group_size, ..
+        },
+    ) = e.weights
     {
         if bits == 0 || bits > 8 || group_size == 0 {
             return Err(refuse(
@@ -3009,8 +3148,13 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
     use crate::model::{
-        Attention, FamilyStatus, LayerDescription, Origin, RopeOrigin, RotaryPairs, Span,
+        Attention, FamilyStatus, LayerDescription, Mixer, ModelNumerics, Origin, Position,
+        RopeOrigin, RotaryPairs, Span,
     };
+
+    fn cap(v: f32) -> Fact<LogitSoftcap> {
+        Fact::Known(LogitSoftcap::Tanh(F32Bits::from_bits(v.to_bits())))
+    }
 
     fn pairs() -> PairsGeometry {
         PairsGeometry {
@@ -3032,8 +3176,10 @@ mod tests {
             q_heads: Fact::Known(4),
             attn_scale: Fact::Known(0.35f32.to_bits()),
             position: Fact::Known(PositionGeometry::Rope {
+                kind: RopeKind::Default,
                 pairs: pairs(),
                 theta_bits: 10000.0f32.to_bits(),
+                fraction_bits: 1.0f32.to_bits(),
             }),
             experts: if ffn == FfnKind::Moe {
                 Fact::Known(ExpertGeometry { count: 8, top_k: 2 })
@@ -3070,7 +3216,7 @@ mod tests {
             checkpoint_dtype: Fact::Known(Dtype::Bf16),
             hidden_size: Fact::Known(32),
             norm_eps: Fact::Known(1e-6f32.to_bits()),
-            logit_softcap: Fact::Known(30.0f32.to_bits()),
+            logit_softcap: cap(30.0),
             tied_embeddings: Fact::Known(true),
             rope_scaling: Fact::Known(RopeScaling::None),
         }
@@ -3130,12 +3276,14 @@ mod tests {
                 head_dim: 8,
                 scale: 0.5,
                 position: Position::Rope {
+                    kind: RopeKind::Default,
                     pairs: RotaryPairs {
                         dims: 8,
                         freq_dims: 8,
                         layout: RopeLayout::Interleaved,
                     },
                     theta: 10000.0,
+                    fraction: 1.0,
                     origin: RopeOrigin {
                         scheme: Origin::Stated,
                         theta: Origin::Stated,
@@ -3162,11 +3310,31 @@ mod tests {
             tppe: None,
             injections: vec![],
             feature_levels: 0,
+            numerics: ModelNumerics::UNKNOWN,
+            experts: Fact::Unknown,
         }
     }
 
-    /// The fields of audit 10(b) that `ModelFacts` cannot state, found by
-    /// asking the geometry built from facts one question at a time.
+    /// The same description with every model-level numeric fact stated, as
+    /// `om-discover` states them for a checkpoint whose files give them.
+    fn stated_description() -> ModelDescription {
+        let mut d = description();
+        d.numerics = ModelNumerics {
+            norm_eps: Fact::Known(F32Bits::from_bits(1e-6f32.to_bits())),
+            logit_softcap: Fact::Known(LogitSoftcap::Absent),
+            tied_embeddings: Fact::Known(true),
+            rope_scaling: Fact::Known(RopeScaling::None),
+            weights: Fact::Unknown,
+        };
+        d.experts = Fact::Known(ExpertGeometry { count: 8, top_k: 2 });
+        d
+    }
+
+    /// The fields of audit 10(b) that a description leaves unknown when it
+    /// states none of the model-level numeric facts, found by asking the
+    /// geometry built from its facts one question at a time. Hidden size,
+    /// and per attention layer the query heads, scale and position, are
+    /// stated by every description: they are not on this list any more.
     #[test]
     fn facts_leave_exactly_these_geometry_fields_unknown() {
         let facts = description().facts();
@@ -3198,19 +3366,19 @@ mod tests {
         assert_eq!(
             unknown,
             [
-                "hidden_size",
                 "norm_eps",
                 "logit_softcap",
                 "tied_embeddings",
                 "rope_scaling",
-                "layers[0].q_heads",
-                "layers[0].attn_scale",
-                "layers[0].position",
                 "layers[0].experts",
             ]
         );
-        // The checkpoint element type the facts do state is known.
+        // What the facts do state is known.
         assert_eq!(g.checkpoint_dtype, Fact::Known(Dtype::Bf16));
+        assert_eq!(g.hidden_size, Fact::Known(32));
+        // A description that states every model-level fact leaves none.
+        let stated = Geometry::from_facts(&stated_description().facts());
+        assert_eq!(stated.first_unknown(), None);
     }
 
     #[test]
@@ -3218,7 +3386,7 @@ mod tests {
         let g = Geometry::from_facts(&description().facts());
         let m = message(g.encode());
         assert!(
-            m.contains("hidden_size") && m.contains("H-DISCOVER-01"),
+            m.contains("field=norm_eps") && m.contains("H-DISCOVER-01"),
             "{m}"
         );
         let mut p = parts();
@@ -3226,22 +3394,32 @@ mod tests {
         let m = message(IdentityRecord::new(p));
         assert!(
             m.starts_with("core.identity:")
-                && m.contains("field=geometry.hidden_size")
-                && m.contains("hole=H-DISCOVER-01"),
+                && m.contains("field=geometry.norm_eps")
+                && m.contains("hole=H-DISCOVER-01")
+                && m.contains("supplied_by=config.json rms_norm_eps"),
             "{m}"
         );
     }
 
     #[test]
-    fn the_description_states_what_the_facts_cannot() {
+    fn the_description_states_what_the_facts_state_and_nothing_more() {
         let g = Geometry::from_description(&description()).unwrap();
         assert_eq!(g.hidden_size, Fact::Known(32));
         assert_eq!(g.layers[0].q_heads, Fact::Known(4));
         assert_eq!(g.layers[0].attn_scale, Fact::Known(0.5f32.to_bits()));
         assert_eq!(g.layers[1].q_heads, Fact::NotApplicable);
-        // Still not stated by any typed description.
+        // Not stated by this description: they stay unknown, not defaulted.
         assert_eq!(g.norm_eps, Fact::Unknown);
         assert_eq!(g.layers[0].experts, Fact::Unknown);
+        assert_eq!(g.layers[1].experts, Fact::NotApplicable);
+        // Stated by the description that states them.
+        let g = Geometry::from_description(&stated_description()).unwrap();
+        assert_eq!(g.norm_eps, Fact::Known(1e-6f32.to_bits()));
+        assert_eq!(g.logit_softcap, Fact::Known(LogitSoftcap::Absent));
+        assert_eq!(
+            g.layers[0].experts,
+            Fact::Known(ExpertGeometry { count: 8, top_k: 2 })
+        );
         let mut d = description();
         d.feature_levels = 1;
         assert!(message(Geometry::from_description(&d)).contains("feature injections"));
@@ -3358,7 +3536,7 @@ mod tests {
                 p.geometry.norm_eps = Fact::Known(1e-5f32.to_bits())
             }),
             ("geometry.logit_softcap".into(), |p| {
-                p.geometry.logit_softcap = Fact::Known(50.0f32.to_bits())
+                p.geometry.logit_softcap = cap(50.0)
             }),
             ("geometry.tied_embeddings".into(), |p| {
                 p.geometry.tied_embeddings = Fact::Known(false)
@@ -3852,6 +4030,185 @@ mod tests {
         SamplingRule::seeded(1, 1.0, 1.0, 0).unwrap();
         // Greedy ignores the parameters and has one byte string.
         assert_eq!(SamplingRule::GREEDY.encode(), vec![0x01, 0x01]);
+    }
+
+    // ----------------------------------------------- the numeric facts
+
+    fn position_of(p: &IdentityParts, layer: usize) -> (RopeKind, u32, u32) {
+        match p.geometry.layers[layer].position {
+            Fact::Known(PositionGeometry::Rope {
+                kind,
+                theta_bits,
+                fraction_bits,
+                ..
+            }) => (kind, theta_bits, fraction_bits),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_rotary_kind_and_fraction_and_base_each_change_the_record_alone() {
+        let base = record();
+        let (kind, theta, fraction) = position_of(&parts(), 0);
+        assert_eq!(kind, RopeKind::Default);
+        for (name, edit) in [
+            (
+                "kind",
+                (|p: &mut IdentityParts, k, _t, _f| {
+                    if let Fact::Known(PositionGeometry::Rope { kind, .. }) =
+                        &mut p.geometry.layers[0].position
+                    {
+                        *kind = k
+                    }
+                }) as fn(&mut IdentityParts, RopeKind, u32, u32),
+            ),
+            ("theta", |p, _k, t, _f| {
+                if let Fact::Known(PositionGeometry::Rope { theta_bits, .. }) =
+                    &mut p.geometry.layers[0].position
+                {
+                    *theta_bits = t
+                }
+            }),
+            ("fraction", |p, _k, _t, f| {
+                if let Fact::Known(PositionGeometry::Rope { fraction_bits, .. }) =
+                    &mut p.geometry.layers[0].position
+                {
+                    *fraction_bits = f
+                }
+            }),
+        ] {
+            let mut p = parts();
+            edit(
+                &mut p,
+                RopeKind::Proportional,
+                theta ^ 1,
+                (0.5f32).to_bits(),
+            );
+            assert_ne!(position_of(&p, 0), (kind, theta, fraction), "{name}");
+            let changed = IdentityRecord::new(p).unwrap();
+            assert_eq!(
+                base.diff(&changed).unwrap().to_string(),
+                "geometry.layers[0].position",
+                "{name}"
+            );
+            assert_ne!(base.encode(), changed.encode(), "{name}");
+            assert_eq!(
+                IdentityRecord::decode(&changed.encode(), 0).unwrap(),
+                changed
+            );
+        }
+    }
+
+    #[test]
+    fn the_three_rotary_kinds_have_three_tags_and_a_cap_is_not_no_cap() {
+        let mut tags = Vec::new();
+        for kind in RopeKind::ALL {
+            let mut g = geometry();
+            if let Fact::Known(PositionGeometry::Rope { kind: k, .. }) = &mut g.layers[0].position {
+                *k = *kind;
+            }
+            let bytes = g.encode().unwrap();
+            assert_eq!(Geometry::decode(&bytes, 0).unwrap(), g);
+            tags.push(bytes);
+        }
+        assert_eq!(tags.len(), 3);
+        for i in 0..tags.len() {
+            for j in i + 1..tags.len() {
+                assert_ne!(tags[i], tags[j]);
+            }
+        }
+        // "no cap" and a cap of any value are different records; so are two caps.
+        let mut absent = geometry();
+        absent.logit_softcap = Fact::Known(LogitSoftcap::Absent);
+        assert_ne!(absent.encode().unwrap(), geometry().encode().unwrap());
+        // An absent cap is the tag alone; a cap is the tag and its four bytes.
+        let (a, c) = (absent.encode().unwrap(), geometry().encode().unwrap());
+        assert_eq!(c.len(), a.len() + 4);
+        assert_eq!(Geometry::decode(&a, 0).unwrap(), absent);
+        assert_eq!(Geometry::decode(&c, 0).unwrap(), geometry());
+        let mut other = geometry();
+        other.logit_softcap = cap(31.0);
+        assert_ne!(other.encode().unwrap(), geometry().encode().unwrap());
+    }
+
+    #[test]
+    fn an_overridden_weight_format_is_its_own_record_and_its_digest_is_a_field() {
+        let overridden = |digest: u8| {
+            Fact::Known(WeightFormat::AffineOverridden {
+                bits: 4,
+                group_size: 64,
+                scale: Dtype::F16,
+                bias: Dtype::F16,
+                overrides: [digest; 32],
+            })
+        };
+        let with = |w| {
+            let mut p = parts();
+            p.elements.weights = w;
+            IdentityRecord::new(p).unwrap()
+        };
+        let plain = record();
+        let a = with(overridden(1));
+        let b = with(overridden(2));
+        for (x, y) in [(&plain, &a), (&a, &b)] {
+            assert_eq!(x.diff(y).unwrap().to_string(), "element_types.weights");
+            assert_ne!(x.encode(), y.encode());
+        }
+        assert_eq!(IdentityRecord::decode(&a.encode(), 0).unwrap(), a);
+        // Out-of-range bits are refused on the overridden form too.
+        let mut p = parts();
+        p.elements.weights = Fact::Known(WeightFormat::AffineOverridden {
+            bits: 0,
+            group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
+            overrides: [1; 32],
+        });
+        assert!(message(IdentityRecord::new(p))
+            .contains("the quantisation is not a valid affine format"));
+    }
+
+    #[test]
+    fn element_types_for_a_model_follow_its_layers_and_the_kernel_set() {
+        let kernels = KernelTypes {
+            store: Dtype::F16,
+            activation: Dtype::Bf16,
+            accumulation: Dtype::F32,
+        };
+        let mixed = description().facts();
+        let e = ElementTypes::for_model(&mixed, kernels);
+        assert_eq!(
+            (e.kv, e.state, e.activation, e.accumulation),
+            (
+                Fact::Known(Dtype::F16),
+                Fact::Known(Dtype::F16),
+                Fact::Known(Dtype::Bf16),
+                Fact::Known(Dtype::F32)
+            )
+        );
+        // The weight format is the weight files' fact: unknown until read.
+        assert_eq!(e.weights, Fact::Unknown);
+        let mut stated = mixed.clone();
+        stated.numerics.weights = Fact::Known(WeightFormat::Dense(Dtype::Bf16));
+        assert_eq!(
+            ElementTypes::for_model(&stated, kernels).weights,
+            Fact::Known(WeightFormat::Dense(Dtype::Bf16))
+        );
+        // No attention layer, no K/V pages; no recurrent layer, no state.
+        let mut only_recurrent = mixed.clone();
+        only_recurrent.layers.retain(|l| l.kind.is_recurrent());
+        let e = ElementTypes::for_model(&only_recurrent, kernels);
+        assert_eq!(
+            (e.kv, e.state),
+            (Fact::NotApplicable, Fact::Known(Dtype::F16))
+        );
+        let mut only_attention = mixed;
+        only_attention.layers.retain(|l| l.kind.is_attention());
+        let e = ElementTypes::for_model(&only_attention, kernels);
+        assert_eq!(
+            (e.kv, e.state),
+            (Fact::Known(Dtype::F16), Fact::NotApplicable)
+        );
     }
 
     #[test]

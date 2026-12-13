@@ -304,6 +304,7 @@ dependencies = [
  "om-discover",
  "om-engine-sys",
  "om-ir",
+ "serde_json",
  "sha2",
 ]
 
