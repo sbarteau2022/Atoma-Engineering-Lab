@@ -362,6 +362,7 @@ dependencies = [
 name = "om-intel"
 version = "0.1.0"
 dependencies = [
+ "om-discover",
  "om-ir",
  "om-transduce",
 ]
