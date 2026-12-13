@@ -1,0 +1,50 @@
+PR-MLX-1 (ONE_MIND.md section 6, criterion bytes sha256 7d2540e1...a66bff1), every run of ours in order.
+Apple M1, 8 GB, macOS 27.2.1, mlx 0.32.5 (C++ library), 2026-12-13. Runner: sandbox/mlx-executor/parity.
+Command, one run:
+  OM_MLX_ROOT=<mlx> cargo build --release   (in sandbox/mlx-executor/parity)
+  <runner> <checkpoint dir> <weights digest> <label>-reference.txt <f32 dir> <label> <setting> <out> [--profile] vision_tower.
+Weights digests (om-weights-digest-v1): 8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93,
+4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469.
+Settings of every run: moe_path=decode-fast (the model has no MoE layer), page_tokens=64, ignored prefix vision_tower.
+Each run-NN-*.txt is the runner's report as written; run-NN.stdout / .stderr are the process's own output.
+
+run  code at   checkpoint  attn_read     result
+01   2b3f37c   8bit        gather-sdpa   no figures. The runner leaked a refused sequence and stopped at its third case.
+02   9e102c3   8bit        gather-sdpa   every case REFUSED by the engine, by name: the recurrent state was float32 and
+                                          the row write took bfloat16 only. No figures.
+03   985119c   8bit        gather-sdpa   no figures. The runner panicked in a function I had left unfinished.
+04   59ba9a0   8bit        gather-sdpa   FAIL. gate 6: 4 of 198. gate 8: 8 of 198, all in p1-1024. Others hold.
+05   0239a7f   8bit        gather-sdpa   FAIL. gate 6: 1 of 198. gate 8: 1 of 198. gate 3: 1 of 4. Others hold.
+06   6467b6a   8bit        gather-sdpa   FAIL. gate 6: 1 of 198. gate 3: 1 of 4. Gates 1, 2, 4, 5, 8 hold everywhere.
+07   bdeae82   4bit        gather-sdpa   FAIL. gate 6: 2 of 197. gate 3: 1 of 5. Gates 1, 2, 4, 5, 8 hold everywhere.
+08   bdeae82   8bit        paged-decode  FAIL. Same checks as run 06. Logits bit-identical to run 06.
+09   bdeae82   4bit        paged-decode  FAIL. Same checks as run 07. Logits bit-identical to run 07.
+10   4144861   8bit        paged-decode  with --profile. Report byte-identical to run 08. The profile lines (run-10.stderr)
+                                          count 570 single-token steps with all 6 attention layers on the paged kernel,
+                                          17 multi-token steps and 3 single-token steps with no context on gather.
+11   2d03226   8bit        gather-sdpa   the handed-in tree. Report byte-identical to run 06.
+12   2d03226   4bit        gather-sdpa   the handed-in tree. Report byte-identical to run 07.
+13   2d03226   8bit        paged-decode  the handed-in tree. Report byte-identical to run 08.
+14   2d03226   4bit        paged-decode  the handed-in tree. Report byte-identical to run 09.
+Gate 9 (two sequences in the same plans, each bit-identical to its solo run) passes in every run from 04 on.
+
+Changes to the executor between runs (no gate, case or tolerance changed):
+  after 02: float32 recurrent state is written to the snapshot row (the source rounded it to bfloat16 on the host).
+  after 04: the gated-delta gates and state are float32 inside the recurrence, as the reference's are (0239a7f).
+  after 05: the snapshot row is float32, so the state crosses steps unrounded (6467b6a).
+
+Result under PR-MLX-1: FAIL for both attn_read values on both checkpoints. Not linked into om-server.
+
+What the failing checks are (residuals-runs-06-to-09.txt, made by sandbox/mlx-executor/parity/residuals.py):
+  gate 6, three positions: ours holds 8 of the bfloat16 reference's top ten. At each of them ours holds 10 of the
+    float32 reference's top ten and the bfloat16 reference holds 8; the reference's values at ranks 9 to 12 are
+    within one bfloat16 step of each other.
+  gate 3, 8bit, single-token case: at the first differing id the bfloat16 reference has an exact tie between its
+    two largest logits; the float32 reference and ours both choose the other one.
+  gate 3, 4bit, chat-b04: at the first differing id the reference's gap is 0.25, a near tie by gate 1's own rule
+    (gate 1 passes there); ours chooses the second, the float32 reference the first.
+state-rounding-8bit.txt (sandbox/mlx-executor/parity/state_rounding.py, reference side only): the reference with its
+  own state rounded to bfloat16 between steps, against the reference left alone.
+
+The .f32 files of ours (<label>-<case>.ours-<setting>.f32) are on the M1 beside the reference's; each report
+carries their sha256 (ours_sha256 lines).
