@@ -1,0 +1,1875 @@
+P5-03  PLE-Harness agent loop and tool protocol: the contract a Rust loop must meet
+====================================================================================================
+
+Source repository : sbarteau2022/PLE-Harness
+Source commit     : 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72
+                    ("Consolidate PLE documentation and define next task packet")
+Date of the read  : 2026-12-13
+Method            : reading only, in a local clone detached at the commit above, never modified.
+                    NOTHING WAS RUN: no Python was executed, nothing was installed, no test, server
+                    or script was started. Every statement about behaviour is read from source
+                    text. In the sense of ONE_MIND.md section 0.2 each is INHERITED (reported by a
+                    source repo at a commit, not reproduced here). No statement here is MEASURED.
+
+Files read, with line counts from `wc -l` at the commit (all four named in the packet exist):
+
+    agent.py                                  727
+    serve.py                                   41
+    taskbridge.py                            1528
+    frontier/ (22 tracked files)             5304   (22 files, listed below)
+                                           ------
+    total in scope                           7600
+
+    frontier/__init__.py 0            frontier/kv_assembly.py 224       frontier/research.py 164
+    frontier/artifacts.py 300         frontier/kv_contract.py 326       frontier/runtime_registry.py 84
+    frontier/chat.py 110              frontier/local_chat.py 119        frontier/skills.py 74
+    frontier/checkpoints.py 199       frontier/loop.py 195              frontier/surreal.py 812
+    frontier/core.py 394              frontier/n3.py 518                frontier/tppe_pages.py 89
+    frontier/drivers.py 104           frontier/nested_kv.py 96          frontier/pipeline.py 916
+    frontier/HYPERBOLIC-BOUNDS.md 210 frontier/MIND-TRAJECTORY-DESIGN.md 73
+    frontier/SCOPE.md 88              frontier/TPPE-LOCAL-FORWARD-DESIGN.md 209
+
+Read in full: agent.py, serve.py, taskbridge.py and every frontier/*.py file. Of the four .md files,
+SCOPE.md, MIND-TRAJECTORY-DESIGN.md and HYPERBOLIC-BOUNDS.md were read in full.
+TPPE-LOCAL-FORWARD-DESIGN.md was read only in lines 1-60 of 209; no rule below depends on its
+unread part.
+
+Referenced by the files in scope but NOT in scope and NOT read: engineering_verify.py (imported at
+agent.py:30, its TOOL inserted at agent.py:174); ablations/normalize.py (only the MARKER value, line
+72, was looked up with grep); serve_generic.py (18 lines), serve_harness2.py (98 lines) and
+ablations/generic/agent.py (163 lines) exist at the commit and were not read. A repository-wide grep
+shows serve_harness2.py:52 uses taskbridge.Relay. No file named in the packet is missing.
+
+Not found at the commit: docs/protocol.md. taskbridge.py:15 and :55 cite it as the evaluator's
+protocol definition, and `git ls-files` shows no such file (only tests/protocol_smoke.py). Every
+statement below about the evaluator's protocol therefore comes from taskbridge.py itself.
+
+Line numbers are those of a numbered listing of the file at the commit. File names without a
+directory are at the repository root; frontier files are written frontier/x.py.
+
+
+HOW TO READ THIS FILE
+---------------------
+Each rule is numbered C1, C2, ... and carries two tags.
+
+  Label        READ        the cited line says it.
+               DERIVED     follows from the lines cited; the step is stated in the rule.
+               HYPOTHESIS  a part of the rule rests on something not in the cited lines (named).
+  Disposition  CARRY       a Rust loop must do this.
+               NOT CARRIED exists only for a competition scorer or benchmark harness (named).
+               DECIDE      a real choice the owner must make; the alternatives are listed.
+
+Relation to ONE_MIND.md: section 3.6 says the harness has "Plan before execution, receipts as
+evidence, fail-closed executor, lanes, missions, capability registry, MCP as the seam" and that
+"Replay is first class". Section 5.2 words gate G-HAR-3 (ONE_MIND.md line 718) as: "A `finish`
+submitted beside another tool call is refused". The agent loop writes no receipts, has no
+fail-closed executor and cannot be replayed; the frontier pipeline keeps a plain JSON receipt per
+work order (frontier/pipeline.py:652-654, 846), which is not typed and not replayable. Where a rule
+below touches G-HAR-1, G-HAR-2 or G-HAR-4 it says what the Python lacks.
+Words such as "PASS", "deliverable" and "scores zero" appear in the Python only as prompt text or
+outer-loop gates; the agent loop itself has no scoring.
+
+
+====================================================================================================
+SECTION 1.  TURN STRUCTURE
+====================================================================================================
+
+C1   One turn. A turn is one iteration of the step loop in run(): (1) maybe append one nudge
+     message, (2) manage the context, (3) one model call, (4) append the assistant message, (5) if
+     it holds no tool calls take the idle path, else (6) run each tool call in order and append one
+     tool message each, (7) maybe append the repeat warning, (8) save the transcript, (9) stop if a
+     finish was accepted. Steps are numbered from 1 (or saved step + 1) up to max_steps inclusive.
+     Where: agent.py:576, 585-612, 613-616, 618, 640, 642-649, 653-681, 683-689, 691-697
+     Label: READ        Disposition: CARRY
+
+C2   Calls of one turn run strictly one after another, in the order the model gave them; each
+     result is appended (role "tool", the call's id) before the next call starts. Nothing runs in
+     parallel.
+     Where: agent.py:653, 672, 681
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) sequential and ordered, as Python (simplest replay for G-HAR-2, because
+     bash and write_file share one filesystem); (b) parallel for calls declared read-only, results
+     still appended in the model's call order.
+
+C3   The conversation starts with exactly two messages: role system = the caller's system_prompt or
+     the built-in SYSTEM_PROMPT; role user = "Working directory: " + session.workdir + a blank line
+     + session.instruction.
+     Where: agent.py:36-60, 549-555
+     Label: READ        Disposition: CARRY
+
+C4   System prompt content. The built-in prompt casts the agent as "the licensed engineer of record"
+     for the task, tells it to produce the deliverable at the exact path the task names, to use bash
+     for Python, spreadsheet, CAD and BIM scripts, not to open grading files, test folders, answer
+     keys or verifier code, to keep tool outputs small, to use rag_search "when available", and to
+     call finish only when a deliverable exists on disk. The frontier pipeline replaces it with a
+     phase prompt plus BASE_RULES (C100).
+     Where: agent.py:36-60, 550; frontier/pipeline.py:47-65, 216, 222
+     Label: READ        Disposition: NOT CARRIED (persona, single-deliverable-path framing and the
+                        fair-play wording are content written for the PLE benchmark's scorer; the
+                        generic facts in it, fresh shell per call and small outputs, are in C28)
+
+C5   State. The model sees only the messages list. The loop also holds, outside it: summary,
+     idle_turns, repeats (fingerprints of recent calls), first_step, total_time, slowest_step,
+     drafted, wrapping_up and the telemetry dict; the model client holds text_mode and the attempts
+     counter. Only messages and step are saved to the transcript.
+     Where: agent.py:346-349, 382, 387, 558-575, 694
+     Label: DERIVED     Disposition: CARRY
+     (Rust: one typed loop-state struct, all of it receipted, so a run can be resumed or replayed.)
+
+C6   Message order. Inside a step: [user nudge]?, assistant, one tool message per call in call
+     order, [user repeat warning]?. A turn with no calls adds the assistant message and then the
+     user message "Continue. Use a tool, or call finish." (unless it is the exit turn, C42/C43). Two
+     user messages can therefore be adjacent (a nudge following a Continue or a repeat warning).
+     Python merges adjacent user messages only in text mode; native mode sends them as they are.
+     Where: agent.py:585-612, 640, 648, 681, 685-689, 329-335
+     Label: DERIVED     Disposition: CARRY
+
+C7   The assistant message is stored as {"role": "assistant", "content": str} plus, only when there
+     are calls, "tool_calls": [{"id", "type": "function", "function": {"name", "arguments"}}] with
+     arguments kept as the raw string the model produced, valid or not.
+     Where: agent.py:708-724
+     Label: READ        Disposition: CARRY
+
+C8   The assistant message is appended (line 640) before any tool runs (lines 653-672), so in the
+     list a call always precedes its result.
+     Where: agent.py:640, 653-681
+     Label: DERIVED     Disposition: CARRY
+
+C9   When the calls were parsed from text (message.tool_calls empty) the stored assistant content
+     has everything from the first "<tool_call>" to the end removed. Calls found as fenced JSON or
+     as bare JSON leave the content as it was, and the parsed calls are stored in tool_calls too.
+     Where: agent.py:710-713 (strip), 279-282 (the three text sources)
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) as Python; (b) keep the model's raw reply verbatim and the parsed calls as
+     separate typed fields, strip nothing (replay-exact). Same decision as C20.
+
+C10  Out-of-time nudge. At the start of a step, out_of_time is true when a deadline exists and
+     time left < max(reserve_seconds, 3 x slowest_step). Then one user message is appended: "Time is
+     nearly up. Call finish now with your summary of the deliverables on disk." There is no
+     once-only flag: it is appended again on every step while the condition holds. It is not
+     guarded by checkpoint_every.
+     Where: agent.py:578, 581, 583-589
+     Label: READ        Disposition: CARRY
+     (A log line "time nearly up; asking for a final summary" is also sent, agent.py:584.)
+
+C11  Last-steps nudge. When checkpoint_every is non-zero, steps_left (= max_steps - step + 1) <= 5
+     and it has not fired, one user message "Only N steps remain. Stop analysing. Write or update
+     the deliverable ... then call finish." is appended, once.
+     Where: agent.py:579, 590-597
+     Label: READ        Disposition: CARRY
+
+C12  Draft and periodic nudges. (a) Once, when checkpoint_every is non-zero and step >= max(8,
+     max_steps // 4) or the used fraction >= 0.25: "A quarter of your budget is used. If no complete
+     deliverable exists on disk yet, write a first complete version now ... A missing file scores
+     zero." (b) Every step with step % checkpoint_every == 0: "Checkpoint (step N): make sure the
+     deliverable exists at the exact path the task names ...". Both presuppose one scored file at a
+     path named by the task and the text says the file is scored.
+     Where: agent.py:598-612
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) keep the mechanism only in the PLE sub-profile (the scorer-facing wording is
+     NOT CARRIED into the default Full Agentic profile); (b) carry a generic "first complete result
+     early, then improve" policy whose deliverable is defined by the mission, not by a path in prose.
+
+C13  The nudges are an if/elif chain: at most one per step, in the order out-of-time, last-steps,
+     draft, periodic. The used fraction is 1 - left/total_time with total_time read once at run
+     start; it is 0.0 when there is no deadline. checkpoint_every = 0 switches off the last three
+     but not the out-of-time one; the frontier seats set it to 0.
+     Where: agent.py:570, 582-612; frontier/drivers.py:102
+     Label: DERIVED     Disposition: CARRY
+
+C14  Context management (C58-C67) runs after the nudge is appended and before the model call.
+     Where: agent.py:583-618
+     Label: READ        Disposition: CARRY
+
+C15  Transcript and resume. If a transcript path is given and the file exists and parses with keys
+     "messages" and "step", the run restores messages, continues at step + 1 and logs "resumed from
+     step N". After every completed step that had tool calls the file is written atomically (write a
+     .tmp file, os.replace). On every exit that is not an exception the file is deleted. Resume
+     restores only messages and step (see D12).
+     Where: agent.py:562-569, 691-695, 698-699
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) a JSON transcript of the message list, as Python; (b) the receipt ledger of
+     section 3.6 is the only durable state and resume is replay from receipts (G-HAR-2), with the
+     whole typed loop state (C5), not just messages and step.
+
+
+====================================================================================================
+SECTION 2.  TOOL CALL FORMAT
+====================================================================================================
+
+C16  Native format. Tools are sent as OpenAI-style function specs {"type": "function", "function":
+     {"name", "description", "parameters": <JSON schema>}} with tool_choice "auto" and max_tokens =
+     max_output_tokens. Calls are read from message.tool_calls; each has id, function.name and
+     function.arguments (a JSON text). The loop reads nothing else from the reply: it ignores
+     finish_reason (see D14).
+     Where: agent.py:62-173 (specs), 371-373, 639, 655
+     Label: READ        Disposition: CARRY
+
+C17  The offered tool list is a per-run input: tools if the caller passes a non-empty list, else
+     TOOLS plus MCP_TOOLS when the task has MCP servers. serve.py passes TOOLS, plus MCP_TOOLS when
+     the task has MCP servers, plus rag_search and rag_open when the Edge shard directory exists.
+     The set of names is kept for the text parser (C21).
+     Where: agent.py:556-557; serve.py:19-26
+     Label: READ        Disposition: CARRY
+
+C18  Built-in tools and their arguments: bash {command, timeout_sec?}; read_file {path};
+     write_file {path, content}; finish {summary}; mcp_list {server?, contains?}; mcp_schema
+     {server, tool}; mcp_call {server, tool, arguments?}. The mcp_* three are offered only when the
+     task has MCP servers. This is the PLE sub-profile's tool set.
+     Where: agent.py:62-109 (MCP_TOOLS), 111-173 (TOOLS)
+     Label: READ        Disposition: CARRY
+
+C19  engineering_verify is inserted into TOOLS before finish, is executed in process and
+     synchronously, and if its report is longer than the output limit the call returns the error
+     "engineering verification report exceeds tool output limit; reduce manifest size" instead of a
+     clipped report. Its schema and code are in engineering_verify.py, which was not read.
+     Where: agent.py:30, 174, 477-479
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) port it as a PLE-profile tool after its own audit; (b) make it an external
+     verifier behind the MCP seam, which is where G-REG-4 ("confidence changes only on an external
+     verifier receipt") needs one. Not audited here.
+
+C20  Text protocol (fallback). The system prompt is rewritten with the TEXT_TOOL_PROTOCOL text and
+     one line per tool "- name: description Arguments schema: <json>". A call is written as
+     <tool_call>{"name": "...", "arguments": {...}}</tool_call>. Assistant messages are rebuilt
+     with their calls appended as <tool_call> blocks (empty text becomes "(no text)"). Tool results
+     become user messages "Tool result:\n<content>" and the tool_call_id is dropped. Adjacent user
+     messages are merged with a blank line. The prompt text asks for "exactly one block".
+     Where: agent.py:245-250, 306-335
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) no text fallback: typed native calls only, anything else is a typed refusal
+     (fail-closed); (b) a fallback as a declared profile for models without a tool template, every
+     call carrying provenance "parsed from text". Same decision as C9, C21, C22.
+
+C21  Text parser. Chunks come from three places, all collected: every "<tool_call>" block (an
+     unterminated block runs to the end of the text), every ```json / ```tool_call / bare ``` fenced
+     "{...}", and, if no chunk was found, the whole content when it starts with "{". Each chunk goes
+     through repair_json; a dict with a "function" dict is unwrapped; the name must be in the
+     offered set or the chunk is dropped silently; arguments are taken from "arguments", else
+     "parameters", else {}; arguments that are a string are repaired and become {} if that fails.
+     The call id is "text_<index>_<abs(hash(chunk)) mod 10^8>". More than one call is accepted
+     although the protocol text asks for one.
+     Where: agent.py:275-303
+     Label: READ        Disposition: DECIDE
+     Alternatives: as C20.
+
+C22  Mode switch. Text mode is on from the start if Config.tool_mode == "text" or the environment
+     variable TOOL_MODE == "text". Otherwise it turns on, for the rest of the run, the first time
+     the server answers BadRequest, UnprocessableEntity or NotFound with a message matching
+     /tool|function|template|unsupported/i; the failed attempt counts against max_retries. In
+     text mode a failing request with an error is re-raised, not switched again.
+     Where: agent.py:348, 389-392
+     Label: READ        Disposition: DECIDE
+     Alternatives: as C20; if kept, switch only on a typed capability error, not on a regex over
+     message text (see D3).
+
+C23  Argument parsing. repair_json(text): strip; remove a leading ```json / ``` and a trailing ```;
+     try json.loads; try again with trailing commas before } or ] removed; else take the text from
+     the first "{" to the last "}" (commas removed) and try json.loads, then ast.literal_eval (this
+     accepts single-quoted Python-style dicts); else raise "unrepairable JSON". The loop accepts
+     the result only if it is a dict.
+     Where: agent.py:253-272, 654-657
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) strict JSON only: anything else is a typed malformed-call refusal (fail
+     closed, nothing guessed); (b) a bounded repair set (fences, trailing commas) without
+     Python-literal parsing. ast.literal_eval has no Rust analogue and is the least predictable step.
+
+C24  Validation. The loop checks only that the arguments are a JSON object. The JSON schemas sent
+     to the model are never checked by the loop; each tool reads its own keys (args["command"],
+     args["path"], ...), so a missing key becomes KeyError and the model is told "error: bad
+     arguments for <name>: '<key>'". Types are not checked either (int(args.get("timeout_sec")) is
+     the one coercion).
+     Where: agent.py:484-495, 496-498, 502, 655-657
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) as Python; (b) validate against the declared schema before dispatch and
+     refuse with a typed reason (the schema is already a declared input of the capability registry).
+
+C25  Malformed arguments. If the argument text cannot be repaired to an object, the call is not
+     executed, args is {}, and the tool message content is "error: tool arguments were not valid
+     JSON". The loop continues.
+     Where: agent.py:654-660, 681
+     Label: READ        Disposition: CARRY
+
+C26  Unknown tool. Dispatch is by name, and the name is not checked against the offered list (in
+     text mode the parser already dropped names not offered, C21). A native call to a name that is
+     built in but not offered (for example bash in the review phase, whose list is read_file and
+     finish only, frontier/pipeline.py:159) still runs. A name that matches nothing returns "error:
+     unknown tool <name>".
+     Where: agent.py:475-499, 556-557; frontier/pipeline.py:159
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) as Python; (b) refuse, with a typed reason, any name not in the run's offered
+     set; (b) is the fail-closed reading of section 3.6 and the cheaper one to test.
+
+C27  Dispatch order in ToolRunner.run: engineering_verify; then any name in the handlers dict
+     (extra tools, which therefore override bash, read_file, write_file and mcp_*); then bash,
+     read_file, write_file, mcp_list, mcp_schema, mcp_call; otherwise unknown. Handler output is
+     str()-ed and clipped.
+     Where: agent.py:475-499
+     Label: READ        Disposition: CARRY
+     (Rust: one registry keyed by name, duplicate names refused, no silent shadowing.)
+
+C28  bash. Runs "bash -c command" in the task working directory in a fresh shell each time (cd and
+     export do not persist, files do). Timeout = min(int(timeout_sec or 300), 600); if the session
+     has a deadline, timeout = max(1, min(timeout, int(time left) - 5)). The returned text is
+     "exit_code=<code>" + " (timed out)" if the executor says so + newline + the output clipped
+     to the output limit.
+     Where: agent.py:52-53, 116-128, 501-509
+     Label: READ        Disposition: CARRY
+
+C29  read_file. Reads the file through the executor; if a NUL byte is in the first 4096 bytes the
+     result is "error: binary file; inspect it with bash (e.g. python or unzip)."; otherwise the
+     bytes are decoded as UTF-8 with replacement and clipped to the output limit.
+     Where: agent.py:511-515
+     Label: READ        Disposition: CARRY
+
+C30  write_file. Writes content through the executor (overwrites, creates parent directories per
+     the tool description) and returns "ok: wrote <size> bytes to <path>" with the size the
+     executor reports.
+     Where: agent.py:149-160 (description), 517-519
+     Label: READ        Disposition: CARRY
+
+C31  MCP router. A server is looked up by name in the task's mcp_servers (unknown: KeyError, which
+     the runner turns into "error: bad arguments ..."); its client is created and initialized on
+     first use and kept; its tool list is fetched once and cached for the run. mcp_list prints one
+     line "<server>.<tool>: <description, whitespace collapsed, first 120 characters>", filtered by
+     a case-insensitive substring over that line, or "no matching MCP tools". mcp_schema returns
+     json.dumps(inputSchema, indent=1) clipped, or "error: no tool ... on server ...". mcp_call
+     takes arguments as an object or a JSON string; text blocks are joined with newlines, any other
+     block becomes "[<type> content omitted]", an empty result becomes json.dumps(result) cut to
+     the limit, and result.isError adds the prefix "error: tool reported an error\n".
+     Where: agent.py:406-463
+     Label: READ        Disposition: CARRY
+
+C32  MCP wire. JSON-RPC 2.0 over Streamable HTTP, every message a POST through session.http with
+     Content-Type application/json and Accept "application/json, text/event-stream". Handshake:
+     "initialize" with protocolVersion "2025-06-18", capabilities {}, clientInfo {name "harness",
+     version "1.0"}, then the notification "notifications/initialized". A reply header
+     Mcp-Session-Id is stored and sent on later requests; MCP-Protocol-Version is set from the
+     server's answer (default "2025-06-18"). A reply body is JSON or an SSE stream (blocks separated
+     by a blank line, "data:" lines) and the message with the matching id is used; a JSON-RPC error,
+     HTTP status >= 400 (body cut to 300 characters), a truncated reply or no matching message raise
+     MCPError. tools/list follows nextCursor for at most 100 pages; tools/call sends {name,
+     arguments}.
+     Where: taskbridge.py:987-1175
+     Label: READ        Disposition: CARRY
+     (ONE_MIND.md section 3.6 names MCP as the seam for tools; this is the client behaviour the
+     Python relies on.)
+
+C33  Egress rule for MCP calls. An http request is allowed only if its URL equals a declared MCP
+     server URL (optionally followed by ?query when the server URL has none) or lies under it as a
+     subpath; URLs with "." or ".." path segments, %2f or %5c, a literal backslash, or ";" in the
+     decoded path are refused, as is any method outside GET POST DELETE PUT PATCH HEAD OPTIONS,
+     header names or values that are not text, a body over 10,000,000 bytes, and any URL, header or
+     command string that is empty, holds a NUL byte or is not valid UTF-8.
+     Where: taskbridge.py:62, 344-366, 459-483, 512-547
+     Label: READ        Disposition: CARRY
+     (A fail-closed allow-list that the Rust MCP client must keep, whoever enforces it.)
+
+C34  Result truncation. Every tool text goes through _clip(text, limit) with limit =
+     max_tool_output_chars (20,000): if longer, the first limit//2 and the last limit//2 characters
+     are kept with "\n... [N characters truncated] ...\n" between them, so the result is a little
+     longer than the limit. Applied to bash output (not to the "exit_code=" line), read_file text,
+     handler results, mcp_list, mcp_schema and mcp_call. Not applied to engineering_verify (C19).
+     The unit is characters of a Python str, not bytes or tokens.
+     Where: agent.py:210-216, 443, 448, 463, 479, 481, 508, 515
+     Label: READ        Disposition: CARRY
+
+C35  Outcome typing and audit. After each call the loop sends a log line "step <n>: <name> ->
+     <output[:160] as repr>" to the evaluator and counts the call: by_name[name] += 1; an output
+     that starts with "not finished:" is a finish refusal, one that starts with "error:" is an
+     error, anything else a success. The type is read off the text prefix. The frontier session
+     counts tools by parsing the same log lines with the regex "step \d+: (\w+)". Also kept per
+     call to the model: prompt tokens, completion tokens, cached tokens, maximum context seen,
+     end-to-end milliseconds and response ids; the first three are also sent as a usage message.
+     Where: agent.py:573-575, 619-637, 673-680; frontier/core.py:384-387; frontier/pipeline.py:466
+     Label: READ        Disposition: CARRY
+     (Rust: a typed Ok / Error / Refused outcome and a typed event for every model call, tool call
+     and memory write, so G-HAR-4's "the export alone is enough" holds. The Python has no export:
+     the transcript is deleted at the end (agent.py:698-699) and the log lines are cut to 160
+     characters. The text-prefix typing and the log-line parsing are not to be carried.)
+
+C36  Replay hazards. The text-call id uses hash(chunk) and the repeat fingerprint uses
+     hash(output); both read lines say so. Python salts str hashes per process unless a seed is
+     fixed, which is not stated anywhere in the repository. The nudges and the out-of-time rule read
+     the wall clock (time_left, time.monotonic). So a Python run is not reproducible from its
+     messages alone. For G-HAR-2 a Rust loop must record every clock reading it acts on and every
+     id it mints as events.
+     Where: agent.py:301, 578, 581, 617, 682, 690
+     Label: HYPOTHESIS (the per-process salting of str hashes is a property of Python, not of a line
+     in this repository; the uses of hash() and the clock are READ)        Disposition: CARRY
+
+
+====================================================================================================
+SECTION 3.  FINISH RULE
+====================================================================================================
+
+Every way run() can stop, in the order the code reaches them:
+  E1  finish called alone with parseable arguments (C37)        agent.py:667-670, 696-697
+  E2  three turns in a row without tool calls (C42)             agent.py:642-647
+  E3  a turn without tool calls while out of time (C43)         agent.py:645-647
+  E4  the step range is used up (C45)                           agent.py:576, 705
+  E5  an exception leaves run() (C47)                           no handler around agent.py:618
+There is no other exit. In particular there is no exit on wall time, on tokens, or on a repeat.
+
+C37  Accepted finish. A turn whose calls are exactly one call named "finish", with arguments that
+     parse to an object, ends the run: summary = str(args.get("summary", "")) or the previous
+     summary; finished = True; the call's tool message is "ok". The rest of the turn is processed
+     as usual (log line, counters, tool message, no repeat check because finished, transcript
+     save) and then the loop breaks. After the loop the transcript file is deleted and the
+     function returns summary, or the fixed text "Stopped at the step or time limit. See the
+     deliverables on disk." if summary is empty.
+     Where: agent.py:662-670, 683, 691-699, 705
+     Label: READ        Disposition: CARRY
+
+C38  Refusal beside other calls (G-HAR-3). If a call is named "finish" and the turn has more than
+     one call, finish is not accepted: its tool message is "not finished: you called finish in
+     the same turn as other tools, before seeing their results. Read the results, then call finish
+     on its own."; finished stays False; the counter finish_refusals goes up. ONE_MIND.md line
+     718 words G-HAR-3 as "A `finish` submitted beside another tool call is refused"; for the
+     finish call the Python does exactly that.
+     Where: agent.py:662-666, 675-676
+     Label: READ        Disposition: CARRY
+
+C39  What G-HAR-3 does not say and the Python does: the other calls of the refused turn are still
+     executed (each call is handled on its own, lines 653-672), and the refusal text relies on that
+     ("Read the results"). The model then sees real results and may finish on the next turn.
+     Where: agent.py:653-672
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) refuse the finish only, run the siblings (Python); (b) refuse the whole turn
+     and run nothing, so a turn containing a premature finish has no side effects. (b) is stricter
+     and changes what a G-HAR-3 test must assert (siblings executed, or not).
+
+C40  Edge cases a G-HAR-3 test must cover. The count is len(calls), so it includes calls whose
+     arguments do not parse, calls to unknown tools and a second finish; two finish calls in one
+     turn are both refused. A finish whose own arguments are not a JSON object never reaches the
+     refusal test: it gets "error: tool arguments were not valid JSON" and is not accepted either.
+     A finish with no "summary" key is accepted (summary stays as before).
+     Where: agent.py:654-670
+     Label: DERIVED     Disposition: CARRY
+
+C41  Finish is accepted without any check. The prompts say "Do not call `finish` before a
+     deliverable exists on disk" and the tool description says "Call only after the deliverable is
+     on disk"; no code checks the disk, a verifier or a score before accepting it.
+     Where: agent.py:58-60, 164-165, 667-670
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) as Python: finish is a claim by the model and is accepted; (b) finish only
+     records the claim and the run's verdict needs an external verifier receipt (G-REG-4, and G-HAR-1
+     for the executor), so a model can never end a run as PASS by saying so.
+
+C42  Idle exit. A turn with no tool calls (after trying the text parser) increments idle_turns and
+     the no_progress_turns counter. On the third consecutive such turn the loop stops and the
+     summary is that turn's content (or the earlier summary if the content is empty). On the first
+     and second the user message "Continue. Use a tool, or call finish." is appended. Any turn with
+     calls resets idle_turns to 0. The run then returns that summary, not "ok".
+     Where: agent.py:639, 642-650
+     Label: READ        Disposition: CARRY
+
+C43  Idle exit when out of time. In the same branch, a turn without tool calls while out_of_time is
+     true stops the loop at once, with no Continue message, and that turn's content is the summary.
+     Where: agent.py:645-647
+     Label: DERIVED     Disposition: CARRY
+
+C44  Wall time is a soft limit inside the loop. out_of_time only appends a message (C10) and, through
+     bash, shrinks timeouts to 1 second; a model that keeps calling tools is not stopped until
+     max_steps. What actually ends a task on time is the evaluator's cancel (taskbridge.py:161-162,
+     C75), which is outside agent.py.
+     Where: agent.py:503-505, 581-589, 645; taskbridge.py:161-162, 621-641
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) soft, as Python, with the host process enforcing the deadline; (b) a hard
+     typed exit "TimeBudgetExceeded" after the warning plus a bounded final-summary turn, so the
+     stop is a receipted loop decision and not an external kill.
+
+C45  Step-limit exit. When the for loop runs out of steps nothing special happens: the transcript is
+     deleted and the function returns the summary so far or the fixed text of C37. A resumed run
+     whose first_step is already past max_steps does not run a single turn and returns the fixed
+     text.
+     Where: agent.py:566, 576, 698-699, 705
+     Label: READ        Disposition: CARRY
+
+C46  The return value is one string: the finish summary, the idle-exit content or the fixed text.
+     The exit reason (finished, idle limit, step limit) is not returned. A finish with an empty
+     summary and no earlier summary returns the fixed text that says "Stopped at the step or time
+     limit", although the run did finish (D11).
+     Where: agent.py:646, 668, 705
+     Label: READ        Disposition: CARRY
+     (Rust: a typed StopReason plus an optional summary; never infer the reason from text.)
+
+C47  Exit by exception (E5). Nothing in run() wraps the model call, the dispatch of an exception
+     type outside the tuple of C72, session.usage, session.log or the transcript write. Such an
+     exception leaves run(): no summary is returned, the transcript file stays on disk (the delete
+     at lines 698-699 is not reached) and the telemetry dict is not filled (lines 700-704).
+     Where: agent.py:618, 632-637, 673, 691-695, 698-704
+     Label: DERIVED     Disposition: CARRY
+     (Rust: a typed fatal exit that leaves resumable receipted state and still reports counters.)
+
+
+====================================================================================================
+SECTION 4.  BUDGETS
+====================================================================================================
+
+C48  Steps. max_steps bounds the number of turns: default 400 (env MAX_STEPS), also 400 in
+     submission.yaml. Steps are absolute numbers, so a resumed run does not get a fresh budget.
+     Frontier seats: 60 by default (--max-steps), the reviewer 12.
+     Where: agent.py:186, 204, 566, 576; submission.yaml:13 (outside scope, read for the value);
+     frontier/loop.py:48, 158
+     Label: READ        Disposition: CARRY
+
+C49  Output tokens per call. Every request carries max_tokens = max_output_tokens: default 16,000
+     (env MAX_OUTPUT_TOKENS). A local runtime must have a limit from 1 to 4096. Frontier seats: the
+     profile's max_output, else min(8000, context // 6), or min(4096, context // 6) with a local
+     runtime.
+     Where: agent.py:184, 202, 370, 373; frontier/local_chat.py:35; frontier/drivers.py:101
+     Label: READ        Disposition: CARRY
+
+C50  There is no cumulative token ceiling inside run(). Tokens are summed (prompt, completion,
+     cached, maximum context) and forwarded as usage messages, and no line compares them with a
+     limit. The only token and hour budgets in scope belong to the frontier outer loop and are
+     tested between agent runs (C101), never inside one.
+     Where: agent.py:624-637; frontier/core.py:88-96; frontier/pipeline.py:491, 795
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) none, as Python; (b) a hard per-run token ceiling that ends the run with a
+     typed exit; (c) a ceiling set by the regulator (section 3.6) from the mission budget.
+
+C51  Wall-clock deadline. The task's limits.agent_timeout_sec, if a positive number, sets
+     deadline = now + that many seconds when the Session is built; time_left() returns the seconds
+     left or None when there is no deadline (any other value of the field also means no deadline).
+     The loop reads it at step start, at run start (total_time) and in bash. The local session used
+     by the frontier loop sets deadline = now + minutes x 60 and never returns None.
+     Where: taskbridge.py:98-103, 110-112; agent.py:503, 570, 578; frontier/core.py:336, 342
+     Label: READ        Disposition: CARRY
+     (The source of the number, the evaluator's limits object, is NOT CARRIED, C77; the deadline
+     as an input to the loop is.)
+
+C52  Reserve rule. out_of_time = time left < max(reserve_seconds, 3 x slowest_step), with
+     reserve_seconds default 240.0 (env RESERVE_SECONDS) and slowest_step the longest wall time of
+     any completed step. Steps that take the idle path never update slowest_step, because they
+     skip the line that does (the continue at line 649 precedes line 690).
+     Where: agent.py:187, 205, 581, 649, 690
+     Label: READ        Disposition: CARRY
+
+C53  Per-request model timeout is 600.0 seconds with the SDK's own retries switched off
+     (max_retries=0), so all retrying is the code of C54.
+     Where: agent.py:355-360
+     Label: READ        Disposition: CARRY
+
+C54  Model-call retries. Up to max_retries = 6 attempts (config default; not settable from the
+     environment). Retried: RateLimitError, APIConnectionError, APITimeoutError,
+     InternalServerError. Wait 2.0 s after the first failure, doubling, capped at 60.0 s (so 2, 4,
+     8, 16, 32 s before the sixth attempt, 62 s in all at the default); no jitter; no header such as
+     Retry-After is read anywhere in the files. The sixth failure re-raises the original error. Any
+     other error is raised at once, except the protocol switch of C22. A local runtime is called
+     once with no retry. The number of attempts is kept and reported as retries = max(0, attempts -
+     steps).
+     Where: agent.py:189, 380-403, 701-703
+     Label: READ        Disposition: CARRY
+
+C55  No retry of tool calls in the loop. A tool that fails in a way the runner catches becomes an
+     "error: ..." tool message and the model decides what to do; a failure the runner does not catch
+     ends the run (C47, C72).
+     Where: agent.py:475-499
+     Label: DERIVED     Disposition: CARRY
+
+C56  Repeat guard. After each turn with calls, each call adds the fingerprint
+     "<name>|<raw arguments>|<hash(output)>" to a list. If the last three fingerprints are equal
+     and the turn did not finish, the list is cleared and the user message "You have repeated the
+     same action three times with the same result. Stop. State the root cause in one sentence, then
+     take a different approach." is appended. The fingerprints are added per call but the test
+     runs once per turn, after all the turn's calls (it sits outside the call loop), so three
+     identical calls in one turn also trigger it. The list is not bounded except by this clearing.
+     Where: agent.py:560, 682-689
+     Label: READ        Disposition: CARRY
+
+C57  MCP request timeout is 300 seconds per http request (MCPClient default), 120 seconds is the
+     Session.http default it overrides, and the executor protocol clamps any timeout to 1..600.
+     Where: taskbridge.py:324, 1003, 1050
+     Label: READ        Disposition: CARRY
+
+
+====================================================================================================
+SECTION 5.  CONTEXT CARVING
+====================================================================================================
+
+Two policies exist. compact() in agent.py is the default and is what serve.py (the competition
+entry) uses. N3.manage(), wrapped by Carved in the frontier pipeline, is what the frontier outer
+loop passes as `memory`. The 435,634 to 129,781 prompt-token figures quoted in ONE_MIND.md
+section 4.2 are not in any file in scope (they are in README.md:66 and in files under reports/ and
+ablations/, outside this packet); the code below is what "carving" means in the files read.
+
+C58  Hook. Before every model call exactly one of two things runs on the message list: memory.manage(
+     messages, compact_at_tokens) if a memory object was passed to run(), else compact(messages,
+     compact_at_tokens). compact_at_tokens defaults to 90,000 (env COMPACT_AT_TOKENS); the frontier
+     seats set it to int(0.6 x context window). No other code removes or shortens messages.
+     Where: agent.py:185, 203, 613-616; frontier/drivers.py:102
+     Label: READ        Disposition: CARRY
+
+C59  Size estimate. The size of the messages is the sum over messages of len(json.dumps(message,
+     ensure_ascii=False)), integer-divided by 4. Tool schemas, the model's template overhead and the
+     provider's own prompt_tokens (which the loop does read, agent.py:627) are not used.
+     Where: agent.py:219-221; frontier/n3.py:264-265 (the gap this leaves: D20)
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) characters / 4, as Python; (b) the engine's own tokenizer count (the new
+     system serves the model itself); (c) the previous call's reported prompt tokens plus an
+     estimate for the new messages.
+
+C60  compact() (the competition path). If the estimate is over the budget, walk the messages from
+     index 2 up to but not including cutoff = max(2, len - 12), oldest first; for each message with
+     role "tool" and content longer than 400 characters replace the content with
+     "[earlier tool output elided: N characters]"; stop as soon as the estimate fits. The text is
+     gone: the docstring says the model can re-run the command. It is lossy and has no store.
+     Where: agent.py:224-242
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) lossy elision, as Python, for the PLE sub-profile; (b) archive and pointer, as
+     N3.manage (C62), so nothing is lost; (c) selectable per profile.
+
+C61  What compact() never cuts: messages 0 and 1 (system prompt and task), the last 12 messages,
+     every assistant and user message of any age (including the arguments of earlier write_file
+     calls), and any tool output of 400 characters or fewer. If the estimate is still over the
+     budget after the loop, the function returns without a signal.
+     Where: agent.py:231-242
+     Label: DERIVED     Disposition: CARRY
+     (As invariants of whichever policy C60 chooses, plus a typed "still over budget" event.)
+
+C62  N3.manage() (the frontier path), archive step. It first refreshes the core view (C65). If the
+     estimate is over the budget it archives a block of old messages: messages[3:cutoff] are
+     serialised as one JSON text and stored in SQLite as kind "conversation_archive", key
+     "conversation turns (N messages)", then replaced in the list by one user message "[memory m<id>:
+     N earlier messages archived. Read with memory_recall(id=<id>); use start to page.]". Nothing is
+     discarded: the model reads the text back in pages. A later archive contains the earlier
+     pointer message, so archives chain.
+     Where: frontier/n3.py:212-249
+     Label: READ        Disposition: CARRY (the nothing-is-lost archive-and-pointer invariant)
+
+C63  Group integrity. The cut never separates an assistant message with tool_calls from its tool
+     messages: cutoff = max(3, len - 10) (keep_recent 10) is moved back while messages[cutoff] is a
+     tool message; the latest assistant message with tool_calls and everything after it is always
+     kept (cutoff = min(cutoff, that index)); then cutoff moves forward, over whole groups, while
+     the estimate of "first 3 messages + 400 + the suffix from cutoff" is still over the budget,
+     but never past the latest call.
+     Where: frontier/n3.py:217-238
+     Label: READ        Disposition: CARRY
+
+C64  What carving never cuts: messages 0-2 (system, task, core view), the latest tool-call group
+     and everything after it. If those alone exceed the budget, or fewer than 4 messages exist, the
+     function returns without cutting and without any signal.
+     Where: frontier/n3.py:217-218, 226-229, 239-243
+     Label: READ        Disposition: CARRY
+     (With a typed "still over budget" event, see D43.)
+
+C65  Core view. Message index 2 is a user message "[core memory]" + the last 20 pinned entries, one
+     per line "m<id> <key cut to 80>: <text cut to 120>" (or a note on how to pin when there are
+     none, plus a note when 20 are shown). It is inserted if absent and rewritten if present, but
+     only when manage() runs. Pinning is done by the model with memory_deposit(pin=true).
+     Where: frontier/n3.py:166-173, 251-261
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) as Python; (b) the pinned view is rendered from om-store atoms on every
+     call; (c) none, with the plan, not the model, deciding what stays in view (section 3.6).
+
+C66  Memory tools. memory_deposit {text, key?, tags?, pin?, parent?} saves a note and answers
+     "saved as m<id>"; memory_recall {query? | id?, k?, start?, chars?}: with id it returns a page
+     of one entry (chars default 4000, 1 to 8000, header with next_start), else a ranked search
+     (k up to 10, each text cut to 1500). The query is cut to its first 12 tokens. Recall scores
+     0.7 x the BM25 rank, rescaled so the best candidate is 0, + 0.3 x the hyperbolic distance
+     from a depth-2 point placed from the query (distance / 8, capped at 1), lowest first, over at
+     most 40 full-text candidates. Without full-text search it takes the newest 256 rows that
+     contain one of the first 4 query tokens, cut to 40; every lexical score is then 0.0, so only
+     the geometric term ranks them.
+     Where: frontier/n3.py:57-59, 175-208, 409-424, 454-474
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) port the tools over om-store; (b) replace them by the store tiers of
+     section 3.4 and the regulator's recall; (c) drop. The address maths in n3.py (place, direction,
+     hyperbolic_distance) is not audited here.
+
+C67  Carved wrapper (hysteresis). floor = CARVE_TOKENS (env FRONTIER_CARVE_TOKENS, default 8,000;
+     "0 turns carving off" says the comment); high = Config.carve_high, else env
+     FRONTIER_CARVE_HIGH, else floor. With floor non-zero: if the estimate <= min(budget, high),
+     do nothing (so the prompt prefix stays identical between carves, for a provider's prompt
+     cache); else call N3.manage(messages, min(budget, floor)). With floor 0 it calls
+     N3.manage(messages, budget) every time (see D41).
+     Where: frontier/pipeline.py:237-267
+     Label: READ        Disposition: DECIDE
+     Alternatives: floor and high are tuning knobs measured on one provider (docstring lines
+     244-249); (a) carry both as per-profile parameters; (b) carve on the engine's own cache
+     boundaries, where the new system controls the prefix cache itself (section 3.4).
+
+C68  Where each policy runs. serve.py calls run() with no memory argument, so the competition path
+     uses compact() and never carves. Carved and N3 are passed only by the frontier pipeline's
+     run_agent (and the SQLite file lives in <target>/frontier-loop/n3.sqlite).
+     Where: serve.py:30-31; frontier/pipeline.py:202, 223; frontier/surreal.py:312-324
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) PLE sub-profile = compact, Full Agentic = carving, as in the code; (b) one
+     policy for both profiles, chosen by the preregistered comparison.
+
+C69  Recall injection (frontier only). Before an agent runs, except in the review and extract
+     phases, the harness queries the shared mind with the goal (first 400 characters) or, for a
+     worker, the order's objective, and appends up to 5,000 characters to the instruction under
+     "# From the shared hyperbolic mind (retrieved for you)". A database error silently gives no
+     recall.
+     Where: frontier/pipeline.py:193-200, 282-286
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) om-store graph recall in the same place; (b) the hosted store behind the MCP
+     seam (section 3.6); (c) none.
+
+C70  Research library (frontier and serve.py when a shard exists). rag_search {query, k} (k up to 8,
+     each text cut to 900) and rag_open {source, start_chunk, limit_chunks} read a local Qdrant Edge
+     shard; rag_ingest chunks a source at 3,200 characters with 200 overlap. serve.py exposes only
+     rag_search and rag_open, and only when frontier/n3.py's EDGE_SHARD directory exists; the default
+     path is an absolute path under one user's Desktop.
+     Where: serve.py:21-26; frontier/n3.py:46-53, 281-404, 476-515
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) retrieval as an MCP tool behind the seam; (b) om-store; (c) leave out of the
+     default profile.
+
+
+====================================================================================================
+SECTION 6.  ERROR HANDLING
+====================================================================================================
+
+C71  Model-call errors. Retried: the four types of C54. Fatal at once: every other exception,
+     including AuthenticationError, PermissionDenied and a BadRequest whose message does not match
+     the regex of C22 (a context-length error is one of these unless its text contains tool,
+     function, template or unsupported). Fatal after the last attempt: the retried types, with the
+     original error re-raised; and RuntimeError("the model call kept failing") if the last attempt
+     was a protocol switch. In the frontier outer loop any exception from run() becomes the summary
+     text "attempt failed: <Type>: <message>".
+     Where: agent.py:385-403; frontier/pipeline.py:225-226
+     Label: READ        Disposition: CARRY
+     (Typed: Retryable, ProtocolUnsupported, Fatal; never decided by a regex over message text.)
+
+C72  Tool errors. The runner catches KeyError, TypeError, ValueError, JSONDecodeError, MCPError and
+     TaskError and returns the text "error: bad arguments for <name>: <exception>" to the model;
+     the loop goes on. Every other exception type leaves run() (C47). So a failed executor request
+     (TaskError) and a failed MCP call (MCPError) are reported as "bad arguments", and an
+     OSError, a timeout or a Cancelled is fatal.
+     Where: agent.py:475-499
+     Label: READ        Disposition: CARRY
+     (Rust: a typed tool error with its real cause; only a declared set is fatal.)
+
+C73  Errors the Python swallows or defaults on purpose or by omission are in section "Defects and
+     silent behaviour" (D1 onward); a Rust loop must make each of them either a typed error or a
+     typed, receipted default.
+     Where: see D1-D52
+     Label: DERIVED     Disposition: CARRY
+
+C74  Cancellation. Session.request raises Cancelled when the session is already cancelled or the
+     socket closes while a request is waiting; Cancelled is a plain Exception, is not in the tuple
+     of C72, and so leaves run() like any fatal error. A "cancel" frame or a closed socket sets
+     the cancelled event and fails every waiting request with Cancelled.
+     Where: taskbridge.py:75-77, 131-178, 196-197, 210-216
+     Label: DERIVED     Disposition: CARRY
+     (A cooperative cancel is an input to the loop; the exit it causes is typed, C47.)
+
+C75  Failure report. When the handler raises something other than Cancelled, taskbridge prints
+     "harness error: <Type>: <message>" and sends {"type": "error", "message": "<Type>: <message>"
+     cut to 2000}; if session.final_message is non-empty it instead logs the failure and sends
+     done with that message. Nothing in the repository ever sets final_message (D25), so the second
+     path cannot happen here. A summary the agent had built is therefore lost on a fatal error.
+     On cancel the handler gets 2 s to return, is cancelled, and gets 6 s more; the reply is done
+     with the handler's answer if it returned one, else final_message, else "(stopped: time is up)".
+     Where: taskbridge.py:585-641
+     Label: DERIVED     Disposition: DECIDE
+     Alternatives: (a) as Python in effect: a fatal error carries no summary; (b) the loop keeps its
+     last assistant text as a partial summary on any exit and reports it with the typed error.
+     (The wire frames and the 2 s / 6 s grace are the evaluator's, C77-C79, NOT CARRIED.)
+
+
+====================================================================================================
+SECTION 7.  SERVER SURFACE: serve.py AND taskbridge.py
+====================================================================================================
+
+serve.py is 41 lines and has no HTTP routes. It builds the tool list and the handlers, calls
+agent.run once per task, and prints one telemetry line. All transport is taskbridge.py, which is a
+WebSocket server speaking the evaluator's protocol, plus a local HTTP Relay that serve.py does not
+use (C83). The protocol document the code cites (docs/protocol.md) is not in the repository.
+
+C76  Process and transport. serve.py:40-41 runs taskbridge.run(solve). That starts a WebSocket
+     server on 0.0.0.0, port $PORT or 8765, max message size 16 MiB (MAX_FRAME = 16 << 20), ping
+     interval off, and prints "listening on <port>". One connection is one task and one Session;
+     connections are served concurrently, each with its own handler task. The evaluator starts the
+     file with the "serve" command of submission.yaml.
+     Where: serve.py:40-41; taskbridge.py:57, 649-676; submission.yaml:9 (outside scope)
+     Label: READ        Disposition: NOT CARRIED (competition evaluator transport: PLEBench serve
+                        protocol, taskbridge.py:15)
+
+C77  Inbound task frame. The first frame must be a JSON object with "type": "task" and a string
+     "instruction"; otherwise the server sends {"type": "error", "message": "expected a task
+     message first"} and closes the handler. Read from it: "instruction" (required), "workdir"
+     (default "/"), "limits" (an object; only "agent_timeout_sec" is read, and a comment names
+     "exec_timeout_sec" as the evaluator's cap, 600), "mcp_servers" (a list of objects; each needs
+     "name" and "url" to be usable).
+     Where: taskbridge.py:60-61, 86-103, 557-574; agent.py:415, 419-422
+     Label: READ        Disposition: NOT CARRIED (competition evaluator task frame)
+
+C78  Request and result frames (harness to evaluator, evaluator to harness). Every request has a
+     "type" and a string "id" (a counter from 1); fields whose value is None are left out.
+       exec        {"type", "id", "command", "timeout_sec"}
+       read_file   {"type", "id", "path"}
+       write_file  {"type", "id", "path", "append", "content_b64"}   (4 MiB parts, append true after
+                   the first part)
+       http        {"type", "id", "url", "method", "headers", "timeout_sec", "body_b64"}
+     The reply is a frame with "type": "result" and the same "id", read as:
+       exec        ok (missing means true), error, exit_code, output, truncated, timed_out
+       read_file   ok (missing means false), error, truncated, size, content_b64 (10 MB cap: a
+                   truncated reply raises "read it in parts")
+       write_file  ok (missing means false), error, size
+       http        ok (missing means true), error, status, headers, body_b64, truncated
+     Where: taskbridge.py:180-219, 221-243, 245-267, 269-281, 283-316, 318-382
+     Label: READ        Disposition: NOT CARRIED (competition evaluator wire format)
+
+C79  One-way frames. {"type": "log", "text"} (cut to 20,000 characters) and {"type": "usage",
+     "model", "input_tokens", "output_tokens", "cache_read_tokens"} (each run through positive_int,
+     so a missing or non-positive value is sent as 0) are fire-and-forget; a closed socket is
+     ignored. The end of a task is {"type": "done", "final_message"} (cut to 1,000,000 characters
+     plus the note "[... the rest of this message was cut]") or {"type": "error", "message"}. The
+     final message is the string agent.run returned.
+     Where: taskbridge.py:66, 384-415, 445-456, 592-599, 618-620
+     Label: READ        Disposition: NOT CARRIED (competition evaluator wire format). The data the
+                        frames carry (tokens, cached tokens, the log of calls) is CARRY under C35.
+
+C80  The executor interface the loop needs, as seen by agent.py: Session.instruction, workdir,
+     mcp_servers, time_left(), exec(command, timeout_sec) -> {exit_code, output, truncated,
+     timed_out}, read_file(path) -> bytes, write_file(path, data) -> size, http(url, method,
+     headers, body, timeout_sec) -> {status, headers, body, truncated}, log(text) and usage(...).
+     frontier/core.py's LocalSession implements the same interface over a local folder, so the
+     loop does not care which one it has. This is the "executor" of G-HAR-1. The Python has no
+     fail-closed rule: nothing here refuses to produce a result when the executor is absent or
+     fake, and no PASS receipt exists to refuse.
+     Where: agent.py:475-519, 549-555, 632; taskbridge.py:83-415; frontier/core.py:329-394
+     Label: DERIVED     Disposition: CARRY
+     (Rust: the executor as a trait; a missing executor is a typed Hole refusal that names itself,
+     which is G-HAR-1 and P5-05, not a default.)
+
+C81  Evaluator limits the code mirrors and enforces on its side: MAX_FRAME 16 MiB per message,
+     MAX_HTTP_BYTES 10,000,000 per http body, MAX_TIMEOUT_SEC 600 (any exec or http timeout is cut
+     to 1..600, default 120), MAX_FINAL_CHARS 1,000,000, WRITE_CHUNK 4 MiB per write part. A message
+     larger than MAX_FRAME raises TaskError before sending ("write a long script with write_file and
+     run that" for exec, "send less" otherwise).
+     Where: taskbridge.py:55-72, 221-243, 283-316, 418-442, 486-509
+     Label: READ        Disposition: NOT CARRIED (competition evaluator limits, taskbridge.py:55-56)
+
+C82  Cancel grace. The evaluator is said to close the socket 10 s after a cancel frame; the harness
+     gives the handler 2 s, then cancels it and waits 6 s (C75).
+     Where: taskbridge.py:622-627
+     Label: READ        Disposition: NOT CARRIED (competition evaluator timing, taskbridge.py:622)
+
+C83  Relay and process helpers. Relay (taskbridge.py:679-949) is a local HTTP server on 127.0.0.1
+     and an ephemeral port, with a random 128-bit hex token in the path, for subprocess agents:
+       POST /<token>/exec        {"command", "timeout_sec"?}            -> the exec result
+       POST /<token>/read_file   {"path"}                                -> the read result
+       POST /<token>/write_file  {"path", "content_b64", "append"?}      -> {"ok", "size"}
+       ANY  /<token>/mcp/<name>/...  proxy to MCP server <name>          (GET answers 405)
+     with HTTP framing checks, one request per connection, bodies up to 64 MiB for write_file and
+     10,000,000 bytes for MCP, and error bodies {"error": ...} (400, 404, 405, 413, 417, 500, 502,
+     503). run_process, lines, time_share and positive_int support subprocess agents. None of this
+     is used by agent.py, serve.py or any frontier file (grep over the three); serve_harness2.py
+     (not read) calls taskbridge.Relay at its line 52.
+     Where: taskbridge.py:679-949, 952-980, 1178-1528
+     Label: READ        Disposition: NOT CARRIED (competition scaffolding for subprocess agents;
+                        unused by the in-scope loop)
+
+C84  Telemetry marker. serve.py prints to stdout, in a finally block, the string
+     "PLE-ABLATION-RUN " + a JSON object {"harness": "ple", "started_at", "ended_at", "telemetry":
+     <the dict agent.run fills>}. The marker string is defined in ablations/normalize.py:72
+     (outside scope). It is read by the ablation tooling, not by the evaluator.
+     Where: serve.py:14, 27-37
+     Label: READ        Disposition: NOT CARRIED (benchmark harness: the repository's ablations/
+                        comparison tooling)
+
+
+====================================================================================================
+SECTION 8.  THE FRONTIER OUTER LOOP AND ITS MODULES (frontier/)
+====================================================================================================
+
+These rules are outside the agent turn loop. They describe the self-improvement pipeline that calls
+agent.run() many times. serve.py (the competition entry) does not use any of it except n3.EDGE_SHARD,
+n3.Rag, n3.make_handlers and n3.RAG_TOOLS (serve.py:15, 21-26). Section 3.6 of ONE_MIND.md puts
+self-improvement under G-HAR-5 (reverting self-improvement changes) and G-REG-4 (confidence changes
+only on an external verifier receipt); the Python predates both, so most rules here are DECIDE.
+
+C85  Stages. The loop runs four stages in fixed order, STAGES = research, audit, design,
+     preregistration, then brigade cycles. Each stage may be tried three times; a stage result
+     stays "pending" until the owner approves it, unless the run flag --auto approves at once.
+     After three failed attempts the loop status becomes "blocked".
+     Where: frontier/pipeline.py:39-40, 486-522, 518; frontier/loop.py:179-180
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry the plan-before-execution shape (section 3.6) with the owner approval
+     as a receipted gate; (b) replace the four named stages by regulator-issued missions.
+
+C86  Stage exit checks. check_stage returns the first failing reason: a summary that starts with
+     "attempt failed"; for research, no web or preprint tool called, fewer than MIN_SOURCES = 3
+     distinct http(s) URLs in the summary text (a regex over the model's prose), no source ingested;
+     for research and audit, any file changed; for design and preregistration, a change outside the
+     one document, a document under 200 characters, or the math skill not loaded; for
+     preregistration, the document must parse. On a failed check the folder is restored from a
+     snapshot and the reason is fed back into the next attempt.
+     Where: frontier/pipeline.py:41, 460-483, 497-503, 519-521
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) typed checks over typed outputs (a receipt per source), not regexes over a
+     summary; (b) drop the stage checks and let the preregistered gates alone decide.
+
+C87  The convention "BLOCKED:". A run that cannot proceed without the owner ends with a finish
+     summary that starts with the text "BLOCKED:"; the pipeline compares the summary text, and the
+     rest becomes the reason. The agent loop itself has no notion of a blocked finish.
+     Where: frontier/pipeline.py:58-59, 499, 664, 733, 765
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) a typed Blocked outcome on finish (reason as a field); (b) as Python, a text
+     prefix. A text prefix is an in-band signal; a model that writes the prefix by accident changes
+     the run's status.
+
+C88  Preregistration. The preregistration document holds a fenced "scope" block (allowed_paths) and
+     a fenced "gates" block; the owner's own gates are merged in and win by name. The scope must
+     name specific relative paths, not everything and not the loop's own folder; at least one
+     gate must not be a holdout; no gate may run a file that lies inside the builders' scope (so
+     the gate cannot be edited by the builders). The approved text is pinned by a SHA-1 of the
+     document, and every brigade cycle first re-hashes PREREGISTRATION.md and, if it differs,
+     sets the status "blocked".
+     Where: frontier/pipeline.py:421-452, 525-537, 780-783; frontier/core.py:285-295
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry as a hash-pinned plan receipt (G-HAR-2 style); (b) replace by the
+     regulator's plan object. The gate-inside-scope check is a regex over the command text
+     (frontier/pipeline.py:440-443), so a gate that reaches a builder-editable file by another
+     route is not caught.
+
+C89  Gate execution. A gate is {name, cmd, metric?, min?, repeats?, holdout?, timeout_sec?,
+     evidence?}. Each gate runs "bash -c <cmd>" in the target folder on the host, with the timeout
+     given in the gate or FRONTIER_GATE_TIMEOUT (default 3600 s); a timeout gives exit code 124. A
+     gate passes when the exit code is 0 and, for a metric gate, the last regex match of the
+     output (one capture group) is a number >= min. A metric with no match, or a match that does not
+     parse as a float, gives value None and a fail. The gate command is written by the model in the
+     preregistration and approved by the owner; there is no sandbox on gates (the sandbox of C93
+     applies to the agent's own bash tool only).
+     Where: frontier/core.py:19, 101-122, 139-158
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) gates run through the same fail-closed executor as every other tool (G-HAR-1),
+     with the verifier receipt as the only thing that moves confidence (G-REG-4); (b) as Python:
+     a local shell exit code is the verdict.
+
+C90  Holdout gates. A gate marked holdout runs with the others but is left out of gate_report (what
+     the model sees), out of all_pass, and out of regressed, so it never decides a merge or the end
+     of the run.
+     Where: frontier/core.py:190-223
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry, with the hidden set as an external verifier artefact; (b) drop. As
+     written, a holdout failure has no effect on any decision, only on the report.
+
+C91  Noise and regression. Before the first cycle the loop runs every gate once as the baseline and
+     measures noise: for a metric gate with repeats > 1, noise = max - min over the repeats
+     (0.0 if fewer than two values). A gate that newly passes with repeats > 1 is re-run and must
+     pass on the mean. After a merge, the change is rolled back if a gate went from PASS to FAIL, or
+     if a metric fell by more than its noise (strictly greater). A missing new value counts as
+     minus infinity.
+     Where: frontier/core.py:165-203; frontier/pipeline.py:784-788, 826-831
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry as the regression rule of a verifier; (b) a statistical test chosen
+     by the preregistered comparison (the range of a few repeats is not an interval).
+
+C92  Brigade cycle. One cycle: run the gates (stop "complete" if all visible gates pass); stop
+     "capped" if round >= max_rounds or the token or hour budget is spent; if strikes >= 2, redesign;
+     else ask the orchestrator for a plan of at most MAX_ORDERS = 4 orders (each with id,
+     objective, allowed_paths, gates; allowed_paths inside the preregistered scope; no repeat of an
+     order whose signature failed before; disjoint paths when parallel > 1); run the orders in
+     batches of `parallel` (default 1); per order: contract, worker run, gates, review, merge, gates
+     on the target, keep or roll back. The plan is tried at most 3 times, then the status is
+     "blocked".
+     Where: frontier/pipeline.py:582-606, 714-751, 777-859
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry the shape as a mission with lanes (section 3.6); (b) keep as a
+     PLE-profile-only outer loop; (c) leave self-improvement out of the first Rust loop.
+
+C93  Order isolation. Each order runs in its own copy of the target (tree copy minus ignored
+     folders) with a pinned contract file AGENTS.md written into it; the contract text, the SHA-1
+     of the written file and the order's allowed paths go into a receipt. After the worker stops,
+     the order is void if the contract file is missing or its SHA-1 changed, or if any changed
+     path lies outside the allowed paths. The step and minute budget in the contract is text for
+     the model; the real limits are Options.worker.max_steps and round_minutes (C48, C51).
+     Where: frontier/pipeline.py:608-636, 639-680; frontier/core.py:232-248, 281-282
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry the receipt and the void rules (this is the nearest thing in the Python
+     to G-HAR-5); (b) workspace isolation by the new system's own sandbox, not a copy.
+
+C94  Order verdicts. The first matching of: "blocked: ..." (summary starts with BLOCKED:);
+     "failed: attempt failed ..."; "void: the contract was changed or removed"; "void: changed
+     paths outside the order"; "failed: no change submitted"; then the order's own gates run, and a
+     failing gate gives "failed: order gates: ..." (first 600 characters); otherwise "submitted".
+     Only "submitted" goes to review. Anything that does not end "kept" adds the order signature
+     to failed_signatures and a lesson.
+     Where: frontier/pipeline.py:660-680, 807-847
+     Label: READ        Disposition: DECIDE
+     Alternatives: as C93; (the verdict strings are typed by prefix, not by an enum).
+
+C95  Reviewer. A reviewer agent gets the contract (first 5000 characters), the preregistration
+     (5000), the worker summary (2000) and a diff (12,000 characters) and must answer with JSON
+     {"approve": bool, "reason": str}; two attempts, each at most min(round_minutes, 10) minutes,
+     tools read_file and finish. If neither attempt gives a usable verdict the result is APPROVED:
+     "accepted on gates alone". So a reviewer that fails, times out or crashes approves.
+     Where: frontier/pipeline.py:159, 683-698; frontier/core.py:298-311; frontier/loop.py:48
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) fail closed: no usable verdict means not approved (what G-HAR-1's reading of
+     "fail-closed" asks for); (b) as Python, with the default made an explicit, receipted policy.
+
+C96  Merge and rollback. An approved order is copied into the target, a snapshot of the target is
+     kept, the preregistered gates run on the target, and if regressed() returns a reason the
+     snapshot is restored (changed files copied back, new files deleted) and the verdict is
+     "rolled back: <reason>". Otherwise "kept"; a kept order mints atoms into the shared mind.
+     Where: frontier/pipeline.py:701-711, 822-843; frontier/core.py:255-278
+     Label: READ        Disposition: DECIDE
+     Alternatives: as C93 (G-HAR-5 asks that self-improvement changes can be reverted; this is a
+     file-copy revert of the target folder, not of harness code).
+
+C97  Strikes and redesign. After a cycle, strikes = 0 if any order was kept, else strikes + 1. At
+     STRIKES_BEFORE_REDESIGN = 2 the next cycle first runs a redesign agent, which appends an
+     amendment to DESIGN.md and resets strikes to 0. Resuming a paused or blocked run adds
+     RESUME_ROUNDS = 20 to max_rounds and resets strikes. A new goal starts with max_rounds
+     DEFAULT_CAP = 20.
+     Where: frontier/pipeline.py:43, 754-775, 797-799, 850; frontier/loop.py:33-34, 141-151
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry as a regulator rule, with the thresholds as preregistered parameters;
+     (b) drop.
+
+C98  Budgets of the outer loop. The state holds budget {max_tokens, max_hours, tokens_in,
+     tokens_out, agent_seconds}; usage from each agent run is added after the run. The test
+     over_budget (a spent token total, or agent hours) is made before each stage attempt and at the
+     start of each cycle, never inside a run or between the orders of one cycle; a value of None or 0
+     means unlimited, and the default from `loop set` is unlimited.
+     Where: frontier/core.py:80-96; frontier/pipeline.py:227, 491, 795; frontier/loop.py:53-67
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) a ceiling enforced inside the loop (see C50); (b) as Python.
+
+C99  Durable state. The whole outer state is one JSON file results.json, written by a temp file
+     and os.replace after each step. A missing or corrupt file reads as {"status": "none"}, which
+     the CLI then treats as "no goal is set". The state holds receipts, lessons, cycles, redesigns,
+     plan attempts and the stage summaries.
+     Where: frontier/core.py:37-57, 60-64
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) the receipt ledger of section 3.6 instead of a mutable file; (b) as Python.
+     A corrupt file silently reads as "no goal" (D33).
+
+C100 Phase tool sets. Each phase has its own tool list: research gets web and preprint tools, the
+     notes tools, skill, record_lesson, artifact_render, the mind tools, read_file,
+     engineering_verify and finish (no bash, no write_file); plan, audit, preregistration get the
+     full agent.TOOLS plus the shared memory, rag, skill, lesson, artifact and mind tools; design,
+     worker and redesign add the web tools; review gets read_file and finish; extract gets finish
+     only. The mind tools are dropped when no mind is open. Names not offered are still executed
+     by the runner (C26).
+     Where: frontier/pipeline.py:152-163, 215
+     Label: READ        Disposition: DECIDE
+     Alternatives: carry the per-phase tool allow-list as typed capabilities, enforced at dispatch
+     (see C26).
+
+C101 The Session interface is the only coupling between the agent loop and its host: LocalSession
+     (frontier) and taskbridge.Session (evaluator) have the same methods that agent.py calls
+     (C80). LocalSession differs in that it has no http() method and an empty mcp_servers list;
+     its exec default timeout is 120 s (the agent always passes its own); its read_file is
+     unbounded.
+     Where: frontier/core.py:329-394; agent.py:475-519
+     Label: READ        Disposition: CARRY
+
+C102 Local executor limits. LocalSession confines file paths to the working folder (resolved,
+     parent check) and refuses a path or command that matches the regex FORBIDDEN (grader tests,
+     /artifacts/ paths, paper_score.py). exec runs "bash -c" under a macOS seatbelt profile when
+     /usr/bin/sandbox-exec exists and FRONTIER_SANDBOX is not "off": writes allowed only under the
+     folder, /tmp, /private/tmp, /private/var/folders and /dev; reads of grader test paths denied;
+     network and other reads allowed. The command text is checked by regex, not parsed. On a
+     timeout only the bash process is killed, the output is dropped and the result is exit 124.
+     Where: frontier/core.py:23, 316-326, 348-371
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry the confine-and-forbid shape on the new executor, with the deny list as
+     data; (b) NOT CARRIED for the PLE profile (the grader paths are the benchmark's; the
+     competition fair-play rule is frontier/core.py:22).
+
+C103 Model-seat resolution. A seat is a profile name from a JSON file (default
+     ~/.config/frontier/profiles.json) or "<base_url>|<model>". The window is the profile's
+     "context", else the server's /models answer (first of five key names, 8 s timeout, any error
+     gives None), else DEFAULT_CONTEXT 32768. Config is then derived: max_output_tokens = profile
+     max_output, else min(8000, context // 6) (min(4096, context // 6) with a local runtime);
+     compact_at_tokens = int(0.6 x context); checkpoint_every = 0; tool_mode and carve_high from
+     the profile. The api key is the named env var, else the macOS keychain item, else
+     FRONTIER_API_KEY, else the text "none".
+     Where: frontier/drivers.py:29-30, 33-37, 50-58, 61-75, 78-104
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry "budgets are derived from the window the engine reports"; the 0.6 and 6
+     are tuning constants with no measurement in these files; (b) per-profile constants chosen by
+     the preregistered comparison.
+
+C104 Research tools. web_search (a JSON search URL from FRONTIER_SEARCH_URL if set, else a regex
+     scrape of the DuckDuckGo lite page), web_fetch (HTTP GET,
+     read up to 3,000,000 bytes, text cut to 15,000 characters, hostnames starting with a private
+     range refused) and preprint_search (arXiv, OpenAlex, Europe PMC in parallel). The module states
+     that the competition agent has no web access and the serve.py tool list does not include them.
+     Where: frontier/research.py:8, 23-24, 48-49, 58-75, 77-116, 118-160
+     Label: READ        Disposition: NOT CARRIED (competition rule: the PLE evaluation gives the
+                        agent no web access, frontier/research.py:8). For a Full Agentic profile
+                        the same
+                        tools are a DECIDE under the MCP seam of section 3.6.
+
+C105 Skills. A skill is a folder with SKILL.md found in FRONTIER_SKILLS_DIR, the repository's
+     skills/ folder, ~/.agents/skills or ~/.claude/skills; the tool "skill" returns its body with
+     the front matter removed, cut to 14,000 characters (or the compaction budget if smaller). The
+     research phase loads the "deep-research" skill into the system prompt, and the design and
+     preregistration stages are refused unless "math-olympiad-unified" was loaded. At this commit
+     skills/ holds only ple-artifacts, so both required skills must come from outside the repository.
+     Where: frontier/skills.py:14-19, 34-52, 62-74; frontier/pipeline.py:211, 217-219, 479-480
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) skills as capability descriptions behind the registry; (b) NOT CARRIED.
+
+C106 Artifact renderer. The tool artifact_render writes a report or graph to portable files with
+     SHA-256 receipts of each output, within MAX_NODES 80, MAX_EDGES 160, MAX_SECTIONS 40, title up
+     to 160 characters, section body up to 20,000, note up to 4,000. Its handler calls
+     session._path, which only LocalSession has, so it works only in the frontier loop.
+     Where: frontier/artifacts.py:18-22, 41-69, 111, 293
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) carry as a tool with a receipt; (b) NOT CARRIED (a report format, not loop
+     behaviour). The rendering code (PDF, DOCX, SVG, HTML) was not audited beyond its limits.
+
+C107 Notes memory (frontier/n3.py, shared SQLite). memory_deposit and memory_recall (C66), the
+     conversation archive (C62-C65), and a Qdrant Edge research library (C70). The store is a
+     SQLite file per target folder (FTS5 search when available), plus an optional SurrealDB-backed
+     variant chosen by FRONTIER_N3 (C108).
+     Where: frontier/n3.py:87-208, 281-404, 409-518; frontier/surreal.py:239-324
+     Label: READ        Disposition: DECIDE
+     Alternatives: as C66. (The SQLite file is <target>/frontier-loop/n3.sqlite,
+     frontier/surreal.py:324.)
+
+C108 Shared mind (frontier/surreal.py). Atoms, edges and ordered trajectories in a SurrealDB
+     reached over HTTP at HYPERMIND_SURREAL_URL (default http://127.0.0.1:8000) with credentials
+     scraped from the process list of a running server; tools atom_search, atom_neighbors,
+     atom_get (output cut to 12,000 characters), trajectory_get (limit 1 to 16), mind_mint and
+     mind_mint_trajectory (2 to 32 atoms, evidence of at least 20 characters). FRONTIER_N3 selects
+     the notes backend: default "sqlite"; "surreal" is required-or-fail; "auto" and, by the code,
+     any other value try SurrealDB and fall back to SQLite (D45). FRONTIER_MIND is "on", "off" or
+     "auto" (default auto: on when SurrealDB answers); any other value is off (D46).
+     Where: frontier/surreal.py:45, 82-97, 100-124, 239-324, 585-660, 683-686, 699-791
+     Label: READ        Disposition: DECIDE
+     Alternatives: (a) the hosted store behind the MCP seam, section 3.6 ("hosted store migration");
+     (b) om-store; (c) leave out of the first Rust loop. The geometry (Lorentz and torus distances,
+     canonical_address) was read for constants only and is not audited.
+
+C109 Optional local tensor runtime. A driver profile may carry a "local_runtime". Then
+     agent.ModelClient calls the runtime in process (no retry, C54), the output limit must be 1 to
+     4096, and the KV-cache modules (kv_contract, kv_assembly, nested_kv, checkpoints, tppe_pages,
+     runtime_registry) define opt-in interfaces that check token prefixes, tensor byte lengths and
+     digests before an adapter is called. The design notes say retrieved pages from unrelated
+     prefixes need a separately trained architecture and that TPPE relocation alone does not solve
+     cross-context reuse. Nothing in serve.py reaches this path.
+     Where: agent.py:380-383; frontier/local_chat.py:35; frontier/kv_contract.py:16-17, 318;
+     frontier/TPPE-LOCAL-FORWARD-DESIGN.md:45-49 (lines read: 1-60 of 209)
+     Label: READ (the interfaces, constants and the two design statements); the numerical behaviour
+     of the adapters is not audited        Disposition: DECIDE
+     Alternatives: (a) out of scope for the first Rust loop (the engine owns its own KV cache,
+     section 3.4); (b) carry the typed contract (identities, prefix check, digests) as the
+     boundary of an adapter.
+
+C110 Interactive console. frontier/chat.py is an interactive terminal front end that asks for the
+     target folder and goal and shows each stage for approval (keys a, r, e, s, p, q, go).
+     Where: frontier/chat.py:1-17
+     Label: READ (docstring only; the body of the 110 lines was not audited)
+     Disposition: NOT CARRIED (a developer console for the Python pipeline, not loop behaviour)
+
+
+====================================================================================================
+SECTION 9.  DEFECTS AND SILENT BEHAVIOUR
+====================================================================================================
+
+Swallowed exceptions, silent defaults, and behaviour that differs from a comment or docstring. Each
+entry gives the lines and a label (READ: the lines say it; DERIVED: it follows from the lines named).
+"Rust" says what the new loop must do instead. Nothing here was run; "can" means the code allows it.
+
+--- agent.py and serve.py ---
+
+D1   Config.from_env reads only MODEL_NAME, MODEL_BASE_URL, MODEL_API_KEY, MAX_OUTPUT_TOKENS,
+     COMPACT_AT_TOKENS, MAX_STEPS, RESERVE_SECONDS, CHECKPOINT_EVERY. The fields
+     max_tool_output_chars,
+     max_retries, tool_mode, carve_high and local_runtime have no environment name; TOOL_MODE is read
+     separately inside ModelClient. A missing MODEL_NAME becomes the empty string and a missing key
+     the text "none", with no error until the first request.
+     Where: agent.py:183-207 (defaults 199-201), 348
+     Label: READ. Rust: one typed configuration, every field named, a missing model is a typed error.
+
+D2   An empty tool list is replaced by the full default list in two places: run() uses
+     "tools or (TOOLS + ...)" and ModelClient.complete uses "tools or TOOLS". A caller that means
+     "no tools" gets every built-in tool.
+     Where: agent.py:379, 556
+     Label: READ. Rust: an empty offered set is a valid, typed state.
+
+D3   The switch to the text protocol is decided by a regular expression over the text of an HTTP
+     error (tool|function|template|unsupported, case-insensitive), for three status classes. A
+     message that happens to contain one of the words (for example an unrelated validation error)
+     turns the run permanently into text mode; the switch uses up one of the max_retries attempts,
+     and if the switch happens on the last attempt the function ends with the generic
+     RuntimeError "the model call kept failing" and the real cause is lost.
+     Where: agent.py:389-392, 403
+     Label: READ (the regex, the attempt count); the effect on the last attempt is DERIVED.
+     Rust: switch only on a typed capability answer from the engine.
+
+D4   Ids and fingerprints use hash(): the text-call id "text_<index>_<abs(hash(chunk)) mod 10^8>"
+     and the repeat fingerprint "name|arguments|hash(output)". Python's str hash is salted per
+     process unless a seed is set; no seed is set in the files read. Two runs of the same transcript
+     give different text-call ids.
+     Where: agent.py:301, 682
+     Label: READ (the use); the per-process salting is a property of Python (HYPOTHESIS, not in
+     these lines). Rust: ids from a counter or a content digest, recorded.
+
+D5   The text parser collects chunks from the <tool_call> pattern and from the fenced-JSON pattern
+     and appends both lists without removing duplicates. A reply such as <tool_call> followed by a
+     fenced JSON block inside it can match both patterns and then yields the same call twice
+     (two ids, run twice). Only the "bare {" case is guarded by "if not chunks".
+     Where: agent.py:279-282, 286-301
+     Label: DERIVED (from the two patterns and the missing de-duplication).
+     Rust: if the text path is kept, one call per source span.
+
+D6   The text parser drops, without any message to the model or the log, a chunk that cannot be
+     repaired (286-289), a name that is not in the offered set (292-293), and turns string
+     arguments that cannot be repaired into {} (295-299). The model gets no signal that its call
+     was ignored; the turn then looks like a turn with no calls (C42).
+     Where: agent.py:286-299
+     Label: READ. Rust: a typed malformed-call result per dropped span.
+
+D7   to_text_messages replaces arguments that do not parse by {} (320-322), drops tool_call_id from
+     tool results (325-326), and writes "(no text)" for an assistant message with neither text nor
+     calls (324). The text-mode transcript therefore differs from the native one.
+     Where: agent.py:318-326
+     Label: READ. Rust: the same conversation record in every mode; provider encoding at the edge.
+
+D8   The runner reports a failed executor request (TaskError) or a failed MCP call (MCPError) with
+     the same text as a bad argument: "error: bad arguments for <name>: <exception>". The model
+     is told its arguments were wrong when the evaluator or the MCP server failed.
+     Where: agent.py:496-498
+     Label: READ. Rust: a typed tool error keeps the cause.
+
+D9   Exceptions outside the caught tuple leave run() and are not handled in agent.py. Two cases are
+     visible in these files: LocalSession.read_file calls Path.read_bytes
+     (frontier/core.py:373-374), so a
+     missing file raises FileNotFoundError, which is not in the tuple, and the whole run ends (in
+     the frontier loop frontier/pipeline.py:225-226 turns it into "attempt failed: ..."); and
+     Cancelled
+     (taskbridge.py:75-77, 196-197) is a plain Exception. On the evaluator Session a missing file
+     is a TaskError (taskbridge.py:260-261) and is reported to the model instead. The two
+     sessions disagree on the same call. read_bytes also reads the whole file before the clip.
+     Where: agent.py:475-499; frontier/core.py:373-374; taskbridge.py:245-267
+     Label: READ (the tuple, the two read_file bodies); the result for a missing path is DERIVED.
+     Rust: one executor trait, one error type, the same behaviour for both hosts.
+
+D10  A tool result is counted as an error only if its text starts with "error:"; a bash command that
+     exits non-zero returns "exit_code=1..." and is counted as a success; a refusal is counted
+     only if the text starts with "not finished:". The counters (successes, errors,
+     finish_refusals) therefore depend on how each tool words its answer.
+     Where: agent.py:509, 675-680
+     Label: READ. Rust: a typed outcome per call, counted from the type.
+
+D11  A finish that is accepted with no "summary" (or an empty one) and no earlier summary makes
+     run() return "Stopped at the step or time limit. See the deliverables on disk.", the same text
+     as a run that used all its steps. The caller cannot tell the two apart.
+     Where: agent.py:667-670, 705
+     Label: READ. Rust: a typed StopReason (C46).
+
+D12  Resume restores only messages and the step number. The nudge flags (drafted, wrapping_up),
+     the repeat list, idle_turns, slowest_step and the meter start empty again, and total_time is
+     re-read from the session, so the used fraction restarts; the draft nudge and the last-steps
+     nudge can therefore be sent a second time. Only JSONDecodeError and KeyError are caught
+     while loading (568); an unreadable or malformed transcript silently starts a fresh run, a
+     file holding valid JSON of another shape (for example a list) raises TypeError and ends the
+     run.
+     Where: agent.py:558-572, 568-569
+     Label: READ (what is restored and what is caught); the repeated nudge is DERIVED.
+     Rust: resume from the receipt ledger with the whole loop state (C5, C15).
+
+D13  The telemetry dict is filled only after the loop ends normally (agent.py:700-704). On an
+     exception serve.py's finally block still prints the marker line with the dict as it was,
+     which is {} (serve.py:28, 32-37). So a failed run reports no steps, tokens or retries.
+     Where: agent.py:700-704; serve.py:28-37
+     Label: READ. Rust: counters flushed on every exit.
+
+D14  The loop never reads finish_reason. A reply cut off by max_tokens, with a tool call whose
+     arguments are cut mid-string, reaches the argument parser (C23); the model sees "error: tool
+     arguments were not valid JSON" and not that its output was truncated. finish_reason appears
+     in only one file in scope, as a value built by the local runtime (frontier/local_chat.py:114).
+     response.choices[0] is also used without a length check, so an empty choices list raises
+     IndexError, which ends the run.
+     Where: agent.py:638-639; frontier/local_chat.py:114
+     Label: READ (nothing in agent.py reads the field; a grep of the files in scope found it only
+     in local_chat.py); the truncation consequence is DERIVED.
+
+D15  The run() docstring says "a crash loses at most one step". The transcript is written only
+     after a turn that had tool calls; a turn with no calls ends in "continue" before the save, so
+     up to two such turns plus the turn in progress can be lost.
+     Where: agent.py:536, 642-649, 691-695
+     Label: DERIVED.
+
+D16  The mcp_list tool says `contains` filters "by name or description". The filter is applied to
+     the line "<server>.<tool>: <description>" after the description was cut to 120 characters, so
+     a word that occurs only after the 120th character of a description is not found.
+     Where: agent.py:67-70, 436-440
+     Label: READ.
+
+D17  The module docstring lists the tools as bash, read_file, write_file, finish, rag_search,
+     rag_open. The offered set is also engineering_verify (inserted at agent.py:174) and, when the
+     task has MCP servers, mcp_list, mcp_schema and mcp_call; rag_search and rag_open are not in
+     TOOLS and exist only when serve.py or the pipeline adds them.
+     Where: agent.py:8-14, 62-109, 174; serve.py:19-26
+     Label: READ.
+
+D18  TEXT_TOOL_PROTOCOL tells the model to reply with "exactly one block and nothing after it";
+     the parser accepts any number of blocks and any text around them (C21).
+     Where: agent.py:245-246, 279-282
+     Label: READ.
+
+D19  The runner does not check a call against the tools offered in the run (C26). The review phase
+     is offered read_file and finish only (frontier/pipeline.py:159); a native call to bash in that
+     phase
+     still runs, in the reviewer's workspace.
+     Where: agent.py:475-499, 556-557; frontier/pipeline.py:159
+     Label: DERIVED (from the dispatch order and the absence of a check).
+
+D20  The size estimate counts only the messages (C59). The tool schemas sent with each request
+     (agent.py:62-173) are not counted, and the provider's own prompt token count (read at
+     agent.py:627) is not used to correct it, so the real prompt can exceed compact_at_tokens by
+     the size of the schemas and of the template.
+     Where: agent.py:219-221, 627
+     Label: DERIVED.
+
+D21  compact() returns without a signal when, after eliding every old tool output over 400
+     characters, the estimate is still over the budget. It never shortens assistant text, the
+     arguments of earlier calls (for example a write_file with a large content), user messages or
+     the last 12 messages, so a long run of large writes can stay above the budget indefinitely.
+     Where: agent.py:224-242
+     Label: READ (the stop and what is skipped); "indefinitely" is DERIVED.
+
+--- taskbridge.py ---
+
+D22  MAX_WRITE_BYTES = 10,000,000 is defined and described as the limit of one write_file's data,
+     but the name occurs only in its definition and in a comment (line 67); write_file only splits
+     the data into 4 MiB parts and enforces MAX_FRAME per part. (A whole-file limit may be the
+     evaluator's; it is not enforced here.)
+     Where: taskbridge.py:59, 67, 283-316
+     Label: READ (a search of the file for the name found lines 59 and 67 only).
+
+D23  The defaults for a missing "ok" differ by request type: exec and http treat a missing "ok" as
+     true (241, 375); read_file and write_file treat it as false (260, 313). The protocol document
+     that would say which is right is not in the repository.
+     Where: taskbridge.py:241, 260, 313, 375
+     Label: READ.
+
+D24  write_file returns result.get("size", size): if a part's reply has no size, the size of the
+     previous part (or 0) is returned and reported to the model as "ok: wrote N bytes".
+     Where: taskbridge.py:315; agent.py:517-519
+     Label: READ.
+
+D25  Session.final_message is initialised to "" and is never assigned in the rest of the repository
+     (a search of every .py file in the repository found only line 104). The fallbacks that read it
+     (answer-or-final_message at 594-598, the "summary written before the failure" path at
+     606-616 and the cancel path at 633-637) can therefore only ever see the empty string. A fatal
+     error in the handler always becomes an "error" frame and the agent's summary is lost.
+     Where: taskbridge.py:104, 594-598, 606-616, 633-637
+     Label: READ.
+
+D26  Frames of any other "type", and "result" frames with an unknown id, are ignored without a log
+     line; only frames that are not JSON objects are logged.
+     Where: taskbridge.py:139-162
+     Label: READ.
+
+D27  In the cancel path an exception raised by the handler after the cancel is dropped without a log
+     (the answer is taken only if work.exception() is None), and the final message is the fixed
+     text "(stopped: time is up)" for every cancel, including a closed socket or a failed reader
+     (the reader's finally sets the same event).
+     Where: taskbridge.py:173-174, 628-641
+     Label: READ (the event is set in _read's finally block); the effect on the text is DERIVED.
+
+D28  Session.__init__ defaults silently: workdir "/" when absent; limits that are not an object
+     become {}; mcp_servers that is not a list becomes []; an agent_timeout_sec that is missing,
+     not a number, or <= 0 means no deadline at all (time_left() returns None, so the agent loop
+     never warns about time). A boolean passes the number test (bool is an int in Python) and
+     True would set a one-second deadline.
+     Where: taskbridge.py:90-103
+     Label: READ; the boolean case is DERIVED.
+
+D29  MCPClient.rpc: a result that is not an object becomes {} (1068-1070); a notification's reply
+     is returned before the HTTP status is looked at, so an HTTP error on "notifications/
+     initialized" is not noticed (1059-1063).
+     Where: taskbridge.py:1059-1070
+     Label: READ.
+
+D30  MCPClient.messages skips every body chunk that is not valid JSON, so an unreadable reply
+     ends as "no answer in ..." with the first 300 characters; and initialize() replaces a missing
+     or non-text protocolVersion by its own version without checking that the server supports it.
+     Where: taskbridge.py:1096-1100, 1122-1125
+     Label: READ.
+
+D31  list_tools stops after max_pages = 100 pages without telling the caller, and drops tools
+     whose entry is not an object or has no non-empty text name; its docstring says "Lists all
+     named tools". A server with more pages looks complete.
+     Where: taskbridge.py:1129-1161
+     Label: READ.
+
+D32  serve.py imports the repository's ablation module (ablations.normalize.MARKER) and
+     frontier.n3 at load time (serve.py:14-15). n3.py imports fcntl and qdrant_edge at the top
+     (frontier/n3.py:31, 43-44), so serve.py cannot start without them; the rag tools are added
+     only when a
+     directory named by FRONTIER_EDGE_SHARD exists, and its default value is an absolute path
+     under one user's Desktop (frontier/n3.py:46-49), so on any other machine the rag tools are
+     silently
+     absent (serve.py:21). The system prompt still tells the model to use rag_search "when
+     available" (agent.py:54-56).
+     Where: serve.py:14-15, 21; frontier/n3.py:31, 43-49
+     Label: READ.
+
+--- frontier/ ---
+
+D33  core.load turns a missing or corrupt results.json into {"status": "none"}, which the CLI then
+     reports as "no goal is set" and set_goal treats as a fresh start. A half-written or damaged
+     file loses the run's history without an error.
+     Where: frontier/core.py:45-49, 60-64; frontier/loop.py:53-67
+     Label: READ.
+
+D34  A metric that does not parse becomes None (150-152), which fails a gate without saying why;
+     confirm_passes uses "value or 0.0" so a failed repeat counts as 0.0 in the mean (184), and a
+     real 0.0 is treated like a failure to parse.
+     Where: frontier/core.py:149-153, 184
+     Label: READ.
+
+D35  When LocalSession.exec times out, only the bash process is killed (proc.kill(), no wait, no
+     process-group kill) and the result has empty output and exit code 124; the output produced
+     before the timeout is lost, and child processes can survive.
+     Where: frontier/core.py:369-371
+     Label: READ (kill and the empty output); survival of children is DERIVED.
+
+D36  The sandbox is on only if /usr/bin/sandbox-exec exists. Elsewhere SANDBOX is false and commands
+     run unconfined with no message, while SCOPE.md says shell commands run under the macOS
+     sandbox and can write only in their working folder.
+     Where: frontier/core.py:326, 361-362; frontier/SCOPE.md:31
+     Label: READ.
+
+D37  The fair-play rule is a regular expression over the text of the command (FORBIDDEN) and over
+     resolved paths. A command that builds a forbidden path at run time (for example by joining
+     strings) does not contain the text; only the seatbelt read rule for grader test paths
+     (frontier/core.py:323)
+     remains, and it covers one path pattern.
+     Where: frontier/core.py:23, 316-323, 350-351, 357
+     Label: READ (the regex and the profile); "builds a path at run time" is DERIVED.
+
+D38  The reviewer's default is to approve: "the reviewer gave no usable verdict; accepted on gates
+     alone". Two failed or garbled reviews let an order through.
+     Where: frontier/pipeline.py:689-698
+     Label: READ.
+
+D39  Run status is carried by text prefixes: "attempt failed" (frontier/pipeline.py:226, 462, 666) and
+     "BLOCKED:" (frontier/pipeline.py:499, 664, 733, 765) on the agent's summary, and order
+     verdicts by
+     prefix ("failed:", "void:", "blocked:", "rolled back:", "submitted", "kept"). A summary that
+     happens to start with such a word changes the status.
+     Where: frontier/pipeline.py:226, 462, 499, 664-679, 733, 765, 818-847
+     Label: READ.
+
+D40  skills.load(RESEARCH_SKILL) is called before the try block of run_agent
+     (frontier/pipeline.py:218 vs
+     the try at 220), and load raises KeyError when the skill is missing. The repository's skills/
+     folder holds only ple-artifacts, so unless "deep-research" and "math-olympiad-unified" exist
+     in one of the other search folders (frontier/skills.py:16-19), the research stage raises out
+     of run_agent
+     (not caught there) and the design and preregistration stages cannot pass check_stage
+     (frontier/pipeline.py:479-480).
+     Where: frontier/pipeline.py:218-220, 479-480; frontier/skills.py:14-19, 43-47
+     Label: READ (the call position, the check and the folder content); the failure mode is
+     DERIVED.
+
+D41  The comment on CARVE_TOKENS says 0 turns carving off. With floor 0, Carved.manage calls
+     memory.manage(messages, budget) at every call (frontier/pipeline.py:258-260), so old turns are
+     still
+     archived whenever the estimate passes the compaction budget; only the extra carving below the
+     budget is off.
+     Where: frontier/pipeline.py:258-260, 267
+     Label: READ.
+
+D42  Between carves Carved.manage returns before N3.manage runs, and _refresh_core (which writes
+     the "[core memory]" view at index 2) is the first call of N3.manage (frontier/n3.py:214). So
+     in a run
+     whose prompt stays under the carve floor the pinned notes are never shown, although the
+     prompt rules say what is pinned "stays in view" (frontier/pipeline.py:51-52;
+     frontier/n3.py:413), and a view
+     that is shown is stale until the next carve.
+     Where: frontier/pipeline.py:51-52, 258-264; frontier/n3.py:212-214, 251-261, 413
+     Label: DERIVED.
+
+D43  n3.manage returns without any signal when the estimate is still over the budget because the
+     fixed messages or the latest tool-call group are too large (and when there are 3 or fewer
+     messages); the next model call then fails or is truncated by the provider.
+     Where: frontier/n3.py:215-218, 239-243
+     Label: READ (the returns); the provider failure is DERIVED.
+
+D44  Rag.search catches every exception and returns it as an ordinary hit ("research library
+     unavailable"), so the model reads an error as a search result; the same shape is used for an
+     over-long query.
+     Where: frontier/n3.py:361-364, 376-378
+     Label: READ.
+
+D45  FRONTIER_N3 has three documented values (sqlite, surreal, auto); any other value, for example a
+     misspelling, is handled as "auto": SurrealDB is tried and SQLite is the silent fallback.
+     Where: frontier/surreal.py:312-324
+     Label: READ.
+
+D46  FRONTIER_MIND is compared with the exact texts "on" and "auto"; any other value (including
+     "ON" or "true") turns the shared mind off with no message.
+     Where: frontier/surreal.py:683-686
+     Label: READ.
+
+D47  When no password is set, surreal.credentials takes the SurrealDB user and password from the
+     argument list of a running "surreal start" process found with `ps -axo args` (any user's
+     process visible to ps). A credential is taken from another process's command line.
+     Where: frontier/surreal.py:82-97
+     Label: READ.
+
+D48  drivers.py swallows: a missing or corrupt profiles file reads as {} (33-37; the user then gets
+     "unknown model seat"), probe_context catches every exception and returns None (65-69, then
+     the 32768 default is used), and the api key falls back to the text "none" (50-58).
+     Where: frontier/drivers.py:33-37, 50-58, 65-69
+     Label: READ.
+
+D49  frontier/research.py: web_search scrapes the result page of a search site with two regular
+     expressions (65-66); if the markup changes the result is "no results" (125), which the
+     model cannot tell from a real empty answer. web_fetch refuses a private address by testing the
+     host name text with a prefix regular expression (134-135); a public name that resolves to a
+     private address, or a redirect to one, is not tested in these lines.
+     Where: frontier/research.py:64-66, 118-126, 134-135
+     Label: READ (the regex and the message); the resolution and redirect cases are DERIVED.
+
+D50  kv_assembly._fetch_named_state finds how to call a runtime function by inspecting its signature
+     and, if that fails, tries three calls in turn, catching TypeError between them. A TypeError
+     raised inside the function itself is indistinguishable from a wrong call shape and leads to
+     the next attempt.
+     Where: frontier/kv_assembly.py:141-167
+     Label: READ (the structure); the masking is DERIVED.
+
+D51  The outer loop learns which tools a run used by parsing the agent's log line text with a
+     regular expression ("step <n>: <name>"), and the research stage check relies on it. A change
+     to the wording at agent.py:673 would silently make the check fail.
+     Where: frontier/core.py:384-387; frontier/pipeline.py:466-470; agent.py:673
+     Label: READ.
+
+D52  Phase tool limits and budgets in the contract text are advice to the model: the AGENTS.md text
+     gives "N steps, M minutes" (frontier/pipeline.py:628), the real limits are the worker's
+     max_steps and
+     round_minutes, and the review phase's tool list is not enforced (D19).
+     Where: frontier/pipeline.py:608-636, 690
+     Label: DERIVED.
+
+
+====================================================================================================
+SECTION 10.  CONSTANTS
+====================================================================================================
+
+Every numeric limit or threshold in the files in scope that the loop, the server surface or the
+frontier pipeline acts on. Each value below was read on the cited line at the commit (the cited line
+was checked to contain the text of the value, by a search of that line, after this table was typed).
+File:line, value, meaning. Environment variables that override a default are named in the meaning.
+
+serve.py has no numeric constant of its own; its port is taskbridge.py:656.
+
+Not listed, by kind: values inside prompt or SQL text (for example the example gate in
+frontier/pipeline.py:100); layout numbers in frontier/artifacts.py (PDF, DOCX, SVG and HTML
+drawing); hash and geometry constants (frontier/surreal.py:349-377, frontier/n3.py:76-116);
+binary frame magic numbers in frontier/nested_kv.py (lines 41-48, 85-88); HTTP status codes in
+taskbridge.py (lines 1179-1188); and frontier/kv_contract.py bounds for single integers (0 to
+0xFFFFFFFF at lines 41, 58, 127-128). Values in the unused Relay and run_process code are listed
+only where marked "unused here".
+
+agent.py
+  agent.py:127  300 / 600 s  -  bash tool description: default and maximum timeout_sec
+  agent.py:184  16000  -  Config.max_output_tokens (tokens per model reply)
+  agent.py:185  90000  -  Config.compact_at_tokens (context budget, estimated tokens)
+  agent.py:186  400  -  Config.max_steps (turns)
+  agent.py:187  240.0 s  -  Config.reserve_seconds (out-of-time floor)
+  agent.py:188  20000 chars  -  Config.max_tool_output_chars (clip limit)
+  agent.py:189  6  -  Config.max_retries (model-call attempts)
+  agent.py:190  25  -  Config.checkpoint_every (0 switches the nudges off)
+  agent.py:192  0  -  Config.carve_high (0 = use the carve floor)
+  agent.py:202  "16000"  -  env default of MAX_OUTPUT_TOKENS (lines 203-206 repeat the other four
+      defaults: 90000, 400, 240, 25)
+  agent.py:214  limit // 2  -  _clip keeps this many characters at each end
+  agent.py:221  len(json) // 4  -  _estimate_tokens: characters per token assumed
+  agent.py:224  12  -  compact(): recent messages never touched
+  agent.py:233  index 2  -  compact(): first message index it may elide
+  agent.py:239  400 chars  -  compact(): tool output shorter than this is kept
+  agent.py:301  10**8  -  modulus of the text-call id
+  agent.py:358  0  -  SDK-level retries (switched off)
+  agent.py:359  600.0 s  -  per-request timeout of the SDK client
+  agent.py:384  2.0 s  -  first retry wait
+  agent.py:402  x2, cap 60.0 s  -  retry wait growth and cap
+  agent.py:436  120 chars  -  mcp_list description cut
+  agent.py:502  300 / 600 s  -  bash default and maximum timeout
+  agent.py:505  5 s, min 1 s  -  bash timeout reserve before the deadline
+  agent.py:513  4096 bytes  -  read_file binary (NUL) scan window
+  agent.py:581  3 x  -  out-of-time test: multiples of the slowest step
+  agent.py:590  5 steps  -  last-steps nudge threshold
+  agent.py:598  8 / max_steps // 4  -  draft nudge step threshold (or used >= 0.25)
+  agent.py:606  every checkpoint_every steps  -  periodic nudge
+  agent.py:645  3 turns  -  no-call turns before the loop stops
+  agent.py:673  160 chars  -  log line cut
+  agent.py:683  3 fingerprints  -  repeat-warning threshold
+
+taskbridge.py
+  taskbridge.py:57  16 MiB  -  one message, either direction
+  taskbridge.py:58  10,000,000 bytes  -  an http request body
+  taskbridge.py:59  10,000,000 bytes  -  one write_file's data (not enforced, D22)
+  taskbridge.py:61  600 s  -  longest exec or http timeout
+  taskbridge.py:66  1,000,000 chars  -  longest final message
+  taskbridge.py:68  4 MiB  -  write_file part size
+  taskbridge.py:69  32 MiB  -  longest subprocess output line (run_process, unused here)
+  taskbridge.py:70  64 KiB  -  Relay request line and headers (unused here)
+  taskbridge.py:72  64 MiB  -  Relay request body (unused here)
+  taskbridge.py:221  120 s  -  Session.exec default timeout
+  taskbridge.py:375  ok defaults to true  -  exec and http result defaults (D23)
+  taskbridge.py:624  2 s  -  cancel grace before the handler is cancelled
+  taskbridge.py:627  6 s  -  wait after the handler is cancelled
+  taskbridge.py:619  2000 chars  -  error frame message cut
+  taskbridge.py:656  8765  -  default port
+  taskbridge.py:995  "2025-06-18"  -  MCP protocol version asked for
+  taskbridge.py:1003  300 s  -  MCPClient request timeout
+  taskbridge.py:1063  300 chars  -  MCP error body cut
+  taskbridge.py:1129  100 pages  -  tools/list page limit
+  taskbridge.py:698  16 bytes  -  Relay URL token (unused here)
+  taskbridge.py:1334  100 lines  -  Relay trailer limit (unused here)
+  taskbridge.py:1434  60 s  -  run_process stop margin (unused here)
+  taskbridge.py:1405  0.25  -  time_share fraction (unused here)
+  taskbridge.py:324  120 s  -  Session.http default timeout
+  taskbridge.py:391  20000 chars  -  log frame text cut
+  taskbridge.py:502  120 s  -  _seconds: value used when the timeout is None
+  taskbridge.py:509  1 to 600 s  -  _seconds clamp
+  taskbridge.py:1508  10 s  -  run_process wait for output pumps (unused here)
+  taskbridge.py:1525  5 s  -  run_process SIGTERM wait before SIGKILL (unused here)
+
+frontier/loop.py
+  frontier/loop.py:33  20  -  default cycle cap
+  frontier/loop.py:34  20  -  cycles added on resume
+  frontier/loop.py:48  12  -  reviewer max_steps
+  frontier/loop.py:157  30 min  -  --round-minutes default
+  frontier/loop.py:158  60  -  --max-steps default
+  frontier/loop.py:159  1  -  --parallel default
+
+frontier/core.py
+  frontier/core.py:19  3600 s  -  gate timeout (FRONTIER_GATE_TIMEOUT)
+  frontier/core.py:136  2500 chars  -  gate evidence tail
+  frontier/core.py:155  1500 chars  -  gate output tail
+  frontier/core.py:220  25 lines  -  gate tail lines shown to a model
+  frontier/core.py:222  40 lines  -  gate evidence lines shown to a model
+  frontier/core.py:298  12000 chars  -  text_diff limit
+  frontier/core.py:356  120 s  -  LocalSession.exec default timeout
+  frontier/core.py:358  exit 126  -  forbidden command
+  frontier/core.py:371  exit 124  -  exec timeout code (also gate timeout, line 145)
+  frontier/core.py:389  180 chars  -  console echo of a log line
+  frontier/core.py:145  exit 124  -  gate timeout code
+
+frontier/drivers.py
+  frontier/drivers.py:29  32768 tokens  -  assumed window
+  frontier/drivers.py:66  8 s  -  context probe timeout
+  frontier/drivers.py:67  2,000,000 bytes  -  context probe read limit
+  frontier/drivers.py:101  4096 / 8000, context // 6  -  derived max_output_tokens
+  frontier/drivers.py:102  0.6 x context  -  derived compact_at_tokens
+  frontier/drivers.py:78  60  -  resolve() default max_steps
+
+frontier/pipeline.py
+  frontier/pipeline.py:41  3  -  research URLs required
+  frontier/pipeline.py:42  4  -  orders per cycle
+  frontier/pipeline.py:43  2  -  cycles without a kept order before redesign
+  frontier/pipeline.py:45  200 chars  -  shorter text is minted whole
+  frontier/pipeline.py:170  30 min  -  Options default
+  frontier/pipeline.py:200  5000 chars  -  mind recall added to an instruction
+  frontier/pipeline.py:206  500 chars  -  lesson length
+  frontier/pipeline.py:211  14000 / compact budget  -  skill text limit
+  frontier/pipeline.py:267  8000 tokens  -  CARVE_TOKENS default (FRONTIER_CARVE_TOKENS)
+  frontier/pipeline.py:285  400 chars  -  mind query text
+  frontier/pipeline.py:296  6000 chars  -  text minted whole
+  frontier/pipeline.py:311  14000 chars / 6 min  -  atom extraction input and time
+  frontier/pipeline.py:319  30 chars  -  shortest extracted atom
+  frontier/pipeline.py:324  1500 chars  -  extracted atom text cut
+  frontier/pipeline.py:326  8 atoms  -  extracted atoms kept
+  frontier/pipeline.py:369  15 lessons  -  lessons shown
+  frontier/pipeline.py:378  12000 chars  -  research notes in context
+  frontier/pipeline.py:380  10000 chars  -  audit in context
+  frontier/pipeline.py:382  10000 chars  -  DESIGN.md in context
+  frontier/pipeline.py:384  8000 chars  -  PREREGISTRATION.md in context
+  frontier/pipeline.py:477  200 chars  -  shortest stage document
+  frontier/pipeline.py:490  3 attempts  -  stage attempts
+  frontier/pipeline.py:591  1 to 40 chars  -  order id length
+  frontier/pipeline.py:678  600 chars  -  order gate report cut
+  frontier/pipeline.py:686  5000 chars  -  contract text given to the reviewer
+  frontier/pipeline.py:688  2000 chars  -  worker summary given to the reviewer
+  frontier/pipeline.py:689  2 attempts  -  reviewer attempts
+  frontier/pipeline.py:690  10 min  -  reviewer time cap
+  frontier/pipeline.py:695  600 chars  -  reviewer reason cut
+  frontier/pipeline.py:718  10 receipts  -  receipts shown to the planner
+  frontier/pipeline.py:726  3 attempts  -  plan attempts
+  frontier/pipeline.py:757  800 chars  -  failure summary shown to redesign
+  frontier/pipeline.py:758  8 receipts  -  receipts shown to redesign
+  frontier/pipeline.py:555  16 hex chars  -  order signature length
+  frontier/pipeline.py:723  5000 chars  -  latest redesign shown to the planner
+  frontier/pipeline.py:745  3000 chars  -  plan summary kept in plan_attempts
+
+frontier/n3.py
+  frontier/n3.py:52  3200 chars  -  research library chunk
+  frontier/n3.py:53  200 chars  -  chunk overlap
+  frontier/n3.py:57  40  -  full-text candidates
+  frontier/n3.py:59  256  -  rows scanned without full-text search
+  frontier/n3.py:96  0.65 / 0.35  -  parent and own direction mix
+  frontier/n3.py:101  7  -  depth where the radial law changes
+  frontier/n3.py:176  12 tokens  -  recall query tokens
+  frontier/n3.py:205  8.0  -  hyperbolic distance scale
+  frontier/n3.py:206  0.7 / 0.3  -  recall score weights
+  frontier/n3.py:212  10  -  N3.manage recent messages kept
+  frontier/n3.py:234  400 chars  -  room reserved for the archive pointer
+  frontier/n3.py:252  20 entries  -  core view size
+  frontier/n3.py:253  80 / 120 chars  -  core view key and text cut
+  frontier/n3.py:293  30 s  -  Qdrant lock wait
+  frontier/n3.py:301  0.05 s  -  lock poll interval
+  frontier/n3.py:350  32 points  -  ingest batch
+  frontier/n3.py:361  4096 bytes  -  search query limit
+  frontier/n3.py:367  1 to 50  -  search k range
+  frontier/n3.py:385  1 to 12  -  open_document chunk limit
+  frontier/n3.py:465  4000 default, 8000 max  -  memory_recall page chars
+  frontier/n3.py:471  5 default, 10 max  -  memory_recall k
+  frontier/n3.py:474  1500 chars  -  memory_recall hit text cut
+  frontier/n3.py:479  5 default, 8 max  -  rag_search k
+  frontier/n3.py:480  900 chars  -  rag_search hit text cut
+  frontier/n3.py:492  200 chars  -  shortest rag_ingest text
+  frontier/n3.py:146  2000 chars  -  text used to place a note
+  frontier/n3.py:340  256  -  scroll page size (Qdrant)
+  frontier/n3.py:502  80 chars  -  ingested source key
+
+frontier/research.py
+  frontier/research.py:24  30 s  -  web request timeout
+  frontier/research.py:49  3,000,000 bytes  -  web read limit
+  frontier/research.py:119  8 default, 15 max  -  web_search results
+  frontier/research.py:140  15000 chars  -  web_fetch text cut
+  frontier/research.py:144  6 default, 12 max  -  preprint_search results
+  frontier/research.py:154  80 chars  -  preprint title key for de-duplication
+
+frontier/skills.py
+  frontier/skills.py:43  14000 chars  -  skill text limit
+
+frontier/surreal.py
+  frontier/surreal.py:100  30 s  -  SurrealDB request timeout
+  frontier/surreal.py:124  4 s  -  SurrealDB availability probe
+  frontier/surreal.py:170  400 rows  -  atom search rows
+  frontier/surreal.py:585  4096 atoms  -  trajectory length limit
+  frontier/surreal.py:633  1 to 16  -  trajectory page limit
+  frontier/surreal.py:718  5 default, 10 max  -  atom_search k
+  frontier/surreal.py:739  12000 chars  -  atom_get text cut
+  frontier/surreal.py:789  2 to 32 atoms  -  mind_mint_trajectory length
+  frontier/surreal.py:791  20 chars  -  shortest evidence note
+  frontier/surreal.py:244  80 chars  -  scope name length
+  frontier/surreal.py:248  200 rows  -  default row limit of a notes query
+  frontier/surreal.py:291  40 rows  -  notes query without terms
+  frontier/surreal.py:468  128 ids  -  batch size of a fetch
+  frontier/surreal.py:545  40 chars  -  atom domain length
+  frontier/surreal.py:623  1 to 10  -  trajectories_through limit
+  frontier/surreal.py:629  8  -  trajectory page default
+  frontier/surreal.py:659  1600 chars  -  trajectory step text cut
+  frontier/surreal.py:671  700 chars  -  atom hit text in the recall text
+  frontier/surreal.py:674  400 chars  -  neighbour text in the recall text
+
+frontier/artifacts.py
+  frontier/artifacts.py:41  80 / 160 / 40  -  MAX_NODES, MAX_EDGES, MAX_SECTIONS
+  frontier/artifacts.py:69  20000 chars  -  section body limit
+  frontier/artifacts.py:111  4000 chars  -  note limit
+  frontier/artifacts.py:49  160 chars  -  title limit
+  frontier/artifacts.py:74  1 to 48 chars  -  node id length
+  frontier/artifacts.py:77  120 chars  -  node label limit
+
+frontier/checkpoints.py
+  frontier/checkpoints.py:12  256 tokens  -  fragment size
+  frontier/checkpoints.py:13  16 MiB  -  fragment bytes
+  frontier/checkpoints.py:54  256 chars  -  position version length
+
+frontier/kv_contract.py
+  frontier/kv_contract.py:16  65536  -  cache components
+  frontier/kv_contract.py:17  256 MiB  -  MAX_CACHE_BYTES
+  frontier/kv_contract.py:41  1,000,000 ids  -  token id list limit
+  frontier/kv_contract.py:318  1 to 4096  -  generation limit
+  frontier/kv_contract.py:21  64 hex chars  -  digest length
+  frontier/kv_contract.py:125  128 chars  -  component name length
+  frontier/kv_contract.py:127  16 dims  -  tensor shape rank
+
+frontier/kv_assembly.py
+  frontier/kv_assembly.py:30  256 MiB  -  max_bytes default
+  frontier/kv_assembly.py:45  65536  -  witness count limit
+  frontier/kv_assembly.py:218  1 to 4096  -  generation limit
+
+frontier/nested_kv.py
+  frontier/nested_kv.py:12  16 MiB  -  key plus value limit
+  frontier/nested_kv.py:18  65536 bytes  -  metadata limit
+  frontier/nested_kv.py:22  60 s  -  nested KV subprocess timeout
+
+frontier/local_chat.py
+  frontier/local_chat.py:35  1 to 4096  -  local generation limit
+
+frontier/tppe_pages.py
+  frontier/tppe_pages.py:14  32  -  rotary pairs default
+  frontier/tppe_pages.py:19  1 to 4096  -  pairs bound
+
+
+
+====================================================================================================
+SECTION 11.  PROPOSED UPDATE TO THE PLE-HARNESS ROW OF SECTION 4.2 (text for the owner; ONE_MIND.md
+             is not edited by this packet)
+====================================================================================================
+
+Current row (ONE_MIND.md line 558, copied):
+
+  Harvest: Python agent loop and tool protocol (`agent.py`, `serve.py`, `frontier/`), Rust
+  `runtime/globalmind-runtime`, `runtime/core_lm`, `runtime/hypermind-schema/*.surql`, context
+  carving, `engineering_verify`
+  Disposition: **REBUILD** the loop in Rust (Python does not cross). **PORT** the Rust runtime
+  crates and the schema series.
+  Inherited state: Live probes done on two API models. Carving cut prompt tokens 435,634 to 129,781
+  in one replay (single run, descriptive). PLE profile used more prompt tokens than generic in two
+  comparisons. Cross-harness campaign incomplete.
+
+Proposed row:
+
+  Harvest: Python agent loop and tool protocol (`agent.py`, `serve.py`, `taskbridge.py`,
+  `frontier/`), read as a contract in `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (P5-03);
+  Rust `runtime/globalmind-runtime`, `runtime/core_lm`, `runtime/hypermind-schema/*.surql`
+  (not read in P5-03); `engineering_verify` (imported at `agent.py:30`, not read in P5-03).
+
+  Disposition: **REBUILD** the loop in Rust (Python does not cross). The contract lists 52 rules
+  to carry, 11 that exist only for the competition scorer or a benchmark harness (not
+  carried), and 47 that need an owner decision; it also lists 52 defects and silent
+  behaviours the Rust loop must not copy. **PORT** the Rust runtime crates and the schema series.
+  Decisions the owner must make first: whether sibling calls run when a `finish` is refused
+  (C39, G-HAR-3); whether `finish` ends a run on the model's word or only on an external verifier
+  receipt (C41, G-REG-4); a hard wall-time exit and a token ceiling inside the loop (C44, C50); the
+  text tool-call fallback and JSON repair (C20-C23); whether dispatch is limited to the offered tool
+  set (C26); the compaction policy (elide or archive, C60, C62, C68); whether a failed reviewer
+  approves (C95); and where tool counting and run status come from (typed events, not text prefixes:
+  C35, D10, D39).
+
+  Inherited state (all INHERITED, read and not run): the competition entry `serve.py` does not
+  carve; it calls `compact()`, which only elides tool outputs over 400 characters older than the
+  last 12 messages (C58, C60, C68). Carving exists only in the frontier pipeline (`Carved` over
+  `N3.manage`, C62-C67). The figures 435,634 to 129,781 (a 70.2% fall, DERIVED from the two numbers)
+  are not in any file read in P5-03; they come from the repository's README and report files, which
+  were not audited. The Python loop has a soft wall-time rule, no cumulative token ceiling, no
+  per-call receipts (the pipeline keeps a plain JSON receipt per work order), no fail-closed
+  executor and a default-approve reviewer; its `finish` refusal beside other
+  calls (G-HAR-3) is implemented and still runs the other calls (C38, C39). Live probes done on two
+  API models. PLE profile used more prompt tokens than generic in two comparisons. Cross-harness
+  campaign incomplete.
+
+Notes for the owner:
+
+  1. The packet row says serve.py has "routes". It has none: serve.py is a WebSocket entry (C76). The
+     only HTTP routes in the files read are the local Relay's (C83), which this harness does not
+     use; the evaluator protocol document the code cites (docs/protocol.md) is not in the
+     repository.
+  2. L12 in ONE_MIND.md says carving is ported and re-measured under PR-HAR-1. The contract
+     supports that for the frontier path only; the competition path never carved.
+  3. This audit does not replace PR-HAR-1: no number here was measured.
+
+
+====================================================================================================
+SECTION 12.  TOTALS
+====================================================================================================
+
+Rules: 110   CARRY: 52   NOT CARRIED: 11   DECIDE: 47   (sum 110)
+Defects and silent behaviours: 52   Constants listed: 198
+
+Each rule's disposition is the word or words after "Disposition:" on its Label line or the line
+after it; each rule has exactly one. A rule marked DECIDE lists its alternatives. The counts were
+computed from this file by a script that reads each rule block, not typed by hand.
