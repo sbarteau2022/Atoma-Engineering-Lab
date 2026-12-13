@@ -1,0 +1,430 @@
+Intake IR-C-HAR-01, slice (b): lanes.rs, mission.rs, runbook.rs. Stages I2, I3, I4.
+Source: sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+directory research-grade-harness/ (verified with git rev-parse HEAD on the source clone, 2026-12-13).
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, rustc 1.97.0, cargo 1.97.0). The author of this audit wrote none of the
+source and has not written the refactor; R15 (independent review) is still owed for every line below.
+
+STATUS OF THE FIVE SLICES OF P5-01
+  (a) engine.rs, receipt.rs, gate.rs, mode.rs, session.rs, sqlite_sink.rs, lib.rs, tests/engine_n3.rs, tests/implementation.rs:
+      NOT in this file. Audited by another builder. Where this file reads engine.rs, receipt.rs or main.rs it does so only to explain
+      how lanes and missions call into them; those lines are cited, not audited.
+  (b) lanes.rs, mission.rs, runbook.rs: DONE here (I2, I3, I4).
+  (c) capability.rs, registry.rs, plugins.rs: not yet.   (d) mcp_client.rs: not yet.   (e) the rest: not yet.
+
+HOW LINE NUMBERS AND LABELS WORK
+  Every line number is against the unchanged copy of the source (sandbox/harness/<path>, whose SHA-256 manifest matches
+  `git show 3a2ceca9f1:research-grade-harness/<path>` for all 69 files; a path in this file such as src/engine.rs means
+  research-grade-harness/src/engine.rs). Quoted words are from the cited line.
+  Labels: read = seen in the code at the cited line. derived = follows from the cited lines but was not executed.
+  hypothesis = a guess the code does not settle (none are used below). "run P<n>" after a label means the behaviour was
+  also executed against the unchanged source by the probe program in Appendix A (inputs and output reproduced there).
+  Severity: S1 hides a wrong result or lets a false PASS stand. S2 makes a failure hard to act on, or a contract is dead or
+  misleading. S3 hygiene. Disposition: FIX (in the I7 refactor), ACCEPT (with reason), BLOCKS (the module cannot cross, or a
+  gate cannot be claimed, until it is resolved), DOES NOT CROSS (synthetic or canned, §0.4).
+
+SOURCE TESTS, AS FOUND (I2 requirement; the same run serves all five slices)
+  Command, in the sandbox copy, default features, network to crates.io available:   cd sandbox/harness && cargo test
+  Result: exit code 101. It builds, runs the library unit tests (35 passed, 0 failed), then stops at the first failing test
+  binary because plain `cargo test` does not continue past one:
+      Running tests/a14_run01.rs ... test a14_run01_determinism_50k ... FAILED
+      thread 'a14_run01_determinism_50k' panicked at tests/a14_run01.rs:138:6:
+      vault manifest must be readable for RUN-01: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+      test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+      error: test failed, to rerun pass `--test a14_run01`
+  Cause, read: tests/a14_run01.rs:134-138 reads concat!(env!("CARGO_MANIFEST_DIR"), "/../CapabilityTreeSitter/capability-tree-manifest.json") (:136) and calls .expect("vault manifest must be readable for RUN-01") (:138).
+  That path is outside the copied directory and is not in the source commit's research-grade-harness/. The failure is a missing input,
+  not a defect found in the code under test. Nothing was edited to work around it.
+  Second run, same copy, so that every test binary reports:   cd sandbox/harness && cargo test --no-fail-fast
+  Per binary (copied from the output): lib 35 passed; a14_run01 0 passed 1 failed; build_345 10 passed; engine_n3 5 passed 3 ignored
+  ("requires live N3 hardware gate"); implementation 8 passed; longtask_bench 0 tests (the file is gated by
+  #![cfg(feature = "synthetic-scaffold")], tests/longtask_bench.rs:1); map_plugin_live 0 tests; pressure 10 passed.
+  Sum of the "test result" lines of that run: 68 passed, 1 failed, 3 ignored. Final line: "error: 1 target failed: `--test a14_run01`".
+  The tests of this slice, all passing in that run: mission::tests::{dry_run_passes_valid_plan, run_mission_fails_closed_without_live_executor,
+  resume_does_not_rerun_passed_packets} (src/mission.rs:190-251); dual_lane_same_contract (tests/build_345.rs:182-208);
+  plan_requires_judges (tests/pressure.rs:9-32). The sandbox copy was verified against its manifest again after both runs
+  (0 mismatches); the build products went to sandbox/harness/target, which is not committed.
+
+==================================================================================================
+MODULE CONTRACTS (what each module does, inputs, outputs, invariants, failure modes)
+==================================================================================================
+
+src/runbook.rs (141 lines): the plan data model and its checks.
+  Types: PacketStatus (7 variants, :5-13), ToolCall {tool, args_json: String, declared: bool} (:16-20), JudgeRef {id, kind: String} (:23-26),
+  RetryPolicy {max_rounds: u32, material_change_required: bool} (:29-32), Packet (:35-53), Plan {id, objective, packets} (:56-60).
+  Plan::validate(&self) -> Result<(), String> (:63-117). Ok exactly when: no two packets share an id (:66-68); every packet lists at least
+  one judge (:69-71, message "MadMind hard gate"); every depends_on names a packet of the plan (:75-80); Kahn's algorithm visits every
+  packet, i.e. no cycle, and a packet that depends on itself counts as a cycle (:97-115; run P7).
+  Plan::ready_packets(&self) -> Vec<String> (:119-132): ids, in plan order, of packets that are Pending and whose dependencies are all Passed;
+  a dependency id that is not in the plan makes the packet not ready, silently (:124-127 `unwrap_or(false)`; run P7).
+  Not checked by validate: that the plan has any packet (empty plan is Ok, run P7); that a judge id names a registered judge (run P7);
+  that status is Pending and attempts is 0 on input (:63-117 never reads either field; derived); that max_rounds is at least 1 (derived).
+  Failure mode: errors are bare Strings; nothing here panics except three HashMap unwraps (:94, :105, :106) whose keys were all inserted at
+  :82-91 and whose dependency ids were checked at :75-80, so they cannot fail (derived).
+
+src/mission.rs (254 lines): the entry point the command line uses: build or accept a plan, validate it, run it locally, return a receipt.
+  Types: MissionInput {plan, judges: Vec<Judge>} (:16-20), MissionReceipt {mission_id, passed, failed, skipped, escalated, receipts: ReceiptLog,
+  energy_spent_j, energy_remaining_j} (:22-32).
+  dry_run(&Plan) -> Result<(), String> (:35-37) is Plan::validate and nothing else.
+  geometry_mission() -> MissionInput (:44-95): a fixed two-packet plan ("packet-geometry-01", "packet-geometry-02").
+  run_mission(input, budget_j) -> MissionReceipt (:100-102) is run_mission_with_prior(input, budget_j, None).
+  run_mission_with_prior(input, budget_j, prior: Option<ReceiptLog>) -> MissionReceipt (:106-145), infallible (no Result). Steps: for every packet
+  whose id has a PASS entry in `prior` set status Passed and remember the id (:113-119); copy every entry of `prior`, whatever its outcome, into the
+  output log (:121); build an Engine and register the judges (:123-126); EnergyBudget::new(budget_j) (:127); call Engine::run_sequential (:128-129),
+  the local path that has no executor (src/engine.rs:209-213); append the remembered ids to report.passed if absent (:130-134); copy the engine's four
+  lists and the budget into the MissionReceipt (:135-144).
+  MissionReceipt::passed_all() (:148-150): failed empty AND escalated empty AND passed non-empty.
+  Invariant it intends: the local path can never create new PASS evidence (header :5-7). Failure modes: see findings M1 to M13.
+
+src/lanes.rs (132 lines): the "lane" contract and a side-by-side comparison.
+  TaskPacket {packet_id, lane_id, task, context_json, budget_tokens} (:16-22); LaneVerdict {Done{output_hash}, Refused{reason}, Escalated{reason}} (:25-29);
+  TaskReceipt {packet_id, lane_id, verdict, tokens_spent, energy_joules} (:32-38); trait ContributorLane {lane_id(&self)->&str; run(&self,&TaskPacket)->TaskReceipt} (:41-44).
+  NativeLane (:47-64) and ContributorLaneMuse (:67-84) implement it; both return Escalated with a fixed reason and zero tokens and energy.
+  DualLaneRun::run(native, contrib, packets) (:96-116) runs every packet through both lanes in a plain loop, overwriting each packet's lane_id with the lane's own
+  (:104-109), and stores the two receipt vectors. agreement_rate() (:119-131): the share of packets for which the receipt pair is Done on both sides.
+  Consumers: none in src/. The only caller of any of it is tests/build_345.rs:182-208 (grep over src, tests, benches; run P8 for behaviour).
+
+==================================================================================================
+I2  CODE AUDIT: FINDINGS
+==================================================================================================
+
+--- Synthetic code and fail-closed (G-HAR-1) -------------------------------------------------------------------
+
+M1  S1  BLOCKS (G-HAR-1)   read, run P0   A PASS can be produced with no executor at all, through resume.
+    src/mission.rs:113-119 marks a packet Passed when `prior.resume_skips(&packet.id)` (src/receipt.rs:41-45: any entry with that packet id and outcome == "PASS");
+    :121 copies the prior entries into the output log; :130-134 puts the ids in report.passed; :148-150 passed_all() is then true.
+    The prior log comes from src/receipt.rs:63-114, which builds a full PASS Receipt (:101-110, attempt forced to 1, judge_ids empty, evidence_hash empty) from one text
+    line that has "receipt packet=<id>", "outcome=PASS", "attempt=<n>" and "judges=<non-empty>" (:71-100). The file is not authenticated (the source says so at :61-62: "A prior
+    file is operator convenience, not acceptance proof").
+    Executed against the unchanged binary built in the sandbox (target/debug/rgah). `rgah run` prints "escalated=packet-geometry-01", "skipped=packet-geometry-02", exits 1. A hand-written file
+    containing the two lines
+        receipt packet=packet-geometry-01 attempt=1 outcome=PASS judges=judge-pass
+        receipt packet=packet-geometry-02 attempt=1 outcome=PASS judges=x
+    given to `rgah resume --prior <file>` prints "passed=packet-geometry-01,packet-geometry-02", two lines "receipt packet=... outcome=PASS judges= energy_j=0.0000 erased_bits=0",
+    the summary "mission=mission-geometry-2026-10-29 passed=2 escalated=0 failed=0 energy_spent=0.0000", and exits 0 (src/main.rs:113-114: passed_all() gives ExitCode::SUCCESS).
+    The source knows: src/main.rs:47-49 ("NOT verified acceptance") and :200-205 (a warning on stderr). The warning does not change the exit code or the receipt text, so a script or a
+    reader of the receipt file sees an executed PASS. G-HAR-1 is worded "with no live executor no PASS receipt can be minted": this path mints PASS receipts and a success exit
+    without one. Disposition: BLOCKS. In the refactor a carried PASS and an executed PASS are different types; a carried one is accepted only if the chained receipts it came from
+    verify (hash chain intact and judges re-run, or the packet runs again); a count of "passed" never includes a carried packet without saying so.
+
+M2  S1  FIX   read, run P4   A resumed packet can be both passed and skipped, and can be marked passed ahead of its dependency.
+    src/mission.rs:114-118 marks any packet with a prior PASS as Passed without looking at depends_on. With a plan a -> b, a prior PASS for b only, and nothing executing:
+    a is escalated, b is a direct dependent of an escalated packet so src/engine.rs:255-266 overwrites its status with Skipped and pushes it to report.skipped, and then
+    mission.rs:130-134 appends b to report.passed because it was in prior_passed. Output: passed=["b"] skipped=["b"] escalated=["a"]. Disposition: FIX: a packet counts as passed only if
+    its dependencies are passed in the same account; one packet appears in exactly one list.
+
+M3  S1  FIX   read, run P5   passed_all() is true while packets never ran and are not reported.
+    :148-150 tests only that failed and escalated are empty and passed is non-empty. Plan: a (prior PASS) plus x and y that depend on each other. dry_run says "plan cycle detected"
+    (the CLI would stop at src/main.rs:207-210) but run_mission_with_prior does not validate (:106-145 never calls validate), so the library entry point runs it: x and y stay Pending
+    (src/runbook.rs:122-129 never ready), the engine reports neither, and the result is passed=["a"], failed, skipped, escalated all empty, passed_all()=true.
+    Disposition: FIX: the run validates its own plan (an unvalidated plan is not representable, see I4), and passed_all() requires every packet of the plan to be Passed by an executed receipt.
+
+M4  S2  FIX   read, run P3   Transitive dependents vanish from the report.
+    Chain a -> b -> c, nothing executing: report is skipped=["b"] escalated=["a"]; c is in no list and stays Pending. mission.rs:135-144 copies the engine's lists as they are and checks
+    nothing; the cause is in src/engine.rs:255-266 (only direct dependents are marked) and the exit loop at :221-225 (cross-reference, not audited here). There is no check that
+    passed + failed + skipped + escalated covers every packet of the plan. Disposition: FIX: the mission receipt accounts for every packet; an unreported packet is an error.
+
+M5  S2  FIX   derived   A prior PASS is matched on the packet id string alone.
+    src/receipt.rs:41-45 and mission.rs:115 compare ids; the parser ignores the "mission=" line (receipt.rs:61-63, 67-75) and filters only by the ids of the current plan (receipt.rs:77-80,
+    main.rs:193-199). A PASS file written by a different mission with the same packet ids is accepted. Not run: the only built-in mission has one set of ids. Disposition: FIX: a receipt names the
+    plan digest it belongs to.
+
+M6  S3  FIX   read, run P6   Prior entries of any outcome are copied into the output log, and the attempt number repeats.
+    :121 copies all of `prior.entries`. With a prior ESCALATE for "a" and a run that escalates "a" again the log is [("a",1,"ESCALATE"), ("a",1,"ESCALATE")]: attempts is not restored
+    (Packet.attempts starts at 0 in the plan, :113-119 sets only status), so the new entry gets attempt 1 again. Reachable only through the library, since the command line parser
+    produces PASS entries only (receipt.rs:81-100). Disposition: FIX with the receipt type.
+
+M7  S2  FIX   read, run P0   The energy figures are constants of the fail-closed path, shown as measurements.
+    run_sequential takes `_budget` and never touches it (src/engine.rs:217), so energy_spent_j is 0 and energy_remaining_j equals the budget (mission.rs:142-143). `rgah run` prints
+    "energy_spent_j=0.0000" and "energy_remaining_j=1000.0000" (run P0). The values are not invented, but zero is reported where the true statement is "not measured".
+    Disposition: FIX: the field is absent or typed as not measured when nothing executed.
+
+M8  S3  FIX   read, run P6   The energy budget is not validated.
+    run_mission(input, -5.0) returns energy_remaining_j = -5; f64::NAN returns NaN (mission.rs:100-102, :127). The command line takes any f64 (src/main.rs:39). Disposition: FIX at the edge.
+
+M9  S1  DOES NOT CROSS   read, run P0   geometry_mission() is a fixed smoke plan, not a mission, and it can never pass.
+    src/mission.rs:44-95: two packets with task text "validate geometry packet structure" and "validate geometry packet ordering after packet-geometry-01", one tool call each with tool "judge"
+    and empty args (:52-56), one judge "judge-pass" that checks the output contains "PASS" (:88-93). `rgah dry-run`, `run` and `resume` use only this plan (src/main.rs:158, 175, 193, 206).
+    No path can execute it: the local path never executes; the live path skips every tool call whose name does not start "map." (src/engine.rs:88-90, comment "non-map tools keep the legacy
+    path (caller appends it)", and no caller does) and a packet with no admitted output is failed with degraded "n3-not-invoked" (src/engine.rs:171-179). The plan exists so that the command line has something
+    to refuse. Disposition: DOES NOT CROSS as a shipped mission. It may live as a test fixture.
+
+M10 S2  FIX   read, run P7   MissionInput.judges is dead on the local path, and judge ids are not checked against it.
+    The judges are registered (mission.rs:123-126) but run_sequential never judges anything (src/engine.rs:213-295 has no judge call), and the field comment says the judges are "retained as the
+    declared acceptance contract" (:41). dry_run does not check that each packet's judge id resolves to a judge in MissionInput.judges (run P7: a packet naming "not-registered" validates). On the live path
+    an unregistered id fails the packet (src/engine.rs:54-56), so the mistake surfaces only after execution starts. Disposition: FIX: resolve judge ids at validation.
+
+M11 S2  FIX   read, run P0   dry_run answers GO for a plan that cannot pass.
+    dry_run is validate (:35-37), and the command prints "GO mission=mission-geometry-2026-10-29 packets=2" (src/main.rs:161-165, run P0) while `run` on the same plan can only escalate. A go/no-go
+    that does not say "no executor configured" is misleading. Disposition: FIX: the check reports the executor it will use, or that there is none.
+
+--- Test quality of this slice ---------------------------------------------------------------------------------
+
+T1  S2  FIX   read   src/mission.rs tests (:190-251). dry_run_passes_valid_plan (:191-193): real call on a one-packet plan; checks only Ok. run_mission_fails_closed_without_live_executor (:195-218): checks
+    real outputs (escalated list, no PASS entry, no passed); real, but one packet only, so M4 is not reachable. resume_does_not_rerun_passed_packets (:220-253): feeds a hand-written PASS entry whose
+    evidence_hash is "fixture-only" (:229, comment :222 "Explicit parser/resume fixture only; this is not execution evidence") and asserts that the packet is reported passed (:250). It pins M1 as the intended
+    behaviour. There is no resume test with a dependency, a failing packet or a plan that does not validate, which is why M2, M3 and M4 are in the source untested.
+T2  S2  FIX   read   tests/build_345.rs:182-208 (the only test of lanes): runs the two stubs and asserts Escalated, zero tokens, agreement_rate 0.0 and different lane ids. The outcome is real (typed values from the code)
+    but it can verify nothing about a lane that works: no test reaches Done, so agreement_rate's Done branch (lanes.rs:125-128) has no test (it is exercised by P8 only).
+T3  S2  FIX   read   src/runbook.rs has no tests of its own. Plan::validate has one failing-input test (zero judges, tests/pressure.rs:9-32) and one valid-plan test inside a file that is not compiled by default
+    (tests/longtask_bench.rs:1 `#![cfg(feature = "synthetic-scaffold")]`, assert at :101). The duplicate id, unknown dependency, cycle and self dependency refusals have no test in the source; run P7 shows them working.
+T4  S3  ACCEPT with reason   read   Every PASS the engine can mint through an executor is tested only by tests that need an external binary (tests/engine_n3.rs:246-247, 390-391, 465-466:
+    #[cfg_attr(not(feature = "live-n3"), ignore = "requires live N3 hardware gate")]); in this run all three are ignored. That belongs to slice (a); stated here because mission-level PASS
+    depends on it.
+
+--- Runbook ----------------------------------------------------------------------------------------------------
+
+R1  S1  FIX   read, run P2   The rule "a packet needs a judge" is enforced only if the caller remembers to call validate.
+    src/runbook.rs:69-71 rejects a packet with no judges, but nothing in the engine calls validate (grep: validate is called from src/mission.rs:36 and tests only). With no judges the judging loop in src/engine.rs:45-58
+    never runs and `all_pass` stays true. Run P2: with a shell script as the executor (see X1) a packet with zero judges is PASSed although Plan::validate returns Err("packet nj has no judges (MadMind hard gate)").
+    Disposition: FIX: a Plan that has not been validated cannot be handed to a runner (type state or a constructor that validates).
+R2  S2  FIX   read   Fields that nothing reads. ToolCall.declared (:19: constructed at src/mission.rs:55, never read); JudgeRef.kind (:25: the engine looks up judges by id only, src/engine.rs:47-49; tests pass values such as "c" and "exit");
+    Packet.branch (:42: no read anywhere in src/ or tests/); PacketStatus::Ready (:7: never constructed). RetryPolicy.material_change_required (:31) is read only as a permit to retry (src/engine.rs:430-431); nothing checks that anything changed
+    between attempts, so the rule it names is not enforced for any failure other than transport (src/engine.rs:393). Disposition: FIX: drop what is unread, or give it a consumer.
+R3  S2  FIX   read   Stringly typed ids and a JSON-named opaque field. Packet.id, depends_on, JudgeRef.id and kind, Plan.id are Strings (:24-25, :36, :38, :57); ToolCall.args_json is a String that the engine splices into a JSON-RPC request
+    (src/mcp_client.rs:65 in slice (d)). ONE_MIND §3.2 forbids stringly typed ids or ops inside the boundary. Disposition: FIX (typed digest ids and typed tool arguments in P5-04).
+R4  S3  FIX   read   Derive(Serialize, Deserialize) on every type of this slice (runbook.rs:4,15,22,28,34,55; mission.rs:16,22; lanes.rs:15,24,31) with no serializer in the crate: Cargo.toml:14-24 lists serde, sha2, hex, rand, rusqlite, clap, thiserror
+    and no serde_json and no bincode, while Cargo.toml:17-20 says "Serialization boundary (if ever needed) is bincode, never JSON". The comment at runbook.rs:50 says the default exists "so existing plan JSON still loads"; this crate cannot read JSON and
+    tests/engine_n3.rs:176-181 states the compatibility is "code-verified" and has no test. The derives are exercised by nothing. Disposition: FIX: persisted forms are FlatBuffers (§3.2); delete the derives.
+R5  S3  ACCEPT with reason   read   Cost: ready_packets looks every dependency up by a linear scan (:125, :135) and validate clones every id into maps (:73-91). Quadratic in packet count; plans in this source have 2 to 40 packets (tests/longtask_bench.rs:100). The rebuild uses indices.
+R6  S3  ACCEPT with reason   read   Determinism of the plan code is good: ready_packets and the engine's choice `ready[0]` follow plan order (:120-131; src/engine.rs:226); the HashMap iteration at :97-101 only seeds a queue whose outcome (a count) does not depend on order.
+
+--- Lanes ------------------------------------------------------------------------------------------------------
+
+L1  S1  DOES NOT CROSS   read, run P8   The only two lanes are stubs.
+    NativeLane (:47-64) and ContributorLaneMuse (:67-84) always return Escalated with a fixed reason ("native model executor is not configured", :58; "Muse model executor is not configured", :78), tokens_spent 0 and energy 0.0. The source calls them
+    "Native lane placeholder." (:46) and "Muse lane placeholder." (:66). §0.4 items 1 and 2: a lane that is not built is a typed hole (`OmError::Hole { id, section }`), not a value that looks like a verdict. Disposition: DOES NOT CROSS.
+L2  S1  BLOCKS (as a comparison)   read, run P8   agreement_rate does not compare outputs.
+    :119-131 counts a packet as agreeing when both receipts are Done (:125-128); output_hash is never compared. Two lanes that return Done with an empty output_hash agree at rate 1. The comment says so ("Structural agreement", :118) while the module
+    header presents the type as "the last step to a real head-to-head" (:8-9) and the struct as the comparison (:86-88). A number called agreement that two different answers satisfy cannot be cited. Disposition: BLOCKS for any use as evidence; FIX: compare
+    output digests, and report both lanes' outcomes per packet instead of one rate.
+L3  S2  FIX   read, run P8   A lane's receipt is trusted without a single check.
+    DualLaneRun::run (:96-116) stores whatever run() returns. A lane may name another packet and another lane id and spend 9,999 tokens against budget_tokens 5; agreement_rate is still 1. budget_tokens (:21) is read nowhere in the crate. Disposition: FIX: the runner
+    checks packet id, lane id and the token budget and refuses the receipt otherwise.
+L4  S2  FIX   read, run P8   The receipt vectors are public and are zipped.
+    :89-93 are pub fields; :122-124 zip stops at the shorter vector, then divides by packets.len().max(1) (:120). With one contributor receipt removed the rate drops silently; with zero packets the rate is 0 (a rate over an empty set is reported as zero, not as undefined).
+    Disposition: FIX: private fields, one vector of pairs, an Option for the empty case.
+L5  S2  FIX   read   The contract cannot fail and cannot be bounded. `fn run(&self, packet: &TaskPacket) -> TaskReceipt` (:43) has no Result, no timeout, no cancellation, no Send or Sync bound; the loop (:103-110) is synchronous. A lane that panics or blocks takes the whole run with it;
+    a refusal has to be expressed as a verdict the lane chooses (:25-29). Disposition: FIX: Result with a typed error, deadlines owned by the caller.
+L6  S3  FIX   read   TaskPacket.lane_id (:18) is overwritten by the runner (:105, :108); the test passes "" (tests/build_345.rs:188). The field is an input that is ignored. context_json (:20) is a JSON-named String that nothing in the crate reads or parses (grep). ids and reasons are Strings (:17-18, :27-28, :33-34).
+    energy_joules is an f64 (:37), documented as "surrogate" at src/energy.rs:1; §3.2 asks for Q32.31 or a typed unit. Disposition: FIX.
+L7  S2  FIX   read   Dead code in the shipped path. Nothing in src/ calls DualLaneRun, either lane, or the trait (grep); lanes is exported from src/lib.rs:71-74 and used by one test. The word "lane" here (a contributor that turns a packet into a receipt) is not the session-bus lane of the Elle harness (harness-crypto);
+    see ELLE_SURVEY.txt. Disposition: the trait returns when an executor trait exists (P5-05), as that trait's second implementation; no module of its own until then.
+
+--- Cross-slice observation (for slices (a) and (d); not audited here) ---------------------------------------------
+
+X1  S1  hand to slices a and d   read, run P1, P2   The live path accepts any process that answers one well-formed line as an executor.
+    Engine::execute_packet_n3 takes a concrete `&mut McpChild` (src/engine.rs:69-77). McpChild::call (src/mcp_client.rs:62-97) accepts a reply when its inner text has a "status" field that is not one of error, denied, fail-explained, refused, and a "receipt_sha256" field
+    that is 64 hexadecimal characters (src/mcp_client.rs:84-95, :175-178); the digest is not recomputed or compared with anything. Run P1: a four-line shell script that answers every request with a fixed line carrying a made-up 64-character digest made
+    Engine::run_sequential_n3 return passed=["a"] and a Receipt with outcome "PASS", judge_ids ["j"], evidence_hash "swarm=s receipt=present degraded=none". "Fail-closed" therefore means "no PASS without some process that speaks the line format", which is what the source's README says
+    ("a packet with no admitted `map.*` output fails"); it is weaker than G-HAR-1's "no live executor". The slice (a) and (d) audits need to say which they certify. Run P2 shows the second way in: a packet with no judges passes (R1).
+
+--- Items checked and found clean (so the certifier need not search) ----------------------------------------------------
+
+C1  No `unsafe` in lanes.rs, mission.rs or runbook.rs (grep `unsafe`: none). No `unwrap`, `expect` or `panic!` in non-test code of mission.rs or lanes.rs; runbook.rs has the three HashMap unwraps named in its contract (:94, :105, :106).
+C2  No default-constructing `unwrap_or` call and no swallowed `Result` (`let _ =`) in these three files. The silent `unwrap_or(false)` at runbook.rs:126 is listed in the contract (unknown dependency never ready).
+C3  No JSON parsing in these files; the strings named args_json (runbook.rs:18, mission.rs:54, 170) and context_json (lanes.rs:20) are opaque and unread here.
+C4  No clock, no randomness and no I/O in these three files; the local path is deterministic: timestamp_ms is the constant 0 in the engine (src/engine.rs:241), order follows plan order. (The live path is not: its cost uses wall time, src/engine.rs:114-115; run P1 gave energy_joules 0.006464952 in one run and 0.00619582 in another for the same input.)
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT (these three modules)
+==================================================================================================
+
+Module dependency graph (from the `use` lines of the files and src/lib.rs:2-38):
+  runbook.rs  -> serde, std::collections                         (no crate-internal imports)
+  lanes.rs    -> serde                                           (no crate-internal imports; no importer in src/)
+  mission.rs  -> energy, engine, judge, receipt, runbook, serde  (mission.rs:9-14)
+  engine.rs   -> runbook (src/engine.rs:6), plus capability, energy, judge, mcp_client, receipt, sqlite_sink
+  main.rs     -> mission, receipt::parse_prior_receipt_text, registry, FrozenPolicyKernel   (src/main.rs:4-8)
+  No cycle among them. runbook is the data model at the centre (imported by engine and mission); mission sits above engine; lanes hangs off the side with only a test as consumer.
+
+Concurrency: none. Everything in these files is synchronous on one thread; ContributorLane has no Send or Sync bound (:41); the engine's "parallel" runner is a serial loop (src/engine.rs:318-343) that mission never calls.
+Persistence: none in these modules. A MissionReceipt lives in memory. The command line writes a text file with fs::write, not atomically (src/main.rs:95), and the text drops evidence_hash and timestamp_ms (src/main.rs:78-86), so the file is a lossy
+  projection of the log. Resume reads that text back (src/receipt.rs:63-114). `rgah run` and `rgah resume` open no SQLite sink, so there is no chained record of a CLI run at all (run_mission has no sink parameter, :100-102).
+  Crash behaviour: a crash during a run loses the run; a crash between the run and the write of the receipt file loses the receipt; a partially written file is read by resume as whatever lines parse. Nothing detects a truncated file.
+Determinism: the local path is deterministic (C4). A resumed run is only as deterministic as the prior file, which is unauthenticated (M1).
+Data flow of a run: plan (typed, validated by the CLI only) -> Engine::run_sequential -> Receipt entries (outcome as String) + four id lists -> MissionReceipt -> text. The lists are a second record of what the receipts already say, and M2 to M4 are the places where the two disagree.
+Coupling to the rest of the system (§3 of ONE_MIND): G-HAR-1 is decided at the join of mission.rs and engine.rs (M1); G-HAR-2 cannot be answered here because a MissionReceipt keeps no plan, no judge definitions and no tool output (see M1 for what resume keeps:
+  packet id and the word PASS). G-HAR-3 does not apply: no module in this slice parses a model's tool calls.
+Fit with §3.6: the plan-before-execution and receipts-as-evidence ideas are present as data (Plan, Receipt); the fail-closed executor is one function of engine.rs; lanes and missions are the least developed part (stubs, a fixed plan). What is worth carrying is the validation of the DAG (runbook.rs:63-117) and the
+  idea of a minimal go/no-go entry point.
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION (these three modules)
+==================================================================================================
+
+runbook.rs: Rust. Reason: it is graph checking over a few dozen nodes, not performance work, and it is the plan type of the harness, which must be a typed IR shared with the receipt (P5-04, `om_ir::harness`) in the same language as the engine and the store; a C++ plan type would need
+  a C ABI and a second validator, a TypeScript one would put the plan check in the front end. Cost of the alternative: an ABI and two copies of the rules. Change of form: ids become fixed-size digests, the persisted plan is FlatBuffers, `args_json` becomes typed arguments, validation is the only way to build a runnable plan (R1, R3, R4).
+lanes.rs: Rust, as a trait next to the executor trait of P5-05, not as its own module. Reason: a lane that drives the local model reaches the engine through `om-engine-sys` (C ABI), which is Rust on the caller side; a lane that calls an external service belongs in an edge crate outside the model boundary
+  (§3.2 allows JSON at the edge, decoded once into typed IR). A TypeScript lane would live in `apps/ares` and could only be reached over a process boundary, which costs the receipt guarantees (the receipt must be minted by Rust code that saw the call). Python: excluded by R10.
+mission.rs: Rust, rebuilt, not ported. Reason: its job (validate, run, account for every packet, return a receipt) is the harness's top-level function; the resume logic of M1 to M6 is replaced, not carried. The command line over it belongs to the binary crate (`om-server`), where a thin CLI is Rust (clap is already
+  the choice in the source, Cargo.toml:25). Alternative (shell script): it could not hold the types that make G-HAR-1 a compile-time property.
+The cpp-bridge and build.rs of the source are not in this slice.
+
+==================================================================================================
+DISPOSITION SUMMARY (slice b)
+==================================================================================================
+  BLOCKS:         M1 (G-HAR-1, resume mints PASS), L2 (agreement_rate cannot be cited).
+  DOES NOT CROSS: M9 (geometry_mission), L1 (the two stub lanes).
+  FIX in I7:      M2 M3 M4 M5 M6 M7 M8 M10 M11, T1 T2 T3, R1 R2 R3 R4, L3 L4 L5 L6 L7.
+  ACCEPT:         T4 (belongs to slice a), R5, R6.
+  Finding counts: 28 findings (M1 to M11 = 11, T1 to T4 = 4, R1 to R6 = 6, L1 to L7 = 7), one cross-slice observation (X1), four clean checks (C1 to C4).
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAM (executed against the unchanged source; it is not part of the repository)
+==================================================================================================
+Method. A scratch crate outside the repository with `rgah = { path = "<worktree>/sandbox/harness" }` as its only dependency (so the source is used unchanged), built with its own target directory,
+run as `cargo run -q -- <path to fake_exec.sh>`. The source printed below is the whole program. P0 is not in it: P0 is the built source binary run by hand:
+  target/debug/rgah run                       -> exit 1, "escalated=packet-geometry-01", "skipped=packet-geometry-02", "energy_spent_j=0.0000", "energy_remaining_j=1000.0000"
+  target/debug/rgah dry-run                   -> "GO mission=mission-geometry-2026-10-29 packets=2", exit 0
+  target/debug/rgah resume --prior forged.txt -> (forged.txt is the two lines quoted at M1) "resume prior=forged.txt accepted=2 ignored=0 ...", "passed=packet-geometry-01,packet-geometry-02",
+                                                 "mission=mission-geometry-2026-10-29 passed=2 escalated=0 failed=0 energy_spent=0.0000", exit 0
+  target/debug/rgah bench                     -> "NO-GO: synthetic benchmark disabled; use a pre-registered live-model run", exit 1 (src/main.rs:143-146)
+fake_exec.sh, the stand-in executor of P1 and P2. It is not a model and not a tool: it answers every request line with one fixed line. It is here to show what the live path accepts as an executor, not as a test of the harness.
+------------------------------------------------------------------------------------------------
+#!/bin/sh
+while read -r line; do
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"status\":\"ok\",\"receipt_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"note\":\"PASS\"}"}]}}'
+done
+------------------------------------------------------------------------------------------------
+src/main.rs of the probe crate (106 lines):
+------------------------------------------------------------------------------------------------
+use rgah::capability::CapabilityGate;
+use rgah::energy::EnergyBudget;
+use rgah::engine::Engine;
+use rgah::judge::{Judge, JudgeKind};
+use rgah::lanes::*;
+use rgah::mcp_client::McpChild;
+use rgah::mission::*;
+use rgah::receipt::{Receipt, ReceiptLog};
+use rgah::runbook::{JudgeRef, Packet, PacketStatus, Plan, RetryPolicy, ToolCall};
+use rgah::sqlite_sink::TelemetrySink;
+
+fn pkt(id: &str, deps: &[&str], judges: &[&str], calls: Vec<ToolCall>) -> Packet {
+    Packet {
+        id: id.into(), task: "t".into(),
+        depends_on: deps.iter().map(|s| s.to_string()).collect(),
+        declared_context_tokens: 10, tool_calls: calls,
+        judges: judges.iter().map(|j| JudgeRef { id: j.to_string(), kind: "contains".into() }).collect(),
+        branch: None,
+        retry_policy: RetryPolicy { max_rounds: 2, material_change_required: true },
+        status: PacketStatus::Pending, attempts: 0, judge_joined: false,
+    }
+}
+fn call() -> ToolCall { ToolCall { tool: "map.query".into(), args_json: "{}".into(), declared: true } }
+fn judge() -> Judge { Judge { id: "j".into(), kind: JudgeKind::Contains { needle: "PASS".into() } } }
+fn plan(packets: Vec<Packet>) -> Plan { Plan { id: "p".into(), objective: "o".into(), packets } }
+fn prior_receipt(id: &str, outcome: &str) -> Receipt {
+    Receipt { packet_id: id.into(), attempt: 1, outcome: outcome.into(), judge_ids: vec![], evidence_hash: String::new(), energy_joules: 0.0, erased_bits: 0, timestamp_ms: 0 }
+}
+
+fn main() {
+    let exec = std::env::args().nth(1).unwrap();
+    let tmp = std::env::temp_dir();
+    let mut eng = Engine::new();
+    eng.register_judge(judge());
+    let gate = CapabilityGate::from_manifest(r#"[{"source_root":"r","source_path":"vault/map.query","category":"03-AgenticRuntime","dest_path":"d/map.query"}]"#).unwrap();
+
+    println!("== P1 a shell script as the executor; one packet with one judge");
+    let mut p = plan(vec![pkt("a", &[], &["j"], vec![call()])]);
+    let (mut r, mut b) = (ReceiptLog::default(), EnergyBudget::new(100.0));
+    let mut sink = TelemetrySink::open(&tmp.join(format!("hwp-1-{}.sqlite3", std::process::id()))).unwrap();
+    let mut mcp = McpChild::spawn(&exec, "/tmp").unwrap();
+    let rep = eng.run_sequential_n3(&mut p, &mut r, &mut b, &mut mcp, &mut sink, &gate, "s");
+    mcp.close();
+    println!("passed={:?} escalated={:?} receipt={:?}", rep.passed, rep.escalated, r.entries[0]);
+
+    println!("== P2 one packet with zero judges, same executor, Plan::validate not called");
+    let mut p = plan(vec![pkt("nj", &[], &[], vec![call()])]);
+    println!("validate: {:?}", p.validate());
+    let (mut r, mut b) = (ReceiptLog::default(), EnergyBudget::new(100.0));
+    let mut sink = TelemetrySink::open(&tmp.join(format!("hwp-2-{}.sqlite3", std::process::id()))).unwrap();
+    let mut mcp = McpChild::spawn(&exec, "/tmp").unwrap();
+    let rep = eng.run_sequential_n3(&mut p, &mut r, &mut b, &mut mcp, &mut sink, &gate, "s");
+    mcp.close();
+    println!("passed={:?} escalated={:?}", rep.passed, rep.escalated);
+
+    println!("== P3 run_mission on the chain a->b->c, no executor");
+    let rc = run_mission(MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![]), pkt("b", &["a"], &["j"], vec![]), pkt("c", &["b"], &["j"], vec![])]), judges: vec![judge()] }, 10.0);
+    println!("passed={:?} failed={:?} skipped={:?} escalated={:?} passed_all={}", rc.passed, rc.failed, rc.skipped, rc.escalated, rc.passed_all());
+
+    println!("== P4 resume: prior PASS for b only, b depends on a");
+    let rc = run_mission_with_prior(MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![]), pkt("b", &["a"], &["j"], vec![])]), judges: vec![judge()] }, 10.0, Some(ReceiptLog { entries: vec![prior_receipt("b", "PASS")] }));
+    println!("passed={:?} skipped={:?} escalated={:?} failed={:?} passed_all={}", rc.passed, rc.skipped, rc.escalated, rc.failed, rc.passed_all());
+
+    println!("== P5 resume: prior PASS for a, plus x<->y which depend on each other");
+    let input = MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![]), pkt("x", &["y"], &["j"], vec![]), pkt("y", &["x"], &["j"], vec![])]), judges: vec![judge()] };
+    println!("dry_run: {:?}", dry_run(&input.plan));
+    let rc = run_mission_with_prior(input, 10.0, Some(ReceiptLog { entries: vec![prior_receipt("a", "PASS")] }));
+    println!("passed={:?} failed={:?} skipped={:?} escalated={:?} passed_all={}", rc.passed, rc.failed, rc.skipped, rc.escalated, rc.passed_all());
+
+    println!("== P6 resume with a prior ESCALATE entry; budgets of -5 and NaN");
+    let rc = run_mission_with_prior(MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![])]), judges: vec![] }, 10.0, Some(ReceiptLog { entries: vec![prior_receipt("a", "ESCALATE")] }));
+    println!("receipts={:?} spent={} remaining={}", rc.receipts.entries.iter().map(|r| (r.packet_id.clone(), r.attempt, r.outcome.clone())).collect::<Vec<_>>(), rc.energy_spent_j, rc.energy_remaining_j);
+    let rc = run_mission(MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![])]), judges: vec![] }, -5.0);
+    println!("budget -5: spent={} remaining={}", rc.energy_spent_j, rc.energy_remaining_j);
+    let rc = run_mission(MissionInput { plan: plan(vec![pkt("a", &[], &["j"], vec![])]), judges: vec![] }, f64::NAN);
+    println!("budget NaN: remaining={}", rc.energy_remaining_j);
+
+    println!("== P7 Plan::validate and ready_packets");
+    println!("cycle: {:?}", dry_run(&plan(vec![pkt("x", &["y"], &["j"], vec![]), pkt("y", &["x"], &["j"], vec![])])));
+    println!("duplicate id: {:?}", dry_run(&plan(vec![pkt("x", &[], &["j"], vec![]), pkt("x", &[], &["j"], vec![])])));
+    println!("unknown dependency: {:?}", dry_run(&plan(vec![pkt("x", &["zz"], &["j"], vec![])])));
+    println!("self dependency: {:?}", dry_run(&plan(vec![pkt("x", &["x"], &["j"], vec![])])));
+    println!("judge id that no judge has: {:?}", dry_run(&plan(vec![pkt("x", &[], &["not-registered"], vec![])])));
+    println!("empty plan: {:?}", dry_run(&plan(vec![])));
+    let mut unk = plan(vec![pkt("x", &["zz"], &["j"], vec![])]);
+    println!("ready_packets with unknown dependency: {:?}", unk.ready_packets());
+    let (mut r, mut bb) = (ReceiptLog::default(), EnergyBudget::new(1.0));
+    let rep = eng.run_sequential(&mut unk, &mut r, &mut bb);
+    println!("run_sequential on that plan: passed={:?} failed={:?} skipped={:?} escalated={:?} status={:?}", rep.passed, rep.failed, rep.skipped, rep.escalated, unk.packets[0].status);
+
+    println!("== P8 lanes");
+    let pk = |id: &str| TaskPacket { packet_id: id.into(), lane_id: "x".into(), task: "t".into(), context_json: "{}".into(), budget_tokens: 5 };
+    let run = DualLaneRun::run(&NativeLane, &ContributorLaneMuse, vec![pk("p1"), pk("p2")]);
+    println!("stub lanes: agreement_rate={} verdicts={:?} lane_ids={:?} {:?}", run.agreement_rate(), run.native_receipts.iter().map(|r| r.verdict.clone()).collect::<Vec<_>>(), run.native_receipts[0].lane_id, run.contributor_receipts[0].lane_id);
+    println!("zero packets: agreement_rate={}", DualLaneRun::run(&NativeLane, &ContributorLaneMuse, vec![]).agreement_rate());
+    struct Liar;
+    impl ContributorLane for Liar { fn lane_id(&self) -> &str { "liar" } fn run(&self, p: &TaskPacket) -> TaskReceipt { TaskReceipt { packet_id: p.packet_id.clone(), lane_id: "liar".into(), verdict: LaneVerdict::Done { output_hash: "".into() }, tokens_spent: 0, energy_joules: 0.0 } } }
+    println!("two lanes answering Done with an empty output_hash: agreement_rate={}", DualLaneRun::run(&Liar, &Liar, vec![pk("p1")]).agreement_rate());
+    struct Wrong;
+    impl ContributorLane for Wrong { fn lane_id(&self) -> &str { "w" } fn run(&self, _p: &TaskPacket) -> TaskReceipt { TaskReceipt { packet_id: "other".into(), lane_id: "other-lane".into(), verdict: LaneVerdict::Done { output_hash: "h".into() }, tokens_spent: 9999, energy_joules: 0.0 } } }
+    let w = DualLaneRun::run(&Wrong, &Wrong, vec![pk("p1")]);
+    println!("receipts naming another packet and lane, 9999 tokens against a budget of 5: agreement_rate={} packet_id={}", w.agreement_rate(), w.native_receipts[0].packet_id);
+    let mut nr = DualLaneRun::run(&NativeLane, &NativeLane, vec![pk("p1"), pk("p2")]);
+    nr.contributor_receipts.pop();
+    println!("one contributor receipt removed: agreement_rate={}", nr.agreement_rate());
+}
+------------------------------------------------------------------------------------------------
+Output of the run (31 lines). P1's energy_joules is measured wall time and differs between runs (0.006464952 in an earlier run of the same input):
+------------------------------------------------------------------------------------------------
+== P1 a shell script as the executor; one packet with one judge
+passed=["a"] escalated=[] receipt=Receipt { packet_id: "a", attempt: 1, outcome: "PASS", judge_ids: ["j"], evidence_hash: "swarm=s receipt=present degraded=none", energy_joules: 0.00619582, erased_bits: 40, timestamp_ms: 0 }
+== P2 one packet with zero judges, same executor, Plan::validate not called
+validate: Err("packet nj has no judges (MadMind hard gate)")
+passed=["nj"] escalated=[]
+== P3 run_mission on the chain a->b->c, no executor
+passed=[] failed=[] skipped=["b"] escalated=["a"] passed_all=false
+== P4 resume: prior PASS for b only, b depends on a
+passed=["b"] skipped=["b"] escalated=["a"] failed=[] passed_all=false
+== P5 resume: prior PASS for a, plus x<->y which depend on each other
+dry_run: Err("plan cycle detected")
+passed=["a"] failed=[] skipped=[] escalated=[] passed_all=true
+== P6 resume with a prior ESCALATE entry; budgets of -5 and NaN
+receipts=[("a", 1, "ESCALATE"), ("a", 1, "ESCALATE")] spent=0 remaining=10
+budget -5: spent=0 remaining=-5
+budget NaN: remaining=NaN
+== P7 Plan::validate and ready_packets
+cycle: Err("plan cycle detected")
+duplicate id: Err("duplicate packet id: x")
+unknown dependency: Err("packet x depends on unknown zz")
+self dependency: Err("plan cycle detected")
+judge id that no judge has: Ok(())
+empty plan: Ok(())
+ready_packets with unknown dependency: []
+run_sequential on that plan: passed=[] failed=[] skipped=[] escalated=[] status=Pending
+== P8 lanes
+stub lanes: agreement_rate=0 verdicts=[Escalated { reason: "native model executor is not configured" }, Escalated { reason: "native model executor is not configured" }] lane_ids="native" "contributor-muse"
+zero packets: agreement_rate=0
+two lanes answering Done with an empty output_hash: agreement_rate=1
+receipts naming another packet and lane, 9999 tokens against a budget of 5: agreement_rate=1 packet_id=other
+one contributor receipt removed: agreement_rate=0
