@@ -5,12 +5,18 @@
 //! resolved. `GET /v1/engine` carries the same machine record and kernel
 //! sets as JSON (this crate is outside the model boundary).
 
+use om_intel::kernels::{coverage, needs, Covered, Machine, Registry};
+use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
 use om_intel::{
     resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
-    ENGINE_COMPLETION, REGISTRY,
+    ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::core::Fact;
+use om_ir::core::Phase;
+use om_ir::kernel::Band;
+use om_ir::model::ModelFacts;
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
+use om_ir::regulator::MAX_DRAFTS;
 use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
@@ -519,7 +525,217 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
             }
         }
     }
+    write_kernel_network(&mut out, substrate, &facts, purpose, context_tokens);
     Ok(out)
+}
+
+/// The kernel network section of the model report (ONE_MIND.md §3.4.5,
+/// K-R7): per operation the model's forward pass needs, the variant this
+/// build holds on this machine or the hole, in the two bands the stated
+/// context gives (one decode row; one full prefill chunk), and which draft
+/// lengths could be put before the regulator. The section says which bands
+/// it prints and that the others are not printed.
+///
+/// No accelerator record is handed in: no registered variant runs on a
+/// device (a test below fails the day one does, so that this function is
+/// given the record before it can misreport such a variant as absent).
+fn write_kernel_network(
+    out: &mut String,
+    substrate: &Substrate,
+    facts: &ModelFacts,
+    purpose: Purpose,
+    context_tokens: u32,
+) {
+    let machine = Machine {
+        substrate,
+        accelerator: None,
+    };
+    let _ = writeln!(
+        out,
+        "\nkernel network: what each operation of this model's forward pass is computed by here"
+    );
+    let _ = writeln!(
+        out,
+        "  (a kernel set above accepts layer kinds; these rows are the arithmetic. The oracle's \
+         recurrences and logits are a generated toy for scheduling and paging tests and are no \
+         row)"
+    );
+    let registry = match Registry::shipped() {
+        Ok(registry) => registry,
+        Err(e) => {
+            let _ = writeln!(out, "  cannot be listed: {e}");
+            return;
+        }
+    };
+    let needs = match needs(facts) {
+        Ok(needs) => needs,
+        Err(e) => {
+            let _ = writeln!(out, "  cannot be listed: {e}");
+            if let Some(hole) = e.hole() {
+                let _ = writeln!(out, "  {}", hole_line(hole));
+            }
+            return;
+        }
+    };
+    let _ = writeln!(
+        out,
+        "  bands shown: 2 of the bands this context has, the decode pass of one row and the \
+         prefill pass of one chunk. The other row counts and every verify band are not printed; \
+         the speculation line covers the verify bands of one sequence alone"
+    );
+    let bands = [
+        (Phase::Decode, 1),
+        (
+            Phase::PrefillChunk,
+            PREFILL_CHUNK.min(context_tokens.max(1)),
+        ),
+    ];
+    for (phase, rows) in bands {
+        let band = match Band::of(phase, rows, context_tokens) {
+            Ok(band) => band,
+            Err(e) => {
+                let _ = writeln!(out, "  no band: {e}");
+                continue;
+            }
+        };
+        let _ = writeln!(out, "  band [{band}]");
+        let rows = coverage(&registry, &machine, &needs, purpose, band);
+        for row in &rows {
+            let _ = writeln!(out, "    {}", covered_line(row));
+        }
+        let missing = rows.iter().filter(|r| r.answer.is_err()).count();
+        let _ = writeln!(
+            out,
+            "    {} of {} operations have a variant",
+            rows.len() - missing,
+            rows.len()
+        );
+    }
+    let _ = writeln!(
+        out,
+        "  speculation: draft lengths 1 to {MAX_DRAFTS} for one sequence alone at this context"
+    );
+    let candidates: Vec<Candidate> = (1..=MAX_DRAFTS)
+        .map(|draft_len| Candidate {
+            draft_len,
+            lanes: 0,
+        })
+        .collect();
+    let pass = Pass {
+        purpose,
+        // The last step that still fits the stated context.
+        context_tokens: context_tokens.saturating_sub(1),
+        other_rows: 0,
+        other_context_tokens: 0,
+    };
+    let answer = speculation_options(&registry, &machine, &needs, &pass, &candidates);
+    out.push_str(&speculation_lines(&answer, candidates.len()));
+}
+
+/// The lines under the report's speculation heading: the draft lengths that
+/// may be offered (the default, always first, is not a draft and is not
+/// listed), the first withheld one with its reason, or why there is nothing
+/// to offer. A refusal that is a hole is printed as that hole, with what
+/// would close it.
+fn speculation_lines(answer: &Result<SpeculationOptions, Refusal>, asked: usize) -> String {
+    let mut out = String::new();
+    match answer {
+        Ok(options) => {
+            let offered: Vec<String> = options
+                .offered
+                .iter()
+                .skip(1)
+                .map(|o| o.candidate.draft_len.to_string())
+                .collect();
+            let _ = writeln!(
+                out,
+                "    may be offered to the regulator: {}",
+                if offered.is_empty() {
+                    "none; the step with no draft is the only option, so nothing is decided"
+                        .to_string()
+                } else {
+                    offered.join(", ")
+                }
+            );
+            if let Some(first) = options.withheld.first() {
+                let _ = writeln!(
+                    out,
+                    "    withheld: {} of {asked}; draft length {}: {}",
+                    options.withheld.len(),
+                    first.candidate.draft_len,
+                    first.why
+                );
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "    nothing to offer: the step with no draft cannot run. {e}"
+            );
+            if let Some(hole) = e.hole() {
+                let _ = writeln!(out, "    {}", hole_line(hole));
+            }
+        }
+    }
+    out
+}
+
+/// The typed hole of a kernel-network refusal, made an `OmError` here at the
+/// edge, with what would close it.
+fn hole_line(hole: HoleId) -> String {
+    format!("{}. {}", OmError::hole(hole), what_would_fill_network(hole))
+}
+
+/// For a hole the kernel network answered with: what is missing for the one
+/// operation in the one band the refusal names. The ids are the resolver's;
+/// what is missing behind one is not, so the texts are separate from
+/// [`what_would_fill`].
+fn what_would_fill_network(hole: HoleId) -> &'static str {
+    match hole {
+        HoleId::Kernel01 => {
+            "missing: a registered variant that computes the operation named in the band named \
+             on this machine. A variant enters the registry with its kernel in native/ and a \
+             parity receipt for the substrate class."
+        }
+        HoleId::Calib01 => {
+            "missing: a measured cost for each variant named, on this substrate class and in the \
+             band's phase. A cost enters the registry with the ledger row it was read from."
+        }
+        HoleId::Discover01 => {
+            "missing: a fact the model's description does not state (the format the operation's \
+             weights are stored in, or a layer's position scheme). Discovery reads it from the \
+             checkpoint; nothing is assumed in its place."
+        }
+        _ => "this hole is the one to close; ONE_MIND.md has its row.",
+    }
+}
+
+fn covered_line(row: &Covered<'_>) -> String {
+    let need = &row.need;
+    let whom = match (need.layers.len(), need.model_level) {
+        (0, _) => "model".to_string(),
+        (n, true) => format!("{n} layers and the model"),
+        (n, false) => format!("{n} layers"),
+    };
+    match &row.answer {
+        Ok(entry) => format!("{} ({whom}) -> {}", need.operation, entry.variant),
+        Err(none) => {
+            let mut line = format!("{} ({whom}) -> none ({}", need.operation, none.hole());
+            if !none.unranked.is_empty() {
+                let names: Vec<&str> = none.unranked.iter().map(|v| v.name()).collect();
+                let _ = write!(
+                    line,
+                    "; several variants fit and cannot be ranked, no measured cost here for: {}",
+                    names.join(", ")
+                );
+            }
+            for (variant, why) in &none.set_aside {
+                let _ = write!(line, "; {variant}: {why}");
+            }
+            line.push(')');
+            line
+        }
+    }
 }
 
 /// For a hole the resolver answered with: what was missing here and what,
@@ -853,6 +1069,215 @@ mod tests {
         assert!(
             text.contains("the reference oracle, which never serves"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_model_report_lists_the_kernel_network_per_operation_and_names_each_hole() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("network");
+        // Without a purpose and a context there is no band, and no section.
+        let text = model_report(&machine, &dir.request()).unwrap();
+        assert!(!text.contains("kernel network"), "{text}");
+        let stated = ModelRequest {
+            purpose: Some(Purpose::Verify),
+            context_tokens: Some(8192),
+            device_budget_bytes: Some(5 << 30),
+            working_reserve_bytes: Some(512 << 20),
+            ..dir.request()
+        };
+        let text = model_report(&machine, &stated).unwrap();
+        assert!(
+            text.contains(
+                "  bands shown: 2 of the bands this context has, the decode pass of one row and \
+                 the prefill pass of one chunk. The other row counts and every verify band are \
+                 not printed; the speculation line covers the verify bands of one sequence alone\n"
+            ),
+            "{text}"
+        );
+        let decode = "  band [decode rows=1 context=4097..=8192 id=0x604d]
+    embed (model) -> none (H-KERNEL-01)
+    norm (40 layers and the model) -> none (H-KERNEL-01)
+    linear (40 layers) -> none (H-KERNEL-01)
+    position (10 layers) -> reference-position
+    attention_paged (10 layers) -> reference-attention
+    gated_delta_update (30 layers) -> none (H-KERNEL-01)
+    moe_route (40 layers) -> none (H-KERNEL-01)
+    moe_experts (40 layers) -> none (H-KERNEL-01)
+    head (model) -> none (H-KERNEL-01)
+    2 of 9 operations have a variant
+";
+        assert!(text.contains(decode), "{text}");
+        assert!(
+            text.contains("  band [prefill rows=257..=512 context=4097..=8192 id=0x590d]\n"),
+            "{text}"
+        );
+        // The refusal's typed hole reaches the report as the hole, with what
+        // would close it, beside the typed detail.
+        assert!(
+            text.contains(&format!(
+                "    nothing to offer: the step with no draft cannot run. intel.kernel: no \
+                 oracle variant for embed in band [decode rows=1 context=4097..=8192 id=0x604d] \
+                 (hole=H-KERNEL-01, registered for the operation: none)\n    {}. missing: a \
+                 registered variant that computes the operation named in the band named on this \
+                 machine. A variant enters the registry with its kernel in native/ and a parity \
+                 receipt for the substrate class.\n",
+                OmError::hole(HoleId::Kernel01)
+            )),
+            "{text}"
+        );
+        // A context shorter than a prefill chunk: the prefill band shown is
+        // the one the whole context fills, not a chunk the context cannot
+        // hold.
+        let short = ModelRequest {
+            context_tokens: Some(100),
+            ..stated.clone()
+        };
+        let text = model_report(&machine, &short).unwrap();
+        assert!(
+            text.contains("  band [prefill rows=65..=128 context=65..=128 id=0x5887]\n"),
+            "{text}"
+        );
+        assert!(!text.contains("prefill rows=257..=512"), "{text}");
+        // Serving: the references are oracles, and each row says so.
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            ..stated
+        };
+        let text = model_report(&machine, &serve).unwrap();
+        assert!(
+            text.contains(
+                "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
+                 is of class oracle, and the purpose needs class throughput)\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("    0 of 9 operations have a variant\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn no_registered_variant_runs_on_a_device_so_the_report_is_handed_no_accelerator_record() {
+        // `write_kernel_network` passes no accelerator. The day a variant
+        // that runs on one is registered, hand `model_report` the record
+        // first: otherwise the report would call that variant absent on a
+        // machine that has the device.
+        assert!(om_intel::kernels::VARIANTS
+            .iter()
+            .all(|e| e.device == om_ir::kernel::Device::Cpu));
+    }
+
+    // The two tests below hand the report's formatters answers the shipped
+    // registry cannot give (it holds one variant per operation and no weight
+    // kernel, so nothing is ever ranked or offered). The answers are built
+    // from the public types as the rule builds them; they describe no kernel
+    // and no measurement.
+
+    #[test]
+    fn a_row_refused_for_calibration_names_the_variants_that_could_not_be_ranked() {
+        use om_intel::kernels::{Need, NoVariant};
+        use om_ir::kernel::{KernelVariant, Operation};
+        let band = Band::of(Phase::Decode, 8, 100).unwrap();
+        let none = NoVariant {
+            operation: Operation::AttentionPaged,
+            band,
+            purpose: Purpose::Verify,
+            set_aside: Vec::new(),
+            unranked: vec![
+                KernelVariant::ReferenceAttention,
+                KernelVariant::ReferencePosition,
+            ],
+            class: SubstrateClass {
+                os: om_ir::substrate::Os::Linux,
+                arch: om_ir::substrate::Arch::X86_64,
+            },
+        };
+        assert_eq!(none.hole(), HoleId::Calib01);
+        let row = Covered {
+            need: Need {
+                operation: Operation::AttentionPaged,
+                layers: vec![3, 7],
+                model_level: false,
+                weights: Fact::NotApplicable,
+            },
+            answer: Err(none),
+        };
+        assert_eq!(
+            covered_line(&row),
+            "attention_paged (2 layers) -> none (H-CALIB-01; several variants fit and cannot be \
+             ranked, no measured cost here for: reference-attention, reference-position)"
+        );
+        assert_eq!(
+            hole_line(HoleId::Calib01),
+            format!(
+                "{}. missing: a measured cost for each variant named, on this substrate class \
+                 and in the band's phase. A cost enters the registry with the ledger row it was \
+                 read from.",
+                OmError::hole(HoleId::Calib01)
+            )
+        );
+    }
+
+    #[test]
+    fn the_speculation_lines_list_the_offered_drafts_without_the_default_step() {
+        use om_intel::speculation::{Offered, Why, Withheld};
+        let draft = |draft_len| Candidate {
+            draft_len,
+            lanes: 0,
+        };
+        let offered = |draft_len: u8| Offered {
+            candidate: draft(draft_len),
+            band: if draft_len == 0 {
+                Band::of(Phase::Decode, 1, 100).unwrap()
+            } else {
+                Band::of(Phase::Verify, 1 + u32::from(draft_len), 100).unwrap()
+            },
+        };
+        // The default is first in the answer and is not a draft length.
+        let some = SpeculationOptions {
+            offered: vec![offered(0), offered(2), offered(5)],
+            withheld: vec![
+                Withheld {
+                    candidate: Candidate {
+                        draft_len: 3,
+                        lanes: 1,
+                    },
+                    why: Why::LanesUndefined,
+                },
+                Withheld {
+                    candidate: Candidate {
+                        draft_len: 4,
+                        lanes: 2,
+                    },
+                    why: Why::LanesUndefined,
+                },
+            ],
+        };
+        assert_eq!(
+            speculation_lines(&Ok(some), 4),
+            format!(
+                "    may be offered to the regulator: 2, 5\n    withheld: 2 of 4; draft length 3: \
+                 {}\n",
+                Why::LanesUndefined
+            )
+        );
+        let only_default = SpeculationOptions {
+            offered: vec![offered(0)],
+            withheld: Vec::new(),
+        };
+        assert_eq!(
+            speculation_lines(&Ok(only_default), 16),
+            "    may be offered to the regulator: none; the step with no draft is the only \
+             option, so nothing is decided\n"
+        );
+        // A refusal that is no hole prints no hole line.
+        let refused = Refusal::DefaultGiven { index: 0 };
+        assert_eq!(refused.hole(), None);
+        assert_eq!(
+            speculation_lines(&Err(refused.clone()), 1),
+            format!("    nothing to offer: the step with no draft cannot run. {refused}\n")
         );
     }
 

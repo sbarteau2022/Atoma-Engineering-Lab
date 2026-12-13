@@ -26,19 +26,27 @@
 //!   kernel set in this build. It may verify. Asked to serve, the resolver
 //!   answers hole `H-KERNEL-01`.
 //!
+//! Below the kernel sets is the kernel network ([`kernels`]): per operation
+//! of a model's forward pass and per band of a step, the one registered
+//! variant, or a refusal that names the operation, the band and the hole
+//! (§3.4.5). [`speculation`] uses it to say which draft lengths may be put
+//! before the regulator at all (§3.6).
+//!
 //! None of the values is claimed to be optimal. Preregistration PR-AI-1
 //! (§6) is the test of that claim.
 
+pub mod kernels;
 pub mod registry;
 pub mod resolve;
 pub mod rule;
+pub mod speculation;
 pub mod tokenizer;
 
 pub use registry::{KernelClass, KernelSet, KernelSetId, SubstrateClass, REGISTRY};
 pub use resolve::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
     Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan,
-    Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS,
+    Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

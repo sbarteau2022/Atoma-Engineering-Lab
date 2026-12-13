@@ -15,7 +15,8 @@ const MAX_SEQS_PER_PLAN: u32 = 256;
 const MAX_BLOCK_TABLE_LEN: u64 = 1 << 22;
 /// Rule AI-Q2.
 const TOKEN_BUDGET: u32 = 512;
-const PREFILL_CHUNK: u32 = 512;
+/// Rule AI-Q2: the most query rows one prefill step takes.
+pub const PREFILL_CHUNK: u32 = 512;
 /// Rule AI-P3: a stepping sequence holds its input and its output snapshot.
 const SNAPSHOTS_PER_RUNNING: u64 = 2;
 /// The ABI returns float32 logits.
