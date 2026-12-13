@@ -160,10 +160,13 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
     let edge = text_edge();
     for v in BOTH {
         for (path, body) in [
-            ("/v1/completions", r#"{"prompt":"abc ab","max_tokens":7}"#),
+            (
+                "/v1/completions",
+                r#"{"prompt":"abc ab","temperature":0,"max_tokens":7}"#,
+            ),
             (
                 "/v1/chat/completions",
-                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":7}"#,
+                r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":7}"#,
             ),
         ] {
             let route = if path == "/v1/completions" {
@@ -205,7 +208,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
             v,
             srv.addr,
             "/v1/completions",
-            r#"{"prompt":"ab","max_tokens":3,"stream":true}"#,
+            r#"{"prompt":"ab","temperature":0,"max_tokens":3,"stream":true}"#,
         )
         .await;
         assert_eq!(a.status, StatusCode::OK);
@@ -217,7 +220,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
         let prepared = edge
             .prepare(
                 om_server::TextRoute::Completions,
-                br#"{"prompt":"ab","max_tokens":3}"#,
+                br#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
                 1000,
                 100,
             )
@@ -254,7 +257,7 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
         Version::HTTP_11,
         srv.addr,
         "/v1/completions",
-        r#"{"prompt":"ab","max_tokens":3}"#,
+        r#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
     )
     .await;
     assert_eq!(a.status, StatusCode::NOT_IMPLEMENTED);
@@ -339,10 +342,13 @@ async fn without_the_flag_every_generation_request_is_still_the_engine_hole() {
                 "/v1/generate",
                 r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#,
             ),
-            ("/v1/completions", r#"{"prompt":"ab","max_tokens":3}"#),
+            (
+                "/v1/completions",
+                r#"{"prompt":"ab","temperature":0,"max_tokens":3}"#,
+            ),
             (
                 "/v1/chat/completions",
-                r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":3}"#,
+                r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":3}"#,
             ),
         ] {
             let a = post_json(v, addr, path, body).await;

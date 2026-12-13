@@ -11,9 +11,12 @@
 //! - **A character is never split.** Bytes of an unfinished character are held
 //!   until the id that completes it. If the reply ends by length inside a
 //!   character, the text stops before it and `om.egress.bytes_held` says how
-//!   many bytes were left over.
+//!   many bytes were left over. A reply that ends by a stop id inside a
+//!   character is refused (see below): the model said it was finished, and
+//!   what it wrote is not text.
 //! - **`finish_reason`** is `stop` (a stop id was generated) or `length`
-//!   (`max_tokens` reached), as the engine reported it.
+//!   (`max_tokens` ids were generated), as the engine reported it and as this
+//!   module counted it.
 //! - **`usage`** counts ids: the prompt's, and every id the engine generated,
 //!   the stop id included.
 //! - **`om`** is this server's own account, beside the standard fields:
@@ -27,12 +30,20 @@
 //!
 //! # What ends a reply early
 //!
-//! Nothing is replaced or guessed. Ids that do not spell UTF-8, or an id
-//! outside the vocabulary, end the reply with a typed failure that names the
-//! id and its index (HTTP 500 `egress_refused`; in a stream, one `data:` event
-//! holding the same error object, and no `[DONE]`). So do an engine that says
-//! `stop` without having produced a stop id, one that says `length` after
-//! one, and a token after a stop id (HTTP 503 `engine_fault`).
+//! Nothing is replaced or guessed. Ids that do not spell UTF-8, an id outside
+//! the vocabulary, or a stop id met while a character is unfinished, end the
+//! reply with a typed failure that names the id and its index or the bytes
+//! held (HTTP 500 `egress_refused`; in a stream, one `data:` event holding the
+//! same error object, and no `[DONE]`).
+//!
+//! An engine whose events contradict each other or the request ends the reply
+//! the same way with HTTP 503 `engine_fault`. The cases checked are: `stop`
+//! without a stop id; `length` after a stop id; a token after a stop id; more
+//! ids than `max_tokens` (refused at the id that crosses it, so a faulty
+//! engine cannot make this edge hold more text than the request allowed); and
+//! `length` with fewer ids than `max_tokens`. The engine seam has two ends,
+//! `stop` and `length`; an engine that can end for another cause, such as a
+//! full context, has to bring a third end with it before it is linked.
 //!
 //! # Stated limits
 //!
@@ -42,8 +53,16 @@
 //! - No tool calls are read out of the text, no `logprobs`, one choice.
 //! - `created` is this machine's clock in seconds at the time of the reply. It
 //!   is in no record and no digest.
-//! - `usage` rides on the last chunk of a stream whether or not the client
-//!   asked for it (`stream_options` is not read).
+//! - `usage` rides on the last chunk of a stream, always. `stream_options` is
+//!   not a field this server reads, so a body that carries it is refused with
+//!   400 like every other unread field ([`crate::text`] lists the common
+//!   ones).
+//! - Differences from the OpenAI shape that a strict client would see:
+//!   `usage` is on the closing chunk and not on a chunk of its own with empty
+//!   `choices`; completion chunks carry no `logprobs` member; a `model` that
+//!   is not the one served answers 400 `invalid`, not 404; `id` is the route's
+//!   prefix and this process's request number, which starts again at 1 with
+//!   every start; an entry of `GET /v1/models` has no `created`.
 //! - No text is made of the reference executor's ids: they are not a model's
 //!   output, and a byte-level vocabulary read at arbitrary ids rarely spells
 //!   UTF-8. On that engine the text routes keep answering ids (see
@@ -225,16 +244,19 @@ impl Fault {
 pub(crate) struct Writer {
     edge: Arc<TextEdge>,
     stop: Vec<u32>,
+    /// The request's `max_tokens`: the most ids the engine may send.
+    max_tokens: u32,
     state: EgressState,
     completion_tokens: u64,
     stopped_on: Option<u32>,
 }
 
 impl Writer {
-    pub(crate) fn new(edge: Arc<TextEdge>, stop: Vec<u32>) -> Self {
+    pub(crate) fn new(edge: Arc<TextEdge>, stop: Vec<u32>, max_tokens: u32) -> Self {
         Self {
             edge,
             stop,
+            max_tokens,
             state: EgressState::new(),
             completion_tokens: 0,
             stopped_on: None,
@@ -248,6 +270,12 @@ impl Writer {
             return Err(Fault::Engine(format!(
                 "text.reply: the engine sent a token after a stop id (stop={stop}, token={id}, index={})",
                 self.completion_tokens
+            )));
+        }
+        if self.completion_tokens >= u64::from(self.max_tokens) {
+            return Err(Fault::Engine(format!(
+                "text.reply: the engine sent more tokens than the request allowed (max_tokens={}, token={id}, index={})",
+                self.max_tokens, self.completion_tokens
             )));
         }
         self.completion_tokens += 1;
@@ -271,12 +299,32 @@ impl Writer {
                 "text.reply: the engine ended by length after a stop id (stop={stop}, tokens={})",
                 self.completion_tokens
             ))),
-            _ => Ok(End {
-                reason,
-                completion_tokens: self.completion_tokens,
-                egress: self.state.receipt(),
-                prefix_hit_tokens,
-            }),
+            (FinishReason::Length, None)
+                if self.completion_tokens < u64::from(self.max_tokens) =>
+            {
+                Err(Fault::Engine(format!(
+                    "text.reply: the engine ended by length before the request's limit (tokens={}, max_tokens={})",
+                    self.completion_tokens, self.max_tokens
+                )))
+            }
+            // The model said it was finished and left a character open. A
+            // length end may stop inside a character; a stop may not.
+            (FinishReason::Stop, Some(_)) => {
+                let egress = self.state.clone().finish().map_err(Fault::Egress)?;
+                Ok(self.ended(reason, egress, prefix_hit_tokens))
+            }
+            (FinishReason::Length, None) => {
+                Ok(self.ended(reason, self.state.receipt(), prefix_hit_tokens))
+            }
+        }
+    }
+
+    fn ended(&self, reason: FinishReason, egress: EgressReceipt, prefix_hit_tokens: u32) -> End {
+        End {
+            reason,
+            completion_tokens: self.completion_tokens,
+            egress,
+            prefix_hit_tokens,
         }
     }
 }

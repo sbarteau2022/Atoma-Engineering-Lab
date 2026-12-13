@@ -11,9 +11,11 @@
 //! What is not built is a hole, never a stub: with no engine linked every
 //! generation request fails with `H-ENGINE-01`; the text routes tokenize and
 //! render first and then fail the same way, or with `H-TOKENIZER-01` when the
-//! process has no tokenizer loaded (see [`text`]). With an engine linked they
-//! answer text in the OpenAI shape, whole or streamed (the private module
-//! `reply` holds the rules).
+//! process has no tokenizer loaded (see [`text`]). With an engine that runs a
+//! model linked they answer text in the OpenAI shape, whole or streamed (the
+//! private module `reply` holds the rules). No such engine can be linked from
+//! the binary yet: that path is reached only through [`EngineHandle::channel`],
+//! where the tests sit in the engine's place.
 //!
 //! The one engine that exists is the CPU reference executor, which loads no
 //! weights. It is reachable only when the process is started with

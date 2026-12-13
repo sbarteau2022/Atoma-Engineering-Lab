@@ -13,12 +13,23 @@
 //!   routes answer `H-TOKENIZER-01`;
 //! - every body field this module does not read is refused by serde (400), and
 //!   what the chat template does not carry is refused by name by the renderer
-//!   (422, `feature=` in the message);
+//!   (422, `feature=` in the message). The fields read are `prompt` (one
+//!   string) or `messages`, `max_tokens`, `stream`, `model`, `temperature`,
+//!   `top_p`, `seed` and `n`, plus what the chat renderer reads. Fields that
+//!   ordinary OpenAI clients send and this server refuses include
+//!   `stream_options`, `max_completion_tokens`, `stop`, `user`,
+//!   `frequency_penalty`, `presence_penalty`, `logprobs` and
+//!   `response_format`; so is a `prompt` given as an array and a `stream` of
+//!   `null`;
 //! - an engine that is not linked answers `H-ENGINE-01`;
-//! - decoding is greedy. `temperature` is read and must be 0; any other value
-//!   is refused by name (422, `feature=temperature`), because a sampled reply
-//!   is not built. `n` must be 1. `top_p` and `seed` are read and checked, and
-//!   change nothing: a greedy choice has no random part and no tail to cut;
+//! - decoding is greedy. `temperature` must be given and must be 0. Any other
+//!   value is refused by name (422, `feature=temperature`), because a sampled
+//!   reply is not built; so is a body without it, because the interface's
+//!   default is 1, a sampled reply, and answering that with a greedy one
+//!   would be a silent change of what the client asked for. `n` must be 1.
+//!   `top_p` is checked to be above 0 and at most 1, and `seed` to be an
+//!   unsigned 64-bit number; neither changes anything: a greedy choice has no
+//!   random part and no tail to cut;
 //! - `model`, when given, must be the name the server serves (the final
 //!   component of `--tokenizer-dir`), or the request is invalid (400).
 //!
@@ -172,17 +183,21 @@ impl TextEdge {
                 )));
             }
         }
-        if let Some(t) = temperature {
-            if !(t >= 0.0 && t.is_finite()) {
-                return Err(OmError::Invalid(format!(
-                    "temperature is {t}; it must be a number that is not negative"
-                )));
-            }
-            if t != 0.0 {
-                return Err(OmError::Refused(format!(
-                    "text routes: a sampled reply is not built, decoding is greedy (feature=temperature, temperature={t})"
-                )));
-            }
+        let Some(t) = temperature else {
+            return Err(OmError::Refused(
+                "text routes: no temperature was given, and the interface's default of 1 is a sampled reply, which is not built; state temperature 0 (feature=temperature, temperature=absent)"
+                    .into(),
+            ));
+        };
+        if !(t >= 0.0 && t.is_finite()) {
+            return Err(OmError::Invalid(format!(
+                "temperature is {t}; it must be a number that is not negative"
+            )));
+        }
+        if t != 0.0 {
+            return Err(OmError::Refused(format!(
+                "text routes: a sampled reply is not built, decoding is greedy (feature=temperature, temperature={t})"
+            )));
         }
         if let Some(p) = top_p {
             if !(p > 0.0 && p <= 1.0) {

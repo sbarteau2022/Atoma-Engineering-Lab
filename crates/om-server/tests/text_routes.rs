@@ -183,8 +183,8 @@ fn cfg_with(edge: TextEdge) -> ServerConfig {
     }
 }
 
-const CHAT: &str = r#"{"messages":[{"role":"system","content":" ab "},{"role":"user","content":"abc"}],"max_tokens":4}"#;
-const COMPLETION: &str = r#"{"prompt":"abab","max_tokens":4}"#;
+const CHAT: &str = r#"{"messages":[{"role":"system","content":" ab "},{"role":"user","content":"abc"}],"temperature":0,"max_tokens":4}"#;
+const COMPLETION: &str = r#"{"prompt":"abab","temperature":0,"max_tokens":4}"#;
 
 #[test]
 fn a_chat_body_becomes_these_ids_the_stop_set_and_the_token_limit() {
@@ -229,7 +229,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":1,"tools":[{"type":"function"}]}"#,
+            r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function"}]}"#,
             100,
             100
         ),
@@ -238,7 +238,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":1,"enable_thinking":false}"#,
+            r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"enable_thinking":false}"#,
             100,
             100
         ),
@@ -250,7 +250,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"u"}}]}],"max_tokens":1}"#,
+            r#"{"messages":[{"role":"user","content":[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"u"}}]}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
@@ -262,7 +262,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":null,"tool_calls":[{"id":"c"}]}],"max_tokens":1}"#,
+            r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":null,"tool_calls":[{"id":"c"}]}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
@@ -274,7 +274,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"},{"role":"tool","content":"r"}],"max_tokens":1}"#,
+            r#"{"messages":[{"role":"user","content":"ab"},{"role":"tool","content":"r"}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
@@ -283,7 +283,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"developer","content":"ab"}],"max_tokens":1}"#,
+            r#"{"messages":[{"role":"developer","content":"ab"}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
@@ -295,18 +295,28 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":[{"type":"audio"}]}],"max_tokens":1}"#,
+            r#"{"messages":[{"role":"user","content":[{"type":"audio"}]}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
         OmError::Invalid("a content part is not text, image or video (message=0, part=0)".into())
     );
     assert_eq!(
-        refusal(Chat, r#"{"messages":[],"max_tokens":1}"#, 100, 100),
+        refusal(
+            Chat,
+            r#"{"messages":[],"temperature":0,"max_tokens":1}"#,
+            100,
+            100
+        ),
         OmError::Invalid("chat has no messages (messages=0)".into())
     );
     assert_eq!(
-        refusal(Comp, r#"{"prompt":"","max_tokens":1}"#, 100, 100),
+        refusal(
+            Comp,
+            r#"{"prompt":"","temperature":0,"max_tokens":1}"#,
+            100,
+            100
+        ),
         OmError::Invalid("the prompt has no tokens".into())
     );
     assert_eq!(
@@ -318,18 +328,23 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
         OmError::Invalid("max_tokens is 4; it must be between 1 and 3".into())
     );
     assert_eq!(
-        refusal(Comp, r#"{"prompt":"ab","max_tokens":0}"#, 100, 100),
+        refusal(
+            Comp,
+            r#"{"prompt":"ab","temperature":0,"max_tokens":0}"#,
+            100,
+            100
+        ),
         OmError::Invalid("max_tokens is 0; it must be between 1 and 100".into())
     );
     assert_eq!(
         refusal(
             Comp,
-            r#"{"prompt":"ab","max_tokens":1,"frequency_penalty":0.5}"#,
+            r#"{"prompt":"ab","temperature":0,"max_tokens":1,"frequency_penalty":0.5}"#,
             100,
             100,
         ),
         OmError::Invalid(
-            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n` at line 1 column 49"
+            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n` at line 1 column 65"
                 .into()
         )
     );
@@ -346,7 +361,8 @@ fn decoding_is_greedy_and_an_option_that_asks_for_anything_else_is_refused_by_na
     for extra in [
         r#","temperature":0"#,
         r#","temperature":0.0,"top_p":0.9,"seed":7,"n":1"#,
-        r#","top_p":1,"stream":true"#,
+        r#","temperature":0,"top_p":1,"stream":true"#,
+        r#","temperature":-0.0"#,
     ] {
         for (route, body) in [(Chat, chat(extra)), (Comp, comp(extra))] {
             let got = small_edge()
@@ -355,24 +371,47 @@ fn decoding_is_greedy_and_an_option_that_asks_for_anything_else_is_refused_by_na
             assert_eq!(got.stream, extra.contains("stream"), "{extra}");
         }
     }
+    // Every temperature above 0 is a sampled reply, however small.
+    for t in ["0.7", "0.5", "0.000000001", "2"] {
+        for (route, body) in [
+            (Chat, chat(&format!(r#","temperature":{t}"#))),
+            (Comp, comp(&format!(r#","temperature":{t}"#))),
+        ] {
+            assert_eq!(
+                refusal(route, &body, 100, 100),
+                OmError::Refused(format!(
+                    "text routes: a sampled reply is not built, decoding is greedy (feature=temperature, temperature={t})"
+                )),
+                "{t}"
+            );
+        }
+    }
+    // No temperature is the interface's default of 1, a sampled reply: it is
+    // refused, not answered greedily without a word.
     for (route, body) in [
-        (Chat, chat(r#","temperature":0.7"#)),
-        (Comp, comp(r#","temperature":0.7"#)),
+        (Chat, chat("")),
+        (Comp, comp("")),
+        (Comp, comp(r#","top_p":1,"n":1"#)),
     ] {
         assert_eq!(
             refusal(route, &body, 100, 100),
             OmError::Refused(
-                "text routes: a sampled reply is not built, decoding is greedy (feature=temperature, temperature=0.7)"
+                "text routes: no temperature was given, and the interface's default of 1 is a sampled reply, which is not built; state temperature 0 (feature=temperature, temperature=absent)"
                     .into()
             )
         );
     }
+    let greedy = |extra: &str| comp(&format!(r#","temperature":0{extra}"#));
+    for n in [2, 3] {
+        assert_eq!(
+            refusal(Comp, &greedy(&format!(r#","n":{n}"#)), 100, 100),
+            OmError::Refused(format!(
+                "text routes: more than one choice is not built (feature=n, n={n})"
+            ))
+        );
+    }
     assert_eq!(
-        refusal(Comp, &comp(r#","n":3"#), 100, 100),
-        OmError::Refused("text routes: more than one choice is not built (feature=n, n=3)".into())
-    );
-    assert_eq!(
-        refusal(Comp, &comp(r#","n":0"#), 100, 100),
+        refusal(Comp, &greedy(r#","n":0"#), 100, 100),
         OmError::Invalid("n is 0; it must be 1".into())
     );
     assert_eq!(
@@ -381,7 +420,12 @@ fn decoding_is_greedy_and_an_option_that_asks_for_anything_else_is_refused_by_na
     );
     for bad in ["0", "1.5", "-0.1"] {
         assert_eq!(
-            refusal(Chat, &chat(&format!(r#","top_p":{bad}"#)), 100, 100),
+            refusal(
+                Chat,
+                &chat(&format!(r#","temperature":0,"top_p":{bad}"#)),
+                100,
+                100
+            ),
             OmError::Invalid(format!("top_p is {bad}; it must be above 0 and at most 1")),
             "{bad}"
         );
@@ -392,7 +436,9 @@ fn decoding_is_greedy_and_an_option_that_asks_for_anything_else_is_refused_by_na
 fn a_model_name_in_the_body_must_be_the_one_served() {
     let edge = small_edge().named("tiny");
     assert_eq!(edge.model_name(), Some("tiny"));
-    let body = |model: &str| format!(r#"{{"prompt":"ab","max_tokens":1,"model":"{model}"}}"#);
+    let body = |model: &str| {
+        format!(r#"{{"prompt":"ab","temperature":0,"max_tokens":1,"model":"{model}"}}"#)
+    };
     let got = edge
         .prepare(TextRoute::Completions, body("tiny").as_bytes(), 100, 100)
         .unwrap();
@@ -440,7 +486,7 @@ async fn both_text_routes_answer_the_engine_hole_with_no_engine_linked_over_both
 async fn a_request_refused_by_the_renderer_gets_422_with_the_feature_and_never_reaches_the_engine_hole(
 ) {
     let srv = start(EngineHandle::unlinked(), cfg_with(small_edge())).await;
-    let body = r#"{"messages":[{"role":"user","content":"ab"}],"max_tokens":1,"tools":[{"type":"function"}]}"#;
+    let body = r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function"}]}"#;
     let (status, json) = answer(Version::HTTP_11, &srv, "/v1/chat/completions", body).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
@@ -454,7 +500,7 @@ async fn a_request_refused_by_the_renderer_gets_422_with_the_feature_and_never_r
         Version::HTTP_11,
         &srv,
         "/v1/chat/completions",
-        r#"{"messages":[{"role":"developer","content":"ab"}],"max_tokens":1}"#,
+        r#"{"messages":[{"role":"developer","content":"ab"}],"temperature":0,"max_tokens":1}"#,
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -556,8 +602,9 @@ async fn a_completion_reply_is_the_text_of_the_ids_without_the_stop_id_and_count
             reason: FinishReason::Stop,
             prefix_hit_tokens: 2,
         });
+        let body = r#"{"prompt":"abab","temperature":0,"max_tokens":5}"#;
         let (status, headers, bytes, request) =
-            exchange(v, &srv, &mut rx, "/v1/completions", COMPLETION, script).await;
+            exchange(v, &srv, &mut rx, "/v1/completions", body, script).await;
         assert_eq!(status, StatusCode::OK, "{v:?}: {bytes:?}");
         assert_eq!(request.prompt_tokens, [256, 256]);
         assert_eq!(request.stop_tokens, [259]);
@@ -595,7 +642,7 @@ async fn a_chat_reply_is_an_assistant_message_and_a_length_end_inside_a_characte
     let (engine, mut rx) = EngineHandle::channel(4);
     // No served name: the reply carries the name the request gave.
     let srv = start(engine, cfg_with(small_edge())).await;
-    let body = r#"{"messages":[{"role":"user","content":"abc"}],"max_tokens":3,"model":"asked"}"#;
+    let body = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":3,"model":"asked"}"#;
     // "a", "b", then the first byte of "é": the reply ends by length inside it.
     let mut script = tokens(&[97, 98, E_ACUTE[0]]);
     script.push(done(FinishReason::Length));
@@ -649,7 +696,7 @@ async fn a_chat_reply_is_an_assistant_message_and_a_length_end_inside_a_characte
 async fn ids_that_cannot_be_written_or_an_end_that_contradicts_them_fail_with_a_typed_status() {
     let (engine, mut rx) = EngineHandle::channel(4);
     let srv = start(engine, cfg_with(small_edge())).await;
-    let cases: [(Vec<Event>, StatusCode, serde_json::Value); 5] = [
+    let cases: [(Vec<Event>, StatusCode, serde_json::Value); 9] = [
         (
             // 0xFF begins no character.
             tokens(&[97, 255, 98]),
@@ -684,6 +731,45 @@ async fn ids_that_cannot_be_written_or_an_end_that_contradicts_them_fail_with_a_
             StatusCode::SERVICE_UNAVAILABLE,
             serde_json::json!({"code": "engine_fault", "message":
                 "text.reply: the engine sent a token after a stop id (stop=259, token=97, index=1)"}),
+        ),
+        (
+            // The model stopped with the first byte of "é" still open. A
+            // stop is the model saying it is finished, and this is not text.
+            vec![
+                Event::Token(97),
+                Event::Token(E_ACUTE[0]),
+                Event::Token(259),
+                done(FinishReason::Stop),
+            ],
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"code": "egress_refused", "message":
+                "transduce.egress: the ids end inside a character (offset=1, bytes_held=1)"}),
+        ),
+        (
+            // COMPLETION allows four ids. The fifth is refused when it
+            // arrives, whatever would have followed it.
+            tokens(&[97, 97, 97, 97, 98, 98, 98]),
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({"code": "engine_fault", "message":
+                "text.reply: the engine sent more tokens than the request allowed (max_tokens=4, token=98, index=4)"}),
+        ),
+        (
+            vec![
+                Event::Token(97),
+                Event::Token(98),
+                Event::Token(99),
+                done(FinishReason::Length),
+            ],
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({"code": "engine_fault", "message":
+                "text.reply: the engine ended by length before the request's limit (tokens=3, max_tokens=4)"}),
+        ),
+        (
+            // No id at all and a length end: the same contradiction.
+            vec![done(FinishReason::Length)],
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({"code": "engine_fault", "message":
+                "text.reply: the engine ended by length before the request's limit (tokens=0, max_tokens=4)"}),
         ),
     ];
     for (script, want_status, want_error) in cases {
@@ -724,7 +810,7 @@ async fn ids_that_cannot_be_written_or_an_end_that_contradicts_them_fail_with_a_
 async fn a_streamed_chat_reply_is_role_then_text_then_the_end_with_usage_then_done() {
     let (engine, mut rx) = EngineHandle::channel(4);
     let srv = start(engine, cfg_with(small_edge().named("tiny"))).await;
-    let body = r#"{"messages":[{"role":"user","content":"abc"}],"max_tokens":9,"stream":true}"#;
+    let body = r#"{"messages":[{"role":"user","content":"abc"}],"temperature":0,"max_tokens":9,"stream":true}"#;
     for v in BOTH {
         let mut script = tokens(&[97, E_ACUTE[0], E_ACUTE[1], 257, 259]);
         script.push(done(FinishReason::Stop));
@@ -770,8 +856,8 @@ async fn a_streamed_chat_reply_is_role_then_text_then_the_end_with_usage_then_do
             serde_json::json!({"ids": 4, "bytes": 6, "special_ids": 0, "bytes_held": 0})
         );
         // Between the two: text only, never an empty piece, and together the
-        // reply. How the ids fall into chunks depends on timing; no chunk ever
-        // holds half of "é", or the parse above would have failed.
+        // reply. How the ids fall into chunks depends on timing here; the
+        // test after this one sends the ids one at a time.
         let middle = &chunks[1..chunks.len() - 1];
         let mut text = String::new();
         for c in middle {
@@ -785,11 +871,70 @@ async fn a_streamed_chat_reply_is_role_then_text_then_the_end_with_usage_then_do
     srv.shutdown().await;
 }
 
+/// As [`play`], with every event sent only after the edge has taken the one
+/// before it off the channel and had time to act on it, so each event is
+/// handled on its own and never gathered with the next.
+async fn play_one_at_a_time(rx: &mut tokio::sync::mpsc::Receiver<Submission>, script: Vec<Event>) {
+    let sub = tokio::time::timeout(WAIT, rx.recv())
+        .await
+        .expect("a submission arrives")
+        .expect("the seam is open");
+    for ev in script {
+        sub.events.send(ev).await.expect("the client is reading");
+        tokio::time::timeout(WAIT, async {
+            while sub.events.capacity() != sub.events.max_capacity() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the edge takes the event");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_character_sent_one_byte_at_a_time_is_one_chunk_and_an_id_with_no_text_is_no_chunk() {
+    let (engine, mut rx) = EngineHandle::channel(4);
+    let srv = start(engine, cfg_with(small_edge())).await;
+    let body = r#"{"prompt":"abab","temperature":0,"max_tokens":9,"stream":true}"#;
+    // "a"; the two bytes of "é" as two events; the stop id as its own event.
+    // The first byte of "é" and the stop id each make no text: neither may
+    // put a chunk on the wire, and no chunk may hold half a character.
+    let mut script = tokens(&[97, E_ACUTE[0], E_ACUTE[1], 259]);
+    script.push(done(FinishReason::Stop));
+    let http = client(Version::HTTP_11);
+    let call = async {
+        let resp = http
+            .request(post(srv.addr, "/v1/completions", body))
+            .await
+            .unwrap();
+        resp.into_body().collect().await.unwrap().to_bytes()
+    };
+    let (bytes, ()) = tokio::join!(call, play_one_at_a_time(&mut rx, script));
+    let events = data_events(&bytes);
+    assert_eq!(events.last().unwrap(), "[DONE]");
+    let chunks: Vec<serde_json::Value> = events[..events.len() - 1]
+        .iter()
+        .map(|e| serde_json::from_str(e).unwrap())
+        .collect();
+    let pieces: Vec<(&str, Option<&str>)> = chunks
+        .iter()
+        .map(|c| {
+            (
+                c["choices"][0]["text"].as_str().unwrap(),
+                c["choices"][0]["finish_reason"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(pieces, [("a", None), ("é", None), ("", Some("stop"))]);
+    srv.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_done() {
     let (engine, mut rx) = EngineHandle::channel(4);
     let srv = start(engine, cfg_with(small_edge())).await;
-    let body = r#"{"prompt":"abab","max_tokens":9,"stream":true}"#;
+    let body = r#"{"prompt":"abab","temperature":0,"max_tokens":9,"stream":true}"#;
     let mut script = tokens(&[256, 97]);
     script.push(done(FinishReason::Length));
     let (status, _h, bytes, _r) = exchange(
@@ -797,7 +942,7 @@ async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_d
         &srv,
         &mut rx,
         "/v1/completions",
-        body,
+        r#"{"prompt":"abab","temperature":0,"max_tokens":2,"stream":true}"#,
         script,
     )
     .await;
@@ -849,6 +994,60 @@ async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_d
         .collect();
     assert_eq!(text, "ab");
 
+    // A stop inside a character, and an engine that sends past the limit or
+    // ends by length short of it: the same shape, each with its own words.
+    let short = r#"{"prompt":"abab","temperature":0,"max_tokens":2,"stream":true}"#;
+    let stop_inside = vec![
+        Event::Token(97),
+        Event::Token(E_ACUTE[0]),
+        Event::Token(259),
+        done(FinishReason::Stop),
+    ];
+    let early = vec![Event::Token(97), done(FinishReason::Length)];
+    for (body, script, written, error) in [
+        (
+            body,
+            stop_inside,
+            "a",
+            serde_json::json!({"code": "egress_refused", "message":
+                "transduce.egress: the ids end inside a character (offset=1, bytes_held=1)"}),
+        ),
+        (
+            short,
+            tokens(&[97, 98, 99]),
+            "ab",
+            serde_json::json!({"code": "engine_fault", "message":
+                "text.reply: the engine sent more tokens than the request allowed (max_tokens=2, token=99, index=2)"}),
+        ),
+        (
+            short,
+            early,
+            "a",
+            serde_json::json!({"code": "engine_fault", "message":
+                "text.reply: the engine ended by length before the request's limit (tokens=1, max_tokens=2)"}),
+        ),
+    ] {
+        let (status, _h, bytes, _r) = exchange(
+            Version::HTTP_11,
+            &srv,
+            &mut rx,
+            "/v1/completions",
+            body,
+            script,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let events = data_events(&bytes);
+        let last: serde_json::Value = serde_json::from_str(events.last().unwrap()).unwrap();
+        assert_eq!(last, serde_json::json!({"error": error}));
+        let text: String = events[..events.len() - 1]
+            .iter()
+            .map(|e| serde_json::from_str::<serde_json::Value>(e).unwrap())
+            .map(|c| c["choices"][0]["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(text, written);
+    }
+
     // An engine that goes away mid-stream is an error object too.
     let (status, _h, bytes, _r) = exchange(
         Version::HTTP_11,
@@ -870,7 +1069,7 @@ async fn a_streamed_completion_has_no_role_chunk_and_a_failure_ends_it_without_d
 async fn a_client_that_leaves_a_text_stream_closes_the_engines_event_channel() {
     let (engine, mut rx) = EngineHandle::channel(4);
     let srv = start(engine, cfg_with(small_edge())).await;
-    let body = r#"{"prompt":"abab","max_tokens":9,"stream":true}"#;
+    let body = r#"{"prompt":"abab","temperature":0,"max_tokens":9,"stream":true}"#;
     let http = client(Version::HTTP_11);
     let call = tokio::spawn({
         let req = post(srv.addr, "/v1/completions", body);
@@ -921,6 +1120,13 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
             ]})
         )
     );
+    // The route reads; it takes no body and answers no other method.
+    let resp = client(Version::HTTP_11)
+        .request(post(srv.addr, "/v1/models", "{}"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(resp.headers()["allow"], "GET");
     srv.shutdown().await;
     for cfg in [cfg_with(small_edge()), ServerConfig::default()] {
         let srv = start(EngineHandle::unlinked(), cfg).await;
@@ -962,7 +1168,7 @@ fn reference_ids(case: &str) -> Vec<u32> {
 fn a_chat_body_on_the_real_files_gives_the_references_ids_and_the_stop_token() {
     let edge = TextEdge::load(&dir()).unwrap();
     // Conversation b04 of the parity set: a system message, a user message, the generation prompt.
-    let body = r#"{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":8}"#;
+    let body = r#"{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"temperature":0,"max_tokens":8}"#;
     let got = edge
         .prepare(TextRoute::ChatCompletions, body.as_bytes(), 1000, 100)
         .unwrap();
@@ -976,7 +1182,7 @@ fn a_chat_body_on_the_real_files_gives_the_references_ids_and_the_stop_token() {
         "<|im_end|>, the eos of the checkpoint"
     );
     // Conversation t19: reasoning on one side of the last user query and not the other.
-    let body = r#"{"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":"<think>\nr1\n</think>\n\na1"},{"role":"user","content":"q2"},{"role":"assistant","content":"<think>\nr2\n</think>\n\na2"}],"max_tokens":8}"#;
+    let body = r#"{"messages":[{"role":"user","content":"q1"},{"role":"assistant","content":"<think>\nr1\n</think>\n\na1"},{"role":"user","content":"q2"},{"role":"assistant","content":"<think>\nr2\n</think>\n\na2"}],"temperature":0,"max_tokens":8}"#;
     let got = edge
         .prepare(TextRoute::ChatCompletions, body.as_bytes(), 1000, 100)
         .unwrap();
@@ -994,11 +1200,11 @@ async fn the_real_files_served_answer_the_engine_hole_on_both_text_routes() {
     for (path, body) in [
         (
             "/v1/completions",
-            r#"{"prompt":"Hello, world!","max_tokens":4}"#,
+            r#"{"prompt":"Hello, world!","temperature":0,"max_tokens":4}"#,
         ),
         (
             "/v1/chat/completions",
-            r#"{"messages":[{"role":"user","content":"Hello"}],"max_tokens":4}"#,
+            r#"{"messages":[{"role":"user","content":"Hello"}],"temperature":0,"max_tokens":4}"#,
         ),
     ] {
         let (status, json) = answer(Version::HTTP_11, &srv, path, body).await;

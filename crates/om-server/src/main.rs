@@ -38,9 +38,11 @@ const USAGE: &str =
                   text routes answer the hole H-TOKENIZER-01. A file the build
                   does not implement stops the start and is named. The final
                   component of DIR is the model name requests may ask for and
-                  GET /v1/models lists. With an engine linked the text routes
-                  answer text in the OpenAI shape, greedy only; on the
-                  reference executor they answer ids, never text.
+                  GET /v1/models lists. On the reference executor the text
+                  routes answer ids, never text. No engine that runs a model
+                  can be linked from this command line yet (H-ENGINE-01), so
+                  today no start of this program answers text; the code that
+                  writes text replies is reached only through the library.
   --engine reference
                   OPT IN. Link the CPU reference executor of om-engine-sys
                   through the scheduler driver om-drive. THE REFERENCE

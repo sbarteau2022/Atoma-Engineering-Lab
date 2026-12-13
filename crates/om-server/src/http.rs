@@ -360,7 +360,11 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         model,
     } = prepared;
     let prompt_tokens = request.prompt_tokens.len();
-    let writer = Writer::new(edge.clone(), request.stop_tokens.clone());
+    let writer = Writer::new(
+        edge.clone(),
+        request.stop_tokens.clone(),
+        request.max_new_tokens,
+    );
     let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
         Ok(x) => x,
         Err(e) => return fail(state, &e),
