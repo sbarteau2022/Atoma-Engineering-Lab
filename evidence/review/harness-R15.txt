@@ -91,3 +91,16 @@ Recorded points, none blocking:
 With this part the audits' S1 findings on the MCP client and the capability gate are closed for
 the stdio executor. Open for the harness: the model executor and agent loop (§3.6 rulings), the
 judge registry, lanes and missions, the self-improvement ledger.
+
+
+PART 3  2026-12-13  The MCP test server leaves the shipped build; a Mac-only test path: ACCEPTED
+
+Author: a separate builder agent (branch batch-tidy, commits 875e9a9, 1c081ba). Part 2 noted that
+om-harness-mcp shipped `[[bin]] om-mcp-test-server`. It is now `[[example]]`, built once by the
+test suite through cargo and still run as a real child process over stdio. A new test reads cargo
+metadata and fails if the crate gains a binary target. The author's evidence: a release build of
+the workspace produces only om-server. The reviewer ran the gate (882 passed) and did not repeat
+the release build.
+The handshake test that ran /bin/true failed on the M1 (macOS has /usr/bin/true). It now takes
+the first of the two that exists and fails naming both otherwise. Not yet run on the M1.
+Unchanged from part 2: MCP conformance is shown only against our own test server.
