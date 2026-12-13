@@ -1,9 +1,9 @@
 intake: IR-A-ENG-01  stage: I8 parity
-date_utc: 2026-12-12T22:48:43Z
-repo_commit: 46f5f869df9871f3d58ded880c59e4ed159b9181f0e6b6ca2a934ea5ad7f4a28 (tree may hold uncommitted changes; see refactored_tree_sha256)
+date_utc: 2026-12-13T04:40:55Z
+repo_commit: 6dbeeb0e902b8f05d2985728ea31b72327e047d864cbb31087346f628c6c6d86 (tree may hold uncommitted changes; see refactored_tree_sha256)
 source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
 manifest_sha256: 61a03166efd6e9790047690e1348928eec97e1db5c1be975269d879f4f63644d
-refactored_tree_sha256: 7e7eadc6bd504a9be0742d1744f7ec235e526f04ee43cb01caf689fc312ca421
+refactored_tree_sha256: c6dd60669cdf9edbc91d1ddc0231d6810fedd8ff700ad7d9561e27296636b903
 compiler: c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
 host: Linux 6.18.44-fc-v1607 x86_64
 flags: -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING
