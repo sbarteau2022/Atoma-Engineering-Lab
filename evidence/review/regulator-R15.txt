@@ -1,0 +1,64 @@
+REVIEW (R15): the regulator's unified loop, crates/om-regulator and om_ir::regulator
+Reviewer: the engine thread. Author: a separate builder agent (branch regulator-build, commit
+d3adf79). The reviewer did not edit the reviewed code.
+
+PART 1  2026-12-13  Conviction law, events and receipts, free-energy verdict, modes: ACCEPTED
+
+What it is: om_ir::regulator (typed records and canonical encoding) and the crate om-regulator
+(the conviction law asym_logodds_v1 carried unchanged with its Q32.31 control path; five typed
+events Admit, Observe, Skip, Release, Decide, each a sealed chained receipt; a log verified
+against a held head; replay of a log to the same state; a typed decision over enumerated plan
+options at four decision points; free energy as surprise plus cost with no kappa term; kappa as
+a throttle on the admissible set; modes Off, Shadow, Acting). 4,536 lines of source. One
+dependency edge, sha2.
+
+Gate, run by the reviewer on the tree merged with main (Linux x86-64):
+  cargo fmt --all --check: clean.  cargo clippy --workspace --all-targets -- -D warnings: clean.
+  cargo test --workspace: 475 passed, 0 failed, 15 ignored (the 15 need OM_TOKENIZER_DIR).
+Scan of the new source for unsafe, todo!, unimplemented!, serde, clock reads, hash-ordered
+containers and randomness: none in the library (lib.rs forbids unsafe).
+
+Reviewer's own probe (a test file added, run and removed; one stream, three speculation options
+of draft length 1, 8 and 16 where the caller's figures make longer drafts cheaper, default the
+shortest; 40 fully accepted steps, a decision, then falling acceptance until the status is
+Strained, a second decision):
+  Off:     returns the default both times, proposes nothing, writes no decision receipt
+  Shadow:  returns the default both times; records that it would choose 16, then 1
+  Acting:  chooses 16 while healthy and 1 once Strained
+  in each mode: replay of the log equals the live regulator; every single-bit flip of the encoded
+  log is refused against the held head (17,073 of 17,073 in Shadow and Acting); no truncation is
+  accepted.
+Not re-run by the reviewer: the 23 mutants, the ten-run flake loop, the Elle parity counts (the
+parity test itself ran inside the gate and passed).
+
+Against the gates:
+  G-REG-1  met for the law, the typed state and replay, including releases.
+  G-REG-2  the law that kappa only throttles and drift only widens is proven over the types; the
+           drift estimator itself is NOT built. No available text gives its formula, so it
+           refuses under the new hole H-REGULATOR-01 and every receipt records a widening of zero.
+  G-REG-3  no heap allocation in observe, skip and decide after admit (counted); release does not
+           scan live entries. No latency bound is claimed.
+  G-REG-4  an observation can only be built from engine telemetry with its receipt digest or from
+           a verifier receipt. The mapping of a verifier verdict to an observation is the
+           builder's choice and is uncalibrated.
+  G-REG-5  Off and Shadow return the caller's default for every generated decision; the verdict
+           can only name a given option. Byte-identity of ENGINE output across modes is not shown
+           here: nothing calls the regulator yet.
+
+Accepted with these recorded points:
+1. Every number in the tests comes from generated streams or Elle's synthetic fixture. Nothing
+   here is a measurement, and no behaviour of kappa on a real proposer is claimed. Weights and
+   rho are typed Uncalibrated (PR-REG-1 open). F's makeup follows the assumption of Q18, the
+   throttle rule that of Q19; both rules are implemented and recorded in each receipt.
+2. One exception to "no unsafe outside om-engine-sys": tests/alloc.rs implements GlobalAlloc to
+   count allocations, which cannot be written without unsafe. It forwards to the system allocator
+   and counts. The package lint is deny, the library forbids. Accepted for that file only.
+3. A copy of the source's Q32.31 and CORDIC subset lives in om-regulator/src/cordic.rs until the
+   shared fixed-point crate (P1-01) exists; then it is replaced.
+4. Stricter than the source, by design: observing a key that was not admitted, re-admitting a
+   live sequence and releasing a dead one are refusals; non-finite returns are refused.
+5. The builder found that 23 of the 1,200 paths of the Elle fixture start from a NaN price, which
+   the intake audit had said never happens. The parity test keeps the source's arithmetic for
+   those paths so the counts match. Correction to evidence/intake/regulator/AUDIT.txt noted here.
+Open: wiring into the scheduler and the engine (shadow mode first), real telemetry, the drift
+and rho estimators, torn-tail recovery of a log.
