@@ -3,9 +3,10 @@
 //! words.
 
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan};
+use om_ir::core::Fact;
 use om_ir::model::{
-    Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription, Origin,
-    Position, RopeLayout, RopeOrigin, RotaryPairs, Span,
+    Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
+    ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
 
 fn attention() -> LayerDescription {
@@ -17,6 +18,8 @@ fn attention() -> LayerDescription {
             head_dim: 8,
             scale: 1.0 / (8.0f32).sqrt(),
             position: Position::Rope {
+                kind: RopeKind::Default,
+                fraction: 1.0,
                 pairs: RotaryPairs {
                     dims: 8,
                     freq_dims: 8,
@@ -54,6 +57,8 @@ fn model(recurrent: bool) -> ModelDescription {
         tppe: None,
         injections: vec![],
         feature_levels: 0,
+        numerics: ModelNumerics::UNKNOWN,
+        experts: Fact::NotApplicable,
     }
 }
 

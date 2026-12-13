@@ -323,7 +323,8 @@ impl RawWeights {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::model::{FamilyStatus, LayerDescription, Mixer};
+    use om_ir::core::Fact;
+    use om_ir::model::{FamilyStatus, LayerDescription, Mixer, ModelNumerics};
 
     fn desc() -> WeightsDesc {
         WeightsDesc {
@@ -373,6 +374,8 @@ mod tests {
             tppe: None,
             injections: Vec::new(),
             feature_levels: 0,
+            numerics: ModelNumerics::UNKNOWN,
+            experts: Fact::Unknown,
         }
     }
 

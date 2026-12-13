@@ -303,7 +303,10 @@ impl RawModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_ir::model::{Attention, FamilyStatus, Injection, Origin, RopeOrigin};
+    use om_ir::core::Fact;
+    use om_ir::model::{
+        Attention, FamilyStatus, Injection, ModelNumerics, Origin, RopeKind, RopeOrigin,
+    };
     use std::path::PathBuf;
 
     fn attention(position: Position, kv_source: Option<u32>) -> LayerDescription {
@@ -323,6 +326,8 @@ mod tests {
 
     fn rope() -> Position {
         Position::Rope {
+            kind: RopeKind::Default,
+            fraction: 1.0,
             pairs: RotaryPairs {
                 dims: 4,
                 freq_dims: 8,
@@ -359,6 +364,8 @@ mod tests {
             tppe: None,
             injections: Vec::new(),
             feature_levels: 0,
+            numerics: ModelNumerics::UNKNOWN,
+            experts: Fact::Unknown,
         }
     }
 
