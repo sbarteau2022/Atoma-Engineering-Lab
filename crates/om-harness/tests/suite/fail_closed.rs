@@ -135,7 +135,7 @@ fn decoding_a_hand_forged_pass_log_is_refused_against_the_real_head() {
         text,
         format!(
             "harness.log: the log's head is not the head the caller holds \
-             (receipts=2, found_head={forged_head}, expected_head={real_head})"
+             (entries=2, found_head={forged_head}, expected_head={real_head})"
         )
     );
 }
@@ -164,9 +164,7 @@ fn editing_a_real_receipts_outcome_in_the_log_bytes_is_caught_at_that_receipt() 
     let tampered = patch_body(&bytes, 1, &old, &new);
     let text = message(ReceiptLog::decode_verified(&tampered, head).unwrap_err());
     assert!(
-        text.starts_with(
-            "harness.log: a receipt's digest is not the digest of its bytes (receipt=1,"
-        ),
+        text.starts_with("harness.log: an entry's digest is not the digest of its bytes (entry=1,"),
         "{text}"
     );
 }

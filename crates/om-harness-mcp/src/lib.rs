@@ -1,0 +1,144 @@
+//! The process edge of the harness: an MCP stdio transport for
+//! [`om_harness::ToolExecutor`].
+//!
+//! `om-harness` has no JSON and no protocol in it. This crate is the one
+//! place a tool server's bytes become a typed answer, and it keeps the
+//! harness's rule that the engine, not the other side, decides what a result
+//! is worth.
+//!
+//! # Protocol revision
+//!
+//! Implemented: the **2025-11-25** revision of the Model Context Protocol
+//! (base protocol: JSON-RPC 2.0 messages; stdio transport: newline-delimited,
+//! no embedded newlines; lifecycle: `initialize` with version negotiation,
+//! `notifications/initialized`; server feature: `tools/list` with pagination
+//! and `tools/call`). The server may answer `initialize` with 2025-11-25 or
+//! with 2025-06-18; any other version is a refusal, as the specification says
+//! a client should disconnect from a version it does not support.
+//!
+//! There is a newer revision, **2026-07-28**, which drops `initialize` for a
+//! stateless design. It is not implemented, because the harness brief asks
+//! for the `initialize` handshake.
+//!
+//! How this was checked: the specification pages for these revisions were
+//! fetched from the web during the build and read as summaries (not compared
+//! byte for byte with the published text), and the behaviour is exercised
+//! against the real test server in `src/bin/test_server.rs`, which is written
+//! from the same reading. A reading error would be in both. Run the client
+//! against a third party's server before relying on it.
+//!
+//! # How the sealed executor stays meaningful
+//!
+//! `om_harness::Executor` is sealed so a Pass can only come from code that
+//! the engine's judging runs on. This crate does not implement it. It
+//! implements [`om_harness::ToolTransport`], whose methods can only return an
+//! identity digest, a list of tool ids and one of four replies
+//! ([`om_harness::TransportReply`]): the result bytes, the error bytes, a
+//! timeout, or an output-bound overrun. It has no way to name an exit code, a
+//! verdict, an outcome or a receipt. [`om_harness::ToolExecutor`] wraps it,
+//! checks the byte bound, and the engine hashes the bytes itself and runs the
+//! plan's judges over them. Nothing the server says about a digest is read.
+//!
+//! The example below is what an edge crate cannot do: implement the executor
+//! trait itself (every method written out, so the only error left is that the
+//! trait is sealed).
+//!
+//! ```compile_fail,E0277
+//! use om_harness::{Execution, Executor, ExecutorKind};
+//! use om_ir::harness::{Budget, Command, Digest32};
+//! use om_ir::OmError;
+//!
+//! struct Mine;
+//!
+//! impl Executor for Mine {
+//!     fn identity(&self) -> Digest32 {
+//!         Digest32([1; 32])
+//!     }
+//!     fn kind(&self) -> ExecutorKind {
+//!         ExecutorKind::Tools
+//!     }
+//!     fn execute(&self, _: &Command, _: &Budget) -> Result<Execution, OmError> {
+//!         unreachable!()
+//!     }
+//! }
+//! ```
+//!
+//! # What the client enforces
+//!
+//! - **Pinned identity.** The program path is absolute and not a symlink, the
+//!   file is hashed (SHA-256) before it is spawned and a mismatch is a
+//!   refusal, the child gets a cleared environment plus exactly the pairs
+//!   configured, three pipes for stdin, stdout and stderr, and the
+//!   executor identity digest covers all of that plus the server's reported
+//!   name and version, the protocol revision it chose and the digest of its
+//!   `tools/list` results (scheme `om-harness-mcp-stdio-v1`, see
+//!   [`stdio::IDENTITY_SCHEME`]).
+//! - **Typed parsing.** Every line is a JSON-RPC 2.0 object. Responses must
+//!   carry the integer id of the one outstanding request, exactly one of
+//!   `result` and `error`, and no member the specification does not define.
+//!   A missing, null, string or unknown id, both result and error, bytes after
+//!   the JSON value, a line past `max_line_bytes`, a server-initiated request,
+//!   a `notifications/tools/list_changed`, a second response, and end of
+//!   output are refusals that name what was seen and the byte offset in the
+//!   server's output.
+//! - **Callable only if listed.** A tool is callable only if its name and the
+//!   digest of the canonical form of its `inputSchema` appeared in
+//!   `tools/list`, which is the grant's tool id.
+//! - **Statuses are an allow-list.** A `result` object with a `content` array
+//!   and `isError` absent or `false` is a returned call; `isError: true` or a
+//!   JSON-RPC `error` is a failed call; anything else is a refusal.
+//! - **Deadline and bound.** Each call has a deadline and an output bound
+//!   from the capability; at the deadline the child is killed and the call is
+//!   a timeout; the bound is enforced while reading.
+//! - **Request construction.** Requests are written by [`json::write_string`]
+//!   and typed builders in [`rpc`]; tool arguments must already be one
+//!   canonical compact JSON object ([`rpc::check_arguments`]), so the bytes
+//!   sent are the bytes the plan holds and the receipt hashes.
+//!
+//! # JSON: hand-written, serde_json only to test it
+//!
+//! The reader and writer in [`json`] are hand-written because the harness
+//! needs the byte offsets and spans of values (to hash exactly the bytes
+//! received) and a stricter reader than a general deserializer
+//! (duplicate member names, trailing bytes). `serde_json` is a dev-dependency
+//! only, used to check the hand-written reader differentially.
+//!
+//! # Stated limits
+//!
+//! - **No restart.** After any fault, timeout, output overrun or end of
+//!   output the session is over and every later call is a refusal. The
+//!   engine records each as a receipt. A caller that wants another try
+//!   starts a new [`McpStdio`], which has its own identity check.
+//! - **Hash then spawn is not atomic.** The program file is hashed and then
+//!   executed by path; a writer to that path in between wins. Only the final
+//!   path component is checked for being a symlink.
+//! - **A killed child's descendants are not killed.** There is no
+//!   process-group control (no `unsafe`, no `libc`). A descendant that keeps
+//!   the pipes open also keeps this client's reader threads blocked until it
+//!   exits.
+//! - **Server-initiated requests are refused, not answered.** That includes
+//!   `ping`; a server that pings gets its session ended.
+//! - **A second response is seen when it is read.** Lines that arrive with
+//!   the answer are checked at once; a line that arrives later is a refusal
+//!   at the next call (unknown id) or at the next read.
+//! - **Output bound.** The bound is on the `result` (or `error`) bytes, and
+//!   reading is cut off at the bound plus 256 bytes of framing for all the
+//!   bytes read in one call, whichever line they are in.
+//! - **What a result means is not checked.** A server that returns the bytes a
+//!   judge wants without doing the work satisfies the judge. The identity
+//!   says which program, which environment and which tool list answered.
+//! - **stderr** is captured (first 4 KiB) for refusal text and is never
+//!   judged.
+//! - Unix only, like `om-harness`.
+
+#[cfg(not(unix))]
+compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
+
+pub mod json;
+pub mod rpc;
+pub mod stdio;
+
+pub use stdio::{
+    file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
+    PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
+};

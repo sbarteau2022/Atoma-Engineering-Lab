@@ -3,7 +3,9 @@
 
 use crate::common::*;
 use om_harness::{plan_digest, ReceiptLog};
-use om_ir::harness::{Budget, Command, Digest32, JudgeKind, Outcome, Packet, Plan, ReceiptBody};
+use om_ir::harness::{
+    Action, Budget, Command, Digest32, JudgeKind, Outcome, Packet, Plan, ReceiptBody,
+};
 use om_ir::OmError;
 
 fn refusal(e: OmError) -> String {
@@ -117,18 +119,31 @@ fn an_unknown_tag_is_refused_at_the_tags_offset() {
 fn an_unknown_version_is_refused_for_plans_and_receipts_and_another_kind_at_offset_0() {
     let (plan, log) = real_run();
     let mut bytes = plan.encode();
-    bytes[15] = 2;
+    bytes[15] = 3;
     let text = refusal(Plan::decode(&bytes).unwrap_err());
     assert_eq!(
         text,
-        "harness.decode: unknown plan encoding version (offset=15, version=2, supported=1)"
+        "harness.decode: unknown plan encoding version (offset=15, version=3, supported=2)"
+    );
+    // Version 1 bytes are not read: the refusal names version 1.
+    bytes[15] = 1;
+    let text = refusal(Plan::decode(&bytes).unwrap_err());
+    assert_eq!(
+        text,
+        "harness.decode: unknown plan encoding version (offset=15, version=1, supported=2)"
     );
     let mut body = log.receipts()[0].body().encode();
-    body[18] = 2;
+    body[18] = 3;
     let text = refusal(ReceiptBody::decode(&body, 0).unwrap_err());
     assert_eq!(
         text,
-        "harness.decode: unknown receipt encoding version (offset=18, version=2, supported=1)"
+        "harness.decode: unknown receipt encoding version (offset=18, version=3, supported=2)"
+    );
+    body[18] = 1;
+    let text = refusal(ReceiptBody::decode(&body, 0).unwrap_err());
+    assert_eq!(
+        text,
+        "harness.decode: unknown receipt encoding version (offset=18, version=1, supported=2)"
     );
     // A receipt is not a plan, and a plan is not a receipt.
     let receipt_bytes = log.receipts()[0].body().encode();
@@ -219,10 +234,10 @@ fn the_plan_digest_of_a_known_plan_is_the_sha256_of_bytes_written_out_by_hand() 
         label: b"L".to_vec(),
         dependencies: vec![],
         judges: vec![exit_is(0)],
-        command: Command {
+        action: Action::Process(Command {
             program: b"/bin/echo".to_vec(),
             args: vec![b"hi".to_vec()],
-        },
+        }),
         budget: Budget {
             tool_calls: 1,
             wall_millis: 1000,
@@ -230,24 +245,26 @@ fn the_plan_digest_of_a_known_plan_is_the_sha256_of_bytes_written_out_by_hand() 
     }]);
     let by_hand: Vec<u8> = [
         &b"om-harness-plan"[..],
-        &[1, 0][..],             // version
+        &[2, 0][..],             // version
         &[1, 0, 0, 0][..],       // one packet
         &[1, 0, 0, 0, b'L'][..], // label
         &[0, 0, 0, 0][..],       // no dependencies
         &[1, 0, 0, 0][..],       // one judge
         &[1, 0, 0, 0, 0][..],    // exit code equals 0
+        &[1][..],                // action: process
         &[9, 0, 0, 0][..],
         &b"/bin/echo"[..], // program
         &[1, 0, 0, 0][..], // one argument
         &[2, 0, 0, 0, b'h', b'i'][..],
         &[1, 0, 0, 0][..],                // tool calls
         &[0xe8, 3, 0, 0, 0, 0, 0, 0][..], // 1000 ms
+        &[0, 0, 0, 0][..],                // no capability
     ]
     .concat();
-    assert_eq!(by_hand.len(), 74);
+    assert_eq!(by_hand.len(), 79);
     assert_eq!(known.encode(), by_hand);
-    // `sha256sum` of those 74 bytes.
-    let golden = "c9cf5a6b971f316d3bed9bb36aaa31e0a22cab288fa74f8234506254b46f155e";
+    // `sha256sum` of those 79 bytes.
+    let golden = "883dfd7b94bed9a8f0cbda787d57a40ebb5537e3b9264401183524d6dd9707a5";
     assert_eq!(plan_digest(&known), hex(golden));
     // And the digest of that one judge's definition, likewise.
     assert_eq!(
@@ -290,7 +307,10 @@ fn the_plan_digest_changes_when_a_command_argument_changes() {
     let base = digest_of(base_packets());
     let with = |edit: &dyn Fn(&mut Command)| {
         let mut packets = base_packets();
-        edit(&mut packets[0].command);
+        let Action::Process(command) = &mut packets[0].action else {
+            panic!("not a process packet")
+        };
+        edit(command);
         digest_of(packets)
     };
     let changed = [
@@ -308,7 +328,10 @@ fn the_plan_digest_changes_when_a_command_argument_changes() {
 fn moving_a_byte_between_adjacent_arguments_changes_the_plan_digest() {
     let with = |args: &[&str]| {
         let mut packets = base_packets();
-        packets[0].command.args = args.iter().map(|a| a.as_bytes().to_vec()).collect();
+        let Action::Process(command) = &mut packets[0].action else {
+            panic!("not a process packet")
+        };
+        command.args = args.iter().map(|a| a.as_bytes().to_vec()).collect();
         digest_of(packets)
     };
     // The concatenation of the arguments is the same text in all three; only
