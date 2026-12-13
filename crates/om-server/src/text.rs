@@ -1,7 +1,8 @@
-//! The text routes: `POST /v1/completions` and `POST /v1/chat/completions`
-//! up to the engine hole (ONE_MIND.md section 3.4.6; packet P2-31).
+//! The text routes: `POST /v1/completions` and `POST /v1/chat/completions`,
+//! the request half (ONE_MIND.md section 3.4.6; packet P2-31). The reply half
+//! is [`crate::reply`].
 //!
-//! JSON is read here, once, into typed values ([`CompletionRequest`] and
+//! JSON is read here, once, into typed values (one private body type per route and
 //! [`om_ir::text::ChatRequest`]); the compiled transducer program and the
 //! typed template then make ids and spans, and what reaches the engine is a
 //! [`GenerateRequest`] of ids. Nothing past this module sees the JSON.
@@ -14,20 +15,37 @@
 //!   what the chat template does not carry is refused by name by the renderer
 //!   (422, `feature=` in the message);
 //! - an engine that is not linked answers `H-ENGINE-01`;
-//! - turning an engine's events into an OpenAI reply (text, finish reason,
-//!   usage) is not built, and neither is streaming one: `"stream": true` is
-//!   refused by name, and with an engine linked the route says so under
-//!   `H-TOKENIZER-01` and submits nothing.
+//! - decoding is greedy. `temperature` is read and must be 0; any other value
+//!   is refused by name (422, `feature=temperature`), because a sampled reply
+//!   is not built. `n` must be 1. `top_p` and `seed` are read and checked, and
+//!   change nothing: a greedy choice has no random part and no tail to cut;
+//! - `model`, when given, must be the name the server serves (the final
+//!   component of `--tokenizer-dir`), or the request is invalid (400).
+//!
+//! `max_tokens` has no default: a request without it is invalid.
 
 use std::path::Path;
 
 use om_ir::text::{ChatMessage, ChatRequest, Content, ContentPart, Role, Template, TokenId};
-use om_ir::{HoleId, OmError};
+use om_ir::OmError;
 use om_transduce::{compile, TransducerProgram};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::engine::GenerateRequest;
+
+/// A text request after its body is read: the ids for the engine, and how the
+/// reply is to be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prepared {
+    pub route: TextRoute,
+    pub request: GenerateRequest,
+    /// Whether the reply is an event stream.
+    pub stream: bool,
+    /// The `model` of the body, when it gave one (already checked against the
+    /// served name when the server has one).
+    pub model: Option<String>,
+}
 
 /// Which of the two routes a body came in on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +61,8 @@ pub struct TextEdge {
     template: Template,
     /// What stops generation: the checkpoint's stated end-of-sequence id.
     stop_tokens: Vec<TokenId>,
+    /// The name this checkpoint is served under, when it has one.
+    name: Option<String>,
 }
 
 impl TextEdge {
@@ -55,6 +75,7 @@ impl TextEdge {
             stop_tokens: vocabulary.eos().into_iter().collect(),
             program: compile(&vocabulary)?,
             template,
+            name: dir.file_name().and_then(|n| n.to_str()).map(str::to_string),
         })
     }
 
@@ -64,7 +85,20 @@ impl TextEdge {
             program,
             template,
             stop_tokens,
+            name: None,
         }
+    }
+
+    /// The same edge, served under `name`.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// The name requests may ask for in `model`, and the one replies carry.
+    /// [`TextEdge::load`] takes it from the final component of the folder.
+    pub fn model_name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     pub fn program(&self) -> &TransducerProgram {
@@ -80,20 +114,20 @@ impl TextEdge {
         body: &[u8],
         max_prompt_tokens: usize,
         max_new_tokens: u32,
-    ) -> Result<GenerateRequest, OmError> {
-        let (ids, max_tokens) = match route {
+    ) -> Result<Prepared, OmError> {
+        let (ids, max_tokens, stream, model) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
-                refuse_stream(b.stream)?;
+                self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
-                (run.ids, b.max_tokens)
+                (run.ids, b.max_tokens, b.stream, b.model)
             }
             TextRoute::ChatCompletions => {
                 let b: ChatBody = parse(body)?;
-                refuse_stream(b.stream)?;
+                self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let request = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
-                (run.ids, b.max_tokens)
+                (run.ids, b.max_tokens, b.stream, b.model)
             }
         };
         if ids.is_empty() {
@@ -110,31 +144,61 @@ impl TextEdge {
                 "max_tokens is {max_tokens}; it must be between 1 and {max_new_tokens}"
             )));
         }
-        Ok(GenerateRequest {
-            prompt_tokens: ids,
-            max_new_tokens: max_tokens,
-            stop_tokens: self.stop_tokens.clone(),
+        Ok(Prepared {
+            route,
+            request: GenerateRequest {
+                prompt_tokens: ids,
+                max_new_tokens: max_tokens,
+                stop_tokens: self.stop_tokens.clone(),
+            },
+            stream,
+            model,
         })
     }
-}
 
-/// A streamed reply is not built.
-fn refuse_stream(stream: bool) -> Result<(), OmError> {
-    if stream {
-        return Err(OmError::Refused(format!(
-            "text routes: streamed replies are not built (hole={}, feature=stream)",
-            HoleId::Tokenizer01.code()
-        )));
+    /// The options both routes share. Decoding is greedy, so the only
+    /// temperature that can be honoured is 0 and the only count is 1.
+    fn check_options(
+        &self,
+        model: Option<&str>,
+        temperature: Option<f64>,
+        top_p: Option<f64>,
+        n: Option<u32>,
+    ) -> Result<(), OmError> {
+        if let (Some(asked), Some(served)) = (model, self.name.as_deref()) {
+            if asked != served {
+                return Err(OmError::Invalid(format!(
+                    "the model asked for is not the one served (model={asked}, served={served})"
+                )));
+            }
+        }
+        if let Some(t) = temperature {
+            if !(t >= 0.0 && t.is_finite()) {
+                return Err(OmError::Invalid(format!(
+                    "temperature is {t}; it must be a number that is not negative"
+                )));
+            }
+            if t != 0.0 {
+                return Err(OmError::Refused(format!(
+                    "text routes: a sampled reply is not built, decoding is greedy (feature=temperature, temperature={t})"
+                )));
+            }
+        }
+        if let Some(p) = top_p {
+            if !(p > 0.0 && p <= 1.0) {
+                return Err(OmError::Invalid(format!(
+                    "top_p is {p}; it must be above 0 and at most 1"
+                )));
+            }
+        }
+        match n {
+            None | Some(1) => Ok(()),
+            Some(0) => Err(OmError::Invalid("n is 0; it must be 1".into())),
+            Some(n) => Err(OmError::Refused(format!(
+                "text routes: more than one choice is not built (feature=n, n={n})"
+            ))),
+        }
     }
-    Ok(())
-}
-
-/// What a linked engine would need that is not built: the reply as text.
-pub fn reply_not_built() -> OmError {
-    OmError::Refused(format!(
-        "text routes: the reply from a linked engine is not built (hole={}, feature=text_reply)",
-        HoleId::Tokenizer01.code()
-    ))
 }
 
 fn parse<'a, T: Deserialize<'a>>(body: &'a [u8]) -> Result<T, OmError> {
@@ -151,6 +215,19 @@ struct CompletionBody {
     max_tokens: u32,
     #[serde(default)]
     stream: bool,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    temperature: Option<f64>,
+    #[serde(default)]
+    top_p: Option<f64>,
+    /// Read so that a client that always sends one is not refused; greedy
+    /// decoding has no random choice for it to fix.
+    #[serde(default)]
+    #[allow(dead_code)]
+    seed: Option<u64>,
+    #[serde(default)]
+    n: Option<u32>,
 }
 
 /// Wire form of `POST /v1/chat/completions`.
@@ -161,6 +238,18 @@ struct ChatBody {
     max_tokens: u32,
     #[serde(default)]
     stream: bool,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    temperature: Option<f64>,
+    #[serde(default)]
+    top_p: Option<f64>,
+    /// As for the completion body: read, and without effect on a greedy reply.
+    #[serde(default)]
+    #[allow(dead_code)]
+    seed: Option<u64>,
+    #[serde(default)]
+    n: Option<u32>,
     /// Only how many are read: a tool list is refused by name.
     #[serde(default)]
     tools: Vec<Value>,

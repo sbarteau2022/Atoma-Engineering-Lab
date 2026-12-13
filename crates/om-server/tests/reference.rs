@@ -177,20 +177,20 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
             let want = expected(
                 &srv,
                 &cfg,
-                &prepared.prompt_tokens,
+                &prepared.request.prompt_tokens,
                 7,
-                &prepared.stop_tokens,
+                &prepared.request.stop_tokens,
             );
             let a = post_json(v, srv.addr, path, body).await;
             assert_eq!(a.status, StatusCode::OK, "{path} {v:?}: {:?}", a.body);
             assert_eq!(a.header("x-om-engine"), HEADER);
             let j = a.json();
             assert_eq!(tokens_of(&j), want, "{path} {v:?}");
-            assert_eq!(j["prompt_tokens"], prepared.prompt_tokens.len());
+            assert_eq!(j["prompt_tokens"], prepared.request.prompt_tokens.len());
             assert_eq!(j["engine"]["label"], LABEL);
             assert_eq!(
                 j["text_reply"],
-                "not built (hole=H-TOKENIZER-01, feature=text_reply): the reply is ids only"
+                "not made: the reference executor's ids are not a model's output; the reply is ids only"
             );
             for key in ["text", "choices", "message", "usage", "object"] {
                 assert!(
@@ -199,7 +199,8 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
                 );
             }
         }
-        // A streamed text reply is still refused by name, not answered.
+        // A streamed text request is answered as `/v1/generate` streams: ids,
+        // under the label, and never a chunk that reads like a model's text.
         let a = post_json(
             v,
             srv.addr,
@@ -207,12 +208,35 @@ async fn the_text_routes_answer_ids_only_and_never_a_reply_that_reads_like_a_mod
             r#"{"prompt":"ab","max_tokens":3,"stream":true}"#,
         )
         .await;
-        assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(a.status, StatusCode::OK);
+        assert_eq!(a.header("content-type"), "text/event-stream");
+        let ev = parse_sse(&a.body);
+        assert_eq!(ev[0].0, "engine");
+        assert_eq!(ev[0].1["label"], LABEL);
+        assert_eq!(ev.last().unwrap().0, "done");
+        let prepared = edge
+            .prepare(
+                om_server::TextRoute::Completions,
+                br#"{"prompt":"ab","max_tokens":3}"#,
+                1000,
+                100,
+            )
+            .unwrap();
         assert_eq!(
-            a.json()["error"]["message"],
-            "text routes: streamed replies are not built (hole=H-TOKENIZER-01, feature=stream)"
+            streamed_tokens(&ev),
+            expected(
+                &srv,
+                &cfg,
+                &prepared.request.prompt_tokens,
+                3,
+                &prepared.request.stop_tokens
+            )
         );
-        assert_eq!(a.json()["engine"]["label"], LABEL);
+        assert!(
+            ev.iter()
+                .all(|(name, _)| name == "engine" || name == "token" || name == "done"),
+            "{ev:?}"
+        );
     }
     srv.shutdown().await;
 
