@@ -1,0 +1,45 @@
+P2-27 — Intake stages I1 to I4: Metal 4.1 tensor ops, extending the split-KV audit
+
+Record: IR-A-M4-01.
+Component: `native/rt/rt_metal4_tensorops.mm`, `rt_metal4_tensorops.h`, `tests/bench_m4_splitkv_vs_sdpa.cpp`, `tests/run_m4_splitkv_bench.sh`.
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55.
+Copies: `sandbox/metal4/`, hashes in `MANIFEST.sha256`, each byte-equal to that commit.
+The `.mm` SHA-256 is 43ebf892fb3c4d7259a103305bef5ed0dc6ef49a75c7b57195d4976775754523 and the header is cfad0279c1b490c1ad335835f547427ae26f7c14725353486f83c079a6475796. Those are the hashes recorded by `evidence/intake/metal4-splitkv/AUDIT.txt`. That audit is not rewritten. Its F1 to F10 stand. This file adds the matmul, the MoE postfix, the GDN scan, the probe flag, and the bench's unit.
+
+Audited 2026-12-13 by reading. Nothing was compiled or timed. The two measurements are preregistered as PR-M4-1 and are not run.
+
+Labels: READ is the line. DERIVED follows from those lines without a run. HYPOTHESIS is not established here.
+
+## 0. What the file holds
+
+One Objective-C++ translation unit. It imports Foundation and Metal, holds four shaders as strings, and compiles them with `newLibraryWithSource` at `MTLLanguageVersion4_1` (line 469). Pipeline objects live in a function-local static `Metal4State` (`get_state`, line 448). The exported edge is `extern "C"`. No function returns a pipeline.
+
+Kernels, READ:
+- `rt_m4_block_scaled_int4_matmul` (line 31). Tile 16 by 32, `execution_simdgroups<4>` (lines 37–44). Q is bf16, K is int4 with an E8M0 scale plane, C is float.
+- `rt_m4_moe_postfix_swiglu_down` (line 66). Gate and up are a 16 by 32 matmul. Down uses `multiply_accumulate` over I in steps of 32 (lines 75–87). The comment at lines 81–82 says the default multiply overwrites the destination and would keep only the last I tile.
+- `rt_m4_splitkv_int4_stage1` and `rt_m4_splitkv_reduce`. Host dispatch is `encode_splitkv`: stage 1 at line 773, stage 2 `pso_splitkv_red` at line 783, with the comment that stage 2 reads stage-1 partials. F1 to F10 of the earlier audit cover this pair.
+- `rt_m4_gdn_chunkwise_nax` (line 311). A 16-token chunk, one simdgroup. Q and K are bf16, G and Beta are float, the output is float (lines 306–315).
+
+## 1. Findings
+
+F11. `supported` and `compiled_4_1` are set true immediately after the matmul pipeline compiles (lines 475–478), and a later failure does not clear them. A MoE or GDN failure goes through `compile_fn`, which can overwrite `caps.error` and still leave the flags true. A split-KV failure prints to stderr (lines 489–493) and does not write `caps.error` and does not clear the flags. DERIVED: `supported == 1` means the matmul pipeline compiled. It does not by itself mean every kernel compiled. The header's sentence that the probe compiles all of the kernels is broader than the flag. R-015 remains the yes P2-27 names, because that sitting's `error` was empty and its stderr was empty, which is the condition already written in R-015. This finding does not reopen that row. [READ]
+
+F12. `get_state` sets `initialized` before the pipelines exist and then returns the same static forever (line 448 and the early return on `initialized`). DERIVED: a failed first probe is permanent for the process. Two threads that both pass the check can race on the static. The bench's `main` is one thread. A serving caller is not this file's problem until the kernel is registered. [READ of the static; the race is DERIVED and was not run]
+
+F13. `rt_metal4_bench_block_scaled_int4` returns `-4.0` unless `block_k == 32` (line 931). Otherwise it returns `elapsed_ms` (line 954), which is steady-clock milliseconds around the argument table and `submit_and_wait` (line 681). The same shape of return is used by the MoE bench (line 989), the split-KV bench (line 1022) and the GDN bench (line 1065). A negative is an error code: `-1` unsupported or unavailable, `-2` a nil tensor, `-5` submit failed. The function does not divide by a byte count. It is not a GB/s. [READ]
+
+F14. The matmul kernel's tile is 16 by 32 (lines 37–47). The host grid is `ceil(N/32)` by `ceil(M/16)` (lines 948–949). A call at M=16, N=64, K=256, block_k=32 runs two threadgroups of that 16 by 32 tile. No function in this file dispatches one 16 by 64 int4 product as a single tile. The shape the earlier audit asked for is the call's shape, not the tile. [READ; the grid arithmetic is DERIVED]
+
+F15. The split-KV bench's printed `kv_GBps_at_median` is `bytes / (median_us * 1e3)` (`bench_m4_splitkv_vs_sdpa.cpp` lines 231–237). A median of `1e6` microseconds and a byte count of `1e9` produce 1.0, so the unit is bytes per second divided by `10^9`. The bytes are K and V only: bf16 is `2 * Hkv * ctx * D * 2`, and int4 is `2 * Hkv * ctx * D * 0.5 + 2 * Hkv * ctx * D / 32` (lines 231–232). That definition is not used by `rt_metal4_bench_block_scaled_int4`. [READ]
+
+F16. The bench's full context list is 512, 2048, 8192, 32768, 131072 (cpp line 121). Smoke is 2048 only and withholds timings (lines 228–229). The shell treats `RT_BENCH_OWNER_OVERRIDE=battery` as an exploratory pass when the AC, load, or CPU gate fails (shell lines 62–66). PR-M4-1 does not copy that override, and it does not use 512 or 131072. [READ]
+
+The stage-2-removed measurement the earlier audit asks for has no driver. `encode_splitkv` always dispatches both pipelines (lines 773 and 783). This packet does not add a flag and does not rewrite the kernel. PR-M4-1 names the dispatch a later instrument skips.
+
+## 2. Language
+
+The shaders stay Metal 4.1. The host stays Objective-C++ because the pipeline objects are Metal runtime values held in the static, and this file never hands them out. A Rust registry can name the operation and can call the C wrappers. It cannot hold the pipeline. The choice of which of these kernels runs for a band belongs in that registry (P2-34), which ships empty until a kernel has passed its gate.
+
+## 3. What was not done
+
+No rewrite of the reduce, no in-split accumulation, no full tile. No timing. I5 to I9 are open. The M5 Pro figures in the earlier audit stay INHERITED and are not compared with anything measured here, because nothing was measured here.

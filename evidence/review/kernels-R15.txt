@@ -1,0 +1,42 @@
+REVIEW (R15): kernel batch K-A, reading intakes of three kernel sources
+Reviewer: the engine thread. Author: the owner's kernel agent (branch submit/kernels-ka, commit
+23e724d; first-stage copies came in earlier from submit/kernel-intake). The reviewer did not
+edit the audits.
+
+PART 1  2026-12-13  Packets P2-20, P2-27 and P2-33, stages I1 to I4: ACCEPTED
+
+What was submitted: three audits written by reading, evidence/intake/qmv-rows/AUDIT.txt (record
+IR-A-QMV-01), evidence/intake/metal4/AUDIT.txt (IR-A-M4-01, findings F11 to F16 added to the
+earlier split-KV audit) and evidence/intake/paged-attention/AUDIT.txt (IR-A-PAGED-01, findings F1
+to F3), the three records in section 4.6 of the plan, and the preregistration block PR-M4-1 in
+section 6, frozen before any run. No code. Nothing compiled, nothing timed, no kernel registered.
+
+Checked:
+- Sandbox copies: 11 files, each equal to its MANIFEST.sha256 entry and to the source repository
+  at e2ef7dc524 (checked in the cloud clone and again on the M1).
+- Gate on the M1 at the branch tip: cargo fmt clean, clippy -D warnings clean. cargo test showed
+  103 failures in the MCP client suite that main showed too; they came from a test helper on
+  main, not from this batch, and are fixed on main (a561366).
+- Citations opened by the reviewer in the sandbox files: 20, all correct. In rt_paged_sdpa.cpp:
+  the select guards (27 to 34), the blocks choice and its environment override (62 to 68), the
+  unsupported-shape throw (627), the dtype check that omits new_v (635 to 637, the audit's F1),
+  the causal flag and page-size specialisation (645 to 651), the hardcoded bf16 launch (655), the
+  rows select (718) and the three RT_ROWS_ variables (726 to 743). In rt_metal4_tensorops.mm:
+  the language version (469), the capability flags set after the first pipeline only (475 to
+  478, F11), the block_k refusal (931), the dispatch grid (948 to 949) and the timing return
+  (954). The executor's include (line 6) and its page_tokens refusal (line 247). The M1 side
+  opened the qmv-rows citations (84, 95 to 97, 137 to 145) and the PR-M4-1 dispatch lines: correct.
+- One miss, for the author to correct in PR-M4-1 before it is run: it cites lines 38 to 40 of
+  run_m4_splitkv_bench.sh for the three environment checks; they are lines 39 to 41.
+- Placement: audits under evidence/intake/<record>/, nothing loose, no file named after a packet.
+
+What the audits establish that later work must respect:
+- paged_sdpa_rows equals one-row calls only where the kernel's block count does not depend on
+  the context length; on architectures whose name ends in s or d that does not hold (F2). True
+  on this M1 (applegpu_g13g) by reading, not by a run.
+- Behaviour-changing environment variables (MLX_SDPA_BLOCKS, RT_ROWS_R, RT_ROWS_TK, RT_ROWS_ABL,
+  RT_QMV_MR) must become registry facts before any of these kernels is registered (F3).
+- The Metal 4 capability flags report success after the first pipeline compiles and a failed
+  probe is permanent for the process (F11, F12).
+
+Not done by anyone: stages I5 to I9; U-BIT; any timing. PR-M4-1 is frozen and not run.

@@ -1,0 +1,70 @@
+P2-33 — Intake stages I1 to I4: paged attention
+
+Record: IR-A-PAGED-01.
+Component: `native/rt/rt_paged_sdpa.cpp`, `rt_paged_sdpa.h`, `rt_paged_attention.metal`.
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55.
+Copies: `sandbox/paged-attention/`, hashes in `MANIFEST.sha256`, each byte-equal to that commit.
+The row-invariance probe that also calls `paged_sdpa_rows` stays in `sandbox/qmv-rows/native/rt/tests/probe_row_invariance.cpp`. It was not copied again and it was not run.
+Audited 2026-12-13 by reading. Nothing was compiled or timed.
+
+Labels: READ is the line. DERIVED follows from those lines without a run. HYPOTHESIS is not established here.
+
+The header still says the evidence label is proposed until U-BIT passes (`rt_paged_sdpa.h` lines 7–8). This audit did not run U-BIT and does not change that label.
+
+## 0. Two programs in one directory
+
+`rt_paged_sdpa.cpp` is the bf16 port of MLX's vector SDPA (`sdpa_vector`, `sdpa_vector_2pass_1`, `sdpa_vector_2pass_2`) as `mx::fast::metal_kernel` strings, with the K/V address changed to a block table. The MLX executor includes this header (`sandbox/mlx-executor/native/rt/rt_mlx_model_executor.cpp` line 6).
+
+`rt_paged_attention.metal` is a separate f32 varlen kernel, `rt_paged_varlen_attention`. Its own header says it is not built by `build.rs` and not used by any executor (lines 1–2). The two files do not call each other.
+
+## 1. Page size
+
+S1. `PagedKvView::page_tokens` is a runtime `uint32_t` (`rt_paged_sdpa.h` line 34). A cached token `i < ctx` is block `i / P` and slot `i % P`. Tokens at `i >= ctx` are rows of `new_k` and `new_v`.
+
+A compile-time page size is used only when P is a power of two and P is at most 256 (`rt_paged_sdpa.cpp` around the `PT` choice at lines 649–651). Otherwise the kernel divides by the runtime P. Power-of-two is an address specialisation. It is not a requirement, and it does not change the softmax. [READ]
+
+This function does not reject `page_tokens == 0`. DERIVED: a zero page size is a division by zero in the address. The MLX executor rejects that value before this code runs, by name (`rt_mlx_model_executor.cpp` line 247). [READ of the executor; DERIVED for this file]
+
+The f32 kernel takes `page_tokens` as a `uint` parameter (`rt_paged_attention.metal` line 32) and maps position `t` to `block_table[boff + t / page_tokens]` and slot `t % page_tokens` (lines 12–13). It has no power-of-two special case. A zero page size is not rejected in the shader. [READ]
+
+## 2. Masks
+
+S1 has no mask buffer, no sink buffer and no window argument. `paged_sdpa_select` takes architecture, N, head counts, L and D (`rt_paged_sdpa.cpp` line 27). The only mask is causal, and only when the query length is greater than 1: `const bool causal = L > 1` (line 646). A key that fails the causal test is skipped. The running max, sum and accumulator are left as they are. [READ]
+
+`paged_sdpa_rows` keeps keys `ii <= (N - M + row)` with `N = ctx + M`, which is keys `[0, ctx + row]` (`rt_paged_sdpa.h` lines 58–60 and the select at `rt_paged_sdpa.cpp` line 718). No mask buffer.
+
+The f32 kernel has a window: `window == 0` is full causal, and `window > 0` is a sliding window ending at the position (`rt_paged_attention.metal` line 33, and the comment on line 16 that keys are visited in ascending position). [READ]
+
+## 3. Element types
+
+S1, READ of the header (lines 39–40) and the check (cpp lines 635–637): q, new_k and the pool are bf16, the block table is uint32, the scale is float32 (line 645), accumulators are float, and the exponential is `fast::exp` (lines 186–187). The launch hardcodes `{"T", mx::bfloat16}` (line 655).
+
+The check does not mention `new_v.dtype()`. The message says "bf16 q/k/v/pool". [READ, lines 635–637] F1.
+
+`paged_sdpa_select` accepts D in {64, 96, 128, 256} only (line 30). An empty architecture, or L outside 1..8, or `L * gqa > 32`, returns the default, which is unsupported (lines 28–34). `paged_sdpa` throws if the caller passed unsupported (line 627). [READ]
+
+The f32 kernel's q, out and pool are `device float`, and the comment requires `precise::exp` before any claim of matching the CPU reference (metal lines 21–22). Numerical equivalence is stated as not established. [READ]
+
+## 4. Reduction order, and row r against that row alone
+
+One `paged_sdpa` launch gives each query row its own max, sum and accumulator. Keys are not visited from 0 upward in steps of 1. The 1-pass loop steps by 32 (line 164 in the kernel string; the host sets the causal flag at 646). The 2-pass path stores partials as bf16 and reduces them in a second kernel (the launch at lines 662–667). The exponential is `fast::exp`. DERIVED: the order is the strided online softmax, then a second pass over bf16 partials. It is not the f32 kernel's ascending scan. [READ of the launches and of `fast::exp`]
+
+`paged_sdpa_rows` selects once, at `N = ctx + 1` and `L = 1`, and throws unless that selection is the 2-pass kernel (line 718). Every row of that call therefore shares one `blocks` value. A separate one-row call at `ctx + r` selects at `N = ctx + r + 1`.
+
+On an architecture whose last character is neither `s` nor `d`, `blocks` is 64 when `n_simds >= 4` and 32 otherwise, and it does not depend on N (lines 62–63). This machine's architecture, read the same day, is `applegpu_g13g`, which ends in `g`. DERIVED: on this machine the shared `blocks` matches the one-row select, so the header's reason holds here. [READ of the select; the device string is the same query as the qmv audit]
+
+On an architecture ending in `s` or `d`, `blocks` changes at the N thresholds in lines 46–61. DERIVED: the header's "because `blocks` is chosen from ctx alone" (header lines 59–61) does not hold for those machines when `ctx + 1` and `ctx + r + 1` fall in different bands. This audit did not observe a bit difference. F2. [READ of the thresholds; DERIVED for the claim]
+
+`MLX_SDPA_BLOCKS`, when set and `atoi` is positive, replaces `blocks` with that value rounded up to a multiple of 32 (lines 65–68). Unset, empty, or not a positive integer, the computed value is kept. That is an environment choice, same class as `RT_QMV_MR`. [READ] F3.
+
+`paged_sdpa_rows` also reads `RT_ROWS_R` (default 1), `RT_ROWS_TK` (default 4) and `RT_ROWS_ABL` (default 0) at lines 726–743. F3 covers those as well. [READ]
+
+## 5. What is shared with rt_metal4_tensorops
+
+Nothing in the sources. `rt_metal4_tensorops.mm` does not mention `paged_sdpa`, and this directory does not mention `rt_metal4`. The Metal 4 kernels are `rt_m4_block_scaled_int4_matmul`, `rt_m4_moe_postfix_swiglu_down`, `rt_m4_splitkv_int4_stage1`, `rt_m4_splitkv_reduce` and `rt_m4_gdn_chunkwise_nax`. They are int4 or a gated-delta scan. These kernels are bf16 or f32 and use a block table. Link neighbours, if a build lists both files, are not a shared formula.
+
+## 6. Language
+
+The S1 path stays C++20 plus the Metal strings, because the reduction and `fast::exp` are the MLX vector kernel it claims to match. The f32 `.metal` file is a different kernel, with a different element type and a different visit order, and it stays unwired until it has its own parity gate. The choice of `blocks` and of the row width belongs in the registry (P2-34), not in environment variables.
+
+I5 to I9 are open. No kernel was registered. No timing was taken.
