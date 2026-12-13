@@ -1,0 +1,1013 @@
+//! Checkpoint configuration to typed model description.
+//!
+//! Provenance: rebuilt from `from_config_json` and its helpers in
+//! `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
+//! `src/rt/discover.rs`; intake record IR-A-ADAPT-01 (ONE_MIND.md §4.6).
+//! The order of the checks, the layer-pattern precedence, the geometry rules,
+//! the rotary arithmetic and the two state-size formulas are the source's.
+//! Every difference is a finding of `evidence/intake/discover/AUDIT.txt` and
+//! is listed with its number in `evidence/intake/discover/parity/DIVERGENCES.txt`.
+//!
+//! Discovery is by feature, not by model name: it reads the layer pattern,
+//! per-layer geometry, cross-layer K/V sharing, per-layer-type rotary
+//! parameters, position-free markers and recurrent state sizes. What it
+//! cannot represent exactly it refuses with the field named. It never falls
+//! back to "every layer is full attention".
+//!
+//! Exactness note (the source's): M-RoPE on text-only input is plain RoPE,
+//! because all three position components equal the token position, so every
+//! frequency rotates by the same angle whichever section it belongs to. The
+//! sections must tile half the rotated dimensions; that is checked.
+
+use crate::cfg::{
+    as_array, as_bool, as_f64, as_object, as_str, as_u32, parse, present, refuse, show, Cfg, Obj,
+};
+use crate::family::{description_family, DescriptionFamily};
+use om_ir::model::{
+    Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
+    Origin, Position, RopeLayout, RopeOrigin, RotaryPairs, Span,
+};
+use om_ir::OmError;
+use serde_json::Value;
+
+/// A layer count above this is read as a damaged configuration. DESIGNED: it
+/// is not a property of any model, it keeps a wrong number from becoming an
+/// allocation.
+const MAX_LAYERS: u32 = 65_536;
+
+/// What discovery knows about the family a configuration names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FamilyNote {
+    /// The configuration's `model_type` (the text configuration's when it
+    /// has one, else the root's).
+    pub model_type: String,
+    pub status: FamilyStatus,
+    /// Where the family's entry was read, for a listed family.
+    pub read_from: Option<&'static str>,
+}
+
+pub(crate) struct Described {
+    pub description: ModelDescription,
+    pub family: FamilyNote,
+}
+
+// ---------------------------------------------------------------------------
+// Layer pattern.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+    Full,
+    Sliding,
+    GatedDelta,
+    Mamba2,
+    MlpDense,
+    MlpMoe,
+}
+
+impl Block {
+    /// The name `layer_types` and keyed `rope_parameters` use.
+    const fn type_name(self) -> &'static str {
+        match self {
+            Block::Full => "full_attention",
+            Block::Sliding => "sliding_attention",
+            Block::GatedDelta => "linear_attention",
+            Block::Mamba2 => "mamba",
+            Block::MlpDense => "mlp",
+            Block::MlpMoe => "moe",
+        }
+    }
+
+    const fn is_attention(self) -> bool {
+        matches!(self, Block::Full | Block::Sliding)
+    }
+}
+
+const HYBRID_BLOCKS: &str = "*|attention|full_attention|M|mamba|conv|-|mlp|E|moe";
+
+/// Nemotron-H block characters and names (the source: nemotron_h.py
+/// `_block_type_to_char`).
+fn hybrid_block(name: &str) -> Option<Block> {
+    match name {
+        "*" | "attention" | "full_attention" => Some(Block::Full),
+        "M" | "mamba" | "conv" => Some(Block::Mamba2),
+        "-" | "mlp" => Some(Block::MlpDense),
+        "E" | "moe" => Some(Block::MlpMoe),
+        _ => None,
+    }
+}
+
+fn hybrid_blocks(field: &str, names: &[&str]) -> Result<Vec<Block>, OmError> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            hybrid_block(name).ok_or_else(|| {
+                refuse(
+                    &format!("{field}[{i}]"),
+                    "not a known block",
+                    format!("value={name:?}, known={HYBRID_BLOCKS}"),
+                )
+            })
+        })
+        .collect()
+}
+
+fn strings<'a>(field: &str, items: &'a [Value]) -> Result<Vec<&'a str>, OmError> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, v)| as_str(&format!("{field}[{i}]"), v))
+        .collect()
+}
+
+/// The layer pattern. First match wins: `hybrid_override_pattern`,
+/// `layers_block_type`, `layer_types`, `full_attention_interval`, else a
+/// uniform full-attention stack, which is refused when a sliding window is
+/// configured with no per-layer pattern.
+fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
+    let same_length = |blocks: Vec<Block>, field: &str| -> Result<Vec<Block>, OmError> {
+        if blocks.len() != n {
+            return Err(refuse(
+                field,
+                "describes a different number of layers than num_hidden_layers",
+                format!("entries={}, num_hidden_layers={n}", blocks.len()),
+            ));
+        }
+        Ok(blocks)
+    };
+    if let Some(v) = c.get("hybrid_override_pattern") {
+        let field = "hybrid_override_pattern";
+        let blocks = match v {
+            Value::String(s) => {
+                let names: Vec<String> = s.chars().map(String::from).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                hybrid_blocks(field, &names)?
+            }
+            Value::Array(items) => hybrid_blocks(field, &strings(field, items)?)?,
+            other => {
+                return Err(refuse(
+                    field,
+                    "must be a string or an array",
+                    format!("got={}", show(other)),
+                ))
+            }
+        };
+        return same_length(blocks, field);
+    }
+    if let Some(v) = c.get("layers_block_type") {
+        let field = "layers_block_type";
+        let blocks = hybrid_blocks(field, &strings(field, as_array(field, v)?)?)?;
+        return same_length(blocks, field);
+    }
+    if let Some(v) = c.get("layer_types") {
+        let field = "layer_types";
+        let mut blocks = Vec::new();
+        for (i, name) in strings(field, as_array(field, v)?)?.into_iter().enumerate() {
+            blocks.push(match name {
+                "full_attention" => Block::Full,
+                "sliding_attention" => Block::Sliding,
+                "linear_attention" => Block::GatedDelta,
+                other => {
+                    let known = "full_attention|sliding_attention|linear_attention";
+                    return Err(refuse(
+                        &format!("{field}[{i}]"),
+                        "not a known layer type",
+                        format!("value={other:?}, known={known}"),
+                    ));
+                }
+            });
+        }
+        return same_length(blocks, field);
+    }
+    if let Some(interval) = c.u32_opt("full_attention_interval")? {
+        if interval == 0 {
+            return Err(refuse(
+                "full_attention_interval",
+                "must be at least 1",
+                "full_attention_interval=0",
+            ));
+        }
+        return Ok((0..n)
+            .map(|i| {
+                if (i + 1) % interval as usize == 0 {
+                    Block::Full
+                } else {
+                    Block::GatedDelta
+                }
+            })
+            .collect());
+    }
+    // No explicit pattern: only a uniform full-attention stack is unambiguous.
+    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
+    if window > 0 && c.bool_opt("use_sliding_window")? != Some(false) {
+        return Err(refuse(
+            "sliding_window",
+            "a window is stated without an explicit per-layer pattern, so which layers slide is \
+             unknown",
+            format!("sliding_window={window}, looked_for=layer_types"),
+        ));
+    }
+    Ok(vec![Block::Full; n])
+}
+
+// ---------------------------------------------------------------------------
+// Rotary position.
+// ---------------------------------------------------------------------------
+
+/// The rotary parameters that apply to one layer type, with the name they
+/// were found under: `rope_parameters[type]` when keyed by layer type, else
+/// the flat `rope_parameters` or `rope_scaling`.
+fn rope_params_for<'a>(c: &Cfg<'a>, block: Block) -> Result<Option<(String, &'a Obj)>, OmError> {
+    for key in ["rope_parameters", "rope_scaling"] {
+        let Some(v) = c.get(key) else {
+            continue;
+        };
+        let params = as_object(key, v)?;
+        if params.contains_key("full_attention") || params.contains_key("sliding_attention") {
+            let name = format!("{key}.{}", block.type_name());
+            return match present(params, block.type_name()) {
+                None => Ok(None),
+                Some(v) => Ok(Some((name.clone(), as_object(&name, v)?))),
+            };
+        }
+        return Ok(Some((key.to_string(), params)));
+    }
+    Ok(None)
+}
+
+fn number_in(name: &str, obj: &Obj, key: &str) -> Result<Option<f64>, OmError> {
+    present(obj, key)
+        .map(|v| as_f64(&format!("{name}.{key}"), v))
+        .transpose()
+}
+
+/// The rotary scheme of attention layer `index`, and the base it uses.
+fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Position, f64), OmError> {
+    let params = rope_params_for(c, block)?;
+    let config_theta = c.f64_opt("rope_theta")?;
+    let config_fraction = c.f64_opt("partial_rotary_factor")?;
+    if params.is_none() && config_theta.is_none() && config_fraction.is_none() {
+        return Err(refuse(
+            "position",
+            "an attention layer has no stated rotary field, so its position scheme is not known",
+            format!(
+                "layer={index}, layer_type={}, looked_for=rope_parameters|rope_scaling|rope_theta|\
+                 partial_rotary_factor",
+                block.type_name()
+            ),
+        ));
+    }
+    let (name, obj) = match &params {
+        Some((name, obj)) => (name.as_str(), Some(*obj)),
+        None => ("", None),
+    };
+
+    let stated_type = match obj {
+        Some(o) => match present(o, "rope_type") {
+            Some(v) => Some(("rope_type", as_str(&format!("{name}.rope_type"), v)?)),
+            None => present(o, "type")
+                .map(|v| as_str(&format!("{name}.type"), v).map(|s| ("type", s)))
+                .transpose()?,
+        },
+        None => None,
+    };
+    let rope_type = stated_type.map_or("default", |(_, t)| t);
+
+    let params_theta = obj
+        .map(|o| number_in(name, o, "rope_theta"))
+        .transpose()?
+        .flatten();
+    let stated_theta = params_theta.or(config_theta);
+    let theta = stated_theta.unwrap_or(10_000.0);
+    if !(theta.is_finite() && theta > 0.0) {
+        return Err(refuse(
+            "rope_theta",
+            "must be finite and above zero",
+            format!("rope_theta={theta}, layer={index}"),
+        ));
+    }
+
+    let params_fraction = obj
+        .map(|o| number_in(name, o, "partial_rotary_factor"))
+        .transpose()?
+        .flatten();
+    let stated_fraction = params_fraction.or(config_fraction);
+    let fraction = stated_fraction.unwrap_or(1.0);
+    if !(fraction > 0.0 && fraction <= 1.0) {
+        return Err(refuse(
+            "partial_rotary_factor",
+            "must be above 0 and at most 1",
+            format!("partial_rotary_factor={fraction}, layer={index}"),
+        ));
+    }
+
+    let interleaved = c.bool_opt("rope_traditional")? == Some(true);
+    let pairs = match rope_type {
+        "default" | "mrope" => {
+            let dims = (f64::from(head_dim) * fraction).round() as u32;
+            if dims == 0 || !dims.is_multiple_of(2) {
+                return Err(refuse(
+                    "partial_rotary_factor",
+                    "the rotated dimensions, round(head_dim * partial_rotary_factor), must be \
+                     even and above zero",
+                    format!(
+                        "head_dim={head_dim}, partial_rotary_factor={fraction}, rope_dims={dims}, \
+                         layer={index}"
+                    ),
+                ));
+            }
+            if let Some(section) = obj.and_then(|o| present(o, "mrope_section")) {
+                let field = format!("{name}.mrope_section");
+                let mut total: u64 = 0;
+                for (i, v) in as_array(&field, section)?.iter().enumerate() {
+                    let part = v.as_u64().ok_or_else(|| {
+                        refuse(
+                            &format!("{field}[{i}]"),
+                            "must be a non-negative integer",
+                            format!("got={}", show(v)),
+                        )
+                    })?;
+                    total = total.saturating_add(part);
+                }
+                if total != u64::from(dims / 2) {
+                    return Err(refuse(
+                        &field,
+                        "the sections must sum to half the rotated dimensions",
+                        format!("sum={total}, rope_dims/2={}, layer={index}", dims / 2),
+                    ));
+                }
+            }
+            RotaryPairs {
+                dims,
+                freq_dims: dims,
+                layout: if interleaved {
+                    RopeLayout::Interleaved
+                } else {
+                    RopeLayout::HalfSplit {
+                        partner_offset: dims / 2,
+                    }
+                },
+            }
+        }
+        "proportional" => {
+            // The source, from mlx-lm rope_utils.py ProportionalRoPE:
+            // rotated_dims = int(dims * prf); freqs = factor * base ** (arange(0,
+            // rotated, 2) / dims) over the full head; pairs (i, i + dims / 2).
+            let scale = obj
+                .map(|o| number_in(name, o, "factor"))
+                .transpose()?
+                .flatten()
+                .unwrap_or(1.0);
+            if scale != 1.0 {
+                return Err(refuse(
+                    &format!("{name}.factor"),
+                    "proportional rotation with a frequency factor other than 1 is not \
+                     representable",
+                    format!("factor={scale}, layer={index}"),
+                ));
+            }
+            if interleaved {
+                return Err(refuse(
+                    "rope_traditional",
+                    "interleaved pairs with proportional rotation are not representable",
+                    format!("rope_traditional=true, layer={index}"),
+                ));
+            }
+            let dims = (f64::from(head_dim) * fraction) as u32;
+            if dims == 0 || !dims.is_multiple_of(2) || !head_dim.is_multiple_of(2) {
+                return Err(refuse(
+                    "partial_rotary_factor",
+                    "the rotated dimensions of proportional rotation, int(head_dim * \
+                     partial_rotary_factor), and head_dim must be even and above zero",
+                    format!(
+                        "head_dim={head_dim}, partial_rotary_factor={fraction}, rope_dims={dims}, \
+                         layer={index}"
+                    ),
+                ));
+            }
+            RotaryPairs {
+                dims,
+                freq_dims: head_dim,
+                layout: RopeLayout::HalfSplit {
+                    partner_offset: head_dim / 2,
+                },
+            }
+        }
+        other => {
+            let (key, _) = stated_type.unwrap_or(("rope_type", other));
+            return Err(refuse(
+                &format!("{name}.{key}"),
+                "a rotary variant this build cannot represent",
+                format!("{key}={other:?}, known=default|mrope|proportional, layer={index}"),
+            ));
+        }
+    };
+    let origin = |stated: bool| {
+        if stated {
+            Origin::Stated
+        } else {
+            Origin::ReferenceDefault
+        }
+    };
+    Ok((
+        Position::Rope {
+            pairs,
+            theta: theta as f32,
+            origin: RopeOrigin {
+                scheme: origin(stated_type.is_some()),
+                theta: origin(stated_theta.is_some()),
+                fraction: origin(stated_fraction.is_some()),
+            },
+        },
+        theta,
+    ))
+}
+
+/// The configuration's own per-layer markers of position-free attention.
+enum Markers {
+    None,
+    /// `no_rope_layers`: `true` where the layer is position-free.
+    Free(Vec<bool>),
+    /// `layer_rope_theta`: a rotary base per layer, 0 where position-free.
+    Theta(Vec<f64>),
+}
+
+fn markers(c: &Cfg, n: usize) -> Result<Markers, OmError> {
+    let same_length = |field: &str, len: usize| -> Result<(), OmError> {
+        if len != n {
+            return Err(refuse(
+                field,
+                "has a different number of entries than num_hidden_layers",
+                format!("entries={len}, num_hidden_layers={n}"),
+            ));
+        }
+        Ok(())
+    };
+    if let Some(v) = c.get("no_rope_layers") {
+        let field = "no_rope_layers";
+        let items = as_array(field, v)?;
+        same_length(field, items.len())?;
+        let mut free = Vec::with_capacity(n);
+        for (i, item) in items.iter().enumerate() {
+            // The convention the source names (SmolLM3, Llama 4, Muse): 1 rotates.
+            free.push(match (item.as_u64(), item.as_bool()) {
+                (Some(0), _) | (_, Some(false)) => true,
+                (Some(1), _) | (_, Some(true)) => false,
+                _ => {
+                    return Err(refuse(
+                        &format!("{field}[{i}]"),
+                        "must be 0, 1, true or false",
+                        format!("got={}", show(item)),
+                    ))
+                }
+            });
+        }
+        return Ok(Markers::Free(free));
+    }
+    if let Some(v) = c.get("layer_rope_theta") {
+        let field = "layer_rope_theta";
+        let items = as_array(field, v)?;
+        same_length(field, items.len())?;
+        let mut theta = Vec::with_capacity(n);
+        for (i, item) in items.iter().enumerate() {
+            theta.push(as_f64(&format!("{field}[{i}]"), item)?);
+        }
+        return Ok(Markers::Theta(theta));
+    }
+    Ok(Markers::None)
+}
+
+// ---------------------------------------------------------------------------
+// Recurrent state sizes, in elements.
+// ---------------------------------------------------------------------------
+
+fn needed(c: &Cfg, key: &str, layers: &str) -> Result<u64, OmError> {
+    c.u32_opt(key)?.map(u64::from).ok_or_else(|| {
+        refuse(
+            key,
+            &format!("{layers} layers are present and this value is not stated"),
+            "looked_in=text_config,root",
+        )
+    })
+}
+
+fn product(a: u64, b: u64) -> Option<u64> {
+    a.checked_mul(b)
+}
+
+/// Gated delta: the recurrent matrix `Hv * Dk * Dv` plus the convolution
+/// history `(K - 1) * (2 * Hk * Dk + Hv * Dv)`.
+fn gated_delta_elems(c: &Cfg) -> Result<u64, OmError> {
+    let layers = "linear-attention";
+    let hk = needed(c, "linear_num_key_heads", layers)?;
+    let hv = needed(c, "linear_num_value_heads", layers)?;
+    let dk = needed(c, "linear_key_head_dim", layers)?;
+    let dv = needed(c, "linear_value_head_dim", layers)?;
+    let k = needed(c, "linear_conv_kernel_dim", layers)?;
+    if k == 0 {
+        return Err(refuse(
+            "linear_conv_kernel_dim",
+            "must be at least 1",
+            "linear_conv_kernel_dim=0",
+        ));
+    }
+    let size = || -> Option<u64> {
+        let matrix = product(product(hv, dk)?, dv)?;
+        let history = product(k - 1, product(2 * hk, dk)?.checked_add(product(hv, dv)?)?)?;
+        matrix.checked_add(history)
+    };
+    size().ok_or_else(|| {
+        refuse(
+            "linear_num_value_heads",
+            "the gated-delta state size does not fit 64 bits",
+            format!(
+                "linear_num_key_heads={hk}, linear_num_value_heads={hv}, linear_key_head_dim={dk}, \
+                 linear_value_head_dim={dv}, linear_conv_kernel_dim={k}"
+            ),
+        )
+    })
+}
+
+/// Mamba2 (the source: nemotron_h.py `NemotronHMamba2Mixer`): the state
+/// `H * P * N` plus the convolution history `(K - 1) * (H * P + 2 * G * N)`.
+fn mamba2_elems(c: &Cfg) -> Result<u64, OmError> {
+    let layers = "Mamba2";
+    let h = needed(c, "mamba_num_heads", layers)?;
+    let p = needed(c, "mamba_head_dim", layers)?;
+    let n = needed(c, "ssm_state_size", layers)?;
+    let g = needed(c, "n_groups", layers)?;
+    let k = needed(c, "conv_kernel", layers)?;
+    if k == 0 {
+        return Err(refuse("conv_kernel", "must be at least 1", "conv_kernel=0"));
+    }
+    if g == 0 || !h.is_multiple_of(g) {
+        return Err(refuse(
+            "n_groups",
+            "must be above zero and divide mamba_num_heads",
+            format!("n_groups={g}, mamba_num_heads={h}"),
+        ));
+    }
+    let size = || -> Option<u64> {
+        let state = product(product(h, p)?, n)?;
+        let history = product(k - 1, product(h, p)?.checked_add(product(2 * g, n)?)?)?;
+        state.checked_add(history)
+    };
+    size().ok_or_else(|| {
+        refuse(
+            "mamba_num_heads",
+            "the Mamba2 state size does not fit 64 bits",
+            format!(
+                "mamba_num_heads={h}, mamba_head_dim={p}, ssm_state_size={n}, n_groups={g}, \
+                 conv_kernel={k}"
+            ),
+        )
+    })
+}
+
+// ---------------------------------------------------------------------------
+// What cannot be represented.
+// ---------------------------------------------------------------------------
+
+/// Fields of position schemes this build does not read. Their presence is
+/// refused by name: the source ignored them and described the model as
+/// rotary (audit finding D9). The list is the audit's and is not complete.
+const OTHER_POSITION_FIELDS: &[(&str, &str)] = &[
+    (
+        "rotary_pct",
+        "partial rotation under another family's field name is not read; the names read are \
+         partial_rotary_factor and rope_theta",
+    ),
+    (
+        "rotary_emb_base",
+        "a rotary base under another family's field name is not read; the names read are \
+         rope_theta and partial_rotary_factor",
+    ),
+];
+
+fn reject_unrepresentable(c: &Cfg) -> Result<(), OmError> {
+    let archs: Vec<&str> = match present(c.root, "architectures") {
+        Some(v) => strings("architectures", as_array("architectures", v)?)?,
+        None => Vec::new(),
+    };
+    if archs.is_empty() {
+        return Err(refuse(
+            "architectures",
+            "required to confirm a causal decoder, and the configuration names none",
+            "looked_in=root",
+        ));
+    }
+    if !archs
+        .iter()
+        .any(|a| a.ends_with("ForCausalLM") || a.ends_with("ForConditionalGeneration"))
+    {
+        return Err(refuse(
+            "architectures",
+            "not a causal language model (an encoder or an embedding head)",
+            format!(
+                "architectures={archs:?}, accepted_endings=ForCausalLM|ForConditionalGeneration"
+            ),
+        ));
+    }
+    if c.bool_opt("is_decoder")? == Some(false) {
+        return Err(refuse(
+            "is_decoder",
+            "an encoder is not representable",
+            "is_decoder=false",
+        ));
+    }
+    if c.bool_opt("is_encoder_decoder")? == Some(true) {
+        return Err(refuse(
+            "is_encoder_decoder",
+            "an encoder-decoder model is not representable",
+            "is_encoder_decoder=true",
+        ));
+    }
+    if c.bool_opt("attention_k_eq_v")? == Some(true) {
+        return Err(refuse(
+            "attention_k_eq_v",
+            "keys reused as values are not representable",
+            "attention_k_eq_v=true",
+        ));
+    }
+    for key in ["mamba_d_state", "state_size", "d_state", "mamba_expand"] {
+        if let Some(v) = c.get(key) {
+            return Err(refuse(
+                key,
+                "an SSM layout other than Mamba2 as in Nemotron-H is not representable",
+                format!("{key}={}", show(v)),
+            ));
+        }
+    }
+    if c.bool_opt("use_sliding_window")? == Some(true) && c.get("layer_types").is_none() {
+        return Err(refuse(
+            "use_sliding_window",
+            "a sliding window without per-layer layer_types is not representable",
+            "use_sliding_window=true, looked_for=layer_types",
+        ));
+    }
+    for (key, why) in OTHER_POSITION_FIELDS {
+        if let Some(v) = c.get(key) {
+            return Err(refuse(key, why, format!("{key}={}", show(v))));
+        }
+    }
+    if let Some(v) = c.get("alibi") {
+        if as_bool("alibi", v)? {
+            return Err(refuse(
+                "alibi",
+                "attention-bias positions are not representable",
+                "alibi=true",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Discovery.
+// ---------------------------------------------------------------------------
+
+fn positive(key: &str, value: u32, index: usize) -> Result<(), OmError> {
+    if value == 0 {
+        return Err(refuse(
+            key,
+            "must be above zero for an attention layer",
+            format!("{key}=0, layer={index}"),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
+    let root = parse(json)?;
+    let c = Cfg::of(&root)?;
+    reject_unrepresentable(&c)?;
+
+    // The text configuration's model type first (gemma4_text), then the root's.
+    let model_type = c.str_opt("model_type")?;
+    let root_type = present(c.root, "model_type")
+        .map(|v| as_str("model_type", v))
+        .transpose()?;
+    let Some(named_type) = model_type else {
+        return Err(refuse(
+            "model_type",
+            "required to look up what the family's reference code adds, and the configuration \
+             does not state it",
+            "looked_in=text_config,root",
+        ));
+    };
+    let (family, is_listed) = description_family(model_type, root_type);
+    let family_note = FamilyNote {
+        model_type: named_type.to_string(),
+        status: if is_listed {
+            FamilyStatus::Listed
+        } else {
+            FamilyStatus::Unlisted
+        },
+        read_from: family.map(|f| f.read_from),
+    };
+    let convention: Option<&DescriptionFamily> = family.filter(|f| !f.adds_nothing());
+
+    let n_layers = c.u32_req("num_hidden_layers")?;
+    if n_layers == 0 || n_layers > MAX_LAYERS {
+        return Err(refuse(
+            "num_hidden_layers",
+            "must be at least 1 and at most this build's limit",
+            format!("num_hidden_layers={n_layers}, limit={MAX_LAYERS}"),
+        ));
+    }
+    let n = n_layers as usize;
+    let hidden_size = c.u32_req("hidden_size")?;
+    let vocab_size = c.u32_req("vocab_size")?;
+    if hidden_size == 0 || vocab_size == 0 {
+        return Err(refuse(
+            "hidden_size",
+            "hidden_size and vocab_size must be at least 1",
+            format!("hidden_size={hidden_size}, vocab_size={vocab_size}"),
+        ));
+    }
+    let blocks = pattern(&c, n)?;
+    let has_attention = blocks.iter().any(|b| b.is_attention());
+
+    // Attention geometry.
+    let q_heads = if has_attention {
+        c.u32_req("num_attention_heads")?
+    } else {
+        0
+    };
+    let kv_heads = c.u32_opt("num_key_value_heads")?.unwrap_or(q_heads);
+    let global_kv = c.u32_opt("num_global_key_value_heads")?;
+    let head_dim = match c.u32_opt("head_dim")? {
+        Some(d) => d,
+        None if has_attention => {
+            if q_heads == 0 || !hidden_size.is_multiple_of(q_heads) {
+                return Err(refuse(
+                    "head_dim",
+                    "not stated, and hidden_size is not divisible by num_attention_heads",
+                    format!("hidden_size={hidden_size}, num_attention_heads={q_heads}"),
+                ));
+            }
+            hidden_size / q_heads
+        }
+        None => 0,
+    };
+    let global_head_dim = c.u32_opt("global_head_dim")?;
+    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
+    let (q_scale, q_scale_origin) = match convention.and_then(|f| f.q_scale_field) {
+        Some((field, default)) => match c.f64_opt(field)? {
+            Some(stated) => (stated, Some((field, Origin::Stated))),
+            None => (default, Some((field, Origin::ReferenceDefault))),
+        },
+        None => (1.0, None),
+    };
+    if !(q_scale.is_finite() && q_scale > 0.0) {
+        let field = q_scale_origin.map_or("attention scale", |(f, _)| f);
+        return Err(refuse(
+            field,
+            "the query scale must be finite and above zero",
+            format!("{field}={q_scale}"),
+        ));
+    }
+
+    // Feed-forward kinds.
+    let n_experts = ["num_experts", "num_local_experts", "n_routed_experts"]
+        .iter()
+        .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
+        .transpose()?
+        .unwrap_or(0);
+    let mut mlp_only = vec![false; n];
+    if let Some(v) = c.get("mlp_only_layers") {
+        let field = "mlp_only_layers";
+        for (i, item) in as_array(field, v)?.iter().enumerate() {
+            let layer = as_u32(&format!("{field}[{i}]"), item)? as usize;
+            if layer >= n {
+                return Err(refuse(
+                    &format!("{field}[{i}]"),
+                    "names a layer the model does not have",
+                    format!("layer={layer}, num_hidden_layers={n}"),
+                ));
+            }
+            mlp_only[layer] = true;
+        }
+    }
+    // Nemotron-H blocks are mixer-only or feed-forward-only.
+    let hybrid = c.get("hybrid_override_pattern").is_some() || c.get("layers_block_type").is_some();
+    let ffn_beside_mixer = |i: usize| -> FfnKind {
+        if hybrid {
+            FfnKind::None
+        } else if n_experts > 0 && !mlp_only[i] {
+            FfnKind::Moe
+        } else {
+            FfnKind::Dense
+        }
+    };
+
+    // Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
+    // last M layers read the K/V of the last earlier layer of the same type.
+    let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
+    if shared >= n && shared > 0 {
+        return Err(refuse(
+            "num_kv_shared_layers",
+            "must be below num_hidden_layers",
+            format!("num_kv_shared_layers={shared}, num_hidden_layers={n}"),
+        ));
+    }
+    let first_shared = n - shared;
+
+    let attention_nope = convention.is_some_and(|f| f.attention_nope);
+    let marks = if has_attention && !attention_nope {
+        markers(&c, n)?
+    } else {
+        Markers::None
+    };
+    // Each state size is one number per model; it is computed when the first
+    // layer of its kind is met, so a model without such layers never reads
+    // the fields.
+    let mut gated_delta: Option<u64> = None;
+    let mut mamba2: Option<u64> = None;
+
+    let mut layers = Vec::with_capacity(n);
+    for (i, &block) in blocks.iter().enumerate() {
+        let layer = match block {
+            Block::Full | Block::Sliding => {
+                let span = if block == Block::Sliding {
+                    if window == 0 {
+                        return Err(refuse(
+                            "sliding_window",
+                            "a layer is sliding attention and no window above zero is stated",
+                            format!("layer={i}, sliding_window={window}"),
+                        ));
+                    }
+                    Span::Sliding { window }
+                } else {
+                    Span::Global
+                };
+                let (kv_key, layer_kv, dim_key, layer_dim) = if block == Block::Full {
+                    (
+                        global_kv.map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
+                        global_kv.unwrap_or(kv_heads),
+                        global_head_dim.map_or("head_dim", |_| "global_head_dim"),
+                        global_head_dim.unwrap_or(head_dim),
+                    )
+                } else {
+                    ("num_key_value_heads", kv_heads, "head_dim", head_dim)
+                };
+                positive("num_attention_heads", q_heads, i)?;
+                positive(kv_key, layer_kv, i)?;
+                positive(dim_key, layer_dim, i)?;
+                if !q_heads.is_multiple_of(layer_kv) {
+                    return Err(refuse(
+                        "num_attention_heads",
+                        &format!("must be a positive multiple of {kv_key}"),
+                        format!("num_attention_heads={q_heads}, {kv_key}={layer_kv}, layer={i}"),
+                    ));
+                }
+                let scale = match convention.and_then(|f| f.attn_scale) {
+                    Some(fixed) => fixed,
+                    None => (q_scale / f64::from(layer_dim).sqrt()) as f32,
+                };
+                let marked_free = match &marks {
+                    Markers::None => false,
+                    Markers::Free(free) => free[i],
+                    Markers::Theta(theta) => theta[i] == 0.0,
+                };
+                let position = if attention_nope || marked_free {
+                    Position::None
+                } else {
+                    let (position, theta) = rotary(&c, block, i, layer_dim)?;
+                    if let Markers::Theta(per_layer) = &marks {
+                        if per_layer[i] != theta {
+                            return Err(refuse(
+                                &format!("layer_rope_theta[{i}]"),
+                                "a per-layer rotary base that differs from the base the other \
+                                 fields give is not read",
+                                format!("layer_rope_theta={}, rope_theta={theta}", per_layer[i]),
+                            ));
+                        }
+                    }
+                    position
+                };
+                let kv_source = if i >= first_shared {
+                    let source = (0..first_shared)
+                        .rev()
+                        .find(|&j| blocks[j] == block)
+                        .ok_or_else(|| {
+                            refuse(
+                                "num_kv_shared_layers",
+                                "a layer shares K/V and no earlier layer of its type owns any",
+                                format!(
+                                    "layer={i}, layer_type={}, first_shared_layer={first_shared}",
+                                    block.type_name()
+                                ),
+                            )
+                        })?;
+                    Some(source as u32)
+                } else {
+                    None
+                };
+                LayerDescription {
+                    mixer: Mixer::Attention(Attention {
+                        span,
+                        q_heads,
+                        kv_heads: layer_kv,
+                        head_dim: layer_dim,
+                        scale,
+                        position,
+                        kv_source,
+                    }),
+                    ffn: ffn_beside_mixer(i),
+                }
+            }
+            Block::GatedDelta => {
+                let state_elems = match gated_delta {
+                    Some(elems) => elems,
+                    None => *gated_delta.insert(gated_delta_elems(&c)?),
+                };
+                LayerDescription {
+                    mixer: Mixer::GatedDelta { state_elems },
+                    ffn: ffn_beside_mixer(i),
+                }
+            }
+            Block::Mamba2 => {
+                let state_elems = match mamba2 {
+                    Some(elems) => elems,
+                    None => *mamba2.insert(mamba2_elems(&c)?),
+                };
+                LayerDescription {
+                    mixer: Mixer::Mamba2 { state_elems },
+                    ffn: ffn_beside_mixer(i),
+                }
+            }
+            Block::MlpDense => LayerDescription {
+                mixer: Mixer::None,
+                ffn: FfnKind::Dense,
+            },
+            Block::MlpMoe => LayerDescription {
+                mixer: Mixer::None,
+                ffn: FfnKind::Moe,
+            },
+        };
+        layers.push(layer);
+    }
+
+    let stated_dtype = match c.str_opt("torch_dtype")? {
+        Some(name) => Some(("torch_dtype", name)),
+        None => c.str_opt("dtype")?.map(|name| ("dtype", name)),
+    };
+    let dtype = match stated_dtype {
+        None => None,
+        Some((_, "bfloat16")) => Some(Dtype::Bf16),
+        Some((_, "float16")) => Some(Dtype::F16),
+        Some((_, "float32")) => Some(Dtype::F32),
+        Some((key, other)) => {
+            return Err(refuse(
+                key,
+                "an element type this build does not know",
+                format!("{key}={other:?}, known=bfloat16|float16|float32"),
+            ))
+        }
+    };
+
+    let mut conventions = Vec::new();
+    if has_attention {
+        if let Some(f) = convention {
+            if f.attn_scale.is_some() {
+                conventions.push(Convention::UnitAttentionScale);
+            }
+            if f.attention_nope {
+                conventions.push(Convention::PositionFreeAttention);
+            }
+            if let Some((_, factor)) = q_scale_origin {
+                conventions.push(Convention::QueryScale { factor });
+            }
+        }
+    }
+
+    let description = ModelDescription {
+        layers,
+        hidden_size,
+        vocab_size,
+        dtype,
+        family: family_note.status,
+        conventions,
+        tppe: None,
+        injections: Vec::new(),
+        feature_levels: 0,
+    };
+    description.validate()?;
+    Ok(Described {
+        description,
+        family: family_note,
+    })
+}
+
+/// Read a checkpoint configuration (`config.json` text) into the typed
+/// description.
+pub fn from_config_json(json: &str) -> Result<ModelDescription, OmError> {
+    describe(json).map(|d| d.description)
+}
+
+/// What discovery knows about the family a configuration names.
+pub fn family_of(json: &str) -> Result<FamilyNote, OmError> {
+    describe(json).map(|d| d.family)
+}

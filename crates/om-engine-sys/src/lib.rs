@@ -1,14 +1,25 @@
 //! C ABI bindings to `native/rt` (ONE_MIND.md §3.3).
 //!
-//! This slice binds the hardware probe (§3.4.3): `rt_substrate_describe` and
+//! Two slices are here.
+//!
+//! The hardware probe (§3.4.3): `rt_substrate_describe` and
 //! `rt_accel_describe`. [`describe`] and [`describe_accelerator`] run them on
 //! the machine the process is on and return the typed records
-//! AtomaIntelligence reads (§3.4.4). The engine shell is not bound yet
-//! (packets P2-04 and P2-06).
+//! AtomaIntelligence reads (§3.4.4).
+//!
+//! The descriptors a model is attached with: [`abi`] mirrors the header's
+//! model and weights structs, [`raw`] builds the C model descriptor from a
+//! typed [`om_ir::model::ModelDescription`], and [`weights`] holds the
+//! weights descriptor and its C form. Nothing calls the engine with them yet:
+//! the engine shell is not bound (packets P2-04 and P2-06).
 //!
 //! Nothing is guessed on the way through: an operating system or CPU
 //! architecture the probe cannot name, or a missing core count or memory
 //! size, is refused with the probe's own values in the message.
+
+pub mod abi;
+pub mod raw;
+pub mod weights;
 
 use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backends, Os, Substrate};
 use om_ir::{HoleId, OmError};
@@ -99,6 +110,23 @@ mod ffi {
     extern "C" {
         fn rt_substrate_describe(out: *mut RtSubstrate, err: *mut RtError) -> i32;
         fn rt_accel_describe(out: *mut RtAccel, err: *mut RtError) -> i32;
+        /// `native/abi_layout.cpp`.
+        fn om_abi_layout(out: *mut u32, capacity: u32, version: *mut u32) -> u32;
+    }
+
+    /// The header's ABI version and its layout list (field offsets and
+    /// struct sizes) as the C++ compiler produced them.
+    pub(crate) fn abi_layout() -> (u32, Vec<u32>) {
+        let mut version = 0u32;
+        // SAFETY: a null `out` with capacity 0 is the documented way to ask
+        // for the count alone; `version` is a live, writable u32.
+        let count = unsafe { om_abi_layout(std::ptr::null_mut(), 0, &mut version) };
+        let mut out = vec![0u32; count as usize];
+        // SAFETY: `out` holds exactly `count` writable u32 values and the
+        // callee writes at most `capacity` of them; it keeps no pointer.
+        let again = unsafe { om_abi_layout(out.as_mut_ptr(), count, &mut version) };
+        out.truncate(again.min(count) as usize);
+        (version, out)
     }
 
     /// Text of a C buffer up to its first NUL, or all of it if none is there.

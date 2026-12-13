@@ -198,3 +198,56 @@ repository yet) reads tensors itself and so reads the same header in C++. Whethe
 should take the header from Rust instead is a question for that component's intake.
 
 TypeScript: no part. Discovery runs once at attach, on the engine's side of the process.
+
+--------------------------------------------------------------------------------------------------
+AMENDMENT 2026-12-13  Found while rebuilding (stage I7). Same author as the audit; R15 owed.
+--------------------------------------------------------------------------------------------------
+Four more findings and one correction of this audit. None of the four has a probe on the unchanged
+source yet: D23 and D24 get one with the parity work (I8), and D21 and D22 are read from the
+source's code and will show in the side-by-side trace. Each is fixed in the refactor and has a test
+with the full refusal text (crates/om-discover/tests/refusals.rs and tests/checkpoint_dir.rs).
+
+D21 S2  FIX-I7          A configuration that names no family is read as a family with nothing to
+                 add. `c.str_opt("model_type").unwrap_or("")` (line 584) turns a missing
+                 model_type into "", and family_convention("") is the default. A model whose
+                 reference code scales attention or skips positions would be described without
+                 that, with no error. Refactor: a missing model_type is refused; a stated one that
+                 is not in the table is accepted and marked Unlisted on the family note.
+D22 S2  FIX-I7          layer_rope_theta is read only for "is it zero" (layer_is_nope, line 478).
+                 A layer whose entry is a different nonzero base is rotated with the global base,
+                 with no error. Refactor: zero means no position scheme, as in the source; a
+                 nonzero entry that differs from the base in use is refused.
+D23 S2  FIX-I7          The state-size arithmetic can overflow. gated_delta_bytes and mamba2_bytes
+                 multiply three u32 values widened to u64 and then by 4 (from line 494): three
+                 factors near 2^32 pass 2^64. A debug build panics; a release build wraps and
+                 returns a small state size. Refactor: checked arithmetic, refused with every
+                 input named.
+D24 S2  FIX-I7          A weight file reached through a symbolic link is skipped. discover() tests
+                 `entry.metadata()?.is_file()` (lines 760 to 761), and DirEntry::metadata does not
+                 follow links. A checkpoint in the Hugging Face cache layout (a snapshot directory
+                 of links into blobs/) gets the fingerprint of a directory with no weights, so two
+                 different checkpoints with the same config.json get the same identity. Refactor:
+                 links are followed, the link's name and the target's size enter the fingerprint,
+                 and a link whose target is missing, or a non-file entry with the weight suffix,
+                 is refused.
+
+Correction. Section I3, "Failure modes", says "There is no panic path on input" and "Unchecked
+multiplications in the state formulas take u32 inputs widened to u64 and cannot overflow". Both
+sentences are wrong: see D23.
+
+Contract of the refactor as built. Three differences from the signatures listed under I3:
+  om_engine_sys::raw::RawModel::new(&ModelDescription, kv_dtype: Dtype, Option<&Path>, [u8; 32])
+      The element type of K/V pages and state is the caller's statement. The description's own
+      element type is absent when the configuration states none (D5), and the type the engine
+      stores is the kernel set's (rule AI-K3), so it cannot come from the description.
+  om_discover::Checkpoint { dir, description, family, manifest_fingerprint, shards }
+      `family` says whether the model type is listed and where its entry was read. `weight_bytes`
+      is not a field: tensor_bytes() and tensor_dtypes() compute it from the shard headers.
+  om_engine_sys::abi::verify_layout() -> Result<(), OmError>     (new)
+      Compares every field offset of the Rust mirror with the offsets the C++ compiler gives
+      rt_abi.h. I4 kept the mirror hand-written and pinned by size; sizes alone would pass two
+      equal-sized fields written in the wrong order.
+
+Added to the safetensors header checks beyond D12 (LIT-A-ADAPT-02): the tensors' byte ranges must
+cover the data after the header exactly, with no hole and no overlap. Not checked: a tensor's byte
+length against its shape and element type (no element-size table was read for this intake).

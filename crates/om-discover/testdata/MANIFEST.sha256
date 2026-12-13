@@ -1,0 +1,11 @@
+# Real checkpoint configurations (architecture fields only), unchanged copies.
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine, src/rt/testdata/
+# commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+# intake: IR-A-ADAPT-01 (ONE_MIND.md section 4.6); the same bytes as sandbox/discover/src/rt/testdata/
+# verify: cd crates/om-discover/testdata && grep -v '^#' MANIFEST.sha256 | sha256sum -c
+46d899cf97a2b2a9503c28429fbfebff47307df621fcc987c180e1d58099c279  bge_m3_encoder.json
+553e5b23248a34fc7426ef49ba97dde0cd55c9530b29f9277c1cf0d48e22b9c9  gemma4_e4b.json
+cf15e00bb1e2247ee7c4ff5ed36cb6ee07faabbb56a2c6bf4775e5b0f9d6c79f  muse_glimmer.json
+bb1530e537467645a6f0f5f94cd46d4ad7733277996f4e3991122ad733123ccf  nemotron_h_30b_a3b.json
+62946ccd0deacdac5ce822c62b1520aefe66ef0c663ce047d037d51e7ccc0adc  qwen3_6_moe_text_config.json
+1909c0280f55ae44f939a1eb7106e131969fcebd8a47e23ef5ec7f1ea70e63e0  qwq_32b_qwen2.json

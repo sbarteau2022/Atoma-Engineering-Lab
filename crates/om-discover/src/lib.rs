@@ -1,0 +1,31 @@
+//! Model discovery: a checkpoint's own files in, the typed model description
+//! out (ONE_MIND.md §3.2, §3.4.4).
+//!
+//! This is the one crate where a model's JSON enters the system. Nothing
+//! past it sees JSON: the description is `om_ir::model::ModelDescription`,
+//! the weights descriptor is `om_engine_sys::weights::WeightsDesc`.
+//!
+//! Provenance: rebuilt from `src/rt/discover.rs` in
+//! `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`; intake record
+//! IR-A-ADAPT-01 (ONE_MIND.md §4.6). The audit is
+//! `evidence/intake/discover/AUDIT.txt`; the parity evidence and the list of
+//! declared differences from the source are under
+//! `evidence/intake/discover/parity/`.
+//!
+//! Every refusal is `OmError::Refused` with the text
+//! `discover.<field>: <what is wrong> (<key>=<value>, ...)`. A value is never
+//! read as absent because its type is wrong, and nothing the checkpoint does
+//! not state is filled in without the description saying so.
+
+mod cfg;
+mod checkpoint;
+mod describe;
+mod family;
+pub mod safetensors;
+mod weights;
+
+pub use checkpoint::{
+    discover, identity_bytes, manifest_fingerprint, Checkpoint, DtypeTotal, Shard,
+};
+pub use describe::{family_of, from_config_json, FamilyNote};
+pub use weights::{discover_weights, weights_from_config};

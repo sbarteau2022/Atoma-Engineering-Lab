@@ -1,0 +1,510 @@
+//! The weights descriptor: what a real-weight executor needs beyond the
+//! layer geometry (`rt_weights_desc`), and its C form.
+//!
+//! Provenance: rebuilt from `WeightsDesc`, `QuantRule` and `RawWeightsDesc`
+//! in `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
+//! `src/rt/discover.rs`; intake record IR-A-ADAPT-01 (ONE_MIND.md §4.6).
+//!
+//! What changed from the source (audit findings D10, D14):
+//!
+//! - Geometry that belongs to a layer kind exists only when the checkpoint
+//!   has it ([`MoeGeometry`], [`GatedDeltaGeometry`]). The source held flat
+//!   integers and wrote zero for a value the configuration did not state.
+//! - Every value the checkpoint did not state carries that fact
+//!   ([`Supplied`]).
+//! - The header's own rules ("every geometry field > 0 when the
+//!   corresponding layer kind / mlp kind is present", the allowed
+//!   quantization widths) are checked against the model here
+//!   ([`WeightsDesc::check_against`]). The source left them to the engine.
+//!
+//! No executor in this repository reads weights yet, so nothing consumes the
+//! C form; it is built and tested so that the attach path (packet P2-06) has
+//! one checked way to make it.
+
+use crate::abi;
+use om_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
+use om_ir::OmError;
+use std::ffi::{c_char, CString};
+use std::path::PathBuf;
+
+/// How tensors are named inside the shards (`RT_TENSORS_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TensorNaming {
+    /// The standard safetensors hybrid-MoE layout described in `rt_abi.h`.
+    SafetensorsV1,
+}
+
+impl TensorNaming {
+    pub const fn code(self) -> u32 {
+        match self {
+            TensorNaming::SafetensorsV1 => abi::RT_TENSORS_SAFETENSORS_V1,
+        }
+    }
+}
+
+/// A per-module quantization override (`rt_quant_rule`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuantRule {
+    /// Full module path without `.weight`.
+    pub module: String,
+    pub group_size: u32,
+    pub bits: u32,
+}
+
+/// Sparse mixture-of-experts geometry. Present exactly when the checkpoint
+/// states an expert count above zero.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoeGeometry {
+    pub experts: u32,
+    pub top_k: u32,
+    /// Width of one expert. `None`: the configuration does not state it.
+    pub intermediate: Option<u32>,
+    /// Width of the shared expert. `None`: the configuration states none,
+    /// which the header writes as 0, "no shared expert".
+    pub shared_intermediate: Option<u32>,
+    pub norm_topk_prob: Supplied<bool>,
+}
+
+/// Gated-delta layer geometry. Present exactly when the checkpoint states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GatedDeltaGeometry {
+    pub key_heads: u32,
+    pub value_heads: u32,
+    pub key_dim: u32,
+    pub value_dim: u32,
+    pub conv_kernel: u32,
+}
+
+/// The typed form of `rt_weights_desc`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeightsDesc {
+    pub naming: TensorNaming,
+    /// Absolute shard paths, in name order.
+    pub shards: Vec<PathBuf>,
+    /// Tensor-name prefix, for example `language_model.`.
+    pub prefix: String,
+    /// Quantization of every module without a rule of its own.
+    pub quant_group_size: u32,
+    pub quant_bits: u32,
+    /// Sorted by module path.
+    pub quant_rules: Vec<QuantRule>,
+    pub norm_eps: Supplied<f32>,
+    /// `q_proj` also yields a per-head sigmoid gate.
+    pub attn_output_gate: Supplied<bool>,
+    /// RMS norm on q and k per head.
+    pub attn_qk_norm: Supplied<bool>,
+    pub moe: Option<MoeGeometry>,
+    pub gated_delta: Option<GatedDeltaGeometry>,
+    pub tie_embeddings: Supplied<bool>,
+}
+
+/// `rt_abi.h`: "quant bits in {2,3,4,5,6,8}, group in {32,64,128}".
+const QUANT_BITS: &[u32] = &[2, 3, 4, 5, 6, 8];
+const QUANT_GROUPS: &[u32] = &[32, 64, 128];
+
+fn check_quant(site: &str, group_size: u32, bits: u32) -> Result<(), OmError> {
+    if !QUANT_BITS.contains(&bits) || !QUANT_GROUPS.contains(&group_size) {
+        return Err(OmError::Refused(format!(
+            "weights.{site}: the engine reads affine quantization of 2, 3, 4, 5, 6 or 8 bits in \
+             groups of 32, 64 or 128 (bits={bits}, group_size={group_size})"
+        )));
+    }
+    Ok(())
+}
+
+impl WeightsDesc {
+    /// The header's rules for this descriptor, for the model it is to be
+    /// attached with. To be called before [`WeightsDesc::to_raw`] on the
+    /// attach path.
+    pub fn check_against(&self, model: &ModelDescription) -> Result<(), OmError> {
+        if self.shards.is_empty() {
+            return Err(OmError::Refused(
+                "weights.shards: no weight file to load (shards=0)".into(),
+            ));
+        }
+        check_quant("quant", self.quant_group_size, self.quant_bits)?;
+        for r in &self.quant_rules {
+            check_quant(&format!("quant_rules[{}]", r.module), r.group_size, r.bits)?;
+        }
+        let moe_layers = model
+            .layers
+            .iter()
+            .filter(|l| l.ffn == FfnKind::Moe)
+            .count();
+        if moe_layers > 0 {
+            let Some(moe) = &self.moe else {
+                return Err(OmError::Refused(format!(
+                    "weights.moe: the model has mixture-of-experts layers and the checkpoint \
+                     states no expert geometry (moe_layers={moe_layers})"
+                )));
+            };
+            if moe.experts == 0 || moe.top_k == 0 || moe.top_k > moe.experts {
+                return Err(OmError::Refused(format!(
+                    "weights.moe: the experts chosen per token must be between 1 and the expert \
+                     count (experts={}, top_k={})",
+                    moe.experts, moe.top_k
+                )));
+            }
+            match moe.intermediate {
+                Some(width) if width > 0 => {}
+                other => {
+                    return Err(OmError::Refused(format!(
+                        "weights.moe.intermediate: the model has mixture-of-experts layers and \
+                         the checkpoint does not state the width of an expert \
+                         (moe_intermediate_size={}, moe_layers={moe_layers})",
+                        other.map_or("not stated".to_string(), |w| w.to_string())
+                    )))
+                }
+            }
+        }
+        let gd_layers = model
+            .layers
+            .iter()
+            .filter(|l| l.kind() == LayerKind::GatedDelta)
+            .count();
+        if gd_layers > 0 {
+            let Some(g) = &self.gated_delta else {
+                return Err(OmError::Refused(format!(
+                    "weights.gated_delta: the model has gated-delta layers and the checkpoint \
+                     states no geometry for them (gated_delta_layers={gd_layers})"
+                )));
+            };
+            if g.key_heads == 0
+                || g.value_heads == 0
+                || g.key_dim == 0
+                || g.value_dim == 0
+                || g.conv_kernel == 0
+            {
+                return Err(OmError::Refused(format!(
+                    "weights.gated_delta: every geometry value must be above zero \
+                     (key_heads={}, value_heads={}, key_dim={}, value_dim={}, conv_kernel={})",
+                    g.key_heads, g.value_heads, g.key_dim, g.value_dim, g.conv_kernel
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Build the C form. Geometry of a layer kind the checkpoint does not
+    /// have is written as zero, which is how the header spells "absent".
+    pub fn to_raw(&self) -> Result<RawWeights, OmError> {
+        let cstring = |site: &str, bytes: Vec<u8>| -> Result<CString, OmError> {
+            CString::new(bytes).map_err(|e| {
+                OmError::Refused(format!(
+                    "weights.{site}: the text contains a NUL byte, which would end it early in C \
+                     (nul_at_byte={})",
+                    e.nul_position()
+                ))
+            })
+        };
+        let mut strings = Vec::with_capacity(self.shards.len() + self.quant_rules.len() + 1);
+        let mut shards: Vec<*const c_char> = Vec::with_capacity(self.shards.len());
+        for (i, path) in self.shards.iter().enumerate() {
+            #[cfg(unix)]
+            let bytes: Vec<u8> = {
+                use std::os::unix::ffi::OsStrExt;
+                path.as_os_str().as_bytes().to_vec()
+            };
+            #[cfg(not(unix))]
+            let bytes: Vec<u8> = path
+                .to_str()
+                .ok_or_else(|| {
+                    OmError::Refused(format!(
+                        "weights.shards[{i}]: the path is not UTF-8 and this platform has no \
+                         byte form for it (path={path:?})"
+                    ))
+                })?
+                .as_bytes()
+                .to_vec();
+            let s = cstring(&format!("shards[{i}]"), bytes)?;
+            shards.push(s.as_ptr());
+            strings.push(s);
+        }
+        let mut rules = Vec::with_capacity(self.quant_rules.len());
+        for (i, r) in self.quant_rules.iter().enumerate() {
+            let s = cstring(
+                &format!("quant_rules[{i}].module"),
+                r.module.clone().into_bytes(),
+            )?;
+            rules.push(abi::rt_quant_rule {
+                module: s.as_ptr(),
+                group_size: r.group_size,
+                bits: r.bits,
+            });
+            strings.push(s);
+        }
+        let prefix = cstring("prefix", self.prefix.clone().into_bytes())?;
+        let prefix_ptr = prefix.as_ptr();
+        strings.push(prefix);
+        let count = |what: &str, n: usize| -> Result<u32, OmError> {
+            u32::try_from(n).map_err(|_| {
+                OmError::Refused(format!(
+                    "weights.{what}: the count does not fit the header's 32-bit field (count={n})"
+                ))
+            })
+        };
+        let moe = self.moe.as_ref();
+        let gd = self.gated_delta.as_ref();
+        let desc = abi::rt_weights_desc {
+            abi_version: abi::RT_ABI_VERSION,
+            tensor_naming: self.naming.code(),
+            shard_count: count("shard_count", shards.len())?,
+            quant_rule_count: count("quant_rule_count", rules.len())?,
+            shards: if shards.is_empty() {
+                std::ptr::null()
+            } else {
+                shards.as_ptr()
+            },
+            quant_rules: if rules.is_empty() {
+                std::ptr::null()
+            } else {
+                rules.as_ptr()
+            },
+            prefix: prefix_ptr,
+            quant_group_size: self.quant_group_size,
+            quant_bits: self.quant_bits,
+            norm_eps: self.norm_eps.value,
+            attn_output_gate: u32::from(self.attn_output_gate.value),
+            attn_qk_norm: u32::from(self.attn_qk_norm.value),
+            moe_experts: moe.map_or(0, |m| m.experts),
+            moe_top_k: moe.map_or(0, |m| m.top_k),
+            moe_intermediate: moe.and_then(|m| m.intermediate).unwrap_or(0),
+            moe_shared_intermediate: moe.and_then(|m| m.shared_intermediate).unwrap_or(0),
+            moe_norm_topk_prob: moe.map_or(0, |m| u32::from(m.norm_topk_prob.value)),
+            gd_key_heads: gd.map_or(0, |g| g.key_heads),
+            gd_value_heads: gd.map_or(0, |g| g.value_heads),
+            gd_key_dim: gd.map_or(0, |g| g.key_dim),
+            gd_value_dim: gd.map_or(0, |g| g.value_dim),
+            gd_conv_kernel: gd.map_or(0, |g| g.conv_kernel),
+            tie_embeddings: u32::from(self.tie_embeddings.value),
+        };
+        Ok(RawWeights {
+            strings,
+            shards,
+            rules,
+            desc,
+        })
+    }
+}
+
+/// Owns everything an `rt_weights_desc` points at. The pointers target heap
+/// buffers, so moving this value leaves them valid.
+#[derive(Debug)]
+pub struct RawWeights {
+    strings: Vec<CString>,
+    shards: Vec<*const c_char>,
+    rules: Vec<abi::rt_quant_rule>,
+    desc: abi::rt_weights_desc,
+}
+
+impl RawWeights {
+    /// The descriptor. Its pointers borrow `self`.
+    pub fn raw(&self) -> &abi::rt_weights_desc {
+        &self.desc
+    }
+
+    /// The texts the descriptor points at, in order: every shard path, every
+    /// rule's module, then the prefix.
+    pub fn texts(&self) -> impl Iterator<Item = &[u8]> {
+        self.strings.iter().map(|c| c.to_bytes())
+    }
+
+    /// The rule array `raw().quant_rules` points at.
+    pub fn rules(&self) -> &[abi::rt_quant_rule] {
+        &self.rules
+    }
+
+    /// How many shard paths `raw().shards` points at.
+    pub fn shard_count(&self) -> usize {
+        self.shards.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use om_ir::model::{FamilyStatus, LayerDescription, Mixer};
+
+    fn desc() -> WeightsDesc {
+        WeightsDesc {
+            naming: TensorNaming::SafetensorsV1,
+            shards: vec![PathBuf::from("/ckpt/a.safetensors")],
+            prefix: "language_model.".into(),
+            quant_group_size: 64,
+            quant_bits: 4,
+            quant_rules: vec![QuantRule {
+                module: "language_model.model.layers.0.mlp.gate".into(),
+                group_size: 64,
+                bits: 8,
+            }],
+            norm_eps: Supplied::reference_default(1e-6),
+            attn_output_gate: Supplied::reference_default(true),
+            attn_qk_norm: Supplied::reference_default(true),
+            moe: Some(MoeGeometry {
+                experts: 256,
+                top_k: 8,
+                intermediate: Some(512),
+                shared_intermediate: None,
+                norm_topk_prob: Supplied::stated(true),
+            }),
+            gated_delta: Some(GatedDeltaGeometry {
+                key_heads: 16,
+                value_heads: 32,
+                key_dim: 128,
+                value_dim: 128,
+                conv_kernel: 4,
+            }),
+            tie_embeddings: Supplied::stated(false),
+        }
+    }
+
+    /// One gated-delta layer with a mixture-of-experts feed-forward.
+    fn hybrid_moe() -> ModelDescription {
+        ModelDescription {
+            layers: vec![LayerDescription {
+                mixer: Mixer::GatedDelta { state_elems: 448 },
+                ffn: FfnKind::Moe,
+            }],
+            hidden_size: 64,
+            vocab_size: 1000,
+            dtype: None,
+            family: FamilyStatus::Unlisted,
+            conventions: Vec::new(),
+            tppe: None,
+            injections: Vec::new(),
+            feature_levels: 0,
+        }
+    }
+
+    #[test]
+    fn the_c_form_carries_every_value_and_owns_its_text() {
+        let raw = desc().to_raw().unwrap();
+        let moved = raw; // heap buffers survive a move
+        let d = moved.raw();
+        assert_eq!((d.abi_version, d.tensor_naming), (3, 1));
+        assert_eq!((d.shard_count, d.quant_rule_count), (1, 1));
+        assert_eq!(
+            (d.quant_group_size, d.quant_bits, d.norm_eps),
+            (64, 4, 1e-6)
+        );
+        assert_eq!(
+            (d.attn_output_gate, d.attn_qk_norm, d.tie_embeddings),
+            (1, 1, 0)
+        );
+        assert_eq!(
+            (
+                d.moe_experts,
+                d.moe_top_k,
+                d.moe_intermediate,
+                d.moe_shared_intermediate,
+                d.moe_norm_topk_prob
+            ),
+            (256, 8, 512, 0, 1)
+        );
+        assert_eq!(
+            (
+                d.gd_key_heads,
+                d.gd_value_heads,
+                d.gd_key_dim,
+                d.gd_value_dim,
+                d.gd_conv_kernel
+            ),
+            (16, 32, 128, 128, 4)
+        );
+        let texts: Vec<&[u8]> = moved.texts().collect();
+        assert_eq!(
+            texts,
+            [
+                &b"/ckpt/a.safetensors"[..],
+                b"language_model.model.layers.0.mlp.gate",
+                b"language_model."
+            ]
+        );
+        assert_eq!(d.quant_rules, moved.rules().as_ptr());
+        assert_eq!(
+            (moved.rules()[0].group_size, moved.rules()[0].bits),
+            (64, 8)
+        );
+        assert_eq!(moved.shard_count(), 1);
+        assert!(!d.shards.is_null() && !d.prefix.is_null());
+    }
+
+    #[test]
+    fn geometry_the_checkpoint_does_not_have_is_zero_in_the_c_form() {
+        let mut w = desc();
+        w.moe = None;
+        w.gated_delta = None;
+        w.quant_rules.clear();
+        let raw = w.to_raw().unwrap();
+        let d = raw.raw();
+        assert_eq!(
+            (
+                d.moe_experts,
+                d.moe_top_k,
+                d.moe_intermediate,
+                d.moe_norm_topk_prob
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!((d.gd_key_heads, d.gd_conv_kernel), (0, 0));
+        assert!(d.quant_rules.is_null());
+    }
+
+    #[test]
+    fn the_header_s_rules_are_checked_against_the_model() {
+        let model = hybrid_moe();
+        desc().check_against(&model).unwrap();
+
+        let mut w = desc();
+        w.moe.as_mut().unwrap().intermediate = None;
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.moe.intermediate: the model has mixture-of-experts layers and the \
+             checkpoint does not state the width of an expert (moe_intermediate_size=not stated, \
+             moe_layers=1)"
+        );
+
+        let mut w = desc();
+        w.moe.as_mut().unwrap().top_k = 300;
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.moe: the experts chosen per token must be between 1 and the expert count \
+             (experts=256, top_k=300)"
+        );
+
+        let mut w = desc();
+        w.gated_delta = None;
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.gated_delta: the model has gated-delta layers and the checkpoint states no \
+             geometry for them (gated_delta_layers=1)"
+        );
+
+        let mut w = desc();
+        w.quant_rules[0].bits = 7;
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.quant_rules[language_model.model.layers.0.mlp.gate]: the engine reads \
+             affine quantization of 2, 3, 4, 5, 6 or 8 bits in groups of 32, 64 or 128 (bits=7, \
+             group_size=64)"
+        );
+
+        let mut w = desc();
+        w.shards.clear();
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.shards: no weight file to load (shards=0)"
+        );
+    }
+
+    #[test]
+    fn text_with_a_nul_is_refused() {
+        let mut w = desc();
+        w.prefix = "language\0model.".into();
+        assert_eq!(
+            w.to_raw().unwrap_err().to_string(),
+            "weights.prefix: the text contains a NUL byte, which would end it early in C \
+             (nul_at_byte=8)"
+        );
+    }
+}

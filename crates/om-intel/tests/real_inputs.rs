@@ -1,19 +1,20 @@
 //! AtomaIntelligence on real inputs (ONE_MIND.md §3.4.4, §0.4).
 //!
 //! Machines: the two hardware records this repository has measured.
-//! Models: five architectures whose layer facts the source engine reads from
-//! real checkpoint configs (`Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
-//! `src/rt/testdata/*.json`, asserted in `src/rt/discover.rs`). The facts are
-//! INHERITED: they are typed in here by hand until model discovery is ported
-//! (hole `H-DISCOVER-01`). No model in this file is made up. Two machine
-//! records are, and each is marked where it is built: the substrate class
-//! nobody has certified, and a two-core machine for the thread floor.
+//! Models: five architectures from real checkpoint configs
+//! (`Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`, `src/rt/testdata/*.json`).
+//! Their facts are typed by hand in `real_models/mod.rs`, and model discovery
+//! is tested to read exactly those facts from the same configurations
+//! (`crates/om-discover/tests/real_configs.rs`). No model in this file is
+//! made up. Two machine records are, and each is marked where it is built:
+//! the substrate class nobody has certified, and a two-core machine for the
+//! thread floor.
 
 use om_intel::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
     Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId, Style, PAGE_TOKENS,
 };
-use om_ir::model::{Dtype, FfnKind, LayerFacts, LayerKind, ModelFacts};
+use om_ir::model::{Dtype, LayerKind};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
 use om_ir::{HoleId, OmError};
 
@@ -51,109 +52,12 @@ fn cloud_x86() -> Substrate {
 
 // ------------------------------------------------------------------ models
 
-/// Qwen3.6-35B-A3B (`qwen3_6_moe_text_config.json`): 40 layers, every fourth
-/// is global attention (2 K/V heads of 256), the rest gated-delta with
-/// 548,864 state elements each; every feed-forward is a sparse MoE; bf16.
-fn qwen36() -> ModelFacts {
-    let layers = (0..40)
-        .map(|i| {
-            if (i + 1) % 4 == 0 {
-                LayerFacts::full_attention(FfnKind::Moe, 2, 256)
-            } else {
-                LayerFacts::gated_delta(FfnKind::Moe, 548_864)
-            }
-        })
-        .collect();
-    ModelFacts {
-        layers,
-        vocab_size: 248_320,
-        dtype: Dtype::Bf16,
-    }
-}
+mod real_models;
+use real_models::{gemma4_e4b, muse_glimmer, nemotron_h, qwen36, qwq_32b};
 
 /// Resident weights of the 4-bit Qwen3.6-35B-A3B checkpoint as the source
 /// states them: 18.63 GiB (`docs/RT_COMPLETION_PLAN.md`).
 const QWEN36_WEIGHTS: u64 = 20_003_810_181;
-
-/// Nemotron-H 30B (`nemotron_h_30b_a3b.json`): Mamba2 layers (542,720 state
-/// elements), six NoPE attention layers (2 K/V heads of 128) and MoE-only
-/// layers, in the config's own pattern string.
-fn nemotron_h() -> ModelFacts {
-    let layers = "MEMEM*EMEMEM*EMEMEM*EMEMEM*EMEMEM*EMEMEMEM*EMEMEMEME"
-        .chars()
-        .map(|c| match c {
-            'M' => LayerFacts::mamba2(FfnKind::None, 542_720),
-            '*' => LayerFacts::full_attention(FfnKind::None, 2, 128),
-            'E' => LayerFacts::mlp_only(FfnKind::Moe),
-            other => panic!("unexpected pattern character {other}"),
-        })
-        .collect();
-    ModelFacts {
-        layers,
-        vocab_size: 131_072,
-        dtype: Dtype::Bf16,
-    }
-}
-
-/// Gemma 4 E4B (`gemma4_e4b.json`): 42 layers in the pattern five sliding
-/// (window 512, 2 K/V heads of 256) then one global (2 K/V heads of 512);
-/// the last 18 layers read the pages of the last earlier layer of their kind.
-fn gemma4_e4b() -> ModelFacts {
-    let first_shared = 42 - 18;
-    let kind_at = |i: usize| (i + 1).is_multiple_of(6);
-    let mut layers: Vec<LayerFacts> = Vec::new();
-    for i in 0..42 {
-        let global = kind_at(i);
-        let own = if global {
-            LayerFacts::full_attention(FfnKind::Dense, 2, 512)
-        } else {
-            LayerFacts::sliding_attention(FfnKind::Dense, 2, 256, 512)
-        };
-        if i < first_shared {
-            layers.push(own);
-        } else {
-            let source = (0..first_shared)
-                .rev()
-                .find(|j| kind_at(*j) == global)
-                .expect("both kinds occur among the first 24 layers");
-            layers.push(own.reading(source as u32));
-        }
-    }
-    ModelFacts {
-        layers,
-        vocab_size: 262_144,
-        dtype: Dtype::Bf16,
-    }
-}
-
-/// Muse Glimmer (`muse_glimmer.json`): 52 layers, three sliding (window
-/// 2,048) then one global, all with 2 K/V heads of 128.
-fn muse_glimmer() -> ModelFacts {
-    let layers = (0..52)
-        .map(|i| {
-            if (i + 1) % 4 == 0 {
-                LayerFacts::full_attention(FfnKind::Dense, 2, 128)
-            } else {
-                LayerFacts::sliding_attention(FfnKind::Dense, 2, 128, 2_048)
-            }
-        })
-        .collect();
-    ModelFacts {
-        layers,
-        vocab_size: 202_048,
-        dtype: Dtype::Bf16,
-    }
-}
-
-/// QwQ-32B (`qwq_32b_qwen2.json`): 64 global-attention layers, 8 K/V heads
-/// of 128.
-fn qwq_32b() -> ModelFacts {
-    ModelFacts {
-        layers: vec![LayerFacts::full_attention(FfnKind::Dense, 8, 128); 64],
-        vocab_size: 152_064,
-        dtype: Dtype::Bf16,
-    }
-}
 
 fn verify(context_tokens: u32, budget: u64, reserve: u64) -> Operator {
     Operator {

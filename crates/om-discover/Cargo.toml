@@ -1,0 +1,17 @@
+[package]
+name = "om-discover"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Model discovery: reads a checkpoint's own files into the typed model description. The one place a model's JSON enters the system."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-engine-sys = { path = "../om-engine-sys" }
+serde = "1"
+serde_json = "1"
+sha2 = "0.10.9"

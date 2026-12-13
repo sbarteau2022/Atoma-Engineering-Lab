@@ -1,12 +1,21 @@
 //! Model facts: what selection and sizing read from a model (ONE_MIND.md §3.4.4).
 //!
 //! These mirror the fields of `rt_layer_desc` and `rt_model_desc` (ABI v3,
-//! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are
-//! produced by model discovery from a checkpoint (`om-discover`, packet
-//! P2-13, not built: hole `H-DISCOVER-01`). Position schemes and RoPE
-//! geometry are not carried here because no selection rule reads them yet.
+//! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
+//! view [`ModelDescription::facts`] gives of a full description, which model
+//! discovery (`om-discover`) reads from a checkpoint. Position schemes and
+//! RoPE geometry are in the description and not here because no selection
+//! rule reads them yet.
 
 use crate::OmError;
+
+mod description;
+
+pub use description::{
+    Attention, Convention, FamilyStatus, Injection, InjectionSite, LayerDescription, Mixer,
+    ModelDescription, Origin, Position, RopeLayout, RopeOrigin, RotaryPairs, Span, Supplied, Tppe,
+    TppeArm, TppeRadialLaw,
+};
 
 /// The mixer of one layer (`RT_LAYER_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -186,8 +195,9 @@ impl LayerFacts {
 pub struct ModelFacts {
     pub layers: Vec<LayerFacts>,
     pub vocab_size: u32,
-    /// Element type of the checkpoint's K/V and state.
-    pub dtype: Dtype,
+    /// The element type the checkpoint's configuration states. `None`: it
+    /// states none, and nothing is assumed in its place.
+    pub dtype: Option<Dtype>,
 }
 
 fn bad(i: usize, l: &LayerFacts, what: &str) -> OmError {
@@ -298,7 +308,7 @@ mod tests {
         ModelFacts {
             layers: vec![layer],
             vocab_size: 1000,
-            dtype: Dtype::F32,
+            dtype: Some(Dtype::F32),
         }
     }
 

@@ -1,6 +1,8 @@
 //! Compiles the part of `native/rt` this crate binds. Today that is the
-//! hardware probe alone (machine and accelerator); the engine shell joins
-//! when its binding is written (ONE_MIND.md §8.4, P2-04 and P2-06).
+//! hardware probe (machine and accelerator) and a report of how the compiler
+//! laid out the descriptors of `rt_abi.h`, which the Rust mirror is checked
+//! against; the engine shell joins when its binding is written
+//! (ONE_MIND.md §8.4, P2-04 and P2-06).
 
 use std::path::Path;
 
@@ -28,6 +30,9 @@ fn main() {
     native()
         .file(rt.join("rt_substrate.cpp"))
         .compile("om_rt_substrate");
+    let layout = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/abi_layout.cpp");
+    println!("cargo:rerun-if-changed={}", layout.display());
+    native().file(layout).compile("om_abi_layout");
     // On macOS the accelerator half of the hardware record is Objective-C++
     // over Metal, compiled on its own so its flag reaches no C++ file.
     // Everywhere else rt_substrate.cpp answers RT_UNSUPPORTED.

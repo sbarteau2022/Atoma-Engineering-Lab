@@ -378,6 +378,9 @@ pub fn size_memory(
 pub enum Note {
     /// K/V and state are stored in a different element type from the model's.
     StorageDiffers { model: Dtype, stored: Dtype },
+    /// The checkpoint's configuration states no element type, so the kernel
+    /// set's storage type could not be compared with it.
+    ModelDtypeUnstated { stored: Dtype },
     /// One page holds every attention layer's slot, so sliding layers keep
     /// K/V for every token. Past the window it is never read again.
     SlidingKvRetained {
@@ -403,6 +406,12 @@ impl fmt::Display for Note {
                 model.name(),
                 stored.name()
             ),
+            Note::ModelDtypeUnstated { stored } => write!(
+                f,
+                "the model states no element type: this kernel set stores {} and that could \
+                 not be compared with the checkpoint",
+                stored.name()
+            ),
             Note::SlidingKvRetained {
                 layers,
                 dead_bytes_per_sequence,
@@ -425,11 +434,13 @@ impl fmt::Display for Note {
 
 fn notes(model: &ModelFacts, storage: Dtype, op: &Operator) -> Vec<Note> {
     let mut out = Vec::new();
-    if model.dtype != storage {
-        out.push(Note::StorageDiffers {
-            model: model.dtype,
+    match model.dtype {
+        Some(stated) if stated != storage => out.push(Note::StorageDiffers {
+            model: stated,
             stored: storage,
-        });
+        }),
+        Some(_) => {}
+        None => out.push(Note::ModelDtypeUnstated { stored: storage }),
     }
     let mut layers = 0u32;
     let mut dead = 0u64;
