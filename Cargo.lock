@@ -325,6 +325,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-harness-mcp"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-ir",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "om-intel"
 version = "0.1.0"
 dependencies = [
@@ -335,6 +345,14 @@ dependencies = [
 [[package]]
 name = "om-ir"
 version = "0.1.0"
+
+[[package]]
+name = "om-regulator"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2",
+]
 
 [[package]]
 name = "om-sched"

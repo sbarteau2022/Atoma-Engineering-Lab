@@ -8,7 +8,9 @@
 //!   `om-harness-receipt` and its version.
 //! - **Judge definition digest**, scheme `om-harness-judge-v1`: SHA-256 of
 //!   [`JUDGE_DIGEST_SCHEME`], one 0x00 byte, then `JudgeKind::encode()`.
-//! - **Output digest**: SHA-256 of the output bytes, nothing added.
+//! - **Output digest**: SHA-256 of the output bytes, nothing added. For a tool
+//!   call the output bytes are the result bytes the executor received.
+//! - **Tool identity** and **argument digest**: see [`crate::tool`].
 
 use om_ir::harness::{Digest32, JudgeKind, Plan};
 use sha2::{Digest, Sha256};

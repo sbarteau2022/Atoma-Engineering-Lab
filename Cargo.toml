@@ -6,6 +6,8 @@ members = [
     "crates/om-discover",
     "crates/om-harness",
     "crates/om-sched",
+    "crates/om-harness-mcp",
+    "crates/om-regulator",
     "crates/om-transduce",
     "crates/om-server",
 ]

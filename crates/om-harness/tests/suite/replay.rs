@@ -6,7 +6,7 @@ use crate::common::*;
 use om_harness::{
     re_execute, replay, DeliverableStore, Difference, DirStore, Engine, Mismatch, ReceiptLog,
 };
-use om_ir::harness::{Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict};
+use om_ir::harness::{Action, Digest32, Ended, Outcome, Plan, ReceiptBody, Termination, Verdict};
 use om_ir::OmError;
 use std::fs;
 
@@ -108,13 +108,13 @@ fn replacing_a_verdict_byte_in_the_log_is_refused_naming_the_receipt() {
     let old = f.log.receipts()[1].body().clone();
     let mut new = old.clone();
     new.judges[0].verdict = Verdict::Fail;
-    let tampered = patch_body(&bytes, 1, &old, &new);
+    // Receipt 1 is the fourth entry of the chain (attempt, receipt, attempt,
+    // receipt, ...).
+    let tampered = patch_body(&bytes, 3, &old, &new);
     assert_ne!(tampered, bytes);
     let text = refusal(ReceiptLog::decode_verified(&tampered, f.log.head()).unwrap_err());
     assert!(
-        text.starts_with(
-            "harness.log: a receipt's digest is not the digest of its bytes (receipt=1,"
-        ),
+        text.starts_with("harness.log: an entry's digest is not the digest of its bytes (entry=3,"),
         "{text}"
     );
 }
@@ -124,20 +124,21 @@ fn truncating_a_log_at_a_frame_boundary_is_refused_against_the_head_the_caller_h
     let f = fixture("replay-truncate");
     let bytes = f.log.encode();
     let fr = frames(&bytes);
-    let cut = &bytes[..fr[1].end];
+    // Keep the first two receipts and the attempts before them.
+    let cut = &bytes[..fr[3].end];
     let text = refusal(ReceiptLog::decode_verified(cut, f.log.head()).unwrap_err());
     assert_eq!(
         text,
         format!(
             "harness.log: the log's head is not the head the caller holds \
-             (receipts=2, found_head={}, expected_head={})",
+             (entries=4, found_head={}, expected_head={})",
             f.log.receipts()[1].digest(),
             f.log.head()
         )
     );
     // Cut down to nothing but the header: also refused, at the head.
     let text = refusal(ReceiptLog::decode_verified(&bytes[..16], f.log.head()).unwrap_err());
-    assert!(text.contains("receipts=0"), "{text}");
+    assert!(text.contains("entries=0"), "{text}");
 }
 
 #[test]
@@ -145,15 +146,17 @@ fn swapping_two_receipts_is_refused_at_the_first_receipt_out_of_place() {
     let f = fixture("replay-swap");
     let bytes = f.log.encode();
     let fr = frames(&bytes);
-    let mut swapped = bytes[..fr[0].start].to_vec();
-    swapped.extend_from_slice(&bytes[fr[1].start..fr[1].end]);
-    swapped.extend_from_slice(&bytes[fr[0].start..fr[0].end]);
+    // Swap receipt 0 (frame 1) and receipt 1 (frame 3).
+    let mut swapped = bytes[..fr[1].start].to_vec();
+    swapped.extend_from_slice(&bytes[fr[3].start..fr[3].end]);
     swapped.extend_from_slice(&bytes[fr[2].start..fr[2].end]);
+    swapped.extend_from_slice(&bytes[fr[1].start..fr[1].end]);
+    swapped.extend_from_slice(&bytes[fr[4].start..]);
     assert_eq!(swapped.len(), bytes.len());
     let text = refusal(ReceiptLog::decode_verified(&swapped, f.log.head()).unwrap_err());
     assert_eq!(
         text,
-        "harness.log: a receipt's sequence number is not its position (receipt=0, seq=1)"
+        "harness.log: an entry's sequence number is not its position (entry=1, seq=3)"
     );
 }
 
@@ -162,12 +165,13 @@ fn dropping_a_receipt_from_the_middle_is_refused() {
     let f = fixture("replay-drop");
     let bytes = f.log.encode();
     let fr = frames(&bytes);
-    let mut dropped = bytes[..fr[1].start].to_vec();
-    dropped.extend_from_slice(&bytes[fr[2].start..fr[2].end]);
+    // Drop receipt 1 (frame 3), the fourth entry.
+    let mut dropped = bytes[..fr[3].start].to_vec();
+    dropped.extend_from_slice(&bytes[fr[4].start..]);
     let text = refusal(ReceiptLog::decode_verified(&dropped, f.log.head()).unwrap_err());
     assert_eq!(
         text,
-        "harness.log: a receipt's sequence number is not its position (receipt=1, seq=2)"
+        "harness.log: an entry's sequence number is not its position (entry=3, seq=4)"
     );
 }
 
@@ -249,7 +253,7 @@ fn a_rebuilt_log_that_flips_a_verdict_is_caught_with_the_judge_that_differs() {
 fn replaying_against_another_plan_says_every_receipt_is_for_a_different_plan() {
     let f = fixture("forged-plan");
     let mut packets = f.plan.packets().to_vec();
-    packets[0].command = program("/bin/echo", &["goodbye"]);
+    packets[0].action = Action::Process(program("/bin/echo", &["goodbye"]));
     let other = plan(packets);
     let report = replay(&other, &f.log, &f.store);
     let recorded = sha(&f.plan.encode());

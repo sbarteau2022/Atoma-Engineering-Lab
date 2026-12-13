@@ -31,7 +31,7 @@
 //! deadline without waiting for the pipe, and the output is what had arrived.
 
 use crate::sealed::Sealed;
-use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
+use om_ir::harness::{Budget, Command, Digest32, Ended, ToolCall, ToolId, MAX_WALL_MILLIS};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
@@ -68,15 +68,57 @@ pub struct Execution {
     pub output: Vec<u8>,
 }
 
-/// Something that runs a packet's command. Sealed; see the module docs.
+/// What an executor does for the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutorKind {
+    /// Runs process commands.
+    Process,
+    /// Makes tool calls.
+    Tools,
+}
+
+/// The bounds one tool call runs under: the least of what the packet and the
+/// capability allow. The engine computes them; the executor enforces them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallLimits {
+    /// The call is abandoned (and the executor's session ended) at this
+    /// deadline.
+    pub wall_millis: u64,
+    /// The most bytes of reply the executor may read for the call.
+    pub max_output_bytes: u64,
+}
+
+/// Something that runs a packet's action. Sealed; see the module docs.
 pub trait Executor: Sealed {
     /// A digest of everything about this executor that can change a result.
     /// Never all zero: that value is how a receipt says no executor ran.
     fn identity(&self) -> Digest32;
 
+    /// Whether this executor runs process commands or makes tool calls.
+    fn kind(&self) -> ExecutorKind;
+
     /// Runs `command` for at most `budget.wall_millis`. A command that ran and
     /// ended badly is an `Ok(Execution)`; `Err` means it could not be run.
+    /// An executor that makes tool calls refuses every command.
     fn execute(&self, command: &Command, budget: &Budget) -> Result<Execution, OmError>;
+
+    /// Whether this executor can make a call of `tool`. A process executor
+    /// offers none.
+    fn offers(&self, _tool: &ToolId) -> bool {
+        false
+    }
+
+    /// Makes the call under `limits`. `Ok` carries how it ended, one of
+    /// `ToolReturned`, `ToolFailed`, `TimedOut` or `OutputLimit`, and the
+    /// bytes the executor received as the result; `Err` means the call could
+    /// not be made or the other side broke the protocol. A process executor
+    /// refuses every tool call.
+    fn call_tool(&self, call: &ToolCall, _limits: &CallLimits) -> Result<Execution, OmError> {
+        Err(refuse(
+            "this executor makes no tool calls",
+            format!("tool={}", crate::tool::tool_label(&call.tool)),
+        ))
+    }
 }
 
 /// How a [`ProcessExecutor`] spawns processes.
@@ -191,6 +233,10 @@ impl Sealed for ProcessExecutor {}
 impl Executor for ProcessExecutor {
     fn identity(&self) -> Digest32 {
         self.identity
+    }
+
+    fn kind(&self) -> ExecutorKind {
+        ExecutorKind::Process
     }
 
     fn execute(&self, command: &Command, budget: &Budget) -> Result<Execution, OmError> {

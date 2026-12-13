@@ -5,7 +5,10 @@ use om_harness::{
     empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME, LOG_MAGIC,
     LOG_VERSION,
 };
-use om_ir::harness::{JudgeKind, PLAN_MAGIC, PLAN_VERSION, RECEIPT_MAGIC, RECEIPT_VERSION};
+use om_ir::harness::{
+    JudgeKind, ATTEMPT_MAGIC, ATTEMPT_VERSION, PLAN_MAGIC, PLAN_VERSION, RECEIPT_MAGIC,
+    RECEIPT_VERSION,
+};
 
 #[test]
 fn sha256_agrees_with_sha256sum_on_known_bytes() {
@@ -48,11 +51,13 @@ fn the_plan_digest_is_the_sha256_of_the_plan_encoding() {
 #[test]
 fn the_kind_tags_and_versions_are_the_ones_the_specification_names() {
     assert_eq!(PLAN_MAGIC, b"om-harness-plan");
-    assert_eq!(PLAN_VERSION, 1);
+    assert_eq!(PLAN_VERSION, 2);
     assert_eq!(RECEIPT_MAGIC, b"om-harness-receipt");
-    assert_eq!(RECEIPT_VERSION, 1);
+    assert_eq!(RECEIPT_VERSION, 2);
+    assert_eq!(ATTEMPT_MAGIC, b"om-harness-attempt");
+    assert_eq!(ATTEMPT_VERSION, 1);
     assert_eq!(LOG_MAGIC, b"om-harness-log");
-    assert_eq!(LOG_VERSION, 1);
+    assert_eq!(LOG_VERSION, 2);
     // A plan and a receipt cannot share a digest: their bytes start with
     // different kind tags.
     let plan = three_packet_plan();
