@@ -1,0 +1,8 @@
+# Intake stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine
+# commit: e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+# verify: cd metal4's parent path && shasum -a 256 -c MANIFEST.sha256 (skip comment lines)
+cfad0279c1b490c1ad335835f547427ae26f7c14725353486f83c079a6475796  native/rt/rt_metal4_tensorops.h
+43ebf892fb3c4d7259a103305bef5ed0dc6ef49a75c7b57195d4976775754523  native/rt/rt_metal4_tensorops.mm
+278b2ca3764d7f4c49e1941c27331cec9ee7d48ee5912ea11db2f53c62587703  native/rt/tests/bench_m4_splitkv_vs_sdpa.cpp
+05f5038694cdf8507f2b3e91914d4861276f4fe3b3b55b138909dd55c1b17881  native/rt/tests/run_m4_splitkv_bench.sh
