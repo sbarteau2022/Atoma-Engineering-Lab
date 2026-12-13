@@ -162,3 +162,26 @@ WHAT COMES NEXT
   PR-MLX-2, written by the reviewer, frozen before its first run, with a near-tie reading of gates 3
   and 6 fixed from the reference alone; PR-MLX-1 stays in the plan as a FAIL.
 - F1, F2 and F7 are fixed on the M1 before that run, F3 to F6 with them or recorded as owed.
+
+PART 3, 2026-12-13: submit/mlx-executor-refusals at d3de742 (findings F2 and F7 of part 2)
+Author: the engine thread's M1 side. Reviewer: the cloud side. Read: the whole code diff (rt_abi.h,
+rt_engine.cpp, rt_mlx_model_executor.{cpp,h}, the two native tests, the real-model test).
+VERDICT: accepted and merged. F7 closed: rt_engine_create_weighted checks its descriptors and then
+refuses in every build, naming rt_engine_create_mlx. F2 closed: a model with MoE layers is refused
+at construction; a step with draft tokens, embed spans or seeded sampling is refused for that
+sequence before the forward pass, each naming that no parity run covers it. The forward pass is
+unchanged. F1 waits for the typed paged kernel; F3 to F6 are owed.
+RUN BY THE REVIEWER, Linux, default features, merged tree: fmt and clippy clean; cargo test
+--workspace 1,131 passed, 0 failed, 22 ignored; 12 of 12 native suites, among them the new
+weights_without_stated_settings_are_refused in test_engine.
+NOT REPEATED (author's, M1): the MLX suites (6 of 6), the real-model tests (9 of 9), and parity
+runs 15 to 20, whose reports are byte-identical to runs 11 to 14: PR-MLX-1 is still a fail by the
+same checks, also with the typed paged kernel (runs 15 and 16, made on an uncommitted merge and
+marked so).
+ALSO IN THIS MERGE, by the reviewer: the example-build helpers of om-harness-mcp and
+om-harness-model now take the program's path from cargo's own report. The marker rule of f3938c6
+failed 131 tests on the M1 when the target directory had been created by a script and held no
+CACHEDIR.TAG. Reproduced and shown fixed on Linux with such a directory; not yet run on the M1.
+The four tests of the marker rule are removed with it, which is why the count is 1,131.
+The author counted 1,133 on the M1 where Linux gave 1,134 before this change; the one test that
+differs has not been identified.

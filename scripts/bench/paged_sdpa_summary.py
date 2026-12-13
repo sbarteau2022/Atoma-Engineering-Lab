@@ -21,7 +21,7 @@ import sys
 
 SEED = 20261213
 RESAMPLES = 10000
-MIN_ROUNDS = 30
+ROUNDS = 30
 DECODE_CTX = (1024, 4096, 8192, 16384, 32768)
 VERIFY_CTX = (4096, 8192, 16384, 32768)
 VERIFY_M = (2, 4, 8, 16)
@@ -64,8 +64,8 @@ def paired(cells, key, cand, base):
     rounds = sorted(arms[cand])
     if rounds != sorted(arms[base]) or rounds != list(range(len(rounds))):
         raise Bad(f"summary: arms do not hold the same rounds 0..n-1 (cell={key}, arms={cand},{base})")
-    if len(rounds) < MIN_ROUNDS:
-        raise Bad(f"summary: fewer than {MIN_ROUNDS} rounds (cell={key}, rounds={len(rounds)})")
+    if len(rounds) != ROUNDS:
+        raise Bad(f"summary: not exactly {ROUNDS} rounds (cell={key}, rounds={len(rounds)})")
     c = [arms[cand][i][0] for i in rounds]
     b = [arms[base][i][0] for i in rounds]
     kinds = {arms[cand][i][1:] for i in rounds}
@@ -74,8 +74,8 @@ def paired(cells, key, cand, base):
     return c, b, kinds.pop()
 
 
-def ratio_ci(num, den, rng):
-    """Median(num)/median(den), with a paired percentile bootstrap 95% interval."""
+def ratio_ci(num, den, rng, level):
+    """Median(num)/median(den), with a paired percentile bootstrap interval."""
     n = len(num)
     point = statistics.median(num) / statistics.median(den)
     rs = []
@@ -83,7 +83,8 @@ def ratio_ci(num, den, rng):
         idx = [rng.randrange(n) for _ in range(n)]
         rs.append(statistics.median([num[i] for i in idx]) / statistics.median([den[i] for i in idx]))
     rs.sort()
-    return point, rs[int(0.025 * RESAMPLES)], rs[int(0.975 * RESAMPLES) - 1]
+    tail = (1.0 - level) / 2.0
+    return point, rs[int(tail * RESAMPLES)], rs[int((1.0 - tail) * RESAMPLES) - 1]
 
 
 def q(v, p):
@@ -110,7 +111,7 @@ def main(argv):
         decode = {}
         for ctx in DECODE_CTX:
             a, b, (kind, blocks) = paired(cells, ("decode", ctx, 1), "A1_paged", "B_mlx_sdpa")
-            pt, lo, hi = ratio_ci(a, b, rng)
+            pt, lo, hi = ratio_ci(a, b, rng, 0.95)
             decode[ctx] = (lo, hi)
             print(f"  ctx={ctx} kind={kind} blocks={blocks} A1 {describe(a)} | B {describe(b)} | "
                   f"ratio={pt:.3f} ci95=[{lo:.3f}, {hi:.3f}]")
@@ -124,13 +125,13 @@ def main(argv):
                 best = None
                 for rr in RR:
                     v, s, (kind, blocks) = paired(cells, ("verify", ctx, m), f"V_rows_rr{rr}", f"S_seq_m1_rr{rr}")
-                    pt, lo, hi = ratio_ci(s, v, rng)
+                    pt, lo, hi = ratio_ci(s, v, rng, 0.99)
                     print(f"  ctx={ctx} M={m} rr={rr} blocks={blocks} V {describe(v)} | S {describe(s)} | "
-                          f"speedup={pt:.3f} ci95=[{lo:.3f}, {hi:.3f}]")
+                          f"speedup={pt:.3f} ci99=[{lo:.3f}, {hi:.3f}]")
                     if best is None or lo > best[1]:
                         best = (rr, lo, hi)
                 win = best[1] > 1.0
-                print(f"  ctx={ctx} M={m} band: {'WIN' if win else 'NO WIN'} (rr={best[0]}, ci95 lower={best[1]:.3f})")
+                print(f"  ctx={ctx} M={m} band: {'WIN' if win else 'NO WIN'} (rr={best[0]}, ci99 lower={best[1]:.3f})")
                 if ctx == 32768 and m == 8 and not win:
                     print("  kill rule met at ctx=32768 M=8: row sharing does not win on this machine")
         return 0
