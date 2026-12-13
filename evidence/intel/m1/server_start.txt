@@ -1,0 +1,4 @@
+om-server: machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+om-server: accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+om-server: edge_threads=6 [AI-T1 designed]
+om-server: listening on 127.0.0.1:4811 (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)

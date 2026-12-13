@@ -1,0 +1,124 @@
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded cc v1.14.0
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/crates/om-ir)
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling om-intel v0.1.0 (/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/crates/om-intel)
+   Compiling cc v1.14.0
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/crates/om-engine-sys)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/crates/om-server)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.05s
+     Running unittests src/lib.rs (target/debug/build/om-engine-sys/5d16c2897012c785/out/om_engine_sys-5d16c2897012c785)
+
+running 6 tests
+test tests::a_value_the_platform_did_not_report_is_none_not_zero ... ok
+test tests::the_m1_record_becomes_the_typed_record ... ok
+test tests::an_accelerator_record_keeps_unreported_values_as_none ... ok
+test tests::a_record_that_cannot_drive_selection_is_refused_with_its_values ... ok
+test tests::this_machine_is_identified ... ok
+test tests::this_machine_s_accelerator_is_reported_or_named_as_unprobed ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/build/om-intel/d24cd9a7f01ec4f9/out/om_intel-d24cd9a7f01ec4f9)
+
+running 1 test
+test rule::tests::rule_codes_are_unique_and_every_rule_has_a_statement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/real_inputs.rs (target/debug/build/om-intel/97e38b6c579e2b80/out/real_inputs-97e38b6c579e2b80)
+
+running 14 tests
+test a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers ... ok
+test a_substrate_class_with_no_parity_receipt_gets_no_kernel ... ok
+test an_input_nobody_supplied_is_the_hole_that_would_supply_it ... ok
+test a_sliding_model_reports_the_kv_it_keeps_past_the_window ... ok
+test contradictions_and_impossible_sizes_are_refused_with_their_values ... ok
+test an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages ... ok
+test kv_bytes_per_token_match_the_source_for_qwen36 ... ok
+test every_real_architecture_is_valid_and_classified ... ok
+test kv_per_token_of_the_other_real_models ... ok
+test serving_is_a_hole_on_every_machine_because_no_throughput_kernel_is_registered ... ok
+test the_capacity_rule_reproduces_the_source_envelope_and_corrects_it_by_one ... ok
+test the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers ... ok
+test the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled ... ok
+test threads_follow_the_core_count_and_never_reach_zero ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/om-ir/b33720bb49f280eb/out/om_ir-b33720bb49f280eb)
+
+running 7 tests
+test error::tests::hole_codes_are_unique_and_well_formed ... ok
+test model::tests::a_layer_that_reads_pages_must_name_an_earlier_owner_of_the_same_shape ... ok
+test substrate::tests::an_unknown_backend_bit_is_refused_with_its_value ... ok
+test model::tests::a_model_with_no_mixer_is_refused ... ok
+test model::tests::a_sliding_layer_without_a_window_is_refused_with_its_values ... ok
+test substrate::tests::the_record_prints_on_one_line ... ok
+test error::tests::a_hole_names_its_id_and_section ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/om-server/34b9ff666f0fe21b/out/om_server-34b9ff666f0fe21b)
+
+running 2 tests
+test intel::tests::the_three_accelerator_answers_stay_distinct_in_text_and_json ... ok
+test intel::tests::the_report_names_this_machine_its_kernel_sets_and_every_open_hole ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/main.rs (target/debug/build/om-server/7bd22bcce8ac9f5b/out/om_server-7bd22bcce8ac9f5b)
+
+running 1 test
+test tests::arguments_parse_and_bad_ones_say_what_is_wrong ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transport.rs (target/debug/build/om-server/d0eb82521234ecdf/out/transport-d0eb82521234ecdf)
+
+running 15 tests
+test an_engine_that_dies_mid_stream_ends_with_an_error_event ... ok
+test an_engine_refusal_becomes_a_status_not_a_broken_stream ... ok
+test first_token_reaches_the_client_before_the_engine_finishes ... ok
+test health_answers_on_http1_and_http2 ... ok
+test non_streaming_returns_one_json_document ... ok
+test a_client_that_leaves_cancels_its_request ... ok
+test a_full_engine_queue_is_429_and_a_stopped_engine_is_503 ... ok
+test no_engine_is_a_named_hole_not_a_fake_answer ... ok
+test bad_requests_get_specific_statuses ... ok
+test text_routes_are_the_tokenizer_hole ... ok
+test tokens_stream_in_order_as_sse ... ok
+test http2_multiplexes_many_streams_on_one_connection ... ok
+test engine_info_reports_the_machine_and_its_kernel_sets ... ok
+test shutdown_lets_an_open_stream_finish_and_refuses_new_connections ... ok
+test shutdown_reports_a_stream_that_outlives_the_drain_timeout ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+   Doc-tests om_engine_sys
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests om_intel
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests om_ir
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests om_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

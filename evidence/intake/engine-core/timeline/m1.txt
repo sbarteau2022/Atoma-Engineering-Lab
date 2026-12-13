@@ -1,21 +1,18 @@
-# Transcribed from the on-device run report (2026-12-12T22:45Z) on the owner's M1, build 46f5f86.
-# That run needed a compiler wrapper adding -Wno-unused-function because rt_substrate.cpp did not
-# compile on macOS as committed (audit F18, fixed after this run). The probe code is identical.
-# Regenerate on the Mac with: native/rt/tests/run_step_timeline.sh m1
-# machine: Apple M1, 8 logical cores (4 performance), 8 GB, macOS arm64, Apple clang 21.0.0
 probe: engine shell cost per decode step, CPU oracle executor (not model throughput)
-round=1 context=0 steps=199 exec=179333 finish=5625 receipt=4917 submit=1875 gap=17417 shell=7500
-round=1 context=1024 steps=199 exec=250167 finish=9375 receipt=6209 submit=4166 gap=12500 shell=13541
-round=1 context=8192 steps=199 exec=1047042 finish=37958 receipt=22917 submit=19458 gap=27541 shell=57416
-round=1 context=32768 steps=199 exec=4681042 finish=149750 receipt=87375 submit=74042 gap=88000 shell=223792
-round=2 context=0 steps=199 exec=84709 finish=2375 receipt=2125 submit=833 gap=4917 shell=3208
-round=2 context=1024 steps=199 exec=202500 finish=7250 receipt=4791 submit=3459 gap=8292 shell=10709
-round=2 context=8192 steps=199 exec=1043750 finish=38125 receipt=23000 submit=19542 gap=27250 shell=57667
-round=2 context=32768 steps=199 exec=4819667 finish=149125 receipt=86875 submit=73833 gap=87041 shell=222958
-round=3 context=0 steps=199 exec=84708 finish=2333 receipt=2084 submit=792 gap=4791 shell=3125
-round=3 context=1024 steps=199 exec=200166 finish=7250 receipt=4833 submit=3417 gap=7750 shell=10667
-round=3 context=8192 steps=199 exec=1046458 finish=38041 receipt=22958 submit=19458 gap=27792 shell=57499
-round=3 context=32768 steps=199 exec=4689209 finish=151750 receipt=87791 submit=75458 gap=89625 shell=227208
-# columns: median ns per step, page_tokens=16, one sequence. shell = finish + submit. (condensed from the report; full lines
-# also carried p99 and totals, kept on the device in evidence/intake/engine-core/timeline/m1.txt)
-substrate os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=1 known=15 cpu="Apple M1"
+date_utc: 2026-12-12T23:39:40Z
+repo_commit: c8c8062731dab6e843c77764ec9ca11a95919344aa628079597c8486bf36ea23
+compiler: Apple clang version 21.0.0 (clang-2100.4.1.1)  flags: -O2
+  substrate os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=1 known=15 cpu="Apple M1"
+  accel kind=1 unified_memory=1 working_set_bytes=5726633984 max_buffer_bytes=4294967296 known=7 name="Apple M1"
+round=1 context=0 page_tokens=16 block_table=13 steps=199  median_ns: exec=172042 finish=5875 receipt=4917 submit=1792 gap=14584 callback=2042  p99_ns: finish=13959 submit=11083 gap=35917  shell_per_step_ns=7667  totals: tokens=200 exec_ns=29718998 gap_ns=2662850 receipt_ns=880829
+round=1 context=1024 page_tokens=16 block_table=77 steps=199  median_ns: exec=244625 finish=8917 receipt=5958 submit=3916 gap=11292 callback=1250  p99_ns: finish=15000 submit=6667 gap=19334  shell_per_step_ns=12833  totals: tokens=200 exec_ns=49145958 gap_ns=2250417 receipt_ns=1224456
+round=1 context=8192 page_tokens=16 block_table=525 steps=199  median_ns: exec=1047625 finish=38125 receipt=23083 submit=19583 gap=26875 callback=1250  p99_ns: finish=42791 submit=22750 gap=45917  shell_per_step_ns=57708  totals: tokens=200 exec_ns=209989420 gap_ns=5500460 receipt_ns=4650497
+round=1 context=32768 page_tokens=16 block_table=2061 steps=199  median_ns: exec=4785500 finish=153500 receipt=87417 submit=78250 gap=89916 callback=2834  p99_ns: finish=180417 submit=230000 gap=282292  shell_per_step_ns=231750  totals: tokens=200 exec_ns=1041771123 gap_ns=18917622 receipt_ns=17831177
+round=2 context=0 page_tokens=16 block_table=13 steps=199  median_ns: exec=78542 finish=2334 receipt=2083 submit=750 gap=4625 callback=584  p99_ns: finish=4750 submit=2459 gap=22500  shell_per_step_ns=3084  totals: tokens=200 exec_ns=15872460 gap_ns=1076290 receipt_ns=419623
+round=2 context=1024 page_tokens=16 block_table=77 steps=199  median_ns: exec=202500 finish=7208 receipt=4792 submit=3375 gap=7542 callback=709  p99_ns: finish=9500 submit=5542 gap=23166  shell_per_step_ns=10583  totals: tokens=200 exec_ns=40219372 gap_ns=1672744 receipt_ns=957255
+round=2 context=8192 page_tokens=16 block_table=525 steps=199  median_ns: exec=1045167 finish=37916 receipt=22916 submit=19375 gap=27000 callback=1292  p99_ns: finish=43250 submit=21416 gap=40083  shell_per_step_ns=57291  totals: tokens=200 exec_ns=209401336 gap_ns=5439922 receipt_ns=4610993
+round=2 context=32768 page_tokens=16 block_table=2061 steps=199  median_ns: exec=4696500 finish=150500 receipt=87292 submit=74708 gap=85542 callback=2541  p99_ns: finish=164417 submit=83625 gap=104458  shell_per_step_ns=225208  totals: tokens=200 exec_ns=947994954 gap_ns=17329748 receipt_ns=17586802
+round=3 context=0 page_tokens=16 block_table=13 steps=199  median_ns: exec=80583 finish=2375 receipt=2125 submit=791 gap=4666 callback=625  p99_ns: finish=4584 submit=4541 gap=32958  shell_per_step_ns=3166  totals: tokens=200 exec_ns=16161215 gap_ns=1065123 receipt_ns=421168
+round=3 context=1024 page_tokens=16 block_table=77 steps=199  median_ns: exec=202167 finish=7209 receipt=4792 submit=3375 gap=7792 callback=750  p99_ns: finish=10083 submit=5250 gap=22042  shell_per_step_ns=10584  totals: tokens=200 exec_ns=40448418 gap_ns=1660338 receipt_ns=967928
+round=3 context=8192 page_tokens=16 block_table=525 steps=199  median_ns: exec=1045875 finish=38208 receipt=23125 submit=19542 gap=26958 callback=1250  p99_ns: finish=57667 submit=22958 gap=40584  shell_per_step_ns=57750  totals: tokens=200 exec_ns=209823880 gap_ns=5485744 receipt_ns=4692673
+round=3 context=32768 page_tokens=16 block_table=2061 steps=199  median_ns: exec=4794584 finish=149917 receipt=86708 submit=74833 gap=86334 callback=2750  p99_ns: finish=164542 submit=82208 gap=110084  shell_per_step_ns=224750  totals: tokens=200 exec_ns=965605632 gap_ns=17526168 receipt_ns=17566242
