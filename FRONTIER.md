@@ -4368,3 +4368,922 @@ repro         code not found; not reproduced by us
 conflicts     LIT-A-DET-14 finds integer de-quantization kernels are where true races live on CUDA, the opposite of this post's "quantized is deterministic" inference (different stack, so not a direct contradiction).
 read_by       Claude cloud session, 2026-12-12; page read in full
 ```
+
+---
+
+## A-ADAPT — Model identification and adaptation
+
+Scope (ONE_MIND.md §4.0.1): architecture discovery at load, per-model kernel and policy selection. Source component: engine `src/rt/discover.rs` (Rust-TS-Tokio-Inference-Engine @ `e2ef7dc524`, intake record IR-A-ADAPT-01). This aspect also bears on `crates/om-intel` (AtomaIntelligence, ONE_MIND.md §3.4.4), which is new code with no source component.
+
+### A-ADAPT.0 Search record (intake stage I5)
+
+| Field | Value |
+|---|---|
+| Read by | Claude (cloud session), 2026-12-12 and 2026-12-13 |
+| Date window | First posted 2024-05 to 2026-12, plus current vendor and project documentation |
+| Sources searched | arXiv (via web search), GitHub (ggml-org/llama.cpp, ggerganov/ggml, huggingface/safetensors, ml-explore/mlx-lm), docs.vllm.ai, vllm.ai blog, pytorch.org blog, docs.ollama.com, Apple developer documentation, MLX documentation, DeepWiki |
+| Query terms | LLM inference engine automatic configuration tuning; online adaptive serving parameters; hardware-aware inference configuration selection; GGUF metadata architecture keys; MLX wired limit recommended working set; vLLM model resolution architecture registry; llama.cpp `--fit` automatic GPU layers context; Ollama context length VRAM; mlx-lm model loading `model_type`; safetensors header format; hybrid Mamba-Transformer serving state memory; LLM serving performance prediction simulator |
+| How each source was read | The session's network policy blocks direct fetches, so every page was read through a fetch service. For long pages that service returns the first ~40k characters verbatim and a machine summary of the rest. A fact that comes only from such a summary is marked **‡** and must be checked against the page or PDF before it is used in any decision or cited anywhere. |
+| Fetch failures | Listed in A-ADAPT.5. No claim is taken from a page that was not read. |
+| Not reproduced | Nothing in this section has been reproduced by us. `repro` says so in every block. |
+| Overlap with other aspects | Scheduling of hybrid models is A-SCHED.7, prefix caching for them is A-PREFIX.4, unified-memory serving measurements are A-SCHED.8, and MLX and llama.cpp internals are A-MLX. Entries here are about how an engine learns what a model is, how it sizes itself to a machine, and how its parameters are chosen. |
+
+### A-ADAPT.1 What this repository already holds (for comparison only)
+
+Listed so each summary's `value_to_us` can be read against them. The first two are the source's; the rest are this repository's own records.
+
+| Id | Finding | Label | Where |
+|---|---|---|---|
+| D-1 | The source's discovery reads one `config.json` and emits one record per layer (mixer kind, feed-forward kind, window, head geometry, rotary parameters, page sharing, recurrent state bytes). It selects nothing. | INHERITED | `sandbox/discover/src/rt/discover.rs` |
+| D-2 | The audit of that file found 20 defects. The most common root is a missing or mistyped field read as a default: expert count, feed-forward-only layers, layer pattern, flags, element type, rotary type (findings D1 to D7, D9, D10). | MEASURED on the unchanged source by 11 probes | `evidence/intake/discover/AUDIT.txt` |
+| D-3 | The source has no selection layer. Its drivers fix pool and scheduler values by hand in each example. | INHERITED | ONE_MIND.md §3.4.4 |
+| D-4 | AtomaIntelligence resolves machine, model facts and operator statements into an activation by 19 rules. Memory values are exact arithmetic over the engine's fixed pools. No value is defaulted; a missing input answers a named hole. | DESIGNED; runs on two machines (R-006) | ONE_MIND.md §3.4.4, `crates/om-intel` |
+| D-5 | On the 8 GB M1, Metal recommends a working set of 5,726,633,984 B and allocates no single buffer above 4,294,967,296 B. | MEASURED (R-006, L20) | ONE_MIND.md §9 |
+| D-6 | A stepping recurrent sequence holds two state snapshots (L18). Sliding layers retain K/V they never read again: 70.3% of a sequence's K/V for Gemma 4 E4B at 32k (L19). | derived from the rules | ONE_MIND.md §3.4.4 |
+
+### A-ADAPT.2 State of the frontier in one table
+
+Required by I5: the current best published method and the best shipping implementation, as far as this search found.
+
+| Question | Answer from the sources below | LIT ids |
+|---|---|---|
+| How does a shipping engine learn what a model is? | By name. A string in the checkpoint (`model_type`, `architectures`, `general.architecture`) selects a hand-written class or module; a name that is not registered is unsupported. The per-layer structure lives in that class, not in data the engine reads. | 01, 03, 04 |
+| Best shipping implementation of automatic memory fit | llama.cpp `--fit`, on by default: it measures with dry-run allocations, reduces context first, then moves weights off the device, and leaves a fixed margin (1024 MiB per device). | 05, 06 |
+| Other shipping practice for the same question | A table keyed by device memory alone (Ollama: three context tiers). On Apple Silicon, MLX exposes a wired limit bounded by Metal's recommended working set; its server is reported to wire that whole figure. | 07, 08, 09, 10 |
+| Best published method for choosing engine parameters | Two routes. Search: offline black-box search over the engine's own flags, scored by load tests (Bayesian optimization in SCOOT, annealing then TPE in SLO-Guard), tens of engine runs per service and machine. Prediction: a model of the engine's step loop fed with model facts, hardware facts and a few coefficients measured on the machine, 6% to 9% error on NVIDIA GPUs (ServeCast, BLIS, Vidur). | 14 to 19 |
+| How a serving engine holds a hybrid model's state | vLLM V1: one allocator for attention K/V and recurrent state, made to work by raising the attention block size until both kinds have the same page size. Two-pool designs are the published alternative. | 11, 12, 13 |
+| Placement by measured cost on one device | Profile each unique matrix shape on each backend, then solve a knapsack under the device-visible memory budget. | 20 |
+| Agents that adapt an engine to a new model or accelerator | Development-time coding agents that accept a change only when layer checks and reference-logit agreement pass. 9 of 12 tasks at best. | 22, 23 |
+| Automatic configuration from Apple device facts (recommended working set, largest buffer) | **Nothing published found.** Vendor definitions and issue reports only. | 08, 09, 10 |
+
+### A-ADAPT.3 Summaries
+
+#### Reading the model: what a checkpoint states, and how engines identify an architecture
+
+```text
+id            LIT-A-ADAPT-01
+aspect        A-ADAPT
+title         GGUF (file format specification, ggml docs/gguf.md; the page's own heading was not recorded)
+authors       ggml project (no author list on the page)
+venue         ggml repository documentation; format version 3
+date          document date unknown; read at commit 9c2adc4962a3a5d259f10db2171e0df5c83e4b05, copy retrieved 2026-10-27
+links         https://github.com/ggerganov/ggml/blob/9c2adc4962a3a5d259f10db2171e0df5c83e4b05/docs/gguf.md
+evidence      technical report (format specification)
+claims        One file holds a header (magic "GGUF", version, tensor count, key-value count), typed
+              key-value metadata, tensor descriptions and tensor data; little-endian by default;
+              alignment from general.alignment (assume 32 if absent). general.architecture is required
+              and is lowercase ASCII [a-z0-9]+; it names the architecture. Hyperparameters are typed keys
+              under the architecture name: [llm].context_length, embedding_length, block_count,
+              feed_forward_length (uint64), attention.head_count, attention.head_count_kv,
+              attention.key_length, attention.value_length, rope.dimension_count, rope.freq_base
+              (float32), rope.scaling.type ("none", "linear", "yarn"), expert_count, expert_used_count,
+              ssm.conv_kernel, ssm.inner_size, ssm.state_size, ssm.time_step_rank. Each architecture
+              section lists its keys and says "Each key specified *must* be present." The tokenizer
+              (tokenizer.ggml.model, tokens, scores, token_type, merges, special-token ids) and the chat
+              template (tokenizer.chat_template) are stored in the same file.
+value_to_us   om-discover, stages I2 and I7. The format states as a rule what the audit of our source
+              arrived at by probes (D-2): a hyperparameter is a typed key that must be present, not a
+              field read with a default. Two properties the directory format our source reads lacks:
+              every value has a declared type (a mistyped expert count cannot parse), and the tokenizer
+              and chat template travel with the weights, so one fingerprint covers model and tokenizer
+              (bears on H-TOKENIZER-01 and on the drafter-identity rule designed in §3.4.4). What it
+              does not give: a per-layer pattern. As read, the keys describe one uniform block type per
+              architecture, so a hybrid model's layer order still lives in engine code keyed by the
+              architecture name.
+disposition   idea only: adopt the rule (required, typed keys), not the format. A GGUF reader would be
+              a second front end producing the same typed description; not planned.
+repro         n/a (specification)
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-02
+aspect        A-ADAPT
+title         safetensors README (README.md of huggingface/safetensors, main branch)
+authors       Hugging Face (no author list on the page)
+venue         project documentation
+date          document date unknown; copy retrieved 2026-12-04
+links         https://raw.githubusercontent.com/huggingface/safetensors/main/README.md
+evidence      technical report (format description)
+claims        File layout: 8 bytes N, "an unsigned little-endian 64-bit integer, containing the size of
+              the header"; then N bytes of UTF-8 JSON; then the byte buffer. The header "MUST begin with
+              a `{` character (0x7B)" and may be padded with trailing spaces. Each tensor entry has
+              "dtype", "shape" and "data_offsets": [BEGIN, END], relative to the byte buffer, END one
+              past the last byte. A special key __metadata__ holds a string-to-string map only.
+              Stated rules: header size limit 100MB; "Duplicate keys are disallowed. Not all parsers may
+              respect this."; the byte buffer must be entirely indexed with no holes; tensors do not
+              overlap; little-endian, row-major; empty tensors and rank-0 scalars allowed. The README
+              lists one dtype name as an example ("F16") and states no alignment rule for offsets.
+value_to_us   om-discover weights side, stage I7 (audit findings D12 and D13). This is the reference
+              for the header checks the refactor must make before it trusts a tensor name: the header is
+              an object, its length is bounded, keys are unique, offsets tile the buffer exactly. The
+              source accepts a non-object header as "no tensors" (D12). On identity (D13): the header
+              alone gives names, element types, shapes and offsets, so a structure hash is cheap, but
+              the README confirms nothing in the file is a content hash; identity over the weight bytes
+              means reading the byte buffer.
+disposition   adopt (as the reference for header validation in I7)
+repro         n/a (format description)
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-03
+aspect        A-ADAPT
+title         Integration with Hugging Face
+authors       vLLM project (no author named)
+venue         vLLM documentation, "latest" developer preview (vLLM version not stated)
+date          page dated 2026-05-21; copy retrieved 2026-11-16
+links         https://docs.vllm.ai/en/latest/design/huggingface_integration/
+evidence      technical report (project documentation)
+claims        Steps from a model name or directory to a model class, as the page lists them for
+              `vllm serve Qwen/Qwen2-7B`: (1) look for config.json, locally or in the Hugging Face
+              cache, else download; (2) load it as a dictionary; (3) the model_type field picks the
+              config class: vLLM's own if model_type is in its supported list, otherwise
+              AutoConfig.from_pretrained, which falls back to the auto_map field and runs remote code
+              only with --trust_remote_code; (4) vLLM applies historical patches to the config, mostly
+              RoPE-related; (5) the architectures field picks the model class through vLLM's registry
+              of architecture names. A name not in the registry means the architecture is not
+              supported. The tokenizer is loaded with AutoTokenizer from the same model or from
+              --tokenizer. Weights default to safetensors, falling back to PyTorch bin. The page names
+              no architecture override and does not mention the chat template.
+value_to_us   om-discover and om-intel, stages I3 and I6: this is the baseline for how the leading
+              server identifies a model. It is dispatch by name to a hand-written class, fail closed
+              at the granularity of a whole architecture. Our source refuses at the same point (its
+              tests need "architectures" and "not a causal language model" in the message) but then
+              describes the model layer by layer as data. Step (4) is independent evidence for audit
+              finding D9: published configs are not reliable about position encoding, and the leading
+              engine carries patches for it. The refactor records whether each rotary parameter was
+              stated or supplied.
+disposition   baseline (identification by registry)
+repro         n/a (documentation)
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-04
+aspect        A-ADAPT, A-MLX
+title         Model Loading & Management (DeepWiki page for ml-explore/mlx-lm)
+authors       DeepWiki (machine-generated third-party wiki; not mlx-lm documentation)
+venue         deepwiki.com; cites mlx_lm/utils.py at commit dcbcf786
+date          unknown; copy retrieved 2026-11-04
+links         https://deepwiki.com/ml-explore/mlx-lm/2.1-model-loading-and-management
+evidence      technical report (third-party description of code; weak)
+claims        load() downloads the model if needed, loads weights, initializes the model and loads the
+              tokenizer. _get_classes() "dynamically imports the model architecture based on the
+              `model_type` field in the configuration"; MODEL_REMAPPING maps model type identifiers to
+              canonical implementations. A model's sanitize() may rewrite weight keys before loading;
+              sharded_load() uses model.safetensors.index.json. The page does not say what happens for
+              an unknown model type, and does not describe how quantization settings in the config are
+              applied.
+value_to_us   om-discover, stage I2 (finding D14). In mlx-lm the per-family conventions our source
+              copied (attention scale, position scheme, state layout) live in one Python module per
+              model_type, not in the config. That is why the source needs a family table, and why a
+              config field alone cannot settle them. The primary file was not read; this entry is a
+              pointer, not evidence.
+disposition   idea only (third-party; the primary source mlx_lm/utils.py is listed in A-ADAPT.5)
+repro         n/a
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+#### Fitting to the machine: memory budgets and automatic sizing
+
+```text
+id            LIT-A-ADAPT-05
+aspect        A-ADAPT
+title         llama: automatically set parameters not set by the user in such a way that maximizes GPU utilization (ggml-org/llama.cpp pull request 16653)
+authors       not shown in the text read (the description is first person; comments by JohannesGaessler, ggerganov and others)
+venue         GitHub pull request; merge state not shown in the text read
+date          unknown; copy retrieved 2026-09-27
+links         https://github.com/ggml-org/llama.cpp/pull/16653
+evidence      code only (pull request with description)
+claims        Adds "automation for setting parameters in such a way that maximizes memory utilization
+              when the full model cannot be fit." Chooses context size, GPU layers and tensor split.
+              Flags: --fit [on|off], on by default; --fit-ctx, the smallest context it may set, default
+              4096; --fit-margin, later renamed --fit-target, default 1024 MiB left free per device;
+              default context 0, meaning the model's maximum. Order: "the code first tries reducing the
+              context size and then starts moving weights from device memory to system memory"; for MoE
+              models dense weights are kept on the device first. It measures instead of computing: "No
+              actual device memory is being allocated when determining memory limits. Instead the new
+              `no_alloc` flag is used to create dummy models and contexts." Cost: about 0.1 s in the
+              simplest case, at most 6 dummy models and contexts for an MoE model. A value the user set
+              is not changed: a manual context stays, and manual layers, split or overrides switch the
+              allocation logic off. Stated limits: llama_params_fit is not thread safe; at most 1000
+              layers; hybrid and recurrent models (Granite 4 H) were not yet tested at the time of the
+              comment. Example log: context reduced from 65536 to 4096. Apple Silicon and unified
+              memory are not mentioned.
+value_to_us   om-intel, stages I3 and I6, and hole H-CALIB-01. This is the nearest shipping relative of
+              AtomaIntelligence for memory. Three differences matter. (1) It measures by dry run where
+              our rules AI-M1 to AI-M4 compute; ours can be exact only because the engine's pools are
+              fixed at attach, and nothing of ours covers memory outside the pools. Its dry run is the
+              published precedent for our Stage 2 measurement at attach. (2) Its margin is a constant
+              (1024 MiB); ours is the operator's stated reserve, with no built-in number. (3) It yields
+              to any value the user set, as ours does, but it silently lowers context to fit; ours
+              refuses and reports the number that fits.
+disposition   baseline (shipping automatic fit); idea for Stage 2 (measure at attach)
+repro         code public; not run by us
+conflicts     LIT-A-ADAPT-07 (table by device memory) is called inaccurate by LIT-A-ADAPT-06.
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-06
+aspect        A-ADAPT
+title         Automation for GPU layers, tensor split, tensor overrides, and context size (with MoE optimizations) (ggml-org/llama.cpp discussion 18049)
+authors       JohannesGaessler (discussion author); one reply by wbste
+venue         GitHub discussion
+date          2025-12-15; reply dated 2026-01-03; copy retrieved 2026-09-24
+links         https://github.com/ggml-org/llama.cpp/discussions/18049
+evidence      technical report (maintainer's description with a benchmark table)
+claims        Describes the merged feature of LIT-A-ADAPT-05. If the model fits as is, nothing changes.
+              Otherwise: "It works by doing virtual test allocations and using those as feedback to
+              iteratively reduce memory use until the model fits across all GPUs." The default
+              --fit-target of 1024 MiB "would ideally leave ~4% of free VRAM on each GPU"; device
+              memory use is about 85-90%. Time to fit: GPT OSS 120b mxfp4 on 4x RTX 4090 1.55 s, on
+              1x RTX 4090 5.56 s; Qwen 3 Next BF16 on 1x RTX 4090 4.89 s, on six GPUs 20.39 s; time
+              grows roughly linearly with the number of GPUs. Says it should work for any ggml backend
+              "as long as it supports CPU + GPU hybrid inference and the memory breakdown is correct."
+              Reports a bug for Qwen 3 Next where "the memory needed for the context is not accounted
+              correctly so a full fit is done." Says Ollama and KoboldCpp "rely on rough heuristics and
+              tend to be inaccurate." If the user sets layers, split or overrides, automatic fitting of
+              the others is not supported. llama-bench does not support the fit flags.
+value_to_us   om-intel, stage I6. Two points. The feature's correctness rests on the engine's memory
+              breakdown being right, and the one reported failure is on a hybrid model, where memory for
+              the context was miscounted. Recurrent state and per-kind K/V are exactly what our rules
+              AI-M2, AI-M4 and AI-P3 count, and D-6 shows the source's own figure was one sequence high.
+              Second, fitting costs 1.5 to 20 seconds of dry runs there; resolving an activation here is
+              arithmetic. PR-AI-1 should record resolve time beside the result.
+disposition   baseline (same feature as 05; the numbers are here)
+repro         code public; not run by us
+conflicts     LIT-A-ADAPT-07
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-07
+aspect        A-ADAPT
+title         Context length
+authors       Ollama (no author named)
+venue         Ollama documentation
+date          unknown; read 2026-12-12
+links         https://docs.ollama.com/context-length
+evidence      technical report (product documentation)
+claims        "Ollama defaults to the following context lengths based on VRAM": under 24 GiB, 4k;
+              24 to 48 GiB, 32k; 48 GiB or more, 256k. Override with OLLAMA_CONTEXT_LENGTH or the app
+              slider. Advice: use the model's maximum context and avoid offloading to CPU; check the
+              split with `ollama ps`. No algorithm, free-memory measurement, margin or dry run is
+              described, and the model's own shape does not enter the rule.
+value_to_us   om-intel, stage I6: the shipping floor. The default is a table keyed by device memory
+              only, so an 8 GB machine gets a 4k context whatever the model's K/V geometry is. The
+              table and our arithmetic answer different questions: ours says how many sequences of a
+              stated context fit; the table picks the context.
+disposition   baseline (heuristic); reject as a method
+repro         n/a
+conflicts     LIT-A-ADAPT-06 calls this class of heuristic inaccurate.
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-08
+aspect        A-ADAPT, A-MLX
+title         recommendedMaxWorkingSetSize (MTLDevice instance property)
+authors       Apple
+venue         Apple developer documentation, Metal framework
+date          document date unknown; retrieved 2026-12-09
+links         https://developer.apple.com/tutorials/data/documentation/metal/mtldevice/recommendedmaxworkingsetsize.md
+evidence      technical report (vendor documentation)
+claims        "An approximation of how much memory, in bytes, this GPU device can allocate without
+              affecting its runtime performance." Guidance: keep "the total memory footprint of its
+              resources and heaps less than this threshold value." Declared as a UInt64 getter;
+              available from macOS 10.12. The page states no formula and no relation to total memory
+              or to the largest single buffer.
+value_to_us   om-intel designed rule AI-M0 and owner question Q10. This is the definition of the number
+              our Metal probe reads (D-5). The vendor calls it an approximation of a performance
+              threshold. It is not described as a limit the system enforces, and not as a safe budget
+              for one process. So AI-M0 may label the value probed and treat it as a ceiling, but the
+              reserve kept below it has no vendor number and stays a measurement (H-CALIB-01).
+disposition   adopt (as the definition of the probed working set)
+repro         read on the M1 by our probe: 5,726,633,984 B (R-006). That is our measurement of the
+              value, not a reproduction of a claim.
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-09
+aspect        A-ADAPT, A-MLX
+title         mlx.core.set_wired_limit
+authors       MLX project (Apple)
+venue         MLX documentation, version 0.32.5
+date          unknown; copy retrieved 2026-12-12
+links         https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.set_wired_limit.html
+evidence      technical report (project documentation). Only the version number was read verbatim;
+              every claim below comes from the fetch service's summary of the page ‡
+claims        set_wired_limit(limit: int) -> int sets "the total size in bytes of memory that will be
+              kept resident" ‡, for memory MLX allocates ‡. Default 0 ‡. "Setting a wired limit larger
+              than system wired limit is an error." ‡ The system limit is read from device_info() as
+              max_recommended_working_set_size ‡. "This function is only useful on macOS 15.0 or
+              higher." ‡ "The wired limit should remain strictly less than the total memory size." ‡
+              The system limit can be raised with `sudo sysctl iogpu.wired_limit_mb` ‡. Returns the
+              previous limit ‡. No recommended value is given ‡.
+value_to_us   Phase 7 (MLX and Metal kernel intake) and AI-M0. If a kernel set runs on MLX, the wired
+              limit is a process-wide setting that set would bring with it, bounded by the same number
+              our probe reads. A plan that sizes pools from AI-M0 has to own that setting; two parties
+              cannot both choose it.
+disposition   idea only until the page is read verbatim; then baseline for the MLX kernel set
+repro         n/a
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; summary only ‡
+```
+
+```text
+id            LIT-A-ADAPT-10
+aspect        A-ADAPT, A-MLX
+title         mlx_lm.server causes macOS kernel panic (IOGPUMemory crash) due to unbounded memory growth (ml-explore/mlx-lm issue 883)
+authors       issue reporter not shown in the text read; comments by Py528, Harperbot, yoyaku155, DXXS and angeloskath
+venue         GitHub issue
+date          issue date not shown; the panic log in it is stamped 2026-02-12; copy retrieved 2026-09-27
+links         https://github.com/ml-explore/mlx-lm/issues/883
+evidence      technical report (user reports; not a controlled measurement)
+claims        Reporter: during an agentic coding session the K/V cache grew to about 58k tokens and
+              macOS panicked ("completeMemory() prepare count underflow", IOGPUMemory.cpp:550) on a
+              Mac Studio M3 Ultra, 96 GB, macOS 26.3, mlx-lm 0.30.6, Qwen3-Coder-30B-A3B 8-bit (about
+              32 GB on disk). At the crash: wired memory 80.14 GB (83.5% of 96 GB), free 0.01 GB,
+              memoryPressure false. The reporter says the server "starts by wiring ~75% of RAM via
+              `mx.set_wired_limit(max_recommended_working_set_size)`" and proposes 50-60% or a setting.
+              Other users report a similar panic on a 24 GB machine (27B 4-bit model, 64k context) and
+              9 panics in 6 days on macOS 26.4 with a 122B MoE model. A maintainer (angeloskath) writes
+              that "the panic is probably related to the wired limit being too high" and that a
+              max-kv-size option "isn't necessarily the way to go".
+value_to_us   AI-M0, Q10 and H-CALIB-01. Field evidence that a budget equal to the recommended working
+              set, with K/V that grows without a bound, can take the machine down and not merely the
+              process. Our engine bounds growth by construction: page_count is fixed at attach (AI-P2).
+              The budget itself is the open part. Nobody in the thread gives a derivation for a safe
+              fraction; the figures offered are 50 to 60% (reporter) and "too high" (maintainer). This
+              is the reason AI-M0 must not turn the probed number into the budget without a measured
+              reserve on the 8 GB M1.
+disposition   idea only (issue reports); it sets a test for PR-AI-1: no run may wire memory beyond the
+              plan's stated budget
+repro         not reproduced by us, and not to be attempted on the owner's machine without the owner's say
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+#### Hybrid models inside a serving engine: one allocator for two kinds of state
+
+```text
+id            LIT-A-ADAPT-11
+aspect        A-ADAPT (also A-SCHED, A-PREFIX)
+title         Hybrid Models as First-Class Citizens in vLLM
+authors       vLLM Team at IBM (byline; page metadata lists "bsterling")
+venue         PyTorch blog
+date          2025-11-05; copy retrieved 2026-12-12
+links         https://pytorch.org/blog/hybrid-models-as-first-class-citizens-in-vllm/
+evidence      technical report (project blog with benchmarks)
+claims        Attention layers use a paged K/V cache in 16-token blocks, about 64 KiB per block; Mamba
+              layers keep one fixed-size state per sequence, about 2.57 MiB, updated in place (both
+              computed on NVIDIA-Nemotron-Nano-12B-v2). At 128k tokens the K/V cache is "nearly 200
+              times larger" than the Mamba state. In V0 the Mamba state was allocated apart from K/V,
+              one tensor per active sequence sized by max_num_seqs, a value users had to guess: too
+              high risked out-of-memory, too low cut concurrency. V1 manages both with one allocator
+              (KVCacheGroups sharing KVCacheTensors). Because all groups must share a page size, the
+              attention block size is raised until it matches the Mamba page (672 tokens per attention
+              block on that model) and Mamba pages are padded to match exactly; the post says testing
+              "shows little impact." The block size the kernel sees was decoupled from the block size
+              the cache manager uses. Results, vLLM 0.10.2 on H100, 32768-token random inputs, 128
+              output tokens: V1 over V0 throughput 2% to 18% on Nemotron-Nano-12B-v2 and up to 91% on
+              granite-4.0-h-tiny. Prefix caching for Mamba-2 hybrids is "currently in an experimental
+              state." Models named: Qwen3-Next, Nemotron Nano 2, MiniMax-Text-01, Granite 4.0, Kimi
+              Linear, and the sliding-window mixes Gemma 3, Llama 4 and gpt-oss.
+value_to_us   om-intel rules AI-M2, AI-M4, AI-P3 and the K/V-to-state arm of PR-AI-1. V0's defect is the
+              one AtomaIntelligence was built to remove: a state count the user must guess. V1 solves
+              it by making state and K/V the same page size, which couples the attention block size to
+              the state size (16 tokens becomes 672). Our engine keeps two pools, 16-token pages and
+              whole-state snapshots, and the resolver computes both counts. That avoids the coupling
+              and leaves the split between the pools to be chosen, which is what PR-AI-1 tests. The
+              16-token block is also the shipping default our inherited AI-P1 matches (Q9).
+disposition   baseline (design comparison for the two-pool layout)
+repro         benchmark command published; not run by us
+conflicts     LIT-A-ADAPT-13 reports 13.7% effective memory at peak for padded unified pools on another
+              model, against this post's "little impact"
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-12
+aspect        A-ADAPT (also A-SCHED)
+title         Disaggregated Serving for Hybrid SSM Models in vLLM
+authors       Nicolò Lucchesi, Zhanqiu Hu (Red Hat), and the vLLM team; acknowledgments to Thomas Parnell (IBM Research) and Roi Koren (NVIDIA)
+venue         vLLM blog; feature available with vllm>=v0.20.0
+date          2026-04-21; copy retrieved 2026-12-07
+links         https://vllm.ai/blog/2026-04-21-hybrid-ssm-disagg
+evidence      technical report (project blog)
+claims        Attention K/V is [num_blocks, 2, block_size, num_kv_heads, head_dim]. Mamba state has two
+              parts: convolution state (conv_dim, state_len), example (3072, 3) in bf16, and SSM state
+              (num_heads, head_dim, state_size), example (32, 64, 128) in fp32. For SSM layers the block
+              size is "effectively 1": each block is a full state snapshot. The hybrid memory allocator
+              groups layers by type and raises the attention block size until its page exceeds the
+              Mamba page, then pads Mamba rows. Example, NVIDIA-Nemotron-3-Nano-30B-A3B-FP8 at TP=2:
+              52 layers, 5 groups (4 Mamba, 1 attention), 6 shared tensors, attention block size 400
+              after inflation. On Nemotron Super 120B (TP=4) the attention block size is 4224, and
+              sending only the real state bytes "eliminates ~50 MB of unnecessary transfer per
+              request." Evaluation on 8x H200: the disaggregated setup "Pareto-dominates the co-located
+              baseline at higher batch sizes"; no throughput numbers are given; prefix caching was
+              disabled. Limits stated: Mamba1 unsupported in the three-part convolution transfer;
+              gated-delta (Qwen3.5+) only on the roadmap; interaction of speculative decoding with SSM
+              state transfer "has not been extensively validated"; mixed block sizes between prefill
+              and decode nodes unsupported with the hybrid allocator.
+value_to_us   om-ir model description (I7) and rule AI-M2. Two facts for the refactor. First, a
+              recurrent state is not one element type in the leading engine: convolution state is bf16
+              and SSM state is fp32 in the same layer. Our source computes state bytes as elements
+              times 4 throughout; om-ir carries elements, and AI-M2 multiplies them by one element
+              size per kernel set. The byte layout of a state is therefore an engine convention, not a
+              model fact: the typed description should carry elements per part, and a kernel set that
+              stores the parts in different types needs a size per part. Second, page inflation grows
+              with model size (400, 672, 4224 tokens), which is the cost the two-pool layout avoids.
+              The limits list is also a map of what is still open in the best-resourced engine:
+              gated-delta state and speculative decoding over recurrent state.
+disposition   baseline (design comparison); idea for the state description in I7
+repro         launch flags published; not run by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+```text
+id            LIT-A-ADAPT-13
+aspect        A-ADAPT (also A-PREFIX)
+title         Asymmetric Virtual Memory Paging for Hybrid Mamba-Transformer Inference
+authors       An Xuan Nguyen (Codepawl, Ho Chi Minh City, Vietnam)
+venue         arXiv:2605.22416v1; no venue named
+date          not shown on the page (id implies May 2026); v1 read
+links         https://arxiv.org/abs/2605.22416 ; code https://github.com/codepawl/cachepawl (commit unknown)
+evidence      preprint (single author; allocator-level prototype in Python, no model is run)
+claims        AVMP keeps attention K/V pages and SSM state blocks in two physically separate stores
+              behind one virtual address space (a 32-bit handle with a pool tag, resolved by a page
+              table). K/V pages are 16 tokens by default. An SSM state is one contiguous block per
+              layer per sequence, and the paper says it "cannot be paged" because it has no token
+              structure to evict. Capacity moves between the pools only inside the allocation-failure
+              handler, through a three-state machine, when the other pool is more than 30% free and at
+              least 1000 operations have passed since the last move; the batch moved is 128 pages by
+              default. On an RTX 3060 12GB, over three synthetic workloads: 510 out-of-memory events
+              against 552 for the best static split (half and half), a 7.6% reduction, and 1221.3 for
+              a static 0.9 split of the SGLang style. Goodput against the best static split: 13.30x on
+              short uniform requests (434.24 vs 32.65 req/s), 2.39x on mixed long, 1.83x on agentic
+              bursts, 2.36x on a ShareGPT replay (578 vs 244 req/s); the author says the synthetic
+              13.30x overstates the effect and the replay is the realistic figure. It cites a vLLM
+              issue for padded unified pools leaving 13.7% effective memory at peak on
+              Qwen3.5-4B-AWQ. Stated limits: the prototype reserves 9216 MiB against 5120 MiB for the
+              static baselines (a 2x cost, because the backing tensors are oversized and nothing is
+              physically moved), pure Python with no kernels, single GPU, a word-count proxy for
+              tokens in the replay, and failure when both pools saturate.
+value_to_us   om-intel rules AI-P2 and AI-P3 and the K/V-to-state arm of PR-AI-1. It describes the layout
+              our engine already has, two stores of different grain, and adds the part ours lacks: the
+              split can move while serving. Its static baselines show how much the split matters (552
+              against 1221 failures between two fixed ratios). In our resolver the split is not a
+              ratio: the snapshot count a set of running sequences needs is exact (two each, D-6), so
+              the free quantity is only the spare snapshots kept as restore points. A moving split
+              would need pools that can change size after attach, which the ABI does not allow today.
+              The numbers are from an allocator simulation and say nothing about throughput on a
+              model.
+disposition   idea only (challenger candidate for the split arm of PR-AI-1, after a throughput kernel
+              set exists)
+repro         code public; not run by us
+conflicts     LIT-A-ADAPT-11 reports "little impact" from padding state and K/V to one page size; this
+              paper reports 13.7% effective memory for the same design on another model, from a
+              third-party issue we have not read.
+read_by       Claude (cloud session, via fetch service), 2026-12-13; first ~40k of 54k characters
+              verbatim, including every number above
+```
+
+#### Choosing engine parameters by search
+
+```text
+id            LIT-A-ADAPT-14
+aspect        A-ADAPT (also A-SCHED)
+title         SCOOT: SLO-Oriented Performance Tuning for LLM Inference Engines
+authors       Ke Cheng, Zhi Wang, Wen Hu, Tiannuo Yang, Jianguo Li, Sheng Zhang (order of the ACM reference format; the page header orders them differently)
+venue         WWW '25 (ACM Web Conference 2025), DOI 10.1145/3696410.3714930; arXiv:2408.04323v2
+date          first posted not shown (id implies Aug 2024); v2 read; conference 2025-04-28 to 05-02
+links         https://arxiv.org/abs/2408.04323 ; code https://github.com/Ketonmi/SCOOT (commit unknown)
+evidence      peer reviewed
+claims        Tunes the flags of vLLM (and TensorRT-LLM) for one service: tensor-parallel, max-num-seqs,
+              max-num-batched-tokens, block-size, scheduler-delay-factor, enable-chunked-prefill,
+              enable-prefix-caching, disable-custom-all-reduce, use-v2-block-manager. Bayesian
+              optimization with a Gaussian-process surrogate; a random forest learns the probability
+              that a configuration is feasible, because some settings crash the engine ("hidden
+              constraints"); known constraints prune the space (for example max-num-batched-tokens at
+              least max-num-seqs). Budget 30 observations; each stress test runs "about 5 to 10
+              minutes", so one service takes 2.5 to 5 hours on the service's own GPUs. Inputs: GPU
+              count and type, the model, the service's request trace, the objective. Against the
+              default configuration and three search baselines, with vLLM 0.4.2, LLaMA2-7B and 13B, on
+              A10 24GB and A100 80GB (2 or 4 GPUs): up to 68.3% higher request throughput, up to 40.6%
+              lower tail latency, up to 99.8% lower TTFT and 61.0% lower TPOT. A production table
+              reports vLLM 0.5.5 throughput rising from 0.527 to 0.695 and 0.948 to 1.211 requests per
+              second ‡. The authors note that "in rare situations, SCOOT failed to outperform certain
+              baselines". An appendix says the method could apply to personal devices running
+              llama.cpp, with no experiment ‡. No Apple Silicon, hybrid or MoE content.
+value_to_us   om-intel, stage I6, and PR-AI-1. The peer-reviewed statement that an engine's defaults
+              leave large factors unused, and that the flags worth searching are the ones our
+              activation sets: running sequences, token budget, block size, chunked prefill, prefix
+              cache. Block size is a tuned flag there; here page_tokens is inherited at 16 (AI-P1, Q9).
+              Its crashes-as-hidden-constraints are what our refusals make explicit: a configuration
+              that cannot fit is refused by AI-M3 and AI-M4 before anything is started. Its cost is the
+              argument for resolving first and searching second: hours per service and machine.
+disposition   baseline (the search method for the control arm of PR-AI-1); not usable before a
+              throughput kernel set exists
+repro         code public; not run by us
+conflicts     LIT-A-ADAPT-15 finds structured search ties random search on best latency.
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              remainder via summary (‡)
+```
+
+```text
+id            LIT-A-ADAPT-15
+aspect        A-ADAPT
+title         SLO-Guard: Crash-Aware, Budget-Consistent Autotuning for SLO-Constrained LLM Serving
+authors       Christian Lysenstøen (Inland Norway University of Applied Sciences; visiting student, University of California, Berkeley)
+venue         arXiv:2604.17627v1; no venue named
+date          "April 2026" on the page; v1 read
+links         https://arxiv.org/abs/2604.17627 ; code github.com/Chrislysen/SLO-Guard ‡ (commit unknown)
+evidence      preprint (single author; one model, one GPU)
+claims        Two phases over eight vLLM settings (quantization, max_num_seqs, max_num_batched_tokens,
+              gpu_memory_utilization, max_model_len, enforce_eager, enable_chunked_prefill,
+              enable_prefix_caching): a feasible-first simulated annealing that records crashes, then
+              a warm-started TPE sampler with crashes encoded as constraint violations. A repair pass
+              fixes known incompatibilities and applies a memory guard, K_max(u), computed from GPU
+              memory, model footprint and per-token K/V cost. GPU memory is read from the device; the
+              model's footprint and K/V cost come from a per-model registry or a probe of the config.
+              Qwen2-1.5B, vLLM 0.19, one A100 40GB, 5 seeds of 15 trials: both it and uniform random
+              search reached 75 of 75 feasible trials with no crash, and best latency was tied (465.7
+              vs 470.5 ms, p = 0.84). It differs in consistency: trials in the fast cluster 10.20 ±
+              1.10 vs 7.40 ± 2.51 of 15 (p = 0.014), cross-seed standard deviation of best latency 2.26
+              vs 10.00 ms. The author calls it "a method paper with narrow but replicated empirical
+              validation" and lists the limits: one model, one GPU, five seeds, a fixed synthetic
+              prompt, random search as the only full baseline, and a threshold chosen after seeing the
+              data.
+value_to_us   PR-AI-1 design. Two things. An honest negative result: on one small model and one GPU,
+              random search finds as good a configuration as a structured search, so the control arm of
+              PR-AI-1 needs a random-search row beside the grid, and results reported over seeds. And
+              its memory guard is the published instance of our approach to feasibility: an arithmetic
+              bound from device memory, weights and per-token K/V cost, applied before a run, with the
+              model's numbers taken from its config. Ours is per layer and counts recurrent state;
+              theirs is one K/V cost per token.
+disposition   idea only (shapes the control arm of PR-AI-1)
+repro         code reported public ‡; not run by us
+conflicts     LIT-A-ADAPT-14 reports large gains from structured search; the setups differ (multi-GPU,
+              larger models, older engine).
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              reference list via summary (‡)
+```
+
+```text
+id            LIT-A-ADAPT-16
+aspect        A-ADAPT
+title         ACSeL: Adaptive Configuration Search for Hardware-Constrained LLM Inference
+authors       Bokun Wang, Hung-Yueh Chiang, Diana Marculescu (University of Texas at Austin)
+venue         arXiv:2611.07570 (version unknown); no venue named
+date          not shown (id implies Nov 2026)
+links         https://arxiv.org/abs/2611.07570 ; no code link found ‡
+evidence      preprint
+claims        Jointly selects model size, batch size, a quantization algorithm and a layerwise
+              mixed-precision recipe (up to three bands) under a memory limit and TTFT and TPOT limits.
+              Quality is predicted by a proxy (RMQD, a KL divergence against a large oracle model's
+              cached logits; Spearman -0.72 to -0.85 with benchmark accuracy on Qwen3 models). Latency
+              comes from per-operator lookup tables corrected by a few-shot median calibration fitted
+              on 30 measured configurations. A screening search keeps a Pareto front on a cheap
+              estimate and runs the full check on the shortlist. Feasible within 10% tolerance: on an
+              RTX A6000, 40.0% with uncalibrated latency and random search, 84.0% with calibration and
+              the screening search; on a Jetson Thor, 13.3% and 64.0%. TPOT median error on the A6000
+              with vLLM: 11.4% uncalibrated, 5.8% calibrated. One quality evaluation takes 6.84 s
+              against 626.91 s for a benchmark score. Backends vLLM, SGLang, TensorRT-LLM; model
+              families Llama-3.x and Qwen3 up to 8B. The authors note that "Prediction errors near the
+              SLO boundary can still lead to violations under strict feasibility." The quality model
+              has an exclusion flag for the MoE gate. No Apple Silicon content.
+value_to_us   om-intel Stage 2 (H-CALIB-01). It chooses the model and its quantization, which is outside
+              our boundary: we take the checkpoint as given. The part that transfers is the
+              measurement design. With an uncalibrated latency table the chosen configuration was
+              feasible 13% to 48% of the time on these machines; thirty measured points halved the
+              table's error. That is evidence against
+              shipping any latency number that was not measured on the machine, and for a small, fixed
+              probe set at attach.
+disposition   idea only (calibration design for Stage 2)
+repro         no code found ‡; not reproduced by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              remainder via summary (‡)
+```
+
+#### Choosing engine parameters by prediction
+
+```text
+id            LIT-A-ADAPT-17
+aspect        A-ADAPT (also A-SCHED)
+title         Vidur: A Large-Scale Simulation Framework for LLM Inference
+authors       Amey Agrawal, Nitin Kedia, Jayashree Mohan, Ashish Panwar, Nipun Kwatra, Bhargay S. Gulavani (as printed on the page read; likely "Bhargav"), Ramachandran Ramjee, Alexey Tumanov
+venue         Proceedings of the 7th MLSys Conference, 2024; arXiv:2405.05465v2
+date          2024 (conference); v2 read
+links         https://arxiv.org/abs/2405.05465 ; code https://github.com/microsoft/vidur (commit unknown)
+evidence      peer reviewed
+claims        Predicts latency, TTFT, time between tokens, throughput and memory use for a model, a
+              deployment configuration and a workload. Operators are profiled once per model and GPU
+              family on a single GPU, in three classes (token-level, sequence-level with prefill and
+              decode apart, communication), and a random-forest regressor interpolates between
+              profiled points. A three-tier scheduler model reproduces the policies of vLLM, Orca,
+              Sarathi-Serve, FasterTransformer and LightLLM. Under 9% error on request-level metrics
+              across LLaMA2 7B and 70B, InternLM-20B and Qwen-72B on A100 and H100 machines, measured
+              against an optimized fork of vLLM. Its search finds the best deployment for LLaMA2-70B
+              "in one hour on a CPU machine", against 42K GPU hours for exploring on real hardware.
+              Error is highest for the 7B model (up to 12.65% at 95% of capacity ‡), attributed to CPU
+              overhead ‡. No Apple Silicon, hybrid or MoE content.
+value_to_us   om-intel Stage 2 and PR-AI-1: the reference simulator the later predictors compare
+              against (LIT-A-ADAPT-18, 19). Its inputs are per-operator timings on the target GPU
+              family, so it cannot answer for a machine or a layer kind nobody has profiled. Its own
+              weak spot is the one our S1 timeline measures: on a small model the host-side cost per
+              step is not negligible, and a kernel-only model misses it.
+disposition   baseline (prediction by profiled operators)
+repro         code public; not run by us
+conflicts     LIT-A-ADAPT-19 reports Vidur's TTFT error above 10,000% on dense models ‡.
+read_by       Claude (cloud session, via fetch service), 2026-12-13; first ~40k of 63k characters
+              verbatim, remainder via summary (‡)
+```
+
+```text
+id            LIT-A-ADAPT-18
+aspect        A-ADAPT (also A-SCHED)
+title         ServeCast: Predicting LLM Serving Throughput and Latency Across Models from Microbenchmarks
+authors       Emilio Incerto, Lishan Yang, Yu Sun, Mirco Tribastone (IMT School for Advanced Studies Lucca; George Mason University)
+venue         arXiv:2611.37708 (version unknown); no venue named
+date          not shown (id implies Nov 2026)
+links         https://arxiv.org/abs/2611.37708 ; code https://github.com/servecast/servecast (commit unknown)
+evidence      preprint
+claims        A queueing model of one GPU running vLLM with chunked prefill, for a closed workload of N
+              clients. It follows requests through admission, prefill, decode, eviction and
+              recomputation and prices each iteration with a roofline-style estimate. Explicit inputs:
+              the model's architecture (layers, query heads, K/V widths), the GPU's clock and memory
+              bandwidth, and the K/V cache capacity; a trace supplies the joint prompt and output
+              length distribution. Three timing coefficients (one compute-efficiency factor, two
+              residual terms) are fitted per model and GPU from synthetic prefill, decode and mixed
+              probe batches. Moving to another model on the same GPU keeps the coefficients and
+              changes only the architecture inputs, so the new model needs no timing profile. Mean
+              absolute percentage error over 324 configurations (A100 40GB, H100 80GB, RTX 3090 Ti;
+              six dense models from 1.3B to 8B; three traces; vLLM 0.25.1, bfloat16, context 4096,
+              token budget 2048, 16-token K/V blocks): throughput 6.4%, TTFT 11.9%, TPOT 7.5%, against
+              8.9%, 25.0% and 8.6% for Vidur calibrated on the same targets. Cross-model transfer:
+              7.7%, 14.9%, 8.7%. A prediction takes 13.1 s on average, 25.9 s for Vidur; profiling
+              takes a median 2.0 to 4.6 GPU-minutes per GPU ‡. The authors say "Chief among them is
+              the scope of the evaluation": models of at most 8B, one GPU, no tensor parallelism;
+              closed workloads and mean metrics only ‡. All predictions were computed on an Apple M1
+              Pro laptop, used as the host only. Hybrid and MoE models are not covered.
+value_to_us   om-intel Stage 2 (H-CALIB-01) and PR-AI-1. The nearest published method to what
+              AtomaIntelligence would need in order to set token_budget and prefill_chunk without a
+              search: a model of the engine's step loop whose inputs are the model facts our discovery
+              emits and the hardware facts our probe reads, with three numbers measured on the machine
+              by short probe batches. Its transfer result says those three numbers belong mostly to
+              the machine, not the model. What it lacks for us: recurrent and sliding layers, a
+              unified-memory device, and tail metrics. It also models the recompute-on-eviction path,
+              which is our preemption design.
+disposition   challenger arm candidate for PR-AI-1 (predicted setting against searched setting), once
+              a throughput kernel set exists; idea only until then
+repro         code public; not run by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-13; first ~40k of 108k characters
+              verbatim, remainder via summary (‡). The summary contradicted the verbatim text on the
+              engine version and on the Apple laptop; the verbatim text is used.
+```
+
+```text
+id            LIT-A-ADAPT-19
+aspect        A-ADAPT (also A-SCHED)
+title         Simulate Before You Scale: High-Fidelity LLM Inference Planning Without GPUs
+authors       Dipanwita Guhathakurta, Mert Toslali, Srinivasan Parthasarathy, Jing Chen, Michael Kalantar, Nicholas A. Masluk, Vishakha Ramani, Asser Tantawi, Fabio Oliveira (IBM Research)
+venue         arXiv:2610.14255v1 [cs.PF]; preprint note "accepted at ACM SIGMETRICS 2027"
+date          2026-10-09 (v1, the version read)
+links         https://arxiv.org/abs/2610.14255 ; code https://github.com/inference-sim/inference-sim/releases/tag/v0.9.2
+evidence      preprint (accepted, per its own note)
+claims        BLIS is a deterministic, CPU-only discrete-event simulator of admission, routing,
+              scheduling, prefill and decode, K/V management and preemption, modelled on vLLM and
+              llm-d. Its latency model combines roofline-style basis functions with learned,
+              architecture-aware parameters, fitted once across models, GPUs and tensor-parallel
+              settings from 15 real-system experiments. Inputs are the model's config fields (layers,
+              heads, hidden and intermediate sizes, expert count, quantization) and the GPU's datasheet
+              peak compute and memory bandwidth, with no operator profiling and no weights ‡. Median
+              end-to-end error 6.7% across 36 experiments, six models and three GPU types; about 200x
+              faster than running. A search over 420 configurations for Llama-2-70B found a 4-GPU
+              deployment meeting a 300 ms mean TTFT limit where competing tools needed twice the GPUs
+              or chose configurations that failed under load. Two policies evolved in the simulator
+              were merged into llm-d. By GPU ‡: H100 5.5%, A100 15.7%, L40S 13.3%. Limits ‡: only
+              NVIDIA GPUs, single-instance validation, no speculative decoding or disaggregation, and
+              generalization "may weaken" for state-space models and RWKV. Dense and MoE models are
+              covered.
+value_to_us   om-intel Stage 2 and the replay rule of §3.4.1. Evidence that the fields a config.json
+              states, plus two datasheet numbers, predict end-to-end latency to within about 7% at
+              the median, and that the error is two to three times higher on two of its three GPU
+              types ‡. Two cautions follow for us: a predictor fitted elsewhere is not evidence for
+              an M1, and the authors themselves flag recurrent models as outside what it was shown to
+              cover ‡. Its determinism is the property we require of anything that sets engine values:
+              the same inputs give the same plan.
+disposition   idea only (prediction from config fields); baseline for the predictor comparison
+repro         code public at a tagged release; not run by us
+conflicts     LIT-A-ADAPT-17 (reports under 9% error for Vidur; this paper reports Vidur's TTFT error
+              above 10,000% on dense models ‡)
+read_by       Claude (cloud session, via fetch service), 2026-12-13; first ~40k of 120k characters
+              verbatim, remainder via summary (‡). The summary said no code link appears; the verbatim
+              text gives one.
+```
+
+#### Placement by measured shape on one device
+
+```text
+id            LIT-A-ADAPT-20
+aspect        A-ADAPT (also A-KERN)
+title         Optimizing LLM Inference on Heterogeneous Edge SoCs with Operator-Level Controls
+authors       Hanzhang Ma, Qianjun Zheng, Bohua Zou, Debayan Roy, Sudeep Kanav, Binqi Sun, Lin Wang, Yutao Liu (Paderborn University; Technical University of Munich; Huawei Hilbert Research Center, Dresden)
+venue         arXiv:2612.05714v1 [cs.AR]; "Accepted at the Design, Automation and Test in Europe Conference (DATE) 2027", author's version
+date          2026-12-03 (v1, the version read)
+links         https://arxiv.org/abs/2612.05714 ; code https://anonymous.4open.science/r/llamacppAEE3/ (llama.cpp backend for the Rockchip NPU)
+evidence      preprint (accepted, per its own note)
+claims        Two-stage placement of matrix multiplications between CPU and NPU on one board. Stage 1
+              groups multiplications by geometry (M, K, N), profiles each unique geometry on the CPU
+              and on each NPU configuration, and keeps the fastest NPU configuration per geometry.
+              Stage 2 chooses which instances run on the NPU to maximize time saved under the NPU's
+              addressable memory, charging a shared activation buffer once per geometry, solved as an
+              integer program or a knapsack; prefill and decode are optimized separately. Hardware:
+              Orange Pi 5 Pro (RK3588s), three-core NPU, a 4 GiB device-visible NPU address space. The
+              paper notes that edge NPUs usually share system memory while their device-visible address
+              space may be smaller. Across 18 model and quantization pairs: prefill and decode
+              throughput up 32.9% and 20.2% over shape-unaware first-come placement, and 253.8% and
+              12.6% over CPU only, "outperforming both in every pair"; decode power down 29% and energy
+              per token down 38% against CPU only. Profiling covers 154 unique geometries ‡. Limits
+              stated: the Stage 1 choice is fixed during Stage 2; prefill and decode are not optimized
+              together; transition costs between CPU and NPU are left out, and "A fixed transition
+              penalty degraded the resulting offloading decisions in our experiments." Plans are tuned
+              for a 100-token prompt ‡. No hybrid or MoE content.
+value_to_us   om-intel rule AI-K1 and the per-layer-kind kernel binding of §3.4.4, plus AI-M0. Our rule
+              binds a kernel set by eligibility alone, which is enough while one set exists. With two
+              eligible sets the choice needs a measured cost per layer shape, and this is the published
+              form of that step: measure each unique shape once, then solve under the memory limit.
+              Its hardware has the same trap we measured on the M1 (D-5): memory is shared, but the
+              device can address less than the system holds, so the budget and the largest allocation
+              are separate limits. Its failed fixed transition penalty is a warning about adding
+              designed constants to a measured plan.
+disposition   idea only (method for choosing between eligible kernel sets, Phase 7)
+repro         code link is an anonymized archive; not run by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              remainder via summary (‡). The summary said no code link is given; the verbatim text has
+              one.
+```
+
+#### Agents that adapt an engine to a model or a machine
+
+```text
+id            LIT-A-ADAPT-21
+aspect        A-ADAPT (also A-SCHED)
+title         AUTOPOIESIS: A Self-Evolving System Paradigm for LLM Serving Under Runtime Dynamics
+authors       Youhe Jiang, Ran Yan (equal contribution), You Peng, Wenshuang Li, Taiyi Wang, Fangcheng Fu, Binhang Yuan (HKUST; Powersense Technology Limited; Shanghai Jiao Tong University)
+venue         arXiv:2604.07144 (version unknown); no venue named
+date          not shown (id implies Apr 2026)
+links         https://arxiv.org/abs/2604.07144 ; no code link found ‡
+evidence      preprint
+claims        A language model rewrites two serving-policy functions, should_reschedule(ctx) and
+              schedule(ctx), in an asynchronous control plane while the data plane keeps serving with
+              the deployed policy. Candidates are mutated by the model, scored by replaying a
+              sliding-window snapshot of arrivals and cluster state through an analytical serving
+              simulator, and selected with an island-based population. The cost of scheduling and of
+              reconfiguring is counted inside the objective. The simulator takes hardware
+              characteristics (compute, memory bandwidth, link bandwidth) and model specifications
+              such as layer count and hidden size. Abstract: "up to 53% and on average 34%
+              improvements over state-of-the-art LLM serving systems." Per system ‡: against DistServe
+              up to 31%, HexGen up to 33%, SpotServe up to 53%, on 32 to 64 data-center GPUs. An
+              evolution run is reported as about 80 iterations in under 10 minutes ‡. The paper names
+              two different synthesis models in two places and does not reconcile them ‡. All
+              evaluated environments are multi-GPU clusters ‡.
+value_to_us   om-intel Stage 2 design, as a counter-example. It is the published far end of online
+              adaptation: policy code changes while serving, chosen by a language model. Our Stage 2
+              controllers may read only costs written into receipts, and a plan must replay, so a
+              policy that is rewritten at run time by a model is outside the design. Two of its
+              structural choices agree with ours and are worth keeping in view: adaptation runs beside
+              the serving loop and never inside it, and the cost of changing a setting is charged to
+              the objective.
+disposition   reject as a mechanism (non-replayable, cluster scale); idea only for the two structural
+              points
+repro         no code found ‡; not reproduced by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              remainder via summary (‡)
+```
+
+```text
+id            LIT-A-ADAPT-22
+aspect        A-ADAPT (also C-HAR)
+title         EngineAgent: Agentizing On-Device LLM Inference Engines with Inference Stack Hierarchy Awareness and Hardware Abilities
+authors       Zhengxiang Huang, Yujie Sun, Shengheng Chen, Zhaode Wang, Chaoyue Niu, Zeyu Zhao, Chengfei Lv, Fan Wu, Guihai Chen (Shanghai Jiao Tong University; Alibaba Group)
+venue         arXiv:2611.14356v1; no venue named
+date          2026-11-10 (v1, the version read); copy retrieved 2026-11-15
+links         https://arxiv.org/abs/2611.14356 ; no code link found ‡
+evidence      preprint
+claims        A development-time agent that enables a new model in an on-device engine (MNN, llama.cpp,
+              ExecuTorch, MLC-LLM) across the conversion, graph, operator and backend layers. Its
+              stated insight is to "separate reusable engine and hardware knowledge from
+              model-specific implementation": before a model arrives it builds an index of the engine
+              by layer and a set of build and debug skills for the hardware, validated on models the
+              engine already supports. For a new model a builder changes one layer at a time and an
+              auditor accepts only when every layer check and an end-to-end run on the device pass,
+              judged by agreement of output logits with a reference implementation. The introduction
+              names the cases that break engines: Qwen3.5 "introduces GatedDeltaNet linear attention"
+              interleaved with ordinary attention, and Gemma 4 mixes sliding-window and global
+              attention. Result: "75% end-to-end success with either of two underlying LLMs, versus
+              33.3% for the strongest coding-agent baseline", over 12 tasks (three mobile models, four
+              engine and backend pairs). Without the engine index success falls to 3 of 12 and without
+              the hardware skills to 5 of 12 ‡. Average task time 3.82 to 4.16 hours ‡. The three
+              remaining failures are two at the graph level and one hardware kernel ‡. Evaluation is
+              on one phone ‡; Apple's neural engine is listed among mobile backends but not evaluated.
+value_to_us   Two places. For A-ADAPT: independent evidence that gated-delta recurrence and mixed
+              sliding and global attention are the layer kinds that make a new model fail on an
+              existing engine. They are the kinds our typed description names per layer, and the kinds
+              our kernel registry must hold a receipt for before a model is accepted (AI-K1). For the
+              packet process of §8.2: the agent with its index of the engine's layers succeeded on 9
+              of 12 tasks and on 3 of 12 without it ‡, and its acceptance test is ours, logits against
+              a reference.
+disposition   idea only (supports typed layer kinds and reference-parity acceptance; informs packet
+              context for local inference)
+repro         no code found ‡; not reproduced by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; first ~40k characters verbatim,
+              remainder via summary (‡)
+```
+
+```text
+id            LIT-A-ADAPT-23
+aspect        A-ADAPT (also A-KERN)
+title         Automatic Model-Hardware Co-Adaptation for Heterogeneous AI Accelerators
+authors       Tian Chen, Mingheng Mi, Pu Wang, Chen Hu, Hai Zhang (Pazhou Laboratory (Huangpu); Chen Hu listed as unaffiliated)
+venue         arXiv:2607.12875 (version unknown); no venue named
+date          not shown (id implies Jul 2026)
+links         https://arxiv.org/abs/2607.12875 ; no code for the system itself
+evidence      preprint
+claims        MetaInfer treats bringing a model up in an inference framework on a new accelerator as a
+              search for a route through a costed graph that holds model semantics, framework dispatch,
+              kernel routes, hardware capabilities and execution evidence. Three loops: build the graph
+              from configs, checkpoints, registries and hardware probes; restore an executable route
+              by proposing adapter, runtime, kernel and configuration patches; then lower route cost
+              from end-to-end profiles (TTFT, TPOT, throughput, memory). Validation widens in stages
+              (one device, one node, full service). A patch is accepted only if correctness holds
+              against reference logits, serving cost falls and guard metrics stay in bounds; a failed
+              attempt rolls back to a stable snapshot. On 8 A800 GPUs with DeepSeek V4 Flash, over 45
+              workloads: TPOT improved on 42 of 45, mean 6.74%, best 26.52%; TTFT improved on 3 of 45,
+              and the paper treats TTFT as a monitored metric because the changes target decode. On a
+              Hygon K100AI accelerator, final against first correct version: TPOT 112.70 to 42.57 ms
+              at 128k context (2.65x) and 195.96 to 108.56 ms at 32k with 8 concurrent requests
+              (1.81x). MoE routing is a node of the graph, with separate kernel routes per element
+              format. The paper gives no figure for the cost of the search and names a benchmark for
+              this kind of work as its next step. No Apple Silicon, edge or hybrid-model content.
+value_to_us   Stage I6, and the gates of §5. A second group arriving at the acceptance rule our intake
+              already uses: a change enters only with correctness against a reference, a measured
+              cost reduction, and guard metrics, and otherwise is rolled back. Its graph joins the same
+              three things AtomaIntelligence joins, model facts, kernel routes and hardware probes,
+              but as input to an agent that edits the engine; ours is a fixed rule table that edits
+              nothing. The gains it reports on a tuned stack are single-digit percent for decode,
+              which is a fair prior for what selection alone can buy once kernels are fixed.
+disposition   idea only
+repro         no code; not reproduced by us
+conflicts     none
+read_by       Claude (cloud session, via fetch service), 2026-12-12; read in full
+```
+
+### A-ADAPT.4 What the summaries say when read together
+
+These are observations across the sources, offered as input to stage I6. They are not decisions; those are made in ONE_MIND.md.
+
+1. **Identification is by name, and structure lives in code.** vLLM, mlx-lm and GGUF consumers all map one string to a hand-written class (LIT 01, 03, 04). An unknown name is unsupported. No source read describes a model to its engine as per-layer data that a generic engine executes. The source's discovery does (D-1), which is what lets one engine shell take any mix of supported layer kinds, and it is also why every field it reads has to be right: there is no class behind it to supply what the config omits.
+2. **Required, typed fields are the published rule.** GGUF says each listed key "must be present" and gives each a type (LIT 01). The leading server patches configs after reading them, mostly for position encoding (LIT 03). Both point the same way as the audit (D-2): a field that is absent or mistyped must stop the load, and a value the engine supplied must be marked as supplied.
+3. **Memory fit is done two ways: measure or compute.** llama.cpp measures with dry-run allocations and calls table heuristics inaccurate (LIT 05, 06, 07). SLO-Guard computes a bound from device memory, weights and per-token K/V cost (LIT 15), as our rules do per layer (D-4). Measuring covers whatever the engine really allocates and costs seconds; computing is exact only for memory the engine fixes in advance. The one failure llama.cpp reports is a miscount on a hybrid model (LIT 06).
+4. **No source gives a derived safe budget on unified memory.** The vendor defines the recommended working set as an approximation of a performance threshold (LIT 08). MLX bounds its wired limit by it ‡ (LIT 09). Its server is reported to wire the whole figure, with kernel panics on 96 GB and 24 GB machines and a maintainer suspecting the limit is too high (LIT 10). llama.cpp's margin is a constant, 1024 MiB (LIT 05). The margin below the probed number is therefore a measurement nobody has published for an 8 GB machine.
+5. **Three layouts exist for a hybrid model's memory.** One pool with K/V blocks inflated to the state size (vLLM: 400, 672 and 4224 tokens per block on three models; LIT 11, 12); two static pools with a configured ratio (SGLang, LIT-A-SCHED-39); two pools with capacity moved on allocation failure (LIT 13). The evidence on the first conflicts: its authors report little impact, a later paper reports 13.7% effective memory on another model (LIT 11, 13). Our engine has the second layout with the counts derived instead of configured (D-4, D-6).
+6. **Recurrent state is not one element type.** The leading engine holds convolution state in bf16 and SSM state in fp32 within one layer (LIT 12). State bytes are an engine convention; state elements are the model fact.
+7. **Parameter search is offline, slow, and aimed at the flags our activation sets.** 30 runs and 2.5 to 5 hours per service (LIT 14), 15 trials per seed (LIT 15), 30 calibration points (LIT 16). Gains over defaults are large on multi-GPU setups with an old engine (LIT 14) and absent against random search on one small model and one GPU (LIT 15).
+8. **Prediction from model facts and a few measured coefficients reaches 6% to 9% error** on NVIDIA GPUs for dense models up to 8B on one GPU (LIT 18) and up to 70B on several (LIT 17, 19). The coefficients transfer across models on the same GPU (LIT 18). None of the predictors was fitted or tested on Apple Silicon, on recurrent or sliding layers, or on tail latency; one flags recurrent models as a risk ‡ (LIT 19). With an uncalibrated latency table the chosen configuration was feasible 13% to 48% of the time (LIT 16).
+9. **Nothing read adjusts engine values while serving in a way that replays.** The one online system rewrites policy code with a language model at cluster scale (LIT 21). The agent systems work at development time and accept changes only on reference-logit agreement (LIT 22, 23).
+10. **Two memory limits, not one, on shared-memory devices.** An edge NPU addresses less than the system holds (LIT 20); Metal on the M1 recommends more than its largest single buffer (D-5). No source read treats the pair as inputs to a sizing rule.
+
+### A-ADAPT.5 Gaps, and sources found but not read
+
+| Item | Status |
+|---|---|
+| arXiv:2601.20408 | Found by search, **not read**: the fetch service's limit for the site was reached on two attempts. Title not confirmed. No claim from it is used. |
+| llama.cpp `tools/fit-params` README | **Not read**: the site refuses automated fetches of that path. LIT-A-ADAPT-06 describes the tool. |
+| vLLM v0.29.0 "Model Resolution" page (docs.vllm.ai) | Fetched, but only site navigation came back verbatim and the summary had no article body. **Not used.** LIT-A-ADAPT-03 is the developer-preview page on the same subject. |
+| `mlx_lm/utils.py` (model loading in mlx-lm) | Primary source **not read**; LIT-A-ADAPT-04 is a third-party description of it. |
+| vLLM issue 37121 (K/V overestimation with padded pools) | Cited by LIT-A-ADAPT-13; **not read**. |
+| MLX `set_wired_limit` documentation | Read only through a machine summary ‡ (LIT-A-ADAPT-09). To be read verbatim before the MLX kernel intake relies on it. |
+| Deadline-aware adaptive prefill chunking (arXiv:2609.07883) | Already in A-SCHED at abstract level; not re-read here. |
+| Automatic configuration from Apple device facts (recommended working set, largest buffer, unified memory) | **Not in the literature found.** Vendor definitions and issue reports only. |
+| A safe memory budget for one process on an 8 GB unified-memory machine | **Not in the literature found.** A measurement we would have to make (H-CALIB-01, Q10). |
+| Parameter selection or performance prediction for gated-delta, Mamba, sliding, looped or hyperbolic layer kinds | **Not in the literature found.** Every tuner and predictor read was evaluated on dense or MoE transformers. |
+| An activation in which each value carries its rule and the origin of its inputs, or resolution as a pure function that replays | **Not in the literature found.** |
+| Policy derived from the tokenizer (reusable prefix boundary from the chat template, stop set, drafter identity by tokenizer hash) | **Not searched in this pass.** Belongs with the tokenizer intake (H-TOKENIZER-01). |
+| Online adjustment of engine values under a replay requirement | **Not in the literature found.** |
+| Numbers marked ‡ | Come from a machine summary of the tail of a page. Each must be checked against the PDF before use. Where a summary contradicted verbatim text, the block says so and the verbatim text is used. |
