@@ -7,6 +7,7 @@
 
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
 use om_ir::substrate::{Arch, Backend, Os, Substrate};
+use om_ir::HoleId;
 use std::fmt;
 
 /// Operating system and CPU architecture: the key certification is recorded
@@ -83,6 +84,13 @@ pub enum Ineligible {
     LayerKind(LayerKind),
     FfnKind(FfnKind),
     NotCertified(SubstrateClass),
+    /// An attention layer does not state a fact the kernel is handed. The
+    /// ABI's layer record (`rt_layer_desc`) has a field for it and no value
+    /// for "unknown", so a kernel would be given a guess.
+    Unstated {
+        layer: usize,
+        fact: &'static str,
+    },
 }
 
 impl fmt::Display for Ineligible {
@@ -98,6 +106,12 @@ impl fmt::Display for Ineligible {
             Ineligible::NotCertified(c) => {
                 write!(f, "it holds no parity receipt for substrate class {c}")
             }
+            Ineligible::Unstated { layer, fact } => write!(
+                f,
+                "layer {layer} does not state its {fact}, which the kernel is handed and the \
+                 ABI cannot leave open ({})",
+                HoleId::Discover01
+            ),
         }
     }
 }
@@ -122,6 +136,15 @@ impl KernelSet {
     }
 
     /// Rule AI-K1. `Ok` carries the certifying ledger row.
+    ///
+    /// Beyond the layer and feed-forward kinds the set implements, every
+    /// attention layer must state the three facts the kernel is handed in
+    /// `rt_layer_desc`: query heads, attention scale and position scheme.
+    /// Anything but a stated value (`Unknown`, or `NotApplicable`, which an
+    /// attention layer cannot have) is a refusal that names the layer and the fact, and nothing
+    /// stands in for it. (Experts, the epsilon, the logit cap, tying and the
+    /// weight format are not handed to a kernel by ABI v3 and decide nothing
+    /// here.)
     pub fn eligible(
         &self,
         substrate: &Substrate,
@@ -134,6 +157,20 @@ impl KernelSet {
             }
             if !self.ffn_kinds.contains(&l.ffn) {
                 return Err(Ineligible::FfnKind(l.ffn));
+            }
+        }
+        for (i, l) in model.layers.iter().enumerate() {
+            if !l.kind.is_attention() {
+                continue;
+            }
+            for (fact, unknown) in [
+                ("query heads", !l.q_heads.is_known()),
+                ("attention scale", !l.attn_scale.is_known()),
+                ("position scheme", !l.position.is_known()),
+            ] {
+                if unknown {
+                    return Err(Ineligible::Unstated { layer: i, fact });
+                }
             }
         }
         Ok(receipt)

@@ -23,7 +23,8 @@
 //! How this was checked: the specification pages for these revisions were
 //! fetched from the web during the build and read as summaries (not compared
 //! byte for byte with the published text), and the behaviour is exercised
-//! against the real test server in `src/bin/test_server.rs`, which is written
+//! against the real test server in `examples/test_server.rs` (an example, never built as part of a
+//! release and never shipped), which is written
 //! from the same reading. A reading error would be in both. Run the client
 //! against a third party's server before relying on it.
 //!

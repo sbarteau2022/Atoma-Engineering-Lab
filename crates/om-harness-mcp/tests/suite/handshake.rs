@@ -228,6 +228,17 @@ fn program_of(path: &str) -> McpConfig {
     McpConfig::new(path, sha, std::env::temp_dir())
 }
 
+/// The first of `candidates` that exists. A system program lives at another
+/// path on another OS (`/bin/true` on Linux, `/usr/bin/true` on macOS); none
+/// existing is a panic naming every path tried, not a guess.
+fn first_existing(candidates: &[&str]) -> String {
+    candidates
+        .iter()
+        .find(|p| std::path::Path::new(p).is_file())
+        .unwrap_or_else(|| panic!("none of the programs exists (tried={candidates:?})"))
+        .to_string()
+}
+
 #[test]
 fn a_program_that_echoes_our_request_is_not_a_server() {
     // /bin/cat answers `initialize` with the request itself, a message with a
@@ -264,7 +275,7 @@ fn a_program_that_exits_at_once_is_refused_with_its_exit_status() {
     // Whether the client sees the closed output or the closed input first is a
     // race; both refusals name the exit status and the offset.
     let text = message(
-        McpStdio::start(program_of("/bin/true"))
+        McpStdio::start(program_of(&first_existing(&["/bin/true", "/usr/bin/true"])))
             .err()
             .expect("refused"),
     );

@@ -39,8 +39,11 @@
 //! - **One step in flight.** Depth-2 planning is forbidden (PR-SCHED-1) and
 //!   not built; the engine is run synchronously.
 //! - **No async, no store.** Pages are never restored from a store; a prefix
-//!   hit is read as context. A step refused by the engine writes no core
-//!   step receipt (the core log has no shape for it).
+//!   hit is read as context. A configuration with `persist` is refused at
+//!   open: the persistence work the scheduler would ask for has nowhere to
+//!   go. A step refused by the engine writes no core step receipt (the core
+//!   log has no shape for it); the engine's text for it is kept in
+//!   [`driver::Driver::failures`], at most [`MAX_FAILURES_KEPT`] of them.
 //! - **Logs are kept in memory and written at the end** ([`driver::Driver::finish`]).
 //!   A crash before it loses the run; there is no write-ahead log.
 //! - **A chain without a key.** The heads detect edits relative to a manifest
@@ -65,4 +68,5 @@ pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };
 pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
+pub use pipeline::{StepFailure, MAX_FAILURES_KEPT};
 pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
