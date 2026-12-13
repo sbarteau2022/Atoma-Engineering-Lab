@@ -13,6 +13,7 @@ workspace = true
 om-ir = { path = "../om-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
 om-intel = { path = "../om-intel" }
+om-transduce = { path = "../om-transduce" }
 om-discover = { path = "../om-discover" }
 bytes = "1"
 http-body-util = "0.1"

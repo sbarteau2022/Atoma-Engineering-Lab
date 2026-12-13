@@ -1,0 +1,45 @@
+//! The boundary transducer (ONE_MIND.md section 3.4.6, items 4 and 6): text in,
+//! ids out, and back.
+//!
+//! There is one implementation. [`compile`] turns a checkpoint's typed
+//! [`om_ir::text::Vocabulary`] into a [`TransducerProgram`] (flat arrays: a
+//! byte table, the merge table in compressed rows, the added-token index, the
+//! piece bytes); [`TransducerProgram::ingress`] and [`Egress`] run it. Nothing
+//! here reads a file, parses JSON or interprets a regular expression: a split
+//! rule is a member of a closed enum whose matcher is written out in
+//! [`split`], and a step the compiler does not have is refused by name with
+//! the hole `H-TOKENIZER-01`.
+//!
+//! The two laws, each tested against a real checkpoint in
+//! `tests/real_tokenizer.rs`:
+//!
+//! - `egress(ingress(b)) = N(b)` for every valid UTF-8 input `b`, where `N`
+//!   is the checkpoint's own normalizer, with a receipt that counts the
+//!   places `N` changed;
+//! - `ingress(egress(i)) = i` for every id sequence `i` that `ingress`
+//!   produced.
+//!
+//! Nothing is dropped or replaced: input that is not UTF-8, an id outside the
+//! vocabulary, and id bytes that are not UTF-8 are each a refusal that names
+//! the offset or the id.
+//!
+//! Provenance: ours. The split, byte-pair and added-token behaviour follow
+//! the Hugging Face `tokenizers` library, which is the parity reference
+//! (`sandbox/tokenizer/reference/`), not a dependency.
+
+mod bpe;
+mod egress;
+mod ingress;
+mod program;
+pub mod split;
+
+pub use egress::{Egress, EgressReceipt};
+pub use ingress::{AddedMatch, Ingress, IngressReceipt};
+pub use program::{compile, TransducerProgram, COMPILER_VERSION, PROGRAM_DIGEST_SCHEME};
+
+use om_ir::OmError;
+
+/// `transduce.<site>: <what is wrong> (<key>=<value>, ...)`.
+pub(crate) fn refuse(site: &str, what: &str, detail: String) -> OmError {
+    OmError::Refused(format!("transduce.{site}: {what} ({detail})"))
+}

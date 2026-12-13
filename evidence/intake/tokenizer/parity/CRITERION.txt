@@ -1,0 +1,89 @@
+Parity criterion for the boundary transducer (ONE_MIND.md 3.4.6; gates G-TX-1, G-TX-2)
+Refactor:  crates/om-transduce, crates/om-discover/src/vocabulary.rs, crates/om-ir/src/text.rs
+Reference: sandbox/tokenizer/reference/ (the Hugging Face tokenizers crate 0.23 behind a wrapper)
+Written 2026-12-13 on the owner's M1 by the author of the refactor, before the first run of the
+harness against the reference. R15 (independent review) is owed.
+
+How it is run
+  cd sandbox/tokenizer/parity
+  cargo run --release -- <tokenizer dir> <prompts dir> <out dir>
+  <tokenizer dir> holds tokenizer.json and tokenizer_config.json of Qwen3.5-0.8B
+  (sha256 87a7830d63fcf43bf241c3c5242e96e62dd3fdc29224ca26fed8ea333db72de4 and
+  e98f1901ac6f0adff67b1d540bfa0c36ac1a0cf59eb72ed78146ef89aafa1182). <prompts dir> holds p1.txt to
+  p5.txt, the five PR-BASE-1 prompts. Both are on the branch fixtures/qwen35-tokenizer with their
+  SHA256SUMS. The harness writes trace.txt and receipt.txt into <out dir> and exits non-zero unless
+  every case passes.
+
+The corpus (fixed in sandbox/tokenizer/parity/src/cases.rs before the first run)
+  prompts     the five prompt files, whole.
+  named       hand-written cases: Latin, CJK, Arabic, Devanagari, Hangul in composed and jamo form,
+              emoji with ZWJ and variation selectors, combining marks not in NFC, contractions in
+              both cases and with the long s, digits, punctuation runs, mixed code, every added
+              token alone, inside text and beside white space, and the empty text.
+  spaces      every string of one to four characters drawn from space, tab, line feed, carriage
+              return, no-break space and ideographic space, placed between two letters, after a
+              letter at the end of the text, and before a punctuation mark.
+  sampled     2,000 strings built from a fixed pool of pieces by a fixed linear congruential
+              generator (the seed and the pool are in cases.rs), 1 to 24 pieces each.
+
+What is compared, for every case
+  ids         om_transduce ingress ids are identical to the reference's encode ids (count and every
+              value). This is G-TX-1.
+  decode      for a case that holds no added token: om_transduce egress of those ids is identical to
+              the reference's decode of them, byte for byte. This checks the first law,
+              egress(ingress(b)) = N(b), against a normalizer that is not ours.
+  law 2       ingress(egress(ids)) = ids.
+  stream      egress fed one id at a time returns, joined, the same text as egress fed at once, and
+              every returned part is whole UTF-8.
+  receipt     bytes_in equals the input length; ids_out equals the id count; bytes_normalized equals
+              the length of the egress text; normalizer_changes is zero exactly when the egress
+              text equals the input.
+
+Pass
+  Every case passes every comparison that applies to it. The token counts of the five prompts are
+  1,093, 4,028, 8,064, 16,242 and 35,020 (ledger rows of PR-BASE-1; mlx-lm gives the same).
+  One failing case fails the run. A failing case is not removed from the corpus: it is fixed, or it
+  is listed in the receipt with its cause and the run stays failed.
+
+Not compared here
+  Refusals (input that is not UTF-8, ids outside the vocabulary, ids that do not spell UTF-8): the
+  reference takes only valid text and decodes lossily, so there is nothing to compare; they are
+  tests of the crate. Chat templates and typed spans (P2-31).
+
+Known difference of the two sides that the corpus may expose
+  The reference's split rule is run by Oniguruma, which carries its own copy of the Unicode tables;
+  ours come from unicode-general-category 1.1.0 and unicode-normalization 0.1.26. A code point
+  assigned after the older copy can be classed differently. Any such case found is reported by
+  code point.
+
+AMENDMENT 1, 2026-12-13, written before any run of the two groups it adds
+Why: the first review (cloud side, at commit 5d323fb) ran its own check over every Unicode scalar
+and found 188 code points, all combining marks assigned after Unicode 9.0, where ours and the
+reference give different ids. Cause: the reference normalizes with unicode-normalization-alignments
+0.1.12, whose tables are Unicode 9.0.0 (its UNICODE_VERSION); ours used unicode-normalization
+0.1.26 (newer tables), which gives those marks a non-zero combining class and reorders them. The
+corpus above did not contain such a code point, so the first run passed. A checkpoint's ids are
+defined by the tokenizer it ships with, so the transducer must normalize with the same data.
+
+Change to the refactor: NFC, the quick check and the combining class come from
+unicode-normalization-alignments, pinned to exactly 0.1.12 (Unicode 9.0.0), the version the
+reference resolves. The split rule's letter, mark and number classes still come from
+unicode-general-category 1.1.0, and the reference's from Oniguruma; that difference stays possible
+and the groups below are what looks for it.
+
+Two groups are added to the corpus. Their per-case lines are not written to trace.txt (the first
+alone would be over a million lines); the receipt carries, for each, the case count, the number
+passed, and one SHA-256 over all the reference ids in order. Every failing case is listed in the
+receipt by its code point or its index.
+  every-scalar  for each of the 1,112,064 Unicode scalar values c, the string
+                "a" c "b " c "1" c "'" c " " U+0301 c U+0323
+                (the review's string). All comparisons of the criterion apply.
+  random        60,000 strings from the fixed generator of cases.rs (its own seed), each 1 to 16
+                items, an item being one of: a uniformly drawn Unicode scalar; a white-space
+                character (any of the 25 with the White_Space property); a character with a case
+                folding to one of s, t, r, e, v, m, l, d, or one of those letters, after an
+                apostrophe; an added token; a proper prefix or suffix of an added token; a short
+                ASCII word.
+
+Pass, as amended: every case of all six groups passes. A code point that still differs is listed
+in the receipt and the run stays failed; it is not removed.

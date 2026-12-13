@@ -116,3 +116,44 @@ T7 worse in one place: run.rs:489 replaces `assert!(result.receipt.bytes_out >= 
 Disposition. The transducer code is not on main; it is in history at 249b6f7. A resubmission is
 pushed to the branch `submit/transducer`, never to main and never forced, and must show the five
 items listed above as tests, with the lint gate passing and the test count copied from the output.
+
+PART 3  THIRD BUILD, branch submit/transducer, 5d323fb then 79cb634 (2026-12-13): ACCEPTED
+Built on the M1 by a session that had the real tokenizer file and the reference; reviewed here on
+Linux x86_64 by a session that wrote none of it.
+
+At 5d323fb. fmt clean; clippy -D warnings clean; cargo test --workspace 163 passed, 8 ignored
+(they need OM_TOKENIZER_DIR; with it, 171 passed; without it and forced, they fail with the
+instruction, they do not pass silently). The parity harness reproduced RESULT PASS with the M1's
+trace sha256 8da9418f...e6f634 and the same vocabulary and program digests. Read in full: bpe.rs,
+ingress.rs, program.rs, split.rs, and the two existing tests the build changed (the changes are
+right: the two tokenizer rules do not come from the model description, and the test checkpoint
+folder holds no tokenizer.json). The findings of parts 1 and 2 do not recur: pieces are bytes,
+merge ids come from the vocabulary, a merge whose result is missing is refused by rank, the whole
+split pattern is implemented, nothing is dropped, tests assert ids and bytes.
+
+One finding, from two programs of the reviewer's own (not the harness's corpus).
+F1 [S2] The normalizer used current Unicode tables (unicode-normalization 0.1.26); the reference
+   uses unicode-normalization-alignments 0.1.12 (Unicode 9.0.0). For 188 scalars in 52 ranges, all
+   combining marks assigned after Unicode 9, ours reordered marks and the reference did not, so
+   ids differed. Example "Z\u{7FD}\u{ECA}": ours [57, 150912, 232, 155, 121], reference
+   [57, 155, 121, 150912, 232]. Method: for every Unicode scalar c the string
+   "a{c}b {c}1{c}'{c} \u{301}{c}\u{323}" through both sides, 1,112,064 strings; and 60,000 random
+   strings mixing arbitrary scalars, unusual white space, case-fold characters, added tokens and
+   fragments of them (2 differences, same cause). No split-rule or merge difference was found.
+
+At 79cb634 (criterion amended in 41e4d7e before the new groups ran; fix in 66fa918; 66fa918 was
+pushed with one failing test and a wrong count in its message, corrected and disclosed in 79cb634).
+The normalizer now takes NFC, the quick check and the combining class from the reference's own
+data crate, pinned. Reviewer's runs on Linux: fmt clean, clippy clean, 164 passed and 8 ignored,
+172 with the files; every scalar 0 differences of 1,112,064; 60,000 random strings from a second
+seed 0 differences; law 2 held on each.
+
+Accepted with these stated limits, none of them a defect:
+- The split rule is a hand-written matcher of this one pattern, chosen by a typed enum. It is not
+  generated from a pattern, so a second pattern is new code, refused by name until written.
+- "One implementation" (G-TX-6) is shown for one tokenizer class only.
+- The reference is tokenizers 0.23 as a stand-in for whatever produced the checkpoint's training
+  ids; that the two agree is assumed, not shown.
+- Speed is not measured. The merge lookup is a binary search within a row and the ingress allocates
+  per call; a preregistration comes before any timing.
+- Chat templates and typed spans (P2-31) are not built; the text routes still answer the hole.
