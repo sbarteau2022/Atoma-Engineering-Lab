@@ -1,0 +1,252 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{tgtermes}
+\usepackage{tgheros}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\usepackage{seqsplit}
+\usepackage[colorlinks=true,linkcolor=blue145,urlcolor=blue145]{hyperref}
+\definecolor{navy102}{HTML}{102A4C}
+\definecolor{blue145}{HTML}{145CCD}
+\definecolor{grey657}{HTML}{657687}
+\definecolor{slate2e}{HTML}{2E2E33}
+\definecolor{heading202}{HTML}{202C3A}
+\newcommand{\hash}[1]{{\ttfamily\seqsplit{#1}}}
+\emergencystretch=3em
+\makeatletter
+\renewcommand{\section}{\@startsection{section}{1}{\z@}{-3.5ex \@plus -1ex \@minus -.2ex}{2.3ex \@plus.2ex}{\normalfont\sffamily\bfseries\large\color{heading202}}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}{-3.25ex \@plus -1ex \@minus -.2ex}{1.5ex \@plus.2ex}{\normalfont\sffamily\bfseries\normalsize\color{heading202}}}
+\makeatother
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\bfseries\small\color{slate2e}META-SUPERPOSITION}
+\fancyhead[R]{\sffamily\bfseries\small\color{slate2e}SCIENTIFIC PREPRINT}
+\fancyfoot[L]{\small\color{grey657}Stewart Barteau}
+\fancyfoot[C]{\small\color{grey657}November 4, 2026 \textbar{} v2: November 5, 2026}
+\fancyfoot[R]{\small\color{blue145}\textbf{\thepage}}
+\renewcommand{\headrulewidth}{0.7pt}
+\begin{document}
+\thispagestyle{empty}
+\noindent\colorbox{slate2e}{%
+\begin{minipage}{\dimexpr\textwidth-2\fboxsep\relax}
+\vspace{6pt}
+{\sffamily\bfseries\small\color{white}ATOMA LABS\hfill RESEARCH / 2026}\\[10pt]
+{\sffamily\bfseries\Huge\color{white}Meta-Superposition:}\\[2pt]
+{\sffamily\bfseries\Huge\color{white}Holding Prediction in}\\[2pt]
+{\sffamily\bfseries\Huge\color{white}Superposition}\\[6pt]
+\end{minipage}}
+\vspace{2pt}
+
+\noindent{\color{blue145}\rule{\textwidth}{3pt}}
+
+\begin{center}
+\begin{minipage}{0.48\textwidth}
+\centering
+\IfFileExists{diptych-left.png}{\includegraphics[width=\textwidth]{diptych-left.png}}{\fbox{\parbox[c][3cm][c]{0.9\textwidth}{\centering\small\color{grey657}diptych-left.png not found}}}\\
+{\small\color{grey657}Flat mark}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\textwidth}
+\centering
+\IfFileExists{diptych-right.png}{\includegraphics[width=\textwidth]{diptych-right.png}}{\fbox{\parbox[c][3cm][c]{0.9\textwidth}{\centering\small\color{grey657}diptych-right.png not found}}}\\
+{\small\color{grey657}Three-dimensional mark}
+\end{minipage}
+\end{center}
+
+{\sffamily\bfseries\large\color{heading202}A meta-cognitive architecture in which the prediction operator opens and closes one loop, and nothing commits early.}
+
+{\color{grey657}Superposition holding, the automaton as overwatch, and multi-token prediction and speculative decoding as two roles of one loop.}
+
+\vspace{2pt}
+\noindent{\color{blue145}\rule{120pt}{2pt}}
+
+\vspace{6pt}
+{\sffamily\bfseries\large Stewart Barteau}
+
+{\color{grey657}AtomaLabs \textbar{} Ares --- SpecOps}
+
+\vspace{18pt}
+{\sffamily\bfseries\small\color{heading202}SCIENTIFIC PREPRINT}
+
+{\color{grey657}November 4, 2026 \textbar{} version 2: November 5, 2026}
+
+{\color{blue145}\texttt{https://atoma-labs-site.pages.dev}}
+
+\vspace{12pt}
+\newpage
+{\small\color{grey657}How to read this paper. The front is plain language, written to be powerful and short. Tags such as [P1] cite proofs in the Appendix at the back, and tags such as [L1] cite the references at the end. The Appendix is where the working is shown, step by step, in the exact identifiers of the live system. Appendix frozen November 4, 2026: corrections go in a new version, never by silent edit. This is version 2 (November 5, 2026). The records in Proofs 1--4 are unchanged, and every v2 change is listed in the Changelog at the end.}
+
+\section{What this is, in plain language}
+A model that answers in one pass has to commit at every step. It picks a token, calls a tool, or accepts a draft, and then it lives with that choice. When the choice is wrong, the system pays to undo it, if undoing is even possible. When the choice is right but expensive, most systems learn it as a plain success, because they judge the outcome and ignore the cost.
+
+This paper describes a system that refuses both mistakes. It holds several possible continuations at once, weighted by how much they have earned trust, and it commits to none of them until a single judge says yes [P1]. It then checks the result with a judge that is not the thing that proposed it, and only a checked result can raise trust [P2]. That is the whole idea. Everything else here is that idea, worked out carefully.
+
+Three words in this field are often used loosely, so they are fixed here. The automaton is not a banker, a manager, or a worker. It is a re-ranker and an overwatch [P1]. Multi-token prediction is not a model and not extra weights. It is a way of proposing, inside a server that is native to this system [P4]. And the port is the mind, the key-value store, and the machine-readable interface in one place, not three servers pretending to be one [P4].
+
+\section{Hold, don't commit early}
+Holding means keeping more than one future alive at the same time, without picking one. A held proposal cannot change while it is held. It carries its own identity, its own expiry, and the strategy that proposed it. The weight on it is not a guess the proposer made about itself. It is the audited confidence of that strategy, earned from checked outcomes in the past [P2].
+
+Collapse is the moment a held proposal stops being a possibility and becomes a commitment. In this system collapse has two separate steps, and merging them is forbidden. First, the automaton admits, rejects, or asks for more constraint, on identity, expiry, open dependencies, ambiguity, and a floor that confidence must clear [P1]. Second, if the admitted proposal runs, its outcome is checked by someone other than the proposer, and only then may confidence move [P2]. A proposal that is admitted but never runs moves nothing. A proposal that runs but is never checked moves nothing.
+
+Holding is not free. It costs memory for the held set, time for the check, and, in the draft case, verification calls for proposed tokens. Section 6 states those costs alongside the benefits. A paper that reported only the benefit would be stacking the deck, and this paper refuses to do that.
+
+\section{One judge, not many}
+There is one automaton and one transition function, with three jobs: validate, re-rank by audited confidence, and decide the next prediction or prefill. It never takes a worker turn, never commands the brigade, never executes a step, and never owns a second memory store [P1].
+
+Every kind of proposal arrives in the same envelope. Retrieval, prefill, multi-token prediction, and drafting are interchangeable proposer types, not separate controllers with separate rules [P4]. That is what makes one judge possible. If each proposer had its own score and its own commit path, there would be no single judge at all, only several judges that could disagree in silence.
+
+Re-ranking is deterministic: highest confidence first, ties broken by strategy identifier ascending [P3]. There is no model in the re-ranking step, no prose, and no self-reported score. Only the persisted fixed-point confidence counts. When a checked outcome moves confidence, the next set of proposals is reordered by that new confidence, and the loop goes around again.
+
+\section{Prediction at both ends}
+The prediction operator is one function used twice, with the automaton between its two uses. It opens the loop by proposing the next prediction or prefill, and it closes the loop by holding the results of that prediction until the re-ranker collapses them [P1].
+
+The loop, in order, is: speculation, audit, confidence, re-rank, prefill, prediction, speculation again. The automaton watches quality at each transition without executing the loop itself. The model proposes and fills fields. The automaton decides. Control stays deterministic on measured audit signals only, with no reasoning model in any control path. If a reasoning model entered the control path, the transition would no longer be checkable from its inputs alone, and the proofs in the Appendix would no longer be the whole story.
+
+Prefill is where the second use matters most. A prediction that has been audited and re-ranked determines what is prefilled, and prefill determines what the next prediction can recall cheaply. A prediction that is held and then rejected is not a failed prediction in the insulting sense. It is a proposal the system correctly refused to commit to. The quality of a prediction operator is therefore not how often its first proposal is right. It is how often the held set contains a right proposal, how cheaply the re-ranker finds it, and how rarely a wrong proposal is committed.
+
+\section{Two kinds of guessing, one loop}
+In ordinary systems, multi-token prediction [L2] and speculative decoding [L1] do not work together well, for four concrete reasons. The four reasons are this paper's own account and are not measured here. The cited works introduce the two techniques separately: [L1] verifies several drafted tokens in one target pass without changing the output distribution, and [L2] trains extra output heads to predict several future tokens, with the authors reporting up to three times faster inference for 4-token prediction. They compete for the same future tokens, and their distributions do not match, so acceptance falls. Their position and key-value offsets collide. Verification is doubled, because speculative decoding already verifies several tokens in one pass. And training a multi-token head shifts the hidden states on which a draft was calibrated.
+
+This system answers all four by refusing their shared premise, which is early commitment. Nothing commits early. Both candidate types are held weighted in the same held set, under the same envelope, with the same confidence state [P4]. Verification is by an independent judge and receipt, not by either proposer judging itself. And a proposer that stops earning admission loses admission, because confidence moves only on checked outcomes [P2].
+
+In code, the unification is already present at exactly this scale, and the paper claims it at no larger scale. The proposer enum has both multi-token prediction and drafting as variants of one type. One envelope carries both. One transition judges both. One confidence state ranks both. What is not yet unified is an external speculative drafter of the DSpark/dflash kind, which is a separate server scheme and is not merged into the native loop measured in Section 6. That merger is future work, to be measured by the same acceptance and cost numbers, not asserted.
+
+\section{What we measured}
+All numbers below were measured on November 4, 2026, on the live Mac system, and each is given with its scope. A number without a scope is not a result in this paper.
+
+\begin{center}
+\small\begin{tabular}{@{}p{0.26\textwidth}p{0.19\textwidth}p{0.48\textwidth}@{}}
+\toprule
+Measure & Value & Scope \\
+\midrule
+Draft acceptance & 0.9649 & 1320 of 1368 proposed, width 4 [P5] \\
+Tokens per target call & 3.05 & 1965 committed / 645 target calls (v2, derived) [P5] \\
+Proposals per target call & 2.12 & 1368 proposed / 645 target calls; width 4 allows 4 (v2, derived) [P5] \\
+Closed-loop tokens & 2000 & exact-reference, failures 0, unfinished 0 [P5] \\
+Throughput & 38.7--38.9 tok/s & closed-loop, lanes 1 and 3 [P5] \\
+Time to first token, warm & 262--425 ms & single warm requests, 32 tokens [P5] \\
+Time to first token, cold & 18419 ms & first-after-idle, reported separately [P5] \\
+Decode after first token & 39.8--40.4 tok/s & 32 tokens, warm [P5] \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Reading the acceptance number (v2).} The 0.9649 is conditional on the tokens the system chose to propose. The bench made 1368 proposals over 645 target calls, about 2.12 per call, while width 4 allows up to 2580. Measured against that capacity, 1320 accepted is 0.5116. Neither figure replaces the other. Report acceptance together with proposals per target call and tokens per target call, so a reader can see both how often proposals were right and how many were made [P5].
+
+The inter-token times are bursty: gaps of 50--105 milliseconds, then tokens at near-zero intervals. That burst pattern is itself evidence for the loop's structure. Tokens arrive in draft-verification batches, not as smooth per-token decode. A paper that reported only the mean inter-token time would hide that structure, and the mean alone cannot show whether a draft-width ablation moved it.
+
+A scripted system task ran through the live endpoints in order: a governed tool call, a multi-token generation, a math claim verified by the gate, and a Glimmer forward check. The tool leg failed, and the failure is reported as a result, not hidden. The governed mind call returned ``mind child authority or contract attestation mismatch'': the disposable mind as configured did not attest, because attestation requires status ok, mode On, contract verified, and exact endpoint, namespace, and database. Until that attestation passes, governed mind tools cannot run. That is a blocker for a completely wired system, and no reader should mistake the draft numbers for a full-system pass.
+
+The math leg passed in the way this architecture requires. The model output ``56'' for 7 times 8 was parsed cleanly, and the math gate then executed 7 times 8 itself and admitted the claim, with receipt \hash{e895d7ce0bd82cb397baae6965d52969e7b0bdb86605658f26480d08c670b6e1}, calibration count 1, and confidence raw 1374389534, which is 0.64 in Q32.31 [P5]. The math was not done inside the model alone. It was done outside the model, by the automaton, and the model claim was checked against it.
+
+The Glimmer forward check passed on its known values: input token IDs [954, 7963, 323, 11698, 373] gave output [13796, 26, 589, 7963, 323], logits digest \hash{beeaf3041a91bb4b625b18725b2972111d063863f24cc6158c63edb8783e0b2d}, receipt \hash{b03e9753bf9528c84c4d2a5b5578abea2a58682973b28fb5ff5120ab7561ca35} [P5]. The same forward took 6.9 seconds when Glimmer ran alone and 30.5 seconds with the multi-token server also resident. Same answer, much slower under load. Contention is a measured cost, not a footnote.
+
+Ten runtime minds were built at runtime, each pre-seeded with four facts (three needed, one distractor as marginal overcompensation), each given a different novel task requiring combining the facts. Nine of ten were effective. The one failure is reported in full because it is the most informative result in the set: for a lock that opens only if the sum of prime keys exceeds 10, with keys 3 and 5, the model correctly stated that 3 and 5 are prime, that their sum is 8, and that 8 is not greater than 10, and then concluded, wrongly, that the lock opens. Facts right, conclusion wrong. That is a combination failure, not a knowledge failure, and it is exactly the failure a judge must catch in a swarm. The swarm result is therefore 9/10 task effectiveness, not 10/10, and it is not an acceptance rate. Acceptance remains the draft-loop number, 0.9649.
+
+The ablation number that follows from this section, for the work that comes next, is: 40 tokens per second decode, warm, at 0.9649 draft acceptance, with warm time to first token 262--425 milliseconds and inter-token mean about 25 milliseconds. Ablate against that number, plus cold time to first token and Glimmer-under-load time as separate numbers. Do not average them away.
+
+\section{What we do not claim}
+This paper does not claim that the live system is a model-neutral decoder, that prefix recall is distilled knowledge, that answer quality is proven, that the external speculative drafter is merged, that governed mind tools currently attest, or that a single mission packet exists that does tool, generation, and math together. Each of those would be a larger claim than the code and the measurements support, and each is therefore stated here as not claimed, so that a reader does not have to infer the boundary from silence.
+
+It also does not claim that prebuilding is free, or that prebuilding the exact answer for a task is a valid test. Prebuilding is part of the system being measured, not preparation outside it. Its cost must be counted, its tasks must be held out from its seeds, and a no-prebuild arm must be run, or the test measures recall of a planted answer and the ablation is theatre.
+
+What is claimed is smaller and checkable: one automaton, one transition, three roles; proposals held weighted until that transition and a checked outcome collapse them; multi-token prediction and drafting as one envelope and one transition; a draft loop measured at 0.9649 acceptance with its costs stated; a math gate that executes outside the model; and a set of failures, stated in full, that show where the system is not yet wired. A system that can state its failures that plainly is a system whose next ablation can be trusted.
+
+\section*{Proposed extension: regret, not outcome alone}
+This section is PROPOSED. It is not in the live transition function, and it must not be cited as measured. Under outcome-only judging, a right answer reached expensively is learned as a plain success. The proposed fix is regret: actual cost minus the cheapest counterfactual cost that would have reached the same outcome. Right and cheap raises confidence; right and expensive, with high regret, lowers strategy confidence even though the outcome was correct. The live code today implements the first half of this rule, checked outcome, and not the second half, regret. Implementing regret requires adding a cost field to the checked outcome receipt, with the same refusal rule: no checked outcome, no confidence move, with or without regret. Until that change lands and is measured, regret in this paper is a definition and a design, not a result. \textbf{Terminology (v2).} Here ``regret'' means excess cost over the cheapest counterfactual that reached the same outcome. It is not bandit regret against the best fixed arm in hindsight. The closest published setting is the multi-armed bandit with a budget and variable costs [L3], whose two algorithms add an upper-confidence exploration term to estimated reward and cost. The live confidence update (Proof 2) is a fixed-rate moving average with $q = 0.1$ and carries no uncertainty estimate, and the re-rank (Proof 3) is greedy on that point estimate. Both are stated here as design limits, not as defects found by a measurement.
+
+\newpage
+\appendix
+\section{Proofs}
+The Appendix is frozen November 4, 2026. Each proof states its frozen record: the exact code identifiers, values, or receipts it rests on. If a frozen record changes, the proof must be re-issued as a new version, not edited in place.
+
+\subsection{Proof 1: The transition is exhaustive and deterministic}
+\textbf{Statement.} For every proposal, the transition returns exactly one verdict, Admit, Reject, or Clarify, and the same inputs always return the same verdict.
+
+{\raggedright\textbf{Frozen record.} Module \texttt{ares-backend-loop/\allowbreak src/\allowbreak harness/\allowbreak automaton.rs}. Types: \texttt{ProposerFamily}, \texttt{ProposerEnvelope}, \texttt{StrategyState}, \texttt{AuditSignals}, \texttt{Verdict}. Envelope fields, in order: \texttt{family, strategy\_id, policy\_version, prefix\_identity, map\_identity, payload, expiry\_ms}. Strategy fields: \texttt{strategy\_id, policy\_version, prefix\_identity, map\_identity, confidence, confidence\_floor, calibration\_count, outcome\_history\_digest}. Confidence is \texttt{Q32\_31}. Audit signals: \texttt{measured\_confidence, unresolved\_dependencies, entity\_ambiguity, expected\_information\_gain}.\par}
+
+\textbf{Working.} Let $S$ be a StrategyState, $E$ a ProposerEnvelope, $A$ AuditSignals, and $t$ the current time in milliseconds since the epoch. The transition, in order, is:
+\begin{equation*}\begin{aligned}
+\text{Reject} \ \text{if} \ & E.\text{policy\_version} \neq S.\text{policy\_version} \ \text{or} \ E.\text{prefix\_identity} \neq S.\text{prefix\_identity} \\ & \text{or} \ E.\text{map\_identity} \neq S.\text{map\_identity} \ \text{or} \ t > E.\text{expiry\_ms}
+\end{aligned}\end{equation*}
+\begin{equation*}\begin{aligned}
+\text{Clarify} \ \text{if} \ & A.\text{unresolved\_dependencies} > 0 \ \text{or} \ A.\text{entity\_ambiguity} \\ & \text{or} \ A.\text{measured\_confidence} < S.\text{confidence\_floor}
+\end{aligned}\end{equation*}
+\begin{equation*}
+\text{Admit} \quad \text{otherwise}
+\end{equation*}
+Step 1: the Reject conditions are a finite disjunction of equalities and one comparison. Each is decidable from the inputs alone. Step 2: Clarify is checked only if Reject did not fire, so no input can satisfy both. Step 3: Admit is the remaining case, so every input falls in exactly one case. Step 4: no step reads a model, a clock other than $t$, or a mutable store, so equal inputs give equal verdicts. The transition also returns \texttt{updated\_confidence} equal to the prior confidence, and \texttt{committed} true exactly when the verdict is Admit.
+
+\textbf{Conclusion.} The transition is a total, deterministic function on its inputs. Admission does not change confidence. That separation is what Proof 2 relies on.
+
+\subsection{Proof 2: No self-certification}
+\textbf{Statement.} Confidence moves only on a verified outcome, never on a proposal, a transition, or a claim by the proposer.
+
+\textbf{Frozen record.} Function \texttt{update\_from\_outcome(state, verified, success)} in the same module. On an unverified outcome it returns the error string ``unverified outcome cannot update confidence'' and leaves state untouched.
+
+\textbf{Working.} Step 1: if \texttt{verified} is false, the function returns Err before any mutation. No confidence, calibration count, history digest, or receipt is changed. Step 2: if \texttt{verified} is true, let $c$ be the prior confidence and let $q = 0.1$ in Q32.31, from \texttt{Q32\_31::from\_f64(0.1)}. Then:
+\begin{equation*}
+c' = c + (1 - c) \cdot q \quad \text{on success}, \qquad c' = c \cdot (1 - q) \quad \text{on failure}
+\end{equation*}
+Step 3: \texttt{calibration\_count} increases by 1. Step 4: the new history digest is the SHA-256 hex of the string formed by the prior digest, a newline, the word ``success'' or ``failure'', a newline, and the new calibration count. Step 5: a receipt is issued with \texttt{proposal\_digest} equal to the string ``outcome'', verdict Admit, and \texttt{committed} true. Step 6: by induction over the receipt chain, every confidence value is therefore the result of applying Step 2 a finite number of times, starting from the initial state, with each application gated by Step 1. A model proposal can never serve as its own outcome judge, because a proposal is not an input to this function at all: its inputs are a state, a verified flag, and a success flag, and the verified flag must come from a judge outside the proposer.
+
+\textbf{Conclusion.} Confidence is a checked-outcome record, not a self-report. The live math gate is the documented exception only because the gate computed the value itself by executing the expression, so the outcome it reports is verified by execution, not claimed by a model. A claimed value that differs from the executed value is rejected, and an execution failure is clarified.
+
+\subsection{Proof 3: Re-ranking is deterministic}
+\textbf{Statement.} Re-ranking a set of strategies always gives the same order for the same confidences.
+
+\textbf{Frozen record.} Function \texttt{rerank\_strategies} in the same module.
+
+\textbf{Working.} Step 1: strategies are sorted by confidence descending, comparing the raw Q32.31 values. Step 2: ties are broken by \texttt{strategy\_id} ascending. Step 3: a total order on pairs (confidence descending, strategy\_id ascending) has no remaining ties, because strategy identifiers are distinct within a set. Therefore the sorted list is unique. Step 4: the sort reads only persisted confidence and identifier, not a model, not prose, and not a self-reported score.
+
+\textbf{Conclusion.} The re-rank step of the loop is checkable from its inputs alone. After a verified outcome moves confidence under Proof 2, the next proposal set is reordered by this rule, and the loop goes around again.
+
+\subsection{Proof 4: Multi-token prediction and drafting are one loop}
+\textbf{Statement.} Multi-token prediction and speculative drafting are judged by the same transition, carried by the same envelope, and ranked by the same confidence state.
+
+\textbf{Frozen record.} Enum \texttt{ProposerFamily} with exactly four variants, in code order: \texttt{Retrieval, Prefill, Mtp, Drafter}. One envelope type, one transition function, one confidence state per strategy.
+
+\textbf{Working.} Step 1: a multi-token proposal and a draft proposal are both values of \texttt{ProposerEnvelope}, differing only in the \texttt{family} field. Step 2: both are passed to the same transition function of Proof 1, so the same Reject, Clarify, and Admit conditions apply to both. Step 3: both are ranked by the same \texttt{StrategyState} confidence and the same re-ranking rule of Proof 3. Step 4: neither can move confidence except through Proof 2, so neither can certify itself. Step 5: therefore the system satisfies the definition of a unified loop: same held set, same transition, same ranked confidence, no self-certification. Step 6: the boundary of this proof is stated plainly. It proves unification of the envelope, transition, and ranking. It does not prove that an external DSpark/dflash drafter, which is a separate server scheme, is merged into the native loop. That merger is not in the live system and is not claimed.
+
+\textbf{Conclusion.} Unification here is a property of the control discipline, not a claim about a merged server. Any future external-drafter merger must pass the same transition and the same acceptance measurement, or it is not unified under this definition.
+
+\subsection{Proof 5: The measured numbers, with working shown}
+\textbf{Statement.} The draft acceptance, decode rate, Glimmer forward, and math-gate numbers in Section 6 follow from their receipts by the arithmetic shown.
+
+\textbf{Frozen record.} Native MTP bench, November 4, 2026: proposed 1368, accepted 1320, committed 1965, target calls 645, failures 0, unfinished 0. Draft policy on 127.0.0.1:8010: execution Mtp, draft-width 4, stream capacity 1, max proposers 1, work limit 3, initial mass 2147483647, admission mass 268435455, reward mass 536870911, qualification trials 64, probe every epochs 2, layer group 40, recurrent kernel fused, attention kernel reference, expert kernel reference, sampling host, graph mode eager. Server frames: kind 0 metadata, kind 1 token, kind 2 finish, kind 3 error; a token frame carries sequence, index, token\_id, and elapsed\_us.
+
+\textbf{Working.} Step 1: acceptance is $1320 / 1368$. Divide: $1320 \div 1368 = 0.964912\ldots$, reported as 0.9649. Step 2: failures and unfinished are both 0 in the same bench, so the acceptance fraction is not inflated by dropping failed cells. Step 3: throughput 38.664 tokens per second on lanes 1 and 38.896 on lanes 3 are the bench's closed-loop rates for 2000 exact-reference tokens, not a production or broad model qualification. Step 4: warm time to first token 262--425 milliseconds and decode 39.8--40.4 tokens per second after first token are single warm requests of 32 tokens, reported separately from the cold first-after-idle request of 18419 milliseconds. Step 5: Glimmer forward, input [954, 7963, 323, 11698, 373], output [13796, 26, 589, 7963, 323], logits digest \hash{beeaf3041a91bb4b625b18725b2972111d063863f24cc6158c63edb8783e0b2d}, receipt \hash{b03e9753bf9528c84c4d2a5b5578abea2a58682973b28fb5ff5120ab7561ca35}, seat \hash{1885e3a3adc075c315fc4e892abd513e23bccebc3ce0b049a38facb443e7429e}, 6.9 seconds alone and 30.5 seconds with the multi-token server also resident. Step 6: math gate, claimed 56, executed 56.0, receipt \hash{e895d7ce0bd82cb397baae6965d52969e7b0bdb86605658f26480d08c670b6e1}, calibration count 1, confidence raw 1374389534, which is $1374389534 / 2^{31} = 0.64$ in Q32.31.
+
+\textbf{v2 working additions (marked; no frozen record above is edited).} Step 7: committed minus accepted is $1965 - 1320 = 645$, which equals the target-call count, consistent with one target-verified token per call on top of the accepted draft tokens. Step 8: tokens per target call is $1965 / 645 = 3.0465\ldots$, proposals per target call is $1368 / 645 = 2.1209\ldots$, the share of width-4 proposal capacity used is $1368 / (645 \cdot 4) = 0.5302\ldots$, and accepted over that capacity is $1320 / 2580 = 0.5116\ldots$. Step 9, open item: with $q = 0.1$, one success gives $c' = 0.64$ only if $c = 0.6$, since $0.6 + 0.4 \cdot 0.1 = 0.64$. The initial confidence of the math-gate strategy is not in the frozen record and should be added at the next freeze. Step 10, open item: the closed-loop run reports 2000 tokens while this bench commits 1965. The receipt that reconciles the two counts is not in this record.
+
+\textbf{Conclusion.} Every number in Section 6 is either a quotient, a bench rate with its scope, or a receipt digest copied exactly. No number in this paper is a rounded claim without its working, and no number is presented outside the scope in which it was measured.
+
+\section*{Sources}
+Live system code: \texttt{ares-backend-loop/\allowbreak src/\allowbreak harness/\allowbreak automaton.rs}, including the module documentation, \texttt{ProposerFamily}, \texttt{StrategyState}, \texttt{ProposerEnvelope}, \texttt{AuditSignals}, \texttt{transition}, \texttt{update\_from\_outcome}, and \texttt{rerank\_strategies}. Draft policy: \texttt{RUST SERVER/\allowbreak src/\allowbreak cache/\allowbreak drafts.rs}, \texttt{DraftPolicy} fields, and the native-mtp-serve information frame, November 4, 2026. Native executor: \texttt{ares-backend-loop/\allowbreak src/\allowbreak harness/\allowbreak native\_mtp.rs}, AMST frame parsing, kinds 0--3, finish-count and identity checks. Math gate: \texttt{ares-backend-loop/\allowbreak src/\allowbreak harness/\allowbreak math\_gate.rs}. Measured receipts, November 4, 2026: native-mtp-legit-20261104 bench; system-task-baseline-2026-11-04; swarm-10-runtime-minds-2026-11-04. House format lock: \path{house-format-blue-titanium-lock-2026-11-04.md}, with the slate matte grey header band ordered for this paper in place of the navy band. Logos: the two Atoma Labs atom marks supplied November 4, 2026, cropped as a diptych on the cover; the old A-ring logo is not used.
+
+External references are listed below and were checked against their arXiv or proceedings records on November 5, 2026. No other external claim is made.
+
+\section*{References}
+\begin{description}\setlength{\itemsep}{2pt}
+\item[{[L1]}] Y. Leviathan, M. Kalman, Y. Matias. Fast Inference from Transformers via Speculative Decoding. ICML 2023, PMLR 202:19274--19286. arXiv:2211.17192.
+\item[{[L2]}] F. Gloeckle, B. Youbi Idrissi, B. Rozi\`ere, D. Lopez-Paz, G. Synnaeve. Better \& Faster Large Language Models via Multi-token Prediction. ICML 2024, PMLR 235:15706--15734. arXiv:2404.19737.
+\item[{[L3]}] W. Ding, T. Qin, X.-D. Zhang, T.-Y. Liu. Multi-Armed Bandit with Budget Constraint and Variable Costs. AAAI 2013, 232--238. doi:10.1609/AAAI.V27I1.8637.
+\end{description}
+
+\section*{Changelog, v2 (November 5, 2026)}
+\begin{description}\setlength{\itemsep}{2pt}
+\item[Layout] Receipt digests, the seat identifier and source paths now wrap inside the margins. In v1 the fourth Reject condition and several digests were cut off at the right edge.
+\item[Tags] Proof citations are now [P1]--[P5], and appendix equations are untagged, so proof tags no longer collide with equation numbers.
+\item[Literature] Added [L1]--[L3] and used them for the speculative decoding and multi-token prediction definitions in Section 5 and for the cost-aware setting of the proposed extension.
+\item[Acceptance] Added tokens per target call and proposals per target call to Section 6, with working in Proof 5, Steps 7--8.
+\item[Open items] Initial confidence of the math-gate strategy (Step 9) and the 2000 versus 1965 token counts (Step 10) are flagged for the next freeze.
+\item[Terminology] ``Regret'' is defined against bandit regret, and the limits of the moving-average update and greedy re-rank are stated.
+\item[Unchanged] The frozen records and statements of Proofs 1--4, and every measured value.
+\end{description}
+
+\end{document}
