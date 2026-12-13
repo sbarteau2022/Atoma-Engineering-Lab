@@ -48,3 +48,46 @@ Limits the crate states and the reviewer confirms are real: a hash chain is not 
 the caller must hold the head; judges see exit code and stdout only; one command per packet;
 grandchildren of a killed command survive; receipts are in memory until the run ends; unix only.
 Not built: MCP client, capability gate, lanes, missions, agent loop, self-improvement ledger.
+
+PART 2  2026-12-13  Capability gate at dispatch, tool packets, MCP stdio executor: ACCEPTED
+
+Author: a builder agent (branch harness-b2, commits 39f8f03, 1fc5ead).
+What it is: in om_ir::harness, a packet's action is a process command or a tool call; a plan
+carries a sorted set of capabilities (executor identity, tool id as name plus input-schema digest,
+bounds on calls, wall time and output bytes); receipts record the dispatch and a typed refusal.
+In om-harness, the engine checks the grant at every dispatch, writes an attempt record to the
+chain before each call and a receipt after, and counts calls from the chain. The new edge crate
+om-harness-mcp speaks MCP over stdio to a pinned program (path, arguments, cleared environment,
+SHA-256 of the file checked before spawn) with a hand-written strict JSON reader and writer; the
+engine, not the transport, hashes the bytes received and runs the judges. Plan, receipt and log
+encodings move to version 2; version 1 bytes are refused by name.
+
+Gate, run by the reviewer on the tree merged with main (Linux x86-64):
+  cargo fmt --all --check: clean.  cargo clippy --workspace --all-targets -- -D warnings: clean.
+  cargo test --workspace: 611 passed, 0 failed, 15 ignored.
+Scan for unsafe, todo!, unimplemented! in the new source: none. serde_json appears only inside
+the unit tests of the edge crate's JSON module (a development dependency already in the lock
+file), as the independent reader the hand-written one is compared with. om-ir and om-harness
+hold no JSON.
+Reviewer's own check: the test server binary driven by hand over a pipe with initialize,
+notifications/initialized, tools/list and tools/call. It answers each request with its id, lists
+three tools with schemas, and the sha256 tool returns 45efb3f81766c9ad..., which is the SHA-256
+of the argument bytes {"text":"abc"} computed independently. It is a real program.
+Not re-run by the reviewer: the 23 mutants and the flake loops.
+
+Recorded points, none blocking:
+1. The protocol revision requested is 2025-11-25, with 2025-06-18 accepted. The builder read the
+   specification through summaries, not the exact text, and no third-party MCP server was
+   available, so conformance is shown only against a server written from the same reading. A run
+   against an independent server is owed before any claim of interoperability.
+2. om-mcp-test-server is a [[bin]] of the edge crate because cargo only builds binaries for
+   integration tests that way. It must not be installed or shipped; to be moved behind a feature
+   or a separate test-support package when the crate gets a release shape.
+3. A refusal's text (which grant was missing) is in the run report, not in the chain; the chain
+   holds the refusal kind.
+4. Limits stated by the crate and confirmed: hash-then-spawn is not atomic; no process-group
+   control; after any fault the session is over and later calls are failed receipts; server
+   requests including ping are refused; Linux only so far, macOS untested.
+With this part the audits' S1 findings on the MCP client and the capability gate are closed for
+the stdio executor. Open for the harness: the model executor and agent loop (§3.6 rulings), the
+judge registry, lanes and missions, the self-improvement ledger.
