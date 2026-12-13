@@ -209,3 +209,29 @@ COMMANDS AND RESULTS (in worktree /home/claude/wt-review-kernel at 51a63ae; CARG
 - Scratch counterexample tests for findings 1, 2, 4, 5 and 7: 5 passed, confirming each behaviour. The registries in findings 1 and 2 pass check(). The file was deleted afterwards and its copy is at /tmp/claude-0/-home-claude/e7c2db2e-a27e-5681-9e0d-f3a1f6b32d00/scratchpad/zz_review.rs.
 - Mutation script: /tmp/claude-0/-home-claude/e7c2db2e-a27e-5681-9e0d-f3a1f6b32d00/scratchpad/mut.py.
 - Cleanup: worktree removed with git worktree remove --force, and /home/claude/.kern-target deleted. No other checkout was touched.
+
+PART 3  2026-12-13  The kernel network, fixes re-checked: ACCEPTED, merged
+
+The author returned one commit, 9fc4696 on 51a63ae (no force), mapping each of the twelve fixes.
+Re-check by the engine thread, which wrote none of this code and did not edit it (the merge with
+main needed one resolution, two `pub mod` lines in om-ir/src/lib.rs, both kept).
+- Read: speculation.rs in full, the registry check and the band rule. The enumerator now binds
+  the verify band and every decode band the 1 + L steps fall in, requires each decode variant
+  shown row-invariant at any width, and requires decode and verify variants of one family. A
+  family names a variant that is registered as its own family, so there are no chains.
+- Gate on the tree merged with main, linux/x86_64: format and lint clean, 1133 tests pass, 22
+  ignored (1149 with the tokenizer files, two more need a model server).
+- Six faults planted by the engine thread on the new rules: decode row-invariance not checked,
+  family not compared, verify held to row invariance only up to 32 rows, only the first decode
+  band compared, overlapping cost rows compared across phases: all five killed. The sixth
+  survived: a family may name a variant that is itself stated equal to another (the `Family::Own`
+  condition of check() removed). The rule is in the code and no test holds it. Its absence would
+  withhold drafts, not offer wrong ones. A test is owed by the author.
+- The author's own figures (six reviewer survivors re-planted and caught, 23 more, 29 of 29) were
+  not repeated.
+Rulings on the author's points: a separate what_would_fill_network in om-server is accepted; a
+family named by a variant is accepted; select over a checked Registry is accepted; the K-R1
+layer-kinds field stays owed under P2-34's text; the per-tensor format fact is owed in
+om-discover (plan, section 11).
+Limits unchanged: two registry rows, both the oracle; nothing wired into om-drive; no band in
+om-core receipts; lanes above 0 withheld; nothing run on the M1; nothing measured.
