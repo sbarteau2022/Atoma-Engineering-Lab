@@ -298,6 +298,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-core"
+version = "0.1.0"
+dependencies = [
+ "om-discover",
+ "om-engine-sys",
+ "om-ir",
+ "sha2",
+]
+
+[[package]]
 name = "om-discover"
 version = "0.1.0"
 dependencies = [
@@ -348,6 +358,14 @@ version = "0.1.0"
 
 [[package]]
 name = "om-regulator"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2",
+]
+
+[[package]]
+name = "om-sched"
 version = "0.1.0"
 dependencies = [
  "om-ir",

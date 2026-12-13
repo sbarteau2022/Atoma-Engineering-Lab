@@ -4,6 +4,7 @@
 //! hardware record (§3.4.3) and the model facts that selection reads (§3.4.4).
 //! No JSON and no `String` identifiers live here (gate G-BND-1).
 
+pub mod core;
 pub mod error;
 pub mod harness;
 pub mod model;

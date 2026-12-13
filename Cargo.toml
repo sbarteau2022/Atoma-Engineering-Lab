@@ -5,6 +5,8 @@ members = [
     "crates/om-intel",
     "crates/om-discover",
     "crates/om-harness",
+    "crates/om-core",
+    "crates/om-sched",
     "crates/om-harness-mcp",
     "crates/om-regulator",
     "crates/om-transduce",
