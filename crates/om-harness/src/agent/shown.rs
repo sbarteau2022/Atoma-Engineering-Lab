@@ -1,0 +1,221 @@
+//! What the model is shown about a call, and the schema check that decides
+//! it. All of it is built from typed facts, never read back from text (C35,
+//! D10): the receipt records the type, the model is shown the sentence.
+//!
+//! The sentences are English and fixed here; the wording of notices the loop
+//! adds on a schedule is plan data instead (C12 b).
+
+use om_ir::harness::{Ended, RefusalKind};
+use om_ir::harness_loop::{ArgFault, ArgValue, ParamType, SchemaWhy, ToolOffer};
+
+fn lossy(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
+}
+
+/// The first way the arguments break the declared schema, or `Ok`. Supplied
+/// arguments are checked first, in name order, then required parameters in
+/// declaration order. The refusal names the field (C24 b).
+pub(crate) fn check_schema(
+    offer: &ToolOffer,
+    values: &[(Vec<u8>, ArgValue)],
+) -> Result<(), (Vec<u8>, SchemaWhy)> {
+    for (name, value) in values {
+        let Some(param) = offer.params.iter().find(|p| p.name == *name) else {
+            return Err((name.clone(), SchemaWhy::Unknown));
+        };
+        match (&param.ty, value) {
+            (ParamType::Str { max_bytes }, ArgValue::Str(s)) => {
+                if s.len() > *max_bytes as usize {
+                    return Err((name.clone(), SchemaWhy::TooLong));
+                }
+                if std::str::from_utf8(s).is_err() {
+                    return Err((name.clone(), SchemaWhy::NotText));
+                }
+            }
+            (ParamType::Int { lo, hi }, ArgValue::Int(n)) => {
+                if n < lo || n > hi {
+                    return Err((name.clone(), SchemaWhy::OutOfRange));
+                }
+            }
+            (ParamType::Bool, ArgValue::Bool(_)) => {}
+            _ => return Err((name.clone(), SchemaWhy::WrongType)),
+        }
+    }
+    for param in &offer.params {
+        if param.required && !values.iter().any(|(n, _)| *n == param.name) {
+            return Err((param.name.clone(), SchemaWhy::Missing));
+        }
+    }
+    Ok(())
+}
+
+fn why_text(why: SchemaWhy) -> &'static str {
+    match why {
+        SchemaWhy::Missing => "required and absent",
+        SchemaWhy::Unknown => "not a declared parameter",
+        SchemaWhy::WrongType => "of the wrong type",
+        SchemaWhy::OutOfRange => "outside its range",
+        SchemaWhy::TooLong => "longer than its limit",
+        SchemaWhy::NotText => "not valid UTF-8",
+    }
+}
+
+pub(crate) fn schema_text(tool: &[u8], field: &[u8], why: SchemaWhy) -> String {
+    format!(
+        "refused: the arguments do not match the declared schema (tool={}, field={}, why={})",
+        lossy(tool),
+        lossy(field),
+        why_text(why)
+    )
+}
+
+pub(crate) fn malformed_text(fault: ArgFault) -> String {
+    let what = match fault {
+        ArgFault::NotJson => "the arguments are not one strict JSON document",
+        ArgFault::NotObject => "the arguments are JSON but not an object",
+        ArgFault::DuplicateName => "the arguments name one member twice",
+    };
+    format!("refused: tool arguments were not valid ({what})")
+}
+
+pub(crate) fn unknown_tool_text(name: &[u8]) -> String {
+    format!(
+        "refused: no tool of this name is offered in this run (tool={})",
+        lossy(name)
+    )
+}
+
+pub(crate) fn finish_beside_text() -> &'static str {
+    "not finished: finish was called in the same turn as other calls, before their results were \
+     seen; nothing in this turn ran. Call finish on its own."
+}
+
+pub(crate) fn turn_refused_text() -> &'static str {
+    "not run: this turn held a finish beside other calls, so the whole turn was refused before \
+     any call ran."
+}
+
+pub(crate) fn truncated_call_text() -> &'static str {
+    "refused: the reply was cut by the output limit, so this call was not run; its arguments may \
+     be incomplete."
+}
+
+pub(crate) fn skipped_text(why: &str) -> String {
+    format!("not run: {why}")
+}
+
+pub(crate) fn budget_text(what: &str) -> String {
+    format!("refused: {what}")
+}
+
+/// The sentence for a call that an executor answered. `text` is the output as
+/// UTF-8; a result that is not text is described, never repaired (F-3).
+pub(crate) fn ran_text(ended: Ended, output: &[u8], wall_millis: u64, output_bound: u64) -> String {
+    let body = match std::str::from_utf8(output) {
+        Ok(t) => t.to_string(),
+        Err(e) => format!(
+            "error: the result is not valid UTF-8 (len={}, valid_up_to={})",
+            output.len(),
+            e.valid_up_to()
+        ),
+    };
+    match ended {
+        Ended::Exited(code) => format!("exit_code={code}\n{body}"),
+        Ended::Signaled => format!("error: the process ended by a signal\n{body}"),
+        Ended::TimedOut => format!("error: the call timed out (wall_millis={wall_millis})"),
+        Ended::OutputLimit => {
+            format!("error: the result passed the output limit (max_output_bytes={output_bound})")
+        }
+        Ended::ToolReturned => body,
+        Ended::ToolFailed => format!("error: the tool reported an error\n{body}"),
+    }
+}
+
+/// The executor was asked and could not do it. The cause is in
+/// [`super::LoopRun::faults`], not here: what the model is shown must be derivable from the
+/// chain alone, or replay could not reproduce it.
+pub(crate) fn failed_text() -> &'static str {
+    "error: the executor could not make the call"
+}
+
+pub(crate) fn gated_text(kind: RefusalKind) -> &'static str {
+    match kind {
+        RefusalKind::NoGrant => "refused: this tool has no capability granted in this run",
+        RefusalKind::GrantExhausted => {
+            "refused: the capability granted for this tool is used up in this run"
+        }
+        RefusalKind::ExecutorNotAttached => {
+            "refused: no executor is attached that could take this call"
+        }
+        RefusalKind::ToolNotOffered => "refused: the attached executor does not offer this tool",
+        RefusalKind::ExecutorFailed => "error: the executor could not make the call",
+    }
+}
+
+/// Keeps the head and the tail of `text` when it is longer than `limit`
+/// bytes (C34), cutting only at character boundaries, with a marker that
+/// says how much is gone. The whole result is in the store.
+pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let half = limit / 2;
+    let mut head = half;
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text.len() - half;
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n... [{} bytes truncated; full result sha256={digest_hex}] ...\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_of_exactly_the_limit_is_kept_whole_and_one_byte_more_is_clipped() {
+        let text = "x".repeat(40);
+        assert_eq!(clip(&text, 40, "ab"), text);
+        let longer = "x".repeat(41);
+        let clipped = clip(&longer, 40, "ab");
+        assert_ne!(clipped, longer);
+        assert!(
+            clipped.contains("bytes truncated; full result sha256=ab"),
+            "{clipped}"
+        );
+        // 20 bytes of head, 20 of tail, 1 byte gone.
+        assert!(clipped.starts_with(&"x".repeat(20)));
+        assert!(clipped.ends_with(&"x".repeat(20)));
+        assert!(clipped.contains("[1 bytes truncated"), "{clipped}");
+    }
+
+    #[test]
+    fn a_clip_never_splits_a_character_and_says_how_much_is_gone() {
+        // Three-byte characters: some limit lands inside one for every offset.
+        let text = "\u{20ac}".repeat(30);
+        for limit in 1..text.len() {
+            let clipped = clip(&text, limit, "ab");
+            let marker = clipped
+                .lines()
+                .find(|l| l.contains("bytes truncated"))
+                .unwrap_or_else(|| panic!("no marker at limit {limit}: {clipped}"));
+            let dropped: usize = marker
+                .trim_start_matches("... [")
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let kept = clipped.matches('\u{20ac}').count() * 3;
+            assert_eq!(kept + dropped, text.len(), "limit {limit}: {clipped}");
+        }
+    }
+}
