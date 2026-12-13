@@ -26,7 +26,7 @@ mod sse;
 pub mod text;
 
 pub use engine::{
-    EngineHandle, Event, FinishReason, GenerateRequest, ReferenceInfo, Submission,
+    EngineHandle, Event, Faults, FinishReason, GenerateRequest, ReferenceInfo, Submission,
     REFERENCE_HEADER, REFERENCE_LABEL,
 };
 pub use http::{serve, ServerConfig};

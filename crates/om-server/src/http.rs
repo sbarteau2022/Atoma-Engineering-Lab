@@ -226,18 +226,27 @@ fn engine_info(state: &State) -> Response<Body> {
             "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
     });
     if let Some(r) = state.engine.reference_info() {
-        let mut engine = reference_label_json();
-        engine["regulator"] = r.regulator.into();
-        engine["identity"] = r.identity.clone().into();
-        engine["run_dir"] = r.run_dir.clone().into();
-        engine["pages"] = r.pages.into();
-        engine["page_tokens"] = r.page_tokens.into();
-        engine["max_running"] = r.max_running.into();
-        engine["max_waiting"] = r.max_waiting.into();
-        engine["ingress"] = r.ingress.into();
-        info["engine"] = engine;
+        info["engine"] = reference_engine_json(r);
     }
     json(StatusCode::OK, info.to_string())
+}
+
+/// The `engine` object of `GET /v1/engine` in reference mode: the label, what
+/// was asked of the backend, and the faults it could not pass on.
+fn reference_engine_json(r: &crate::engine::ReferenceInfo) -> serde_json::Value {
+    let mut engine = reference_label_json();
+    engine["regulator"] = r.regulator.into();
+    engine["identity"] = r.identity.clone().into();
+    engine["run_dir"] = r.run_dir.clone().into();
+    engine["pages"] = r.pages.into();
+    engine["page_tokens"] = r.page_tokens.into();
+    engine["max_running"] = r.max_running.into();
+    engine["max_waiting"] = r.max_waiting.into();
+    engine["ingress"] = r.ingress.into();
+    engine["cancel_refusals"] = r.faults.cancel_refusals().into();
+    engine["pump_faults"] = r.faults.pump_faults().into();
+    engine["lost_faults"] = r.faults.lost_faults().into();
+    engine
 }
 
 /// Wire form of `POST /v1/generate`. Unknown fields are rejected so a typo
@@ -580,5 +589,33 @@ mod tests {
         assert!(!fault.retry_after);
 
         assert!(Failure::of_event(&Event::Token(1)).is_none());
+    }
+
+    #[test]
+    fn each_fault_count_is_reported_under_its_own_name() {
+        let faults = Arc::new(crate::engine::Faults::default());
+        faults.count_cancel_refusal();
+        for _ in 0..2 {
+            faults.count_pump_fault();
+        }
+        for _ in 0..3 {
+            faults.count_lost_fault();
+        }
+        let info = crate::engine::ReferenceInfo {
+            regulator: "shadow",
+            identity: "ab".into(),
+            run_dir: "/r".into(),
+            pages: 1,
+            page_tokens: 16,
+            max_running: 2,
+            max_waiting: 3,
+            ingress: 4,
+            faults,
+        };
+        let j = reference_engine_json(&info);
+        assert_eq!(j["cancel_refusals"], 1);
+        assert_eq!(j["pump_faults"], 2);
+        assert_eq!(j["lost_faults"], 3);
+        assert_eq!(j["kind"], "reference-executor");
     }
 }

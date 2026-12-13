@@ -632,8 +632,9 @@ async fn run(
                     );
                     eprintln!("om-server: manifest digest {}", rec.digest);
                     eprintln!(
-                        "om-server: run: steps={} tokens_out={} submitted={} refused={} ended={}",
+                        "om-server: run: steps={} steps_failed={} tokens_out={} submitted={} refused={} ended={}",
                         end.stats.steps,
+                        end.stats.steps_failed,
                         end.stats.tokens_out,
                         end.stats.submitted,
                         end.stats.refused,

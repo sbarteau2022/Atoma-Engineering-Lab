@@ -277,6 +277,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
     assert_eq!(info["engine"]["max_running"], 4);
     assert_eq!(info["engine"]["max_waiting"], 64);
     assert_eq!(info["engine"]["ingress"], 64);
+    // The faults the backend could not pass on are reported, and a fresh
+    // backend has none. A number, not an absent key: absence would hide them.
+    for key in ["cancel_refusals", "pump_faults", "lost_faults"] {
+        assert_eq!(info["engine"][key], 0, "{key}");
+    }
     assert_eq!(
         info["engine"]["run_dir"],
         srv.run_dir.0.display().to_string()
@@ -565,6 +570,11 @@ async fn disconnect_cancels_running_and_waiting_requests(v: Version) {
     waiting.abort();
     let _ = waiting.await;
     tokio::time::sleep(Duration::from_millis(300)).await;
+    // Both cancels were taken by the driver: the expected path counts no fault.
+    let info = send(v, get(srv.addr, "/v1/engine")).await.json();
+    for key in ["cancel_refusals", "pump_faults", "lost_faults"] {
+        assert_eq!(info["engine"][key], 0, "{v:?}: {key}");
+    }
     let (end, dir, spec) = srv.shutdown().await;
     assert_eq!(end.stats.submitted, 2, "{v:?}");
     assert_eq!(end.stats.ended, 2, "{v:?}");

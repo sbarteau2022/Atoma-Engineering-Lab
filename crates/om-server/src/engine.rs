@@ -49,9 +49,50 @@ pub(crate) fn reference_label_json() -> Value {
     })
 }
 
+/// What the reference backend could not tell anyone, counted so that no reason
+/// vanishes. Each count is also written to stderr, with its reason, when it
+/// happens. `GET /v1/engine` reports all three.
+#[derive(Debug, Default)]
+pub struct Faults {
+    cancel_refusals: AtomicU64,
+    pump_faults: AtomicU64,
+    lost_faults: AtomicU64,
+}
+
+impl Faults {
+    /// Cancels of departed clients' requests that the driver refused for a
+    /// reason other than "it had already ended", or that never ran.
+    pub fn cancel_refusals(&self) -> u64 {
+        self.cancel_refusals.load(Ordering::SeqCst)
+    }
+
+    /// Request pumps that ended abnormally (a panic).
+    pub fn pump_faults(&self) -> u64 {
+        self.pump_faults.load(Ordering::SeqCst)
+    }
+
+    /// Engine faults that found their client already gone.
+    pub fn lost_faults(&self) -> u64 {
+        self.lost_faults.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn count_cancel_refusal(&self) {
+        self.cancel_refusals.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn count_pump_fault(&self) {
+        self.pump_faults.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn count_lost_fault(&self) {
+        self.lost_faults.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// What `GET /v1/engine` reports of a reference-executor backend: what was
-/// asked of it, as numbers and words the operator gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// asked of it, as numbers and words the operator gave, and the faults it
+/// could not pass on.
+#[derive(Clone, Debug)]
 pub struct ReferenceInfo {
     /// `shadow` or `off`. The server cannot offer acting.
     pub regulator: &'static str,
@@ -65,6 +106,7 @@ pub struct ReferenceInfo {
     pub max_running: u32,
     pub max_waiting: u32,
     pub ingress: usize,
+    pub faults: Arc<Faults>,
 }
 
 /// One generation request in token space. Text is a separate, unbuilt layer.

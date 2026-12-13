@@ -47,6 +47,17 @@
 //!   ordered ingress; the request ends `Cancelled` and its pages return to the
 //!   pool. A request whose client left before it was submitted is never
 //!   submitted.
+//! - **No reason vanishes.** When the client is gone there is no response to
+//!   carry a reason, so it goes to stderr and into a counter that
+//!   `GET /v1/engine` reports ([`Faults`]): `cancel_refusals` (the driver
+//!   refused the cancel of a departed client's request, other than "it had
+//!   already ended" or "the driver had stopped", which are silent by design;
+//!   see `classify_cancel`), `pump_faults` (a pump ended abnormally; a
+//!   client still there gets one `engine_fault` outcome) and `lost_faults` (an
+//!   engine fault found its client gone). The driver's refused-step texts
+//!   (`Driver::failures`) are not reachable through `om_drive::Service`, which
+//!   exposes only the count `steps_failed` at shutdown; that count is printed
+//!   with the run totals.
 //! - **One run record.** [`Reference::shutdown`] stops the bridge, shuts the
 //!   service down in **Drain** mode (every live request runs to its end) and
 //!   writes the four logs and the manifest to the run directory. The manifest
@@ -63,7 +74,7 @@
 //! - One step in flight, no depth-2, logs kept in memory until shutdown (a
 //!   crash loses the run): all of `om-drive`'s own limits stand.
 
-use crate::engine::{EngineHandle, Event, FinishReason, ReferenceInfo, Submission};
+use crate::engine::{EngineHandle, Event, Faults, FinishReason, ReferenceInfo, Submission};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
 use om_drive::{
@@ -84,7 +95,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinError, JoinHandle};
 
 /// Tokens per page of the reference pool.
 pub const PAGE_TOKENS: u32 = 16;
@@ -295,6 +306,7 @@ impl Reference {
             regulator: regulator_policy(cfg.regulator.mode(), cfg.max_running, unit_weights()?)?,
             ms_per_tick: 1,
         };
+        let faults = Arc::new(Faults::default());
         let info = ReferenceInfo {
             regulator: cfg.regulator.name(),
             identity: identity.digest().to_string(),
@@ -304,6 +316,7 @@ impl Reference {
             max_running: cfg.max_running,
             max_waiting: cfg.max_waiting,
             ingress: cfg.ingress,
+            faults: Arc::clone(&faults),
         };
         let salt = identity.digest().0.to_vec();
         let service = Service::spawn(drive, spec, identity, cfg.ingress)?;
@@ -315,6 +328,7 @@ impl Reference {
                 handle: service.handle(),
                 salt,
                 ingress: cfg.ingress,
+                faults,
             },
             stopped,
         ));
@@ -338,8 +352,8 @@ impl Reference {
     /// driver.
     pub async fn shutdown(mut self) -> Result<ShutdownEnd, OmError> {
         if let Some(stop) = self.stop.take() {
-            // The bridge may already be gone (its channel closed); then there
-            // is nothing to stop.
+            // The send fails only when the bridge already ended (its channel
+            // closed): then there is nothing left to stop.
             let _ = stop.send(());
         }
         if let Some(bridge) = self.bridge.take() {
@@ -409,6 +423,7 @@ struct Bridge {
     handle: ServiceHandle,
     salt: Vec<u8>,
     ingress: usize,
+    faults: Arc<Faults>,
 }
 
 /// The engine side of the seam: takes the edge's submissions in order and
@@ -432,13 +447,15 @@ async fn bridge(
     // No more submissions: whatever is queued never reaches the driver.
     submissions.close();
     while let Ok(sub) = submissions.try_recv() {
-        let _ = sub
-            .events
-            .send(Event::EngineFault(
+        tell(
+            &sub.events,
+            Event::EngineFault(
                 "server.reference: the server is shutting down; the request was not submitted (state=stopping)"
                     .to_string(),
-            ))
-            .await;
+            ),
+            &b.faults,
+        )
+        .await;
     }
 }
 
@@ -464,47 +481,155 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     let stream = match submitted {
         Ok(Ok(stream)) => stream,
         Ok(Err(e)) => {
-            let _ = events.send(event_of_submit_error(&e, b.ingress)).await;
+            tell(&events, event_of_submit_error(&e, b.ingress), &b.faults).await;
             return;
         }
         Err(e) => {
-            let _ = events
-                .send(Event::EngineFault(format!(
+            tell(
+                &events,
+                Event::EngineFault(format!(
                     "server.reference: the submit task did not end cleanly (error=\"{e}\")"
-                )))
-                .await;
+                )),
+                &b.faults,
+            )
+            .await;
             return;
         }
     };
-    tokio::spawn(follow(b.handle.clone(), stream, events));
+    tokio::spawn(follow(
+        b.handle.clone(),
+        stream,
+        events,
+        Arc::clone(&b.faults),
+    ));
+}
+
+/// Sends the last word to a client. A refusal or a fault for a client that
+/// has left reaches no one: a refusal is still counted in the run's own
+/// totals (`refused`), and a fault is counted and written to stderr by
+/// [`Faults::lose`].
+async fn tell(events: &mpsc::Sender<Event>, event: Event, faults: &Faults) {
+    if let Err(lost) = events.send(event).await {
+        if let Event::EngineFault(text) = lost.0 {
+            lose(faults, &text);
+        }
+    }
+}
+
+/// An engine fault that found its client gone: counted, and said on stderr.
+fn lose(faults: &Faults, text: &str) {
+    faults.count_lost_fault();
+    eprintln!(
+        "om-server: server.reference: an engine fault found its client gone (fault=\"{text}\")"
+    );
+}
+
+/// What the driver answered to a cancel for a departed client.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CancelAnswer {
+    /// The driver took the cancel.
+    Delivered,
+    /// An expected answer that loses nothing; the words say why.
+    Moot(&'static str),
+    /// Anything else: the text is the reason, in the house shape.
+    Refused(String),
+}
+
+/// Which answers to a cancel are silent by design.
+///
+/// Two are: `sched.cancel: no live request has this id`, because the request
+/// ended in the moment between the client leaving and the cancel arriving
+/// (its end is in the logs already); and a closed ingress, because the driver
+/// has stopped and every stream it still held ended with `DriverStopped`.
+/// Every other answer is a reason somebody must see, including
+/// `AlreadyCancelling`: this backend sends one cancel per request, so a second
+/// one would be a defect.
+pub(crate) fn classify_cancel(answer: &Result<(), SubmitError>, ticket: u64) -> CancelAnswer {
+    match answer {
+        Ok(()) => CancelAnswer::Delivered,
+        Err(SubmitError::Rejected(DriveError::Refused(r))) if r.kind == RefusalKind::UnknownRequest => {
+            CancelAnswer::Moot("the request had already ended")
+        }
+        Err(SubmitError::Closed) => CancelAnswer::Moot("the driver had already stopped"),
+        Err(e) => CancelAnswer::Refused(format!(
+            "server.reference: the driver did not take the cancel of a departed client's request (request={ticket}, reason=\"{e}\")"
+        )),
+    }
+}
+
+/// Counts and says what a cancel came to. The client is gone, so stderr and
+/// the counter are where an unexpected reason goes.
+fn settle_cancel(joined: Result<Result<(), SubmitError>, JoinError>, ticket: u64, faults: &Faults) {
+    let text = match joined {
+        Ok(answer) => match classify_cancel(&answer, ticket) {
+            CancelAnswer::Delivered | CancelAnswer::Moot(_) => return,
+            CancelAnswer::Refused(text) => text,
+        },
+        Err(e) => format!(
+            "server.reference: the cancel task did not end cleanly (request={ticket}, error=\"{e}\")"
+        ),
+    };
+    faults.count_cancel_refusal();
+    eprintln!("om-server: {text}");
+}
+
+/// Counts and says how a pump ended when it did not end by itself, and gives
+/// a client that is still there its one outcome.
+async fn settle_pump(
+    joined: Result<(), JoinError>,
+    ticket: u64,
+    events: &mpsc::Sender<Event>,
+    faults: &Faults,
+) {
+    let Err(e) = joined else { return };
+    let text = format!(
+        "server.reference: the pump of a request ended abnormally (request={ticket}, error=\"{e}\")"
+    );
+    faults.count_pump_fault();
+    eprintln!("om-server: {text}");
+    // A pump that panicked never sent its last event: this is the only one.
+    tell(events, Event::EngineFault(text), faults).await;
 }
 
 /// Carries one accepted request to its end, and cancels it when its client
 /// goes first.
-async fn follow(handle: ServiceHandle, stream: TokenStream, events: mpsc::Sender<Event>) {
+async fn follow(
+    handle: ServiceHandle,
+    stream: TokenStream,
+    events: mpsc::Sender<Event>,
+    faults: Arc<Faults>,
+) {
     let ticket = stream.ticket();
     let ended = Arc::new(AtomicBool::new(false));
     let mut pump = tokio::task::spawn_blocking({
         let events = events.clone();
         let ended = Arc::clone(&ended);
-        move || pump(stream, &events, &ended)
+        let faults = Arc::clone(&faults);
+        move || pump(stream, &events, &ended, &faults)
     });
-    tokio::select! {
-        _ = &mut pump => {}
+    let joined = tokio::select! {
+        joined = &mut pump => joined,
         () = events.closed() => {
             if !ended.load(Ordering::SeqCst) {
                 // The client is gone and the request is still live: cancel on
                 // the driver's ordered ingress, then let the pump see the end.
-                let _ = tokio::task::spawn_blocking(move || handle.cancel(ticket)).await;
+                let answer = tokio::task::spawn_blocking(move || handle.cancel(ticket)).await;
+                settle_cancel(answer, ticket, &faults);
             }
-            let _ = pump.await;
+            pump.await
         }
-    }
+    };
+    settle_pump(joined, ticket, &events, &faults).await;
 }
 
 /// Moves a stream's tokens into the event channel, then its end. Runs on a
 /// blocking thread: `next_token` waits on a condition variable.
-fn pump(mut stream: TokenStream, events: &mpsc::Sender<Event>, ended: &AtomicBool) {
+fn pump(
+    mut stream: TokenStream,
+    events: &mpsc::Sender<Event>,
+    ended: &AtomicBool,
+    faults: &Faults,
+) {
     let mut client_gone = false;
     while let Some(t) = stream.next_token() {
         if events.blocking_send(Event::Token(t)).is_err() {
@@ -512,16 +637,42 @@ fn pump(mut stream: TokenStream, events: &mpsc::Sender<Event>, ended: &AtomicBoo
             break;
         }
     }
+    let ticket = stream.ticket();
     if client_gone {
         // The watcher cancels the request; wait for it to end so that the
         // stream's own drop does not send a second cancel.
-        let _ = stream.outcome();
+        let outcome = stream.outcome();
         ended.store(true, Ordering::SeqCst);
+        departed(faults, &outcome, ticket);
         return;
     }
     ended.store(true, Ordering::SeqCst);
     let outcome = stream.outcome();
-    let _ = events.blocking_send(event_of_outcome(&outcome, stream.ticket()));
+    if events
+        .blocking_send(event_of_outcome(&outcome, ticket))
+        .is_err()
+    {
+        // The client left between its last token and its end.
+        departed(faults, &outcome, ticket);
+    }
+}
+
+/// How a request whose client has gone ended. Its own end, or the cancel the
+/// watcher sent, loses nothing; an engine fault or a stopped driver is a
+/// reason nobody can be told, so it is counted and written to stderr.
+fn departed(faults: &Faults, outcome: &Outcome, ticket: u64) {
+    let expected = matches!(
+        outcome,
+        Outcome::Completed(c) if matches!(
+            c.reason,
+            SchedFinish::Length | SchedFinish::Stop | SchedFinish::Cancelled
+        )
+    );
+    if !expected {
+        if let Event::EngineFault(text) = event_of_outcome(outcome, ticket) {
+            lose(faults, &text);
+        }
+    }
 }
 
 /// The text of a finish reason as `key=value` pairs.
@@ -766,5 +917,126 @@ mod tests {
             ReferenceConfig::default().regulator,
             RegulatorChoice::Shadow
         );
+    }
+    fn unknown_request() -> SubmitError {
+        refused(RefusalKind::UnknownRequest, 7, [0; 3])
+    }
+
+    #[test]
+    fn only_a_request_that_ended_first_or_a_stopped_driver_is_a_silent_cancel() {
+        assert_eq!(classify_cancel(&Ok(()), 7), CancelAnswer::Delivered);
+        assert!(matches!(
+            classify_cancel(&Err(unknown_request()), 7),
+            CancelAnswer::Moot(_)
+        ));
+        assert!(matches!(
+            classify_cancel(&Err(SubmitError::Closed), 7),
+            CancelAnswer::Moot(_)
+        ));
+        // A second cancel would be a defect of this backend: it is said.
+        let CancelAnswer::Refused(text) =
+            classify_cancel(&Err(refused(RefusalKind::AlreadyCancelling, 7, [0; 3])), 7)
+        else {
+            panic!("AlreadyCancelling is not silent");
+        };
+        assert_eq!(
+            text,
+            "server.reference: the driver did not take the cancel of a departed client's request (request=7, reason=\"sched.cancel: the request is already being finished (request=7)\")"
+        );
+        // Whatever else the scheduler or the driver says is said too.
+        for e in [
+            refused(RefusalKind::Faulted, 7, [1, 2, 3]),
+            refused(RefusalKind::Invariant, 0, [1, 2, 3]),
+            SubmitError::IngressFull,
+        ] {
+            assert!(
+                matches!(classify_cancel(&Err(e), 7), CancelAnswer::Refused(_)),
+                "every other answer is a reason somebody must see"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unexpected_cancel_answer_and_a_failed_cancel_task_are_counted() {
+        let faults = Faults::default();
+        settle_cancel(Ok(Ok(())), 1, &faults);
+        settle_cancel(Ok(Err(unknown_request())), 2, &faults);
+        settle_cancel(Ok(Err(SubmitError::Closed)), 3, &faults);
+        assert_eq!(
+            faults.cancel_refusals(),
+            0,
+            "the expected answers count nothing"
+        );
+        settle_cancel(
+            Ok(Err(refused(RefusalKind::AlreadyCancelling, 4, [0; 3]))),
+            4,
+            &faults,
+        );
+        assert_eq!(faults.cancel_refusals(), 1);
+        let panicked = tokio::task::spawn_blocking(|| -> Result<(), SubmitError> {
+            panic!("the cancel thread broke")
+        })
+        .await;
+        settle_cancel(panicked, 5, &faults);
+        assert_eq!(faults.cancel_refusals(), 2, "a join error is a reason too");
+        assert_eq!((faults.pump_faults(), faults.lost_faults()), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn a_pump_that_panicked_is_counted_and_its_client_gets_exactly_one_outcome() {
+        let faults = Faults::default();
+        let (tx, mut rx) = mpsc::channel(4);
+        let panicked = tokio::task::spawn_blocking(|| panic!("the pump broke")).await;
+        settle_pump(panicked, 9, &tx, &faults).await;
+        drop(tx);
+        let Some(Event::EngineFault(text)) = rx.recv().await else {
+            panic!("the client is told");
+        };
+        assert!(
+            text.starts_with(
+                "server.reference: the pump of a request ended abnormally (request=9, error=\""
+            ) && text.contains("the pump broke"),
+            "{text}"
+        );
+        assert!(rx.recv().await.is_none(), "exactly one outcome");
+        assert_eq!((faults.pump_faults(), faults.lost_faults()), (1, 0));
+
+        // A pump that ended by itself says nothing.
+        let (tx, mut rx) = mpsc::channel(4);
+        settle_pump(Ok(()), 9, &tx, &faults).await;
+        drop(tx);
+        assert!(rx.recv().await.is_none());
+        assert_eq!(faults.pump_faults(), 1);
+
+        // With no client left, the fault is still counted twice over: it
+        // happened, and nobody could be told.
+        let (tx, rx) = mpsc::channel(4);
+        drop(rx);
+        let panicked = tokio::task::spawn_blocking(|| panic!("again")).await;
+        settle_pump(panicked, 10, &tx, &faults).await;
+        assert_eq!((faults.pump_faults(), faults.lost_faults()), (2, 1));
+    }
+
+    #[test]
+    fn a_departed_client_loses_only_the_faults_nobody_was_told() {
+        let faults = Faults::default();
+        for reason in [
+            SchedFinish::Length,
+            SchedFinish::Stop,
+            SchedFinish::Cancelled,
+        ] {
+            departed(&faults, &completed(reason), 4);
+        }
+        assert_eq!(faults.lost_faults(), 0);
+        departed(&faults, &completed(SchedFinish::Engine(-3)), 4);
+        departed(&faults, &completed(SchedFinish::Deadline), 4);
+        departed(
+            &faults,
+            &Outcome::DriverStopped {
+                why: "fault".into(),
+            },
+            4,
+        );
+        assert_eq!(faults.lost_faults(), 3);
     }
 }
