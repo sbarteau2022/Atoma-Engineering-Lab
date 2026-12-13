@@ -5,6 +5,7 @@ members = [
     "crates/om-intel",
     "crates/om-discover",
     "crates/om-server",
+    "crates/om-transduce",
 ]
 resolver = "2"
 

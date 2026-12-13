@@ -23,6 +23,7 @@ mod describe;
 mod digest;
 mod family;
 pub mod safetensors;
+mod vocabulary;
 mod weights;
 
 pub use checkpoint::{
@@ -30,4 +31,5 @@ pub use checkpoint::{
 };
 pub use describe::{family_of, from_config_json, FamilyNote};
 pub use digest::WEIGHTS_DIGEST_SCHEME;
+pub use vocabulary::{tokenizer_json_digest, vocabulary};
 pub use weights::{discover_weights, weights_from_config};
