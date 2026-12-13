@@ -5,17 +5,21 @@
 //! speculation options may reach the regulator.
 
 use om_discover::from_config_json;
-use om_intel::kernels::{bind, coverage, needs, select, Ask, Entry, Machine, VARIANTS};
-use om_intel::speculation::{speculation_options, Candidate, Pass, Why};
-use om_intel::Purpose;
+use om_intel::kernels::{
+    bind, coverage, needs, select, Ask, Entry, Machine, Need, NeedsRefusal, Registry, Unfit,
+    VARIANTS,
+};
+use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, Why};
+use om_intel::{KernelClass, Purpose, SubstrateClass};
 use om_ir::core::{Fact, Phase};
 use om_ir::kernel::{
-    Band, ContextSpan, KernelVariant, Operation, RowInvariance, RowSpan, WeightAccept,
+    Band, ContextSpan, Device, Family, KernelVariant, Operation, RowInvariance, RowSpan,
+    WeightAccept,
 };
 use om_ir::model::{Dtype, ModelFacts, WeightFormat};
 use om_ir::regulator::{Decision, DecisionPoint, PlanAction, PlanCost, PlanOption, Q32_31};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
-use om_ir::{HoleId, OmError};
+use om_ir::HoleId;
 
 const EXTRACTS: [(&str, &str); 5] = [
     (
@@ -73,6 +77,10 @@ fn on(substrate: &Substrate) -> Machine<'_> {
         substrate,
         accelerator: None,
     }
+}
+
+fn shipped() -> Registry<'static> {
+    Registry::shipped().unwrap()
 }
 
 fn facts(name: &str) -> ModelFacts {
@@ -192,11 +200,100 @@ fn needs_name_the_layers_in_ascending_order_and_each_layer_once_per_operation() 
 fn an_attention_layer_with_no_stated_position_scheme_is_refused_by_layer() {
     let mut model = facts("qwq");
     model.layers[5].position = Fact::Unknown;
+    let e = needs(&model).unwrap_err();
+    assert_eq!(e, NeedsRefusal::PositionNotStated { layer: 5 });
+    assert_eq!(e.hole(), Some(HoleId::Discover01));
     assert_eq!(
-        needs(&model).unwrap_err().to_string(),
+        e.to_string(),
         "intel.kernel.needs: layer 5 does not state its position scheme, so whether it needs \
          the position transform is not known (H-DISCOVER-01)"
     );
+}
+
+/// A weight format stated for these tests: affine, 8 bits, groups of 64,
+/// float16 scales and biases. The extracts have no weight file, so discovery
+/// reads no format from them.
+const Q8: WeightFormat = WeightFormat::Affine {
+    bits: 8,
+    group_size: 64,
+    scale: Dtype::F16,
+    bias: Dtype::F16,
+};
+
+#[test]
+fn each_need_carries_the_format_the_facts_state_for_its_own_kind_of_tensor() {
+    for (name, _) in EXTRACTS {
+        // As read from the extract: no weight file, so nothing is stated for
+        // any operation that reads weights.
+        let mut model = facts(name);
+        assert_eq!(model.numerics.weights, Fact::Unknown, "{name}");
+        for need in needs(&model).unwrap() {
+            let expected = if need.operation.reads_weights() {
+                Fact::Unknown
+            } else {
+                Fact::NotApplicable
+            };
+            assert_eq!(need.weights, expected, "{name} {}", need.operation);
+        }
+        // With a checkpoint-wide format stated, the weight matrices carry it
+        // and a normalisation still carries none: its weights are vectors an
+        // affine checkpoint keeps unquantized, in a type no fact holds.
+        for stated in [Q8, WeightFormat::Dense(Dtype::Bf16)] {
+            model.numerics.weights = Fact::Known(stated);
+            for need in needs(&model).unwrap() {
+                let expected = match need.operation {
+                    Operation::Norm => Fact::Unknown,
+                    o if o.reads_weights() => Fact::Known(stated),
+                    _ => Fact::NotApplicable,
+                };
+                assert_eq!(need.weights, expected, "{name} {}", need.operation);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_norm_kernel_is_not_chosen_while_the_facts_state_no_format_for_norm_weights() {
+    // A stand-in NO BUILD SHIPS: an entry that would read dense float16
+    // normalisation weights. With the checkpoint stated affine, the
+    // checkpoint's format is not put on the norm (which would set the entry
+    // aside for reading another format); the answer is that the fact is
+    // missing, and the hole is discovery's.
+    let substrate = cloud_x86();
+    let mut model = facts("qwq");
+    model.numerics.weights = Fact::Known(Q8);
+    let norm = needs(&model)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.operation == Operation::Norm)
+        .unwrap();
+    let entries = [Entry {
+        operations: &[Operation::Norm],
+        weights: WeightAccept::Dense(&[Dtype::F16]),
+        ..STAND
+    }];
+    let registry = Registry::new(&entries).unwrap();
+    let band = Band::of(Phase::Decode, 1, 8192).unwrap();
+    let covered = coverage(
+        &registry,
+        &on(&substrate),
+        std::slice::from_ref(&norm),
+        Purpose::Verify,
+        band,
+    );
+    let missing = covered[0].answer.as_ref().unwrap_err();
+    assert_eq!(
+        missing.set_aside,
+        vec![(KernelVariant::ReferenceAttention, Unfit::WeightsUnknown)]
+    );
+    assert_eq!(missing.hole(), HoleId::Discover01);
+    // Stated, the same entry is chosen.
+    let stated = Need {
+        weights: Fact::Known(WeightFormat::Dense(Dtype::F16)),
+        ..norm
+    };
+    let covered = coverage(&registry, &on(&substrate), &[stated], Purpose::Verify, band);
+    assert!(covered[0].answer.is_ok());
 }
 
 #[test]
@@ -214,8 +311,13 @@ fn this_build_holds_attention_and_position_for_every_architecture_and_nothing_el
             let model = facts(name);
             for (phase, rows) in [(Phase::Decode, 1), (Phase::PrefillChunk, 512)] {
                 let band = Band::of(phase, rows, 32_768).unwrap();
-                let rows =
-                    coverage(VARIANTS, &on(&substrate), &model, Purpose::Verify, band).unwrap();
+                let rows = coverage(
+                    &shipped(),
+                    &on(&substrate),
+                    &needs(&model).unwrap(),
+                    Purpose::Verify,
+                    band,
+                );
                 assert!(!rows.is_empty());
                 for c in rows {
                     let expected = held
@@ -223,7 +325,7 @@ fn this_build_holds_attention_and_position_for_every_architecture_and_nothing_el
                         .find(|(o, _)| *o == c.need.operation)
                         .map(|(_, v)| *v);
                     match (&c.answer, expected) {
-                        (Ok(v), Some(e)) => assert_eq!(*v, e, "{name}"),
+                        (Ok(entry), Some(e)) => assert_eq!(entry.variant, e, "{name}"),
                         (Err(n), None) => {
                             assert_eq!(n.hole(), HoleId::Kernel01, "{name}");
                             assert!(n.set_aside.is_empty());
@@ -243,17 +345,22 @@ fn no_real_architecture_binds_and_the_refusal_names_the_first_missing_operation(
     let band = Band::of(Phase::Decode, 1, 8192).unwrap();
     for (name, _) in EXTRACTS {
         let e = bind(
-            VARIANTS,
+            &shipped(),
             &on(&substrate),
-            &facts(name),
+            &needs(&facts(name)).unwrap(),
             Purpose::Verify,
             band,
         )
         .unwrap_err();
+        // The typed refusal: the operation, the band and the hole, not text.
+        assert_eq!(e.operation, Operation::Embed, "{name}");
+        assert_eq!(e.band, band);
+        assert_eq!(e.hole(), HoleId::Kernel01);
+        assert!(e.set_aside.is_empty() && e.unranked.is_empty());
         assert_eq!(
             e.to_string(),
             "intel.kernel: no oracle variant for embed in band [decode rows=1 \
-             context=4097..=8192 id=0x204d] (hole=H-KERNEL-01, registered for the operation: \
+             context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, registered for the operation: \
              none)",
             "{name}"
         );
@@ -267,13 +374,12 @@ fn a_substrate_class_with_no_parity_receipt_holds_nothing() {
     substrate.arch = Arch::Arm64;
     let band = Band::of(Phase::Decode, 1, 8192).unwrap();
     let rows = coverage(
-        VARIANTS,
+        &shipped(),
         &on(&substrate),
-        &facts("qwq"),
+        &needs(&facts("qwq")).unwrap(),
         Purpose::Verify,
         band,
-    )
-    .unwrap();
+    );
     assert!(rows.iter().all(|c| c.answer.is_err()));
     let attention = rows
         .iter()
@@ -282,7 +388,7 @@ fn a_substrate_class_with_no_parity_receipt_holds_nothing() {
     assert_eq!(
         attention.answer.as_ref().unwrap_err().to_string(),
         "intel.kernel: no oracle variant for attention_paged in band [decode rows=1 \
-         context=4097..=8192 id=0x204d] (hole=H-KERNEL-01, reference-attention: it holds no \
+         context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, reference-attention: it holds no \
          parity receipt for substrate class linux/arm64)"
     );
 }
@@ -312,112 +418,193 @@ fn on_the_shipped_registry_no_real_model_can_step_so_there_is_nothing_to_offer()
     let substrate = cloud_x86();
     for (name, _) in EXTRACTS {
         let e = speculation_options(
-            VARIANTS,
+            &shipped(),
             &on(&substrate),
-            &facts(name),
+            &needs(&facts(name)).unwrap(),
             &alone(1000),
             &drafts(1..=16),
         )
         .unwrap_err();
-        // The default step itself (one decode row at a context of 1001).
+        // The typed refusal: the default step itself (one decode row at a
+        // context of 1001) has an operation with no variant, and the hole is
+        // carried as an id, not as text.
+        let Refusal::CannotStep(missing) = &e else {
+            panic!("{name}: {e:?}");
+        };
+        assert_eq!(missing.operation, Operation::Embed);
+        assert_eq!(missing.band, Band::of(Phase::Decode, 1, 1001).unwrap());
+        assert_eq!(e.hole(), Some(HoleId::Kernel01), "{name}");
         assert_eq!(
             e.to_string(),
             "intel.kernel: no oracle variant for embed in band [decode rows=1 \
-             context=513..=1024 id=0x204a] (hole=H-KERNEL-01, registered for the operation: none)",
+             context=513..=1024 id=0x604a] (hole=H-KERNEL-01, registered for the operation: none)",
             "{name}"
         );
     }
 }
 
-/// A registry NO BUILD SHIPS, made to exercise the enumerator's outcomes,
-/// which the shipped registry cannot reach because it holds no weight
-/// kernel. Two entries stand for a complete kernel set: one for every
-/// operation that reads no weights and one for every operation that does.
-/// They borrow the two variant ids there are. `verify_rows` is the widest
-/// verify pass the weight entry serves; `invariant` is its row-invariance.
-/// Nothing here describes a kernel that exists, and no result is drawn from
-/// it beyond "the enumerator offers exactly what the registry covers".
-fn stand_in(verify_rows: u32, invariant: bool) -> Vec<Entry> {
-    const PROVEN: RowInvariance = RowInvariance::Proven {
-        evidence: "none: a stand-in for the enumerator's test",
-    };
-    let weightless = Entry {
-        operations: &[
-            Operation::Position,
-            Operation::AttentionPaged,
-            Operation::AttentionSliding,
-            Operation::GatedDeltaUpdate,
-            Operation::Mamba2Update,
-        ],
-        phases: Phase::ALL,
-        ..VARIANTS[0]
-    };
-    let reads = Entry {
-        variant: KernelVariant::ReferencePosition,
-        operations: &[
-            Operation::Embed,
-            Operation::Norm,
-            Operation::Linear,
-            Operation::MoeRoute,
-            Operation::MoeExperts,
-            Operation::Head,
-        ],
+// NO BUILD SHIPS what follows. The shipped registry holds no weight kernel,
+// so it cannot reach any outcome of the enumerator but "cannot step". The
+// entries below are made for the tests of the enumerator's rule. They
+// describe no kernel, hold no parity receipt and are shown row-invariant by
+// no test, and each of their strings says so, so that a refusal printed from
+// them cannot be read as a claim about ledger rows R-001 or R-003. They
+// borrow the two variant ids there are, because the ids are a closed set of
+// the kernels in `native/`. No result is drawn from them beyond "the
+// enumerator offers exactly what its four conditions allow".
+
+const NO_PARITY_RUN: &str = "none: a test stand-in, no parity run";
+const NO_TEST: &str = "none: a test stand-in, shown by no test";
+
+const STAND: Entry = Entry {
+    variant: KernelVariant::ReferenceAttention,
+    family: Family::Own,
+    class: KernelClass::Oracle,
+    backend: Backend::Reference,
+    device: Device::Cpu,
+    operations: &[Operation::AttentionPaged, Operation::AttentionSliding],
+    phases: Phase::ALL,
+    rows: RowSpan::ANY,
+    context: ContextSpan::ANY,
+    weights: WeightAccept::ReadsNone,
+    elements: &[Dtype::F32],
+    row_invariance: RowInvariance::Proven { evidence: NO_TEST },
+    certified: &[
+        (
+            SubstrateClass {
+                os: Os::Linux,
+                arch: Arch::X86_64,
+            },
+            NO_PARITY_RUN,
+        ),
+        (
+            SubstrateClass {
+                os: Os::Macos,
+                arch: Arch::Arm64,
+            },
+            NO_PARITY_RUN,
+        ),
+    ],
+    costs: &[],
+};
+
+const MATRICES: &[Operation] = &[
+    Operation::Embed,
+    Operation::Linear,
+    Operation::MoeRoute,
+    Operation::MoeExperts,
+    Operation::Head,
+];
+
+/// The positions of [`stand_in`]'s entries.
+const WEIGHTLESS: usize = 0;
+const NORM: usize = 1;
+const DECODE: usize = 2;
+const VERIFY: usize = 3;
+
+/// Four entries standing for a complete kernel set:
+///
+/// - `WEIGHTLESS`: every operation that reads no weights, in every phase;
+/// - `NORM`: the normalisation, reading dense float16 weights, in every phase;
+/// - `DECODE`: the weight matrices in prefill and decode;
+/// - `VERIFY`: the weight matrices in the verify phase, up to `verify_rows`.
+///
+/// The first three carry the attention reference's id and the last the
+/// position reference's, stated bit-equal to the first's family.
+fn stand_in(verify_rows: u32) -> Vec<Entry> {
+    let matrices = Entry {
+        operations: MATRICES,
         weights: WeightAccept::Affine {
             bits: 8,
             group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
         },
-        row_invariance: if invariant {
-            PROVEN
-        } else {
-            RowInvariance::NotShown
-        },
-        ..VARIANTS[0]
+        ..STAND
     };
     vec![
-        weightless,
+        Entry {
+            operations: &[
+                Operation::Position,
+                Operation::AttentionPaged,
+                Operation::AttentionSliding,
+                Operation::GatedDeltaUpdate,
+                Operation::Mamba2Update,
+            ],
+            ..STAND
+        },
+        Entry {
+            operations: &[Operation::Norm],
+            weights: WeightAccept::Dense(&[Dtype::F16]),
+            ..STAND
+        },
         Entry {
             phases: &[Phase::PrefillChunk, Phase::Decode],
-            ..reads
+            ..matrices
         },
-        // The same weight entry again for the verify phase, up to a width.
         Entry {
             variant: KernelVariant::ReferencePosition,
+            family: Family::EqualTo {
+                variant: KernelVariant::ReferenceAttention,
+                evidence: NO_TEST,
+            },
             phases: &[Phase::Verify],
             rows: RowSpan {
                 min: 1,
                 max: verify_rows,
             },
-            context: ContextSpan::ANY,
-            ..reads
+            ..matrices
         },
     ]
 }
 
-/// A real architecture with the weight format Qwen3.5-0.8B's 8-bit build
-/// states (affine, 8 bits, groups of 64), which the extracts, having no
-/// weight file, leave unknown.
-fn stored_8bit(name: &str) -> ModelFacts {
+/// The needs of a real architecture with a format stated for every kind of
+/// tensor: `Q8` for the weight matrices, and dense float16 for the
+/// normalisation weights, which no fact carries today (the test above) and
+/// which is put on the need here by hand, as a later discovery would.
+fn stored(name: &str) -> Vec<Need> {
     let mut model = facts(name);
-    model.numerics.weights = Fact::Known(WeightFormat::Affine {
-        bits: 8,
-        group_size: 64,
-        scale: Dtype::F16,
-        bias: Dtype::F16,
-    });
-    model
+    model.numerics.weights = Fact::Known(Q8);
+    let mut all = needs(&model).unwrap();
+    for need in &mut all {
+        if need.operation == Operation::Norm {
+            assert_eq!(need.weights, Fact::Unknown);
+            need.weights = Fact::Known(WeightFormat::Dense(Dtype::F16));
+        }
+    }
+    all
+}
+
+fn offered_drafts(
+    entries: &[Entry],
+    needs: &[Need],
+    pass: &Pass,
+    lens: impl IntoIterator<Item = u8>,
+) -> (Vec<u8>, Vec<(u8, Why)>) {
+    let substrate = cloud_x86();
+    let registry = Registry::new(entries).unwrap();
+    let got = speculation_options(&registry, &on(&substrate), needs, pass, &drafts(lens)).unwrap();
+    (
+        got.offered.iter().map(|o| o.candidate.draft_len).collect(),
+        got.withheld
+            .into_iter()
+            .map(|w| (w.candidate.draft_len, w.why))
+            .collect(),
+    )
 }
 
 #[test]
 fn the_enumerator_offers_exactly_the_draft_lengths_whose_band_is_covered() {
     let substrate = cloud_x86();
-    let model = stored_8bit("qwen36");
-    om_intel::kernels::check(&stand_in(8, true)).unwrap();
+    let needs = stored("qwen36");
+    let entries = stand_in(8);
+    let registry = Registry::new(&entries).unwrap();
     // Alone: a draft of L is a verify pass of 1 + L rows; the stand-in
     // serves verify up to 8 rows, so L = 1..=7 are offered and 8.. are not.
     let got = speculation_options(
-        &stand_in(8, true),
+        &registry,
         &on(&substrate),
-        &model,
+        &needs,
         &alone(1000),
         &drafts(1..=16),
     )
@@ -438,10 +625,11 @@ fn the_enumerator_offers_exactly_the_draft_lengths_whose_band_is_covered() {
     };
     assert_eq!(band.rows().range(), (9, 9));
     assert_eq!(missing.operation, Operation::Embed);
+    assert_eq!(missing.hole(), HoleId::Kernel01);
     assert_eq!(
         got.withheld[0].why.to_string(),
         "intel.kernel: no oracle variant for embed in band [verify rows=9 context=513..=1024 \
-         id=0x324a] (hole=H-KERNEL-01, reference-position: it does not run in the verify phase; \
+         id=0x724a] (hole=H-KERNEL-01, reference-attention: it does not run in the verify phase; \
          reference-position: it serves rows 1..=8, which do not hold the band's rows)"
     );
     // Four other rows in the plan: the pass is 4 + 1 + L rows, so only
@@ -451,14 +639,8 @@ fn the_enumerator_offers_exactly_the_draft_lengths_whose_band_is_covered() {
         other_context_tokens: 200,
         ..alone(1000)
     };
-    let got = speculation_options(
-        &stand_in(8, true),
-        &on(&substrate),
-        &model,
-        &shared,
-        &drafts(1..=16),
-    )
-    .unwrap();
+    let got =
+        speculation_options(&registry, &on(&substrate), &needs, &shared, &drafts(1..=16)).unwrap();
     let offered: Vec<u8> = got.offered.iter().map(|o| o.candidate.draft_len).collect();
     assert_eq!(offered, vec![0, 1, 2, 3]);
     assert_eq!(got.offered[0].band.rows().range(), (5, 5));
@@ -467,29 +649,26 @@ fn the_enumerator_offers_exactly_the_draft_lengths_whose_band_is_covered() {
 #[test]
 fn the_band_context_is_the_longest_any_sequence_of_the_pass_reaches() {
     let substrate = cloud_x86();
-    let model = stored_8bit("qwq");
+    let needs = stored("qwq");
+    let entries = stand_in(32);
+    let registry = Registry::new(&entries).unwrap();
     let shared = Pass {
         other_rows: 1,
         other_context_tokens: 40_000,
         ..alone(1000)
     };
-    let got = speculation_options(
-        &stand_in(32, true),
-        &on(&substrate),
-        &model,
-        &shared,
-        &drafts([4]),
-    )
-    .unwrap();
+    let got =
+        speculation_options(&registry, &on(&substrate), &needs, &shared, &drafts([4])).unwrap();
+    assert_eq!(got.offered.len(), 2);
     for o in &got.offered {
         assert_eq!(o.band.context().range(), (32_769, 65_536));
     }
     // Alone at 1020 tokens: no draft ends at 1021 (octave to 1024); a draft
     // of 4 ends at 1025, in the next octave.
     let got = speculation_options(
-        &stand_in(32, true),
+        &registry,
         &on(&substrate),
-        &model,
+        &needs,
         &alone(1020),
         &drafts([4]),
     )
@@ -499,25 +678,228 @@ fn the_band_context_is_the_longest_any_sequence_of_the_pass_reaches() {
 }
 
 #[test]
+fn a_verify_pass_wider_than_32_rows_is_offered_only_when_shown_row_invariant() {
+    // The reviewer's first counterexample. The weight matrices' verify
+    // variant is shown row-invariant up to 32 rows and not shown above. The
+    // list passes the registry check.
+    let needs = stored("qwen36");
+    let mut entries = stand_in(32);
+    entries.push(Entry {
+        rows: RowSpan { min: 33, max: 64 },
+        row_invariance: RowInvariance::NotShown,
+        ..entries[VERIFY]
+    });
+    // Thirty other rows: a draft of 1 is a verify pass of 32 rows, a draft
+    // of 2 one of 33, a draft of 3 one of 34.
+    let pass = Pass {
+        other_rows: 30,
+        other_context_tokens: 100,
+        ..alone(100)
+    };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &pass, [1, 2, 3]);
+    assert_eq!(offered, vec![0, 1]);
+    assert_eq!(withheld.len(), 2);
+    for (draft_len, why) in &withheld {
+        let Why::NoVariant { band, missing } = why else {
+            panic!("draft {draft_len}: {why:?}");
+        };
+        assert_eq!(band.phase(), Phase::Verify);
+        assert_eq!(band.rows().range(), (33, 64));
+        assert!(
+            missing
+                .set_aside
+                .contains(&(KernelVariant::ReferencePosition, Unfit::NotRowInvariant)),
+            "{missing}"
+        );
+    }
+    // Shown row-invariant at that width, the same drafts are offered.
+    let wide = entries.len() - 1;
+    entries[wide].row_invariance = RowInvariance::Proven { evidence: NO_TEST };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &pass, [1, 2, 3]);
+    assert_eq!(offered, vec![0, 1, 2, 3]);
+    assert!(withheld.is_empty());
+}
+
+#[test]
+fn a_draft_is_withheld_when_the_decode_steps_it_stands_for_are_not_row_invariant() {
+    // Forty other rows: the decode pass has 41 rows, above the 32 K-R2 binds,
+    // so a variant not shown row-invariant may run the default step. A
+    // verify pass cannot then be shown to equal those decode steps.
+    let needs = stored("gemma4");
+    let mut entries = stand_in(u32::MAX);
+    entries[DECODE].row_invariance = RowInvariance::NotShown;
+    let pass = Pass {
+        other_rows: 40,
+        other_context_tokens: 100,
+        ..alone(100)
+    };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &pass, [1, 2]);
+    assert_eq!(offered, vec![0], "the default step itself runs");
+    let decode_band = Band::of(Phase::Decode, 41, 101).unwrap();
+    for (draft_len, why) in &withheld {
+        assert_eq!(
+            *why,
+            Why::NotRowInvariant {
+                band: decode_band,
+                operation: Operation::Embed,
+                variant: KernelVariant::ReferenceAttention,
+            },
+            "draft {draft_len}"
+        );
+    }
+    assert_eq!(withheld.len(), 2);
+    assert_eq!(
+        withheld[0].1.to_string(),
+        "embed is computed by reference-attention in band [decode rows=33..=64 context=65..=128 \
+         id=0x6847], which is not shown to be row-invariant, so the verify pass is not shown to \
+         equal the decode steps it stands for (K-R2)"
+    );
+    // The same set shown row-invariant offers both.
+    entries[DECODE].row_invariance = RowInvariance::Proven { evidence: NO_TEST };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &pass, [1, 2]);
+    assert_eq!(offered, vec![0, 1, 2]);
+    assert!(withheld.is_empty());
+}
+
+#[test]
+fn a_draft_is_withheld_when_decode_and_verify_variants_are_of_two_families() {
+    // The reviewer's second counterexample: the weight matrices are computed
+    // by one variant in decode and by another in verify, each row-invariant,
+    // and nothing says the two give the same bits. The list passes the
+    // registry check.
+    let needs = stored("qwen36");
+    let mut entries = stand_in(32);
+    entries[VERIFY].family = Family::Own;
+    assert_eq!(
+        entries[DECODE].family_name(),
+        KernelVariant::ReferenceAttention
+    );
+    assert_eq!(
+        entries[VERIFY].family_name(),
+        KernelVariant::ReferencePosition
+    );
+    let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1000), [2, 5]);
+    assert_eq!(offered, vec![0]);
+    assert_eq!(
+        withheld[0].1,
+        Why::FamiliesDiffer {
+            operation: Operation::Embed,
+            decode_band: Band::of(Phase::Decode, 1, 1001).unwrap(),
+            decode: KernelVariant::ReferenceAttention,
+            decode_family: KernelVariant::ReferenceAttention,
+            verify_band: Band::of(Phase::Verify, 3, 1003).unwrap(),
+            verify: KernelVariant::ReferencePosition,
+            verify_family: KernelVariant::ReferencePosition,
+        }
+    );
+    assert_eq!(withheld.len(), 2);
+    assert_eq!(
+        withheld[0].1.to_string(),
+        "embed is computed by reference-attention (family reference-attention) in band [decode \
+         rows=1 context=513..=1024 id=0x604a] and by reference-position (family \
+         reference-position) in band [verify rows=3 context=513..=1024 id=0x70ca], and two \
+         families are not shown to give the same bits (K-R2)"
+    );
+    // Stated bit-equal to the decode variant's family, with evidence named,
+    // the same drafts are offered: `stand_in` as it is built.
+    let (offered, withheld) = offered_drafts(&stand_in(32), &needs, &alone(1000), [2, 5]);
+    assert_eq!(offered, vec![0, 2, 5]);
+    assert!(withheld.is_empty());
+}
+
+#[test]
+fn every_decode_step_a_draft_stands_for_is_compared_also_past_a_context_octave() {
+    // At 1020 tokens a draft of 3 stands for decode steps ending at 1021 to
+    // 1024, one octave; a draft of 4 adds a step ending at 1025, the next
+    // octave, where another variant computes the weight matrices.
+    let needs = stored("qwq");
+    let mut entries = stand_in(32);
+    entries[VERIFY] = Entry {
+        variant: KernelVariant::ReferenceAttention,
+        family: Family::Own,
+        ..entries[VERIFY]
+    };
+    entries[DECODE].context = ContextSpan { min: 0, max: 1024 };
+    let far = Entry {
+        variant: KernelVariant::ReferencePosition,
+        context: ContextSpan {
+            min: 1025,
+            max: u32::MAX,
+        },
+        ..entries[DECODE]
+    };
+    entries.push(far);
+    let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1020), [3, 4]);
+    assert_eq!(offered, vec![0, 3]);
+    assert_eq!(
+        withheld,
+        vec![(
+            4,
+            Why::FamiliesDiffer {
+                operation: Operation::Embed,
+                decode_band: Band::of(Phase::Decode, 1, 1025).unwrap(),
+                decode: KernelVariant::ReferencePosition,
+                decode_family: KernelVariant::ReferencePosition,
+                verify_band: Band::of(Phase::Verify, 5, 1025).unwrap(),
+                verify: KernelVariant::ReferenceAttention,
+                verify_family: KernelVariant::ReferenceAttention,
+            }
+        )]
+    );
+    // With no variant at all for the later decode step, the draft is
+    // withheld for that: the steps it stands for cannot all be computed.
+    entries.pop();
+    let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1020), [3, 4]);
+    assert_eq!(offered, vec![0, 3]);
+    let (draft_len, Why::NoVariant { band, missing }) = &withheld[0] else {
+        panic!("{withheld:?}");
+    };
+    assert_eq!(*draft_len, 4);
+    assert_eq!(*band, Band::of(Phase::Decode, 1, 1025).unwrap());
+    assert_eq!(missing.operation, Operation::Embed);
+    assert!(
+        withheld[0]
+            .1
+            .to_string()
+            .starts_with("a decode step the draft stands for cannot be computed: intel.kernel: no"),
+        "{}",
+        withheld[0].1
+    );
+}
+
+#[test]
 fn a_weight_kernel_not_shown_row_invariant_makes_every_step_a_refusal() {
     // K-R2 binds the default decode row too, so with such a set the sequence
     // cannot step and the enumerator answers the refusal, not an empty offer.
     let substrate = cloud_x86();
+    let mut entries = stand_in(32);
+    entries[DECODE].row_invariance = RowInvariance::NotShown;
     let e = speculation_options(
-        &stand_in(32, false),
+        &Registry::new(&entries).unwrap(),
         &on(&substrate),
-        &stored_8bit("gemma4"),
+        &stored("gemma4"),
         &alone(100),
         &drafts(1..=4),
     )
     .unwrap_err();
-    assert!(
-        e.to_string().contains(
-            "it is not shown to be row-invariant, which a decode or verify pass of at most 32 \
-             rows requires (K-R2)"
-        ),
-        "{e}"
+    let Refusal::CannotStep(missing) = &e else {
+        panic!("{e:?}");
+    };
+    assert_eq!(missing.operation, Operation::Embed);
+    assert_eq!(missing.band, Band::of(Phase::Decode, 1, 101).unwrap());
+    // The decode entry for the wrong reason named, and the verify entry
+    // because this is not a verify pass.
+    assert_eq!(
+        missing.set_aside,
+        vec![
+            (KernelVariant::ReferenceAttention, Unfit::NotRowInvariant),
+            (
+                KernelVariant::ReferencePosition,
+                Unfit::Phase(Phase::Decode)
+            ),
+        ]
     );
+    assert_eq!(e.hole(), Some(HoleId::Kernel01));
 }
 
 #[test]
@@ -537,10 +919,11 @@ fn a_candidate_with_lanes_is_withheld_because_nothing_defines_its_rows() {
             lanes: 4,
         },
     ];
+    let entries = stand_in(32);
     let got = speculation_options(
-        &stand_in(32, true),
+        &Registry::new(&entries).unwrap(),
         &on(&substrate),
-        &stored_8bit("nemotron"),
+        &stored("nemotron"),
         &alone(100),
         &candidates,
     )
@@ -563,59 +946,114 @@ fn a_candidate_with_lanes_is_withheld_because_nothing_defines_its_rows() {
 #[test]
 fn malformed_candidate_lists_are_refused_by_what_is_wrong() {
     let substrate = cloud_x86();
-    let model = stored_8bit("qwq");
-    let ask = |candidates: &[Candidate]| -> String {
-        match speculation_options(
-            &stand_in(32, true),
-            &on(&substrate),
-            &model,
-            &alone(100),
-            candidates,
-        ) {
-            Err(OmError::Refused(text)) => text,
-            other => panic!("expected a refusal, got {other:?}"),
-        }
+    let needs = stored("qwq");
+    let entries = stand_in(32);
+    let registry = Registry::new(&entries).unwrap();
+    let ask = |pass: &Pass, candidates: &[Candidate]| -> Refusal {
+        let e =
+            speculation_options(&registry, &on(&substrate), &needs, pass, candidates).unwrap_err();
+        // None of these is a hole: the caller's list or pass is wrong.
+        assert_eq!(e.hole(), None, "{e}");
+        e
     };
+    let here = alone(100);
+    // The regulator's limit is 16 of each; 16 is inside it and 17 is not,
+    // for draft tokens and for lanes separately.
+    let e = ask(&here, &drafts([16, 17]));
     assert_eq!(
-        ask(&drafts([17])),
-        "intel.speculation: a candidate is above 16 draft tokens or 16 lanes (candidate=0, \
-         draft_len=17, lanes=0)"
+        e,
+        Refusal::AboveLimit {
+            index: 1,
+            candidate: Candidate {
+                draft_len: 17,
+                lanes: 0
+            }
+        }
     );
     assert_eq!(
-        ask(&[Candidate::NONE]),
+        e.to_string(),
+        "intel.speculation: a candidate is above 16 draft tokens or 16 lanes (candidate=1, \
+         draft_len=17, lanes=0)"
+    );
+    let lanes = |lanes| Candidate {
+        draft_len: 1,
+        lanes,
+    };
+    assert_eq!(
+        ask(&here, &[lanes(16), lanes(17)]).to_string(),
+        "intel.speculation: a candidate is above 16 draft tokens or 16 lanes (candidate=1, \
+         draft_len=1, lanes=17)"
+    );
+    let e = ask(&here, &[Candidate::NONE]);
+    assert_eq!(e, Refusal::DefaultGiven { index: 0 });
+    assert_eq!(
+        e.to_string(),
         "intel.speculation: the default is among the candidates; it is always evaluated and is \
          not passed (candidate=0, draft_len=0, lanes=0)"
     );
     assert_eq!(
-        ask(&drafts([3, 5, 3])),
+        ask(&here, &drafts([3, 5, 3])).to_string(),
         "intel.speculation: a candidate is given twice (candidate=2, draft_len=3, lanes=0)"
     );
+    // A pass that already holds every row 32 bits can count.
     let full = Pass {
         other_rows: u32::MAX,
-        ..alone(100)
+        ..here
     };
-    let e = speculation_options(
-        &stand_in(32, true),
-        &on(&substrate),
-        &model,
-        &full,
-        &drafts([1]),
-    )
-    .unwrap_err();
+    let e = ask(&full, &drafts([1]));
+    assert_eq!(
+        e,
+        Refusal::RowsOverflow {
+            pass: full,
+            draft_len: 0
+        }
+    );
     assert_eq!(
         e.to_string(),
         "intel.speculation: the rows of the pass do not fit 32 bits (context_tokens=100, \
          other_rows=4294967295, draft_len=0)"
+    );
+    // The default step fits and the draft's rows do not.
+    let nearly = Pass {
+        other_rows: u32::MAX - 2,
+        ..here
+    };
+    assert_eq!(
+        ask(&nearly, &drafts([2])),
+        Refusal::RowsOverflow {
+            pass: nearly,
+            draft_len: 2
+        }
+    );
+    // The same for the context: the default step ends inside 32 bits and
+    // the draft does not.
+    let long = Pass {
+        context_tokens: u32::MAX - 2,
+        ..here
+    };
+    let e = ask(&long, &drafts([2]));
+    assert_eq!(
+        e,
+        Refusal::ContextOverflow {
+            pass: long,
+            draft_len: 2
+        }
+    );
+    assert_eq!(
+        e.to_string(),
+        "intel.speculation: the context after the step does not fit 32 bits \
+         (context_tokens=4294967293, other_rows=0, draft_len=2)"
     );
 }
 
 #[test]
 fn the_offered_actions_form_a_decision_whose_default_is_the_step_with_no_draft() {
     let substrate = cloud_x86();
+    let entries = stand_in(8);
     let got = speculation_options(
-        &stand_in(8, true),
+        &Registry::new(&entries).unwrap(),
         &on(&substrate),
-        &stored_8bit("qwen36"),
+        &stored("qwen36"),
         &alone(1000),
         &drafts([2, 12, 4]),
     )
@@ -664,44 +1102,69 @@ fn the_offered_actions_form_a_decision_whose_default_is_the_step_with_no_draft()
 #[test]
 fn the_enumerator_gives_the_same_answer_for_any_order_of_the_registry() {
     let substrate = cloud_x86();
-    let model = stored_8bit("qwen36");
-    let base = stand_in(8, true);
-    let expected = speculation_options(
-        &base,
-        &on(&substrate),
-        &model,
-        &alone(1000),
-        &drafts(1..=16),
-    )
-    .unwrap();
-    for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ] {
-        let shuffled: Vec<Entry> = order.iter().map(|i| base[*i]).collect();
-        let got = speculation_options(
-            &shuffled,
+    let needs = stored("qwen36");
+    let base = stand_in(8);
+    let answer = |entries: &[Entry]| {
+        speculation_options(
+            &Registry::new(entries).unwrap(),
             &on(&substrate),
-            &model,
+            &needs,
             &alone(1000),
             &drafts(1..=16),
         )
-        .unwrap();
-        assert_eq!(got, expected, "{order:?}");
+        .unwrap()
+    };
+    let expected = answer(&base);
+    assert_eq!(expected.offered.len(), 8);
+    // Every ordering of the four entries.
+    let mut orders = Vec::new();
+    for a in 0..4 {
+        for b in 0..4 {
+            for c in 0..4 {
+                for d in 0..4 {
+                    let order = [a, b, c, d];
+                    let mut seen = order;
+                    seen.sort_unstable();
+                    if seen == [0, 1, 2, 3] {
+                        orders.push(order);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(orders.len(), 24);
+    for order in orders {
+        let shuffled: Vec<Entry> = order.iter().map(|i| base[*i]).collect();
+        assert_eq!(answer(&shuffled), expected, "{order:?}");
     }
     // And the single-operation rule under it.
     let a = Ask {
         operation: Operation::Linear,
         band: Band::of(Phase::Verify, 4, 1000).unwrap(),
         purpose: Purpose::Verify,
-        weights: model.numerics.weights,
+        weights: Fact::Known(Q8),
     };
+    let registry = Registry::new(&base).unwrap();
     assert_eq!(
-        select(&base, &on(&substrate), &a).unwrap().variant,
+        select(&registry, &on(&substrate), &a).unwrap().variant,
         KernelVariant::ReferencePosition
     );
+    assert_eq!(base[WEIGHTLESS].variant, base[NORM].variant);
+}
+
+#[test]
+fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
+    // The stand-ins above name no ledger row; the shipped entries name the
+    // rows their parity runs are recorded in.
+    for e in VARIANTS {
+        let rows: Vec<&str> = e.certified.iter().map(|(_, row)| *row).collect();
+        assert_eq!(rows, vec!["R-001", "R-003"], "{}", e.variant);
+    }
+    for e in stand_in(8) {
+        assert!(e.certified.iter().all(|(_, row)| *row == NO_PARITY_RUN));
+        assert_eq!(
+            e.row_invariance,
+            RowInvariance::Proven { evidence: NO_TEST }
+        );
+    }
 }

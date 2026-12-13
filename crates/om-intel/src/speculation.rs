@@ -10,15 +10,33 @@
 //! The regulator is only ever offered plans whose output token ids equal the
 //! default plan's (§3.6, the set `Π_exact`), and the proof of that sits on
 //! whoever enumerates the options, not on the regulator. For speculation the
-//! proof is a property of kernels: a verify pass of `1 + L` rows gives the
-//! tokens of `1 + L` one-row decode steps exactly when every operation of the
-//! pass is computed by a variant that is row-invariant (K-R2) and that runs
-//! in the verify phase. [`speculation_options`] is that enumerator. It asks
-//! the kernel network ([`crate::kernels::coverage`]) for the band each
-//! candidate would run in, offers the candidates whose every operation has
-//! a variant there, and withholds the rest with the reason. A withheld
-//! candidate never reaches a `Decision`, so no setting of the regulator can
-//! choose a plan that is not shown exact (gate G-REG-5).
+//! proof is a property of kernels. A verify pass of `1 + L` rows for one
+//! sequence stands for `1 + L` decode steps of that sequence, each of them
+//! the pass's other rows and one row of its own. The two give the same
+//! tokens when, for every operation the model needs,
+//!
+//! 1. the verify band has a variant, and it is shown row-invariant: every
+//!    verify band requires that of the variant chosen for it, at any width
+//!    (`Band::needs_row_invariance`), so a verify pass of 34 rows is held to
+//!    it as one of 2 rows is;
+//! 2. every decode band those steps fall in has a variant (the steps end at
+//!    contexts one apart, so they can cross into the next context octave,
+//!    where another variant may be chosen);
+//! 3. each of those decode variants is shown row-invariant, also where the
+//!    pass is wider than 32 rows and K-R2 alone would not ask it;
+//! 4. each of those decode variants and the verify variant are of one
+//!    family (`Entry::family_name`): row invariance compares a variant with
+//!    itself, and only the family says two variants give the same bits.
+//!
+//! [`speculation_options`] is that enumerator. It offers the candidates for
+//! which all four hold and withholds the rest with the reason ([`Why`]). A
+//! withheld candidate never reaches a `Decision`, so no setting of the
+//! regulator can choose a plan that is not shown exact (gate G-REG-5).
+//!
+//! The comparison is with decode steps that carry the same other rows as
+//! the pass. What other sequences join or leave in later steps is not
+//! known here and changes nothing under conditions 3 and 4, which make each
+//! row's bits independent of the rows beside it.
 //!
 //! # Rows of a candidate
 //!
@@ -45,18 +63,14 @@
 //! pages, predicted error) are measurements the caller holds; an offered
 //! candidate becomes a `PlanOption` only when the caller has them.
 
-use crate::kernels::{coverage, Entry, Machine, NoVariant};
+use crate::kernels::{bind, Entry, Machine, Need, NoVariant, Registry};
 use crate::resolve::Purpose;
 use om_ir::core::Phase;
-use om_ir::kernel::Band;
-use om_ir::model::ModelFacts;
+use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::regulator::{PlanAction, MAX_DRAFTS};
-use om_ir::OmError;
+use om_ir::HoleId;
 use std::fmt;
-
-fn refuse(what: &str, detail: impl fmt::Display) -> OmError {
-    OmError::Refused(format!("intel.speculation: {what} ({detail})"))
-}
+use std::num::NonZeroU32;
 
 /// The pass a sequence's next step would join.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,9 +121,30 @@ pub enum Why {
     /// It asks for lanes, and neither the model facts nor the step plan
     /// state what a lane is for this model.
     LanesUndefined,
-    /// An operation of the pass has no variant in the candidate's band.
-    /// The first such operation in `Operation::ALL` order is carried.
+    /// An operation has no variant in `band`: the candidate's verify band,
+    /// or a decode band of the steps it stands for (the band's phase says
+    /// which). The first such operation in the order of the needs is
+    /// carried, with the entries set aside and the hole.
     NoVariant { band: Band, missing: Box<NoVariant> },
+    /// The variant chosen for `operation` in the decode band `band` is not
+    /// shown row-invariant, so the decode steps are not shown to give the
+    /// bits a row gives alone.
+    NotRowInvariant {
+        band: Band,
+        operation: Operation,
+        variant: KernelVariant,
+    },
+    /// The variants chosen for `operation` in a decode band and in the
+    /// verify band are of two families.
+    FamiliesDiffer {
+        operation: Operation,
+        decode_band: Band,
+        decode: KernelVariant,
+        decode_family: KernelVariant,
+        verify_band: Band,
+        verify: KernelVariant,
+        verify_family: KernelVariant,
+    },
 }
 
 impl fmt::Display for Why {
@@ -119,7 +154,37 @@ impl fmt::Display for Why {
                 "it asks for lanes, and the model facts state no multi-token-prediction head and \
                  the step plan has no field for a lane, so its rows are not defined",
             ),
-            Why::NoVariant { missing, .. } => write!(f, "{missing}"),
+            Why::NoVariant { band, missing } => match band.phase() {
+                Phase::Verify | Phase::PrefillChunk => write!(f, "{missing}"),
+                Phase::Decode => write!(
+                    f,
+                    "a decode step the draft stands for cannot be computed: {missing}"
+                ),
+            },
+            Why::NotRowInvariant {
+                band,
+                operation,
+                variant,
+            } => write!(
+                f,
+                "{operation} is computed by {variant} in band [{band}], which is not shown to \
+                 be row-invariant, so the verify pass is not shown to equal the decode steps it \
+                 stands for (K-R2)"
+            ),
+            Why::FamiliesDiffer {
+                operation,
+                decode_band,
+                decode,
+                decode_family,
+                verify_band,
+                verify,
+                verify_family,
+            } => write!(
+                f,
+                "{operation} is computed by {decode} (family {decode_family}) in band \
+                 [{decode_band}] and by {verify} (family {verify_family}) in band \
+                 [{verify_band}], and two families are not shown to give the same bits (K-R2)"
+            ),
         }
     }
 }
@@ -147,79 +212,184 @@ impl SpeculationOptions {
     }
 }
 
-fn band_of(pass: &Pass, candidate: Candidate) -> Result<Band, OmError> {
-    let own_rows = 1 + u32::from(candidate.draft_len);
-    let over = |what: &str| {
-        refuse(
-            what,
-            format!(
-                "context_tokens={}, other_rows={}, draft_len={}",
-                pass.context_tokens, pass.other_rows, candidate.draft_len
+/// Why there is no answer at all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A candidate is above the regulator's limit of draft tokens or lanes.
+    AboveLimit {
+        index: usize,
+        candidate: Candidate,
+    },
+    /// [`Candidate::NONE`] was passed; it is always evaluated.
+    DefaultGiven {
+        index: usize,
+    },
+    GivenTwice {
+        index: usize,
+        candidate: Candidate,
+    },
+    /// The rows of the pass with this draft do not fit 32 bits.
+    RowsOverflow {
+        pass: Pass,
+        draft_len: u8,
+    },
+    /// The context after the step with this draft does not fit 32 bits.
+    ContextOverflow {
+        pass: Pass,
+        draft_len: u8,
+    },
+    /// The step with no draft has an operation with no variant, so the
+    /// sequence cannot step and there is nothing to decide. Carries the
+    /// typed refusal: the band, the entries set aside and the hole.
+    CannotStep(Box<NoVariant>),
+}
+
+impl Refusal {
+    /// The hole behind the refusal, when there is one. A caller that must
+    /// answer with an `OmError` makes `OmError::hole` of it at its own edge
+    /// and prints this refusal beside it.
+    pub fn hole(&self) -> Option<HoleId> {
+        match self {
+            Refusal::CannotStep(missing) => Some(missing.hole()),
+            Refusal::AboveLimit { .. }
+            | Refusal::DefaultGiven { .. }
+            | Refusal::GivenTwice { .. }
+            | Refusal::RowsOverflow { .. }
+            | Refusal::ContextOverflow { .. } => None,
+        }
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let at = |f: &mut fmt::Formatter<'_>, what: &str, index: &usize, c: &Candidate| {
+            write!(
+                f,
+                "intel.speculation: {what} (candidate={index}, draft_len={}, lanes={})",
+                c.draft_len, c.lanes
+            )
+        };
+        let over = |f: &mut fmt::Formatter<'_>, what: &str, pass: &Pass, draft_len: &u8| {
+            write!(
+                f,
+                "intel.speculation: {what} (context_tokens={}, other_rows={}, draft_len={})",
+                pass.context_tokens, pass.other_rows, draft_len
+            )
+        };
+        match self {
+            Refusal::AboveLimit { index, candidate } => at(
+                f,
+                "a candidate is above 16 draft tokens or 16 lanes",
+                index,
+                candidate,
             ),
-        )
+            Refusal::DefaultGiven { index } => at(
+                f,
+                "the default is among the candidates; it is always evaluated and is not passed",
+                index,
+                &Candidate::NONE,
+            ),
+            Refusal::GivenTwice { index, candidate } => {
+                at(f, "a candidate is given twice", index, candidate)
+            }
+            Refusal::RowsOverflow { pass, draft_len } => over(
+                f,
+                "the rows of the pass do not fit 32 bits",
+                pass,
+                draft_len,
+            ),
+            Refusal::ContextOverflow { pass, draft_len } => over(
+                f,
+                "the context after the step does not fit 32 bits",
+                pass,
+                draft_len,
+            ),
+            Refusal::CannotStep(missing) => write!(f, "{missing}"),
+        }
+    }
+}
+
+/// The bands of one candidate: its own pass, and the decode steps that pass
+/// stands for (the default step first; one band per context octave the
+/// steps end in).
+struct Bands {
+    own: Band,
+    decode: Vec<Band>,
+}
+
+fn bands_of(pass: &Pass, draft_len: u8) -> Result<Bands, Refusal> {
+    let draft = u32::from(draft_len);
+    let rows_over = Refusal::RowsOverflow {
+        pass: *pass,
+        draft_len,
     };
-    let rows = pass
-        .other_rows
-        .checked_add(own_rows)
-        .ok_or_else(|| over("the rows of the pass do not fit 32 bits"))?;
-    let own_context = pass
+    // One row of the sequence's own and the rows of the others: never zero.
+    let decode_rows = NonZeroU32::MIN
+        .checked_add(pass.other_rows)
+        .ok_or(rows_over.clone())?;
+    let own_rows = decode_rows.checked_add(draft).ok_or(rows_over)?;
+    // The step ends one token past the context, and a draft of L at L more.
+    let last = pass
         .context_tokens
-        .checked_add(own_rows)
-        .ok_or_else(|| over("the context after the step does not fit 32 bits"))?;
-    let phase = if candidate.draft_len == 0 {
-        Phase::Decode
+        .checked_add(1)
+        .and_then(|c| c.checked_add(draft))
+        .ok_or(Refusal::ContextOverflow {
+            pass: *pass,
+            draft_len,
+        })?;
+    let context = |own: u32| own.max(pass.other_context_tokens);
+    let mut decode: Vec<Band> = Vec::new();
+    for step in 0..=draft {
+        let band = Band::of_rows(Phase::Decode, decode_rows, context(last - draft + step));
+        if decode.last() != Some(&band) {
+            decode.push(band);
+        }
+    }
+    let own = if draft_len == 0 {
+        decode[0]
     } else {
-        Phase::Verify
+        Band::of_rows(Phase::Verify, own_rows, context(last))
     };
-    Band::of(phase, rows, own_context.max(pass.other_context_tokens))
+    Ok(Bands { own, decode })
 }
 
 /// The candidates that may be offered to the regulator for one sequence's
 /// next step. See the module text.
 ///
-/// The default, a step with no draft, is not passed: it is always evaluated
-/// first, and if an operation of it has no variant the answer is that
-/// refusal, since the sequence cannot step at all and there is nothing to
-/// decide. Refuses a candidate above 16 draft tokens or 16 lanes (the
-/// regulator's own limit), [`Candidate::NONE`] among the candidates, and a
-/// candidate given twice.
+/// `needs` is what the model's forward pass needs
+/// ([`crate::kernels::needs`]). The default, a step with no draft, is not
+/// passed: it is always evaluated first, and if an operation of it has no
+/// variant the answer is that refusal, since the sequence cannot step at all
+/// and there is nothing to decide. Refuses a candidate above 16 draft tokens
+/// or 16 lanes (the regulator's own limit), [`Candidate::NONE`] among the
+/// candidates, and a candidate given twice.
 pub fn speculation_options(
-    registry: &[Entry],
+    registry: &Registry<'_>,
     machine: &Machine<'_>,
-    model: &ModelFacts,
+    needs: &[Need],
     pass: &Pass,
     candidates: &[Candidate],
-) -> Result<SpeculationOptions, OmError> {
-    for (i, c) in candidates.iter().enumerate() {
-        let at = format!(
-            "candidate={i}, draft_len={}, lanes={}",
-            c.draft_len, c.lanes
-        );
+) -> Result<SpeculationOptions, Refusal> {
+    for (index, c) in candidates.iter().enumerate() {
         if c.draft_len > MAX_DRAFTS || c.lanes > MAX_DRAFTS {
-            return Err(refuse(
-                "a candidate is above 16 draft tokens or 16 lanes",
-                at,
-            ));
+            return Err(Refusal::AboveLimit {
+                index,
+                candidate: *c,
+            });
         }
         if *c == Candidate::NONE {
-            return Err(refuse(
-                "the default is among the candidates; it is always evaluated and is not passed",
-                at,
-            ));
+            return Err(Refusal::DefaultGiven { index });
         }
-        if candidates[..i].contains(c) {
-            return Err(refuse("a candidate is given twice", at));
+        if candidates[..index].contains(c) {
+            return Err(Refusal::GivenTwice {
+                index,
+                candidate: *c,
+            });
         }
     }
-    let first_missing = |band: Band| -> Result<Option<NoVariant>, OmError> {
-        Ok(coverage(registry, machine, model, pass.purpose, band)?
-            .into_iter()
-            .find_map(|c| c.answer.err()))
-    };
-    let default_band = band_of(pass, Candidate::NONE)?;
-    if let Some(missing) = first_missing(default_band)? {
-        return Err(missing.into());
-    }
+    let bound = |band: Band| bind(registry, machine, needs, pass.purpose, band);
+    let default_band = bands_of(pass, 0)?.own;
+    let default = bound(default_band).map_err(|missing| Refusal::CannotStep(Box::new(missing)))?;
     let mut out = SpeculationOptions {
         offered: vec![Offered {
             candidate: Candidate::NONE,
@@ -235,20 +405,71 @@ pub fn speculation_options(
             });
             continue;
         }
-        let band = band_of(pass, *c)?;
-        match first_missing(band)? {
+        let bands = bands_of(pass, c.draft_len)?;
+        let why = match bound(bands.own) {
+            Err(missing) => Some(Why::NoVariant {
+                band: bands.own,
+                missing: Box::new(missing),
+            }),
+            Ok(verify) => bands.decode.iter().find_map(|decode_band| {
+                // The first decode band is the default step's, bound above.
+                let decode = if *decode_band == default_band {
+                    Ok(default.clone())
+                } else {
+                    bound(*decode_band)
+                };
+                match decode {
+                    Err(missing) => Some(Why::NoVariant {
+                        band: *decode_band,
+                        missing: Box::new(missing),
+                    }),
+                    Ok(decode) => exact(*decode_band, &decode, bands.own, &verify),
+                }
+            }),
+        };
+        match why {
             None => out.offered.push(Offered {
                 candidate: *c,
-                band,
+                band: bands.own,
             }),
-            Some(missing) => out.withheld.push(Withheld {
-                candidate: *c,
-                why: Why::NoVariant {
-                    band,
-                    missing: Box::new(missing),
-                },
-            }),
+            Some(why) => out.withheld.push(Withheld { candidate: *c, why }),
         }
     }
     Ok(out)
+}
+
+/// Conditions 3 and 4 of the module text for one decode band against the
+/// verify band: the first operation, in the order of the needs, whose
+/// decode variant is not shown row-invariant or is of another family than
+/// its verify variant. Both lists are in the order of the needs.
+fn exact(
+    decode_band: Band,
+    decode: &[(Operation, &Entry)],
+    verify_band: Band,
+    verify: &[(Operation, &Entry)],
+) -> Option<Why> {
+    decode
+        .iter()
+        .zip(verify)
+        .find_map(|((operation, d), (_, v))| {
+            if !d.row_invariance.is_proven() {
+                Some(Why::NotRowInvariant {
+                    band: decode_band,
+                    operation: *operation,
+                    variant: d.variant,
+                })
+            } else if d.family_name() != v.family_name() {
+                Some(Why::FamiliesDiffer {
+                    operation: *operation,
+                    decode_band,
+                    decode: d.variant,
+                    decode_family: d.family_name(),
+                    verify_band,
+                    verify: v.variant,
+                    verify_family: v.family_name(),
+                })
+            } else {
+                None
+            }
+        })
 }

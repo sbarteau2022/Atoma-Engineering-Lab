@@ -18,11 +18,14 @@
 //! function of three integers a step plan states (phase, rows of the pass,
 //! context tokens) and of nothing else: not the registry, not the machine,
 //! not the clock. Its id ([`Band::id`]) therefore means the same thing in
-//! every receipt of every build that writes [`BAND_VERSION`].
+//! every receipt of every build, because the id carries the version of the
+//! layout it was cut by ([`BAND_VERSION`]) and [`Band::from_id`] refuses a
+//! version it does not read.
 //!
 //! ```text
-//! band id (u16) = phase:2 bits (1 prefill, 2 decode, 3 verify)
-//!                 rows:6 bits   (RowBand code)
+//! band id (u16) = version:2 bits (1..=3; 0 is no version)
+//!                 phase:2 bits   (1 prefill, 2 decode, 3 verify)
+//!                 rows:6 bits    (RowBand code)
 //!                 context:6 bits (ContextOctave)
 //! rows code     = the row count itself for 1..=32 (K-R2 speaks of rows up
 //!                 to 32, and a tile fills at an exact count, so these are
@@ -43,13 +46,16 @@ use crate::model::{Dtype, WeightFormat};
 use crate::substrate::AcceleratorKind;
 use crate::OmError;
 use std::fmt;
+use std::num::NonZeroU32;
 
-/// The version of the band layout above. A change to a cut is a new version
-/// and a new set of ids, never a reuse.
+/// The version of the band layout above, written into the two high bits of
+/// every id. A change to a cut is a new version and a new set of ids, never
+/// a reuse; two bits hold versions 1 to 3.
 pub const BAND_VERSION: u16 = 1;
 
-/// The largest row count for which a decode or verify pass must come from
-/// one row-invariant family (K-R2; the source's R3 decision).
+/// The largest row count for which a decode pass must come from one
+/// row-invariant family (K-R2; the source's R3 decision). A verify pass
+/// must at every width ([`Band::needs_row_invariance`]).
 pub const ROW_INVARIANT_MAX_ROWS: u32 = 32;
 
 fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
@@ -245,10 +251,19 @@ pub struct RowBand(u8);
 impl RowBand {
     /// Refuses zero rows: a pass with no row is not a pass.
     pub fn of(rows: u32) -> Result<RowBand, OmError> {
-        match rows {
-            0 => Err(refuse("kernel.band", "a pass has no rows", "rows=0")),
-            1..=ROW_INVARIANT_MAX_ROWS => Ok(RowBand(rows as u8)),
-            _ => Ok(RowBand(32 + ceil_log2(rows) - 5)),
+        match NonZeroU32::new(rows) {
+            None => Err(refuse("kernel.band", "a pass has no rows", "rows=0")),
+            Some(rows) => Ok(RowBand::of_rows(rows)),
+        }
+    }
+
+    /// The band of a row count that is typed as not zero.
+    pub const fn of_rows(rows: NonZeroU32) -> RowBand {
+        let rows = rows.get();
+        if rows <= ROW_INVARIANT_MAX_ROWS {
+            RowBand(rows as u8)
+        } else {
+            RowBand(32 + ceil_log2(rows) - 5)
         }
     }
 
@@ -328,6 +343,15 @@ impl Band {
         })
     }
 
+    /// As [`Band::of`], for a row count typed as not zero: nothing to refuse.
+    pub const fn of_rows(phase: Phase, rows: NonZeroU32, context_tokens: u32) -> Band {
+        Band {
+            phase,
+            rows: RowBand::of_rows(rows),
+            context: ContextOctave::of(context_tokens),
+        }
+    }
+
     pub const fn phase(self) -> Phase {
         self.phase
     }
@@ -338,18 +362,34 @@ impl Band {
         self.context
     }
 
-    /// The id written into a step receipt. Never 0.
+    /// The id written into a step receipt: the layout's version, then the
+    /// band. Never 0.
     pub const fn id(self) -> BandId {
-        BandId((phase_tag(self.phase) << 12) | ((self.rows.0 as u16) << 6) | self.context.0 as u16)
+        BandId(
+            (BAND_VERSION << 14)
+                | (phase_tag(self.phase) << 12)
+                | ((self.rows.0 as u16) << 6)
+                | self.context.0 as u16,
+        )
     }
 
     /// The band an id names, or a refusal naming the part that is not one.
+    /// An id cut by another version of the layout is refused, never decoded
+    /// as if it were this one's.
     pub fn from_id(id: BandId) -> Result<Band, OmError> {
         let bad = |what: &str| refuse("kernel.band", what, format!("id={:#06x}", id.0));
-        if id.0 >> 14 != 0 {
-            return Err(bad("the id has bits above the layout"));
+        match id.0 >> 14 {
+            BAND_VERSION => {}
+            0 => return Err(bad("the id carries no band version")),
+            version => {
+                return Err(refuse(
+                    "kernel.band",
+                    "the id was cut by a band version this build does not read",
+                    format!("id={:#06x}, version={version}, reads={BAND_VERSION}", id.0),
+                ))
+            }
         }
-        let phase = match id.0 >> 12 {
+        let phase = match (id.0 >> 12) & 0x3 {
             1 => Phase::PrefillChunk,
             2 => Phase::Decode,
             3 => Phase::Verify,
@@ -366,11 +406,18 @@ impl Band {
         })
     }
 
-    /// Whether K-R2 binds this band: a decode or verify pass of at most
-    /// [`ROW_INVARIANT_MAX_ROWS`] rows.
+    /// Whether a variant must be shown row-invariant to serve this band.
+    ///
+    /// A decode pass of at most [`ROW_INVARIANT_MAX_ROWS`] rows (K-R2). A
+    /// verify pass of any width: a verify pass exists only to stand for
+    /// one-row decode steps (§3.6), which it does exactly only when each of
+    /// its rows equals that row computed alone. No prefill band.
     pub const fn needs_row_invariance(self) -> bool {
-        matches!(self.phase, Phase::Decode | Phase::Verify)
-            && self.rows.range().1 <= ROW_INVARIANT_MAX_ROWS
+        match self.phase {
+            Phase::PrefillChunk => false,
+            Phase::Decode => self.rows.range().1 <= ROW_INVARIANT_MAX_ROWS,
+            Phase::Verify => true,
+        }
     }
 }
 
@@ -438,8 +485,14 @@ pub enum WeightAccept {
     /// Unquantized weights in one of these element types.
     Dense(&'static [Dtype]),
     /// Affine-quantized weights of exactly these bits and this group size,
-    /// with no per-module overrides.
-    Affine { bits: u8, group_size: u32 },
+    /// with scales and biases of exactly these element types, and no
+    /// per-module overrides.
+    Affine {
+        bits: u8,
+        group_size: u32,
+        scale: Dtype,
+        bias: Dtype,
+    },
 }
 
 impl WeightAccept {
@@ -450,13 +503,19 @@ impl WeightAccept {
             (WeightAccept::ReadsNone, _) => true,
             (WeightAccept::Dense(types), WeightFormat::Dense(t)) => types.contains(t),
             (
-                WeightAccept::Affine { bits, group_size },
+                WeightAccept::Affine {
+                    bits,
+                    group_size,
+                    scale,
+                    bias,
+                },
                 WeightFormat::Affine {
                     bits: b,
                     group_size: g,
-                    ..
+                    scale: s,
+                    bias: z,
                 },
-            ) => bits == b && group_size == g,
+            ) => bits == b && group_size == g && scale == s && bias == z,
             _ => false,
         }
     }
@@ -485,14 +544,45 @@ impl Device {
 pub enum RowInvariance {
     /// Shown by tests in this repository, which `evidence` names.
     Proven { evidence: &'static str },
-    /// Not shown. Such an entry serves no decode or verify band of at most
-    /// [`ROW_INVARIANT_MAX_ROWS`] rows.
+    /// Not shown. Such an entry serves no band that
+    /// [`Band::needs_row_invariance`] names.
     NotShown,
 }
 
 impl RowInvariance {
     pub const fn is_proven(&self) -> bool {
         matches!(self, RowInvariance::Proven { .. })
+    }
+}
+
+/// The family an entry's arithmetic belongs to (K-R2: "one row-invariant
+/// family").
+///
+/// Row invariance says a variant's row inside a pass equals that variant on
+/// the row alone. It says nothing about two variants agreeing with each
+/// other. A family is the set of variants shown to give one variant's bits,
+/// row for row, and it is named by that variant. A verify pass may stand for
+/// decode steps only when the variants of both are of one family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    /// The entry's own variant names the family: its bits are the family's
+    /// by definition.
+    Own,
+    /// Each row is bit-equal to the row `variant` computes, shown by the
+    /// test `evidence` names.
+    EqualTo {
+        variant: KernelVariant,
+        evidence: &'static str,
+    },
+}
+
+impl Family {
+    /// The variant that names the family of an entry whose variant is `own`.
+    pub const fn name_for(self, own: KernelVariant) -> KernelVariant {
+        match self {
+            Family::Own => own,
+            Family::EqualTo { variant, .. } => variant,
+        }
     }
 }
 
@@ -602,15 +692,16 @@ mod tests {
 
     #[test]
     fn an_id_that_names_no_band_is_refused_with_the_part_that_is_wrong() {
-        let cases: [(u16, &str); 5] = [
-            (0x0000, "the id names no phase"),
-            (
-                0x4000 | 0x1000 | (1 << 6),
-                "the id has bits above the layout",
-            ),
-            (0x1000, "the id names no row band"),
-            (0x1000 | (60 << 6), "the id names no row band"),
-            (0x1000 | (1 << 6) | 33, "the id names no context octave"),
+        const V: u16 = BAND_VERSION << 14;
+        let cases: [(u16, &str); 6] = [
+            (0x0000, "the id carries no band version"),
+            // A whole band of this layout with the version bits cleared, as a
+            // receipt written before the version travelled in the id.
+            (0x204d, "the id carries no band version"),
+            (V, "the id names no phase"),
+            (V | 0x1000, "the id names no row band"),
+            (V | 0x1000 | (60 << 6), "the id names no row band"),
+            (V | 0x1000 | (1 << 6) | 33, "the id names no context octave"),
         ];
         for (id, what) in cases {
             assert_eq!(
@@ -621,7 +712,40 @@ mod tests {
     }
 
     #[test]
-    fn the_row_invariance_rule_binds_decode_and_verify_up_to_32_rows_and_nothing_else() {
+    fn the_band_version_travels_in_the_id_and_another_version_is_refused_by_number() {
+        let band = Band::of(Phase::Decode, 1, 8192).unwrap();
+        assert_eq!(band.id().0 >> 14, BAND_VERSION);
+        assert_eq!(band.id().0, 0x604d);
+        // The same band bits under the two other versions two bits can hold.
+        for version in [2u16, 3] {
+            assert_ne!(version, BAND_VERSION);
+            let other = (band.id().0 & 0x3fff) | (version << 14);
+            assert_eq!(
+                Band::from_id(BandId(other)).unwrap_err().to_string(),
+                format!(
+                    "kernel.band: the id was cut by a band version this build does not read \
+                     (id={other:#06x}, version={version}, reads=1)"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_count_typed_as_not_zero_gives_the_band_of_the_checked_constructor() {
+        for phase in PHASES {
+            for rows in row_probes() {
+                for c in [0, 1, 100, 8192] {
+                    assert_eq!(
+                        Band::of_rows(phase, NonZeroU32::new(rows).unwrap(), c),
+                        Band::of(phase, rows, c).unwrap()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn row_invariance_binds_decode_up_to_32_rows_every_verify_pass_and_no_prefill() {
         for rows in row_probes() {
             let small = rows <= ROW_INVARIANT_MAX_ROWS;
             assert_eq!(
@@ -630,12 +754,10 @@ mod tests {
                     .needs_row_invariance(),
                 small
             );
-            assert_eq!(
-                Band::of(Phase::Verify, rows, 100)
-                    .unwrap()
-                    .needs_row_invariance(),
-                small
-            );
+            // A verify pass stands for one-row decode steps at any width.
+            assert!(Band::of(Phase::Verify, rows, 100)
+                .unwrap()
+                .needs_row_invariance());
             assert!(!Band::of(Phase::PrefillChunk, rows, 100)
                 .unwrap()
                 .needs_row_invariance());
@@ -646,11 +768,11 @@ mod tests {
     fn a_band_prints_its_phase_its_ranges_and_its_id() {
         assert_eq!(
             Band::of(Phase::Decode, 1, 8192).unwrap().to_string(),
-            "decode rows=1 context=4097..=8192 id=0x204d"
+            "decode rows=1 context=4097..=8192 id=0x604d"
         );
         assert_eq!(
             Band::of(Phase::PrefillChunk, 512, 600).unwrap().to_string(),
-            "prefill rows=257..=512 context=513..=1024 id=0x190a"
+            "prefill rows=257..=512 context=513..=1024 id=0x590a"
         );
     }
 
@@ -692,6 +814,19 @@ mod tests {
     }
 
     #[test]
+    fn a_family_is_named_by_the_entrys_own_variant_or_by_the_one_it_is_shown_equal_to() {
+        let a = KernelVariant::ReferenceAttention;
+        let p = KernelVariant::ReferencePosition;
+        assert_eq!(Family::Own.name_for(a), a);
+        assert_eq!(Family::Own.name_for(p), p);
+        let equal = Family::EqualTo {
+            variant: a,
+            evidence: "none: an input to this test",
+        };
+        assert_eq!(equal.name_for(p), a);
+    }
+
+    #[test]
     fn weight_acceptance_matches_the_stored_format_exactly() {
         let q8 = WeightFormat::Affine {
             bits: 8,
@@ -716,9 +851,23 @@ mod tests {
         let affine8 = WeightAccept::Affine {
             bits: 8,
             group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
         };
         assert!(affine8.accepts(&q8));
         assert!(!affine8.accepts(&q4));
+        // The same bits in groups of 32, or with scales or biases of another
+        // element type, are other tensors: each is refused on its own.
+        let stored = |group_size, scale, bias| WeightFormat::Affine {
+            bits: 8,
+            group_size,
+            scale,
+            bias,
+        };
+        assert!(affine8.accepts(&stored(64, Dtype::F16, Dtype::F16)));
+        assert!(!affine8.accepts(&stored(32, Dtype::F16, Dtype::F16)));
+        assert!(!affine8.accepts(&stored(64, Dtype::F32, Dtype::F16)));
+        assert!(!affine8.accepts(&stored(64, Dtype::F16, Dtype::Bf16)));
         // Per-module overrides are another format: some matrices are not 8-bit.
         assert!(!affine8.accepts(&overridden));
         assert!(!affine8.accepts(&dense));
