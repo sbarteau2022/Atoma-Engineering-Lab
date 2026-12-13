@@ -103,3 +103,255 @@ The callback time measured on the completion thread and still reported per step;
 description of gap_ns and prev_callback_ns rewritten to match; a test in which a deliberately slow
 callback does not delay the next step's start_ns; the parked-callback tests rewritten to say what
 they park; AI-T1 and its test changed in the same commit; no catch without a message.
+
+PART 4. REVIEWER'S ADDITION, 2026-12-13 (owed items W1 and W3)
+
+Written by the reviewer, who did not write the reviewed code. Read-only: nothing was edited, built
+or run. Every statement below names its file and line. AUDIT.txt means
+evidence/intake/engine-core/AUDIT.txt; line numbers are that file's.
+
+W1. THE SIXTEEN DISPOSITIONS, CONFIRMED ONE BY ONE
+
+F1  FIXED, confirmed. AUDIT.txt:22. run_ticket stores the exception text on the ticket
+    (native/rt/rt_engine.cpp:419-422, step name plus cause) and collect writes it into
+    detail.failure (rt_engine.cpp:906-915), with a lost message reported as lost, never as
+    success (rt_engine.cpp:913-914). Exercised by a real executor throw in
+    native/rt/tests/test_diag.cpp:185-207, which checks the text names ticket, plan and cause.
+F2  FIXED, confirmed. AUDIT.txt:26. SeqOutput carries `error` (native/rt/rt_executor.h:24);
+    seq_precheck fills it with Diag text naming the offending value
+    (native/rt/rt_reference_executor.cpp:269-300) and the caller passes it through
+    (rt_reference_executor.cpp:129). The step failure names ticket, plan, sequence index and
+    seq_id (rt_engine.cpp:407-413). Checked at test_diag.cpp:164-175.
+F3  FIXED, confirmed. AUDIT.txt:29. Construction with bf16 requested and no MLX backend fails
+    RT_UNSUPPORTED in both pools (native/rt/rt_page_pool.cpp:65-73,
+    native/rt/rt_snapshot_store.cpp:55-62), with a comment recording the source's silent
+    downgrade (rt_page_pool.cpp:69-70). Checked at test_diag.cpp:296-303.
+F4  FIXED, confirmed as code; untested, which is F11. AUDIT.txt:32. A queued ticket missing from
+    the map latches the fault with ticket and in_flight values (rt_engine.cpp:305-315) instead of
+    the source's `continue`. An unpin failure latches it with ticket, pool and cause
+    (rt_engine.cpp:366-387, called for pages, snapshots and embeds at rt_engine.cpp:340-342).
+    Later submits refuse with the first fault's text (rt_engine.cpp:725-726) and
+    rt_engine_fault_get returns it (rt_engine.cpp:675-685).
+F5  FIXED, confirmed. AUDIT.txt:37. Receipt failure zeroes the receipt and sets the step failure
+    text saying so, with the cause (rt_engine.cpp:457-468).
+F6  FIXED, confirmed in shape and in the named examples. AUDIT.txt:39. The one message shape is
+    rt::Diag (native/rt/rt_internal.h:28-57). The audit's examples now carry values: unknown
+    ticket (rt_engine.cpp:848-852), in-flight limit (rt_engine.cpp:728-733), buffer too small
+    (rt_engine.cpp:865-885). Checked at test_diag.cpp:82-139. "More than forty" was not recounted;
+    no bare message was found in the paths read for this addition.
+F7  FIXED, confirmed. AUDIT.txt:43. guarded() prefixes the ABI function name to every refusal
+    (rt_engine.cpp:505-530); null arguments are named the same way (rt_engine.cpp:532-537).
+    Checked at test_diag.cpp:96-111. The one partial exception is rt_engine_fault_get with a NULL
+    out, which has nowhere to write; see W3(c).
+F8  FIXED, confirmed. AUDIT.txt:44. write_error cuts an overlong message and ends it "..."
+    (rt_internal.h:84-98). Checked both ways, cut and exact-fit, at test_diag.cpp:72-80.
+F9  FIXED, confirmed. AUDIT.txt:45. rt_engine_destroy prints one stderr line per dropped failed
+    step and one if the engine ended faulted (rt_engine.cpp:601-613).
+F10 FIXED, confirmed. AUDIT.txt:47. rt_step_detail and rt_engine_timing are declared with the
+    timeline defined in the header (native/rt/rt_abi.h:500-575), filled at collect
+    (rt_engine.cpp:891-919) and read by rt_engine_timing_get (rt_engine.cpp:665-673). Totals are
+    checked against per-step sums at test_diag.cpp:214-268; receipts are checked untouched at
+    test_diag.cpp:272-293.
+F13 ACCEPTED, confirmed as stated. AUDIT.txt:64. The MLX storage blocks are still present in all
+    three pools (RT_HAVE_MLX_EXECUTOR appears 15, 12 and 7 times in rt_page_pool.cpp,
+    rt_snapshot_store.cpp and rt_embed_pool.cpp). Against the sandbox copies the counts are one
+    higher in the first two files, which is the F3 refusal branch, not an edit inside an MLX
+    block. Whether every MLX block is byte-identical to the source was not verified; the blocks
+    cannot be compiled here, which is the audit's stated reason.
+F14 ACCEPTED, confirmed. AUDIT.txt:67. The reference executor generates q, k, v and recurrent
+    state from a counter hash (rt_reference_executor.cpp:60, :184-193, :235-251) and is
+    registered as the reference executor (rt_engine.cpp:112-114). No canned answers, mocks or
+    stubs were found in the files read for this addition; the full 29 were not re-read line by
+    line, so that clause rests on the audit.
+F15 ACCEPTED, confirmed with one update. AUDIT.txt:72. The eight source suites check computed
+    outcomes; the intake added test_diag.cpp and test_substrate.cpp, and test_diag does assert on
+    message text (for example test_diag.cpp:96-111), which the audit's "two checks" predates.
+    The assertions pin site, field and values, not full wording, except the NULL-argument lines
+    (test_diag.cpp:101, :111).
+F16 ACCEPTED, confirmed in the paths read. AUDIT.txt:75. Raw pointers sit at the C ABI and are
+    null-checked before use (for example rt_engine.cpp:570-573, :688-692). The only
+    reinterpret_casts in native/rt are over the pools' own MLX storage, not caller memory
+    (rt_page_pool.cpp:356-371, rt_snapshot_store.cpp:244-259). Suites build with ASan and UBSan
+    (native/rt/tests/run_tests.sh:11); they were not re-run for this addition.
+F18 FIXED, confirmed. AUDIT.txt:80. copy_name is defined inside the Linux branch
+    (native/rt/rt_substrate.cpp:43-50), so the macOS build no longer sees an unused function.
+F19 FIXED, confirmed. AUDIT.txt:84. run_parity.sh uses `shasum -a 256` when present and falls
+    back to sha256sum (native/rt/tests/run_parity.sh:22-23).
+
+The three OPEN findings, as they stand:
+F11 OPEN. AUDIT.txt:51-53. The sticky-fault paths have no test; testing them needs fault
+    injection and an owner ruling. Waits on Q8. See W3(a).
+F12 OPEN. AUDIT.txt:54-63. Per-step shell cost grows linearly with context; the O(1) fix changes
+    the ABI and receipt layout and is carried as S7. Nothing in the tree changes this; the
+    per-step copy, validate, pin and hash of the whole block table is visible at
+    rt_engine.cpp:701-720 and rt_engine.cpp:476-493.
+F17 OPEN. AUDIT.txt:77-78. rt_complete_fn still runs on the worker thread
+    (rt_engine.cpp:355-361), now timed into prev_callback_ns (rt_engine.cpp:322, :892). Moving
+    it off-thread is S2/S3 work after measurement S1 is read. No fix is proposed here.
+
+W3(a). THE STICKY-FAULT PATHS NO TEST REACHES
+
+The latch is rt_engine::set_fault_locked (rt_engine.cpp:269-280): first fault wins, later calls
+return at once (rt_engine.cpp:270), and an allocation failure while latching falls back to a
+fixed text (rt_engine.cpp:273-278). Two callers set it:
+  1. A queued ticket missing from the ticket map (rt_engine.cpp:310-314). The comment states why
+     this means corruption: queued tickets are erased only by rt_collect after done
+     (rt_engine.cpp:306-309).
+  2. An unpin failure after a step, for pages, snapshots or embeds independently
+     (rt_engine.cpp:340-342 through unpin_locked, rt_engine.cpp:366-387). If the step itself
+     succeeded, its status becomes RT_INTERNAL with the fault text (rt_engine.cpp:381-384).
+Readers of the latch: rt_submit refuses new plans with the fault text (rt_engine.cpp:725-726);
+rt_engine_fault_get returns it (rt_engine.cpp:675-685); rt_engine_destroy prints it
+(rt_engine.cpp:610-611). Collect is not blocked, so in-flight tickets drain, as the header
+promises (rt_abi.h:577-582).
+Test reach: the only test reference to the fault in native/rt/tests/ is the healthy-engine check
+at test_diag.cpp:205-207, after a refused step, confirming a step failure is not a fault. No test
+reaches either latch caller, the submit refusal, the faulted destroy line, or a non-empty
+rt_engine_fault_get. That is exactly F11, and it is deliberate: Q8's standing answer in
+ONE_MIND.md:1187 is "No. The two paths are reviewed, not tested (audit F11), until you rule."
+This addition is that review, at the lines above. One theoretical hole, named not fixed: if the
+fallback assign at rt_engine.cpp:276 itself threw, the empty catch at rt_engine.cpp:277-278 would
+leave the fault empty and the latch lost. The fallback text is short enough for small-string
+storage on the standard libraries in use, so no allocation is expected; the code does not
+guarantee it.
+
+W3(b). NO CATCH DROPS A MESSAGE
+
+Every catch in native/rt/*.cpp and native/rt/*.h was read. Verdict: the rule holds. No catch
+discards an exception silently; the three empty catch bodies are out-of-memory fallbacks that
+substitute a named text.
+  - current_exception_text (rt_engine.cpp:169-189) turns any exception into text; its inner
+    catches (rt_engine.cpp:175-177, :183-185) return a string naming the loss. A non-standard
+    exception returns "non-standard exception (no message available)" (rt_engine.cpp:186-188):
+    the absence of a message is itself the message.
+  - current_exception_status (rt_engine.cpp:191-199) extracts the status; the text is taken
+    separately by the caller, so nothing is dropped.
+  - set_fault_locked (rt_engine.cpp:273-278): fallback text on allocation failure; the one
+    theoretical hole is named in W3(a).
+  - unpin_locked (rt_engine.cpp:370-379): builds ticket, pool and cause into the fault text; if
+    building it throws, the empty catch leaves text empty and the generic fallback at
+    rt_engine.cpp:380 is latched instead. The cause can be lost under memory exhaustion; the
+    fault cannot.
+  - run_ticket (rt_engine.cpp:419-426): the executor's failure text is stored on the ticket; if
+    storing it throws, the failure is cleared and collect reports the message as lost
+    (rt_engine.cpp:913-914), never as success.
+  - run_ticket, per-sequence results (rt_engine.cpp:446-453): dropped results append a note to
+    the failure text; the inner empty catch (rt_engine.cpp:450-451) covers the append itself
+    throwing, in which case the original failure text stands.
+  - run_ticket, receipt (rt_engine.cpp:458-468): hashing failure zeroes the receipt and writes
+    the reason into the step failure; under memory exhaustion the text is cleared and collect
+    reports it lost (rt_engine.cpp:913-914).
+  - guarded (rt_engine.cpp:509-522): every refusal is prefixed with the ABI function name; if
+    building that string throws, the site name alone is written (rt_engine.cpp:520-521). The
+    message is reduced, not dropped.
+  - submit pin rollback (rt_engine.cpp:758-779): each catch unpins what was pinned and rethrows;
+    the original message reaches guarded unchanged. Named edge, not a finding: if a rollback
+    unpin itself threw, it would replace the original exception. The refs were checked and
+    pinned lines earlier under the same lock (rt_engine.cpp:735-737), so no path to that throw
+    was found.
+  - Pools: every catch rethrows with a prefix naming the operation and index, keeping status and
+    text: rt_page_pool.cpp:130-131, :153-154, :158-159, :185-186, :262-263, :280-281;
+    rt_snapshot_store.cpp:121-122, :150-151, :168-169; rt_embed_pool.cpp:113-114, :147-148,
+    :165-166.
+The rejected change in Part 3 (E3) is not in the tree: there is no catch around the callback
+invocation at rt_engine.cpp:357-361. A callback that threw would propagate out of the noexcept
+worker_loop (rt_engine.cpp:290) and terminate the process; that is the caller's contract breach
+made loud, not a dropped message, and it is F17's territory, not this packet's.
+
+W3(c). THE ADDITIVE ABI CALLS
+
+Declarations: rt_collect_detail (rt_abi.h:553-554), rt_engine_timing_get (rt_abi.h:575),
+rt_engine_fault_get (rt_abi.h:582), rt_substrate_describe (rt_abi.h:614). Extension bits
+RT_EXT_STEP_DETAIL, RT_EXT_ENGINE_TIMING, RT_EXT_FAULT, RT_EXT_SUBSTRATE are defined at
+rt_abi.h:519-522 and reported by rt_abi_extensions (rt_engine.cpp:557-559). Struct sizes are
+pinned by static asserts (rt_abi.h:671-674).
+  - rt_collect_detail (rt_engine.cpp:926-929) is collect_impl with the detail filled
+    (rt_engine.cpp:891-919); detail NULL is identical to rt_collect, as the header states
+    (rt_abi.h:551-552). Refusals name the function through guarded and null_arg
+    (rt_engine.cpp:834-836, :505-537). A failed step still collects RT_OK with the failure in
+    detail.failure, which is ABI v3 semantics and is checked at test_diag.cpp:177-183. No defect
+    found. One behaviour worth knowing: capacity refusals do not consume the ticket
+    (rt_engine.cpp:863-885), so a caller can retry with a bigger buffer.
+  - rt_engine_timing_get (rt_engine.cpp:665-673): null engine or out refused by name
+    (rt_engine.cpp:667-668); totals copied under the mutex with now_ns filled on read. Callback
+    time is added to the totals at the top of the worker's next loop iteration
+    (rt_engine.cpp:299), so the most recent callback is counted before the worker waits again.
+    Checked against per-step sums at test_diag.cpp:256-268. No defect found.
+  - rt_engine_fault_get (rt_engine.cpp:675-685): a NULL engine is refused by name through
+    null_arg (rt_engine.cpp:676). A NULL out returns bare RT_INVALID_ARGUMENT
+    (rt_engine.cpp:677): out is the error buffer, so there is nowhere to write the name; this is
+    the one refusal in the additive set that cannot satisfy F7, and it is a property of the
+    signature, not an oversight. The rejected change in Part 3 (E4) is not in the tree; both
+    checks and the refusal text are present. Returning RT_OK with the fault in out->status
+    matches the header (rt_abi.h:577-582). No defect found.
+  - rt_substrate_describe (rt_substrate.cpp:84-152): NULL out refused by name
+    (rt_substrate.cpp:85-88); an operating system with no probe refuses RT_UNSUPPORTED naming
+    itself and the known systems (rt_substrate.cpp:143-147) instead of returning zeros that look
+    like a measurement. Unknown fields are 0 with their known bit clear, as the header promises
+    (rt_abi.h:584-588); for example perf_cores is set only when the sysctl answers
+    (rt_substrate.cpp:117-120). Checked on the running machine at
+    native/rt/tests/test_substrate.cpp:13-30. No defect found. Minor: a CPU brand string longer
+    than the 96-byte field makes sysctlbyname fail, leaving cpu_name empty and its known bit
+    clear (rt_substrate.cpp:130-137); that is the documented unknown behaviour, not a wrong
+    value.
+
+W3(d). SANDBOX AGAINST ITS MANIFEST
+
+sandbox/engine-core/MANIFEST.sha256 lists 29 files (33 lines with 4 comment lines), each a path
+under native/rt/ or native/rt/tests/, matching the audit's "29 files" (AUDIT.txt:7-9). Listing
+the directory read-only: 30 files present, the 29 listed plus MANIFEST.sha256 itself. Every
+listed path exists; no unlisted file is present; no listed file is missing. Hashes were not
+recomputed for this addition, so this confirms the file set, not the contents. The manifest's own
+verify command is recorded in its header (MANIFEST.sha256:4) for whoever runs it.
+
+WHAT REMAINS OPEN AFTER THIS ADDITION
+F11, F12 and F17, unchanged, waiting on Q8, S7, and S1 plus the owner respectively. Nothing in
+W1 or W3 required a code change; the two theoretical edges named (W3(a) fallback assign, W3(b)
+rollback unpin) are recorded, not fixed, and neither is reachable on any path found.
+
+==================================================================================================
+PART 5. THE AUTHOR'S FIX OF F11, F12 AND F17 (2026-12-13). NOT A REVIEW.
+==================================================================================================
+Written by the author of the intake, on the owner's instruction of 2026-12-13 to implement the
+fixes without asking. Part 4 above was written against the tree before this change: its line
+numbers are that tree's, and its statements that F11, F12 and F17 are open were true then. It is the author's own account, so it certifies nothing: an independent
+review of this change is owed (packet P2-32). Commit bac6cac; evidence in the commit after it.
+
+Against the six points of "WHAT A FIX OF F17 NEEDS" above:
+1  Callback time still reported. Both modes book every callback (rt_engine_completion_get:
+   callback_ns, callback_max_ns, last_callback_ns, pending, delivery_wait_ns) and
+   rt_engine_timing.callback_ns. Per step: INLINE keeps prev_callback_ns as it was; DETACHED
+   reports 0 there because the execution thread runs no callback, which is the true value, and
+   test_completion checks it (E1 was a 0 that claimed to be a measurement).
+2  rt_abi.h rewritten for gap_ns, prev_callback_ns and the completion contract.
+3  A test in which a callback does not delay the next step:
+   detached_a_parked_callback_does_not_hold_the_next_step. It uses no time threshold: the callback
+   is parked until the test releases it, and the next step is collected before that. Checked by
+   breaking the hand-over on purpose: the test fails.
+4  The parked-callback tests say what they park. The source's test_engine.cpp is unchanged and
+   true again, because INLINE is the default and is what it runs in. This resolves E6 the other way
+   round: the behaviour the source tests describe was kept, and the new behaviour got its own tests.
+5  AI-T1 changed in the same commit: om_intel::Completion, thread_plan(substrate, completion),
+   test a_detached_completion_thread_is_counted.
+6  No catch without a message. A throwing callback latches "completion: rt_complete_fn threw ..."
+   with the ticket and the cause, in both modes (tested). rt_engine_fault_get is untouched (E4).
+
+E2 (PR-SCHED-1 forbids S2 work before S1 is read). The owner's instruction overrides the wait for
+this item, and the change does not build S2: the step loop is still depth 1 and the default mode
+is the old behaviour. Recorded in the plan's design log.
+E5 (F11). The hooks are declared in rt_testing.h, exist only under -DRT_TESTING, and are called by
+test_fault.cpp. Q8 is answered by the owner.
+E7 (F12). Still OPEN. What was done lowers the constant (about 2.4 times at 32k on x86); the
+linear term needs S7.
+
+Runs, linux x86_64, this change: run_tests.sh 12 of 12 suites under ASan and UBSan;
+test_completion, test_fault, test_engine and test_diag five times each under ThreadSanitizer with no
+report; run_parity.sh P1, P2 8 of 8, P3 with the trace hash unchanged (a19f087d...bfa35);
+cargo test --workspace 122. Not yet run on the M1.
+
+KNOWN LIMITS, stated by the author
+- The backlog of owed callbacks in DETACHED is reported (pending, pending_max), not bounded.
+- If the hand-over cannot allocate, the callback is delivered on the execution thread and the
+  engine is faulted. That path is not tested (it needs an allocation failure).
+- Detached mode costs a thread wake per step; see audit F17 for the figure on x86.
+

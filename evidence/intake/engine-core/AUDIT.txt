@@ -48,19 +48,31 @@ F10 S1  FIXED    Throughput could not be judged from the engine. rt_step_result.
                  wall time under a misleading name, and nothing recorded queue wait, receipt cost,
                  submit cost or the idle gap between steps. Added rt_step_detail (per step) and
                  rt_engine_timing (totals), all on one engine clock. See I3 and the timeline probe.
-F11 S2  OPEN     The sticky-fault paths (F4) have no test: nothing a caller can legitimately do
-                 reaches them. Testing them needs fault injection, which ONE_MIND 0.4 does not
-                 clearly allow. Owner ruling needed; until then the paths are reviewed, not tested.
+F11 S2  FIXED    The sticky-fault paths (F4) had no test: nothing a caller can legitimately do
+                 reaches them. Fixed 2026-12-13 on the owner's word that a test may inject a fault
+                 (ONE_MIND Q8). native/rt/rt_testing.h exists only under -DRT_TESTING and corrupts
+                 one piece of real bookkeeping per hook (the pins of a queued plan's page; a queued
+                 ticket's map entry); the engine then meets it on its normal path. No hook writes the
+                 fault. tests/test_fault.cpp runs both paths end to end: the fault is latched with
+                 its text, the broken step fails with the same text, every later rt_submit is
+                 refused with it, collect still works, rt_engine_fault_get returns it. A third way
+                 to the fault needs no hook (a callback that throws, F17) and is tested too.
 F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every decode step copies,
-                 validates, sorts, pins, hashes and unpins the whole block table. Measured here
-                 (timeline/linux-x86_64.txt, page_tokens 16, one sequence, -O2, medians of
-                 199 steps, 3 rounds): context 0: 5 to 6 us per step; 1,024: 17 to 18 us; 8,192:
-                 84 to 96 us; 32,768: 303 to 318 us. About 75 us of the 32k figure is the receipt
-                 hash (16.5 KB at about 220 MB/s, scalar SHA-256). The source's real-model drivers
+                 validates, sorts, pins, hashes and unpins the whole block table. Measured at intake
+                 (page_tokens 16, one sequence, -O2, medians of 199 steps, 3 rounds, linux x86_64;
+                 file as of commit 4454d60): context 0: 5 to 6 us per step; 1,024: 17 to 18 us;
+                 8,192: 84 to 96 us; 32,768: 303 to 318 us.
+                 REDUCED 2026-12-13, not removed. A profile of the 32k case showed more than half of
+                 the shell in the hash maps PagePool::pin and unpin built on every call. They now
+                 allocate nothing (the per-call count lives in the page slot) and an ascending block
+                 table is not sorted again. Same probe, same host class (timeline/linux-x86_64.txt):
+                 context 0: 3.7 to 4.2 us; 1,024: 7.6 to 10 us; 8,192: 32 to 51 us; 32,768: 115 to
+                 134 us, of which 73 to 77 us is the receipt hash (16.5 KB, scalar SHA-256). The term
+                 is still linear. Removing it changes the ABI and the receipt layout (sequence
+                 leases, chained receipts: S7 in ONE_MIND 3.4.1), which also makes the hash cost
+                 constant, so no hardware SHA path was added for it. The source's real-model drivers
                  use page_tokens 16 (examples/rt_generate.rs, rt_moe_gates.rs), so this is the table
-                 size they run. Not fixed here: the O(1) fix changes the ABI and the receipt layout
-                 (sequence leases, chained receipts) and must be measured on the Mac first.
-                 Carried as S7 in ONE_MIND 3.4.1.
+                 size they run. The M1 figures after this change are owed.
 F13 S3  ACCEPTED rt_page_pool / rt_snapshot_store / rt_embed_pool carry MLX storage inside
                  #ifdef RT_HAVE_MLX_EXECUTOR blocks. Those blocks were not touched: they cannot be
                  compiled in the sandbox, and an unbuilt edit is worse than a known structure. See I3.
@@ -74,8 +86,21 @@ F15 S3  ACCEPTED Test quality: the eight suites check computed outcomes (bit ide
                  Two checks assert on message text (non-empty; contains "MLX"); none pin wording.
 F16 S3  ACCEPTED Unsafe constructs: raw pointers at the C ABI only, all null-checked; no reinterpret
                  casts of caller memory beyond memcpy; ASan + UBSan clean on all suites.
-F17 S3  OPEN     rt_complete_fn runs on the execution thread. A slow callback delays the next step.
-                 Now measured (prev_callback_ns, callback_ns); moving it off-thread is S2/S3 work.
+F17 S3  FIXED    rt_complete_fn ran on the execution thread only, so a slow callback delayed the
+                 next step. Fixed 2026-12-13 as a mode, not a replacement: RT_COMPLETION_DETACHED
+                 (rt_engine_completion_set, additive to ABI v3) has a second engine thread deliver
+                 the callbacks, in step order, and the execution thread never waits for one.
+                 RT_COMPLETION_INLINE stays the default because it is the v3 behaviour: the source's
+                 own test not_ready_and_pinned_pages_busy parks a callback to hold the worker, and
+                 the source suites must pass unmodified. Callback time is measured in both modes
+                 (rt_engine_completion_get: sum, longest, last, backlog, wait before delivery); in
+                 detached mode a step's prev_callback_ns is 0 by construction and rt_abi.h says so.
+                 A callback that throws latches the fault with its text (it used to terminate the
+                 process). tests/test_completion.cpp, seven tests. Detached is not free: on the
+                 x86 host with the probe's cheap callback the hand-over made the gap between steps
+                 13 to 90 us longer than inline (timeline/linux-x86_64.txt), so the mode pays only
+                 when the callback is slower than a thread wake. Which mode the server uses is
+                 decided by the same probe on the M1, not assumed.
 
 F18 S1  FIXED    (found by the first M1 run) rt_substrate.cpp did not compile on macOS under -Werror:
                  copy_name was defined for every platform and used only in the Linux branch (unused
@@ -108,8 +133,9 @@ collected. Same plan on same inputs gives the same receipt; timings and failure 
 of the receipt.
 
 Concurrency. One mutex guards all bookkeeping. One worker thread runs tickets FIFO without the mutex;
-pins make that safe. The callback fires after `done` is set, outside the mutex. max_in_flight 1 to 3
-counts tickets from submit to collect.
+pins make that safe. The callback fires after `done` is set, outside the mutex: from the worker
+(completion mode INLINE, the default) or from a second thread that exists only in mode DETACHED
+(F17). max_in_flight 1 to 3 counts tickets from submit to collect.
 
 Failure modes. Refused at the call (RT_INVALID_ARGUMENT, RT_STALE_REF, RT_OUT_OF_PAGES, RT_BUSY,
 RT_UNSUPPORTED, RT_SHUTDOWN, RT_UNKNOWN_TICKET, RT_NOT_READY): err carries site, field, values.

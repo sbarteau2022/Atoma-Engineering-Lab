@@ -162,19 +162,44 @@ pub fn select_kernels(
     )))
 }
 
+/// Which engine thread calls the completion callback (`rt_abi.h`,
+/// `RT_COMPLETION_*`). It decides how many threads the engine runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// The execution thread calls back between two steps. One engine thread.
+    Inline,
+    /// A second engine thread calls back, so no callback delays a step.
+    Detached,
+}
+
+impl Completion {
+    pub fn engine_threads(self) -> u32 {
+        match self {
+            Completion::Inline => 1,
+            Completion::Detached => 2,
+        }
+    }
+}
+
+/// The mode an engine is in when nothing sets one: the ABI v3 behaviour.
+/// No rule selects `Detached` yet; that rule waits on the step timeline read
+/// in both modes on the target machine (ONE_MIND §3.4.1 S1).
+pub const ENGINE_COMPLETION: Completion = Completion::Inline;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadPlan {
     /// Worker threads of the HTTP edge runtime.
     pub edge_threads: u32,
-    /// The engine shell runs one worker thread (§3.4.3).
+    /// Threads the engine shell runs: its execution thread, and a completion
+    /// thread when the completion mode is detached (§3.4.3).
     pub engine_threads: u32,
     /// The planner runs on its own thread (§3.4.1 S3).
     pub planner_threads: u32,
 }
 
 /// Rule AI-T1.
-pub fn thread_plan(substrate: &Substrate) -> ThreadPlan {
-    let engine_threads = 1;
+pub fn thread_plan(substrate: &Substrate, completion: Completion) -> ThreadPlan {
+    let engine_threads = completion.engine_threads();
     let planner_threads = 1;
     ThreadPlan {
         edge_threads: substrate
@@ -651,7 +676,7 @@ pub fn resolve(
     Ok(Activation {
         class: SubstrateClass::of(substrate),
         style: Style::of(model),
-        threads: thread_plan(substrate),
+        threads: thread_plan(substrate, ENGINE_COMPLETION),
         notes: notes(model, kernels.storage, op),
         kernels,
         memory,

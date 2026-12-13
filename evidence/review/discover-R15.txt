@@ -64,3 +64,254 @@ W5  "Five real architectures": testdata/ holds six configuration files. testdata
 
 OWED BY THE REVIEWER TO CLOSE P2-17
 W1 to W4 answered, each finding with an exact input, as an addition to this file.
+
+PART 3. REVIEWER'S ADDITION, 2026-12-13 (owed items W1 to W4)
+
+Written by the reviewer, who did not write the reviewed code. Read-only: nothing was edited,
+built or run. Line numbers are the tree as read for this addition; describe.rs has moved +5 to
++6 lines since 087bb3b (the theta default is now describe.rs:287, not :282). AUDIT.txt means
+evidence/intake/discover/AUDIT.txt. Paths under crates/ are given in full at first use.
+
+--------------------------------------------------------------------------------------------------
+W1  Disposition of every audit finding, D1 to D24
+--------------------------------------------------------------------------------------------------
+Part 1's "D1-D16 appear addressed" was wrong in range and in kind. The audit runs to D24
+(D21-D24 added 2026-12-13, AUDIT.txt:210-231), and two findings carry an OPEN part. Correct
+dispositions, each checked against the current code where a code citation is given:
+
+D1  FIXED. Mistyped expert count refused: describe.rs:783-787 reads each candidate key with
+    as_u32 and propagates the error; cfg.rs:48-53 refuses a non-integer. (AUDIT.txt:35)
+D2  FIXED. mlp_only_layers must be an array of integers naming real layers:
+    describe.rs:788-802. (AUDIT.txt:39)
+D3  FIXED. layers_block_type must be an array of strings (describe.rs:164-168); unknown or
+    mistyped block names refused by name (describe.rs:99-113, 126-159). No fall-through to a
+    uniform stack. (AUDIT.txt:42)
+D4  FIXED. Boolean flags are typed: cfg.rs:58-61,125-127; the refusal flags are read through
+    bool_opt at describe.rs:618-638, use_sliding_window at :203 and :640-647,
+    rope_traditional at :313. "true" as a string is a refusal, not an absence.
+    (AUDIT.txt:47)
+D5  FIXED. Unstated element type stays unstated: describe.rs:951-967 yields dtype None;
+    description.rs:324-327 documents None as "states none, nothing assumed"; the report
+    prints element_type=not stated (intel.rs:202-208). (AUDIT.txt:51)
+D6  FIXED. Non-string rope_type refused: describe.rs:269-277 (as_str). (AUDIT.txt:57)
+D7  FIXED. no_rope_layers entries other than 0, 1, true, false refused by index:
+    describe.rs:465-471. (AUDIT.txt:58)
+D8  FIXED. Zero geometry refused naming its own field: positive() at describe.rs:687-696,
+    applied to q_heads, kv heads and head_dim at :865-867. (AUDIT.txt:60)
+D9  FIXED IN PART, OPEN IN PART. Fixed: no rotary field at all is refused
+    (describe.rs:255-266); known markers of other schemes refused by name (rotary_pct,
+    rotary_emb_base at :577-590, alibi at :654-663); every rotary parameter carries its
+    Origin (describe.rs:424-433, description.rs:95-102). OPEN, exactly as AUDIT.txt:63-74
+    states: the marker list is finite and incomplete (the code says so at describe.rs:573-576),
+    and no per-family table of reference defaults with each family's reference code read and
+    cited exists. Finding 1 below is the live instance of the open part: the theta default
+    10000.0 is recorded as ReferenceDefault but its reference is still uncited
+    (describe.rs:282-287).
+D10 FIXED. Missing weights geometry refused, not zeroed: weights.rs:172-194 (top-k and
+    linear_conv_kernel_dim named); describe.rs:492-499 needed() does the same on the
+    description side. (AUDIT.txt:75)
+D11 FIXED. NUL-containing checkpoint path refused: om-engine-sys/src/raw.rs:9-10,171-188
+    (CString::new error mapped to a refusal). (AUDIT.txt:78)
+D12 FIXED. Directory walk propagates read errors and follows links:
+    checkpoint.rs:81-112; safetensors header must be an object and duplicate keys are
+    refused (safetensors.rs:57,82-112). (AUDIT.txt:81)
+D13 ACCEPTED, OPEN IN PART. The manifest fingerprint is kept and named for what it is:
+    intel.rs:302-305 prints it as "config bytes, file names and sizes; not a hash of the
+    weights". The open part (AUDIT.txt:84-91) has since gained an implementation: a
+    weight-bytes identity exists (om-weights-digest-v1) but runs only when the operator asks
+    (--hash-weights, intel.rs:308-315; main.rs:141-143). What remains open is the owner's
+    question the audit named: whether it runs at attach by default, and what that costs on a
+    large checkpoint. Nothing in the tree decides that.
+D14 ACCEPTED, AND THE TABLE IS BUILT. One family table, each entry with where it was read:
+    family.rs:36-71; weights-side defaults in the same file at :112-144, several honestly
+    marked "the source names no reference file". All entries remain INHERITED, not
+    re-verified (family.rs:10-16). (AUDIT.txt:92)
+D15 FIXED. State size computed, not stored: description.rs:178-183,425-427. (AUDIT.txt:98)
+D16 ACCEPTED. The three defaults stay (kv heads, head_dim, partial_rotary_factor;
+    AUDIT.txt:100-102) and are now recorded: conventions at describe.rs:996-1001, fraction
+    origin at :432. Note theta is not one of the three; it never had this acceptance.
+D17 FIXED. One refusal shape, "discover.<field>: <what> (<detail>)": cfg.rs:35-38.
+    (AUDIT.txt:103)
+D18 FIXED AS FAR AS READING SHOWS. Neither fixture name exists in the tree (searched
+    crates/); the Tppe type lives in om-ir (description.rs:272-288) and is constructed in
+    om-engine-sys raw.rs and in description.rs tests. Whether the fixtures survive elsewhere
+    under another name, labelled, was not verified. (AUDIT.txt:105)
+D19 FIXED AS CODE. refusals.rs and checkpoint_dir.rs exist with full-text assertions
+    (59 and 64 assert sites by count); directory reading is tested. The audit's last clause,
+    a run on a real checkpoint on the M1, is packet P2-16, not this review. (AUDIT.txt:108)
+D20 ACCEPTED. No `unsafe impl Send`/`Sync` exists in crates/ (searched); RawModel and
+    RawWeights live in om-engine-sys (raw.rs:210, weights.rs:293), the one crate allowed
+    unsafe code. (AUDIT.txt:114)
+D21 FIXED. Missing model_type refused (describe.rs:705-714); stated but unlisted accepted
+    and marked Unlisted (describe.rs:715-723, description.rs:243-262). (AUDIT.txt:210)
+D22 FIXED. Per-layer theta differing from the base in use refused: describe.rs:895-905.
+    (AUDIT.txt:216)
+D23 FIXED. Checked arithmetic with every input named in the refusal:
+    describe.rs:505-571. (AUDIT.txt:220)
+D24 FIXED. Links followed, target metadata used: checkpoint.rs:81-112. (AUDIT.txt:225)
+
+Summary: 18 fixed, 3 accepted with reason (D14, D16, D20; D14 also built), 2 fixed-or-accepted
+with a named open part (D9, D13), 1 fixed as far as reading shows (D18). No finding is simply
+open and unaddressed.
+
+--------------------------------------------------------------------------------------------------
+W2  Exact inputs for the review's two findings
+--------------------------------------------------------------------------------------------------
+Base file for all three inputs: crates/om-discover/testdata/qwq_32b_qwen2.json (15 lines;
+Qwen2ForCausalLM, model_type qwen2, hidden_size 5120, 40 query heads, 8 kv heads, 64 layers,
+rope_theta 1000000.0, sliding_window 32768, use_sliding_window false, no head_dim, no
+layer_types, no rope_parameters). qwen2 is not in the family table (family.rs:36-71), so no
+family convention interferes; the family is reported unlisted. Each input is that file with
+the one stated edit, fed to from_config_json (describe.rs:1017-1019) or placed as config.json
+in a checkpoint directory for `om-server intel --model`.
+
+Finding 1 (theta default, now describe.rs:287).
+Input: delete the line `"rope_theta": 1000000.0,` and insert `"partial_rotary_factor": 1.0,`
+in its place. Nothing else changes.
+Why it reaches the line: reject_unrepresentable passes (ForCausalLM ending, no refusal flag,
+describe.rs:598-663). Pattern: no hybrid_override_pattern, layers_block_type, layer_types or
+full_attention_interval, so pattern() reaches describe.rs:202; window 32768 with
+use_sliding_window false does not refuse (:203), uniform full attention. head_dim unstated, so
+5120/40 = 128 (:749-760). rotary() at :845-895: rope_params_for finds no rope_parameters or
+rope_scaling (:231-248), config_theta is None, config_fraction is Some(1.0), so the
+no-rotary-evidence refusal at :255-266 is not taken; stated_theta is None and
+`stated_theta.unwrap_or(10_000.0)` at :287 supplies the base. Result: every layer
+Position::Rope with theta 10000.0 and RopeOrigin.theta = ReferenceDefault (:424-433); the
+report's "not stated" section prints "rope_theta=10000 on 64 attention layers"
+(intel.rs:262-268).
+State today: the finding still shows, narrowed. Part 2's comment (describe.rs:282-286) cites
+the source line the value came from and states the reference is uncited; the value's origin is
+recorded and now printed. What remains is exactly D9's open part: no reference configuration
+is cited for 10000.0 as this family's default. Documentation gap, S2 as filed, still open.
+
+Finding 2a (sliding_window absent, describe.rs:202 and :762).
+Input: delete the line `"sliding_window": 32768,`. Keep use_sliding_window false.
+Why it reaches the lines: pattern() falls through to :202, window = 0, no refusal; describe()
+reads window again at :762, 0. Every layer is Span::Global (:845-854). Nothing in the
+description records that the window was absent rather than stated 0; the two are
+indistinguishable in the result (and a stated null is also absence, cfg.rs:79-84).
+State today: unchanged since Part 1, and on reading it is an absence, not a default: 0 is
+never used as a window, because a sliding layer with window 0 is refused (:846-854). Verdict:
+fine; the only residue is that absent, null and stated-0 cannot be told apart afterwards,
+which changes no description.
+
+Finding 2b (num_key_value_heads absent, now describe.rs:744).
+Input: delete the line `"num_key_value_heads": 8,`.
+Why it reaches the line: stated_kv_heads is None (:743), kv_heads = q_heads = 40 (:744);
+40 is a multiple of 40, so no refusal (:868-875). Every layer describes kv_heads 40.
+State today: resolved as a silence. The description now carries
+Convention::KvHeadsFromQueryHeads (describe.rs:996-998; description.rs:226-228), and the
+report lists "kv-heads=query-heads(reference-default)" under "not stated by the checkpoint,
+taken from the reference" (intel.rs:234-242, description.rs:235-241). The same input also
+exercises HeadDimFromHiddenSize, since qwq states no head_dim either. What Part 1 called S3
+is closed for this half; the sliding_window half is an absence, per 2a.
+
+--------------------------------------------------------------------------------------------------
+W3  Every unwrap_or site in describe.rs
+--------------------------------------------------------------------------------------------------
+Eleven sites, current lines. One preamble: a stated JSON null and a missing key are the same
+absence everywhere (cfg.rs:79-84), so "absent" below includes null.
+
+:202  sliding_window -> 0, in pattern(). Decides only whether the no-pattern refusal fires.
+      Recorded: no. Verdict: fine (absence test; see W2 finding 2a).
+:287  rope_theta -> 10000.0. Recorded: yes, RopeOrigin.theta = ReferenceDefault (:430),
+      printed by the report (intel.rs:262-268). Verdict: documentation gap; the reference for
+      the value is uncited (comment :282-286). Finding 1, open.
+:301  partial_rotary_factor -> 1.0. D16 accepted default. Recorded: yes, origin (:432),
+      printed (intel.rs:270-274). Verdict: fine.
+:366  proportional-rope factor -> 1.0 when absent. Any stated value other than 1 is refused
+      (:368-376), so absence and stated-1 mean the same and both are representable.
+      Recorded: no, and nothing distinguishes them. Verdict: fine.
+:403  Error-path only: names the key ("rope_type") in the refusal for an unrepresentable
+      rotary variant when the type came from neither key. No description value. Verdict: fine.
+:744  num_key_value_heads -> q_heads. D16 accepted. Recorded: yes, convention (:996-998),
+      printed. Verdict: fine; resolved since Part 1 (W2 finding 2b).
+:762  sliding_window -> 0. Absence; Span::Global, and a sliding layer with 0 is refused
+      (:846-854). Recorded: no. Verdict: fine (absence, not a default).
+:784  Expert count -> 0 when none of num_experts, num_local_experts, n_routed_experts is
+      stated. A stated non-integer is refused (:783-786, the D1 fix). Recorded: the outcome
+      is in the description as FfnKind::Dense (:809-813); the absence itself is not marked.
+      Verdict: fine.
+:814  num_kv_shared_layers -> 0. Absence; kv_source None on every layer records the outcome
+      (:884-907). Verdict: fine.
+:855  num_global_key_value_heads -> kv_heads, for full-attention layers only. Recorded: no
+      convention, no origin, no comment citing a reference. This is not silent in theory
+      only: the shipped testdata exercises it. gemma4_e4b.json:61 states
+      `"num_global_key_value_heads": null` with num_key_value_heads 2 (:63), so its
+      full-attention layers are described with kv_heads 2 by this fallback, and nothing in
+      the description or report says the global value was not stated. Verdict: documentation
+      gap, same shape as finding 2 before its fix, smaller: the fallback is presumably the
+      reference config's own definition, but no citation at the site or in family.rs says so,
+      and unlike the D16 pair it is not recorded.
+:857  global_head_dim -> head_dim, for full-attention layers only. Same shape as :855.
+      Exact input: gemma4_e4b.json with `"global_head_dim": 512` (line 10) deleted; its
+      full-attention layers then describe head_dim 256 (the stated head_dim, line 11) instead
+      of 512, with nothing recorded. Verdict: documentation gap, as :855.
+
+Net: eight fine, one open documentation gap already filed (finding 1), two new small
+documentation gaps (:855, :857) of the kind Part 2 fixed for the D16 pair. No site defaults
+silently to a wrong value on any input read.
+
+--------------------------------------------------------------------------------------------------
+W4  The three files Part 1 listed but did not read
+--------------------------------------------------------------------------------------------------
+crates/om-ir/src/model/description.rs (650 lines, read whole).
+Checked: Origin and RopeOrigin (:27-102) record stated versus reference-default per rotary
+parameter; Convention (:213-241) carries the family facts and the two D16 defaults, each with
+a printable name; FamilyStatus (:243-262) distinguishes listed from unlisted and states what
+unlisted means; dtype is Option with None meaning unstated (:324-327); facts() (:179-205,
+414-421) is the sizing view and drops origin and conventions by design, which is why the
+report must read the description, not the facts, for provenance (it does, intel.rs:234-278);
+validate() (:442-500) refuses non-dividing head counts, non-positive scale and theta, rotary
+pairs that do not fit the head (check_pairs :365-398), TPPE parameters present exactly when a
+layer uses them, and injections naming absent layers or levels; state size is computed
+(:178-183,425-427, D15). Findings: none. One limit noted: validate() checks nothing about
+conventions agreeing with the layers (a KvHeadsFromQueryHeads convention beside stated kv
+heads would pass); discovery is the only producer and sets them from the same reads
+(describe.rs:743-762,996-1001), so this is a trust boundary, not a defect found.
+
+crates/om-server/src/intel.rs (743 lines, read whole).
+Checked: model_report (:193-413) prints model_type and family status with the unlisted case
+spelled out (:201-213), family read_from when present (:214-216), element_type as "not
+stated" when absent (:207), layer-kind counts and K/V page owners (:209-232); the "not
+stated by the checkpoint, taken from the reference" section (:234-278) lists every convention
+by name and counts rotary scheme, theta and fraction of reference-default origin, printing
+the theta value; manifest fingerprint labelled not-a-hash (:302-305, D13); weights digest
+only under --hash-weights, its refusal propagated as an error (:308-315); weights descriptor
+section reports prefix, quantization, and check_against verdict, and distinguishes no weight
+file from unreadable (:318-345); activation section refuses to assume purpose or context
+(:347-356), prints every operator input as stated or not stated (:369-388), and on refusal
+prints the error and what would fill the hole (:398-405, what_would_fill :417-437). Refusal
+handling: a checkpoint that cannot be read is an Err (:196), a checkpoint read but not
+plannable is a report carrying the refusal, as the doc comment states (:188-191). Findings:
+two small ones. (1) The theta line prints the first defaulted layer's value with the count of
+all defaulted layers (:262-268); today the default is one constant, so the line is exact, but
+if per-family defaults ever land (D9 open part) the line would misstate mixed values.
+(2) discover_weights errors are swallowed when shards is empty and reported as "there is no
+weight file to describe" whatever the error was (:320-322); since discover() already succeeded
+and found no shards, the message is true in the cases read, but the error text is discarded.
+
+crates/om-server/src/main.rs (419 lines, read whole).
+Checked: CLI wiring. `intel` is recognised only as the first argument (:59-62); parse_intel
+(:103-160) gives no flag a default, refuses model flags without --model (:153-155), refuses
+unknown arguments, zero counts and malformed byte counts with the flag named (:110-148,
+parse_bytes :87-98 with checked multiplication); main (:162-201) identifies the machine before
+anything else and fails closed, prints machine and accelerator lines before the model report,
+sends model_report errors to stderr with a failure exit (:183-194), and usage errors exit 2
+with the usage text (:163-169). Findings: two small ones. (1) `om-server intel --help` is an
+unknown-argument error; help exists only at top level (:79). (2) A repeated flag silently
+takes the last value (e.g. two --model directories, :116-143); nothing states that this is
+intended. Neither misdescribes a model; both are S3.
+
+No S1 or S2 finding in the three files. The report Part 1 praised by implication now prints
+the provenance Part 1 did not check for; that section is intel.rs:234-278 and it covers
+conventions and rotary origins, which is what findings 1 and 2 needed.
+
+--------------------------------------------------------------------------------------------------
+What remains open after this addition, stated once
+--------------------------------------------------------------------------------------------------
+Finding 1 / D9 open part: cite the reference configuration that defines theta 10000.0, or
+write the per-family reference-default table. D13 open part: the owner's call on hashing
+weights at attach. New small items: record or cite the :855/:857 global-geometry fallbacks;
+intel.rs theta line under future per-family defaults; `intel --help`; repeated-flag rule.
+None of these is a wrong description on an input read.

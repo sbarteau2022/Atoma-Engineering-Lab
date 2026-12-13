@@ -22,12 +22,22 @@
 // the point is the size of the block table the shell must copy, validate, pin
 // and hash at that context, not the attention result.
 //
-// Usage: probe_step_timeline <context_tokens> <page_tokens> <steps>
+// The optional fourth argument is the completion mode (rt_abi.h). `inline`
+// (the default) has the execution thread call back between steps, so the
+// callback is part of the gap (`callback`, per step). `detached` has a second
+// thread call back: `callback` is then 0 by construction, and what the
+// callbacks cost is printed from the completion record instead
+// (callback_mean, deliver_wait_mean). Reading the gap in both modes on the
+// same machine is how the mode is chosen.
+//
+// Usage: probe_step_timeline <context_tokens> <page_tokens> <steps> [inline|detached]
 #include "rt_step_driver.h"
 
 #include <algorithm>
 #include <cinttypes>
 #include <cstdlib>
+#include <cstring>
+#include <thread>
 
 namespace {
 
@@ -45,9 +55,18 @@ uint64_t p99(std::vector<uint64_t> v) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::fprintf(stderr, "usage: %s <context_tokens> <page_tokens> <steps>\n", argv[0]);
+    if (argc != 4 && argc != 5) {
+        std::fprintf(stderr, "usage: %s <context_tokens> <page_tokens> <steps> [inline|detached]\n", argv[0]);
         return 2;
+    }
+    uint32_t mode = RT_COMPLETION_INLINE;
+    if (argc == 5) {
+        if (std::strcmp(argv[4], "detached") == 0) {
+            mode = RT_COMPLETION_DETACHED;
+        } else if (std::strcmp(argv[4], "inline") != 0) {
+            std::fprintf(stderr, "probe_step_timeline: completion mode must be inline or detached (got %s)\n", argv[4]);
+            return 2;
+        }
     }
     const uint32_t context = uint32_t(std::strtoul(argv[1], nullptr, 10));
     const uint32_t page_tokens = uint32_t(std::strtoul(argv[2], nullptr, 10));
@@ -60,6 +79,10 @@ int main(int argc, char** argv) {
     const Model model = model_set()[1];  // attention only: no recurrent snapshot to carry
     const uint32_t pages = (context + steps + 8) / page_tokens + 4;
     Driver d(model, page_tokens, pages, 1);
+    {
+        rt_error merr{};
+        if (rt_engine_completion_set(d.engine(), mode, &merr) != RT_OK) die("rt_engine_completion_set", merr);
+    }
     std::vector<Seq> seqs(1);
     seqs[0].id = 1;
     seqs[0].context_len = context;  // pages for it are allocated by build(), contents zero
@@ -91,13 +114,26 @@ int main(int argc, char** argv) {
     rt_engine_timing tm{};
     rt_error err{};
     if (rt_engine_timing_get(d.engine(), &tm, &err) != RT_OK) die("rt_engine_timing_get", err);
+    // The last callback has signalled the driver but may not have returned yet.
+    rt_completion_stats cs{};
+    for (int tries = 0; tries < 100000; ++tries) {
+        if (rt_engine_completion_get(d.engine(), &cs, &err) != RT_OK) die("rt_engine_completion_get", err);
+        if (cs.delivered == steps) break;
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    if (cs.delivered != steps) {
+        std::fprintf(stderr, "probe_step_timeline: callbacks delivered=%" PRIu64 ", expected %u\n", cs.delivered, steps);
+        return 2;
+    }
     const uint64_t shell = median(finish) + median(submit);
-    std::printf("context=%u page_tokens=%u block_table=%u steps=%zu  median_ns: exec=%" PRIu64 " finish=%" PRIu64
+    std::printf("completion=%s context=%u page_tokens=%u block_table=%u steps=%zu  median_ns: exec=%" PRIu64 " finish=%" PRIu64
                 " receipt=%" PRIu64 " submit=%" PRIu64 " gap=%" PRIu64 " callback=%" PRIu64
                 "  p99_ns: finish=%" PRIu64 " submit=%" PRIu64 " gap=%" PRIu64 "  shell_per_step_ns=%" PRIu64
+                "  completion_ns: callback_mean=%" PRIu64 " callback_max=%" PRIu64 " deliver_wait_mean=%" PRIu64
                 "  totals: tokens=%" PRIu64 " exec_ns=%" PRIu64 " gap_ns=%" PRIu64 " receipt_ns=%" PRIu64 "\n",
-                context, page_tokens, uint32_t(b.bt.size()), exec.size(), median(exec), median(finish),
+                mode == RT_COMPLETION_DETACHED ? "detached" : "inline", context, page_tokens, uint32_t(b.bt.size()), exec.size(), median(exec), median(finish),
                 median(receipt), median(submit), median(gap), median(cb), p99(finish), p99(submit), p99(gap),
-                shell, tm.tokens_out, tm.exec_ns, tm.gap_ns, tm.receipt_ns);
+                shell, cs.callback_ns / cs.delivered, cs.callback_max_ns, cs.delivery_wait_ns / cs.delivered,
+                tm.tokens_out, tm.exec_ns, tm.gap_ns, tm.receipt_ns);
     return 0;
 }

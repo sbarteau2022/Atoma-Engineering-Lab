@@ -61,3 +61,197 @@ W6  Not examined: saturating arithmetic (page_bytes and per_sequence_bytes satur
 OWED TO CLOSE P2-18
 W1 and W6, as an addition to this file. W6's saturation point is for the author to decide: refuse
 on overflow, as om-discover does after D23, or keep saturation and say so in the rule.
+
+PART 3. REVIEWER'S ADDITION, 2026-12-13 (owed items W1 and W6)
+
+Reviewer: independent (R15), the reviewer of Part 1, completing the two items Part 2 left owed.
+Read-only: nothing edited, built or run. Arithmetic by hand, shown in full. Line numbers are the
+tree as read 2026-12-13.
+
+W1  THE DERIVATION, AGAINST R-008
+
+The receipt is the ledger row R-008 (ONE_MIND.md:1066); the command output itself is "not yet
+committed as an evidence file from that machine", so the row is the record. It states: Qwen3.5-0.8B
+read as qwen3_5_text, 24 layers (6 full attention, 18 gated-delta, dense feed-forward), recurrent
+state 5,050,368 elements per sequence, element type bf16; verify plan at 8,192 tokens context,
+4 GiB device budget and 512 MiB working reserve stated, giving oracle kernel set, f32 storage,
+page 393,216 bytes, 15 running sequences, 8,016 pages, 30 snapshots, identical for the 8-bit and
+4-bit checkpoints. Tensor bytes are also stated (1,001,071,296 and 625,124,032) and are not used
+below, for the reason given at usable bytes.
+
+One input fact is not in the tree: the per-layer kv geometry of this checkpoint. R-008 does not
+state kv_heads or head_dim, and crates/om-discover/testdata/ holds no Qwen3.5-0.8B configuration
+(the nearest is qwen3_6_moe_text_config.json, a different model). So page_bytes is derived as far
+as the record allows: the product the geometry must have is recovered from the output and checked
+for consistency with the stated layer count; the split into kv_heads and head_dim cannot be
+independently re-derived from this repository. Everything after page_bytes is derived forward
+from stated inputs.
+
+page_bytes (AI-M1, ONE_MIND.md:330; resolve.rs:190-193). Page tokens 16 (AI-P1,
+ONE_MIND.md:334; resolve.rs:11). Storage is the oracle's f32, 4 bytes (registry.rs:152;
+crates/om-ir/src/model.rs:90-95), not the model's bf16, which is AI-K3's stated difference.
+kv elements per token is the sum over page-owning attention layers of 2 x kv_heads x head_dim
+(model.rs:185-191, 285-287); the 18 gated-delta layers own no pages and add zero.
+  page_bytes = 16 x kv_elems_per_token x 4 = 64 x kv_elems_per_token
+  393,216 / 64 = 6,144 kv elements per token across the model.
+  Over the 6 full-attention layers: 6,144 / 6 = 1,024 per layer = 2 x kv_heads x head_dim,
+  so kv_heads x head_dim = 512 per layer. (Consistent with, not proof of, 2 x 256.)
+Forward check: 16 x 6,144 x 4 = 393,216. Matches R-008.
+
+snapshot_bytes (AI-M2, ONE_MIND.md:331; resolve.rs:287-289).
+  5,050,368 elements x 4 bytes = 20,201,472 bytes. R-008 does not print this figure; it is
+  carried into the three that follow.
+
+usable_bytes (AI-M3, ONE_MIND.md:332; resolve.rs:261-284). The plan is a verify plan: weights
+are 0, and stating weights for verify is refused outright (resolve.rs:265-273). That is why both
+quantizations resolve identically despite different tensor bytes.
+  budget 4 GiB = 4 x 1,073,741,824 = 4,294,967,296
+  reserve 512 MiB = 512 x 1,048,576 = 536,870,912
+  fixed = 0 + 536,870,912 = 536,870,912, which is below the budget, so no refusal.
+  usable = 4,294,967,296 - 536,870,912 = 3,758,096,384 bytes.
+
+per_sequence_bytes (AI-M4, ONE_MIND.md:333; resolve.rs:195-210). Pages per sequence:
+ceil(8,192 / 16) = 512 exactly. The model has recurrent layers, so two snapshots per running
+sequence (resolve.rs:16-17, 290-294).
+  pages:     512 x 393,216 = 201,326,592
+  snapshots: 2 x 20,201,472 = 40,402,944
+  per sequence = 201,326,592 + 40,402,944 = 241,729,536 bytes.
+
+max_running (AI-M4; resolve.rs:306-325). No operator number was stated, so it is how many fit
+(fit, resolve.rs:213-215):
+  15 x 241,729,536 = 3,625,943,040, which is at most 3,758,096,384.
+  16 x 241,729,536 = 3,867,672,576, which exceeds it.
+  fits = 15. Matches R-008's 15 running sequences.
+
+snapshot_count (AI-P3, ONE_MIND.md:336; resolve.rs:336).
+  2 x 15 = 30. Matches R-008.
+
+page_count (AI-P2, ONE_MIND.md:335; resolve.rs:345-346): every usable byte not held by
+snapshots, in whole pages.
+  snapshots hold 30 x 20,201,472 = 606,044,160
+  3,758,096,384 - 606,044,160 = 3,152,052,224
+  3,152,052,224 / 393,216 = 8,016 whole pages, remainder 32,768 bytes
+  (check: 8,016 x 393,216 = 3,145,728,000 + 6,291,456 = 3,152,019,456;
+   3,152,052,224 - 3,152,019,456 = 32,768, less than one page).
+  Matches R-008's 8,016. Of those, the running sequences need 15 x 512 = 7,680 pages; the
+  remaining 336 pages are the prefix cache AI-P2 names.
+
+Verdict on W1: every figure R-008 prints is reproduced exactly from the stated inputs by the
+rules as written, with the one gap named above: kv_heads and head_dim for this checkpoint are
+nowhere in the tree, so page_bytes is checked for consistency (kv_heads x head_dim = 512 on each
+of 6 layers) rather than derived from the checkpoint's own geometry. Filing the 0.8B config, or
+the R-008 command output, would close that gap; the arithmetic itself has no discrepancy to
+explain.
+
+W6a  SATURATING ARITHMETIC
+
+Five sites in resolve.rs saturate, plus one in the thread plan:
+  resolve.rs:182       edge_threads: logical_cores.saturating_sub(2).max(1) (AI-T1)
+  resolve.rs:190-193   page_bytes: 16.saturating_mul(kv_elems).saturating_mul(elem_bytes) (AI-M1)
+  resolve.rs:287-289   snapshot_bytes: state_elems.saturating_mul(elem_bytes) (AI-M2)
+  resolve.rs:201-210   per_sequence_bytes: pages.saturating_mul(page_bytes)
+                       .saturating_add(snapshots.saturating_mul(snapshot_bytes)) (AI-M4)
+  resolve.rs:277       fixed = weights.saturating_add(reserve) (AI-M3)
+
+What each guards, and what an absurd model produces:
+- AI-T1's saturating_sub guards a 1- or 2-core machine; the .max(1) then applies the rule's
+  floor. No absurd input exists here (cores come from the probe) and no figure is misstated.
+  This site is fine as it stands.
+- fixed (AI-M3): weights + reserve overflowing u64 saturates to 18,446,744,073,709,551,615,
+  which is >= any budget, so the refusal at resolve.rs:278-283 fires: "intel.memory: the model
+  does not fit the device budget (device_budget_bytes=..., weights_bytes=...,
+  working_reserve_bytes=...)". The message names the three true inputs; the saturated sum itself
+  is never shown. Refusal happens, figure shown is honest.
+- page_bytes, snapshot_bytes, per_sequence_bytes (AI-M1, AI-M2, AI-M4): a model whose geometry
+  overflows u64 saturates the product at 18,446,744,073,709,551,615. per_sequence is then that
+  figure (or saturates again adding snapshots), fits = usable / per_sequence = 0 for any real
+  budget, and the refusal at resolve.rs:307-313 fires: "intel.memory: not one sequence of this
+  context fits (usable_bytes=..., per_sequence_bytes=18446744073709551615, context_tokens=...)".
+  The refusal still happens, and it is the right refusal. But the figure in the message is not
+  the model's cost; it is the saturation cap, presented in the same field and format as a true
+  derived figure everywhere else. A reader cannot tell from the message whether one sequence
+  costs 1.8e19 bytes or 1.8e25. The same saturated figure would appear in the max_running
+  refusal (resolve.rs:317-322) if an operator number were stated, though fits = 0 refuses
+  earlier, so that path is unreachable with a saturated per_sequence.
+- Direction of error: saturation only caps upward, never wraps down, so fits can never be
+  overstated and no plan is ever sized on a wrapped-small cost. There is no path from saturation
+  to a wrong plan; the defect is confined to the message and to the rule text, which says
+  nothing about overflow (ONE_MIND.md:330-333).
+- For contrast, two neighbouring computations do not saturate and do not need to: logits_bytes
+  (resolve.rs:326) is at most 256 x (2^32 - 1) x 4, under 2^42; snapshot_count (resolve.rs:336)
+  is 2 x a u32. And one does not saturate and arguably should be looked at in the same pass:
+  notes() multiplies plainly at resolve.rs:450 and resolve.rs:458 (past-window tokens x kv
+  elements x element bytes), where an absurd kv geometry overflows u64 in a note, after the plan
+  itself has already refused or resolved. A note is supposed to never change a value; an
+  overflow there panics a debug build on a model the memory rules handled.
+
+How om-discover does it: checked arithmetic, refused with every input named. That was audit
+finding D23 (evidence/intake/discover/AUDIT.txt:220-224: "Refactor: checked arithmetic, refused
+with every input named"), and the code now does it: product() is checked_mul
+(crates/om-discover/src/describe.rs:500-502) and the refusal reads "the gated-delta state size
+does not fit 64 bits" with all five geometry inputs named (describe.rs:524-530).
+
+Recommendation: refuse on overflow, as om-discover does. Reasoning: (1) the repository's own
+precedent is D23, decided the same week for the same shape of arithmetic; two crates answering
+overflow two ways is drift of exactly the kind the single document exists to prevent. (2) Every
+other refusal in size_memory names true figures; the saturated message is the one place a
+fictitious figure is printed as a derived one, and the rules' evidence labels (derived) are the
+product. (3) The cost is small: page_bytes and per_sequence_bytes are pure functions returning
+u64, so refusing means returning Option or Result and one more refusal text naming the geometry;
+size_memory already refuses at every step. The honest case for keeping saturation is that the
+outcome (refusal) is already correct and the change touches a public signature for a message's
+sake; if that is the choice, AI-M1, AI-M2 and AI-M4 should say so in the table, so the cap in
+the message is a documented behaviour and not a surprise. Either way notes() at resolve.rs:450
+and 458 should be brought under the same decision. The decision itself is the author's, not the
+reviewer's; this addition records the examination Part 2 asked for and the recommendation.
+
+W6b  THE KERNEL-SET REGISTRY
+
+The registry is crates/om-intel/src/registry.rs. Its stated admission rule (registry.rs:1-6): a
+row is added only when the kernels are in this repository and hold a parity receipt in
+ONE_MIND.md section 9 for the substrate class named; kernels that exist only in a source
+repository are not rows.
+
+It lists exactly one kernel set (registry.rs:144-169):
+  reference-oracle, backend Reference, class Oracle (registry.rs:145-147);
+  layer_kinds: LayerKind::ALL, every kind (registry.rs:148);
+  ffn_kinds: None, Dense, Moe (registry.rs:149);
+  storage f32, because without the MLX backend the page pool and snapshot store hold float32
+  and refuse bf16 (registry.rs:150-152, comment naming rt_page_pool.cpp and
+  rt_snapshot_store.cpp);
+  certified: linux/x86_64 on R-001, macos/arm64 on R-003 (registry.rs:153-168).
+No throughput-class set is listed, so a serving activation answers hole H-KERNEL-01 rather than
+falling back to the oracle (resolve.rs:140-150, AI-K2). That is the registry claiming less than
+it could, and it is right.
+
+The receipts: R-001 (ONE_MIND.md:1059) is the refactored engine core matching its source on
+linux/x86_64: the source's eight native suites pass unmodified and a 286-line trace (tokens,
+receipts, logits bits, page and snapshot bytes, refusal codes) is byte-identical. R-003
+(ONE_MIND.md:1061) is the same parity re-run on the M1: nine of ten native suites as committed
+(the tenth, test_substrate, did not compile, audit F18, since fixed), P1/P2/P3 parity including
+286 identical trace lines. The M1 evidence file agrees with the registry line for line
+(evidence/intel/m1/intel.txt:11: "reference-oracle class=oracle backend=reference storage=f32
+parity=[linux/x86_64 R-001, macos/arm64 R-003] usable_here=yes (ledger row R-003)").
+
+Does any listing claim more than its evidence? Two points, one sound and one not itemised:
+- Sound: certification is keyed per substrate class, which is what the evidence supports. L17
+  (ONE_MIND.md:1098) records that the oracle is not bit-identical across platforms (24 logits
+  lines and 8 recurrent-state hashes differ between the R-001 and R-003 traces), and the
+  registry makes no cross-platform claim: each class carries its own row, and eligibility
+  requires a receipt for the class the machine actually is (registry.rs:115-141, AI-K1).
+- Not itemised: layer_kinds: LayerKind::ALL with ffn None/Dense/Moe claims the oracle accepts
+  every layer kind and feed-forward kind in any model, on the strength of eight/nine native
+  suites and one 286-line trace per platform. Neither R-001 nor R-003 enumerates which layer
+  kinds the suites and trace exercise, so from the receipts alone a reader cannot check that,
+  say, sliding attention or Mamba2 parity is inside the trace rather than merely inside the
+  binary. The claim may be true; the receipts as written do not itemise it. Naming the kinds
+  the trace covers, in R-001/R-003 or in the registry comment, would make the widest field in
+  the row checkable. Until then this is the one place the listing runs ahead of its cited
+  evidence, and it is a documentation gap, not a wrong selection: the set is oracle-class, so
+  the consequence of an unexercised kind is a verify plan resolving, not a serving plan.
+
+Verdict on W6: the examination is done. Saturation never produces a wrong plan, only a
+fictitious figure in one refusal message, with notes() inconsistent beside it; the registry
+lists one set on two receipts that support its class, storage and per-platform certification,
+with the all-layer-kinds field not itemised in either receipt. The saturation decision remains
+the author's.

@@ -42,6 +42,8 @@
  *  - in_flight counts a ticket from submit until it is collected.
  *  - rt_complete_fn runs on the engine's completion thread. It must not block
  *    and must not call any rt_* function. It only signals the waiting task.
+ *    (One Mind addition: which thread that is, is the completion mode; see
+ *    rt_engine_completion_set below. The default is the v3 behaviour.)
  *  - Every function that takes rt_error* accepts NULL. On failure, status is
  *    also written to err->status and a NUL-terminated message to err->message.
  */
@@ -513,7 +515,11 @@ int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
  * execution thread sat with nothing to run between two consecutive steps.
  * On a decode loop that is the host turnaround (callback, wake, collect,
  * plan, submit), which is what ONE_MIND 3.4.1 S1 asks to be measured.
- * prev_callback_ns is the share of that gap spent inside rt_complete_fn.
+ * prev_callback_ns is the share of that gap the execution thread spent inside
+ * rt_complete_fn. In RT_COMPLETION_INLINE that is the previous ticket's
+ * callback. In RT_COMPLETION_DETACHED the execution thread never runs a
+ * callback, so the field is 0 by construction there, and callback time is
+ * read from rt_engine_completion_get (and rt_engine_timing.callback_ns).
  * gap_ns is 0 when prev_ticket is 0 (first ticket) or when this ticket was
  * already queued before the previous one finished (no idle time). */
 #define RT_EXT_STEP_DETAIL 1u
@@ -521,6 +527,7 @@ int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
 #define RT_EXT_FAULT 4u
 #define RT_EXT_SUBSTRATE 8u
 #define RT_EXT_ACCEL 16u
+#define RT_EXT_COMPLETION 32u
 /* Bitmask of the RT_EXT_* additions this build provides. */
 uint32_t rt_abi_extensions(void);
 
@@ -567,7 +574,7 @@ typedef struct rt_engine_timing {
     uint64_t receipt_ns;
     uint64_t gap_ns;
     uint64_t queue_wait_ns;   /* sum of start_ns - submit_ns */
-    uint64_t callback_ns;     /* sum of time inside rt_complete_fn */
+    uint64_t callback_ns;     /* sum of time inside rt_complete_fn, either mode */
     uint64_t submit_cost_ns;
     uint64_t collect_wait_ns; /* sum of collect_ns - done_ns */
 } rt_engine_timing; /* 104 bytes */
@@ -580,6 +587,49 @@ int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_
  * this call returns it. out->status is RT_OK with an empty message on a
  * healthy engine. Collect still works so in-flight tickets can be drained. */
 int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out);
+
+/* Completion mode: which thread calls rt_complete_fn.
+ *
+ * RT_COMPLETION_INLINE (the default, and the ABI v3 behaviour): the
+ * execution thread calls it after each step, before it takes the next
+ * ticket. A callback that is slow or blocks delays the next step by exactly
+ * the time it takes; that time is prev_callback_ns of the next step.
+ *
+ * RT_COMPLETION_DETACHED: a second engine thread calls it. The execution
+ * thread hands the finished ticket over and takes the next one at once, so
+ * no callback, however slow, delays a step. Callbacks are still delivered
+ * one at a time, in the order the steps finished, and a ticket is still
+ * marked done before its callback fires. The engine then runs two threads,
+ * and a caller that plans its thread budget must count both.
+ *
+ * The mode can be set only before the first plan is submitted (RT_BUSY
+ * afterwards), and DETACHED needs an engine created with a callback
+ * (RT_INVALID_ARGUMENT otherwise). rt_engine_destroy delivers every owed
+ * callback before it returns, in both modes.
+ *
+ * In both modes the contract on the callback is unchanged: it must not call
+ * any rt_* function, and it must not throw. A callback that throws has
+ * broken the contract; the engine does not unwind through itself: it latches
+ * the sticky fault ("completion: rt_complete_fn threw") and counts the
+ * callback as delivered. */
+#define RT_COMPLETION_INLINE 0u
+#define RT_COMPLETION_DETACHED 1u
+
+typedef struct rt_completion_stats {
+    uint32_t mode;             /* RT_COMPLETION_* */
+    uint32_t pending;          /* steps done whose callback has not returned yet */
+    uint32_t pending_max;      /* largest `pending` seen; the backlog is reported, not bounded */
+    uint32_t reserved;
+    uint64_t delivered;        /* callbacks that returned (or threw) */
+    uint64_t callback_ns;      /* sum of time inside rt_complete_fn; == rt_engine_timing.callback_ns */
+    uint64_t callback_max_ns;  /* longest single callback */
+    uint64_t last_ticket;      /* ticket of the most recent delivered callback; 0 = none */
+    uint64_t last_callback_ns; /* time that callback took */
+    uint64_t delivery_wait_ns; /* sum over callbacks of (callback entry - the step's done_ns) */
+} rt_completion_stats; /* 64 bytes */
+
+int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err);
+int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to
  * every throughput number: a tokens-per-second figure without its machine is
@@ -670,6 +720,7 @@ RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 376, "rt_step_detail layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
+RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_substrate) == 136, "rt_substrate layout");
 RT_STATIC_ASSERT(sizeof(rt_accel) == 128, "rt_accel layout");
 

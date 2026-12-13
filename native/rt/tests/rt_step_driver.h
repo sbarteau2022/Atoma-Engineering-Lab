@@ -205,8 +205,11 @@ using CollectFn = std::function<int32_t(rt_engine*, uint64_t, rt_step_result*, r
 
 class Driver {
 public:
+    // `cb` and `cb_ctx` replace the driver's own completion callback (a test
+    // that parks or breaks the callback passes its own); the default signals
+    // waiter().
     Driver(const Model& model, uint32_t page_tokens, uint32_t page_count, uint32_t snapshot_count,
-           uint32_t max_in_flight = 1)
+           uint32_t max_in_flight = 1, rt_complete_fn cb = nullptr, void* cb_ctx = nullptr)
         : model_(model), page_tokens_(page_tokens) {
         const rt_model_desc m = model_.desc();
         rt_pool_desc p{};
@@ -217,7 +220,8 @@ public:
         p.max_in_flight = max_in_flight;
         p.executor = RT_EXECUTOR_REFERENCE;
         rt_error err{};
-        engine_ = rt_engine_create(&m, &p, on_complete, &waiter_, &err);
+        engine_ = cb ? rt_engine_create(&m, &p, cb, cb_ctx, &err)
+                     : rt_engine_create(&m, &p, on_complete, &waiter_, &err);
         if (!engine_) die("rt_engine_create", err);
     }
     ~Driver() { rt_engine_destroy(engine_); }

@@ -254,42 +254,65 @@ rt_page_ref PagePool::restore(rt_host_ref host) {
 
 void PagePool::check(rt_page_ref page) const { (void)checked(page); }
 
+// pin() and unpin() run once per step over the whole block table, so they
+// allocate nothing: the per-page count of a call lives in Slot::tally (audit
+// F12; a hash map here was more than half of the engine shell's cost per step
+// at 32k context). Both are all-or-nothing: every ref and every count is
+// checked before one pin changes.
+void PagePool::clear_tally(const std::vector<rt_page_ref>& pages, uint32_t counted) noexcept {
+    for (uint32_t i = 0; i < counted; ++i) slots_[pages[i].index].tally = 0;
+}
+
 void PagePool::pin(const std::vector<rt_page_ref>& pages) {
-    std::unordered_map<uint32_t, uint32_t> adds;
-    for (uint32_t i = 0; i < pages.size(); ++i) {
+    const uint32_t n = uint32_t(pages.size());
+    for (uint32_t i = 0; i < n; ++i) {
         try {
             (void)checked(pages[i]);
         } catch (const Failure& f) {
+            clear_tally(pages, i);
             fail(f.status, "pin " + at(i) + f.what());
         }
-        ++adds[pages[i].index];
+        ++slots_[pages[i].index].tally;
     }
-    for (const auto& [index, n] : adds) {
-        if (slots_[index].pins > kGenMax - n) {
-            fail(RT_INTERNAL, "pin: pin count overflow on page " + std::to_string(index));
+    for (uint32_t i = 0; i < n; ++i) {
+        const Slot& s = slots_[pages[i].index];
+        if (s.pins > kGenMax - s.tally) {
+            clear_tally(pages, n);
+            fail(RT_INTERNAL, "pin: pin count overflow on page " + std::to_string(pages[i].index));
         }
     }
-    for (const auto& [index, n] : adds) slots_[index].pins += n;
+    for (uint32_t i = 0; i < n; ++i) {
+        Slot& s = slots_[pages[i].index];
+        s.pins += s.tally;  // the first mention of a page adds its whole count
+        s.tally = 0;        // later mentions add nothing
+    }
 }
 
 void PagePool::unpin(const std::vector<rt_page_ref>& pages) {
-    std::unordered_map<uint32_t, uint32_t> subs;
-    for (uint32_t i = 0; i < pages.size(); ++i) {
+    const uint32_t n = uint32_t(pages.size());
+    for (uint32_t i = 0; i < n; ++i) {
         try {
             (void)checked(pages[i]);
         } catch (const Failure& f) {
+            clear_tally(pages, i);
             fail(f.status, "unpin " + at(i) + f.what());
         }
-        ++subs[pages[i].index];
+        ++slots_[pages[i].index].tally;
     }
-    for (const auto& [index, n] : subs) {
-        if (slots_[index].pins < n) {
-            fail(RT_INVALID_ARGUMENT, "unpin: page " + std::to_string(index) + " has " +
-                                          std::to_string(slots_[index].pins) + " pins, unpinning " +
-                                          std::to_string(n));
+    for (uint32_t i = 0; i < n; ++i) {
+        const Slot& s = slots_[pages[i].index];
+        if (s.pins < s.tally) {
+            const uint32_t pins = s.pins, asked = s.tally;
+            clear_tally(pages, n);
+            fail(RT_INVALID_ARGUMENT, "unpin: page " + std::to_string(pages[i].index) + " has " +
+                                          std::to_string(pins) + " pins, unpinning " + std::to_string(asked));
         }
     }
-    for (const auto& [index, n] : subs) slots_[index].pins -= n;
+    for (uint32_t i = 0; i < n; ++i) {
+        Slot& s = slots_[pages[i].index];
+        s.pins -= s.tally;
+        s.tally = 0;
+    }
 }
 
 void PagePool::check_unpinned(rt_page_ref page) const {
@@ -398,6 +421,12 @@ void PagePool::debug_set_generation(uint32_t index, uint32_t generation) {
     if (index >= slots_.size() || slots_[index].allocated || slots_[index].retired)
         fail(RT_INVALID_ARGUMENT, "debug_set_generation: slot must exist and be free");
     slots_[index].generation = generation;
+}
+
+void PagePool::debug_lose_pins(uint32_t index) {
+    if (index >= slots_.size() || !slots_[index].allocated || slots_[index].pins == 0)
+        fail(RT_INVALID_ARGUMENT, "debug_lose_pins: slot must exist, be allocated and be pinned");
+    slots_[index].pins = 0;
 }
 
 void PagePool::debug_set_host_generation(uint32_t slot, uint32_t generation) {

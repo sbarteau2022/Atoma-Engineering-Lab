@@ -7,7 +7,7 @@
 
 use om_intel::{
     resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
-    REGISTRY,
+    ENGINE_COMPLETION, REGISTRY,
 };
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, Mixer, Origin, Position};
 use om_ir::substrate::{Accelerator, Backend, Substrate};
@@ -105,7 +105,7 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
         );
     }
 
-    let t = thread_plan(substrate);
+    let t = thread_plan(substrate, ENGINE_COMPLETION);
     let _ = writeln!(out, "\nthreads");
     let _ = writeln!(
         out,
