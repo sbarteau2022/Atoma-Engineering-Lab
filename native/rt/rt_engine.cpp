@@ -14,9 +14,14 @@
 //    the plan names is pinned for the duration (pinned slots cannot be freed,
 //    copied, spilled or restored over), and the Ticket object itself is only
 //    touched by the worker until `done` is set under the mutex.
-//  - The completion callback is invoked by the worker after releasing the
-//    mutex, so a callback that (illegally) re-entered the engine, or a caller
-//    collecting from another thread, cannot deadlock against it.
+//  - The completion callback is never invoked while the mutex is held, so a
+//    callback that (illegally) re-entered the engine, or a caller collecting
+//    from another thread, cannot deadlock against it. Which thread invokes it
+//    is the completion mode (rt_engine_completion_set): the worker itself,
+//    between two steps (RT_COMPLETION_INLINE, the ABI v3 behaviour and the
+//    default), or a second thread that the worker hands finished tickets to
+//    (RT_COMPLETION_DETACHED), so that no callback can delay a step. The
+//    second thread exists only while that mode is set.
 //
 // Failure rules (ONE_MIND.md R-rule "fail loud")
 //  - No catch block drops a message. A failure inside a step is stored on the
@@ -38,6 +43,9 @@
 #include "rt_plan_validator.h"
 #include "rt_sha256.h"
 #include "rt_snapshot_store.h"
+#ifdef RT_TESTING
+#include "rt_testing.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -232,7 +240,21 @@ struct rt_engine {
     rt_engine_timing timing{};  // running totals; now_ns filled on read
     std::string fault;          // first broken invariant; empty on a healthy engine
 
-    std::thread worker;  // started last, joined by rt_engine_destroy
+    // Completion delivery. All guarded by `mu` except the two thread objects,
+    // which rt_engine_completion_set serialises with `mode_mu`.
+    struct Owed {
+        uint64_t ticket;
+        uint64_t done_ns;
+    };
+    uint32_t completion_mode = RT_COMPLETION_INLINE;
+    std::condition_variable ccv;
+    std::deque<Owed> owed;         // DETACHED: finished tickets awaiting their callback, in order
+    bool completer_stop = false;
+    rt_completion_stats cstats{};  // mode filled on read
+    std::mutex mode_mu;
+
+    std::thread worker;     // started last, joined by rt_engine_destroy
+    std::thread completer;  // runs only in RT_COMPLETION_DETACHED
 
     rt_engine(const rt_model_desc& m, const rt_pool_desc& p, rt_complete_fn cb, void* c,
               const rt_weights_desc* weights = nullptr)
@@ -257,8 +279,8 @@ struct rt_engine {
 
     ~rt_engine() {
         // rt_engine_destroy joins first; this is a backstop for any path that
-        // deletes an engine whose worker is still running.
-        stop_worker();
+        // deletes an engine whose threads are still running.
+        stop_threads();
     }
 
     uint64_t now_ns() const noexcept {
@@ -279,25 +301,97 @@ struct rt_engine {
         }
     }
 
-    void stop_worker() noexcept {
+    // The worker drains the queue and exits; only then is the completer told
+    // to stop, so it delivers every callback the worker handed it first.
+    void stop_threads() noexcept {
         {
             std::lock_guard<std::mutex> lk(mu);
             shutting_down = true;
         }
         cv.notify_all();
         if (worker.joinable()) worker.join();
+        stop_completer();
+    }
+
+    void stop_completer() noexcept {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            completer_stop = true;
+        }
+        ccv.notify_all();
+        if (completer.joinable()) completer.join();
+    }
+
+    // Calls rt_complete_fn for one finished ticket and returns the engine-clock
+    // stamps around it. Never called with `mu` held. The callback is C and must
+    // not throw; one that does has broken the ABI contract, and the engine
+    // neither unwinds through its own threads nor drops what was thrown.
+    struct CallbackTime {
+        uint64_t entry_ns;
+        uint64_t took_ns;
+    };
+    CallbackTime invoke_callback(uint64_t id) noexcept {
+        const uint64_t entry = now_ns();
+        try {
+            on_complete(ctx, id);
+        } catch (...) {
+            std::string text;
+            try {
+                text = Diag("completion: rt_complete_fn threw; the callback must not throw")
+                           .kv("ticket", id)
+                           .kv("cause", current_exception_text())
+                           .str();
+            } catch (...) {
+            }
+            std::lock_guard<std::mutex> lk(mu);
+            set_fault_locked(text.empty() ? std::string("completion: rt_complete_fn threw") : text);
+        }
+        return CallbackTime{entry, now_ns() - entry};
+    }
+
+    // Books one returned callback. Caller holds `mu`.
+    void record_callback_locked(uint64_t id, uint64_t done_ns, CallbackTime c) noexcept {
+        timing.callback_ns += c.took_ns;
+        cstats.callback_ns += c.took_ns;
+        cstats.callback_max_ns = std::max(cstats.callback_max_ns, c.took_ns);
+        cstats.last_ticket = id;
+        cstats.last_callback_ns = c.took_ns;
+        cstats.delivery_wait_ns += c.entry_ns - done_ns;
+        ++cstats.delivered;
+        --cstats.pending;
+    }
+
+    void completer_loop() noexcept {
+        for (;;) {
+            Owed o{};
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                ccv.wait(lk, [this] { return !owed.empty() || completer_stop; });
+                if (owed.empty()) return;  // stopping and every owed callback delivered
+                o = owed.front();
+                owed.pop_front();
+            }
+            const CallbackTime c = invoke_callback(o.ticket);
+            std::lock_guard<std::mutex> lk(mu);
+            record_callback_locked(o.ticket, o.done_ns, c);
+        }
     }
 
     void worker_loop() noexcept {
         uint64_t prev_id = 0;       // last ticket this worker ran
         uint64_t prev_done_ns = 0;  // its done_ns
-        uint64_t prev_cb_ns = 0;    // time its completion callback took
+        uint64_t prev_cb_ns = 0;    // time this thread spent in its completion callback
+        bool cb_ran = false;        // an inline callback returned and is not booked yet
+        CallbackTime cb{};
         for (;;) {
             uint64_t id = 0;
             Ticket* t = nullptr;
             {
                 std::unique_lock<std::mutex> lk(mu);
-                timing.callback_ns += prev_cb_ns;
+                if (cb_ran) {
+                    record_callback_locked(prev_id, prev_done_ns, cb);
+                    cb_ran = false;
+                }
                 cv.wait(lk, [this] { return !queue.empty() || shutting_down; });
                 if (queue.empty()) return;  // shutting down and fully drained
                 id = queue.front();
@@ -327,6 +421,7 @@ struct rt_engine {
 
             // --- Unlocked: only this thread touches *t until done is set. ---
             run_ticket(id, *t);
+            bool hand_over = false;  // the completion thread delivers this ticket's callback
 
             {
                 std::lock_guard<std::mutex> lk(mu);
@@ -350,14 +445,33 @@ struct rt_engine {
                 timing.receipt_ns += t->receipt_ns;
                 prev_id = id;
                 prev_done_ns = t->done_ns;
+                if (on_complete) {
+                    ++cstats.pending;
+                    cstats.pending_max = std::max(cstats.pending_max, cstats.pending);
+                    if (completion_mode == RT_COMPLETION_DETACHED) {
+                        try {
+                            owed.push_back(Owed{id, prev_done_ns});
+                            hand_over = true;
+                        } catch (...) {
+                            // Out of host memory for the hand-over. The callback is
+                            // still owed, so this thread delivers it below, and the
+                            // engine is faulted: the mode's promise no longer holds.
+                            set_fault_locked("worker: could not queue the completion callback for the "
+                                             "completion thread (out of host memory); delivered on the "
+                                             "execution thread");
+                        }
+                    }
+                }
             }
             // `t` may be collected and erased from here on: do not touch it.
             // Never invoke the callback while holding the mutex.
             prev_cb_ns = 0;
-            if (on_complete) {
-                const uint64_t cb_start = now_ns();
-                on_complete(ctx, id);
-                prev_cb_ns = now_ns() - cb_start;
+            if (hand_over) {
+                ccv.notify_one();
+            } else if (on_complete) {
+                cb = invoke_callback(id);
+                prev_cb_ns = cb.took_ns;
+                cb_ran = true;
             }
         }
     }
@@ -538,6 +652,11 @@ int32_t null_arg(rt_error* err, const char* site, const char* arg) noexcept {
 template <typename Ref>
 void sort_unique(std::vector<Ref>& v) {
     auto key = [](const Ref& r) { return (uint64_t(r.index) << 32) | r.generation; };
+    // A decode loop's block table is usually ascending already; then there is
+    // nothing to sort and nothing to drop (audit F12).
+    if (std::adjacent_find(v.begin(), v.end(),
+                           [&](const Ref& a, const Ref& b) { return key(a) >= key(b); }) == v.end())
+        return;
     std::sort(v.begin(), v.end(), [&](const Ref& a, const Ref& b) { return key(a) < key(b); });
     v.erase(std::unique(v.begin(), v.end(),
                         [&](const Ref& a, const Ref& b) { return key(a) == key(b); }),
@@ -551,7 +670,8 @@ extern "C" {
 uint32_t rt_abi_version(void) { return RT_ABI_VERSION; }
 
 uint32_t rt_abi_extensions(void) {
-    return RT_EXT_STEP_DETAIL | RT_EXT_ENGINE_TIMING | RT_EXT_FAULT | RT_EXT_SUBSTRATE | RT_EXT_ACCEL;
+    return RT_EXT_STEP_DETAIL | RT_EXT_ENGINE_TIMING | RT_EXT_FAULT | RT_EXT_SUBSTRATE | RT_EXT_ACCEL |
+           RT_EXT_COMPLETION;
 }
 
 const char* rt_version(void) { return "rt-engine 0.2.0 (PROPOSED; one-mind intake IR-A-ENG-01)"; }
@@ -597,8 +717,9 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
 void rt_engine_destroy(rt_engine* engine) {
     if (!engine) return;
     // The worker drains already-queued tickets (their callbacks still fire),
-    // then exits; uncollected tickets are dropped with the engine.
-    engine->stop_worker();
+    // then exits, and the completion thread (if any) delivers every callback
+    // it was handed; uncollected tickets are dropped with the engine.
+    engine->stop_threads();
     // A failure nobody collected must not vanish with the engine.
     for (const auto& kv : engine->tickets) {
         const Ticket& t = kv.second;
@@ -683,6 +804,87 @@ int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out) {
     }
     return RT_OK;
 }
+
+int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err) {
+    static const char kSite[] = "rt_engine_completion_set";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (mode != RT_COMPLETION_INLINE && mode != RT_COMPLETION_DETACHED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: unknown completion mode")
+                                              .kv("got", mode)
+                                              .kv("known", "0=INLINE,1=DETACHED"));
+        // One mode change at a time: the thread object is started and joined
+        // outside `mu`.
+        std::lock_guard<std::mutex> one(engine->mode_mu);
+        std::thread retired;
+        {
+            std::lock_guard<std::mutex> lk(engine->mu);
+            if (engine->shutting_down) rt::fail(RT_SHUTDOWN, "engine is shutting down");
+            if (engine->submitted != 0)
+                rt::fail(RT_BUSY, Diag("the completion mode is fixed once a plan has been submitted")
+                                      .kv("submitted", engine->submitted)
+                                      .kv("mode", engine->completion_mode)
+                                      .kv("asked", mode));
+            if (mode == RT_COMPLETION_DETACHED && !engine->on_complete)
+                rt::fail(RT_INVALID_ARGUMENT,
+                         "mode: RT_COMPLETION_DETACHED needs an engine created with rt_complete_fn; "
+                         "this one has none, so there is nothing to deliver");
+            if (mode == engine->completion_mode) return;
+            if (mode == RT_COMPLETION_DETACHED) {
+                engine->completer_stop = false;
+                engine->completer = std::thread([engine] { engine->completer_loop(); });
+            } else {
+                engine->completer_stop = true;
+                retired = std::move(engine->completer);
+            }
+            engine->completion_mode = mode;
+        }
+        if (retired.joinable()) {
+            engine->ccv.notify_all();
+            retired.join();
+        }
+    });
+}
+
+int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_completion_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        *out = engine->cstats;
+        out->mode = engine->completion_mode;
+    });
+}
+
+#ifdef RT_TESTING
+int32_t rt_testing_break(rt_engine* engine, uint32_t what, uint64_t* ticket, rt_error* err) {
+    static const char kSite[] = "rt_testing_break";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!ticket) return null_arg(err, kSite, "ticket");
+    return guarded(err, kSite, [&] {
+        if (what != RT_TESTING_BREAK_LOSE_PAGE_PIN && what != RT_TESTING_BREAK_DROP_QUEUED_TICKET)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("what: unknown break").kv("got", what).kv("known", "1,2"));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        // Every id still in `queue` is a ticket the worker has not taken.
+        for (const uint64_t id : engine->queue) {
+            auto it = engine->tickets.find(id);
+            if (it == engine->tickets.end()) continue;
+            if (what == RT_TESTING_BREAK_LOSE_PAGE_PIN) {
+                if (it->second.pinned_pages.empty()) continue;
+                engine->pages.debug_lose_pins(it->second.pinned_pages.front().index);
+            } else {
+                engine->tickets.erase(it);
+            }
+            *ticket = id;
+            return;
+        }
+        rt::fail(RT_NOT_READY, Diag("no queued ticket to break; hold the worker first")
+                                   .kv("what", what)
+                                   .kv("queued", engine->queue.size()));
+    });
+}
+#endif
 
 static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_plan* plan,
                            const rt_embed_ref* embeds, uint32_t embed_count, uint64_t* ticket,

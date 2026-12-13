@@ -7,7 +7,7 @@
 //! answer 501 and name the hole. The transport, limits and shutdown path are
 //! real.
 
-use om_intel::{thread_plan, Evidence, Purpose, RuleId};
+use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_server::{intel, serve, EngineHandle, ServerConfig};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -214,7 +214,7 @@ fn main() -> ExitCode {
     };
     let (threads, source) = match edge_threads {
         EdgeThreads::Auto => (
-            thread_plan(&machine).edge_threads,
+            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
             format!("{} {}", RuleId::T1, Evidence::Designed.name()),
         ),
         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),

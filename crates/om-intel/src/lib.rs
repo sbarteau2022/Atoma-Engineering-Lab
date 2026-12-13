@@ -36,7 +36,7 @@ pub mod rule;
 pub use registry::{KernelClass, KernelSet, KernelSetId, SubstrateClass, REGISTRY};
 pub use resolve::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
-    Activation, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value,
-    ValueKind, PAGE_TOKENS,
+    Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan,
+    Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS,
 };
 pub use rule::{Evidence, RuleId};

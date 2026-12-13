@@ -30,9 +30,11 @@ if [ "$(uname -s)" = Darwin ]; then sub+=(native/rt/rt_accel_metal.mm -fobjc-arc
     echo "compiler: $("$CXX" --version | head -1)  flags: -O2"
     "$OUT_DIR/test_substrate" | grep -E '^  (substrate|accel) '
     for round in 1 2 3; do
-        for ctx in 0 1024 8192 32768; do
-            printf 'round=%s ' "$round"
-            "$OUT_DIR/probe_step_timeline" "$ctx" 16 200
+        for mode in inline detached; do
+            for ctx in 0 1024 8192 32768; do
+                printf 'round=%s ' "$round"
+                "$OUT_DIR/probe_step_timeline" "$ctx" 16 200 "$mode"
+            done
         done
     done
 } | tee "$EVID/$TAG.txt"

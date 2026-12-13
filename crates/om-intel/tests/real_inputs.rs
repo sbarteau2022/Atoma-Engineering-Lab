@@ -12,7 +12,8 @@
 
 use om_intel::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
-    Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId, Style, PAGE_TOKENS,
+    Completion, Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId, Style,
+    PAGE_TOKENS,
 };
 use om_ir::model::{Dtype, LayerKind};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
@@ -441,10 +442,28 @@ fn a_substrate_class_with_no_parity_receipt_gets_no_kernel() {
 
 #[test]
 fn threads_follow_the_core_count_and_never_reach_zero() {
-    assert_eq!(thread_plan(&m1()).edge_threads, 6);
-    assert_eq!(thread_plan(&cloud_x86()).edge_threads, 2);
+    assert_eq!(thread_plan(&m1(), Completion::Inline).edge_threads, 6);
+    assert_eq!(
+        thread_plan(&cloud_x86(), Completion::Inline).edge_threads,
+        2
+    );
     // Not a measured machine: the floor of the rule needs two cores or fewer.
     let mut two = cloud_x86();
     two.logical_cores = 2;
-    assert_eq!(thread_plan(&two).edge_threads, 1);
+    assert_eq!(thread_plan(&two, Completion::Inline).edge_threads, 1);
+}
+
+/// A detached completion mode is a second engine thread (`rt_abi.h`,
+/// `RT_COMPLETION_DETACHED`), and the edge gives up one more core for it.
+#[test]
+fn a_detached_completion_thread_is_counted() {
+    let inline = thread_plan(&m1(), Completion::Inline);
+    let detached = thread_plan(&m1(), Completion::Detached);
+    assert_eq!((inline.engine_threads, detached.engine_threads), (1, 2));
+    assert_eq!((inline.edge_threads, detached.edge_threads), (6, 5));
+    assert_eq!(om_intel::ENGINE_COMPLETION, Completion::Inline);
+    // The header states the same two modes, in the same order.
+    let header = include_str!("../../../native/rt/rt_abi.h");
+    assert!(header.contains("#define RT_COMPLETION_INLINE 0u"));
+    assert!(header.contains("#define RT_COMPLETION_DETACHED 1u"));
 }

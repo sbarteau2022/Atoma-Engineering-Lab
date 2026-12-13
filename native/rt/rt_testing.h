@@ -1,0 +1,46 @@
+// Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+// No source counterpart.
+//
+// Test-only entry points of the engine. They exist in a build with
+// -DRT_TESTING and in no other: a production engine has no way to break its
+// own invariants on request.
+//
+// Why they exist (audit finding F11). The sticky engine fault is latched when
+// an internal invariant breaks. Nothing a caller can legitimately do reaches
+// those paths, so without these hooks they were reviewed and never run. Each
+// hook corrupts one piece of real bookkeeping; the engine then meets the
+// corruption on its normal path and must latch, refuse and report. A hook
+// never writes the fault itself.
+#ifndef RT_TESTING_H
+#define RT_TESTING_H
+
+#ifdef RT_TESTING
+
+#include "rt_abi.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Forget the pins of the first page pinned by the oldest ticket that is
+ * queued and has not started. When that ticket's step ends, the unpin fails
+ * ("worker: unpin failed after the step"). */
+#define RT_TESTING_BREAK_LOSE_PAGE_PIN 1u
+/* Erase the oldest queued, not started ticket from the ticket map and leave
+ * its id in the queue. The worker then finds a queued ticket that does not
+ * exist ("worker: queued ticket is missing from the ticket map"). The
+ * erased ticket's pins and its in-flight slot are lost, as they would be. */
+#define RT_TESTING_BREAK_DROP_QUEUED_TICKET 2u
+
+/* Applies one break. RT_INVALID_ARGUMENT for an unknown `what`; RT_NOT_READY
+ * when no queued, not started ticket exists (hold the worker first: park the
+ * completion callback of an earlier ticket, in inline completion mode). On
+ * success *ticket is the ticket that was broken. */
+int32_t rt_testing_break(rt_engine* engine, uint32_t what, uint64_t* ticket, rt_error* err);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RT_TESTING */
+#endif /* RT_TESTING_H */

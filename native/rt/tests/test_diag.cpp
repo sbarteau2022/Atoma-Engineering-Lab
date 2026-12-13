@@ -308,4 +308,57 @@ RT_TEST(bf16_without_a_backend_is_refused_not_downgraded) {
 }
 #endif
 
+// pin() and unpin() keep their per-call count in the page slots (audit F12),
+// so a call that is refused part-way must leave neither a pin nor a count
+// behind. Each refusal below is followed by calls that would come out wrong
+// if it had.
+RT_TEST(pin_and_unpin_are_all_or_nothing) {
+    rt::PagePool pool(4, 0, 16, false);
+    const std::vector<rt_page_ref> pg = pool.alloc(3);
+    const rt_page_ref a = pg[0], b = pg[1], c = pg[2];
+    rt_page_ref stale = c;
+    stale.generation += 1;
+
+    // A page named twice is pinned twice.
+    pool.pin({a, a, b});
+    CHECK(pool.pinned_count() == 2);
+    CHECK_FAILS(pool.free(&b, 1), RT_BUSY);
+    pool.unpin({b});
+    pool.free(&b, 1);
+    pool.unpin({a});
+    CHECK_FAILS(pool.free(&a, 1), RT_BUSY);  // one of the two pins is left
+    pool.unpin({a});
+    CHECK(pool.pinned_count() == 0);
+
+    // Refused at the third ref: the first two were counted and must be forgotten.
+    CHECK_FAILS(pool.pin({a, a, stale}), RT_STALE_REF);
+    CHECK(pool.pinned_count() == 0);
+    pool.pin({a});  // would add 3 if the count of the refused call had stayed
+    pool.unpin({a});
+    try {
+        pool.unpin({a});
+        CHECK(false);
+    } catch (const rt::Failure& f) {
+        CHECK(f.status == RT_INVALID_ARGUMENT);
+        CHECK(std::string(f.what()) == "unpin: page " + std::to_string(a.index) + " has 0 pins, unpinning 1");
+    }
+
+    // Unpinning more than is pinned changes nothing, on any page of the call.
+    pool.pin({a, c});
+    try {
+        pool.unpin({c, a, a});
+        CHECK(false);
+    } catch (const rt::Failure& f) {
+        CHECK(std::string(f.what()) == "unpin: page " + std::to_string(a.index) + " has 1 pins, unpinning 2");
+    }
+    CHECK(pool.pinned_count() == 2);
+    CHECK_FAILS(pool.unpin({c, stale}), RT_STALE_REF);
+    CHECK(pool.pinned_count() == 2);
+    pool.unpin({a, c});
+    CHECK(pool.pinned_count() == 0);
+    const rt_page_ref both[2] = {a, c};
+    pool.free(both, 2);
+    CHECK(pool.free_count() == 4);
+}
+
 int main() { return rt_test::run_all(); }

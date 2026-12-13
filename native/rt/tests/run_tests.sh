@@ -10,7 +10,7 @@ OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/rt-tests}
 mkdir -p "$OUT_DIR"
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_substrate)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate)
 
 sources_for() {
     case "$1" in
@@ -23,7 +23,7 @@ sources_for() {
         test_engine)
             echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
         test_position) echo "rt_position.cpp" ;;
-        test_diag)
+        test_diag | test_completion | test_fault)
             echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
         test_substrate) echo "rt_substrate.cpp" ;;
         test_rope_tppe_ab)

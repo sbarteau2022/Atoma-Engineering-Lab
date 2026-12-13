@@ -85,12 +85,20 @@ public:
     // without ~2^32 alloc/free cycles. RT_INVALID_ARGUMENT otherwise.
     void debug_set_generation(uint32_t index, uint32_t generation);
     void debug_set_host_generation(uint32_t slot, uint32_t generation);
+    // Test-only: forget every pin on one allocated device page, as if the pin
+    // accounting had been corrupted. The engine's unpin after the step then
+    // fails, which is the broken invariant the sticky engine fault exists
+    // for (rt_testing.h). RT_INVALID_ARGUMENT unless the page is pinned.
+    void debug_lose_pins(uint32_t index);
 #endif
 
 private:
     struct Slot {
         uint32_t generation = 0;
         uint32_t pins = 0;
+        // Scratch for pin()/unpin(): how often the call in progress names this
+        // page. Zero outside those two calls, on every path out of them.
+        uint32_t tally = 0;
         bool allocated = false;
         bool retired = false;
 #ifndef RT_HAVE_MLX_EXECUTOR
@@ -105,6 +113,7 @@ private:
     };
     Slot& checked(rt_page_ref page);
     const Slot& checked(rt_page_ref page) const;
+    void clear_tally(const std::vector<rt_page_ref>& pages, uint32_t counted) noexcept;
 
     uint64_t page_floats_;
     bool use_bf16_ = false;
