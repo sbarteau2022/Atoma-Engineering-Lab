@@ -19,8 +19,8 @@ Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary trans
 Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle, and the PR-M1-1 sitting on this M1: STREAM bandwidth (R-014), the Metal 4.1 tensor-ops probe (R-015), the discovery parity re-run (R-016), and the weights digests of both Qwen3.5-0.8B checkpoints (R-017). None is a model throughput number, and no performance claim about this system exists yet. PR-M1-1 was written before that sitting and run once. A review of the draft found three problems, fixed in the text before it was committed. A review of the sitting accepted the four rows.
 
 ```sh
-cargo test --workspace                      # 910 tests, 19 more ignored without the tokenizer files (server edge, hardware probe, resolver, model discovery, transducer, harness, regulator)
-OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test --workspace -- --include-ignored   # 929; files on branch fixtures/qwen35-tokenizer
+cargo test --workspace                      # 914 tests, 19 more ignored without the tokenizer files (server edge, hardware probe, resolver, model discovery, transducer, harness, regulator)
+OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test --workspace -- --include-ignored   # 933; files on branch fixtures/qwen35-tokenizer
 cargo run -p om-server -- intel             # identify this machine and print what is resolved for it
 cargo run -p om-server -- intel --model ~/models/Qwen3.5-0.8B-8bit --purpose verify --context 8192 \
     --device-budget 4GiB --working-reserve 512MiB   # read a checkpoint and print the plan for it

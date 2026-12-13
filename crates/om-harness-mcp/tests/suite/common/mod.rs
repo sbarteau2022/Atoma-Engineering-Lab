@@ -53,20 +53,23 @@ pub fn server_path() -> PathBuf {
     PATH.get_or_init(build_server).clone()
 }
 
+/// The cargo profile directory a test executable was built into: the nearest
+/// directory above it that cargo marks as one. It holds `.fingerprint`, or it
+/// sits directly under the target root (which holds `CACHEDIR.TAG`). The
+/// number of levels between it and the executable is not fixed: older cargo
+/// puts tests in `<profile>/deps/`, cargo 1.100 in
+/// `<profile>/build/<package>/<hash>/out/`. Reading the profile from a fixed
+/// depth failed every test of this suite on that cargo.
+pub fn profile_dir_of(exe: &Path) -> Option<&Path> {
+    exe.ancestors().skip(1).find(|d| {
+        d.join(".fingerprint").is_dir()
+            || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
+    })
+}
+
 fn build_server() -> PathBuf {
     let exe = std::env::current_exe().expect("test server: the test's own path is unknown");
-    // The profile directory is the nearest directory above the test that
-    // cargo marks as one: it holds `.fingerprint`, or it sits directly under
-    // the target root (which holds `CACHEDIR.TAG`). The number of levels
-    // between it and the test executable is not fixed: older cargo puts tests
-    // in <profile>/deps/, newer cargo in <profile>/build/<package>/<hash>/out/.
-    let profile_dir = exe
-        .ancestors()
-        .skip(1)
-        .find(|d| {
-            d.join(".fingerprint").is_dir()
-                || d.parent().is_some_and(|t| t.join("CACHEDIR.TAG").is_file())
-        })
+    let profile_dir = profile_dir_of(&exe)
         .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()));
     let profile = profile_dir
         .file_name()
@@ -421,4 +424,72 @@ pub fn process_executor(dir: &Path) -> ProcessExecutor {
 pub fn run(engine: &Engine, plan: &Plan, dir: &Path, name: &str) -> RunReport {
     let mut store = store(dir, name);
     engine.run(plan, &mut store).unwrap()
+}
+
+/// The layouts `profile_dir_of` must read, built as real directories.
+mod profile_dir_tests {
+    use super::{profile_dir_of, TempDir};
+    use std::fs;
+
+    fn layout(tag: &str, marker: &str, exe: &str) -> (TempDir, std::path::PathBuf) {
+        let root = TempDir::new(tag);
+        let exe = root.path().join(exe);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"").unwrap();
+        let marker = root.path().join(marker);
+        if marker.extension().is_some() || marker.ends_with("CACHEDIR.TAG") {
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            fs::write(&marker, b"").unwrap();
+        } else {
+            fs::create_dir_all(&marker).unwrap();
+        }
+        (root, exe)
+    }
+
+    #[test]
+    fn the_profile_is_found_at_the_older_depth_by_its_fingerprint_directory() {
+        let (root, exe) = layout("pd-old", "t/debug/.fingerprint", "t/debug/deps/suite-1");
+        assert_eq!(
+            profile_dir_of(&exe),
+            Some(root.path().join("t/debug").as_path())
+        );
+    }
+
+    #[test]
+    fn the_profile_is_found_at_the_cargo_1_100_depth_by_the_target_root_tag() {
+        let (root, exe) = layout(
+            "pd-new",
+            "t/CACHEDIR.TAG",
+            "t/debug/build/om-harness-mcp/ed22d8bd799efaf7/out/suite-1",
+        );
+        assert_eq!(
+            profile_dir_of(&exe),
+            Some(root.path().join("t/debug").as_path())
+        );
+    }
+
+    #[test]
+    fn a_custom_profile_under_a_target_triple_is_found_by_its_fingerprint_directory() {
+        let (root, exe) = layout(
+            "pd-triple",
+            "t/aarch64-apple-darwin/bench/.fingerprint",
+            "t/aarch64-apple-darwin/bench/deps/suite-1",
+        );
+        assert_eq!(
+            profile_dir_of(&exe),
+            Some(root.path().join("t/aarch64-apple-darwin/bench").as_path())
+        );
+    }
+
+    #[test]
+    fn a_path_with_no_cargo_marker_above_it_has_no_profile() {
+        let root = TempDir::new("pd-none");
+        let exe = root.path().join("a/b/c/suite-1");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"").unwrap();
+        // Only this tree is asserted on: nothing is claimed about the
+        // directories above the temporary root.
+        let inside = profile_dir_of(&exe).is_some_and(|p| p.starts_with(root.path()));
+        assert!(!inside);
+    }
 }
