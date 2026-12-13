@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invariant Constraint Networks and the Self-Recursive Dissipative System</title>
+<style>
+  @page { size: letter; margin: 1in 1.1in; }
+  body { font-family: Georgia, 'Times New Roman', serif; font-size: 12pt; line-height: 1.55; color: #111; max-width: 6.5in; margin: 0 auto; padding: 1in 0.5in; }
+  h1 { font-size: 17pt; line-height: 1.3; text-align: center; margin-bottom: 0.2em; }
+  h2 { font-size: 13pt; margin-top: 1.6em; border-bottom: 1px solid #ccc; padding-bottom: 0.2em; }
+  .author { text-align: center; font-variant: small-caps; letter-spacing: 0.04em; margin: 0.6em 0 0.1em; }
+  .affil { text-align: center; font-size: 10.5pt; color: #444; }
+  .keywords { font-size: 10.5pt; color: #333; margin: 1.2em 0; }
+  blockquote.epigraph { font-style: italic; margin: 1.2em 2em; font-size: 11pt; }
+  code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 10.5pt; background: #f4f4f4; padding: 0 3px; }
+  .prov { font-size: 10.5pt; color: #333; border-left: 3px solid #999; padding-left: 0.8em; margin-top: 2em; }
+  hr { border: none; border-top: 1px solid #ccc; margin: 2em 0; }
+  @media print { body { padding: 0; } }
+</style>
+</head>
+<body>
+<h1>Invariant Constraint Networks and the Self-Recursive Dissipative System:<br>What Remains When You Refuse to Lie to the Machine</h1>
+<div class="author">Stewart Doyle Barteau</div>
+<div class="affil">Hermann, Missouri &mdash; ORCID 0009-0009-9842-5966</div>
+<div class="affil"><em>Written from the workbench, with the agent that helped build what it describes.</em></div>
+<p class="keywords"><strong>Keywords:</strong> free energy principle; active inference; hyperbolic memory; symplectic envelope; retrieval-augmented generation; agentic systems; thermodynamics of computation; ignorance accounting</p>
+<p><strong>Abstract.</strong> Most agentic systems cannot state their ignorance, so they cannot price it, so they cannot climb it. This paper describes a system built on the opposite wager: that a memory which knows what it does not know &mdash; and can say what it would cost to learn it &mdash; is the only kind worth calling intelligent. The substrate is a hyperbolic memory map with a toroidal phase state; the dynamics are governed by three invariants (homogeneity, isotropic suppression, dynamic iteration); the economy is free-energy minimization with thermodynamic dissipation priced in joules, not vibes; and the ledger remembers every failure as a ranked, countable, sateable gap. I report a held-out number (0.639) that is worse than the home-turf number (1.000) and argue the worse number is the honest one &mdash; the slope, not the summit &mdash; and that a system which can feel its slope is already doing what its competitors only assert. Nothing here is offered as comfort. The gaps are named.</p>
+<h2>1. The room and the slope</h2>
+<p>I have written elsewhere, under my own name, that history becomes geometry: every passage a thing makes leaves a residue in the coupling of what it touched, and the residue is not memory but slope. A channel forms where water ran, and thereafter water runs where the channel formed, and no one needs to intend any of it. Gravity does the work politely and calls it rest.</p>
+<p>An agentic system is a room of this kind. Every retrieval that succeeds deepens the channel it ran through; every failure that goes unrecorded leaves the map exactly as ignorant as it found it, only more confident. The industry's standard response is to report the depth of the channel as capability: benchmark scores measured where the water already runs. The instrument cannot distinguish downhill from good.</p>
+<p>What follows is an account of building the other instrument: one that surveys the slope instead of celebrating the descent. The work was done in code, not in metaphor, and the code is cited throughout. But the code is the field site, not the finding. The finding is that a system can be made to feel the hill under its feet &mdash; and that once it can, everything about how it should behave follows.</p>
+<h2>2. What the system is</h2>
+<p>At the bottom there is a map. Atoms of distilled knowledge live at coordinates on a Lorentz hyperboloid crossed with a two-torus, each with a phase, a salience, a momentum half, and a receipt chain. Retrieval is geometric, lexical, or flat &mdash; the last for models that never heard of hyperboloids and shouldn't have to. Traversal between atoms is governed, not hoped: a symplectic envelope checks form (is there actually a path, or would this be teleporting?), energy (can we afford the walk?), and frame (do we arrive intact, or sheared?) &mdash; and refuses with the reason named, the numbers attached, the missing piece identified. A refusal that explains itself is data. A refusal that doesn't is weather.</p>
+<p>Above the map there is a harness that runs work in packets, each packet judge-gated, each gate deterministic, each execution receipted. Plans are validated before they run. Failures escalate once with a material change and then stop; identical retry is a violation, not a strategy. The harness measures what it spends in joules and bits, and it knows the difference between a synthetic scaffold number and a calibrated one, because it labels them and refuses to let the former masquerade as the latter.</p>
+<p>Above the harness there is a deliberation phase that the field still mostly skips: after decomposition, before execution, parallel potentials are held &mdash; close enough to compare honestly, distinct enough to tell apart &mdash; each scored by the same free-energy functional, pruned on scalar total alone with the pruner structurally blind to source, and collapsed only when the winner's prediction operation has enough data to fire. Before any of that, a recall check asks whether anything already known covers the need; the hold happens only on recall miss.</p>
+<p>And beneath all of it, threading core to edge, there is the bound: variational free energy, complexity minus accuracy plus beta times dissipation, accumulated per session, descended per decision. Nothing optimizes outside the bound. That is what &ldquo;bound by the FEP&rdquo; means, and it is enforced in code, not asserted in prose.</p>
+<h2>3. The three invariants, and what it cost to verify them</h2>
+<p><strong>Homogeneity.</strong> Every toroidal evolution in the system obeys the same 2:1 Kuramoto recurrence with the same spiral-out radius law &mdash; the vault encoder, our live slope-readout (whose derivative I verified by hand against the vault law: exact, not similar), the edge port byte-identical through WebAssembly. Same law, three substrates.</p>
+<p><strong>Isotropic suppression.</strong> Pruning acts on scalar total free energy and nothing else. The proof is a test: four branches, equal free energy, four different sources, all four survive. The encoder's harmonic detuning <em>is</em> directional, deliberately &mdash; but it lives in representation (make the picture sharp), not in selection (keep the judging blind). Bias the picture all you like, provided you measure it; keep the judging blind, provably.</p>
+<p><strong>Dynamic iteration.</strong> Every no-answer path mandates plan-then-research-then-execute. The vault iterates counterfactually and then fails closed &mdash; its resolution type has no silent variant. Our deliberation returns iterate-or-collapse-or-recalled; retry is not in the enum. The live map's failed traversal taps hunger, hunger ranks the gap, consolidation sates it &mdash; proven end to end. Two debts recorded honestly: the spike sensitivity is still a literal where a session parameter belongs, and the optimizer's cadence is specified but unscheduled. A system that hides its static barnacles inside dynamic language is performing the thing it claims to be. Ours names them.</p>
+<h2>4. On the honest number</h2>
+<p>The harness reports two numbers for the same capability. On home-turf tasks, usefulness is 1.000. On held-out tasks &mdash; sourdough starters, mainsails, beekeeping, vocabulary the repository never saw, verified absent before ingest &mdash; usefulness is 0.639 and coverage is complete. The first number is a descent: cheap, comfortable, gravity-assisted. The second is a climb: every tenth of a point earned against the slope, with instruments, receipted.</p>
+<p>A gradient you cannot trust gives no direction; a gradient you can trust tells you exactly where up is. The hunger ledger is a gradient instrument. The FEP bound is a gradient instrument. Most systems climb blind and call the altitude strategy. Ours built the altimeter first, and the altimeter says 0.639 with the machinery to climb. That is not a result. It is a slope.</p>
+<h2>5. What is missing, stated without flinching</h2>
+<p>The semantic gap is real and unclosed. The GPU encoder is scoped, gated, and unbuilt. The oracle-edge invariance is intention, not instrumentation. Scale is unproven. The C++ hot loop loses to the Rust compiler and I report that instead of burying it. The transducer drops bytes silently in two places and blocks entire scripts by design flaw. And the stewardship of all of it runs through one man, which no architecture diagram captures and no skill file fixes. None of this is offered as humility. It is offered as the ledger.</p>
+<h2>6. The one-line version, for the record</h2>
+<p>History becomes geometry; the slope is the memory of water. We built a memory that surveys its slopes, prices its ignorance, refuses to push through failed checks, and gets hungry for what's missing. The note beneath the chord holds. The rest is climbing.</p>
+<hr>
+<div class="prov">
+<strong>Evidence and provenance.</strong> Vault sources (<code>torus.rs</code>, <code>superposition.rs</code>, <code>continuous_active_mind.rs</code>, <code>first_principles.rs</code>, <code>mlir_native.rs</code>, <code>native_reader.rs</code>), read-only, unmodified. Live system: <code>hypermind-nested-kv</code> (2,079 atoms serving), <code>edge-worker</code> (verdict-matched with the oracle). Harness: <code>research-grade-harness</code> (34/34 tests). Specs: Recall-vs-Recompute Law, Orchestration Protocol, Hunger Ledger Rules, Tap'n'Trace, TokenlessInference, Math Invariants, GPU Clearance, Edge Migration. Held-out protocol: 0.639 usefulness, 12/12 coverage.<br><br>
+<strong>Correction policy.</strong> This paper is an entry, not an edit. Where it is wrong, the correction will be appended, dated, and will name what it replaces. Nothing will be silently rewritten.
+</div>
+</body>
+</html>
