@@ -250,8 +250,14 @@ struct rt_engine {
     std::condition_variable ccv;
     std::deque<Owed> owed;         // DETACHED: finished tickets awaiting their callback, in order
     bool completer_stop = false;
+    bool completer_busy = false;   // the completer holds a popped ticket whose callback has not been booked
+    std::condition_variable idle_cv;  // the completer became idle (see worker_loop, hand-over fallback)
     rt_completion_stats cstats{};  // mode filled on read
     std::mutex mode_mu;
+#ifdef RT_TESTING
+    bool testing_fail_handover = false;  // rt_testing_fail_handover: the next hand-over cannot allocate
+    bool testing_hold_completer = false; // rt_testing_hold_completer: the completer takes nothing from `owed`
+#endif
 
     std::thread worker;     // started last, joined by rt_engine_destroy
     std::thread completer;  // runs only in RT_COMPLETION_DETACHED
@@ -287,13 +293,39 @@ struct rt_engine {
         return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - epoch).count());
     }
 
-    // Latches the first broken invariant. Caller holds `mu`.
+    // Latches the first broken invariant. Caller holds `mu`. A later fault does
+    // not replace the first (the first one is the cause the caller must see),
+    // but its text is not dropped either: it goes to stderr, as the failures
+    // nobody collected do at rt_engine_destroy.
+    static void note_later_fault(const char* what) noexcept {
+        std::fprintf(stderr, "rt_engine: a later fault was not latched; the first fault stands: %s\n", what);
+    }
     void set_fault_locked(const std::string& what) noexcept {
-        if (!fault.empty()) return;
+        if (!fault.empty()) {
+            note_later_fault(what.c_str());
+            return;
+        }
         try {
             fault = what;
         } catch (...) {
             // The latch itself must not be lost to an allocation failure.
+            try {
+                fault.assign("engine fault (text lost: out of host memory)");
+            } catch (...) {
+            }
+        }
+    }
+    // For a literal: building a std::string from it at the call site would
+    // allocate outside this function's protection, in the very handlers that
+    // run because an allocation failed.
+    void set_fault_locked(const char* what) noexcept {
+        if (!fault.empty()) {
+            note_later_fault(what);
+            return;
+        }
+        try {
+            fault.assign(what);
+        } catch (...) {
             try {
                 fault.assign("engine fault (text lost: out of host memory)");
             } catch (...) {
@@ -344,7 +376,11 @@ struct rt_engine {
             } catch (...) {
             }
             std::lock_guard<std::mutex> lk(mu);
-            set_fault_locked(text.empty() ? std::string("completion: rt_complete_fn threw") : text);
+            if (text.empty()) {
+                set_fault_locked("completion: rt_complete_fn threw");
+            } else {
+                set_fault_locked(text);
+            }
         }
         return CallbackTime{entry, now_ns() - entry};
     }
@@ -366,14 +402,24 @@ struct rt_engine {
             Owed o{};
             {
                 std::unique_lock<std::mutex> lk(mu);
-                ccv.wait(lk, [this] { return !owed.empty() || completer_stop; });
+                ccv.wait(lk, [this] {
+#ifdef RT_TESTING
+                    if (testing_hold_completer && !completer_stop) return false;
+#endif
+                    return !owed.empty() || completer_stop;
+                });
                 if (owed.empty()) return;  // stopping and every owed callback delivered
                 o = owed.front();
                 owed.pop_front();
+                completer_busy = true;
             }
             const CallbackTime c = invoke_callback(o.ticket);
-            std::lock_guard<std::mutex> lk(mu);
-            record_callback_locked(o.ticket, o.done_ns, c);
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                record_callback_locked(o.ticket, o.done_ns, c);
+                completer_busy = false;
+            }
+            idle_cv.notify_all();
         }
     }
 
@@ -422,6 +468,7 @@ struct rt_engine {
             // --- Unlocked: only this thread touches *t until done is set. ---
             run_ticket(id, *t);
             bool hand_over = false;  // the completion thread delivers this ticket's callback
+            bool handover_failed = false;  // DETACHED, but the hand-over could not allocate
 
             {
                 std::lock_guard<std::mutex> lk(mu);
@@ -450,15 +497,22 @@ struct rt_engine {
                     cstats.pending_max = std::max(cstats.pending_max, cstats.pending);
                     if (completion_mode == RT_COMPLETION_DETACHED) {
                         try {
+#ifdef RT_TESTING
+                            if (testing_fail_handover) {
+                                testing_fail_handover = false;
+                                throw std::bad_alloc();
+                            }
+#endif
                             owed.push_back(Owed{id, prev_done_ns});
                             hand_over = true;
                         } catch (...) {
                             // Out of host memory for the hand-over. The callback is
                             // still owed, so this thread delivers it below, and the
                             // engine is faulted: the mode's promise no longer holds.
+                            handover_failed = true;
                             set_fault_locked("worker: could not queue the completion callback for the "
-                                             "completion thread (out of host memory); delivered on the "
-                                             "execution thread");
+                                             "completion thread; delivered on the execution thread "
+                                             "(cause=out of host memory)");
                         }
                     }
                 }
@@ -469,6 +523,13 @@ struct rt_engine {
             if (hand_over) {
                 ccv.notify_one();
             } else if (on_complete) {
+                if (handover_failed) {
+                    // Callbacks stay one at a time and in step order: the
+                    // completion thread delivers what it was already handed
+                    // before this thread delivers this one.
+                    std::unique_lock<std::mutex> lk(mu);
+                    idle_cv.wait(lk, [this] { return owed.empty() && !completer_busy; });
+                }
                 cb = invoke_callback(id);
                 prev_cb_ns = cb.took_ns;
                 cb_ran = true;
@@ -491,10 +552,26 @@ struct rt_engine {
                            .str();
             } catch (...) {
             }
-            set_fault_locked(text.empty() ? std::string("worker: unpin failed after the step") : text);
+            if (text.empty()) {
+                set_fault_locked("worker: unpin failed after the step");
+            } else {
+                set_fault_locked(text);
+            }
             if (t.status == RT_OK) {
+                // The step says what went wrong in it, not what went wrong first
+                // in the engine: an earlier fault may already be latched.
                 t.status = RT_INTERNAL;
-                t.failure = fault;
+                try {
+                    // If even its own text could not be built, the step gets a fixed
+                    // literal for its own cause, never an earlier fault's text.
+                    if (text.empty()) {
+                        t.failure.assign("worker: unpin failed after the step");
+                    } else {
+                        t.failure = text;
+                    }
+                } catch (...) {
+                    t.failure.clear();  // collect reports a lost message, never success
+                }
             }
         }
     }
@@ -819,7 +896,8 @@ int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err
         std::thread retired;
         {
             std::lock_guard<std::mutex> lk(engine->mu);
-            if (engine->shutting_down) rt::fail(RT_SHUTDOWN, "engine is shutting down");
+            if (engine->shutting_down)
+                rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", mode));
             if (engine->submitted != 0)
                 rt::fail(RT_BUSY, Diag("the completion mode is fixed once a plan has been submitted")
                                       .kv("submitted", engine->submitted)
@@ -827,8 +905,10 @@ int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err
                                       .kv("asked", mode));
             if (mode == RT_COMPLETION_DETACHED && !engine->on_complete)
                 rt::fail(RT_INVALID_ARGUMENT,
-                         "mode: RT_COMPLETION_DETACHED needs an engine created with rt_complete_fn; "
-                         "this one has none, so there is nothing to deliver");
+                         Diag("mode: RT_COMPLETION_DETACHED needs an engine created with rt_complete_fn; "
+                              "this one has none, so there is nothing to deliver")
+                             .kv("asked", mode)
+                             .kv("on_complete", "NULL"));
             if (mode == engine->completion_mode) return;
             if (mode == RT_COMPLETION_DETACHED) {
                 engine->completer_stop = false;
@@ -883,6 +963,32 @@ int32_t rt_testing_break(rt_engine* engine, uint32_t what, uint64_t* ticket, rt_
                                    .kv("what", what)
                                    .kv("queued", engine->queue.size()));
     });
+}
+
+int32_t rt_testing_fail_handover(rt_engine* engine, rt_error* err) {
+    static const char kSite[] = "rt_testing_fail_handover";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->completion_mode != RT_COMPLETION_DETACHED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: there is no hand-over unless RT_COMPLETION_DETACHED")
+                                              .kv("mode", engine->completion_mode));
+        engine->testing_fail_handover = true;
+    });
+}
+
+int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* err) {
+    static const char kSite[] = "rt_testing_hold_completer";
+    if (!engine) return null_arg(err, kSite, "engine");
+    const int32_t st = guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->completion_mode != RT_COMPLETION_DETACHED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: there is no completion thread unless RT_COMPLETION_DETACHED")
+                                              .kv("mode", engine->completion_mode));
+        engine->testing_hold_completer = hold != 0;
+    });
+    if (st == RT_OK) engine->ccv.notify_all();
+    return st;
 }
 #endif
 

@@ -38,6 +38,25 @@ extern "C" {
  * success *ticket is the ticket that was broken. */
 int32_t rt_testing_break(rt_engine* engine, uint32_t what, uint64_t* ticket, rt_error* err);
 
+/* The next time the execution thread hands a finished ticket to the completion
+ * thread (RT_COMPLETION_DETACHED), the hand-over fails as it does when host
+ * memory is exhausted: the queue of owed callbacks cannot grow (std::bad_alloc
+ * from the real code path, before the real push). Nothing else is touched and
+ * nothing is written to the fault; the engine has to meet the failure on its
+ * normal path and fault itself. One-shot. RT_INVALID_ARGUMENT unless the
+ * engine is in RT_COMPLETION_DETACHED. */
+int32_t rt_testing_fail_handover(rt_engine* engine, rt_error* err);
+
+/* hold != 0: the completion thread stops taking tickets out of the owed queue
+ * (it stays idle, not inside a callback) until it is called again with
+ * hold == 0. Finished tickets then pile up in the queue with the completion
+ * thread idle, a state that otherwise lasts only an instant; it is what the
+ * hand-over fallback must wait out (owed empty AND the completion thread
+ * idle). Nothing else is touched; delivery after the release is the normal
+ * path. Stopping the engine overrides the hold. RT_INVALID_ARGUMENT unless the
+ * engine is in RT_COMPLETION_DETACHED. */
+int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* err);
+
 #ifdef __cplusplus
 }
 #endif
