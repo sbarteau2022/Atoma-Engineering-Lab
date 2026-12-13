@@ -1,0 +1,27 @@
+# Intake IR-A-ADAPT-01, stage I8. This crate is ours, not a source file. It
+# compiles the unchanged sandbox copies of src/rt/abi.rs and src/rt/discover.rs
+# beside the refactor (crates/om-discover, om-engine-sys, om-ir) and compares
+# the two on the same inputs. It is its own workspace: the repository's
+# workspace never builds it, and nothing in the workspace depends on it.
+[workspace]
+
+[package]
+name = "sandbox-discover-parity"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[features]
+# Declared so the source's `#[cfg(feature = "rt-engine")]` extern block is a
+# known cfg. Left off: no engine is linked here.
+rt-engine = []
+
+[dependencies]
+om-ir = { path = "../../../crates/om-ir" }
+om-engine-sys = { path = "../../../crates/om-engine-sys" }
+om-discover = { path = "../../../crates/om-discover" }
+serde_json = "1"
+sha2 = "0.10.9"

@@ -69,7 +69,10 @@ pub struct rt_error {
 
 impl Default for rt_error {
     fn default() -> Self {
-        Self { status: RT_OK, message: [0; 256] }
+        Self {
+            status: RT_OK,
+            message: [0; 256],
+        }
     }
 }
 
@@ -431,32 +434,167 @@ extern "C" {
         err: *mut rt_error,
     ) -> *mut rt_engine;
     pub fn rt_engine_destroy(engine: *mut rt_engine);
-    pub fn rt_engine_describe(engine: *const rt_engine, out: *mut rt_engine_caps, err: *mut rt_error) -> i32;
-    pub fn rt_engine_stats_get(engine: *const rt_engine, out: *mut rt_engine_stats, err: *mut rt_error) -> i32;
-    pub fn rt_submit(engine: *mut rt_engine, plan: *const rt_step_plan, ticket: *mut u64, err: *mut rt_error) -> i32;
-    pub fn rt_collect(engine: *mut rt_engine, ticket: u64, out: *mut rt_step_result, err: *mut rt_error) -> i32;
-    pub fn rt_page_alloc(engine: *mut rt_engine, count: u32, out: *mut rt_page_ref, err: *mut rt_error) -> i32;
-    pub fn rt_page_free(engine: *mut rt_engine, pages: *const rt_page_ref, count: u32, err: *mut rt_error) -> i32;
-    pub fn rt_page_copy(engine: *mut rt_engine, src: rt_page_ref, dst: rt_page_ref, err: *mut rt_error) -> i32;
-    pub fn rt_page_spill(engine: *mut rt_engine, page: rt_page_ref, out: *mut rt_host_ref, err: *mut rt_error) -> i32;
-    pub fn rt_page_restore(engine: *mut rt_engine, host: rt_host_ref, out: *mut rt_page_ref, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_alloc(engine: *mut rt_engine, count: u32, out: *mut rt_snapshot_ref, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_free(engine: *mut rt_engine, snaps: *const rt_snapshot_ref, count: u32, err: *mut rt_error) -> i32;
+    pub fn rt_engine_describe(
+        engine: *const rt_engine,
+        out: *mut rt_engine_caps,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_engine_stats_get(
+        engine: *const rt_engine,
+        out: *mut rt_engine_stats,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_submit(
+        engine: *mut rt_engine,
+        plan: *const rt_step_plan,
+        ticket: *mut u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_collect(
+        engine: *mut rt_engine,
+        ticket: u64,
+        out: *mut rt_step_result,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_alloc(
+        engine: *mut rt_engine,
+        count: u32,
+        out: *mut rt_page_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_free(
+        engine: *mut rt_engine,
+        pages: *const rt_page_ref,
+        count: u32,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_copy(
+        engine: *mut rt_engine,
+        src: rt_page_ref,
+        dst: rt_page_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_spill(
+        engine: *mut rt_engine,
+        page: rt_page_ref,
+        out: *mut rt_host_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_restore(
+        engine: *mut rt_engine,
+        host: rt_host_ref,
+        out: *mut rt_page_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_alloc(
+        engine: *mut rt_engine,
+        count: u32,
+        out: *mut rt_snapshot_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_free(
+        engine: *mut rt_engine,
+        snaps: *const rt_snapshot_ref,
+        count: u32,
+        err: *mut rt_error,
+    ) -> i32;
     pub fn rt_kv_slot_count(engine: *const rt_engine) -> u32;
-    pub fn rt_kv_slot_get(engine: *const rt_engine, index: u32, out: *mut rt_kv_slot_desc, err: *mut rt_error) -> i32;
-    pub fn rt_page_read(engine: *mut rt_engine, page: rt_page_ref, out: *mut f32, floats: u64, err: *mut rt_error) -> i32;
-    pub fn rt_page_write(engine: *mut rt_engine, page: rt_page_ref, input: *const f32, floats: u64, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_read(engine: *mut rt_engine, snap: rt_snapshot_ref, out: *mut f32, floats: u64, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_write(engine: *mut rt_engine, snap: rt_snapshot_ref, input: *const f32, floats: u64, err: *mut rt_error) -> i32;
-    pub fn rt_page_read_raw(engine: *mut rt_engine, page: rt_page_ref, out: *mut u8, bytes: u64, err: *mut rt_error) -> i32;
-    pub fn rt_page_write_raw(engine: *mut rt_engine, page: rt_page_ref, input: *const u8, bytes: u64, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_read_raw(engine: *mut rt_engine, snap: rt_snapshot_ref, out: *mut u8, bytes: u64, err: *mut rt_error) -> i32;
-    pub fn rt_snapshot_write_raw(engine: *mut rt_engine, snap: rt_snapshot_ref, input: *const u8, bytes: u64, err: *mut rt_error) -> i32;
-    pub fn rt_embed_pool_init(engine: *mut rt_engine, slot_count: u32, max_rows: u32, err: *mut rt_error) -> i32;
-    pub fn rt_embed_alloc(engine: *mut rt_engine, count: u32, out: *mut rt_embed_ref, err: *mut rt_error) -> i32;
-    pub fn rt_embed_free(engine: *mut rt_engine, embeds: *const rt_embed_ref, count: u32, err: *mut rt_error) -> i32;
-    pub fn rt_embed_write(engine: *mut rt_engine, embed: rt_embed_ref, rows: u32, input: *const f32, floats: u64, err: *mut rt_error) -> i32;
-    pub fn rt_embed_read(engine: *mut rt_engine, embed: rt_embed_ref, rows: u32, out: *mut f32, floats: u64, err: *mut rt_error) -> i32;
+    pub fn rt_kv_slot_get(
+        engine: *const rt_engine,
+        index: u32,
+        out: *mut rt_kv_slot_desc,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_read(
+        engine: *mut rt_engine,
+        page: rt_page_ref,
+        out: *mut f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_write(
+        engine: *mut rt_engine,
+        page: rt_page_ref,
+        input: *const f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_read(
+        engine: *mut rt_engine,
+        snap: rt_snapshot_ref,
+        out: *mut f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_write(
+        engine: *mut rt_engine,
+        snap: rt_snapshot_ref,
+        input: *const f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_read_raw(
+        engine: *mut rt_engine,
+        page: rt_page_ref,
+        out: *mut u8,
+        bytes: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_page_write_raw(
+        engine: *mut rt_engine,
+        page: rt_page_ref,
+        input: *const u8,
+        bytes: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_read_raw(
+        engine: *mut rt_engine,
+        snap: rt_snapshot_ref,
+        out: *mut u8,
+        bytes: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_snapshot_write_raw(
+        engine: *mut rt_engine,
+        snap: rt_snapshot_ref,
+        input: *const u8,
+        bytes: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_embed_pool_init(
+        engine: *mut rt_engine,
+        slot_count: u32,
+        max_rows: u32,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_embed_alloc(
+        engine: *mut rt_engine,
+        count: u32,
+        out: *mut rt_embed_ref,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_embed_free(
+        engine: *mut rt_engine,
+        embeds: *const rt_embed_ref,
+        count: u32,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_embed_write(
+        engine: *mut rt_engine,
+        embed: rt_embed_ref,
+        rows: u32,
+        input: *const f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
+    pub fn rt_embed_read(
+        engine: *mut rt_engine,
+        embed: rt_embed_ref,
+        rows: u32,
+        out: *mut f32,
+        floats: u64,
+        err: *mut rt_error,
+    ) -> i32;
     pub fn rt_embed_stats_get(
         engine: *const rt_engine,
         slot_count: *mut u32,

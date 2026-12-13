@@ -111,7 +111,11 @@ impl ModelDesc {
         let desc = abi::rt_model_desc {
             abi_version: abi::RT_ABI_VERSION,
             layer_count: layers.len() as u32,
-            layers: if layers.is_empty() { std::ptr::null() } else { layers.as_ptr() },
+            layers: if layers.is_empty() {
+                std::ptr::null()
+            } else {
+                layers.as_ptr()
+            },
             hidden_size: self.hidden_size,
             vocab_size: self.vocab_size,
             recurrent_state_bytes: self.recurrent_state_bytes,
@@ -120,11 +124,21 @@ impl ModelDesc {
             weights_manifest: manifest.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
             tppe: tppe.as_deref().map_or(std::ptr::null(), |t| t as *const _),
             weights_sha256: self.weights_sha256,
-            injections: if injections.is_empty() { std::ptr::null() } else { injections.as_ptr() },
+            injections: if injections.is_empty() {
+                std::ptr::null()
+            } else {
+                injections.as_ptr()
+            },
             injection_count: injections.len() as u32,
             feature_levels: self.feature_levels,
         };
-        RawModelDesc { _layers: layers, _injections: injections, _manifest: manifest, _tppe: tppe, desc }
+        RawModelDesc {
+            _layers: layers,
+            _injections: injections,
+            _manifest: manifest,
+            _tppe: tppe,
+            desc,
+        }
     }
 
     /// True when any layer keeps recurrent state (needs snapshots).
@@ -195,12 +209,21 @@ impl Convention {
 fn family_convention(model_type: &str) -> Convention {
     match model_type {
         // gemma4_text.py `Attention.__init__`: `self.scale = 1.0` (q/k RMS-normed).
-        "gemma4" | "gemma4_text" => Convention { attn_scale: Some(1.0), ..Default::default() },
+        "gemma4" | "gemma4_text" => Convention {
+            attn_scale: Some(1.0),
+            ..Default::default()
+        },
         // nemotron_h.py `NemotronHAttention`: no rope module; sdpa on raw q/k.
-        "nemotron_h" => Convention { attention_nope: true, ..Default::default() },
+        "nemotron_h" => Convention {
+            attention_nope: true,
+            ..Default::default()
+        },
         // muse_glimmer.py: `q = rms_norm(q) * qk_scale_factor` (ModelArgs default
         // 3.87), then sdpa with `scale = head_dim ** -0.5`.
-        "muse_glimmer" => Convention { q_scale_field: Some(("qk_scale_factor", 3.87)), ..Default::default() },
+        "muse_glimmer" => Convention {
+            q_scale_field: Some(("qk_scale_factor", 3.87)),
+            ..Default::default()
+        },
         _ => Convention::default(),
     }
 }
@@ -230,12 +253,15 @@ impl<'a> Cfg<'a> {
             None => Ok(None),
             Some(v) => match v.as_u64() {
                 Some(n) if n <= u32::MAX as u64 => Ok(Some(n as u32)),
-                _ => err(format!("\"{key}\" must be a non-negative integer that fits u32, got {v}")),
+                _ => err(format!(
+                    "\"{key}\" must be a non-negative integer that fits u32, got {v}"
+                )),
             },
         }
     }
     fn u32_req(&self, key: &str) -> Result<u32, DiscoverError> {
-        self.u32_opt(key)?.ok_or_else(|| DiscoverError(format!("missing required field \"{key}\"")))
+        self.u32_opt(key)?
+            .ok_or_else(|| DiscoverError(format!("missing required field \"{key}\"")))
     }
     fn f64_opt(&self, key: &str) -> Result<Option<f64>, DiscoverError> {
         match self.get(key) {
@@ -305,20 +331,28 @@ fn hybrid_block(c: &str) -> Option<Block> {
 fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, DiscoverError> {
     let check_len = |v: Vec<Block>, what: &str| -> Result<Vec<Block>, DiscoverError> {
         if v.len() != n {
-            return err(format!("\"{what}\" describes {} layers but num_hidden_layers is {n}", v.len()));
+            return err(format!(
+                "\"{what}\" describes {} layers but num_hidden_layers is {n}",
+                v.len()
+            ));
         }
         Ok(v)
     };
     if let Some(p) = c.get("hybrid_override_pattern") {
         let items: Vec<String> = match p {
             Value::String(s) => s.chars().map(|ch| ch.to_string()).collect(),
-            Value::Array(a) => a.iter().map(|x| x.as_str().unwrap_or("?").to_string()).collect(),
+            Value::Array(a) => a
+                .iter()
+                .map(|x| x.as_str().unwrap_or("?").to_string())
+                .collect(),
             _ => return err("\"hybrid_override_pattern\" must be a string or array"),
         };
         let mut out = Vec::with_capacity(items.len());
         for (i, s) in items.iter().enumerate() {
             out.push(hybrid_block(s).ok_or_else(|| {
-                DiscoverError(format!("hybrid_override_pattern[{i}] = {s:?} is not a known block"))
+                DiscoverError(format!(
+                    "hybrid_override_pattern[{i}] = {s:?} is not a known block"
+                ))
             })?);
         }
         return check_len(out, "hybrid_override_pattern");
@@ -328,21 +362,31 @@ fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, DiscoverError> {
         for (i, it) in items.iter().enumerate() {
             let s = it.as_str().unwrap_or("?");
             out.push(hybrid_block(s).ok_or_else(|| {
-                DiscoverError(format!("layers_block_type[{i}] = {s:?} is not a known block"))
+                DiscoverError(format!(
+                    "layers_block_type[{i}] = {s:?} is not a known block"
+                ))
             })?);
         }
         return check_len(out, "layers_block_type");
     }
     if let Some(v) = c.get("layer_types") {
-        let items = v.as_array().ok_or_else(|| DiscoverError("\"layer_types\" must be an array".into()))?;
+        let items = v
+            .as_array()
+            .ok_or_else(|| DiscoverError("\"layer_types\" must be an array".into()))?;
         let mut out = Vec::with_capacity(items.len());
         for (i, it) in items.iter().enumerate() {
-            let s = it.as_str().ok_or_else(|| DiscoverError(format!("layer_types[{i}] must be a string")))?;
+            let s = it
+                .as_str()
+                .ok_or_else(|| DiscoverError(format!("layer_types[{i}] must be a string")))?;
             out.push(match s {
                 "full_attention" => Block::Full,
                 "sliding_attention" => Block::Sliding,
                 "linear_attention" => Block::GatedDelta,
-                other => return err(format!("layer_types[{i}] = \"{other}\" is not a known layer type")),
+                other => {
+                    return err(format!(
+                        "layer_types[{i}] = \"{other}\" is not a known layer type"
+                    ))
+                }
             });
         }
         return check_len(out, "layer_types");
@@ -352,7 +396,13 @@ fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, DiscoverError> {
             return err("\"full_attention_interval\" must be >= 1");
         }
         return Ok((0..n)
-            .map(|i| if (i + 1) % interval as usize == 0 { Block::Full } else { Block::GatedDelta })
+            .map(|i| {
+                if (i + 1) % interval as usize == 0 {
+                    Block::Full
+                } else {
+                    Block::GatedDelta
+                }
+            })
             .collect());
     }
     // No explicit pattern: only a uniform full-attention stack is unambiguous.
@@ -397,14 +447,22 @@ fn set_rope(
         None => c.f64_opt("rope_theta")?.unwrap_or(10000.0),
     };
     if !(theta.is_finite() && theta > 0.0) {
-        return err(format!("layer {index}: rope_theta {theta} must be finite and > 0"));
+        return err(format!(
+            "layer {index}: rope_theta {theta} must be finite and > 0"
+        ));
     }
-    let factor = match rp.map(|p| f64_in(p, "partial_rotary_factor")).transpose()?.flatten() {
+    let factor = match rp
+        .map(|p| f64_in(p, "partial_rotary_factor"))
+        .transpose()?
+        .flatten()
+    {
         Some(f) => f,
         None => c.f64_opt("partial_rotary_factor")?.unwrap_or(1.0),
     };
     if !(factor > 0.0 && factor <= 1.0) {
-        return err(format!("layer {index}: partial_rotary_factor {factor} must be in (0, 1]"));
+        return err(format!(
+            "layer {index}: partial_rotary_factor {factor} must be in (0, 1]"
+        ));
     }
     let hd = l.head_dim;
     let interleaved = c.bool_opt("rope_traditional") == Some(true);
@@ -436,7 +494,10 @@ fn set_rope(
                     })?);
                 }
                 if total != u64::from(dims / 2) {
-                    return err(format!("sum(mrope_section) = {total} must equal rope_dims / 2 = {}", dims / 2));
+                    return err(format!(
+                        "sum(mrope_section) = {total} must equal rope_dims / 2 = {}",
+                        dims / 2
+                    ));
                 }
             }
         }
@@ -444,16 +505,24 @@ fn set_rope(
             // mlx-lm rope_utils.py ProportionalRoPE: rotated_dims = int(dims * prf),
             // freqs = factor * base ** (arange(0, rotated, 2) / dims) over the full
             // head_dim, pairs (i, i + dims/2) (non-traditional).
-            let scale = rp.map(|p| f64_in(p, "factor")).transpose()?.flatten().unwrap_or(1.0);
+            let scale = rp
+                .map(|p| f64_in(p, "factor"))
+                .transpose()?
+                .flatten()
+                .unwrap_or(1.0);
             if scale != 1.0 {
-                return unsupported(format!("layer {index}: proportional RoPE factor {scale} != 1"));
+                return unsupported(format!(
+                    "layer {index}: proportional RoPE factor {scale} != 1"
+                ));
             }
             if interleaved {
                 return unsupported(format!("layer {index}: traditional proportional RoPE"));
             }
             let dims = (hd as f64 * factor) as u32;
             if dims == 0 || !dims.is_multiple_of(2) || !hd.is_multiple_of(2) {
-                return err(format!("layer {index}: proportional rotated dims {dims} must be even and > 0"));
+                return err(format!(
+                    "layer {index}: proportional rotated dims {dims} must be even and > 0"
+                ));
             }
             l.rope_dims = dims;
             l.rope_split = hd / 2;
@@ -471,14 +540,22 @@ fn set_rope(
 /// convention: 1 = rotate) or `layer_rope_theta[i] == 0`.
 fn layer_is_nope(c: &Cfg, i: usize) -> Result<bool, DiscoverError> {
     if let Some(v) = c.get("no_rope_layers") {
-        let a = v.as_array().ok_or_else(|| DiscoverError("\"no_rope_layers\" must be an array".into()))?;
-        let f = a.get(i).ok_or_else(|| DiscoverError(format!("no_rope_layers has no entry for layer {i}")))?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| DiscoverError("\"no_rope_layers\" must be an array".into()))?;
+        let f = a
+            .get(i)
+            .ok_or_else(|| DiscoverError(format!("no_rope_layers has no entry for layer {i}")))?;
         return Ok(f.as_u64() == Some(0) || f.as_bool() == Some(false));
     }
     if let Some(v) = c.get("layer_rope_theta") {
-        let a = v.as_array().ok_or_else(|| DiscoverError("\"layer_rope_theta\" must be an array".into()))?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| DiscoverError("\"layer_rope_theta\" must be an array".into()))?;
         let t = a.get(i).and_then(Value::as_f64).ok_or_else(|| {
-            DiscoverError(format!("layer_rope_theta has no numeric entry for layer {i}"))
+            DiscoverError(format!(
+                "layer_rope_theta has no numeric entry for layer {i}"
+            ))
         })?;
         return Ok(t == 0.0);
     }
@@ -494,7 +571,9 @@ fn layer_is_nope(c: &Cfg, i: usize) -> Result<bool, DiscoverError> {
 fn gated_delta_bytes(c: &Cfg) -> Result<u64, DiscoverError> {
     let need = |key: &str| -> Result<u64, DiscoverError> {
         c.u32_opt(key)?.map(u64::from).ok_or_else(|| {
-            DiscoverError(format!("linear-attention layers present but \"{key}\" is missing"))
+            DiscoverError(format!(
+                "linear-attention layers present but \"{key}\" is missing"
+            ))
         })
     };
     let (hk, hv, dk, dv, k) = (
@@ -514,9 +593,9 @@ fn gated_delta_bytes(c: &Cfg) -> Result<u64, DiscoverError> {
 /// conv history `(K - 1) * conv_dim`, `conv_dim = H * P + 2 * G * N`.
 fn mamba2_bytes(c: &Cfg) -> Result<u64, DiscoverError> {
     let need = |key: &str| -> Result<u64, DiscoverError> {
-        c.u32_opt(key)?.map(u64::from).ok_or_else(|| {
-            DiscoverError(format!("Mamba2 layers present but \"{key}\" is missing"))
-        })
+        c.u32_opt(key)?
+            .map(u64::from)
+            .ok_or_else(|| DiscoverError(format!("Mamba2 layers present but \"{key}\" is missing")))
     };
     let (h, p, n, g, k) = (
         need("mamba_num_heads")?,
@@ -546,8 +625,13 @@ fn reject_unrepresentable(c: &Cfg) -> Result<(), DiscoverError> {
     if archs.is_empty() {
         return err("\"architectures\" is required to confirm a causal decoder");
     }
-    if !archs.iter().any(|a| a.ends_with("ForCausalLM") || a.ends_with("ForConditionalGeneration")) {
-        return unsupported(format!("{archs:?} is not a causal language model (encoder or embedding head)"));
+    if !archs
+        .iter()
+        .any(|a| a.ends_with("ForCausalLM") || a.ends_with("ForConditionalGeneration"))
+    {
+        return unsupported(format!(
+            "{archs:?} is not a causal language model (encoder or embedding head)"
+        ));
     }
     if c.bool_opt("is_decoder") == Some(false) || c.bool_opt("is_encoder_decoder") == Some(true) {
         return unsupported("encoder or encoder-decoder model");
@@ -557,7 +641,9 @@ fn reject_unrepresentable(c: &Cfg) -> Result<(), DiscoverError> {
     }
     for key in ["mamba_d_state", "state_size", "d_state", "mamba_expand"] {
         if c.get(key).is_some() {
-            return unsupported(format!("SSM layout other than Mamba2 as in Nemotron-H ({key})"));
+            return unsupported(format!(
+                "SSM layout other than Mamba2 as in Nemotron-H ({key})"
+            ));
         }
     }
     if c.bool_opt("use_sliding_window") == Some(true) && c.get("layer_types").is_none() {
@@ -569,7 +655,8 @@ fn reject_unrepresentable(c: &Cfg) -> Result<(), DiscoverError> {
 /// Parse a checkpoint `config.json`. `weights_manifest` is `None` and
 /// `weights_sha256` is zero; [`discover`] fills both.
 pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
-    let root: Value = serde_json::from_str(json).map_err(|e| DiscoverError(format!("invalid JSON: {e}")))?;
+    let root: Value =
+        serde_json::from_str(json).map_err(|e| DiscoverError(format!("invalid JSON: {e}")))?;
     if !root.is_object() {
         return err("config must be a JSON object");
     }
@@ -582,7 +669,11 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
     reject_unrepresentable(&c)?;
     // Text-config model_type first (e.g. gemma4_text), then the root's.
     let model_type = c.str_opt("model_type").unwrap_or("");
-    let root_type = c.root.get("model_type").and_then(Value::as_str).unwrap_or("");
+    let root_type = c
+        .root
+        .get("model_type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let mut conv = family_convention(model_type);
     if conv.is_default() {
         conv = family_convention(root_type);
@@ -599,17 +690,25 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
         return err("\"hidden_size\" and \"vocab_size\" must be >= 1");
     }
     let blocks = pattern(&c, n)?;
-    let has_attention = blocks.iter().any(|b| matches!(b, Block::Full | Block::Sliding));
+    let has_attention = blocks
+        .iter()
+        .any(|b| matches!(b, Block::Full | Block::Sliding));
 
     // Attention geometry.
-    let q_heads = if has_attention { c.u32_req("num_attention_heads")? } else { 0 };
+    let q_heads = if has_attention {
+        c.u32_req("num_attention_heads")?
+    } else {
+        0
+    };
     let kv_heads = c.u32_opt("num_key_value_heads")?.unwrap_or(q_heads);
     let global_kv = c.u32_opt("num_global_key_value_heads")?;
     let head_dim = match c.u32_opt("head_dim")? {
         Some(d) => d,
         None if has_attention => {
             if q_heads == 0 || !hidden_size.is_multiple_of(q_heads) {
-                return err(format!("hidden_size {hidden_size} is not divisible by num_attention_heads {q_heads}"));
+                return err(format!(
+                    "hidden_size {hidden_size} is not divisible by num_attention_heads {q_heads}"
+                ));
             }
             hidden_size / q_heads
         }
@@ -622,7 +721,9 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
         None => 1.0,
     };
     if !(q_scale.is_finite() && q_scale > 0.0) {
-        return err(format!("attention q scale {q_scale} must be finite and > 0"));
+        return err(format!(
+            "attention q scale {q_scale} must be finite and > 0"
+        ));
     }
 
     // MLP kinds.
@@ -650,27 +751,50 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
     // reuse the KV of the last earlier layer with the same layer type.
     let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
     if shared >= n && shared > 0 {
-        return err(format!("num_kv_shared_layers {shared} must be < num_hidden_layers {n}"));
+        return err(format!(
+            "num_kv_shared_layers {shared} must be < num_hidden_layers {n}"
+        ));
     }
     let first_shared = n - shared;
 
     let mut layers = Vec::with_capacity(n);
     let mut state_total: u64 = 0;
     for (i, &block) in blocks.iter().enumerate() {
-        let mut l = abi::rt_layer_desc { mlp_kind: mixer_mlp(i), ..Default::default() };
+        let mut l = abi::rt_layer_desc {
+            mlp_kind: mixer_mlp(i),
+            ..Default::default()
+        };
         match block {
             Block::Full | Block::Sliding => {
-                l.kind = if block == Block::Sliding { abi::RT_LAYER_SLIDING_ATTENTION } else { abi::RT_LAYER_FULL_ATTENTION };
+                l.kind = if block == Block::Sliding {
+                    abi::RT_LAYER_SLIDING_ATTENTION
+                } else {
+                    abi::RT_LAYER_FULL_ATTENTION
+                };
                 if block == Block::Sliding {
                     if window == 0 {
-                        return err(format!("layer {i} is sliding_attention but \"sliding_window\" is missing or 0"));
+                        return err(format!(
+                            "layer {i} is sliding_attention but \"sliding_window\" is missing or 0"
+                        ));
                     }
                     l.window = window;
                 }
                 l.q_heads = q_heads;
-                l.kv_heads = if block == Block::Full { global_kv.unwrap_or(kv_heads) } else { kv_heads };
-                l.head_dim = if block == Block::Full { global_head_dim.unwrap_or(head_dim) } else { head_dim };
-                if l.q_heads == 0 || l.kv_heads == 0 || l.head_dim == 0 || !l.q_heads.is_multiple_of(l.kv_heads) {
+                l.kv_heads = if block == Block::Full {
+                    global_kv.unwrap_or(kv_heads)
+                } else {
+                    kv_heads
+                };
+                l.head_dim = if block == Block::Full {
+                    global_head_dim.unwrap_or(head_dim)
+                } else {
+                    head_dim
+                };
+                if l.q_heads == 0
+                    || l.kv_heads == 0
+                    || l.head_dim == 0
+                    || !l.q_heads.is_multiple_of(l.kv_heads)
+                {
                     return err(format!(
                         "layer {i}: num_attention_heads {} must be a positive multiple of num_key_value_heads {}",
                         l.q_heads, l.kv_heads
@@ -684,9 +808,15 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
                     set_rope(&mut l, &c, block, i)?;
                 }
                 if i >= first_shared {
-                    let src = (0..first_shared).rev().find(|&j| blocks[j] == block).ok_or_else(|| {
-                        DiscoverError(format!("layer {i} shares KV but no earlier {} layer exists", block.type_name()))
-                    })?;
+                    let src = (0..first_shared)
+                        .rev()
+                        .find(|&j| blocks[j] == block)
+                        .ok_or_else(|| {
+                            DiscoverError(format!(
+                                "layer {i} shares KV but no earlier {} layer exists",
+                                block.type_name()
+                            ))
+                        })?;
                     l.kv_source = src as i32;
                 }
             }
@@ -700,7 +830,11 @@ pub fn from_config_json(json: &str) -> Result<ModelDesc, DiscoverError> {
             }
             Block::MlpDense | Block::MlpMoe => {
                 l.kind = abi::RT_LAYER_MLP_ONLY;
-                l.mlp_kind = if block == Block::MlpMoe { abi::RT_MLP_MOE } else { abi::RT_MLP_DENSE };
+                l.mlp_kind = if block == Block::MlpMoe {
+                    abi::RT_MLP_MOE
+                } else {
+                    abi::RT_MLP_DENSE
+                };
             }
         }
         state_total = state_total
@@ -752,12 +886,15 @@ pub fn discover(checkpoint_dir: &Path) -> Result<ModelDesc, DiscoverError> {
         .map_err(|e| DiscoverError(format!("list {}: {e}", checkpoint_dir.display())))?;
     let mut shards: Vec<(String, u64)> = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|e| DiscoverError(format!("list {}: {e}", checkpoint_dir.display())))?;
+        let entry =
+            entry.map_err(|e| DiscoverError(format!("list {}: {e}", checkpoint_dir.display())))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".safetensors") {
             continue;
         }
-        let meta = entry.metadata().map_err(|e| DiscoverError(format!("stat {name}: {e}")))?;
+        let meta = entry
+            .metadata()
+            .map_err(|e| DiscoverError(format!("stat {name}: {e}")))?;
         if meta.is_file() {
             shards.push((name, meta.len()));
         }
@@ -776,13 +913,14 @@ pub fn discover(checkpoint_dir: &Path) -> Result<ModelDesc, DiscoverError> {
     Ok(model)
 }
 
-
-
 /// Decode a 64-character hex SHA-256 identity.
 pub fn identity_bytes(hex: &str) -> Result<[u8; 32], DiscoverError> {
     let bytes = hex.as_bytes();
     if bytes.len() != 64 {
-        return err(format!("identity must be 64 hex characters, got {}", bytes.len()));
+        return err(format!(
+            "identity must be 64 hex characters, got {}",
+            bytes.len()
+        ));
     }
     let nibble = |c: u8| -> Result<u8, DiscoverError> {
         match c {
@@ -909,7 +1047,11 @@ impl WeightsDesc {
         let mut rules = Vec::new();
         for r in &self.quant_rules {
             let s = cstring(&r.module)?;
-            rules.push(abi::rt_quant_rule { module: s.as_ptr(), group_size: r.group_size, bits: r.bits });
+            rules.push(abi::rt_quant_rule {
+                module: s.as_ptr(),
+                group_size: r.group_size,
+                bits: r.bits,
+            });
             strings.push(s);
         }
         let prefix = cstring(&self.prefix)?;
@@ -921,7 +1063,11 @@ impl WeightsDesc {
             shard_count: shards.len() as u32,
             quant_rule_count: rules.len() as u32,
             shards: shards.as_ptr(),
-            quant_rules: if rules.is_empty() { std::ptr::null() } else { rules.as_ptr() },
+            quant_rules: if rules.is_empty() {
+                std::ptr::null()
+            } else {
+                rules.as_ptr()
+            },
             prefix: prefix_ptr,
             quant_group_size: self.quant_group_size,
             quant_bits: self.quant_bits,
@@ -940,12 +1086,23 @@ impl WeightsDesc {
             gd_conv_kernel: self.gd_conv_kernel,
             tie_embeddings: self.tie_embeddings as u32,
         };
-        Ok(RawWeightsDesc { _strings: strings, _shards: shards, _rules: rules, desc })
+        Ok(RawWeightsDesc {
+            _strings: strings,
+            _shards: shards,
+            _rules: rules,
+            desc,
+        })
     }
 }
 
 /// model_types whose tensors follow mlx-lm `qwen3_next` / `qwen3_5` naming.
-const QWEN3_NEXT_TYPES: &[&str] = &["qwen3_next", "qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text"];
+const QWEN3_NEXT_TYPES: &[&str] = &[
+    "qwen3_next",
+    "qwen3_5",
+    "qwen3_5_text",
+    "qwen3_5_moe",
+    "qwen3_5_moe_text",
+];
 
 /// Build the weights descriptor from `config.json` text, the checkpoint's
 /// tensor names and its shard paths. Pure (no file IO); see [`discover_weights`].
@@ -954,7 +1111,8 @@ pub fn weights_from_config(
     tensor_names: &[String],
     shards: Vec<PathBuf>,
 ) -> Result<WeightsDesc, DiscoverError> {
-    let root: Value = serde_json::from_str(config_json).map_err(|e| DiscoverError(format!("invalid JSON: {e}")))?;
+    let root: Value = serde_json::from_str(config_json)
+        .map_err(|e| DiscoverError(format!("invalid JSON: {e}")))?;
     let tc: &Value = match root.get("text_config") {
         Some(v) if v.is_object() => v,
         Some(_) => return err("\"text_config\" must be an object"),
@@ -964,15 +1122,23 @@ pub fn weights_from_config(
     let model_type = c.str_opt("model_type").unwrap_or("");
     let root_type = root.get("model_type").and_then(Value::as_str).unwrap_or("");
     if !QWEN3_NEXT_TYPES.contains(&model_type) && !QWEN3_NEXT_TYPES.contains(&root_type) {
-        return unsupported(format!("real-weight tensor naming for model_type {model_type:?} / {root_type:?}"));
+        return unsupported(format!(
+            "real-weight tensor naming for model_type {model_type:?} / {root_type:?}"
+        ));
     }
     if c.u32_opt("decoder_sparse_step")?.is_some_and(|s| s != 1) {
         return unsupported("decoder_sparse_step != 1 (dense layers between MoE layers)");
     }
-    if c.get("mlp_only_layers").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+    if c.get("mlp_only_layers")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+    {
         return unsupported("mlp_only_layers (dense layers between MoE layers)");
     }
-    let prefix = if tensor_names.iter().any(|n| n.starts_with("language_model.model.")) {
+    let prefix = if tensor_names
+        .iter()
+        .any(|n| n.starts_with("language_model.model."))
+    {
         "language_model."
     } else if tensor_names.iter().any(|n| n.starts_with("model.layers.")) {
         ""
@@ -987,11 +1153,22 @@ pub fn weights_from_config(
         return err("no .safetensors shards");
     }
 
-    let q = match root.get("quantization").or_else(|| root.get("quantization_config")) {
+    let q = match root
+        .get("quantization")
+        .or_else(|| root.get("quantization_config"))
+    {
         Some(Value::Object(m)) => m,
-        _ => return unsupported("unquantized checkpoints (this slice needs affine-quantized linears)"),
+        _ => {
+            return unsupported(
+                "unquantized checkpoints (this slice needs affine-quantized linears)",
+            )
+        }
     };
-    let mode_ok = |v: &Value| v.get("mode").and_then(Value::as_str).is_none_or(|m| m == "affine");
+    let mode_ok = |v: &Value| {
+        v.get("mode")
+            .and_then(Value::as_str)
+            .is_none_or(|m| m == "affine")
+    };
     if !mode_ok(&Value::Object(q.clone())) {
         return unsupported(format!("quantization mode {:?}", q.get("mode")));
     }
@@ -1011,9 +1188,19 @@ pub fn weights_from_config(
         if !mode_ok(v) {
             return unsupported(format!("quantization mode {:?} on {module}", v.get("mode")));
         }
-        let g = match v.get("group_size") { Some(x) => u32_of(Some(x), "group_size")?, None => group };
-        let b = match v.get("bits") { Some(x) => u32_of(Some(x), "bits")?, None => bits };
-        rules.push(QuantRule { module: module.clone(), group_size: g, bits: b });
+        let g = match v.get("group_size") {
+            Some(x) => u32_of(Some(x), "group_size")?,
+            None => group,
+        };
+        let b = match v.get("bits") {
+            Some(x) => u32_of(Some(x), "bits")?,
+            None => bits,
+        };
+        rules.push(QuantRule {
+            module: module.clone(),
+            group_size: g,
+            bits: b,
+        });
     }
     rules.sort_by(|a, b| a.module.cmp(&b.module));
 
@@ -1054,11 +1241,15 @@ fn safetensors_names(path: &Path) -> Result<Vec<String>, DiscoverError> {
     f.read_exact(&mut len).map_err(io)?;
     let n = u64::from_le_bytes(len);
     if n > 256 << 20 {
-        return err(format!("{}: safetensors header of {n} bytes", path.display()));
+        return err(format!(
+            "{}: safetensors header of {n} bytes",
+            path.display()
+        ));
     }
     let mut header = vec![0u8; n as usize];
     f.read_exact(&mut header).map_err(io)?;
-    let v: Value = serde_json::from_slice(&header).map_err(|e| DiscoverError(format!("{}: header: {e}", path.display())))?;
+    let v: Value = serde_json::from_slice(&header)
+        .map_err(|e| DiscoverError(format!("{}: header: {e}", path.display())))?;
     Ok(v.as_object()
         .map(|m| m.keys().filter(|k| *k != "__metadata__").cloned().collect())
         .unwrap_or_default())
@@ -1067,7 +1258,9 @@ fn safetensors_names(path: &Path) -> Result<Vec<String>, DiscoverError> {
 /// Read `config.json` and `model.safetensors.index.json` (or every shard
 /// header when there is no index) and build the weights descriptor.
 pub fn discover_weights(checkpoint_dir: &Path) -> Result<WeightsDesc, DiscoverError> {
-    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| DiscoverError(format!("read {}: {e}", p.display())));
+    let read = |p: &Path| {
+        std::fs::read_to_string(p).map_err(|e| DiscoverError(format!("read {}: {e}", p.display())))
+    };
     let config = read(&checkpoint_dir.join("config.json"))?;
     let index_path = checkpoint_dir.join("model.safetensors.index.json");
     let (names, files): (Vec<String>, Vec<String>) = if index_path.is_file() {
@@ -1077,7 +1270,11 @@ pub fn discover_weights(checkpoint_dir: &Path) -> Result<WeightsDesc, DiscoverEr
             .get("weight_map")
             .and_then(Value::as_object)
             .ok_or_else(|| DiscoverError(format!("{}: no weight_map", index_path.display())))?;
-        let mut files: Vec<String> = map.values().filter_map(Value::as_str).map(str::to_string).collect();
+        let mut files: Vec<String> = map
+            .values()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         files.sort();
         files.dedup();
         (map.keys().cloned().collect(), files)
@@ -1122,7 +1319,10 @@ mod tests {
 
     fn rejects(json: &str, needle: &str) {
         match from_config_json(json) {
-            Ok(m) => panic!("accepted ({} layers) but should be rejected for {needle}", m.layers.len()),
+            Ok(m) => panic!(
+                "accepted ({} layers) but should be rejected for {needle}",
+                m.layers.len()
+            ),
             Err(e) => assert!(e.0.contains(needle), "wrong reason: {}", e.0),
         }
     }
@@ -1175,7 +1375,11 @@ mod tests {
                 '*' => {
                     assert_eq!(l.kind, abi::RT_LAYER_FULL_ATTENTION);
                     assert_eq!((l.q_heads, l.kv_heads, l.head_dim), (32, 2, 128));
-                    assert_eq!(l.position_scheme, abi::RT_POS_NONE, "Nemotron-H attention is NoPE");
+                    assert_eq!(
+                        l.position_scheme,
+                        abi::RT_POS_NONE,
+                        "Nemotron-H attention is NoPE"
+                    );
                     assert_eq!(l.mlp_kind, abi::RT_MLP_NONE);
                 }
                 'E' => {
@@ -1199,20 +1403,36 @@ mod tests {
             if l.kind == abi::RT_LAYER_FULL_ATTENTION {
                 assert_eq!((l.q_heads, l.kv_heads, l.head_dim), (8, 2, 512));
                 // proportional: 0.25 * 512 = 128 rotated dims, pairs (i, i+256), exponent over 512
-                assert_eq!((l.rope_dims, l.rope_split, l.rope_freq_dims), (128, 256, 512));
+                assert_eq!(
+                    (l.rope_dims, l.rope_split, l.rope_freq_dims),
+                    (128, 256, 512)
+                );
                 assert_eq!(l.rope_theta, 1e6);
             } else {
                 assert_eq!(l.kind, abi::RT_LAYER_SLIDING_ATTENTION);
-                assert_eq!((l.q_heads, l.kv_heads, l.head_dim, l.window), (8, 2, 256, 512));
-                assert_eq!((l.rope_dims, l.rope_split, l.rope_freq_dims), (256, 128, 256));
+                assert_eq!(
+                    (l.q_heads, l.kv_heads, l.head_dim, l.window),
+                    (8, 2, 256, 512)
+                );
+                assert_eq!(
+                    (l.rope_dims, l.rope_split, l.rope_freq_dims),
+                    (256, 128, 256)
+                );
                 assert_eq!(l.rope_theta, 1e4);
             }
             if i < first_shared {
                 assert_eq!(l.kv_source, -1);
             } else {
                 let src = l.kv_source as usize;
-                assert!(src < first_shared && m.layers[src].kind == l.kind && m.layers[src].kv_source == -1);
-                assert!((src + 1..first_shared).all(|j| m.layers[j].kind != l.kind), "last earlier of same type");
+                assert!(
+                    src < first_shared
+                        && m.layers[src].kind == l.kind
+                        && m.layers[src].kv_source == -1
+                );
+                assert!(
+                    (src + 1..first_shared).all(|j| m.layers[j].kind != l.kind),
+                    "last earlier of same type"
+                );
             }
         }
         assert!(!m.has_recurrent());
@@ -1241,13 +1461,26 @@ mod tests {
     fn qwq_dense_qwen2_disabled_sliding_window() {
         let m = parse(include_str!("testdata/qwq_32b_qwen2.json"));
         assert_eq!(m.layers.len(), 64);
-        assert!(m.layers.iter().all(|l| l.kind == abi::RT_LAYER_FULL_ATTENTION && l.window == 0));
-        assert_eq!((m.layers[0].q_heads, m.layers[0].kv_heads, m.layers[0].head_dim), (40, 8, 128));
+        assert!(m
+            .layers
+            .iter()
+            .all(|l| l.kind == abi::RT_LAYER_FULL_ATTENTION && l.window == 0));
+        assert_eq!(
+            (
+                m.layers[0].q_heads,
+                m.layers[0].kv_heads,
+                m.layers[0].head_dim
+            ),
+            (40, 8, 128)
+        );
     }
 
     #[test]
     fn encoder_is_rejected() {
-        rejects(include_str!("testdata/bge_m3_encoder.json"), "not a causal language model");
+        rejects(
+            include_str!("testdata/bge_m3_encoder.json"),
+            "not a causal language model",
+        );
     }
 
     // ---- synthetic edge cases ----
@@ -1266,7 +1499,10 @@ mod tests {
         let m = parse(&base().to_string());
         let l = m.layers[0];
         assert_eq!((l.q_heads, l.kv_heads, l.head_dim), (8, 2, 8));
-        assert_eq!((l.rope_dims, l.rope_split, l.rope_freq_dims, l.rope_layout), (8, 4, 8, abi::RT_ROPE_HALF_SPLIT));
+        assert_eq!(
+            (l.rope_dims, l.rope_split, l.rope_freq_dims, l.rope_layout),
+            (8, 4, 8, abi::RT_ROPE_HALF_SPLIT)
+        );
         assert_eq!(m.dtype, abi::RT_DTYPE_F16);
         let mut v = base();
         v["rope_traditional"] = serde_json::json!(true);
@@ -1296,7 +1532,12 @@ mod tests {
     #[test]
     fn refusals_name_the_feature() {
         let mut v = base();
-        v["layer_types"] = serde_json::json!(["full_attention", "mamba", "full_attention", "full_attention"]);
+        v["layer_types"] = serde_json::json!([
+            "full_attention",
+            "mamba",
+            "full_attention",
+            "full_attention"
+        ]);
         rejects(&v.to_string(), "not a known layer type");
         let mut v = base();
         v["rope_scaling"] = serde_json::json!({"rope_type": "llama3", "factor": 8.0});
@@ -1328,11 +1569,15 @@ mod tests {
     }
 
     fn qwen_names(prefix: &str) -> Vec<String> {
-        vec![format!("{prefix}model.layers.0.input_layernorm.weight"), format!("{prefix}model.embed_tokens.weight")]
+        vec![
+            format!("{prefix}model.layers.0.input_layernorm.weight"),
+            format!("{prefix}model.embed_tokens.weight"),
+        ]
     }
 
     fn qwen_quantized(mutate: impl FnOnce(&mut Value)) -> String {
-        let mut v: Value = serde_json::from_str(include_str!("testdata/qwen3_6_moe_text_config.json")).unwrap();
+        let mut v: Value =
+            serde_json::from_str(include_str!("testdata/qwen3_6_moe_text_config.json")).unwrap();
         v["quantization"] = serde_json::json!({
             "group_size": 64, "bits": 4, "mode": "affine",
             "language_model.model.layers.1.mlp.gate": {"group_size": 64, "bits": 8},
@@ -1344,22 +1589,40 @@ mod tests {
 
     #[test]
     fn weights_from_qwen3_6_moe_config() {
-        let w = weights_from_config(&qwen_quantized(|_| {}), &qwen_names("language_model."), vec![PathBuf::from("/x/a.safetensors")])
-            .unwrap_or_else(|e| panic!("{e}"));
+        let w = weights_from_config(
+            &qwen_quantized(|_| {}),
+            &qwen_names("language_model."),
+            vec![PathBuf::from("/x/a.safetensors")],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(w.tensor_naming, abi::RT_TENSORS_SAFETENSORS_V1);
         assert_eq!(w.prefix, "language_model.");
         assert_eq!((w.quant_group_size, w.quant_bits), (64, 4));
         let modules: Vec<&str> = w.quant_rules.iter().map(|r| r.module.as_str()).collect();
-        assert_eq!(modules, ["language_model.model.layers.0.mlp.gate", "language_model.model.layers.1.mlp.gate"], "sorted");
+        assert_eq!(
+            modules,
+            [
+                "language_model.model.layers.0.mlp.gate",
+                "language_model.model.layers.1.mlp.gate"
+            ],
+            "sorted"
+        );
         assert!(w.quant_rules.iter().all(|r| r.bits == 8));
         assert!(w.moe_experts > 0 && w.moe_top_k > 0 && w.moe_top_k <= w.moe_experts);
-        assert!(w.gd_key_heads > 0 && w.gd_value_heads % w.gd_key_heads == 0 && w.gd_conv_kernel >= 2);
+        assert!(
+            w.gd_key_heads > 0 && w.gd_value_heads % w.gd_key_heads == 0 && w.gd_conv_kernel >= 2
+        );
         assert!(w.attn_output_gate && w.attn_qk_norm && w.moe_norm_topk_prob);
         // The gated-delta geometry must reproduce discovery's state_bytes.
         let m = from_config_json(&qwen_quantized(|_| {})).unwrap();
         let floats = (w.gd_value_heads * w.gd_value_dim * w.gd_key_dim) as u64
-            + (w.gd_conv_kernel as u64 - 1) * (2 * w.gd_key_heads * w.gd_key_dim + w.gd_value_heads * w.gd_value_dim) as u64;
-        for l in m.layers.iter().filter(|l| l.kind == abi::RT_LAYER_GATED_DELTA) {
+            + (w.gd_conv_kernel as u64 - 1)
+                * (2 * w.gd_key_heads * w.gd_key_dim + w.gd_value_heads * w.gd_value_dim) as u64;
+        for l in m
+            .layers
+            .iter()
+            .filter(|l| l.kind == abi::RT_LAYER_GATED_DELTA)
+        {
             assert_eq!(l.state_bytes, floats * 4);
         }
         let raw = w.to_raw().unwrap();
@@ -1373,23 +1636,56 @@ mod tests {
 
     #[test]
     fn weights_prefix_detection_and_refusals() {
-        let ok = weights_from_config(&qwen_quantized(|_| {}), &qwen_names(""), vec![PathBuf::from("/a")]).unwrap();
+        let ok = weights_from_config(
+            &qwen_quantized(|_| {}),
+            &qwen_names(""),
+            vec![PathBuf::from("/a")],
+        )
+        .unwrap();
         assert_eq!(ok.prefix, "");
-        let refuse = |json: String, names: Vec<String>, needle: &str| match weights_from_config(&json, &names, vec![PathBuf::from("/a")]) {
+        let refuse = |json: String, names: Vec<String>, needle: &str| match weights_from_config(
+            &json,
+            &names,
+            vec![PathBuf::from("/a")],
+        ) {
             Ok(_) => panic!("accepted; expected refusal for {needle}"),
             Err(e) => assert!(e.0.contains(needle), "wrong reason: {}", e.0),
         };
-        refuse(qwen_quantized(|v| v["quantization"]["mode"] = "nvfp4".into()), qwen_names(""), "quantization mode");
-        refuse(qwen_quantized(|v| { v.as_object_mut().unwrap().remove("quantization"); }), qwen_names(""), "unquantized");
-        refuse(qwen_quantized(|v| { v["model_type"] = "llama".into(); v["text_config"]["model_type"] = "llama".into(); }), qwen_names(""), "tensor naming");
+        refuse(
+            qwen_quantized(|v| v["quantization"]["mode"] = "nvfp4".into()),
+            qwen_names(""),
+            "quantization mode",
+        );
+        refuse(
+            qwen_quantized(|v| {
+                v.as_object_mut().unwrap().remove("quantization");
+            }),
+            qwen_names(""),
+            "unquantized",
+        );
+        refuse(
+            qwen_quantized(|v| {
+                v["model_type"] = "llama".into();
+                v["text_config"]["model_type"] = "llama".into();
+            }),
+            qwen_names(""),
+            "tensor naming",
+        );
         refuse(qwen_quantized(|_| {}), vec!["vision.x".into()], "neither");
-        refuse(qwen_quantized(|v| v["text_config"]["mlp_only_layers"] = serde_json::json!([3])), qwen_names(""), "mlp_only_layers");
+        refuse(
+            qwen_quantized(|v| v["text_config"]["mlp_only_layers"] = serde_json::json!([3])),
+            qwen_names(""),
+            "mlp_only_layers",
+        );
         // qwen3_next without the key: mlx-lm's default is False.
         let next = weights_from_config(
             &qwen_quantized(|v| {
                 v["model_type"] = "qwen3_next".into();
                 v["text_config"]["model_type"] = "qwen3_next".into();
-                v["text_config"].as_object_mut().unwrap().remove("norm_topk_prob");
+                v["text_config"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("norm_topk_prob");
             }),
             &qwen_names(""),
             vec![PathBuf::from("/a")],
@@ -1404,7 +1700,8 @@ mod tests {
 
     #[test]
     fn mrope_sections_checked() {
-        let mut v: Value = serde_json::from_str(include_str!("testdata/qwen3_6_moe_text_config.json")).unwrap();
+        let mut v: Value =
+            serde_json::from_str(include_str!("testdata/qwen3_6_moe_text_config.json")).unwrap();
         v["text_config"]["rope_parameters"]["mrope_section"] = serde_json::json!([11, 11, 11]);
         rejects(&v.to_string(), "mrope_section");
     }
@@ -1452,5 +1749,4 @@ mod tests {
         assert!(identity_bytes(&hex[..62]).is_err());
         assert!(identity_bytes(&format!("{}zz", &hex[..62])).is_err());
     }
-
 }

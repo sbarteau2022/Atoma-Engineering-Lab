@@ -1,0 +1,83 @@
+Intake IR-A-ADAPT-01, stage I8: parity criterion for model discovery
+Refactor: crates/om-discover, crates/om-engine-sys (abi, raw, weights), crates/om-ir (model description)
+Source:   sandbox/discover/src/rt/{discover.rs,abi.rs}, unchanged copies of
+          sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+Written 2026-12-13 by the author of the refactor. R15 (independent review) is owed.
+
+How it is run
+  cd sandbox/discover/parity && OM_PARITY_OUT=<dir> cargo test
+  The crate (ours) mounts the two source files unchanged beside the refactor. Its unit-test target
+  is the source's own test module, which must pass as found (15 tests). tests/parity.rs runs every
+  case of cases.rs through both sides and writes trace.txt.
+
+What is compared
+  Configuration cases   source from_config_json  against  om_discover::from_config_json lowered
+                        through om_engine_sys::raw::RawModel. An accepted answer is written from the
+                        C descriptor on both sides: every rt_layer_desc field of every layer, then
+                        hidden size, vocabulary size, state bytes, element type, TPPE presence,
+                        injection count and feature levels. Floats are written with their bits.
+  Weights cases         source weights_from_config  against  om_discover::weights_from_config
+                        lowered through WeightsDesc::to_raw: every scalar of rt_weights_desc, the
+                        prefix, the shard count and every quantization rule.
+  Directory cases       source discover(dir)  against  om_discover::discover(dir): layer count and
+                        the 32-byte fingerprint.
+  A refusal is one row, "outcome=refused". The two texts are recorded and not compared: the message
+  shape changed by decision (audit finding D17).
+
+Cases (55)
+  real/   6   the real checkpoint configurations of the source's test data, unchanged
+  st/    24   every other input the source's own tests pass to from_config_json or
+              weights_from_config, restated from the source's test module
+  probe/ 22   the inputs of the audit probes (D1 to D10) and of the findings added while
+              rebuilding (D21 to D23)
+  dir/    3   a directory of regular weight files, a directory with none, and a directory whose
+              weight file is a symbolic link (D24)
+
+The criterion
+  Bitwise. A case passes when both sides write the same rows. A case may differ only if it is on
+  the list below, and then only in the way the list says. A listed case that does not differ fails.
+  No tolerance anywhere.
+
+Declared differences (22). Each is a finding of evidence/intake/discover/AUDIT.txt whose disposition
+is FIX-I7; the findings were on main before this file (AUDIT.txt, commits ec555f4 and 8208df2).
+  case                                    finding  source            refactor
+  real/muse_glimmer                       D5       dtype = float32   dtype not stated; all else same
+  probe/d5_no_element_type                D5       dtype = float32   dtype not stated; all else same
+  probe/d5_element_type_as_number         D5       accepts           refuses
+  probe/d1_expert_count_as_string         D1       accepts           refuses
+  probe/d2_mlp_only_layers_as_string      D2       accepts           refuses
+  probe/d2_mlp_only_layer_past_the_end    D2       accepts           refuses
+  probe/d3_block_list_as_string           D3       accepts           refuses
+  probe/d4_k_eq_v_as_string               D4       accepts           refuses
+  probe/d4_encoder_decoder_as_number      D4       accepts           refuses
+  probe/d6_rope_type_as_number            D6       accepts           refuses
+  probe/d7_no_rope_layers_float_zero      D7       accepts           refuses
+  probe/d7_no_rope_layers_string_zero     D7       accepts           refuses
+  probe/d7_no_rope_layers_null            D7       accepts           refuses
+  probe/d9_learned_positions              D9       accepts           refuses
+  probe/d9_rotary_pct                     D9       accepts           refuses
+  probe/d9_alibi                          D9       accepts           refuses
+  probe/d10_weight_geometry_missing       D10      accepts           refuses
+  probe/d21_no_model_type                 D21      accepts           refuses
+  probe/d22_layer_rope_theta_differs      D22      accepts           refuses
+  probe/d23_gated_delta_state_overflow    D23      panics (debug)    refuses
+  probe/d23_mamba2_state_overflow         D23      panics (debug)    refuses
+  dir/d24_weight_file_behind_a_link       D24      fingerprint of a  fingerprint counts the
+                                                   directory with    linked file
+                                                   no weight file
+
+Honest account of the order of events
+  This list was filled in from a first run of the crate on 2026-12-13, before this file was
+  committed: the first run reported 22 differing cases, and each was checked by hand against the
+  audit finding named beside it. G-PARITY asks for the criterion to be committed before the run.
+  So this file and the crate are committed first, and the run that the receipt records is made
+  after that commit. The first run produced no evidence file.
+
+What this proof does not cover
+  The source's with_tppe, reference_test_model and frozen_tppe_arm_b. The typed description has
+  with_tppe; the two fixtures were not carried over (audit D18 said they would move next to the
+  typed description; nothing in this repository uses them yet, so they come with their consumer).
+  The source's to_raw path handling (D11), which the refactor's own tests cover.
+  Any real checkpoint directory: the directory cases hold a real config.json and weight files of a
+  few bytes. Reading a real checkpoint is the M1 run of packet P2-16.
+  A release build of the source, where D23 wraps instead of panicking.
