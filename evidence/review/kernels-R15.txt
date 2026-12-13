@@ -307,3 +307,13 @@ NOTES
 - The script counts a mutant that fails to compile as killed. That is right for this set (each
   mutation compiles; checked by reading) but a future mutant must be checked to build.
 - With no third variant, a tie of three cannot be tested; take_while covers it by reading.
+
+ADDENDUM TO PART 4, 2026-12-13, reported from the M1 by the executor's author (not repeated by the
+reviewer). With ad73d84 merged into main in a scratch tree, the executor's parity runs 15 (8-bit)
+and 16 (4-bit) on the paged read gave reports byte-identical to runs 13 and 14: the same FAIL, with
+570 single-token steps through the new kernel on all six attention layers. Two more findings for
+the kernel's author: P4 paged_sdpa_select_with_blocks(..., 128) is accepted and its test asserts
+that, yet the launch fails on the M1 ("Thread group size (1024) is greater than the maximum allowed
+threads per threadgroup (896)"); refuse it at selection. P5 a fault planted in the 64-bit address
+path survives every test (the same fault in the 32-bit path is caught); that path needs a pool this
+machine cannot hold, so refuse it until something can test it.
