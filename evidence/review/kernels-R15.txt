@@ -40,3 +40,172 @@ What the audits establish that later work must respect:
   probe is permanent for the process (F11, F12).
 
 Not done by anyone: stages I5 to I9; U-BIT; any timing. PR-M4-1 is frozen and not run.
+
+
+PART 2  2026-12-13  The kernel network (`om_ir::kernel`, `om_intel::{kernels, speculation}`): REVIEWED, NOT MERGED
+
+Author: the kernel-network thread (branch submit/kernel-network, head 51a63ae, work commit
+df65d19). Reviewer: an independent agent started by the engine thread; it wrote none of the code
+and edited none. Verdict: accept with fixes. Twelve findings, the first two latent wrong results
+(a verify band above 32 rows offered without shown row-invariance; decode and verify variants of
+one operation not held to one family). 35 planted faults, six survivors (M09, M22, M26, M30, M32,
+M34). The findings and the engine thread's rulings were sent to the author on 2026-12-13. The
+branch had not moved when this part was written, so nothing of it is on main and packet P2-34
+stays open. The report follows, unchanged; the rulings are repeated before it.
+
+# Independent review of submit/kernel-network (head 51a63ae)
+
+Reviewer: an independent Opus reviewer started by the engine thread (not the author, did not edit the code).
+Verdict: ACCEPT WITH FIXES. Fixes go on `submit/kernel-network` (no force-push); the engine thread re-checks and merges.
+
+## Engine-thread rulings on the points that need one
+
+- Finding 8 (typed hole): do not flatten to `OmError::Refused(text)`. `bind()` and `speculation_options()` return the module's own typed error (it keeps the band and the set-aside list and has `hole() -> HoleId`). A caller that needs `OmError` converts to `OmError::Hole(HoleId::Kernel01)` or `OmError::Hole(HoleId::Calib01)` at its own edge and prints the typed detail beside it. `OmError` itself is not changed. `what_would_fill` in intel.rs must see the hole.
+- Finding 7 (band version): the version travels in the id. Use the two spare high bits of the u16 (versions 1 to 3, 0 is no version). `Band::from_id` refuses a version it does not know, by name. No receipt carries a band id yet, so changing the ids now costs nothing.
+- Finding 6 (equal cost): keep the lower-id rule, label it DESIGNED in the module text and in the choice's doc, and test it as a stated rule.
+- Finding 10 (norm and embed weights): `needs()` takes the weight format per tensor class from the resolved facts, not one format for the whole checkpoint. Where the facts do not say, refuse; do not assume. `WeightAccept::Affine` records the scale and bias element types.
+- Findings 1 and 2 are required before merge even though the shipped registry cannot reach them: a verify band of any width is offered only when every operation's variant is shown row-invariant, and the decode variant and every offered verify variant of an operation are one family (add a closed `family` to the entry and compare it).
+- Findings 3, 4, 5: cost rows carry the phase; `check()` refuses overlapping cost rows of one (class, phase); `select` states `check()` as its precondition or refuses, with a test.
+- Finding 9: the report prints the unranked variants for an H-CALIB-01 answer and says in its header which bands it shows (two) and that the others are not printed.
+- Finding 12: give the test stand-ins their own evidence strings and ledger text that cannot be read as R-001 or R-003.
+- Survivors M09, M22, M26, M30, M32, M34 each need a test that kills them.
+
+## The reviewer's report, as returned
+
+REVIEW: origin/submit/kernel-network (head 51a63ae, work commit df65d19)
+
+VERDICT: ACCEPT WITH FIXES. The shipped path holds: two oracle entries, both real, nothing invented, H-KERNEL-01 named everywhere it should be, no shipped path reaches a stand-in, and scope is clean. But the speculation enumerator claims to discharge G-REG-5 (output invariance) and does not. I built two registries that pass check() and still get draft lengths offered that are not shown exact. Neither can be reached with the shipped registry, so this is latent; it must be fixed before any non-oracle entry lands. There are also smaller gaps in determinism and refusals.
+
+FINDINGS (most severe first)
+
+1. S2 (latent wrong result): crates/om-intel/src/speculation.rs:186-253, with kernel.rs:371-374.
+   - What is wrong: the enumerator only asks whether each band has coverage. A verify pass above 32 rows is offered with a kernel that is not shown row-invariant, because needs_row_invariance() binds verify only up to 32 rows.
+   - Input that shows it: a registry that passes check(), where weight ops for verify rows 33..=64 have RowInvariance::NotShown. Pass{other_rows:31, context 100} and draft_len=2 give a 34-row verify band, and draft 2 is offered (verified by a scratch test).
+   - Why it matters: the module doc (lines 10-21) says exactness requires every operation to be row-invariant, and that "no setting of the regulator can choose a plan that is not shown exact".
+   - A fix must guarantee: any verify band, whatever its width, is offered only when every operation's variant is proven row-invariant.
+
+2. S2 (latent wrong result): same function, and K-R2 "one row-invariant family".
+   - What is wrong: the variant chosen in the default decode band and the one chosen in each verify band are never compared. Row invariance of B (row r of M rows equals B on that row alone) says nothing about B equalling A on one row.
+   - Input that shows it: weight ops for decode served by ReferenceAttention's id and for verify by ReferencePosition's id. check() passes and draft 2 is offered (verified by a scratch test).
+   - The same thing can happen when a draft pushes the context into the next octave, where a different variant may be chosen.
+   - Entry has no family field; `Entry.set` is read by no rule.
+   - A fix must guarantee: for every operation, the variants of the decode band and of every offered verify band are one row-invariant family (or provably bit-equal).
+
+3. S2 (cost assumed, not measured): kernels.rs:62-74 and 269-273.
+   - What is wrong: `Cost` has no phase, so a cost measured in prefill ranks decode or verify bands of the same rows and context. The module text says the ranking uses cost "for this substrate class in this band", and the band includes the phase.
+   - Input that shows it: Cost{rows 1..=32} recorded from prefill chunks decides a decode rows=1 choice.
+   - A fix must guarantee: a cost counts for a band only if it was measured in that band's phase; otherwise the choice is refused with H-CALIB-01.
+
+4. S2 (order dependence): kernels.rs:269-273 (Entry::cost uses find, first match) and check() at kernels.rs:488-499.
+   - What is wrong: two cost rows of one class whose spans overlap are accepted by check(), and the first one in the array decides.
+   - Input that shows it: a costs array [100ns, 1000ns] against a rival entry at 500ns selects ReferenceAttention; the same array reversed selects ReferencePosition. check() passes both (verified by a scratch test).
+   - A fix must guarantee: check() refuses overlapping cost rows for one (class, phase), or the lookup is order-free.
+
+5. S3 (order dependence when check() is skipped): select (kernels.rs:402-451).
+   - What is wrong: its doc says the answer does not depend on registry order, with no precondition. On an unchecked registry where two entries of one variant overlap with equal cost, the stable sort lets registry order pick which Entry (and so which spans) comes back.
+   - Input that shows it: [narrowed 1..=32, ANY] returns rows 1..=32; the reversed order returns rows 1..=u32::MAX (verified).
+   - A fix must guarantee: either select refuses such a registry, or the doc states check() as a precondition and a test covers it.
+
+6. S3: tie between different variants at equal (time, bytes) is broken by the lower variant id, silently (kernels.rs:444-447).
+   - The module's own principle is "kept only where it is measured to win". An equal measurement is not a win.
+   - A fix must guarantee: the tie rule is labelled DESIGNED, or the tie is refused (H-CALIB-01).
+
+7. S3: BAND_VERSION (kernel.rs:49) is not in the 14-bit id and is read nowhere.
+   - Band::from_id decodes any id as version 1. The two spare high bits are unused, and om-core's step record carries BandId without a band version.
+   - Input that shows it: after a future cut change, an old receipt's 0x204d decodes silently under the new layout.
+   - A fix must guarantee: the version travels with the id (in the id or beside it in the receipt), and decode checks it.
+
+8. S3: P2-34 asks for `Hole(H-KERNEL-01)`. bind() and speculation_options() turn NoVariant into OmError::Refused(text) (kernels.rs:395-399).
+   - The typed hole id is lost to callers. resolve.rs returns OmError::Hole for the same hole, and intel.rs's what_would_fill matches only OmError::Hole.
+   - OmError::Hole carries no message, so the letter of the spec cannot be met inside kernel.rs alone. This needs a ruling.
+
+9. S3: the intel report.
+   - (a) intel.rs covered_line: for an H-CALIB-01 answer it prints only the hole and set_aside, not the unranked variants it names.
+   - (b) P2-34 says "prints per operation which bands have a variant". It prints two bands (decode rows=1 and one prefill chunk) at the stated context. Verify and other row bands are absent. Partly met.
+   - (c) Nothing in it reads as a measurement. The header says the oracle's other arithmetic is a toy.
+
+10. S3 (design): needs() puts Norm and Embed on the checkpoint's single weight format (kernel.rs:152-162, kernels.rs:308-317). MLX affine checkpoints keep norm weights dense, so a correct norm kernel would be refused with Unfit::Weights. WeightAccept::Affine also does not check the scale or bias dtypes.
+
+11. S3 (test gaps, see the survivors below): group_size in WeightAccept::Affine is untested; the cost context-span check in check() is untested; lanes>16 is untested; the unranked sort is untested.
+
+12. S3 (labelling): the stand-in in tests/kernel_network.rs:340-394 and the kernels.rs test entries copy VARIANTS[0] wholesale. They carry the real `certified` rows (R-001, R-003) and real variant ids, and "reference-position" is shown serving embed/linear/head. They are labelled "NO BUILD SHIPS", sit in tests/ or #[cfg(test)], and are not reachable from shipped code. Still, a refusal string from them reads like a real claim.
+
+SPEC CONFORMANCE
+- K-R1: partly.
+  - Present: operation, weight format (bits and group, no scale/bias dtypes), element types (kernels.rs:92, read by no rule), row and context span, backend, device (kind only, no capability detail), row-invariance with evidence, parity receipt with ledger row, cost in ns/row and bytes/row (kernels.rs:76-98).
+  - Missing: "layer kinds" as a field.
+- K-R3: partly. The choice is a pure function of (band, request), shown by the 120-ordering test at kernels.rs:1076-1149. Not yet order-free under overlapping cost rows (finding 4). "Its id is written into the step receipt" is not built (stated limit; om-core untouched).
+- K-R6: met for the oracle registry (kernels.rs:428-429 and the NoVariant Display). There is no fallback set.
+- K-R7: met per model and per format (needs/coverage, kernels.rs:542-639). The report covers only two bands (intel.rs).
+- P2-34 sentence by sentence:
+  - Entry as closed enums, no strings as ids: met (kernel.rs:68-215). Layer kinds are absent.
+  - Variant for (band, request) as a pure function over a registry: met, with the caveats in findings 4-5.
+  - A band with no entry returns H-KERNEL-01 with the band in the message: met as text, not as OmError::Hole (finding 8).
+  - intel --model prints per operation which bands have a variant: partly (two bands).
+  - Ships empty of throughput kernels: met (test at kernels.rs:697).
+  - Tests use the real oracle: met. The author split it into two rows, attention and position. Both files and their tests exist in native/ and are in run_parity.sh SUITES.
+  - Property test for call order and repeated calls: met (kernels.rs:1076; tests/kernel_network.rs:665).
+  - No entry invented for a kernel not in native/: met.
+  - Stay inside kernel.rs in om-ir: met, apart from the necessary `pub mod kernel;` in om-ir/src/lib.rs.
+
+MUTANTS (35 planted, one at a time, restored with git checkout in my worktree only; kernel.rs mutants run against om-ir and om-intel, kernels.rs/speculation.rs against om-intel, intel.rs against om-server --lib)
+- M01 kernel.rs:250, rows `1..=32` changed to `1..=31`: survived. This is an equivalent mutant: ceil_log2(32)=5 gives code 32 anyway.
+- M02 kernel.rs:251, `-5` changed to `-6`: killed (a_band_prints..., a_span_holds...).
+- M03 kernel.rs:266, `k==27` changed to `k==26`: killed (every_row_count...).
+- M04 kernel.rs:299, octave low bound without +1: killed (several kernels tests).
+- M05 kernel.rs:349, `>>14` changed to `>>15`: killed (an_id_that_names_no_band...).
+- M06 kernel.rs:360, context mask 0x3f changed to 0x1f: killed (round-trip test).
+- M07 kernel.rs:373, `<=32` changed to `<32`: killed.
+- M08 kernel.rs:409, RowSpan::holds turned into an overlap test: killed.
+- M09 kernel.rs:459, group_size check dropped: SURVIVED. No test varies group size.
+- M10 kernel.rs:156, Norm removed from reads_weights: killed (tests/the_enumerator_offers...).
+- M11 kernel.rs:304, octave code <=33 accepted: killed.
+- M12 kernels.rs:318, row-invariance check disabled: killed.
+- M13 kernels.rs:434, unmeasured filter disabled: killed (several_fits_with_one_unmeasured...).
+- M14 kernels.rs:446, tie made Reverse(id): killed.
+- M15 kernels.rs:444-447, ranking sort deleted: killed (ranking test and permutation test).
+- M16 kernels.rs:289, device check disabled: killed.
+- M17 kernels.rs:294, parity-receipt check disabled: killed.
+- M18 kernels.rs:501, same-variant overlap check disabled: killed.
+- M19 kernels.rs:271, cost class check dropped: killed.
+- M20 kernels.rs:315, unknown weight format let through: killed.
+- M21 kernels.rs:297, phase check disabled: killed.
+- M22 kernels.rs:494-495, cost context-span check deleted: SURVIVED.
+- M23 speculation.rs:151, own_rows=max(L,1): killed.
+- M24 speculation.rs:174, other_context ignored: killed.
+- M25 speculation.rs:231, lanes>1: killed.
+- M26 speculation.rs:198, lanes>16 check dropped: SURVIVED.
+- M27 speculation.rs:220, default-step refusal deleted: killed.
+- M28 speculation.rs:210, duplicate check disabled: killed.
+- M29 speculation.rs:169, draft_len<=1 treated as decode: killed.
+- M30 intel.rs, `.skip(1)` changed to `.skip(0)`: SURVIVED. The offered list is unreachable with the shipped registry.
+- M31 intel.rs, decode band 1 row changed to 2: killed.
+- M32 intel.rs, `PREFILL_CHUNK.min(context)` changed to `PREFILL_CHUNK`: SURVIVED. The test uses context 8192 only.
+- M33 intel.rs, count `rows.len()-missing` changed to `rows.len()`: killed.
+- M34 kernels.rs:438, unranked sort deleted: SURVIVED. No case has two unranked variants given in non-id order.
+- M35 kernels.rs:419, set_aside sort deleted: killed (both permutation tests).
+Real survivors: M09, M22, M26, M30, M32, M34. M01 is equivalent.
+
+OUT OF SCOPE CHECK: git diff --name-only origin/main...origin/submit/kernel-network (and df65d19 alone) lists only crates/om-intel/src/{kernels,lib,resolve,speculation}.rs, crates/om-intel/tests/kernel_network.rs, crates/om-ir/src/{kernel,lib}.rs and crates/om-server/src/intel.rs. Nothing touches native/, om-engine-sys, om-core (band reporting untouched), om-drive, ONE_MIND.md or README.md. In om-server only src/intel.rs is touched. No JSON or Python was added in om-ir or om-intel.
+
+CLAIMS I COULD NOT VERIFY
+- The hand-in's "cargo clippy --workspace / test --workspace 955 passed": I ran only -p om-ir -p om-intel -p om-server, as instructed.
+- "18 planted faults each failed a test": not reproducible from the commit.
+- "Not run on the M1": nothing for me to check.
+
+Claims I checked and found true:
+- The evidence strings name tests that exist: test_attention.cpp batch_invariance_bitwise (memcmp, window 0 and 4) and test_reference_executor.cpp chunked_prefill_continuity. The oracle's toy logits do accumulate the attention output, so the second test does exercise attention.
+- The oracle's "speculative drafts are not implemented" text is at rt_reference_executor.cpp:271.
+- rt_abi.h has draft_count <=16 and "accepted drafts + 1".
+- R-001 and R-003 exist in ONE_MIND §9.
+
+COMMANDS AND RESULTS (in worktree /home/claude/wt-review-kernel at 51a63ae; CARGO_TARGET_DIR=/home/claude/.kern-target)
+- cargo fmt --all --check: exit 0.
+- cargo clippy -p om-ir -p om-intel -p om-server --all-targets -- -D warnings: Finished, no warnings.
+- cargo test -p om-ir -p om-intel -p om-server: all ok, 243 passed, 0 failed, 4 ignored.
+  - om-intel: lib 19, facts 5, kernel_network 14, real_inputs 15.
+  - om-ir: lib 124.
+  - om-server: lib 18, main 3, binary 4 (+2 ignored), reference 13, text_routes 6 (+2 ignored), transport 15, doc 7.
+- Scratch counterexample tests for findings 1, 2, 4, 5 and 7: 5 passed, confirming each behaviour. The registries in findings 1 and 2 pass check(). The file was deleted afterwards and its copy is at /tmp/claude-0/-home-claude/e7c2db2e-a27e-5681-9e0d-f3a1f6b32d00/scratchpad/zz_review.rs.
+- Mutation script: /tmp/claude-0/-home-claude/e7c2db2e-a27e-5681-9e0d-f3a1f6b32d00/scratchpad/mut.py.
+- Cleanup: worktree removed with git worktree remove --force, and /home/claude/.kern-target deleted. No other checkout was touched.
