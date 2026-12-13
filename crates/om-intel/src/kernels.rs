@@ -1719,6 +1719,50 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_family_is_named_in_one_step_and_never_through_another_equal_to() {
+        // `family_name` is read in one step, so the variant an entry names
+        // must itself be a family of its own. With the two variants there
+        // are, the shortest chain is the one that closes on itself: each is
+        // stated equal to the other and neither is a family. A longer chain
+        // (A equal to B, B equal to C) breaks the same rule at A.
+        let attention = Entry {
+            family: Family::EqualTo {
+                variant: KernelVariant::ReferencePosition,
+                evidence: NO_TEST,
+            },
+            ..STAND
+        };
+        let position = Entry {
+            variant: KernelVariant::ReferencePosition,
+            operations: &[Operation::Position],
+            family: Family::EqualTo {
+                variant: KernelVariant::ReferenceAttention,
+                evidence: NO_TEST,
+            },
+            ..STAND
+        };
+        // Each names a registered variant, with evidence, and not itself:
+        // only the "of its own" part of the rule can refuse these.
+        assert_eq!(
+            refused(&[attention, position]),
+            "intel.kernel.registry: an entry's family names a variant no entry registers as a \
+             family of its own (variant=reference-attention)"
+        );
+        assert_eq!(
+            refused(&[position, attention]),
+            "intel.kernel.registry: an entry's family names a variant no entry registers as a \
+             family of its own (variant=reference-position)"
+        );
+        // One end made a family of its own and the same pair is a registry.
+        let own = Entry {
+            family: Family::Own,
+            ..position
+        };
+        check(&[attention, own]).unwrap();
+        assert_eq!(attention.family_name(), own.family_name());
+    }
+
     // ------------------------------------------------------ weights per tensor
 
     #[test]
