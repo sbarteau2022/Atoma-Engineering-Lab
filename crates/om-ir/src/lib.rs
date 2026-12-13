@@ -7,10 +7,5 @@
 pub mod error;
 pub mod model;
 pub mod substrate;
-pub mod text;
 
 pub use error::{HoleId, OmError};
-pub use text::{
-    AddedToken, AddedTokenFlags, Merge, ModelType, NormalizerStep, PreTokenizerStep, Vocabulary,
-    VocabularyDigest,
-};

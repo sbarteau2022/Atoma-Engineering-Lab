@@ -44,5 +44,7 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite was reviewed, two defects were found and fixed, and the fix was checked by the rewrite's author: accepted. The M1 measurement is R-017. |
 | M1 measurements (PR-M1-1) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | Draft not accepted; three findings fixed in the protocol before the commit. The sitting was reviewed and accepted. |
 | Tokenizer | [tokenizer-R15.txt](evidence/review/tokenizer-R15.txt) | Not accepted; kept in the sandbox as a parity reference. The design that replaces it is plan section 3.4.6. |
+| Typed vocabulary and transducer (first submission) | [transducer-R15.txt](evidence/review/transducer-R15.txt) | Not accepted and reverted: placeholder code, wrong ids, the real tokenizer file refused. The file lists what a resubmission must show. |
+| M1 measurements (bandwidth, Metal 4.1 probe, discovery parity, weights digests) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | The protocol was reviewed before the run; the run and its evidence were checked afterwards: sound. |
 
 Where each kind of file goes is in section 3.3 of the plan.

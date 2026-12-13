@@ -187,3 +187,16 @@ Before the push, origin/main gained its own ledger row R-013 (engine-shell cost 
 change). Part 2's row numbers are left as the reviewer wrote them. The four rows are filed as
 R-014 (bandwidth), R-015 (probe), R-016 (parity) and R-017 (digests). Section 3.4.5 points at
 R-014, which is the bandwidth row.
+
+--------------------------------------------------------------------------------------------------
+CHECK OF THE RUN, 2026-12-13, by a reader who wrote neither the protocol nor the run (the review
+above was of the protocol, before any run). Read only.
+Ledger rows R-014 to R-017 against the files they name: the four STREAM rates, the validation line,
+6177 clock ticks, 8 threads counted and the gate (AC power, load 2.66, busiest process 25.2%) are
+as in evidence/bandwidth/m1/; the probe's four lines and empty stderr as in evidence/metal4/m1/;
+the parity trace hash equals the Linux one of R-007; both weights digests equal R-012. Each arm has
+its command, compile line, machine state and raw output, placed as section 3.3 asks
+(evidence/<topic>/<machine>/). The three findings of the review above are in the protocol text the
+run used. Nothing to change. Note, not a finding: several files carry the machine's home-directory
+path; harmless in a private repository, to be scrubbed if the evidence is ever published.
+
