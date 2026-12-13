@@ -16,3 +16,4 @@ sha2 = "0.10.9"
 
 [dev-dependencies]
 om-discover = { path = "../om-discover" }
+serde_json = "1"

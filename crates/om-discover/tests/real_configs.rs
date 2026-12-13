@@ -14,7 +14,7 @@ mod real_models;
 use om_discover::{family_of, from_config_json};
 use om_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, LayerKind, Mixer,
-    ModelDescription, Origin, Position, RopeLayout, RopeOrigin, RotaryPairs, Span,
+    ModelDescription, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
 
 const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
@@ -23,6 +23,15 @@ const GEMMA4: &str = include_str!("../testdata/gemma4_e4b.json");
 const MUSE: &str = include_str!("../testdata/muse_glimmer.json");
 const QWQ: &str = include_str!("../testdata/qwq_32b_qwen2.json");
 const BGE_M3: &str = include_str!("../testdata/bge_m3_encoder.json");
+
+/// What the architecture-only extracts leave to the family's named numeric
+/// rules (`om-discover/src/family.rs`, `NUMERIC_FAMILIES`): none of them
+/// states `rms_norm_eps`, `final_logit_softcapping` or `tie_word_embeddings`.
+const NUMERIC_RULES_NO_EXPERTS: [Convention; 3] = [
+    Convention::NormEpsFamilyDefault,
+    Convention::LogitSoftcapFamilyDefault,
+    Convention::TiedEmbeddingsFamilyDefault,
+];
 
 fn read(json: &str) -> ModelDescription {
     from_config_json(json).unwrap_or_else(|e| panic!("{e}"))
@@ -63,6 +72,8 @@ fn qwen3_6_is_a_gated_delta_hybrid_with_sparse_experts() {
                     head_dim: 256,
                     scale: 1.0 / 16.0,
                     position: Position::Rope {
+                        kind: RopeKind::Default,
+                        fraction: 0.25,
                         pairs: half_split(64, 64, 32),
                         theta: 1e7,
                         origin: RopeOrigin {
@@ -89,10 +100,10 @@ fn qwen3_6_is_a_gated_delta_hybrid_with_sparse_experts() {
     assert_eq!(m.state_elems_per_sequence(), 30 * 548_864);
     assert_eq!(m.dtype, Some(Dtype::Bf16));
     assert_eq!(m.family, FamilyStatus::Listed);
-    assert!(
-        m.conventions.is_empty(),
-        "the configuration alone describes it"
-    );
+    // The layer geometry needs no reference code. The extract states no
+    // epsilon, cap or tying, so the family's named rules supply them (the
+    // number of experts per token is stated: `num_experts_per_tok` = 8).
+    assert_eq!(m.conventions, NUMERIC_RULES_NO_EXPERTS);
 }
 
 #[test]
@@ -142,7 +153,17 @@ fn nemotron_h_is_a_mamba2_hybrid_with_position_free_attention() {
     assert_eq!(m.state_elems_per_sequence(), 23 * 542_720);
     assert_eq!(m.dtype, Some(Dtype::Bf16));
     assert_eq!(m.family, FamilyStatus::Listed);
-    assert_eq!(m.conventions, [Convention::PositionFreeAttention]);
+    assert_eq!(
+        m.conventions,
+        [
+            Convention::PositionFreeAttention,
+            Convention::NormEpsFamilyDefault,
+            Convention::LogitSoftcapFamilyDefault,
+            Convention::TiedEmbeddingsFamilyDefault,
+            // `num_experts_per_tok` is absent from the extract.
+            Convention::ExpertsPerTokenFamilyDefault,
+        ]
+    );
 }
 
 #[test]
@@ -164,6 +185,8 @@ fn gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation() {
             assert_eq!(
                 a.position,
                 Position::Rope {
+                    kind: RopeKind::Proportional,
+                    fraction: 0.25,
                     pairs: half_split(128, 512, 256),
                     theta: 1e6,
                     origin: RopeOrigin {
@@ -179,6 +202,8 @@ fn gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation() {
             assert_eq!(
                 a.position,
                 Position::Rope {
+                    kind: RopeKind::Default,
+                    fraction: 1.0,
                     pairs: half_split(256, 256, 128),
                     theta: 1e4,
                     origin: RopeOrigin {
@@ -206,7 +231,14 @@ fn gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation() {
     assert!(!m.has_recurrent());
     assert_eq!(m.dtype, Some(Dtype::Bf16), "stated under the key `dtype`");
     assert_eq!(m.family, FamilyStatus::Listed);
-    assert_eq!(m.conventions, [Convention::UnitAttentionScale]);
+    assert_eq!(
+        m.conventions,
+        [
+            [Convention::UnitAttentionScale].as_slice(),
+            NUMERIC_RULES_NO_EXPERTS.as_slice()
+        ]
+        .concat()
+    );
 }
 
 #[test]
@@ -229,6 +261,8 @@ fn muse_glimmer_has_position_free_global_layers_a_stated_query_scale_and_no_stat
                 assert_eq!(
                     a.position,
                     Position::Rope {
+                        kind: RopeKind::Default,
+                        fraction: 1.0,
                         pairs: half_split(128, 128, 64),
                         theta: 500_000.0,
                         origin: RopeOrigin {
@@ -247,9 +281,14 @@ fn muse_glimmer_has_position_free_global_layers_a_stated_query_scale_and_no_stat
     assert_eq!(m.family, FamilyStatus::Listed);
     assert_eq!(
         m.conventions,
-        [Convention::QueryScale {
-            factor: Origin::Stated
-        }]
+        [
+            [Convention::QueryScale {
+                factor: Origin::Stated
+            }]
+            .as_slice(),
+            NUMERIC_RULES_NO_EXPERTS.as_slice()
+        ]
+        .concat()
     );
 }
 
@@ -271,6 +310,8 @@ fn qwq_is_a_dense_stack_whose_family_is_not_listed() {
                 head_dim: 128, // 5,120 / 40: not stated
                 scale: (1.0 / 128f64.sqrt()) as f32,
                 position: Position::Rope {
+                    kind: RopeKind::Default,
+                    fraction: 1.0,
                     pairs: half_split(128, 128, 64),
                     theta: 1e6,
                     origin: RopeOrigin {
@@ -286,7 +327,14 @@ fn qwq_is_a_dense_stack_whose_family_is_not_listed() {
     assert_eq!(m.dtype, Some(Dtype::Bf16));
     assert_eq!(m.family, FamilyStatus::Unlisted);
     // The configuration states no head_dim; the description says so.
-    assert_eq!(m.conventions, [Convention::HeadDimFromHiddenSize]);
+    assert_eq!(
+        m.conventions,
+        [
+            [Convention::HeadDimFromHiddenSize].as_slice(),
+            NUMERIC_RULES_NO_EXPERTS.as_slice()
+        ]
+        .concat()
+    );
 }
 
 #[test]

@@ -45,7 +45,7 @@ use om_ir::core::{
     WeightFormat,
 };
 use om_ir::harness::Digest32;
-use om_ir::model::Dtype;
+use om_ir::model::{Dtype, F32Bits, LogitSoftcap};
 use std::collections::HashSet;
 
 fn hex(d: Digest32) -> String {
@@ -553,7 +553,7 @@ fn request_open_digest_matches_an_independent_statement_of_the_layout() {
 
 /// The canonical geometry bytes of the shared model, as an independent
 /// program saw them.
-const FIXED_GEOMETRY: &str = "6f6d2d636f72652d67656f6d657472790100040000000401000001010120000000020202020102020000000800000000000000000000000000000000010400000001f304b53e010208000000080000000200401c46020102020000000800000000000000000000000000000000010400000001f304b53e010208000000080000000200401c46020302000000000000000000000000004000000000000000020202020102020000000800000000000000000000000000000000010400000001f304b53e010208000000080000000200401c4602";
+const FIXED_GEOMETRY: &str = "6f6d2d636f72652d67656f6d657472790100040000000401000001010120000000020202020102020000000800000000000000000000000000000000010400000001f304b53e01020108000000080000000200401c460000803f020102020000000800000000000000000000000000000000010400000001f304b53e01020108000000080000000200401c460000803f020302000000000000000000000000004000000000000000020202020102020000000800000000000000000000000000000000010400000001f304b53e01020108000000080000000200401c460000803f02";
 const FIXED_ELEMENTS: &str = "0101010101010101010101";
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -626,7 +626,9 @@ fn geometry_digest_depends_on_every_field_the_record_states() {
     variants.push(with(&|x| x.hidden_size = Fact::Known(33)));
     variants.push(with(&|x| x.checkpoint_dtype = Fact::Known(Dtype::Bf16)));
     variants.push(with(&|x| x.norm_eps = Fact::Known(0x358637bd)));
-    variants.push(with(&|x| x.logit_softcap = Fact::Known(0x4220_0000)));
+    variants.push(with(&|x| {
+        x.logit_softcap = Fact::Known(LogitSoftcap::Tanh(F32Bits::from_bits(0x4220_0000)))
+    }));
     variants.push(with(&|x| x.tied_embeddings = Fact::Known(true)));
     for i in 0..g.layers.len() {
         variants.push(with(&|x| x.layers[i].kv_heads += 1));
@@ -655,7 +657,7 @@ fn geometry_digest_depends_on_every_field_the_record_states() {
 fn geometry_digest_matches_an_independent_statement_of_the_layout() {
     assert_eq!(
         hex(geometry_digest(&fixed_geometry()).unwrap()),
-        "06b6fcbcc5a27a2061ce053b8c3033e2bb629b7800e1ed7824a4597800c4d9bb"
+        "10500315f2abd276f3fb4ad103ca1ba07dd261dd35343bf03b0dcc057ff6387e"
     );
 }
 
@@ -772,12 +774,12 @@ fn identity_digest_depends_on_each_component_and_on_which_slot_it_fills() {
 fn identity_digest_matches_an_independent_statement_of_the_layout() {
     assert_eq!(
         hex(identity_digest(&record(AdapterDigest::None))),
-        "4596a36544c9ccaf9caf447f428b11c0ab089144ab1760198e41d222e44f6543"
+        "cbe97f8b6107f498543e85a2891bc98502debb1c4135d1578221d29a0adf8138"
     );
     assert_eq!(
         hex(identity_digest(&record(AdapterDigest::Present(Digest32(
             bytes32(0x44)
         ))))),
-        "a0fe03a9f3be65a2bfea4a2ac666e040b10146696a622572f68951f2fd079b61"
+        "a677fb7042f066f6f15a4dfd9b39504ce879b2313c649112aac588be6993aa87"
     );
 }

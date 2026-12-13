@@ -24,18 +24,10 @@ use om_ir::model::Supplied;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 
+/// The mode rule is one rule, kept with the quantization reader
+/// ([`crate::numerics::quant_mode`]); here only whether it is accepted counts.
 fn affine(field: &str, obj: &Obj) -> Result<(), OmError> {
-    match present(obj, "mode") {
-        None => Ok(()),
-        Some(v) => match as_str(&format!("{field}.mode"), v)? {
-            "affine" => Ok(()),
-            other => Err(refuse(
-                &format!("{field}.mode"),
-                "a quantization mode this build cannot read",
-                format!("mode={other:?}, known=affine"),
-            )),
-        },
-    }
+    crate::numerics::quant_mode(field, obj).map(|_| ())
 }
 
 fn supplied<T>(stated: Option<T>, reference: T) -> Supplied<T> {

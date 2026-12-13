@@ -136,6 +136,201 @@ pub(crate) fn weights_defaults(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Numeric facts: the named rules for a key the configuration does not state.
+// ---------------------------------------------------------------------------
+
+/// What a family's reference code does with the logit soft cap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SoftcapRule {
+    /// The reference configuration class has no `final_logit_softcapping`
+    /// attribute, so its modelling code applies no cap, whatever a file says.
+    /// A file that states one is refused: the cap would be silently ignored
+    /// by the reference and silently applied here.
+    NotApplied,
+    /// The class has the attribute. Absent in the file, `default` applies.
+    Optional(SoftcapDefault),
+}
+
+/// The default of `final_logit_softcapping` in a reference class.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SoftcapDefault {
+    /// The attribute defaults to `None`: no cap.
+    Absent,
+    /// The attribute defaults to this cap.
+    Cap(f64),
+}
+
+/// The upstream defaults of one model family, for the keys its checkpoint
+/// configuration may leave out. Each value is the default of an attribute of
+/// the family's `transformers` configuration class, which is what the format
+/// defines for an absent key (`PreTrainedConfig` fills every attribute it
+/// does not read from the file with the class default). The numbers were
+/// read on 2026-12-13 from `transformers` `main`
+/// (`https://raw.githubusercontent.com/huggingface/transformers/main/`
+/// `src/transformers/models/<name>/configuration_<name>.py`; the commit was
+/// not recorded, and the files are dataclass-style `@strict` classes); the
+/// line numbers in `read_from` are that read's. They have not been compared
+/// with the revision any particular checkpoint was written under, which is
+/// why each use is recorded as a [`Convention`] in the description.
+///
+/// [`Convention`]: om_ir::model::Convention
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NumericFamily {
+    pub model_types: &'static [&'static str],
+    /// The configuration key the family reads its normalisation epsilon
+    /// from.
+    pub norm_eps_key: &'static str,
+    pub norm_eps_default: f64,
+    pub tie_default: bool,
+    pub softcap: SoftcapRule,
+    /// The key of the experts chosen per token.
+    pub top_k_key: &'static str,
+    /// Its default; `None` where the class has no default (the key is then
+    /// required for a model that has experts).
+    pub top_k_default: Option<u32>,
+    /// The family's configuration class is a sparse-expert class: every
+    /// model of the type has experts, so a configuration that states no
+    /// expert count is incomplete. (Reading its absence as "dense" would turn
+    /// every feed-forward layer into a dense one without a word.) The
+    /// upstream class does give a default count (`num_experts: int = 256` for
+    /// `Qwen3_5MoeTextConfig`, line 108 of the file cited below; 512 at line 113
+    /// for `Qwen3NextConfig`); this build takes none, so the count is refused when
+    /// the file does not state it.
+    pub always_moe: bool,
+    pub read_from: &'static str,
+}
+
+pub(crate) const NUMERIC_FAMILIES: &[NumericFamily] = &[
+    NumericFamily {
+        model_types: &["qwen2"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-6,
+        tie_default: false,
+        softcap: SoftcapRule::NotApplied,
+        top_k_key: "num_experts_per_tok",
+        top_k_default: None,
+        always_moe: false,
+        read_from: "transformers models/qwen2/configuration_qwen2.py, Qwen2Config: \
+                    `rms_norm_eps: float = 1e-6` (line 69), `tie_word_embeddings: bool = False` \
+                    (line 71); no `final_logit_softcapping` attribute; no experts",
+    },
+    NumericFamily {
+        model_types: &["qwen3_5", "qwen3_5_text"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-6,
+        tie_default: false,
+        softcap: SoftcapRule::NotApplied,
+        top_k_key: "num_experts_per_tok",
+        top_k_default: None,
+        always_moe: false,
+        read_from: "transformers models/qwen3_5/configuration_qwen3_5.py, Qwen3_5TextConfig: \
+                    `rms_norm_eps: float = 1e-6` (line 90), `tie_word_embeddings: bool = False` \
+                    (line 92; Qwen3_5Config the same, line 183); no `final_logit_softcapping` \
+                    attribute; no experts",
+    },
+    NumericFamily {
+        model_types: &["qwen3_5_moe", "qwen3_5_moe_text"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-6,
+        tie_default: false,
+        softcap: SoftcapRule::NotApplied,
+        top_k_key: "num_experts_per_tok",
+        top_k_default: Some(8),
+        always_moe: true,
+        read_from: "transformers models/qwen3_5_moe/configuration_qwen3_5_moe.py, \
+                    Qwen3_5MoeTextConfig: `rms_norm_eps: float = 1e-6` (line 93), \
+                    `tie_word_embeddings: bool = False` (line 95; Qwen3_5MoeConfig the same, \
+                    line 192), `num_experts_per_tok: int = 8` (line 107); no \
+                    `final_logit_softcapping` attribute",
+    },
+    NumericFamily {
+        model_types: &["qwen3_next"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-6,
+        tie_default: false,
+        softcap: SoftcapRule::NotApplied,
+        top_k_key: "num_experts_per_tok",
+        top_k_default: Some(10),
+        always_moe: true,
+        read_from: "transformers models/qwen3_next/configuration_qwen3_next.py, \
+                    Qwen3NextConfig: `rms_norm_eps: float = 1e-6` (line 97), \
+                    `tie_word_embeddings: bool = False` (line 99), `num_experts_per_tok: int = \
+                    10` (line 112); no `final_logit_softcapping` attribute",
+    },
+    NumericFamily {
+        model_types: &["gemma4", "gemma4_text"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-6,
+        tie_default: true,
+        softcap: SoftcapRule::Optional(SoftcapDefault::Absent),
+        top_k_key: "top_k_experts",
+        top_k_default: None,
+        always_moe: false,
+        read_from: "transformers models/gemma4/configuration_gemma4.py, Gemma4TextConfig: \
+                    `rms_norm_eps: float = 1e-6` (line 157), `tie_word_embeddings: bool = True` \
+                    (line 162; Gemma4Config the same, line 377), `final_logit_softcapping: \
+                    float | None = None` (line 168), `top_k_experts: int | None = None` (line \
+                    177, no default)",
+    },
+    NumericFamily {
+        model_types: &["nemotron_h"],
+        norm_eps_key: "layer_norm_epsilon",
+        norm_eps_default: 1e-5,
+        tie_default: false,
+        softcap: SoftcapRule::NotApplied,
+        top_k_key: "num_experts_per_tok",
+        top_k_default: Some(2),
+        always_moe: false,
+        read_from: "transformers models/nemotron_h/configuration_nemotron_h.py, NemotronHConfig: \
+                    `layer_norm_epsilon: float = 1e-5` (line 149; the class has no \
+                    `rms_norm_eps`), `tie_word_embeddings: bool = False` (line 101), \
+                    `num_experts_per_tok: int = 2` (line 140); no `final_logit_softcapping` \
+                    attribute",
+    },
+    NumericFamily {
+        model_types: &["muse_glimmer", "muse_glimmer_text"],
+        norm_eps_key: "rms_norm_eps",
+        norm_eps_default: 1e-5,
+        tie_default: false,
+        softcap: SoftcapRule::Optional(SoftcapDefault::Cap(20.0)),
+        top_k_key: "num_experts_per_tok",
+        top_k_default: None,
+        always_moe: false,
+        read_from: "transformers models/muse_glimmer/configuration_muse_glimmer.py, \
+                    MuseGlimmerTextConfig: `rms_norm_eps: float = 1e-5` (line 125), \
+                    `tie_word_embeddings: bool = False` (line 130), `final_logit_softcapping: \
+                    float = 20.0` (line 136); no experts. The class also has `output_multiplier` \
+                    (line 140) and `post_norm_eps` (line 141), which change the numbers and \
+                    which no identity field carries yet",
+    },
+];
+
+fn numeric_listed(model_type: &str) -> Option<&'static NumericFamily> {
+    NUMERIC_FAMILIES
+        .iter()
+        .find(|f| f.model_types.contains(&model_type))
+}
+
+/// The numeric entry that applies to a configuration. The text
+/// configuration's type is tried first, then the root's (the order of
+/// [`description_family`]).
+pub(crate) fn numeric_family(
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+) -> Option<&'static NumericFamily> {
+    text_type
+        .and_then(numeric_listed)
+        .or_else(|| root_type.and_then(numeric_listed))
+}
+
+/// The one default that belongs to the quantization format and not to a
+/// family: a `quantization` block with no `mode` is `affine`. Source: mlx-lm
+/// `mlx_lm/utils.py`, `load_model` (`_quantize`): `mode=quantization.get(
+/// "mode", "affine")`; mlx `nn.quantize(..., mode: str = "affine")`
+/// (`python/mlx/nn/layers/quantized.py`). Read from `main` on 2026-12-13.
+pub(crate) const QUANTIZATION_DEFAULT_MODE: &str = "affine";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +344,35 @@ mod tests {
                 assert!(!seen.contains(t), "{t} is listed twice");
                 seen.push(t);
             }
+        }
+    }
+
+    #[test]
+    fn every_numeric_entry_cites_where_it_was_read_and_no_type_is_listed_twice() {
+        let mut seen = Vec::new();
+        for f in NUMERIC_FAMILIES {
+            assert!(
+                f.read_from.contains("transformers models/"),
+                "{:?}",
+                f.model_types
+            );
+            assert!(f.read_from.contains("line"), "{:?}", f.model_types);
+            for t in f.model_types {
+                assert!(!seen.contains(t), "{t} is listed twice");
+                seen.push(t);
+            }
+        }
+    }
+
+    #[test]
+    fn the_numeric_table_and_the_weights_descriptor_defaults_say_one_thing() {
+        // `weights_defaults` is the weights descriptor's own copy of two of
+        // these values; the two must not drift.
+        for t in WEIGHTS_FAMILY_TYPES {
+            let n = numeric_listed(t).unwrap_or_else(|| panic!("{t} has no numeric entry"));
+            let w = weights_defaults(Some(t), None);
+            assert_eq!(n.norm_eps_default as f32, w.norm_eps, "{t}");
+            assert_eq!(n.tie_default, w.tie_embeddings, "{t}");
         }
     }
 

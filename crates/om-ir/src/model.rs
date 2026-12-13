@@ -4,17 +4,27 @@
 //! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
 //! view [`ModelDescription::facts`] gives of a full description, which model
 //! discovery (`om-discover`) reads from a checkpoint. Position schemes and
-//! RoPE geometry are in the description and not here because no selection
-//! rule reads them yet.
+//! RoPE geometry are in the description and also here, as the facts an
+//! identity record states (`numerics`), though no selection rule reads them
+//! yet: [`ModelFacts`] is the one typed view both selection and the identity
+//! record are built from, so the record can be made from the view alone and
+//! a fact the view lacks is `Unknown` and not defaulted (hole
+//! `H-DISCOVER-01`).
 
+use crate::core::Fact;
 use crate::OmError;
 
 mod description;
+mod numerics;
 
 pub use description::{
     Attention, Convention, FamilyStatus, Injection, InjectionSite, LayerDescription, Mixer,
     ModelDescription, Origin, Position, RopeLayout, RopeOrigin, RotaryPairs, Span, Supplied, Tppe,
     TppeArm, TppeRadialLaw,
+};
+pub use numerics::{
+    ExpertGeometry, F32Bits, F32Refusal, LogitSoftcap, ModelNumerics, PositionFacts, RopeFacts,
+    RopeKind, RopeScaling, WeightFormat,
 };
 
 /// The mixer of one layer (`RT_LAYER_*`).
@@ -118,10 +128,52 @@ pub struct LayerFacts {
     pub kv_source: Option<u32>,
     /// Recurrent kinds only: state elements per sequence. Else 0.
     pub state_elems: u64,
+    /// Query heads. `Unknown` or `Known` on an attention layer;
+    /// `NotApplicable` on any other.
+    pub q_heads: Fact<u32>,
+    /// The factor applied to `q . k` before the softmax. As `q_heads`.
+    pub attn_scale: Fact<F32Bits>,
+    /// The position scheme. As `q_heads`; `Unknown` also for a layer that
+    /// uses the toroidal phase encoder.
+    pub position: Fact<PositionFacts>,
+    /// Experts. `Unknown` or `Known` on a layer with a sparse feed-forward
+    /// part; `NotApplicable` on any other.
+    pub experts: Fact<ExpertGeometry>,
+}
+
+/// The facts a layer constructor cannot state, by what the layer is:
+/// unknown where the layer has the part, not applicable where it has not.
+const fn open(
+    attention: bool,
+    ffn: FfnKind,
+) -> (
+    Fact<u32>,
+    Fact<F32Bits>,
+    Fact<PositionFacts>,
+    Fact<ExpertGeometry>,
+) {
+    let experts = match ffn {
+        FfnKind::Moe => Fact::Unknown,
+        _ => Fact::NotApplicable,
+    };
+    if attention {
+        (Fact::Unknown, Fact::Unknown, Fact::Unknown, experts)
+    } else {
+        (
+            Fact::NotApplicable,
+            Fact::NotApplicable,
+            Fact::NotApplicable,
+            experts,
+        )
+    }
 }
 
 impl LayerFacts {
+    /// A global-attention layer. Its query heads, scale and position are
+    /// `Unknown` until [`LayerFacts::with_attention`] states them, and its
+    /// experts until [`LayerFacts::with_experts`] does.
     pub const fn full_attention(ffn: FfnKind, kv_heads: u32, head_dim: u32) -> Self {
+        let (q_heads, attn_scale, position, experts) = open(true, ffn);
         Self {
             kind: LayerKind::FullAttention,
             ffn,
@@ -130,6 +182,10 @@ impl LayerFacts {
             window: 0,
             kv_source: None,
             state_elems: 0,
+            q_heads,
+            attn_scale,
+            position,
+            experts,
         }
     }
 
@@ -139,6 +195,7 @@ impl LayerFacts {
         head_dim: u32,
         window: u32,
     ) -> Self {
+        let (q_heads, attn_scale, position, experts) = open(true, ffn);
         Self {
             kind: LayerKind::SlidingAttention,
             ffn,
@@ -147,6 +204,10 @@ impl LayerFacts {
             window,
             kv_source: None,
             state_elems: 0,
+            q_heads,
+            attn_scale,
+            position,
+            experts,
         }
     }
 
@@ -159,6 +220,7 @@ impl LayerFacts {
     }
 
     const fn recurrent(kind: LayerKind, ffn: FfnKind, state_elems: u64) -> Self {
+        let (q_heads, attn_scale, position, experts) = open(false, ffn);
         Self {
             kind,
             ffn,
@@ -167,11 +229,34 @@ impl LayerFacts {
             window: 0,
             kv_source: None,
             state_elems,
+            q_heads,
+            attn_scale,
+            position,
+            experts,
         }
     }
 
     pub const fn mlp_only(ffn: FfnKind) -> Self {
         Self::recurrent(LayerKind::MlpOnly, ffn, 0)
+    }
+
+    /// States an attention layer's query heads, scale and position scheme.
+    pub const fn with_attention(
+        mut self,
+        q_heads: u32,
+        attn_scale: F32Bits,
+        position: PositionFacts,
+    ) -> Self {
+        self.q_heads = Fact::Known(q_heads);
+        self.attn_scale = Fact::Known(attn_scale);
+        self.position = Fact::Known(position);
+        self
+    }
+
+    /// States the experts of a layer with a sparse feed-forward part.
+    pub const fn with_experts(mut self, experts: ExpertGeometry) -> Self {
+        self.experts = Fact::Known(experts);
+        self
     }
 
     /// This attention layer reads the pages of layer `source` and writes none.
@@ -198,6 +283,12 @@ pub struct ModelFacts {
     /// The element type the checkpoint's configuration states. `None`: it
     /// states none, and nothing is assumed in its place.
     pub dtype: Option<Dtype>,
+    /// The width of the residual stream (`hidden_size`). Always stated: a
+    /// configuration without it is not read.
+    pub hidden_size: u32,
+    /// The model-level numeric facts: normalisation epsilon, logit cap,
+    /// tying, rotary scaling, experts, weight format.
+    pub numerics: ModelNumerics,
 }
 
 fn bad(i: usize, l: &LayerFacts, what: &str) -> OmError {
@@ -212,6 +303,120 @@ fn bad(i: usize, l: &LayerFacts, what: &str) -> OmError {
     ))
 }
 
+fn refuse_fact(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+fn check_float(site: &str, what: &str, v: F32Bits) -> Result<(), OmError> {
+    v.check().map_err(|why| {
+        refuse_fact(
+            site,
+            &format!("{what} {}", why.reason()),
+            format!("{what}={v}"),
+        )
+    })
+}
+
+impl ModelNumerics {
+    /// The rules every stated numeric fact obeys on its own.
+    pub fn validate(&self) -> Result<(), OmError> {
+        if let Fact::Known(v) = self.norm_eps {
+            check_float("model.norm_eps", "the epsilon", v)?;
+        }
+        if let Fact::Known(LogitSoftcap::Tanh(v)) = self.logit_softcap {
+            check_float("model.logit_softcap", "the cap", v)?;
+        }
+        Ok(())
+    }
+}
+
+impl LayerFacts {
+    /// The rules of the attention, position and expert facts of one layer.
+    fn validate_numerics(&self, i: usize) -> Result<(), OmError> {
+        let site = format!("model.layers[{i}]");
+        if self.kind.is_attention() {
+            for (name, na) in [
+                ("q_heads", self.q_heads.is_not_applicable()),
+                ("attn_scale", self.attn_scale.is_not_applicable()),
+                ("position", self.position.is_not_applicable()),
+            ] {
+                if na {
+                    return Err(bad(
+                        i,
+                        self,
+                        &format!(
+                            "an attention layer's {name} is stated or unknown, not inapplicable"
+                        ),
+                    ));
+                }
+            }
+            if let Fact::Known(q) = self.q_heads {
+                if q == 0 || self.kv_heads == 0 || !q.is_multiple_of(self.kv_heads) {
+                    return Err(refuse_fact(
+                        &site,
+                        "query heads must be a positive multiple of K/V heads",
+                        format!("q_heads={q}, kv_heads={}", self.kv_heads),
+                    ));
+                }
+            }
+            if let Fact::Known(v) = self.attn_scale {
+                check_float(&site, "the attention scale", v)?;
+            }
+            if let Fact::Known(PositionFacts::Rope(r)) = self.position {
+                check_float(&site, "the rotary base", r.theta)?;
+                check_float(&site, "the rotated share", r.fraction)?;
+                if r.fraction.value() > 1.0 {
+                    return Err(refuse_fact(
+                        &site,
+                        "the rotated share is above 1",
+                        format!("fraction={}", r.fraction),
+                    ));
+                }
+                description::check_pairs(i, self.head_dim, &r.pairs)?;
+            }
+        } else {
+            for (name, na) in [
+                ("q_heads", self.q_heads.is_not_applicable()),
+                ("attn_scale", self.attn_scale.is_not_applicable()),
+                ("position", self.position.is_not_applicable()),
+            ] {
+                if !na {
+                    return Err(bad(
+                        i,
+                        self,
+                        &format!("a layer without attention has no {name}"),
+                    ));
+                }
+            }
+        }
+        match (self.ffn, self.experts) {
+            (FfnKind::Moe, Fact::NotApplicable) => {
+                return Err(bad(
+                    i,
+                    self,
+                    "a sparse feed-forward part has experts, stated or unknown",
+                ))
+            }
+            (FfnKind::Dense | FfnKind::None, Fact::Known(_) | Fact::Unknown) => {
+                return Err(bad(
+                    i,
+                    self,
+                    "a feed-forward part that is not sparse has no experts",
+                ))
+            }
+            (_, Fact::Known(e)) if e.count == 0 || e.top_k == 0 || e.top_k > e.count => {
+                return Err(refuse_fact(
+                    &site,
+                    "the experts are not a valid top-k selection",
+                    format!("count={}, top_k={}", e.count, e.top_k),
+                ))
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 impl ModelFacts {
     /// The structural rules of `rt_layer_desc`, for the fields carried here.
     pub fn validate(&self) -> Result<(), OmError> {
@@ -221,7 +426,12 @@ impl ModelFacts {
         if self.vocab_size == 0 {
             return Err(OmError::Refused("model.vocab_size: zero".into()));
         }
+        if self.hidden_size == 0 {
+            return Err(OmError::Refused("model.hidden_size: zero".into()));
+        }
+        self.numerics.validate()?;
         for (i, l) in self.layers.iter().enumerate() {
+            l.validate_numerics(i)?;
             match l.kind {
                 LayerKind::FullAttention | LayerKind::SlidingAttention => {
                     if l.kv_heads == 0 || l.head_dim == 0 {
@@ -309,6 +519,8 @@ mod tests {
             layers: vec![layer],
             vocab_size: 1000,
             dtype: Some(Dtype::F32),
+            hidden_size: 64,
+            numerics: ModelNumerics::UNKNOWN,
         }
     }
 
@@ -337,6 +549,186 @@ mod tests {
         assert!(e.starts_with("model.layers[1]: kv_source must be"), "{e}");
         m.layers[1] = owner.reading(1);
         assert!(m.validate().is_err(), "a layer cannot read itself");
+    }
+
+    fn f32b(x: f32) -> F32Bits {
+        F32Bits::from_bits(x.to_bits())
+    }
+
+    fn rope(fraction: f32, theta: f32) -> PositionFacts {
+        PositionFacts::Rope(RopeFacts {
+            kind: RopeKind::Default,
+            fraction: f32b(fraction),
+            pairs: RotaryPairs {
+                dims: 8,
+                freq_dims: 8,
+                layout: RopeLayout::HalfSplit { partner_offset: 4 },
+            },
+            theta: f32b(theta),
+        })
+    }
+
+    fn attn() -> LayerFacts {
+        LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+            4,
+            f32b(0.5),
+            rope(1.0, 1e4),
+        )
+    }
+
+    #[test]
+    fn the_numeric_facts_of_a_layer_obey_their_rules() {
+        assert!(one(attn()).validate().is_ok());
+        let cases: Vec<(&str, ModelFacts, &str)> = vec![
+            (
+                "query heads not a multiple of K/V heads",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        3,
+                        f32b(0.5),
+                        rope(1.0, 1e4),
+                    ),
+                ),
+                "query heads must be a positive multiple of K/V heads",
+            ),
+            (
+                "zero query heads",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        0,
+                        f32b(0.5),
+                        rope(1.0, 1e4),
+                    ),
+                ),
+                "query heads must be a positive multiple of K/V heads",
+            ),
+            (
+                "scale of zero",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        4,
+                        f32b(0.0),
+                        rope(1.0, 1e4),
+                    ),
+                ),
+                "the attention scale must be above zero",
+            ),
+            (
+                "scale NaN",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        4,
+                        f32b(f32::NAN),
+                        rope(1.0, 1e4),
+                    ),
+                ),
+                "the attention scale not a finite number",
+            ),
+            (
+                "rotated share above one",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        4,
+                        f32b(0.5),
+                        rope(1.5, 1e4),
+                    ),
+                ),
+                "the rotated share is above 1",
+            ),
+            (
+                "rotary base of infinity",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        4,
+                        f32b(0.5),
+                        rope(1.0, f32::INFINITY),
+                    ),
+                ),
+                "the rotary base not a finite number",
+            ),
+            (
+                "a rotary pair layout that does not fit the head",
+                one(
+                    LayerFacts::full_attention(FfnKind::Dense, 2, 8).with_attention(
+                        4,
+                        f32b(0.5),
+                        PositionFacts::Rope(RopeFacts {
+                            kind: RopeKind::Default,
+                            fraction: f32b(1.0),
+                            pairs: RotaryPairs {
+                                dims: 16,
+                                freq_dims: 16,
+                                layout: RopeLayout::Interleaved,
+                            },
+                            theta: f32b(1e4),
+                        }),
+                    ),
+                ),
+                "model.layers[0]",
+            ),
+            (
+                "no experts on a sparse layer is a hole, not an absence",
+                {
+                    let mut l = LayerFacts::gated_delta(FfnKind::Moe, 64);
+                    l.experts = Fact::NotApplicable;
+                    one(l)
+                },
+                "a sparse feed-forward part has experts, stated or unknown",
+            ),
+            (
+                "experts on a dense layer",
+                one(LayerFacts::gated_delta(FfnKind::Dense, 64)
+                    .with_experts(ExpertGeometry { count: 4, top_k: 2 })),
+                "a feed-forward part that is not sparse has no experts",
+            ),
+            (
+                "more experts per token than experts",
+                one(LayerFacts::gated_delta(FfnKind::Moe, 64)
+                    .with_experts(ExpertGeometry { count: 4, top_k: 5 })),
+                "the experts are not a valid top-k selection",
+            ),
+            (
+                "zero experts per token",
+                one(LayerFacts::gated_delta(FfnKind::Moe, 64)
+                    .with_experts(ExpertGeometry { count: 4, top_k: 0 })),
+                "the experts are not a valid top-k selection",
+            ),
+            (
+                "attention facts on a recurrent layer",
+                one(LayerFacts::gated_delta(FfnKind::Dense, 64).with_attention(
+                    4,
+                    f32b(0.5),
+                    PositionFacts::None,
+                )),
+                "a layer without attention has no q_heads",
+            ),
+        ];
+        for (name, facts, want) in cases {
+            let e = facts.validate().unwrap_err().to_string();
+            assert!(e.contains(want), "{name}: {e}");
+        }
+        // A zero hidden size and a bad epsilon are refused at the model.
+        let mut m = one(attn());
+        m.hidden_size = 0;
+        assert!(m
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("hidden_size"));
+        let mut m = one(attn());
+        m.numerics.norm_eps = Fact::Known(f32b(0.0));
+        assert!(m
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("model.norm_eps"));
+        let mut m = one(attn());
+        m.numerics.logit_softcap = Fact::Known(LogitSoftcap::Tanh(f32b(-1.0)));
+        assert!(m
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("model.logit_softcap"));
     }
 
     #[test]

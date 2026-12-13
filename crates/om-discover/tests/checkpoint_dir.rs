@@ -16,6 +16,8 @@ use om_discover::{
     discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
     DtypeTotal,
 };
+use om_ir::core::Fact;
+use om_ir::model::{Convention, Dtype, WeightFormat};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -26,6 +28,7 @@ const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
 const NORM: &str = "language_model.model.layers.0.input_layernorm.weight";
 const EMBED: &str = "language_model.model.embed_tokens.weight";
 const SCALES: &str = "language_model.model.embed_tokens.scales";
+const BIASES: &str = "language_model.model.embed_tokens.biases";
 
 /// A directory in cargo's scratch space for tests, removed when dropped.
 struct Dir(PathBuf);
@@ -81,7 +84,11 @@ fn safetensors(tensors: &[(&str, &str, &[u64], u64)], fill: u8) -> Vec<u8> {
 
 fn first_shard(fill: u8) -> Vec<u8> {
     safetensors(
-        &[(EMBED, "U32", &[2, 3], 24), (SCALES, "BF16", &[2, 1], 4)],
+        &[
+            (EMBED, "U32", &[2, 8], 64),
+            (SCALES, "BF16", &[2, 1], 4),
+            (BIASES, "BF16", &[2, 1], 4),
+        ],
         fill,
     )
 }
@@ -91,7 +98,9 @@ fn second_shard() -> Vec<u8> {
 }
 
 /// The real configuration with the quantization block of the source's own
-/// test (see `tests/weights.rs`), which the weights descriptor needs.
+/// test (see `tests/weights.rs`), which the weights descriptor needs and
+/// which the shard layout below agrees with: a `[2, 8]` packed word matrix
+/// is 2 rows of 256 bits, one group of 64 values at 4 bits.
 fn quantized_config() -> String {
     let mut v: Value = serde_json::from_str(QWEN36).unwrap();
     v["quantization"] = json!({"group_size": 64, "bits": 4, "mode": "affine"});
@@ -108,7 +117,8 @@ fn refusal<T>(r: Result<T, om_ir::OmError>) -> String {
 #[test]
 fn a_directory_reads_as_description_weight_files_and_fingerprint() {
     let dir = Dir::new("whole");
-    dir.write("config.json", QWEN36.as_bytes());
+    let config = quantized_config();
+    dir.write("config.json", config.as_bytes());
     let (a, b) = (first_shard(0), second_shard());
     // Written out of name order, with a file that is not a weight file.
     dir.write("model-00002-of-00002.safetensors", &b);
@@ -117,8 +127,25 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
 
     let ck = discover(dir.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ck.dir, dir.path());
-    assert_eq!(ck.description, from_config_json(QWEN36).unwrap());
-    assert_eq!(ck.family, family_of(QWEN36).unwrap());
+    // The headers add exactly the weight format and the tying (no tensor is
+    // named `lm_head.weight`, so the output head is the embedding).
+    let mut expected = from_config_json(&config).unwrap();
+    assert_eq!(expected.numerics.weights, Fact::Unknown);
+    expected.numerics.weights = Fact::Known(WeightFormat::Affine {
+        bits: 4,
+        group_size: 64,
+        scale: Dtype::Bf16,
+        bias: Dtype::Bf16,
+    });
+    expected.numerics.tied_embeddings = Fact::Known(true);
+    expected
+        .conventions
+        .retain(|c| *c != Convention::TiedEmbeddingsFamilyDefault);
+    expected
+        .conventions
+        .push(Convention::TiedEmbeddingsFromWeightNames);
+    assert_eq!(ck.description, expected);
+    assert_eq!(ck.family, family_of(&config).unwrap());
 
     let names: Vec<&str> = ck.shards.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(
@@ -133,28 +160,35 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
     assert_eq!(
         ck.shards[0].header,
         Header {
-            header_bytes: a.len() as u64 - 8 - 28,
-            data_bytes: 28,
+            header_bytes: a.len() as u64 - 8 - 72,
+            data_bytes: 72,
             // In name order.
             tensors: vec![
+                Tensor {
+                    name: BIASES.into(),
+                    dtype: "BF16".into(),
+                    shape: vec![2, 1],
+                    offset: 68,
+                    bytes: 4
+                },
                 Tensor {
                     name: SCALES.into(),
                     dtype: "BF16".into(),
                     shape: vec![2, 1],
-                    offset: 24,
+                    offset: 64,
                     bytes: 4
                 },
                 Tensor {
                     name: EMBED.into(),
                     dtype: "U32".into(),
-                    shape: vec![2, 3],
+                    shape: vec![2, 8],
                     offset: 0,
-                    bytes: 24
+                    bytes: 64
                 },
             ],
         }
     );
-    assert_eq!(ck.tensor_bytes(), 36);
+    assert_eq!(ck.tensor_bytes(), 80);
     let totals: Vec<(&str, DtypeTotal)> = ck.tensor_dtypes().into_iter().collect();
     assert_eq!(
         totals,
@@ -162,15 +196,15 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
             (
                 "BF16",
                 DtypeTotal {
-                    tensors: 2,
-                    bytes: 12
+                    tensors: 3,
+                    bytes: 16
                 }
             ),
             (
                 "U32",
                 DtypeTotal {
                     tensors: 1,
-                    bytes: 24
+                    bytes: 64
                 }
             ),
         ]
@@ -178,7 +212,7 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
 
     // The fingerprint is the source's formula, computed here independently.
     let mut hasher = Sha256::new();
-    hasher.update(QWEN36.as_bytes());
+    hasher.update(config.as_bytes());
     for (name, bytes) in [
         ("model-00001-of-00002.safetensors", &a),
         ("model-00002-of-00002.safetensors", &b),
@@ -194,7 +228,8 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
 #[test]
 fn d13_the_fingerprint_is_of_the_manifest_and_not_of_the_weights() {
     let dir = Dir::new("fingerprint");
-    dir.write("config.json", QWEN36.as_bytes());
+    let config = quantized_config();
+    dir.write("config.json", config.as_bytes());
     dir.write("model.safetensors", &first_shard(0));
     let before = discover(dir.path()).unwrap().manifest_fingerprint;
 
@@ -211,16 +246,26 @@ fn d13_the_fingerprint_is_of_the_manifest_and_not_of_the_weights() {
     let renamed = discover(dir.path()).unwrap().manifest_fingerprint;
     assert_ne!(renamed, before);
 
-    // A resized weight file moves it.
-    dir.write("weights.safetensors", &second_shard());
+    // A resized weight file moves it (the first shard and the norm vector).
+    let larger = safetensors(
+        &[
+            (EMBED, "U32", &[2, 8], 64),
+            (SCALES, "BF16", &[2, 1], 4),
+            (BIASES, "BF16", &[2, 1], 4),
+            (NORM, "BF16", &[4], 8),
+        ],
+        0,
+    );
+    dir.write("weights.safetensors", &larger);
     let resized = discover(dir.path()).unwrap().manifest_fingerprint;
     assert_ne!(resized, renamed);
 
     // One byte of configuration moves it, though the description is the same.
-    dir.write("config.json", format!("{QWEN36}\n").as_bytes());
+    let before_byte = discover(dir.path()).unwrap().description;
+    dir.write("config.json", format!("{config}\n").as_bytes());
     let ck = discover(dir.path()).unwrap();
     assert_ne!(ck.manifest_fingerprint, resized);
-    assert_eq!(ck.description, from_config_json(QWEN36).unwrap());
+    assert_eq!(ck.description, before_byte);
 }
 
 #[test]
@@ -255,19 +300,20 @@ fn d24_a_weight_file_reached_through_a_symbolic_link_is_counted() {
     let blobs = Dir::new("link-blobs");
     let blob = blobs.write("3f9a", &first_shard(0));
     let dir = Dir::new("link-snapshot");
-    dir.write("config.json", QWEN36.as_bytes());
+    let config = quantized_config();
+    dir.write("config.json", config.as_bytes());
     symlink(&blob, dir.path().join("model.safetensors")).unwrap();
 
     let ck = discover(dir.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ck.shards.len(), 1);
     assert_eq!(ck.shards[0].name, "model.safetensors");
     assert_eq!(ck.shards[0].file_bytes, first_shard(0).len() as u64);
-    assert_eq!(ck.tensor_bytes(), 28);
+    assert_eq!(ck.tensor_bytes(), 72);
     // The link's own name and the target's size enter the fingerprint.
     assert_eq!(
         ck.manifest_fingerprint,
         manifest_fingerprint(
-            QWEN36.as_bytes(),
+            config.as_bytes(),
             &[("model.safetensors".to_string(), first_shard(0).len() as u64)]
         )
     );

@@ -9,7 +9,8 @@ use om_intel::{
     resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
     ENGINE_COMPLETION, REGISTRY,
 };
-use om_ir::model::{FamilyStatus, FfnKind, LayerKind, Mixer, Origin, Position};
+use om_ir::core::Fact;
+use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
 use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
@@ -165,6 +166,80 @@ fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// One model-level fact as a report line: its value, or what is missing and
+/// which file key or file would state it.
+fn fact_line<T>(
+    out: &mut String,
+    name: &str,
+    fact: Fact<T>,
+    supplied_by: &str,
+    show: impl Fn(&T) -> String,
+) {
+    // Writing to a String cannot fail.
+    let _ = match fact {
+        Fact::Known(v) => writeln!(out, "  {name}={}", show(&v)),
+        Fact::NotApplicable => writeln!(out, "  {name}=not applicable"),
+        Fact::Unknown => writeln!(
+            out,
+            "  {name}=UNKNOWN (an identity refuses it; {supplied_by})"
+        ),
+    };
+}
+
+/// The model-level numbers (hole `H-DISCOVER-01`): the epsilon, the cap, the
+/// tying, the rotary scaling, the experts and the weight format, each stated
+/// or named as missing. Where a number came from a family rule, the
+/// "taken from the reference" list below names the rule's effect.
+fn write_numerics(out: &mut String, d: &om_ir::model::ModelDescription) {
+    let n = &d.numerics;
+    let _ = writeln!(out, "  model-level numbers");
+    fact_line(
+        out,
+        "norm_eps",
+        n.norm_eps,
+        "config.json rms_norm_eps or the family's own key",
+        |e| e.to_string(),
+    );
+    fact_line(
+        out,
+        "logit_softcap",
+        n.logit_softcap,
+        "config.json final_logit_softcapping",
+        |c| match c {
+            LogitSoftcap::Absent => "none".to_string(),
+            LogitSoftcap::Tanh(x) => format!("tanh cap {x}"),
+        },
+    );
+    fact_line(
+        out,
+        "tied_embeddings",
+        n.tied_embeddings,
+        "config.json tie_word_embeddings, or a weight file without lm_head.weight",
+        |t| t.to_string(),
+    );
+    fact_line(
+        out,
+        "rope_scaling",
+        n.rope_scaling,
+        "config.json rope_parameters",
+        |_| "none".to_string(),
+    );
+    fact_line(
+        out,
+        "experts",
+        d.experts,
+        "config.json num_experts_per_tok or the family's own key",
+        |e| format!("{} per layer, {} per token", e.count, e.top_k),
+    );
+    fact_line(
+        out,
+        "weight_format",
+        n.weights,
+        "needs a weight file: its header states the scale and bias element types",
+        |w| format!("{w:?}"),
+    );
+}
+
 /// The text `om-server intel --model <dir>` prints: the model as discovery
 /// read it from the checkpoint, then the activation resolved for it on
 /// `substrate` from what the operator stated.
@@ -227,6 +302,7 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         .filter(|l| l.kind.is_attention() && l.kv_source.is_none())
         .count();
     let _ = writeln!(out, "  attention layers that own K/V pages: {page_owners}");
+    write_numerics(&mut out, description);
 
     let _ = writeln!(
         out,
@@ -665,7 +741,17 @@ mod tests {
             "  attention layers that own K/V pages: 10",
             "  none in this directory",
             "not stated by the checkpoint, taken from the reference",
-            "  nothing",
+            "  norm-eps(reference-default)",
+            "  logit-softcap(reference-default)",
+            "  tied-embeddings(reference-default)",
+            "  model-level numbers",
+            "  norm_eps=0.000001 (bits 0x358637bd)",
+            "  logit_softcap=none",
+            "  tied_embeddings=false",
+            "  rope_scaling=none",
+            "  experts=256 per layer, 8 per token",
+            "  weight_format=UNKNOWN (an identity refuses it; needs a weight file: its header \
+             states the scale and bias element types)",
             "  none: there is no weight file to describe",
             "  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is \
              assumed for either.",

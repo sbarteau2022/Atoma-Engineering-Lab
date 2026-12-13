@@ -20,7 +20,12 @@
 //!
 //! Sizes are in elements. Bytes belong to whoever stores them.
 
-use super::{Dtype, FfnKind, LayerFacts, LayerKind, ModelFacts};
+use super::numerics::layer_experts;
+use super::{
+    Dtype, ExpertGeometry, F32Bits, FfnKind, LayerFacts, LayerKind, ModelFacts, ModelNumerics,
+    PositionFacts, RopeFacts, RopeKind,
+};
+use crate::core::Fact;
 use crate::OmError;
 
 /// Where a parameter came from.
@@ -101,8 +106,14 @@ pub enum Position {
     /// No positional rotation.
     None,
     Rope {
+        /// The variant the configuration states (`rope_type`), or `Default`
+        /// where it states none (`origin.scheme` says which).
+        kind: RopeKind,
         pairs: RotaryPairs,
         theta: f32,
+        /// The rotated share of a head (`partial_rotary_factor`); 1 where
+        /// the configuration states none (`origin.fraction` says which).
+        fraction: f32,
         origin: RopeOrigin,
     },
     /// The toroidal phase encoder over the same pairs; its parameters are
@@ -174,9 +185,13 @@ impl LayerDescription {
         }
     }
 
-    /// The view selection and sizing read.
-    pub const fn facts(&self) -> LayerFacts {
+    /// The view selection, sizing and the identity record read. The experts
+    /// are the model's, so they are filled in by
+    /// [`ModelDescription::facts`]; here a sparse feed-forward part has
+    /// `Unknown` ones.
+    pub fn facts(&self) -> LayerFacts {
         let kind = self.kind();
+        let experts = layer_experts(self.ffn, Fact::Unknown);
         match self.mixer {
             Mixer::Attention(a) => LayerFacts {
                 kind,
@@ -189,25 +204,30 @@ impl LayerDescription {
                 },
                 kv_source: a.kv_source,
                 state_elems: 0,
+                q_heads: Fact::Known(a.q_heads),
+                attn_scale: Fact::Known(F32Bits::from_bits(a.scale.to_bits())),
+                position: match a.position {
+                    Position::None => Fact::Known(PositionFacts::None),
+                    Position::Rope {
+                        kind,
+                        pairs,
+                        theta,
+                        fraction,
+                        ..
+                    } => Fact::Known(PositionFacts::Rope(RopeFacts {
+                        kind,
+                        fraction: F32Bits::from_bits(fraction.to_bits()),
+                        pairs,
+                        theta: F32Bits::from_bits(theta.to_bits()),
+                    })),
+                    // Parameters shared by the model that no record carries.
+                    Position::Tppe { .. } => Fact::Unknown,
+                },
+                experts,
             },
-            Mixer::GatedDelta { state_elems } | Mixer::Mamba2 { state_elems } => LayerFacts {
-                kind,
-                ffn: self.ffn,
-                kv_heads: 0,
-                head_dim: 0,
-                window: 0,
-                kv_source: None,
-                state_elems,
-            },
-            Mixer::None => LayerFacts {
-                kind,
-                ffn: self.ffn,
-                kv_heads: 0,
-                head_dim: 0,
-                window: 0,
-                kv_source: None,
-                state_elems: 0,
-            },
+            Mixer::GatedDelta { state_elems } => LayerFacts::gated_delta(self.ffn, state_elems),
+            Mixer::Mamba2 { state_elems } => LayerFacts::mamba2(self.ffn, state_elems),
+            Mixer::None => LayerFacts::mlp_only(self.ffn),
         }
     }
 }
@@ -232,6 +252,24 @@ pub enum Convention {
     /// `head_dim` is not stated; `hidden_size / num_attention_heads` was
     /// used, as the reference configuration defines it (audit D16).
     HeadDimFromHiddenSize,
+    /// The normalisation epsilon is not stated; the family's reference
+    /// configuration class defines a default, and a named rule of
+    /// `om-discover`'s family table applied it.
+    NormEpsFamilyDefault,
+    /// As above, for the logit soft cap (the default may be "no cap").
+    LogitSoftcapFamilyDefault,
+    /// As above, for `tie_word_embeddings`.
+    TiedEmbeddingsFamilyDefault,
+    /// As above, for the experts chosen per token.
+    ExpertsPerTokenFamilyDefault,
+    /// `tie_word_embeddings` is not stated and the family has no rule for
+    /// it: the weight files' tensor names say it (no `lm_head.weight`
+    /// tensor, tied).
+    TiedEmbeddingsFromWeightNames,
+    /// The quantization block states no `mode`; the format's own default,
+    /// `affine`, applies (mlx-lm `load_model`: `quantization.get("mode",
+    /// "affine")`).
+    QuantizationModeFormatDefault,
 }
 
 impl Convention {
@@ -249,6 +287,12 @@ impl Convention {
             Convention::HeadDimFromHiddenSize => {
                 "head-dim=hidden-size/query-heads(reference-default)"
             }
+            Convention::NormEpsFamilyDefault => "norm-eps(reference-default)",
+            Convention::LogitSoftcapFamilyDefault => "logit-softcap(reference-default)",
+            Convention::TiedEmbeddingsFamilyDefault => "tied-embeddings(reference-default)",
+            Convention::ExpertsPerTokenFamilyDefault => "experts-per-token(reference-default)",
+            Convention::TiedEmbeddingsFromWeightNames => "tied-embeddings(from weight file names)",
+            Convention::QuantizationModeFormatDefault => "quantization-mode=affine(format default)",
         }
     }
 }
@@ -339,13 +383,19 @@ pub struct ModelDescription {
     pub injections: Vec<Injection>,
     /// Feature levels the injections may name; 0 for a text-only model.
     pub feature_levels: u32,
+    /// The model-level numeric facts the checkpoint's files state.
+    pub numerics: ModelNumerics,
+    /// The experts of every layer with a sparse feed-forward part. Read when
+    /// a layer has one: `Unknown` or `Known`, never `NotApplicable`. Ignored
+    /// when none does, and then refused if `Known`.
+    pub experts: Fact<ExpertGeometry>,
 }
 
 fn refuse(i: usize, what: &str, detail: String) -> OmError {
     OmError::Refused(format!("model.layers[{i}]: {what} ({detail})"))
 }
 
-fn check_pairs(i: usize, head_dim: u32, p: &RotaryPairs) -> Result<(), OmError> {
+pub(super) fn check_pairs(i: usize, head_dim: u32, p: &RotaryPairs) -> Result<(), OmError> {
     let detail = || {
         let (layout, offset) = match p.layout {
             RopeLayout::HalfSplit { partner_offset } => ("half-split", partner_offset),
@@ -391,9 +441,19 @@ impl ModelDescription {
     /// The view selection and sizing read (ONE_MIND.md §3.4.4).
     pub fn facts(&self) -> ModelFacts {
         ModelFacts {
-            layers: self.layers.iter().map(LayerDescription::facts).collect(),
+            layers: self
+                .layers
+                .iter()
+                .map(|l| {
+                    let mut facts = l.facts();
+                    facts.experts = layer_experts(l.ffn, self.experts);
+                    facts
+                })
+                .collect(),
             vocab_size: self.vocab_size,
             dtype: self.dtype,
+            hidden_size: self.hidden_size,
+            numerics: self.numerics,
         }
     }
 
@@ -427,6 +487,23 @@ impl ModelDescription {
         if self.hidden_size == 0 {
             return Err(OmError::Refused("model.hidden_size: zero".into()));
         }
+        let sparse = self.layers.iter().filter(|l| l.ffn == FfnKind::Moe).count();
+        match self.experts {
+            Fact::NotApplicable if sparse > 0 => {
+                return Err(OmError::Refused(format!(
+                    "model.experts: layers have a sparse feed-forward part and the experts are \
+                     marked not applicable (sparse_layers={sparse})"
+                )))
+            }
+            Fact::Known(e) if sparse == 0 => {
+                return Err(OmError::Refused(format!(
+                    "model.experts: experts are stated and no layer has a sparse feed-forward \
+                     part (count={}, top_k={})",
+                    e.count, e.top_k
+                )))
+            }
+            _ => {}
+        }
         self.facts().validate()?;
         let mut uses_tppe = false;
         for (i, l) in self.layers.iter().enumerate() {
@@ -449,13 +526,25 @@ impl ModelDescription {
             }
             match &a.position {
                 Position::None => {}
-                Position::Rope { pairs, theta, .. } => {
+                Position::Rope {
+                    pairs,
+                    theta,
+                    fraction,
+                    ..
+                } => {
                     check_pairs(i, a.head_dim, pairs)?;
                     if !(theta.is_finite() && *theta > 0.0) {
                         return Err(refuse(
                             i,
                             "the rotary base must be finite and above zero",
                             format!("theta={theta}"),
+                        ));
+                    }
+                    if !(*fraction > 0.0 && *fraction <= 1.0) {
+                        return Err(refuse(
+                            i,
+                            "the rotated share must be above 0 and at most 1",
+                            format!("fraction={fraction}"),
                         ));
                     }
                 }
@@ -498,12 +587,14 @@ mod tests {
 
     fn rope(dims: u32, partner_offset: u32) -> Position {
         Position::Rope {
+            kind: RopeKind::Default,
             pairs: RotaryPairs {
                 dims,
                 freq_dims: dims,
                 layout: RopeLayout::HalfSplit { partner_offset },
             },
             theta: 10_000.0,
+            fraction: 1.0,
             origin: RopeOrigin {
                 scheme: Origin::ReferenceDefault,
                 theta: Origin::Stated,
@@ -538,6 +629,8 @@ mod tests {
             tppe: None,
             injections: Vec::new(),
             feature_levels: 0,
+            numerics: ModelNumerics::UNKNOWN,
+            experts: Fact::Unknown,
         }
     }
 
@@ -562,14 +655,52 @@ mod tests {
         let m = model(vec![attention(rope(64, 32)), sliding, recurrent]);
         m.validate().unwrap();
         let f = m.facts();
+        // Sizing reads these (the constructors state no more than that).
+        let sized: Vec<(LayerKind, u32, u32, u32, u64)> = f
+            .layers
+            .iter()
+            .map(|l| (l.kind, l.kv_heads, l.head_dim, l.window, l.state_elems))
+            .collect();
         assert_eq!(
-            f.layers,
+            sized,
             vec![
-                LayerFacts::full_attention(FfnKind::Dense, 2, 64),
-                LayerFacts::sliding_attention(FfnKind::Dense, 2, 64, 512),
-                LayerFacts::gated_delta(FfnKind::Moe, 448),
+                (LayerKind::FullAttention, 2, 64, 0, 0),
+                (LayerKind::SlidingAttention, 2, 64, 512, 0),
+                (LayerKind::GatedDelta, 0, 0, 0, 448),
             ]
         );
+        // The identity record reads the rest: the description states it for
+        // an attention layer, and the facts of a recurrent layer have none.
+        assert_eq!(
+            f.layers[0],
+            LayerFacts::full_attention(FfnKind::Dense, 2, 64).with_attention(
+                8,
+                F32Bits::from_bits(0.125f32.to_bits()),
+                PositionFacts::Rope(RopeFacts {
+                    kind: RopeKind::Default,
+                    fraction: F32Bits::from_bits(1.0f32.to_bits()),
+                    pairs: RotaryPairs {
+                        dims: 64,
+                        freq_dims: 64,
+                        layout: RopeLayout::HalfSplit { partner_offset: 32 },
+                    },
+                    theta: F32Bits::from_bits(10_000.0f32.to_bits()),
+                })
+            )
+        );
+        assert_eq!(
+            f.layers[1],
+            LayerFacts::sliding_attention(FfnKind::Dense, 2, 64, 512).with_attention(
+                8,
+                F32Bits::from_bits(1.0f32.to_bits()),
+                PositionFacts::None
+            )
+        );
+        // A sparse feed-forward part has experts the model has not stated.
+        assert_eq!(f.layers[2], LayerFacts::gated_delta(FfnKind::Moe, 448));
+        assert_eq!(f.layers[2].experts, Fact::Unknown);
+        assert_eq!(f.hidden_size, 512);
+        assert_eq!(f.numerics, ModelNumerics::UNKNOWN);
         assert_eq!(f.dtype, None, "an unstated element type stays unstated");
         assert_eq!(m.state_elems_per_sequence(), 448);
         assert!(m.has_recurrent());
