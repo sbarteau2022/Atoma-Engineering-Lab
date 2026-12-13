@@ -224,3 +224,151 @@ pub(crate) fn log_link(prev: Digest32, kind: u8, digest: Digest32, measured: &[u
     h.update(measured);
     finish(h)
 }
+
+#[cfg(test)]
+mod tests {
+    //! The digests no caller outside the crate can reach, held to the same
+    //! standard as the public ones in `tests/digests.rs`: every bit of every
+    //! input, the boundaries between inputs, and a known answer computed by a
+    //! separate program from the layout in the module documentation
+    //! (`H(tag(scheme) + identity + content)`, and for the link
+    //! `H(tag(scheme) + prev + kind + digest + u32(len) + measured)`).
+    use super::*;
+    use std::collections::HashSet;
+
+    fn hex(d: Digest32) -> String {
+        d.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn ascending(from: u8) -> Digest32 {
+        let mut b = [0u8; 32];
+        for (i, x) in b.iter_mut().enumerate() {
+            *x = from.wrapping_add(i as u8);
+        }
+        Digest32(b)
+    }
+
+    fn flipped(d: Digest32, bit: usize) -> Digest32 {
+        let mut b = d.0;
+        b[bit / 8] ^= 1 << (bit % 8);
+        Digest32(b)
+    }
+
+    fn distinct(what: &str, base: Digest32, others: &[Digest32]) {
+        let mut seen: HashSet<[u8; 32]> = HashSet::new();
+        seen.insert(base.0);
+        for (i, d) in others.iter().enumerate() {
+            assert!(seen.insert(d.0), "{what}: variant {i} repeats a digest");
+        }
+    }
+
+    #[test]
+    fn page_and_state_digests_depend_on_every_bit_of_both_inputs() {
+        for f in [page_digest, state_digest] {
+            let (id, content) = (ascending(0), ascending(32));
+            let base = f(id, content);
+            let mut variants = Vec::new();
+            for bit in 0..256 {
+                variants.push(f(flipped(id, bit), content));
+                variants.push(f(id, flipped(content, bit)));
+            }
+            // the two inputs exchanged
+            variants.push(f(content, id));
+            distinct("page or state digest", base, &variants);
+        }
+        assert_ne!(
+            page_digest(ascending(0), ascending(32)),
+            state_digest(ascending(0), ascending(32))
+        );
+    }
+
+    #[test]
+    fn log_start_depends_on_every_bit_of_the_identity() {
+        let id = ascending(0);
+        let variants: Vec<Digest32> = (0..256).map(|b| log_start(flipped(id, b))).collect();
+        distinct("log start", log_start(id), &variants);
+    }
+
+    #[test]
+    fn log_link_depends_on_every_bit_of_every_input() {
+        let (prev, digest) = (ascending(0), ascending(32));
+        let measured: Vec<u8> = b"measured\x01\x02".to_vec();
+        let base = log_link(prev, 7, digest, &measured);
+        let mut variants = Vec::new();
+        for bit in 0..256 {
+            variants.push(log_link(flipped(prev, bit), 7, digest, &measured));
+            variants.push(log_link(prev, 7, flipped(digest, bit), &measured));
+        }
+        for bit in 0..8 {
+            variants.push(log_link(prev, 7 ^ (1 << bit), digest, &measured));
+        }
+        for bit in 0..measured.len() * 8 {
+            let mut m = measured.clone();
+            m[bit / 8] ^= 1 << (bit % 8);
+            variants.push(log_link(prev, 7, digest, &m));
+        }
+        // the measured part cut short, lengthened, emptied
+        for n in 0..measured.len() {
+            variants.push(log_link(prev, 7, digest, &measured[..n]));
+        }
+        for extra in [0u8, 1] {
+            let mut m = measured.clone();
+            m.push(extra);
+            variants.push(log_link(prev, 7, digest, &m));
+        }
+        // the two digests exchanged
+        variants.push(log_link(digest, 7, prev, &measured));
+        distinct("log link", base, &variants);
+    }
+
+    /// Two variable-length inputs in a row: the bytes are the same, the cut is
+    /// not.
+    #[test]
+    fn a_length_prefix_separates_one_input_from_the_next() {
+        let hash = |parts: &[&[u8]]| {
+            let mut h = tagged("test-scheme");
+            for p in parts {
+                put_bytes(&mut h, p);
+            }
+            finish(h)
+        };
+        let base = hash(&[b"ab", b"c"]);
+        distinct(
+            "put_bytes",
+            base,
+            &[
+                hash(&[b"a", b"bc"]),
+                hash(&[b"abc", b""]),
+                hash(&[b"", b"abc"]),
+                hash(&[b"abc"]),
+                hash(&[b"c", b"ab"]),
+                hash(&[b"ab", b"c", b""]),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_unreachable_digests_match_an_independent_statement_of_the_layout() {
+        assert_eq!(
+            hex(page_digest(ascending(0), ascending(32))),
+            "0c3d1a3e4bab3a245bbd731dc2d3d5a8009051a5017e4e54612f674788ac368a"
+        );
+        assert_eq!(
+            hex(state_digest(ascending(0), ascending(32))),
+            "79545b16592d80b8eede203c58ca617df30d906fdd727f9cef429a5f271ebd9c"
+        );
+        assert_eq!(
+            hex(log_start(ascending(0))),
+            "6e8dbef61facd0db404ca1adf3edb3f1bc2a78edc71f8e6d1d4b105855bdcaf0"
+        );
+        assert_eq!(
+            hex(log_link(
+                ascending(0),
+                7,
+                ascending(32),
+                b"measured\x01\x02"
+            )),
+            "38267aa2acc7186c7b18fa8e8d31ad0b490de563e08196ed89dd57e0877e1101"
+        );
+    }
+}
