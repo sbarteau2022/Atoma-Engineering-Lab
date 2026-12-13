@@ -766,6 +766,20 @@ All are **DRAFT** until the owner freezes them (§0.3). Each states the question
 - **Falsifier.** Any run of A exceeds its budget, or A is worse than the better of G and R by more than ⟨owner⟩% in any cell at concurrency ≥ 4. Then the rule that lost is named in §9, and its replacement is preregistered before it is measured.
 <!-- PREREG:PR-AI-1:END -->
 
+<!-- PREREG:PR-BASE-1:BEGIN -->
+### PR-BASE-1 — What do shipping servers do with the baseline model on the M1?
+
+Written 2026-12-13, before any baseline server was installed on the test machine. This measures other people's servers, not this system. Its rows are labelled **MEASURED (baseline)** and are what a later number of ours is compared with.
+
+- **Machine.** The owner's M1 (8 GB), on mains power, no other foreground work, the machine record of R-006.
+- **Checkpoints.** `mlx-community/Qwen3.5-0.8B-8bit` and `-4bit` at the revisions and hashes of R-008. The same files for every server.
+- **Servers.** mlx-lm and oMLX, each at the newest released version on the day, installed in an environment of its own; versions recorded. Default settings; any setting changed is listed.
+- **Prompts.** The first 4,000 bytes and the first 16,000 bytes of this file at the commit that introduced this section, as plain text (about 1k and 4k tokens; the token counts the server reports are recorded). No chat template is applied where the tool allows that choice; if a tool applies one, that is recorded.
+- **Generation.** One stream, 256 new tokens, temperature 0, no stop strings. One discarded warm-up run, then 5 measured runs per cell, the model staying loaded between them where the tool allows.
+- **Metrics.** Prompt tokens/s, generation tokens/s, time to first token and peak memory, each as the tool itself reports it, with the median, lowest and highest of the 5. A tool that does not report a metric leaves that cell empty; nothing is computed in its place. oMLX's own benchmark command is also run at 1k and 4k context, since that is what the published figures come from.
+- **Reading it.** No pass or fail. The oMLX row is compared with the published M1 figures (§3.4.4, EXTERNAL): a median within 15% says the setup reproduces them; outside that, the difference is reported and the published figures are not used. A run that ends before 256 tokens, swaps heavily or fails is reported as such and not repeated until it looks better.
+<!-- PREREG:PR-BASE-1:END -->
+
 ---
 
 ## 7. Benchmark battery against the frontier
@@ -994,6 +1008,7 @@ What changed and why, kept for the preprint.
 | 2026-12-13 | Model discovery rebuilt (I7, v0.6.2): new edge crate `om-discover`, the typed `ModelDescription` in `om-ir`, and the descriptor mirror and C forms in `om-engine-sys`. `ModelFacts.dtype` became optional and AI-K3 gained the unstated-type note. `RawModel::new` takes the K/V element type from the caller, a change from the I3 contract, recorded in the audit amendment with findings D21 to D24. Pushed to main as its own commit, before the parity proof, unreviewed under R21. | The rebuild is what the resolver needs to take a real model. It is pushed before I8 so that the work is visible and the M1 can build it; nothing consumes it until the parity proof and P2-16. The element type became optional because one of the five real configurations states none and the source had filled it in (L21). |
 | 2026-12-13 | Model discovery proven at parity with its source (I8, R-007). The comparison crate and the pass rule were committed before the recorded run; the declared differences are the audit's findings. A formatter run rewrote the sandbox source copies in that commit; they were restored in the next and are now guarded (L22). | The intake protocol's floor: a rebuilt component must match its source before anything depends on it. The differences were declared case by case so that a fix and a regression cannot be confused. |
 | 2026-12-13 | `om-server intel --model DIR` built (P2-16, v0.6.3): the discovered model and the tensor bytes of its weight files go to the resolver, and the command prints the model as read, the weight files, the loader descriptor and the activation. T-M1 baseline model decided: Qwen3.5-0.8B, with the published oMLX figures recorded as EXTERNAL and the other servers' baselines to be measured on the M1. | Owner: the weights were not on the drive, so pull the smallest model with known benchmarks on specific servers as a baseline to judge against. The command is how AtomaIntelligence is shown a real checkpoint. |
+| 2026-12-13 | PR-BASE-1 written: the protocol for measuring mlx-lm and oMLX on the baseline model on the M1, before either was installed. | Owner chose mlx-lm and oMLX as the baseline servers. A baseline measured after the fact, with settings picked on sight of the numbers, could not be judged against. |
 
 ---
 
