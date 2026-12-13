@@ -643,6 +643,54 @@ RT_TEST(detached_a_failed_hand_over_keeps_callbacks_one_at_a_time_and_in_order) 
     CHECK(completion(d.engine()).pending == 0);
 }
 
+// The wait of the failed-hand-over fallback has two halves: the completion
+// thread must hold no callback AND must have no ticket left in the owed queue.
+// The first half is the test above. The second needs the completion thread
+// idle with tickets still owed, a state that lasts an instant unless it is held
+// (rt_testing_hold_completer): tickets 1 and 2 finish and sit in the queue,
+// ticket 3's hand-over fails, and ticket 3's callback must not run until the
+// completion thread has delivered 1 and 2. A wait on "idle" alone would run it
+// first, at once.
+RT_TEST(detached_a_failed_hand_over_waits_for_the_tickets_still_owed_before_it) {
+    const Model model = model_set()[0];
+    Hook hook;
+    Driver d(model, 4, 64, 16, 3, hooked, &hook);
+    rt_error err{};
+    CHECK(rt_testing_hold_completer(d.engine(), 1, &err) == RT_INVALID_ARGUMENT);  // INLINE has none
+    CHECK(rt_engine_completion_set(d.engine(), RT_COMPLETION_DETACHED, &err) == RT_OK);
+    CHECK(rt_testing_hold_completer(d.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> s1 = {greedy_seq(1, 6, model.vocab)};
+    std::vector<Seq> s2 = {greedy_seq(2, 6, model.vocab)};
+    std::vector<Seq> s3 = {greedy_seq(3, 6, model.vocab)};
+    StepBuf b1, b2, b3;
+    d.build(b1, s1, 1, 0);
+    d.build(b2, s2, 2, 0);
+    d.build(b3, s3, 3, 0);
+    uint64_t t = 0;
+    CHECK(rt_submit(d.engine(), &b1.plan, &t, &err) == RT_OK);
+    CHECK(rt_submit(d.engine(), &b2.plan, &t, &err) == RT_OK);
+    rt_engine_stats st{};
+    CHECK(eventually([&] { return rt_engine_stats_get(d.engine(), &st, &err) == RT_OK && st.completed == 2; }));
+    CHECK(completion(d.engine()).pending == 2 && completion(d.engine()).delivered == 0);
+    CHECK(rt_testing_fail_handover(d.engine(), &err) == RT_OK);
+    CHECK(rt_submit(d.engine(), &b3.plan, &t, &err) == RT_OK);
+    rt_error fault{};
+    CHECK(eventually([&] { return rt_engine_fault_get(d.engine(), &fault) == RT_OK && fault.status != RT_OK; }));
+    CHECK(has(fault.message, "worker: could not queue the completion callback"));
+    // Tickets 1 and 2 are owed and the completion thread is idle: if the
+    // execution thread ran ticket 3's callback now, it would enter within
+    // microseconds. Give it 300 ms.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+    while (std::chrono::steady_clock::now() < until && hook.entered().empty())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(hook.entered().empty());
+    CHECK(rt_testing_hold_completer(d.engine(), 0, &err) == RT_OK);
+    CHECK(eventually([&] { return completion(d.engine()).delivered == 3; }));
+    CHECK(hook.entered() == (std::vector<uint64_t>{1, 2, 3}));  // step order, 3 last
+    CHECK(hook.most_at_once() == 1);
+    CHECK(completion(d.engine()).pending == 0);
+}
+
 // Review P2-32. Every refusal is "<site>: <what> (<k>=<v>, ...)" (ONE_MIND 3.4.3),
 // the two new ones included: they carried prose and no values.
 RT_TEST(the_completion_refusals_carry_their_values) {

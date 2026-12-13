@@ -256,6 +256,7 @@ struct rt_engine {
     std::mutex mode_mu;
 #ifdef RT_TESTING
     bool testing_fail_handover = false;  // rt_testing_fail_handover: the next hand-over cannot allocate
+    bool testing_hold_completer = false; // rt_testing_hold_completer: the completer takes nothing from `owed`
 #endif
 
     std::thread worker;     // started last, joined by rt_engine_destroy
@@ -401,7 +402,12 @@ struct rt_engine {
             Owed o{};
             {
                 std::unique_lock<std::mutex> lk(mu);
-                ccv.wait(lk, [this] { return !owed.empty() || completer_stop; });
+                ccv.wait(lk, [this] {
+#ifdef RT_TESTING
+                    if (testing_hold_completer && !completer_stop) return false;
+#endif
+                    return !owed.empty() || completer_stop;
+                });
                 if (owed.empty()) return;  // stopping and every owed callback delivered
                 o = owed.front();
                 owed.pop_front();
@@ -556,7 +562,13 @@ struct rt_engine {
                 // in the engine: an earlier fault may already be latched.
                 t.status = RT_INTERNAL;
                 try {
-                    t.failure = text.empty() ? fault : text;
+                    // If even its own text could not be built, the step gets a fixed
+                    // literal for its own cause, never an earlier fault's text.
+                    if (text.empty()) {
+                        t.failure.assign("worker: unpin failed after the step");
+                    } else {
+                        t.failure = text;
+                    }
                 } catch (...) {
                     t.failure.clear();  // collect reports a lost message, never success
                 }
@@ -963,6 +975,20 @@ int32_t rt_testing_fail_handover(rt_engine* engine, rt_error* err) {
                                               .kv("mode", engine->completion_mode));
         engine->testing_fail_handover = true;
     });
+}
+
+int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* err) {
+    static const char kSite[] = "rt_testing_hold_completer";
+    if (!engine) return null_arg(err, kSite, "engine");
+    const int32_t st = guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->completion_mode != RT_COMPLETION_DETACHED)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("mode: there is no completion thread unless RT_COMPLETION_DETACHED")
+                                              .kv("mode", engine->completion_mode));
+        engine->testing_hold_completer = hold != 0;
+    });
+    if (st == RT_OK) engine->ccv.notify_all();
+    return st;
 }
 #endif
 

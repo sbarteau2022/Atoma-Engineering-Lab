@@ -126,6 +126,30 @@ P6-6  S3  FIXED, test fails without the fix.  rt_engine.cpp:822, :828-831, :459.
   the_completion_refusals_carry_their_values (test_completion.cpp:648) plus a stronger check in the
   failed-hand-over test. Without the fix: CHECK failed test_completion.cpp:598 and :664.
 
+P6-7  S3  TEST ADDED after the audit of this review (a mutant of the P6-2 fix survived).
+  The P6-2 wait has two halves, owed.empty() && !completer_busy. The first test parks a callback on the
+  completion thread, so only the second half is exercised: with the predicate cut to !completer_busy
+  every test still passed (3 of 3 runs, the coordinator's mutant). The half that matters when the
+  completion thread is idle with tickets still owed lasts an instant, so no schedule reaches it
+  reliably; a second RT_TESTING-only function, rt_testing_hold_completer (rt_testing.h; rt_engine.cpp
+  rt_testing_hold_completer and the completer's wait predicate), keeps the completion thread idle and
+  away from `owed` until released. Test detached_a_failed_hand_over_waits_for_the_tickets_still_owed_
+  before_it (test_completion.cpp:654): tickets 1 and 2 finish and sit in owed, the hand-over of ticket 3
+  fails, and ticket 3's callback must not enter (300 ms negative window, as in P6-2) before the
+  completion thread has delivered 1 and 2; then the entry order must be exactly 1, 2, 3 and
+  most_at_once() == 1. Deterministic in what it checks, not probabilistic: with the mutant the engine
+  runs callback 3 first, at once. Runs on this host, ASan+UBSan, whole test_completion binary:
+    with the mutant (predicate !completer_busy): 250 of 250 runs fail
+        (CHECK failed test_completion.cpp:686 hook.entered().empty(), and :689 order == {1,2,3});
+    without it (the shipped predicate): 0 of 250 fail; also 0 of 250 under TSan.
+  The three other mutants the audit ran (completer_busy = true removed, the unpin catch (...) clear_tally
+  removed, note_later_fault removed) are caught by tests already listed above.
+
+  Also from that audit, unpin_locked (rt_engine.cpp 548-566): "t.failure = text.empty() ? fault : text"
+  gave a step an earlier fault's text when its own text could not be built. Not intended: it is now a
+  fixed literal, "worker: unpin failed after the step", for the step's own cause. No test: the text of
+  the step's own cause failing to build is an allocation failure inside the handler (as P6-5).
+
 WHAT STANDS (looked at, not changed)
 S-a  A callback that calls rt_engine_destroy joins its own thread (INLINE: the execution thread;
      DETACHED: the completion thread) and std::terminate ends the process. rt_abi.h forbids any rt_*
@@ -192,7 +216,7 @@ PART 5 LIMITS, CLOSED OR NOT
      The M1 should confirm (below).
 
 RUNS (this host, final tree 30fd691 unless noted)
-  native/rt/tests/run_tests.sh: 12 of 12 suites PASS under ASan+UBSan (test_completion 15 tests, was 7;
+  native/rt/tests/run_tests.sh: 12 of 12 suites PASS under ASan+UBSan (test_completion 16 tests, was 7;
     test_fault 5, was 3; the others unchanged).
   test_completion and test_fault, 250 consecutive runs each, under ThreadSanitizer (-fsanitize=thread
     -O1): 500 runs, 0 failures, 0 reports. Same, ASan+UBSan: 500 runs, 0 failures. Added, with four loops
@@ -216,7 +240,7 @@ RUNS (this host, final tree 30fd691 unless noted)
 
 TO RE-RUN ON THE M1 (not run here; all from the repo root, on the commit that holds this file)
   native/rt/tests/run_tests.sh
-      expect 12 of 12 PASS; test_completion 15 tests, test_fault 5 tests. New there: libc++, Apple clang,
+      expect 12 of 12 PASS; test_completion 16 tests, test_fault 5 tests. New there: libc++, Apple clang,
       and a replaced global operator new in test_fault (guarded by an `__attribute__((noinline))`
       release function; compile warnings are errors, so a mismatched-new-delete warning would show).
   OUT=${TMPDIR:-/tmp}/rt-tsan; mkdir -p "$OUT"; for t in test_completion test_fault test_engine test_diag; do
@@ -242,3 +266,7 @@ NOT DONE
     only, for the hand-over; by inspection for P6-5).
   - W3(a) (a fault latch that can itself be lost under memory exhaustion) is unchanged.
   - Nothing inside #ifdef RT_HAVE_MLX_EXECUTOR was read for these findings or touched.
+
+ADDENDUM (after the audit; tree now 1302b62 plus the commit that adds P6-7)
+  run_tests.sh 12 of 12 PASS; test_completion and test_fault 250 runs each under TSan and under
+  ASan+UBSan on the final tree, 1000 runs, 0 failures, 0 reports. The two mutants are in P6-7.
