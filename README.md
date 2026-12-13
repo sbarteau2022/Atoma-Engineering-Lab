@@ -14,7 +14,7 @@ Reading a model from disk is `crates/om-discover`, rebuilt from the source engin
 
 Section 3.4.5 of the plan is a design draft, with nothing built, for the next layer: what a kernel must state to be registered, how AtomaIntelligence would keep choosing kernels while serving, and how the engine moves from graphs built every step to programs that persist. Its starting point is a measured one: the baseline servers read about the same weight bytes per second on the 4-bit and 8-bit model, so on this machine fewer bytes per token is the main route to speed.
 
-Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary transducer that turns bytes into typed spans of token ids. The model's tokenizer files are read once at the edge into a typed vocabulary, the transducer inside the boundary never sees JSON, every loss is refused or receipted, and its ids must equal the checkpoint's own tokenizer's.
+Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary transducer that turns bytes into typed spans of token ids. The model's tokenizer files are read once at the edge into a typed vocabulary, AtomaIntelligence compiles one transducer program per model from it at attach, the transducer inside the boundary never sees JSON, every loss is refused or receipted, and its ids must equal the checkpoint's own tokenizer's.
 
 Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle. None is a model throughput number, and no performance claim about this system exists yet.
 
