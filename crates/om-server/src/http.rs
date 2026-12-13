@@ -12,8 +12,15 @@
 //! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
 //! 413 body too large, 429 engine queue full (with `retry-after`),
 //! 501 hole, 503 engine stopped.
+//!
+//! When the engine is the reference executor ([`crate::reference`]) every
+//! response carries the header `x-om-engine: reference-executor;
+//! loads-no-weights`, every JSON body and event stream of the generation
+//! routes carries an `engine` object that says the same in words, and the
+//! text routes answer ids only (no text is made of a reference executor's
+//! tokens).
 
-use crate::engine::{EngineHandle, Event, GenerateRequest};
+use crate::engine::{reference_label_json, EngineHandle, Event, GenerateRequest, REFERENCE_HEADER};
 use crate::sse::SseBody;
 use crate::text::{reply_not_built, TextEdge, TextRoute};
 use bytes::Bytes;
@@ -190,14 +197,21 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
             r#"{"error":{"code":"not_found","message":"no such route"}}"#.into(),
         ),
     };
-    Ok(resp)
+    Ok(labelled(&state, resp))
+}
+
+/// On a reference-executor server, every response says so in a header.
+fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
+    if state.engine.is_reference() {
+        resp.headers_mut()
+            .insert("x-om-engine", HeaderValue::from_static(REFERENCE_HEADER));
+    }
+    resp
 }
 
 fn engine_info(state: &State) -> Response<Body> {
     let c = &state.cfg;
-    json(
-        StatusCode::OK,
-        serde_json::json!({
+    let mut info = serde_json::json!({
             "linked": state.engine.is_linked(),
             "protocols": ["http/1.1", "h2c"],
             "limits": {
@@ -210,9 +224,29 @@ fn engine_info(state: &State) -> Response<Body> {
             "machine": c.machine.as_ref().map(crate::intel::machine_json),
             "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
             "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
-        })
-        .to_string(),
-    )
+    });
+    if let Some(r) = state.engine.reference_info() {
+        info["engine"] = reference_engine_json(r);
+    }
+    json(StatusCode::OK, info.to_string())
+}
+
+/// The `engine` object of `GET /v1/engine` in reference mode: the label, what
+/// was asked of the backend, and the faults it could not pass on.
+fn reference_engine_json(r: &crate::engine::ReferenceInfo) -> serde_json::Value {
+    let mut engine = reference_label_json();
+    engine["regulator"] = r.regulator.into();
+    engine["identity"] = r.identity.clone().into();
+    engine["run_dir"] = r.run_dir.clone().into();
+    engine["pages"] = r.pages.into();
+    engine["page_tokens"] = r.page_tokens.into();
+    engine["max_running"] = r.max_running.into();
+    engine["max_waiting"] = r.max_waiting.into();
+    engine["ingress"] = r.ingress.into();
+    engine["cancel_refusals"] = r.faults.cancel_refusals().into();
+    engine["pump_faults"] = r.faults.pump_faults().into();
+    engine["lost_faults"] = r.faults.lost_faults().into();
+    engine
 }
 
 /// Wire form of `POST /v1/generate`. Unknown fields are rejected so a typo
@@ -261,8 +295,21 @@ async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> 
     };
     let request = match edge.prepare(route, &bytes, cfg.max_prompt_tokens, cfg.max_new_tokens) {
         Ok(r) => r,
-        Err(e) => return error_response(&e),
+        Err(e) => return fail(state, &e),
     };
+    if state.engine.is_reference() {
+        // The reference executor's tokens are answered as ids, with the
+        // prompt's length and the statement that no text is made of them.
+        let prompt_tokens = request.prompt_tokens.len();
+        let extra = serde_json::json!({
+            "prompt_tokens": prompt_tokens,
+            "text_reply": format!(
+                "not built (hole={}, feature=text_reply): the reply is ids only",
+                HoleId::Tokenizer01.code()
+            ),
+        });
+        return run(state, request, false, Some(extra)).await;
+    }
     if state.engine.is_linked() {
         return error_response(&reply_not_built());
     }
@@ -281,26 +328,33 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
-            return error_response(&OmError::Invalid(format!(
-                "body is not a valid generate request: {e}"
-            )))
+            return fail(
+                state,
+                &OmError::Invalid(format!("body is not a valid generate request: {e}")),
+            )
         }
     };
     if body.prompt_tokens.is_empty() {
-        return error_response(&OmError::Invalid("prompt_tokens is empty".into()));
+        return fail(state, &OmError::Invalid("prompt_tokens is empty".into()));
     }
     if body.prompt_tokens.len() > cfg.max_prompt_tokens {
-        return error_response(&OmError::Invalid(format!(
-            "prompt_tokens has {} tokens; the limit is {}",
-            body.prompt_tokens.len(),
-            cfg.max_prompt_tokens
-        )));
+        return fail(
+            state,
+            &OmError::Invalid(format!(
+                "prompt_tokens has {} tokens; the limit is {}",
+                body.prompt_tokens.len(),
+                cfg.max_prompt_tokens
+            )),
+        );
     }
     if body.max_new_tokens == 0 || body.max_new_tokens > cfg.max_new_tokens {
-        return error_response(&OmError::Invalid(format!(
-            "max_new_tokens is {}; it must be between 1 and {}",
-            body.max_new_tokens, cfg.max_new_tokens
-        )));
+        return fail(
+            state,
+            &OmError::Invalid(format!(
+                "max_new_tokens is {}; it must be between 1 and {}",
+                body.max_new_tokens, cfg.max_new_tokens
+            )),
+        );
     }
     let stream = body.stream;
     let request = GenerateRequest {
@@ -308,9 +362,23 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
         max_new_tokens: body.max_new_tokens,
         stop_tokens: body.stop_tokens,
     };
+    run(state, request, stream, None).await
+}
+
+/// Sends `request` to the engine and answers with what comes back: the
+/// collected ids, or a stream of them. `extra` is merged into the JSON body of
+/// a collected answer.
+async fn run(
+    state: &State,
+    request: GenerateRequest,
+    stream: bool,
+    extra: Option<serde_json::Value>,
+) -> Response<Body> {
+    let cfg = &state.cfg;
+    let reference = state.engine.is_reference();
     let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
         Ok(x) => x,
-        Err(e) => return error_response(&e),
+        Err(e) => return fail(state, &e),
     };
     // Hold the status line until the engine has answered once, so a request
     // the engine refuses gets a real error status instead of a 200 stream
@@ -320,11 +388,11 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
         .recv()
         .await
         .unwrap_or(Event::Error(OmError::EngineGone));
-    if let Event::Error(e) = &first {
-        return with_request_id(error_response(e), id);
+    if let Some(f) = Failure::of_event(&first) {
+        return with_request_id(f.response(reference), id);
     }
     if stream {
-        let mut resp = Response::new(SseBody::new(first, events).boxed());
+        let mut resp = Response::new(SseBody::new(first, events, reference).boxed());
         let h = resp.headers_mut();
         h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
         h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -346,15 +414,26 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
                 reason,
                 prefix_hit_tokens,
             } => {
-                let body = serde_json::json!({
+                let mut body = serde_json::json!({
                     "id": id,
                     "tokens": tokens,
                     "reason": reason.as_str(),
                     "prefix_hit_tokens": prefix_hit_tokens,
                 });
+                if let Some(serde_json::Value::Object(more)) = extra {
+                    for (k, v) in more {
+                        body[k] = v;
+                    }
+                }
+                if reference {
+                    body["engine"] = reference_label_json();
+                }
                 return with_request_id(json(StatusCode::OK, body.to_string()), id);
             }
-            Event::Error(e) => return with_request_id(error_response(&e), id),
+            failure => {
+                let f = Failure::of_event(&failure).expect("Token and Done are handled above");
+                return with_request_id(f.response(reference), id);
+            }
         }
     }
 }
@@ -365,39 +444,91 @@ fn with_request_id(mut resp: Response<Body>, id: u64) -> Response<Body> {
     resp
 }
 
-/// JSON form of an error, shared by error responses and SSE `error` events.
-pub(crate) fn error_json(e: &OmError) -> String {
-    let v = match e {
-        OmError::Hole { id, section } => serde_json::json!({"error": {
-            "code": "hole", "hole": id.code(), "section": section, "message": e.to_string()}}),
-        OmError::Busy => serde_json::json!({"error": {"code": "busy", "message": e.to_string()}}),
-        OmError::EngineGone => {
-            serde_json::json!({"error": {"code": "engine_gone", "message": e.to_string()}})
+/// A failure as the edge reports it: a status, the error object, and whether
+/// the client is told to come back (`retry-after`).
+pub(crate) struct Failure {
+    status: StatusCode,
+    error: serde_json::Value,
+    retry_after: bool,
+}
+
+impl Failure {
+    pub(crate) fn of_error(e: &OmError) -> Failure {
+        let (status, error) = match e {
+            OmError::Hole { id, section } => (
+                StatusCode::NOT_IMPLEMENTED,
+                serde_json::json!({
+                    "code": "hole", "hole": id.code(), "section": section, "message": e.to_string()}),
+            ),
+            OmError::Busy => (
+                StatusCode::TOO_MANY_REQUESTS,
+                serde_json::json!({"code": "busy", "message": e.to_string()}),
+            ),
+            OmError::EngineGone => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                serde_json::json!({"code": "engine_gone", "message": e.to_string()}),
+            ),
+            OmError::Invalid(_) => (
+                StatusCode::BAD_REQUEST,
+                serde_json::json!({"code": "invalid", "message": e.to_string()}),
+            ),
+            OmError::Refused(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                serde_json::json!({"code": "refused", "message": e.to_string()}),
+            ),
+        };
+        Failure {
+            status,
+            error,
+            retry_after: matches!(e, OmError::Busy),
         }
-        OmError::Invalid(_) => {
-            serde_json::json!({"error": {"code": "invalid", "message": e.to_string()}})
+    }
+
+    /// The failure an event reports, or `None` for a token or a normal end.
+    pub(crate) fn of_event(ev: &Event) -> Option<Failure> {
+        match ev {
+            Event::Token(_) | Event::Done { .. } => None,
+            Event::Error(e) => Some(Failure::of_error(e)),
+            Event::Backpressure(message) => Some(Failure {
+                status: StatusCode::TOO_MANY_REQUESTS,
+                error: serde_json::json!({"code": "busy", "message": message}),
+                retry_after: true,
+            }),
+            Event::EngineFault(message) => Some(Failure {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                error: serde_json::json!({"code": "engine_fault", "message": message}),
+                retry_after: false,
+            }),
         }
-        OmError::Refused(_) => {
-            serde_json::json!({"error": {"code": "refused", "message": e.to_string()}})
+    }
+
+    /// The JSON body, shared by error responses and SSE `error` events.
+    pub(crate) fn json(&self, labelled: bool) -> String {
+        let mut v = serde_json::json!({"error": self.error});
+        if labelled {
+            v["engine"] = reference_label_json();
         }
-    };
-    v.to_string()
+        v.to_string()
+    }
+
+    fn response(&self, labelled: bool) -> Response<Body> {
+        let mut resp = json(self.status, self.json(labelled));
+        if self.retry_after {
+            resp.headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        resp
+    }
+}
+
+/// A refusal of the edge itself, labelled when the engine is the reference
+/// executor.
+fn fail(state: &State, e: &OmError) -> Response<Body> {
+    Failure::of_error(e).response(state.engine.is_reference())
 }
 
 fn error_response(e: &OmError) -> Response<Body> {
-    let status = match e {
-        OmError::Hole { .. } => StatusCode::NOT_IMPLEMENTED,
-        OmError::Busy => StatusCode::TOO_MANY_REQUESTS,
-        OmError::EngineGone => StatusCode::SERVICE_UNAVAILABLE,
-        OmError::Invalid(_) => StatusCode::BAD_REQUEST,
-        OmError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
-    };
-    let mut resp = json(status, error_json(e));
-    if matches!(e, OmError::Busy) {
-        resp.headers_mut()
-            .insert(RETRY_AFTER, HeaderValue::from_static("1"));
-    }
-    resp
+    Failure::of_error(e).response(false)
 }
 
 fn too_large(limit: usize) -> Response<Body> {
@@ -436,4 +567,55 @@ fn text(status: StatusCode, body: &'static str) -> Response<Body> {
         HeaderValue::from_static("text/plain; charset=utf-8"),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_event_reports_is_a_typed_status_with_its_code_and_retry_hint() {
+        let busy = Failure::of_event(&Event::Backpressure("sched.submit: full (k=1)".into()))
+            .expect("backpressure is a failure");
+        assert_eq!(busy.status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(busy.error["code"], "busy");
+        assert!(busy.retry_after);
+
+        let fault = Failure::of_event(&Event::EngineFault("drive.outcome: stopped (k=1)".into()))
+            .expect("a fault is a failure");
+        assert_eq!(fault.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(fault.error["code"], "engine_fault");
+        assert_eq!(fault.error["message"], "drive.outcome: stopped (k=1)");
+        assert!(!fault.retry_after);
+
+        assert!(Failure::of_event(&Event::Token(1)).is_none());
+    }
+
+    #[test]
+    fn each_fault_count_is_reported_under_its_own_name() {
+        let faults = Arc::new(crate::engine::Faults::default());
+        faults.count_cancel_refusal();
+        for _ in 0..2 {
+            faults.count_pump_fault();
+        }
+        for _ in 0..3 {
+            faults.count_lost_fault();
+        }
+        let info = crate::engine::ReferenceInfo {
+            regulator: "shadow",
+            identity: "ab".into(),
+            run_dir: "/r".into(),
+            pages: 1,
+            page_tokens: 16,
+            max_running: 2,
+            max_waiting: 3,
+            ingress: 4,
+            faults,
+        };
+        let j = reference_engine_json(&info);
+        assert_eq!(j["cancel_refusals"], 1);
+        assert_eq!(j["pump_faults"], 2);
+        assert_eq!(j["lost_faults"], 3);
+        assert_eq!(j["kind"], "reference-executor");
+    }
 }

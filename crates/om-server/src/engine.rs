@@ -12,11 +12,102 @@
 //! - **Cancellation.** When the client goes away the edge drops the event
 //!   receiver. The engine sees `events.is_closed()` (or awaits
 //!   `events.closed()`) and stops spending work on the request.
+//!
+//! A handle is one of three things: **unlinked** (no engine in this process;
+//! every submission is hole `H-ENGINE-01`), **linked** to whatever reads the
+//! other end of its channel (the transport tests read it themselves), or
+//! linked to the **reference executor** through the scheduler driver
+//! ([`crate::reference`]). Only the last is labelled: a reply that came from
+//! the reference executor says so wherever the edge speaks (see
+//! [`REFERENCE_LABEL`]).
 
 use om_ir::{HoleId, OmError};
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
+
+/// What every reply from the reference executor says about itself, in the
+/// words the edge uses everywhere (headers, JSON bodies, event streams, the
+/// startup line). The reference executor is the CPU stand-in of
+/// `om-engine-sys`: it loads no weights and computes its tokens as a
+/// deterministic function of the plan, so they prove the machinery (the
+/// scheduler, the driver, the logs), not a model.
+pub const REFERENCE_LABEL: &str = "reference executor: the CPU stand-in of om-engine-sys; it loads no weights and its tokens are not a model's output";
+
+/// The value of the `x-om-engine` header on every response of a server whose
+/// engine is the reference executor.
+pub const REFERENCE_HEADER: &str = "reference-executor; loads-no-weights";
+
+/// The `engine` object that goes into every JSON body and event of a
+/// reference-executor server.
+pub(crate) fn reference_label_json() -> Value {
+    json!({
+        "kind": "reference-executor",
+        "loads_weights": false,
+        "label": REFERENCE_LABEL,
+    })
+}
+
+/// What the reference backend could not tell anyone, counted so that no reason
+/// vanishes. Each count is also written to stderr, with its reason, when it
+/// happens. `GET /v1/engine` reports all three.
+#[derive(Debug, Default)]
+pub struct Faults {
+    cancel_refusals: AtomicU64,
+    pump_faults: AtomicU64,
+    lost_faults: AtomicU64,
+}
+
+impl Faults {
+    /// Cancels of departed clients' requests that the driver refused for a
+    /// reason other than "it had already ended", or that never ran.
+    pub fn cancel_refusals(&self) -> u64 {
+        self.cancel_refusals.load(Ordering::SeqCst)
+    }
+
+    /// Request pumps that ended abnormally (a panic).
+    pub fn pump_faults(&self) -> u64 {
+        self.pump_faults.load(Ordering::SeqCst)
+    }
+
+    /// Engine faults that found their client already gone.
+    pub fn lost_faults(&self) -> u64 {
+        self.lost_faults.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn count_cancel_refusal(&self) {
+        self.cancel_refusals.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn count_pump_fault(&self) {
+        self.pump_faults.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub(crate) fn count_lost_fault(&self) {
+        self.lost_faults.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// What `GET /v1/engine` reports of a reference-executor backend: what was
+/// asked of it, as numbers and words the operator gave, and the faults it
+/// could not pass on.
+#[derive(Clone, Debug)]
+pub struct ReferenceInfo {
+    /// `shadow` or `off`. The server cannot offer acting.
+    pub regulator: &'static str,
+    /// The combined identity digest the run stands for, in hex. The weights
+    /// are not loaded; the digest is the statement of which weights.
+    pub identity: String,
+    /// Where the run record is written at shutdown.
+    pub run_dir: String,
+    pub pages: u32,
+    pub page_tokens: u32,
+    pub max_running: u32,
+    pub max_waiting: u32,
+    pub ingress: usize,
+    pub faults: Arc<Faults>,
+}
 
 /// One generation request in token space. Text is a separate, unbuilt layer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +146,13 @@ pub enum Event {
         prefix_hit_tokens: u32,
     },
     Error(OmError),
+    /// The engine side is at a capacity it states, and the request may be
+    /// sent again later: HTTP 429 with `retry-after`. The text has the house
+    /// shape `site: what (key=value, ...)`.
+    Backpressure(String),
+    /// The engine side failed or stopped and says why: HTTP 503. The text has
+    /// the house shape `site: what (key=value, ...)`.
+    EngineFault(String),
 }
 
 /// A request on its way to the engine.
@@ -71,6 +169,8 @@ enum Link {
     /// No engine in this process: every submission is hole `H-ENGINE-01`.
     Unlinked,
     Linked(mpsc::Sender<Submission>),
+    /// The reference executor behind the scheduler driver.
+    Reference(mpsc::Sender<Submission>, Arc<ReferenceInfo>),
 }
 
 /// Cloneable handle the edge uses to reach the engine.
@@ -102,8 +202,37 @@ impl EngineHandle {
         )
     }
 
+    /// As [`EngineHandle::channel`], for the reference executor: the edge
+    /// labels every reply and `GET /v1/engine` reports `info`.
+    pub fn reference_channel(
+        queue: usize,
+        info: ReferenceInfo,
+    ) -> (Self, mpsc::Receiver<Submission>) {
+        let (tx, rx) = mpsc::channel(queue.max(1));
+        (
+            Self {
+                link: Link::Reference(tx, Arc::new(info)),
+                next_id: Arc::new(AtomicU64::new(1)),
+            },
+            rx,
+        )
+    }
+
     pub fn is_linked(&self) -> bool {
-        matches!(self.link, Link::Linked(_))
+        matches!(self.link, Link::Linked(_) | Link::Reference(..))
+    }
+
+    /// Whether the engine behind this handle is the reference executor.
+    pub fn is_reference(&self) -> bool {
+        matches!(self.link, Link::Reference(..))
+    }
+
+    /// What the reference backend was started with, when it is one.
+    pub fn reference_info(&self) -> Option<&ReferenceInfo> {
+        match &self.link {
+            Link::Reference(_, info) => Some(info),
+            _ => None,
+        }
     }
 
     /// Queue a request without waiting. Returns its sequence number and the
@@ -116,7 +245,7 @@ impl EngineHandle {
     ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
-            Link::Linked(tx) => tx,
+            Link::Linked(tx) | Link::Reference(tx, _) => tx,
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (events, rx) = mpsc::channel(event_buffer.max(1));

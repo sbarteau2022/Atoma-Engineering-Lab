@@ -15,6 +15,9 @@ om-engine-sys = { path = "../om-engine-sys" }
 om-intel = { path = "../om-intel" }
 om-transduce = { path = "../om-transduce" }
 om-discover = { path = "../om-discover" }
+om-core = { path = "../om-core" }
+om-drive = { path = "../om-drive" }
+om-sched = { path = "../om-sched" }
 bytes = "1"
 http-body-util = "0.1"
 hyper = { version = "1", default-features = false, features = ["http1", "http2", "server"] }

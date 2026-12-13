@@ -1,6 +1,6 @@
 //! Server-sent-event response body fed by an engine event channel.
 
-use crate::engine::Event;
+use crate::engine::{reference_label_json, Event};
 use bytes::Bytes;
 use hyper::body::{Body, Frame};
 use std::convert::Infallible;
@@ -15,6 +15,10 @@ const MAX_TOKENS_PER_FRAME: usize = 64;
 /// (`done` or `error`). Dropping it closes the event channel, which is the
 /// engine's cancellation signal.
 pub(crate) struct SseBody {
+    /// Sent before anything else when the engine is the reference executor:
+    /// one `engine` event that says so. Also repeated in the terminal frame.
+    preamble: Option<Bytes>,
+    labelled: bool,
     first: Option<Event>,
     rx: mpsc::Receiver<Event>,
     /// Terminal event met while coalescing; sent as the next frame.
@@ -24,8 +28,19 @@ pub(crate) struct SseBody {
 }
 
 impl SseBody {
-    pub(crate) fn new(first: Event, rx: mpsc::Receiver<Event>) -> Self {
+    /// `labelled` is true when the engine is the reference executor: the
+    /// stream then opens with an `engine` event and its terminal frame
+    /// carries the same label.
+    pub(crate) fn new(first: Event, rx: mpsc::Receiver<Event>, labelled: bool) -> Self {
+        let preamble = labelled.then(|| {
+            Bytes::from(format!(
+                "event: engine\ndata: {}\n\n",
+                reference_label_json()
+            ))
+        });
         Self {
+            preamble,
+            labelled,
             first: Some(first),
             rx,
             held: None,
@@ -37,14 +52,31 @@ impl SseBody {
     fn terminal(&mut self, ev: Event) -> Bytes {
         self.finished = true;
         match ev {
-            Event::Done { reason, prefix_hit_tokens } => Bytes::from(format!(
-                "event: done\ndata: {{\"reason\":\"{}\",\"tokens\":{},\"prefix_hit_tokens\":{}}}\n\n",
-                reason.as_str(),
-                self.sent,
-                prefix_hit_tokens
-            )),
-            Event::Error(e) => Bytes::from(format!("event: error\ndata: {}\n\n", crate::http::error_json(&e))),
-            Event::Token(_) => unreachable!("terminal() is only called with Done or Error"),
+            Event::Done {
+                reason,
+                prefix_hit_tokens,
+            } => {
+                let engine = if self.labelled {
+                    format!(",\"engine\":{}", reference_label_json())
+                } else {
+                    String::new()
+                };
+                Bytes::from(format!(
+                    "event: done\ndata: {{\"reason\":\"{}\",\"tokens\":{},\"prefix_hit_tokens\":{}{engine}}}\n\n",
+                    reason.as_str(),
+                    self.sent,
+                    prefix_hit_tokens
+                ))
+            }
+            Event::Token(_) => unreachable!("terminal() is only called with Done or a failure"),
+            failure => {
+                let failure = crate::http::Failure::of_event(&failure)
+                    .expect("every event but Token and Done is a failure");
+                Bytes::from(format!(
+                    "event: error\ndata: {}\n\n",
+                    failure.json(self.labelled)
+                ))
+            }
         }
     }
 
@@ -74,6 +106,9 @@ impl Body for SseBody {
         let this = &mut *self;
         if this.finished {
             return Poll::Ready(None);
+        }
+        if let Some(bytes) = this.preamble.take() {
+            return Poll::Ready(Some(Ok(Frame::data(bytes))));
         }
         if let Some(ev) = this.held.take() {
             return Poll::Ready(Some(Ok(Frame::data(this.terminal(ev)))));
