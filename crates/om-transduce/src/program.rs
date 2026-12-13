@@ -4,9 +4,13 @@ use om_ir::text::{ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern, Tok
 use om_ir::{HoleId, OmError};
 use sha2::{Digest, Sha256};
 
-/// Bumped whenever the compiler would produce a different program from the
-/// same vocabulary. Part of the program digest.
-pub const COMPILER_VERSION: u64 = 1;
+/// Bumped whenever the same vocabulary would give different ids or text:
+/// a change to the compiler, to the run loop, or to the Unicode data either
+/// uses. Part of the program digest.
+///
+/// 2: NFC from the reference's own tables (Unicode 9.0.0). Version 1 used
+/// newer tables and reordered 188 later-assigned marks; it was never merged.
+pub const COMPILER_VERSION: u64 = 2;
 
 /// The name of the scheme of [`TransducerProgram::digest`]:
 /// `SHA-256("om-transducer-program-v1" 0x00, COMPILER_VERSION as u64 LE,

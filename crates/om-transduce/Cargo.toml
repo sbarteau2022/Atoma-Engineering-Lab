@@ -12,9 +12,14 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
-# Unicode data tables only (no engine): canonical composition for NFC, and the
-# General_Category property for the split rule's letter, mark and number classes.
-unicode-normalization = "0.1.26"
+# Unicode data tables only (no engine).
+# NFC and the combining class. Pinned to the exact version the reference
+# tokenizer resolves (Unicode 9.0.0 tables): a checkpoint's ids are defined by
+# the tokenizer it ships with, and a newer table reorders marks that one
+# leaves in place (evidence/intake/tokenizer/parity/CRITERION.txt, amendment 1).
+unicode-normalization-alignments = "=0.1.12"
+# The General_Category property, for the split rule's letter, mark and number
+# classes.
 unicode-general-category = "1.1.0"
 
 [dev-dependencies]

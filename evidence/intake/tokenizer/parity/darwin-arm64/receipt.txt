@@ -1,6 +1,6 @@
 Parity of om-transduce with the reference tokenizer
 vocabulary digest (om-vocab-digest-v1): dbd5f7d743eafcf8d604c3dc7ceda933d350e79493e1a313d865a89916317cc3
-program digest (om-transducer-program-v1): 76f6158a7222ebdfba05f75379c163cb69cefae299a29c76b1d459389e3aea7c
+program digest (om-transducer-program-v1): d660b8ea921adfbd19b8bcfd5aec543e71ee6f48ab88222ced10a8f285d65a2a
 pieces=248044 merges=247587 added=33
 prompt-p1 ids=1093
 prompt-p2 ids=4028
@@ -11,5 +11,7 @@ group prompts: cases=5 passed=5 failed=0 reference_ids=64447
 group named: cases=160 passed=160 failed=0 reference_ids=1287
 group spaces: cases=4662 passed=4662 failed=0 reference_ids=21271
 group sampled: cases=2000 passed=2000 failed=0 reference_ids=27663
-trace sha256: 8da9418fce20787c24cb0fc4153e0eb09c08d829d5f38e64aa2b0248e3e6f634
+trace sha256 (first four groups): 8da9418fce20787c24cb0fc4153e0eb09c08d829d5f38e64aa2b0248e3e6f634
+group every-scalar: cases=1112064 passed=1112064 failed=0 reference_ids=31409286 reference_ids_sha256=ac2e05cacea6cff3f17dac395137ab256565e1229e7721bcaa84ba875a6c9d18
+group random: cases=60000 passed=60000 failed=0 reference_ids=1039025 reference_ids_sha256=c5e7619fc9f5b238c73bfe9d18cd7dd696eadbefceede6e1104db7490a821030
 RESULT: PASS

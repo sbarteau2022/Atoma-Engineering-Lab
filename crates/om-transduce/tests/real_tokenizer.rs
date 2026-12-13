@@ -41,7 +41,7 @@ fn the_program_of_the_real_files_has_the_pinned_digest_and_counts() {
     assert_eq!(p.added_count(), 33);
     assert_eq!(
         hex(p.digest()),
-        "76f6158a7222ebdfba05f75379c163cb69cefae299a29c76b1d459389e3aea7c",
+        "d660b8ea921adfbd19b8bcfd5aec543e71ee6f48ab88222ced10a8f285d65a2a",
         "{NEEDS}"
     );
     assert_eq!(p, program(), "compiling twice must give the same program");

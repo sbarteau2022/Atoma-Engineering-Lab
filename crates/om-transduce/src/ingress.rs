@@ -2,8 +2,8 @@
 
 use om_ir::text::TokenId;
 use om_ir::OmError;
-use unicode_normalization::char::canonical_combining_class;
-use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
+use unicode_normalization_alignments::char::canonical_combining_class;
+use unicode_normalization_alignments::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 
 use crate::bpe::{encode_word, Scratch};
 use crate::program::TransducerProgram;
@@ -53,7 +53,8 @@ fn starts_place(c: char) -> bool {
 }
 
 /// Appends the NFC form of `text` to `out` and returns the number of places
-/// that changed.
+/// that changed. The tables are those of the reference tokenizer (Unicode
+/// 9.0.0): a mark assigned later has no combining class here, as there.
 fn nfc_into(text: &str, out: &mut String) -> usize {
     if text.is_ascii() || is_nfc_quick(text.chars()) == IsNormalized::Yes {
         out.push_str(text);
@@ -63,7 +64,7 @@ fn nfc_into(text: &str, out: &mut String) -> usize {
     let mut start = 0;
     let mut place = |a: usize, b: usize, out: &mut String| {
         let before = out.len();
-        out.extend(text[a..b].nfc());
+        out.extend(text[a..b].nfc().map(|(c, _)| c));
         if out[before..] != text[a..b] {
             changes += 1;
         }
@@ -202,8 +203,17 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_newer_than_the_reference_tables_is_left_where_it_stands() {
+        // U+07FD (Unicode 11) has class 220 in current tables, which would
+        // move it before U+0ECA (class 122 since Unicode 12). The checkpoint's
+        // tokenizer knows neither, so the order of the input is kept.
+        assert_eq!(nfc("Z\u{eca}\u{7fd}"), ("Z\u{eca}\u{7fd}".to_string(), 0));
+        assert_eq!(nfc("Z\u{7fd}\u{eca}"), ("Z\u{7fd}\u{eca}".to_string(), 0));
+    }
+
+    #[test]
     fn the_places_join_to_the_normal_form_of_the_whole() {
         let text = "A\u{30a}ngstro\u{308}m \u{1100}\u{1161}\u{11a8} x\u{327}\u{301}";
-        assert_eq!(nfc(text).0, text.nfc().collect::<String>());
+        assert_eq!(nfc(text).0, text.nfc().map(|(c, _)| c).collect::<String>());
     }
 }

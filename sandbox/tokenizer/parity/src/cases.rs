@@ -325,3 +325,68 @@ pub const PINNED: &[&str] = &[
     "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\nOk",
     "a<|endoftext|> <tool_call>{}</tool_call> <|im_end",
 ];
+
+/// The review's string for one scalar: the scalar after a letter, after a
+/// space, after a digit, after an apostrophe, and between two marks.
+pub fn scalar_case(c: char) -> String {
+    format!("a{c}b {c}1{c}'{c} \u{301}{c}\u{323}")
+}
+
+/// Every Unicode scalar value, in order.
+pub fn scalars() -> impl Iterator<Item = char> {
+    (0..=0x10FFFFu32).filter_map(char::from_u32)
+}
+
+/// The 25 characters with the White_Space property.
+const WHITE: [char; 25] = [
+    '\u{9}', '\u{a}', '\u{b}', '\u{c}', '\u{d}', ' ', '\u{85}', '\u{a0}', '\u{1680}', '\u{2000}',
+    '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}',
+    '\u{2009}', '\u{200a}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}',
+];
+
+/// Letters of the contraction rule in every form that case folding reaches.
+const FOLDS: [char; 19] = [
+    's', 'S', '\u{17f}', 't', 'T', 'r', 'R', 'e', 'E', 'v', 'V', 'm', 'M', 'l', 'L', 'd', 'D',
+    '\u{212a}', '\u{130}',
+];
+
+const WORDS: [&str; 8] = ["the", "A", "re", "ll", "x1", "Zz", "ing", "ve"];
+
+pub fn random() -> Vec<Case> {
+    let mut state: u64 = 0x0612_1320_2600_0002;
+    let mut next = |bound: u64| {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) % bound
+    };
+    (0..60_000)
+        .map(|i| {
+            let n = 1 + next(16);
+            let mut text = String::new();
+            for _ in 0..n {
+                match next(6) {
+                    0 => {
+                        // A uniformly drawn scalar: skip the surrogate gap.
+                        let k = next(0x110000 - 0x800) as u32;
+                        let cp = if k >= 0xD800 { k + 0x800 } else { k };
+                        text.push(char::from_u32(cp).expect("the surrogate gap was skipped"));
+                    }
+                    1 => text.push(WHITE[next(WHITE.len() as u64) as usize]),
+                    2 => {
+                        text.push('\'');
+                        text.push(FOLDS[next(FOLDS.len() as u64) as usize]);
+                    }
+                    3 => text.push_str(ADDED[next(ADDED.len() as u64) as usize]),
+                    4 => {
+                        let t = ADDED[next(ADDED.len() as u64) as usize];
+                        let cut = 1 + next(t.len() as u64 - 1) as usize;
+                        text.push_str(if next(2) == 0 { &t[..cut] } else { &t[cut..] });
+                    }
+                    _ => text.push_str(WORDS[next(WORDS.len() as u64) as usize]),
+                }
+            }
+            case(format!("random-{i}"), text)
+        })
+        .collect()
+}

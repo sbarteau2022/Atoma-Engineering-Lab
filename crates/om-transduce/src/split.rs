@@ -8,9 +8,9 @@
 //! Character classes come from the `unicode-general-category` tables (letters
 //! `L`, marks `M`, numbers `N`) and from `char::is_whitespace` (the Unicode
 //! `White_Space` property, which is what `\s` means to the reference's
-//! engine). The reference's engine carries its own, older copy of the Unicode
-//! tables, so a code point assigned after that copy was made can be classed
-//! differently; the parity corpus is the check.
+//! engine). The reference's engine carries its own copy of the Unicode tables,
+//! so a code point can in principle be classed differently; the parity
+//! corpus, which runs every Unicode scalar through both, is the check.
 
 use om_ir::text::SplitPattern;
 use unicode_general_category::{get_general_category, GeneralCategory as Gc};

@@ -31,12 +31,16 @@ fn check(
     text: &str,
     trace: &mut String,
     name: &str,
+    ids_seen: &mut Sha256,
 ) -> (usize, Vec<String>) {
     let mut failed = Vec::new();
     let want = match reference.encode(text) {
         Ok(ids) => ids,
         Err(e) => return (0, vec![format!("reference encode failed: {e}")]),
     };
+    for id in &want {
+        ids_seen.update(id.to_le_bytes());
+    }
     let got = match program.ingress(text.as_bytes()) {
         Ok(i) => i,
         Err(e) => {
@@ -187,7 +191,14 @@ fn run(tok_dir: &Path, prompts_dir: &Path, out_dir: &Path) -> Result<bool, Strin
         let mut pass = 0;
         let mut ids = 0;
         for c in list {
-            let (n, failed) = check(&program, &reference, &c.text, &mut trace, &c.name);
+            let (n, failed) = check(
+                &program,
+                &reference,
+                &c.text,
+                &mut trace,
+                &c.name,
+                &mut Sha256::new(),
+            );
             ids += n;
             if failed.is_empty() {
                 pass += 1;
@@ -215,9 +226,49 @@ fn run(tok_dir: &Path, prompts_dir: &Path, out_dir: &Path) -> Result<bool, Strin
     }
     let _ = writeln!(
         receipt,
-        "trace sha256: {}",
+        "trace sha256 (first four groups): {}",
         hex(&Sha256::digest(trace.as_bytes()))
     );
+
+    // The two groups of amendment 1. Their per-case lines are not kept; one
+    // hash over all the reference ids stands for the group.
+    let every_scalar =
+        cases::scalars().map(|c| (format!("U+{:04X}", c as u32), cases::scalar_case(c)));
+    let random = cases::random().into_iter().map(|c| (c.name, c.text));
+    let big: [(&str, Box<dyn Iterator<Item = (String, String)>>); 2] = [
+        ("every-scalar", Box::new(every_scalar)),
+        ("random", Box::new(random)),
+    ];
+    for (group, list) in big {
+        let (mut count, mut pass, mut ids) = (0usize, 0usize, 0usize);
+        let mut seen = Sha256::new();
+        let mut scratch = String::new();
+        for (name, text) in list {
+            scratch.clear();
+            let (n, failed) = check(&program, &reference, &text, &mut scratch, &name, &mut seen);
+            count += 1;
+            ids += n;
+            if failed.is_empty() {
+                pass += 1;
+            } else {
+                all_pass = false;
+                for f in failed {
+                    let _ = writeln!(
+                        receipt,
+                        "FAIL {name} ({:?}): {f}",
+                        text.chars().take(60).collect::<String>()
+                    );
+                }
+            }
+        }
+        let _ = writeln!(
+            receipt,
+            "group {group}: cases={count} passed={pass} failed={} reference_ids={ids} reference_ids_sha256={}",
+            count - pass,
+            hex(&seen.finalize())
+        );
+    }
+
     let _ = writeln!(
         receipt,
         "RESULT: {}",

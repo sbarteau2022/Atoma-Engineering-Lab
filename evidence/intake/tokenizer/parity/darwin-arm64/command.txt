@@ -2,3 +2,4 @@ cd sandbox/tokenizer/parity && cargo run --release -- <fixtures>/tokenizer/qwen3
 fixtures: branch fixtures/qwen35-tokenizer at 70c7e63
 machine: Apple M1, 8 GB, macOS 27.2.1; rustc 1.100.1 (20ddd0171 2026-11-25)
 first run (before any change to the corpus or criterion) gave the same trace sha256 8da9418fce20787c24cb0fc4153e0eb09c08d829d5f38e64aa2b0248e3e6f634
+second run, after amendment 1 (41e4d7e): six groups, all pass; the first four give the same trace sha256 as before; the program digest changed with compiler version 2
