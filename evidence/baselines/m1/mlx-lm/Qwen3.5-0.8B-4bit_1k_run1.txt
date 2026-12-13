@@ -1,0 +1,24 @@
+==========
+100% matches the real system.
+
+---
+
+## 1. Goal and non-goals
+
+### 1.1 Goal
+
+The goal is to build a unified Atoma system that:
+
+- **Is** a single, living document that describes the architecture, design, and operations of the system.
+- **Is** the only place where the plan is written, and where the plan is frozen.
+- **Is** the only place where the plan is checked, and where the results are recorded.
+- **Is** the only place where the plan is updated, and where the plan is frozen.
+
+### 1.2 Non-goals
+
+- **No** synthetic code, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks, no synthetic benchmarks,
+==========
+Prompt: 1093 tokens, 952.654 tokens-per-sec
+Generation: 256 tokens, 100.723 tokens-per-sec
+Peak memory: 1.519 GB
+exit=0

@@ -1,0 +1,9 @@
+==========
+` |
+| R-008 | 2026-12-13 | The benchmark model on the M1 (Qwen3.5-0.8B-8bit, `-4bit`, 24 layers, 18 gated-delta, dense feed-forward, hidden 1024, affine quantization in groups of 64). The benchmark server (mlx-lm) reports 56 to 58 tok/s generation and 1.81 GB at 1k, 100.7 and 92.7 at 16k, 10.7 and 9.1 at 32k. The benchmark server (oMLX) reports 58.4 and 92.7 at 1k, 10.7 and 9.1 at 16k, 10.7 and 9.1 at 32k. The benchmark server (mlx-lm) reports 58.4 and 92.7 at 1k, 10.7 and 9.1 at 16k, 10.7 and 9.1 at 
+==========
+Prompt: 35020 tokens, 637.646 tokens-per-sec
+Generation: 256 tokens, 41.235 tokens-per-sec
+Peak memory: 3.468 GB
+
+exit=0

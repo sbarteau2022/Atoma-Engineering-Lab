@@ -1,0 +1,8 @@
+==========
+, and position, and is carried into Rust (`om-engine-sys`). The C ABI is in `om-ir` and `om-ir` is in `om-ir` (in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in `om-ir` and `om-ir` in
+==========
+Prompt: 8064 tokens, 883.517 tokens-per-sec
+Generation: 256 tokens, 83.318 tokens-per-sec
+Peak memory: 1.944 GB
+
+exit=0

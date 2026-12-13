@@ -1,0 +1,14 @@
+==========
+, MoE, hyperbolic, Mamba, looped, HGDN, sparse MoE, and the hyperbolic model family. The oracle is the CPU reference executor. The hardware record is the only thing that can be read. The engine is the only thing that can be run. | PR-SCHED-3, PR-AI-2 |
+
+### 3.4.4 AtomaIntelligence: hardware record and model facts (`om-intel`)
+
+**Status: BUILT, parity proven on T-CPU and re-run on the M1 (T-M1), 2026-12-12. Not independently reviewed (R15 pending).** The source engine had no Intel GPU: its binary only idles, and its `hyper` dependency was declared with Intel GPU only and never used (INHERITED, `src/main.rs` at `e2ef7dc524`). There was nothing to port, so this is new code written to the rules, not an intake.
+
+- **Intel GPU.** `om-intel` is a separate binary that runs on the Intel GPU. It is a second call to the engine, `om-intel`. It is a second call to the engine
+==========
+Prompt: 8064 tokens, 892.448 tokens-per-sec
+Generation: 256 tokens, 55.541 tokens-per-sec
+Peak memory: 2.320 GB
+
+exit=0

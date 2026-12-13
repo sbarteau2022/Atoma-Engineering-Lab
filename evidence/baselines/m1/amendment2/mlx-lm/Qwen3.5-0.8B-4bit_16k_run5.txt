@@ -1,0 +1,20 @@
+==========
+etheir own components.
+
+### 4.1 Aspect map for the deepdive
+
+Each row is one deepdive. Ids are cited by intake records and literature summaries.
+
+| Aspect | Pillar | Scope of the deepdive | Our source components |
+|---|---|---|---|
+| A-DET | A | Determinism and batch invariance: row-invariant kernels, reproducible reductions, exact verify paths | engine `native/rt` determinism gates, L13 |
+| A-ADAPT | A | Model identification and adaptation: architecture discovery at load, per-model kernel and policy selection | engine `discover.rs` |
+| A-MLX | A | MLX, vllm-metal and llama.cpp internals on Apple Silicon: lazy evaluation costs, buffer residency, graph compilation | baselines in §7.1; fallback §3.7 |
+| B-DAG | B | Structured context and KV memory: typed context graphs, relational KV reuse, policy-driven eviction | SemDAG paper, `ctx_trie.rs`, `m6_*` |
+| B-GEO | B | Hyperbolic and product-manifold embeddings, δ-hyperbolicity
+==========
+Prompt: 16242 tokens, 769.889 tokens-per-sec
+Generation: 256 tokens, 72.843 tokens-per-sec
+Peak memory: 2.566 GB
+
+exit=0

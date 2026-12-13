@@ -1,0 +1,78 @@
+[transformers] PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.
+2026-12-12 19:23:55,523 - omlx.settings - INFO - Saved settings to /Users/alexbutkovich/.omlx/settings.json
+2026-12-12 19:23:55,523 - omlx.cli - INFO - CLI flag changed a saved setting, it also applies to future runs: model.model_dirs: [] -> ['/Users/alexbutkovich/models']
+2026-12-12 19:23:55,524 - omlx.cli - INFO - CLI flag changed a saved setting, it also applies to future runs: model.model_dir: None -> '/Users/alexbutkovich/models'
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+2026-12-12 19:23:57,190 - omlx.scheduler - INFO - ChunkedKVCache patch: methods already present upstream, skipped: size
+2026-12-12 19:24:10,706 - omlx.settings - INFO - Saved settings to /Users/alexbutkovich/.omlx/settings.json
+2026-12-12 19:24:10,706 - omlx.server - INFO - Generated and saved new auth secret key
+2026-12-12 19:24:10,706 - omlx.server - INFO - CORS origins: ['*']
+2026-12-12 19:24:10,743 - omlx.model_discovery - INFO - Discovered model: Qwen3.5-0.8B-4bit (type: vlm, engine: vlm, size: 0.61GB, text-only: 0.41GB)
+2026-12-12 19:24:10,746 - omlx.model_discovery - INFO - Discovered model: Qwen3.5-0.8B-8bit (type: vlm, engine: vlm, size: 0.98GB, text-only: 0.78GB)
+2026-12-12 19:24:10,759 - omlx.model_discovery - INFO - Discovered model: mlx-community--Qwen3.5-2B-MLX-4bit (type: vlm, engine: vlm, size: 1.68GB, text-only: 1.04GB)
+2026-12-12 19:24:10,760 - omlx.engine_pool - INFO - Discovered 3 models
+2026-12-12 19:24:10,763 - omlx.engine_pool - INFO - Applied initial settings for Qwen3.5-0.8B-4bit: {'top_k': 20, 'top_p': 0.95}
+2026-12-12 19:24:10,763 - omlx.engine_pool - INFO - Applied initial settings for Qwen3.5-0.8B-8bit: {'top_k': 20, 'top_p': 0.95}
+2026-12-12 19:24:10,763 - omlx.engine_pool - INFO - Applied initial settings for mlx-community--Qwen3.5-2B-MLX-4bit: {'top_k': 20, 'top_p': 0.95}
+2026-12-12 19:24:10,793 - omlx.server - INFO - Server initialized with 3 models
+2026-12-12 19:24:10,794 - omlx.server - INFO - Default model: Qwen3.5-0.8B-4bit
+2026-12-12 19:24:10,794 - omlx.server - INFO - Memory guard tier: balanced (guard on)
+2026-12-12 19:24:10,794 - omlx.server - INFO - Default max tokens: 32768
+2026-12-12 19:24:10,794 - omlx.server - INFO - API key authentication: enabled
+2026-12-12 19:24:10,794 - omlx.server - INFO - HF Downloader initialized
+2026-12-12 19:24:10,794 - omlx.server - INFO - ModelScope SDK not installed, MS downloader disabled
+2026-12-12 19:24:10,797 - omlx.server - INFO - oQ Quantizer initialized
+2026-12-12 19:24:10,806 - omlx.server - INFO - HF Uploader initialized
+INFO:     Started server process [5692]
+INFO:     Waiting for application startup.
+2026-12-12 19:24:13,078 - omlx.settings - INFO - Saved settings to /Users/alexbutkovich/.omlx/settings.json
+2026-12-12 19:24:13,079 - omlx.server - INFO - Auto-detected server aliases: ['localhost', '127.0.0.1', 'Alexs-Air.lan', 'Alexs-Air.lan.local', '192.168.12.190']
+2026-12-12 19:24:13,081 - omlx.cluster.worker_shim - INFO - Published ~/.omlx/bin/omlx-cluster-python -> /Users/alexbutkovich/baselines/omlx/bin/python3.12
+2026-12-12 19:24:13,113 - omlx.process_memory_enforcer - INFO - Process memory enforcer started (tier=balanced, ceiling=0.4GB, interval=1.0s)
+INFO:     Application startup complete.
+2026-12-12 19:24:49,174 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (388.49MB). Close other apps to free RAM (macOS and other apps leave oMLX 372.34MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:50,193 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (372.34MB). Close other apps to free RAM (macOS and other apps leave oMLX 363.02MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:51,210 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (363.52MB). Close other apps to free RAM (macOS and other apps leave oMLX 363.52MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:52,227 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (364.62MB). Close other apps to free RAM (macOS and other apps leave oMLX 364.62MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:53,241 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (364.63MB). Close other apps to free RAM (macOS and other apps leave oMLX 364.47MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:54,255 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (364.47MB). Close other apps to free RAM (macOS and other apps leave oMLX 358.07MB of the 5.00GB static cap, and oMLX itself uses 206.56MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:55,270 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (358.11MB). Close other apps to free RAM (macOS and other apps leave oMLX 345.76MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:56,284 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (356.66MB). Close other apps to free RAM (macOS and other apps leave oMLX 356.66MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:57,299 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (356.66MB). Close other apps to free RAM (macOS and other apps leave oMLX 344.45MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:58,318 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (348.00MB). Close other apps to free RAM (macOS and other apps leave oMLX 347.90MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:24:59,335 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (347.93MB). Close other apps to free RAM (macOS and other apps leave oMLX 347.91MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:00,353 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-8bit' (1002.54MB) does not fit under the dynamic memory ceiling (348.09MB). Close other apps to free RAM (macOS and other apps leave oMLX 348.09MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:01,369 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (363.25MB). Close other apps to free RAM (macOS and other apps leave oMLX 363.25MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:02,384 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (364.88MB). Close other apps to free RAM (macOS and other apps leave oMLX 364.88MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:03,397 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (366.61MB). Close other apps to free RAM (macOS and other apps leave oMLX 365.50MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:04,413 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (366.61MB). Close other apps to free RAM (macOS and other apps leave oMLX 366.41MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:05,429 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (366.41MB). Close other apps to free RAM (macOS and other apps leave oMLX 319.67MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:06,442 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (330.25MB). Close other apps to free RAM (macOS and other apps leave oMLX 330.25MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:07,459 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (330.52MB). Close other apps to free RAM (macOS and other apps leave oMLX 330.52MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:08,476 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (331.82MB). Close other apps to free RAM (macOS and other apps leave oMLX 331.82MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:09,493 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (331.91MB). Close other apps to free RAM (macOS and other apps leave oMLX 331.91MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:10,510 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (333.57MB). Close other apps to free RAM (macOS and other apps leave oMLX 333.54MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:11,527 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (333.63MB). Close other apps to free RAM (macOS and other apps leave oMLX 333.53MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:12,544 - omlx.server - WARNING - POST /v1/completions → 507: Model 'Qwen3.5-0.8B-4bit' (626.08MB) does not fit under the dynamic memory ceiling (344.31MB). Close other apps to free RAM (macOS and other apps leave oMLX 331.64MB of the 5.00GB static cap, and oMLX itself uses 206.61MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:27,749 - omlx.admin.routes - INFO - Benchmark started: bench-663f28834bf6 model=Qwen3.5-0.8B-8bit tests=2
+2026-12-12 19:25:28,757 - omlx.admin.benchmark - ERROR - Benchmark error: Model 'Qwen3.5-0.8B-8bit' (801.08MB) does not fit under the dynamic memory ceiling (334.06MB). Close other apps to free RAM (macOS and other apps leave oMLX 268.47MB of the 5.00GB static cap, and oMLX itself uses 206.92MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+Traceback (most recent call last):
+  File "/Users/alexbutkovich/baselines/omlx/lib/python3.12/site-packages/omlx/admin/benchmark.py", line 2246, in run_benchmark
+    engine = await engine_pool.get_engine(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alexbutkovich/baselines/omlx/lib/python3.12/site-packages/omlx/engine_pool.py", line 3207, in get_engine
+    raise ModelTooLargeError(
+omlx.exceptions.ModelTooLargeError: Model 'Qwen3.5-0.8B-8bit' (801.08MB) does not fit under the dynamic memory ceiling (334.06MB). Close other apps to free RAM (macOS and other apps leave oMLX 268.47MB of the 5.00GB static cap, and oMLX itself uses 206.92MB of that), raise memory_guard_tier (safe → balanced → aggressive), or use a smaller model.
+2026-12-12 19:25:43,572 - omlx.process_memory_enforcer - INFO - Memory pressure level: ok -> hard (current=0.2GB, soft=0.2GB, hard=0.2GB, ceiling=0.2GB)
+2026-12-12 19:25:43,574 - omlx.process_memory_enforcer - WARNING - Hard memory pressure but no models loaded.
+2026-12-12 19:25:44,577 - omlx.process_memory_enforcer - WARNING - Hard memory pressure but no models loaded.
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-12-12 19:25:45,069 - omlx.process_memory_enforcer - INFO - Process memory enforcer stopped
+2026-12-12 19:25:45,070 - omlx.server - INFO - Process memory enforcer stopped
+2026-12-12 19:25:45,070 - omlx.admin.hf_downloader - INFO - HF Downloader shut down
+2026-12-12 19:25:45,070 - omlx.server - INFO - HF Downloader stopped
+2026-12-12 19:25:45,070 - omlx.engine_pool - INFO - Engine pool shutdown complete
+2026-12-12 19:25:45,071 - omlx.server - INFO - Engine pool shutdown
+INFO:     Application shutdown complete.
+INFO:     Finished server process [5692]

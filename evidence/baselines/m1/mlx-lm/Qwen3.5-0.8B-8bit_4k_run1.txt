@@ -1,0 +1,7 @@
+==========
+`, `accept`, `write-back`, `reject`, `cancel`, `stop`, `pause`, `resume`, `idle`, `error`, `timeout`, `replay`, `replay_error`, `replay_error_replay`, `replay_error_replay_replay`, `replay_error_replay_replay_replay`, `replay_error_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay_replay_replay_replay_replay`, `replay_error_replay_replay_replay
+==========
+Prompt: 4028 tokens, 959.735 tokens-per-sec
+Generation: 256 tokens, 54.453 tokens-per-sec
+Peak memory: 2.055 GB
+exit=0

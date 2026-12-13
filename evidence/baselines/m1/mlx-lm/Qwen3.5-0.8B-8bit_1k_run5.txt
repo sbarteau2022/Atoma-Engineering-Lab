@@ -1,0 +1,42 @@
+==========
+100% matches the real answer.
+
+---
+
+## 1. Goal and non-goals
+
+### 1.1 Goal
+
+**One Mind, One Home.**
+
+The unified Atoma system is a single, living document that contains all the decisions, design, quality gates, task packets, results, lessons, and open questions.
+
+It is the only place where the plan lives.
+
+### 1.2 Non-goals
+
+1. **No synthetic code.**
+2. **No synthetic benchmarks.**
+3. **No synthetic benchmarks.**
+4. **No synthetic benchmarks.**
+5. **No synthetic benchmarks.**
+6. **No synthetic benchmarks.**
+7. **No synthetic benchmarks.**
+8. **No synthetic benchmarks.**
+9. **No synthetic benchmarks.**
+10. **No synthetic benchmarks.**
+11. **No synthetic benchmarks.**
+12. **No synthetic benchmarks.**
+13. **No synthetic benchmarks.**
+14. **No synthetic benchmarks.**
+15. **No synthetic benchmarks.**
+16. **No synthetic benchmarks.**
+17. **No synthetic benchmarks.**
+18. **No synthetic benchmarks.**
+19. **No synthetic benchmarks.**
+20.
+==========
+Prompt: 1093 tokens, 919.037 tokens-per-sec
+Generation: 256 tokens, 60.234 tokens-per-sec
+Peak memory: 1.811 GB
+exit=0

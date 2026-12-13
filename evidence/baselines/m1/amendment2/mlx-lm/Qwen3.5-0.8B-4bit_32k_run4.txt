@@ -1,0 +1,10 @@
+==========
+parity/` |
+| R-008 | 2026-12-13 | The model discovery (IR-A-ADAPT-01) matches its source where the source was right. 55 inputs through both: 33 identical (every layer descriptor field, model scalar and weights scalar, floats by their bits; refusals by both), 22 different exactly as declared beforehand, each an audit finding the rebuild fixes (a mistyped field accepted, an unstated element type filled in, a position scheme invented, state arithmetic that overflows, a linked weight file left out of the fingerprint). The source's own 15 tests pass as found. No tolerance. | MEASURED | T-M1 (cloud, Linux x86_64, rustc 1.97.0, debug build) | `b1a7d9b` | `evidence/intake/discover/parity/` (trace sha256 `fe88adb2…86bde`) | `cd sandbox/discover/parity/` |
+| R-009 | 2026-12-13 | The model discovery (IR-A-
+==========
+Prompt: 35020 tokens, 612.012 tokens-per-sec
+Generation: 256 tokens, 56.031 tokens-per-sec
+Peak memory: 3.092 GB
+
+exit=0

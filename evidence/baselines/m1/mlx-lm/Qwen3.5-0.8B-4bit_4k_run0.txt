@@ -1,0 +1,7 @@
+==========
+`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`, `nex`, `submit`,
+==========
+Prompt: 4028 tokens, 951.891 tokens-per-sec
+Generation: 256 tokens, 92.136 tokens-per-sec
+Peak memory: 1.679 GB
+exit=0

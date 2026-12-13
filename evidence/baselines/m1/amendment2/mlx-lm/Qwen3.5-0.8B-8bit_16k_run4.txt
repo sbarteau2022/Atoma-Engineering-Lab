@@ -1,0 +1,26 @@
+==========
+emem the source.
+
+### 4.1 Source components
+
+| Component | Source | Intake |
+|---|---|---|
+| A-SCHED | `src/rt/scheduler.rs` | I2 |
+| A-ATTN | `native/rt/rt_attention.rs` | I2 |
+| A-KERN | `native/rt/rt_kern.rs` | I2 |
+| A-PREFIX | `pages.rs` | I2 |
+| A-SPEC | `src/rt/spec.rs` | I2 |
+| A-DET | `src/rt/det.rs` | I2 |
+| A-ADAPT | `src/rt/discover.rs` | I2 |
+| A-MLX | `mlx-community/Qwen3.5-0.8B-8bit` | I5 |
+| B-DAG | `ctx_trie.rs` | I2 |
+| B-GEO | `hyper.ts` | I5 |
+| B-RET | `AtomaDB` | I5 |
+| C-REG | `om-regulator` | I5 |
+| C-HAR | `research-grade-harness`
+==========
+Prompt: 16242 tokens, 813.027 tokens-per-sec
+Generation: 256 tokens, 51.074 tokens-per-sec
+Peak memory: 2.942 GB
+
+exit=0
