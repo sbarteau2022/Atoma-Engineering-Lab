@@ -1,0 +1,175 @@
+//! The scheduler's configuration, requests, finish reasons and counters.
+//!
+//! Provenance: `SchedulerConfig`, `Request`, `RequestSampling`,
+//! `FinishReason`, `Completion` and `SchedStats` are the source's
+//! (`sandbox/scheduler/src/rt/scheduler.rs:27-142` at commit e2ef7dc524). The
+//! source's `StepBudget` (B4 weights) is not carried; see the crate
+//! documentation. Added here: `max_waiting` (finding F6), `persist` (the
+//! source's `set_persist` as a setting that the log records), a request
+//! `deadline` in logical ticks (F6), and the finish reasons `Cancelled` (F5),
+//! `Deadline` (F6), `StepFailed` (F1, F3) and `PoolExhausted` (F2).
+
+use crate::abi::{PageRef, SnapRef};
+use crate::determinism::Mode;
+use crate::pages::BlockHash;
+
+/// Longest prompt, in tokens, that the encoding accepts.
+pub const MAX_PROMPT_TOKENS: usize = 1 << 24;
+/// Most stop tokens of one request.
+pub const MAX_STOP_TOKENS: usize = 64;
+/// Longest cache salt, in bytes.
+pub const MAX_SALT_BYTES: usize = 1024;
+/// Most pages or snapshots a pool may hold (bounds the `Open` record).
+pub const MAX_POOL_ENTRIES: usize = 1 << 22;
+
+/// Static scheduler configuration. `page_tokens`, `page_count`,
+/// `snapshot_count`, `vocab_size` and `has_recurrent` must match the engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchedulerConfig {
+    pub page_tokens: u32,
+    pub page_count: u32,
+    pub snapshot_count: u32,
+    pub vocab_size: u32,
+    pub has_recurrent: bool,
+    pub mode: Mode,
+    /// Sequences admitted at once. At most `max_seqs_per_step`, so every
+    /// running sequence can be in a step (finding F17).
+    pub max_running: u32,
+    /// Sequences per step plan, at most 256.
+    pub max_seqs_per_step: u32,
+    /// Query tokens per step plan, at most 1,048,576 (finding F17).
+    pub token_budget: u32,
+    /// Prefill tokens per sequence per step.
+    pub prefill_chunk: u32,
+    pub prefix_cache: bool,
+    /// Most requests in the waiting queue before a submit is refused
+    /// (finding F6). Requests the core puts back by preemption are not
+    /// counted against a submit that fits.
+    pub max_waiting: u32,
+    /// Emit [`IoAction`]s for newly cached blocks and boundary states.
+    pub persist: bool,
+}
+
+/// How a request samples. Seeded draws use
+/// `derive_seed(seed, request_id, generated_index)`, independent of batching.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RequestSampling {
+    Greedy,
+    Seeded {
+        seed: u64,
+        temperature: f32,
+        top_p: f32,
+        top_k: u32,
+    },
+}
+
+/// One request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    /// Unique among live requests; also the engine `seq_id`. Not 0: a refusal
+    /// uses 0 for "no request".
+    pub id: u64,
+    pub prompt: Vec<u32>,
+    /// At least 1.
+    pub max_new_tokens: u32,
+    pub sampling: RequestSampling,
+    pub stop_tokens: Vec<u32>,
+    /// Anything besides tokens that changes K/V (model identity, adapter,
+    /// template). Requests share cached blocks only with an equal salt.
+    pub cache_salt: Vec<u8>,
+    /// A logical tick (see `InputEvent::Tick`) at which the request must be
+    /// finished if it is not already. `None` means no deadline. A deadline not
+    /// after the current tick is refused at submit.
+    pub deadline: Option<u64>,
+}
+
+/// Why a request finished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FinishReason {
+    /// `max_new_tokens` tokens were generated.
+    Length,
+    /// A stop token was generated.
+    Stop,
+    /// The engine reported this `RT_*` status for this sequence only.
+    Engine(i32),
+    /// The whole step failed with this status, and this request was in it
+    /// (finding F1, F3).
+    StepFailed(i32),
+    /// The caller cancelled it (finding F5).
+    Cancelled,
+    /// Its deadline tick passed (finding F6).
+    Deadline,
+    /// The page pool could not give it a page although nothing else could be
+    /// taken from. The submit-time bound makes this unreachable for a sound
+    /// core; it ends this request and no other (finding F2).
+    PoolExhausted,
+}
+
+/// A finished request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub id: u64,
+    /// Generated tokens, including a stop token if one ended the request.
+    pub tokens: Vec<u32>,
+    pub reason: FinishReason,
+    /// Prompt tokens served from the prefix cache.
+    pub prefix_hit_tokens: u32,
+    /// Engine steps the request took part in.
+    pub steps: u32,
+}
+
+/// Counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SchedStats {
+    pub steps: u64,
+    pub admitted: u64,
+    pub finished: u64,
+    pub prefill_tokens: u64,
+    pub decode_tokens: u64,
+    pub prefix_hit_tokens: u64,
+    pub evicted_pages: u64,
+    /// Victims the policy asked to place on a host tier and the core dropped,
+    /// because no host tier exists in this core. Counted only for a victim
+    /// that was in fact evicted (finding F12).
+    pub host_placements_dropped: u64,
+    pub cached_snapshots: u64,
+    pub evicted_snapshots: u64,
+    /// Blocks put back into the prefix cache by an `Adopt` input.
+    pub adopted_blocks: u64,
+    /// Recompute preemptions triggered by lazy page assignment.
+    pub preemptions: u64,
+    /// Requests refused at submit.
+    pub rejected: u64,
+    /// Requests that finished as cancelled or past their deadline.
+    pub cancelled: u64,
+}
+
+/// Persistence work the core asks its driver to do (sans-IO). Emitted only
+/// when `SchedulerConfig::persist` is set. The driver must execute the actions
+/// of an input before it asks for the next step: only then are the named page
+/// and snapshot unpinned and guaranteed to still hold what they name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IoAction {
+    /// A full block entered the prefix cache on `page`.
+    PersistBlock {
+        hash: BlockHash,
+        parent: Option<BlockHash>,
+        block_index: u32,
+        tokens: Vec<u32>,
+        salt: Vec<u8>,
+        page: PageRef,
+    },
+    /// The recurrent state at the end of block `hash` was cached in `snap`.
+    PersistSnapshot { hash: BlockHash, snap: SnapRef },
+}
+
+/// A cached block as a restart needs it (parents before children).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CachedBlock {
+    pub hash: BlockHash,
+    pub parent: Option<BlockHash>,
+    pub tokens: Vec<u32>,
+    pub salt: Vec<u8>,
+    /// The engine page holding the block now (differs across a restart).
+    pub page: PageRef,
+}

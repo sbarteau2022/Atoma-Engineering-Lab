@@ -1,0 +1,73 @@
+//! `om-sched`: the request scheduler's planning core.
+//!
+//! A deterministic, synchronous state machine. Requests are submitted and
+//! cancelled, time is a tick the caller passes in, the engine's results are
+//! typed inputs, and the core answers each input with typed decisions and, on
+//! request, one typed step plan. Every input and every decision is a record,
+//! canonically encoded and chained into sealed receipts (the pattern of
+//! `om-harness`, reusing `om_ir::harness::Digest32`), so a run is its input
+//! log: [`replay::replay`] reproduces the decision log byte for byte.
+//!
+//! Source: the request scheduler of `sandbox/scheduler/src/rt/` at commit
+//! e2ef7dc524. Each function says in its documentation which source function
+//! and lines it carries, rebuilds or adds. The audit it answers is
+//! `evidence/intake/scheduler/AUDIT.txt`.
+//!
+//! # Map
+//!
+//! - [`abi`]: the step plan and step result, field for field the ABI v3 of
+//!   `native/rt/rt_abi.h`, and the plan builder and validator.
+//! - [`machine`]: [`machine::SchedulerCore`] and [`machine::Session`].
+//! - [`policy`]: the decision points as a trait, and the source's rules as
+//!   the one implementation, [`policy::FcfsLazyLru`].
+//! - [`record`], [`log`], [`replay`]: the records, the chained logs, replay.
+//! - [`refusal`]: every way the core says no, as data.
+//! - [`determinism`], [`pages`]: the source's seed derivation and block hash.
+//! - [`types`]: configuration, requests, finish reasons, counters.
+//!
+//! # Stated limits
+//!
+//! - **One policy.** The decision points are a trait; the only implementation
+//!   is the source's rules (`fcfs-lazy-lru`, version 1). The B4 and M6 flags
+//!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
+//!   weighted budget, session hazard, spill) are off by default there, have
+//!   no caller, and rest on simulated evidence; they are not here.
+//! - **No trie, no spans (audit F8).** The source's typed context trie grows
+//!   without bound and depends on a fixed-point module (`cordic`) that is not
+//!   in this repository. The core keeps no structure that grows with the
+//!   number of requests served: its live state is bounded by the pool and the
+//!   queue bound, and its logs are the caller's to keep (the core keeps two
+//!   32-byte heads).
+//! - **One step in flight.** Depth-2 planning is forbidden by PR-SCHED-1
+//!   until the host-gap measurement exists.
+//! - **No engine, no driver.** A scripted result is input data for a state
+//!   machine; it is not evidence about any engine. The driver task, the FFI
+//!   and the engine wrapper (restore, reap) are other packets.
+//! - **Host placement is recorded, not honoured.** The policy may name a Host
+//!   placement for an evicted block; the core has no host tier and records
+//!   that the placement was dropped.
+//! - **A chain without a key.** The receipts detect edits relative to a head
+//!   the caller holds; they do not authenticate their writer.
+//! - **Logs are in memory only through [`machine::Session`].** Persisting
+//!   the log bytes is the caller's.
+
+pub mod abi;
+mod codec;
+pub mod determinism;
+pub mod log;
+pub mod machine;
+pub mod pages;
+pub mod policy;
+pub mod record;
+pub mod refusal;
+pub mod replay;
+pub mod types;
+
+pub use abi::{StepPlan, StepResult};
+pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
+pub use machine::{Applied, Output, SchedulerCore, Session};
+pub use policy::{FcfsLazyLru, Policy};
+pub use record::{Decision, InputEvent};
+pub use refusal::{Refusal, RefusalKind};
+pub use replay::{replay, verify, Replayed};
+pub use types::{Completion, FinishReason, Request, RequestSampling, SchedulerConfig};

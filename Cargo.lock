@@ -355,6 +355,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-sched"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2",
+]
+
+[[package]]
 name = "om-server"
 version = "0.1.0"
 dependencies = [
