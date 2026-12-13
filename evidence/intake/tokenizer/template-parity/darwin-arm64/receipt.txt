@@ -1,0 +1,55 @@
+Receipt of the chat-template parity (criterion: evidence/intake/tokenizer/template-parity/CRITERION.txt)
+Run on the owner's M1, 8 GB, 2026-12-13, on the tree of the commit that adds this file.
+Fixtures: branch fixtures/qwen35-tokenizer at 70c7e63 (OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b).
+Template digest recognised: 273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80
+Reference: reference.txt (sha256 in command.txt), written by sandbox/tokenizer/template-parity/reference.py.
+
+Command
+  OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test -p om-transduce --test template_parity -- --include-ignored
+
+Result by case (the set has 142 conversations)
+  expect render   115   text equal to the reference's byte for byte: 115
+                        ids equal to the reference's (count and every value): 115
+                        spans tile the ids (every id in exactly one span): 115
+  expect refuse    17   refused by name with the exact message of the test, reference still recorded: 17
+  expect error     10   the reference raises, refused with the exact message of the test: 10
+  failing           0
+Span identity
+  fixed inputs equal the hashlib values (identities.txt, fixed lines): 6 of 6
+  seven conversations under two salts, spans (kind, start, end) and identities equal those
+  computed in Python from the reference ids: 14 of 14 lines
+White space
+  jinja_trim agrees with Python's str.strip() on all 1,112,064 Unicode scalar values (python-strip-ranges.txt)
+
+Test output (11 tests, all passed, 0 ignored, with the variable set)
+  span_identities_of_fixed_inputs_equal_the_values_hashlib_gives_from_the_stated_layout
+  span_identities_are_equal_across_two_runs_and_differ_when_only_the_kind_or_only_the_parent_differs
+  every_case_refused_by_design_is_refused_with_its_exact_message
+  each_turn_of_a_rendering_starts_at_an_im_start_in_the_text
+  every_case_the_reference_raises_on_is_refused_with_its_exact_message
+  the_set_has_the_counts_the_criterion_states_and_the_reference_answers_each_case_as_expected
+  the_rendered_text_of_every_expect_render_case_equals_the_references_text_byte_for_byte
+  the_template_read_from_the_real_folder_is_the_known_one_and_its_digest_is_the_packets
+  jinja_trim_agrees_with_pythons_strip_on_every_unicode_scalar_value
+  spans_and_identities_equal_those_computed_independently_from_the_references_ids
+  ids_equal_the_references_ids_for_every_expect_render_case_with_the_spans_tiling_them
+  test result: ok. 11 passed; 0 failed; 0 ignored
+
+Workspace gates on the same tree
+  cargo fmt --all --check                                  clean
+  cargo clippy --workspace --all-targets -- -D warnings    clean
+  cargo test --workspace                                   211 passed, 0 failed, 15 ignored
+  OM_TOKENIZER_DIR=... cargo test --workspace -- --include-ignored    226 passed, 0 failed, 0 ignored
+  The 15 ignored tests, run with the variable unset and forced (--ignored), fail with the
+  instruction naming OM_TOKENIZER_DIR (checked for template_parity and the om-server tests).
+
+Mutation checks (the tests are not vacuous; each change was made, the run observed, and undone)
+  removing U+001C to U+001F from the trim rule:   the trim test, the text test and the cut test fail
+  dropping the leading-newline strip of the answer: the text test and the cut test fail
+  i > last_query changed to i >= last_query:       no test fails (the message at the last query is
+                                                   a user message, so the two conditions are equal
+                                                   on every input; an equivalent change)
+
+Not covered by this run
+  Speed. Any template digest other than the one above. enable_thinking, tools, tool calls, tool
+  results, images, videos, content as a list, reasoning_content: refused, not rendered.

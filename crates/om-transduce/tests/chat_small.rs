@@ -251,3 +251,40 @@ fn plain_text_is_one_untyped_span_and_empty_text_has_none() {
         OmError::Refused("transduce.ingress: the input is not UTF-8 (offset=0, bytes=2)".into())
     );
 }
+
+#[test]
+fn identities_of_a_rendering_are_equal_across_two_runs_and_follow_the_chain() {
+    let p = program();
+    let t = template(false);
+    let request = |first: &str| {
+        ChatRequest::new(
+            vec![msg(Role::User, first), msg(Role::Assistant, "ab")],
+            false,
+        )
+    };
+    let one = p.render_chat(&t, &request("abc"), b"k").unwrap();
+    let two = p.render_chat(&t, &request("abc"), b"k").unwrap();
+    assert_eq!(one.identities, two.identities, "two runs");
+    // Change only the first message: its own identity changes, and so does the second span's,
+    // although the second span's ids are the same, because the parent differs.
+    let other = p.render_chat(&t, &request("ab"), b"k").unwrap();
+    assert_eq!(
+        one.ids[one.spans[1].start as usize..],
+        other.ids[other.spans[1].start as usize..],
+        "the second span has the same ids"
+    );
+    assert_ne!(one.identities[0], other.identities[0]);
+    assert_ne!(one.identities[1], other.identities[1]);
+    // Another salt changes every identity.
+    let salted = p.render_chat(&t, &request("abc"), b"j").unwrap();
+    assert_ne!(one.identities[0], salted.identities[0]);
+    assert_ne!(one.identities[1], salted.identities[1]);
+    // The same ids and parent under another kind is another identity.
+    let as_system = span_identity(
+        None,
+        SpanKind::System,
+        b"k",
+        &one.ids[one.spans[0].start as usize..one.spans[0].end as usize],
+    );
+    assert_ne!(one.identities[0], as_system);
+}
