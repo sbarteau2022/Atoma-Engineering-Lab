@@ -1,0 +1,447 @@
+# ONE MIND — the single living document
+
+**One Mind, One Home.** This file is the only design, preregistration, quality-gate, task, results and lessons document for the unified Atoma system. Nothing about the plan lives anywhere else. If it is not in this file, it is not decided.
+
+| | |
+|---|---|
+| Version | 0.6.3 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3, AtomaIntelligence first slice §3.4.4, run on the cloud host and on the M1; model discovery rebuilt, proven at parity with its source and connected to `om-server intel --model` on the cloud host, its M1 run on a real checkpoint owed) |
+| Date | 2026-12-13 |
+| Owner | Stewart Barteau |
+| Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
+| Home | The root of [`sbarteau2022/Atoma-Engineering-Lab`](https://github.com/sbarteau2022/Atoma-Engineering-Lab), the unified repository named by the owner on 2026-12-12. This is the only copy that counts. |
+
+---
+
+## 0. How this document works
+
+### 0.1 One file, eleven fixed sections
+
+| § | Section | Changes how |
+|---|---|---|
+| 1 | Goal and non-goals | Owner only |
+| 2 | Standing rules | Owner only |
+| 3 | Design (architecture, boundaries, repo layout) | Dated design adjustments, logged in §11 |
+| 4 | Intake protocol and source map (how each component enters, and from where) | §4.0 owner only; intake records updated as stages close |
+| 5 | Quality gates | Added early, never loosened; a change is a dated amendment |
+| 6 | Preregistrations | Frozen by hash before any measurement; amendments are appended, never edited in |
+| 7 | Benchmark battery against the frontier | Rosters frozen with pinned versions before the first run |
+| 8 | Build plan and task packets | Packets are added, claimed, closed |
+| 9 | Results ledger | Append only |
+| 10 | What we learned | Append only |
+| 11 | Design adjustment log (what changed and why, for the preprint) | Append only |
+| 12 | Decommission checklist | Ticked per source repo |
+| 13 | Open questions for the owner | Closed by owner answers |
+
+### 0.2 Evidence labels
+
+Every claim in this file carries one label.
+
+| Label | Meaning |
+|---|---|
+| **MEASURED** | Reproduced inside the unified repo. Has a receipt under `evidence/` and a one-line reproduce command. |
+| **INHERITED** | Reported by a source repo at the commit listed in §4. Not reproduced here. May guide design. May never be cited as a result of this system. |
+| **DESIGNED** | Specified here, not built. |
+| **OPEN** | Unknown or contested. |
+| **FALSIFIED** | A preregistered rule was not met. Published as it is. |
+
+### 0.3 How a preregistration is frozen inside a living file
+
+Each preregistration in §6 sits between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->` markers. Freezing means the owner approves, `om-freeze` (task P0-07) writes the SHA-256 of that block to `prereg/FREEZE.fbs.bin` with the commit id, and gate G-DOC-2 fails CI if a frozen block's bytes ever change. Corrections are dated amendments appended after the END marker. An old verdict is never edited. A broken measuring instrument is fixed only by a fresh preregistration committed before the next measurement.
+
+### 0.4 What "no synthetic code" means here
+
+1. No stubs, mocks, placeholder returns, scripted proposers or fake executors in any shipped path.
+2. Unbuilt functionality is a **hole**: a typed error `OmError::Hole { id, section }` that names its hole id and the section of this file that specifies it. It fails loud at the call site. Hole ids are listed in §8.6. Gate G-HOLE keeps code and document in step.
+3. No synthetic benchmarks. Scored runs use real models, real weights, real task sets and real external baselines. Simulations are allowed only as power and headroom analysis, are labelled as simulations, and license no claim about the live system.
+4. A test may use a deterministic reference executor as an **oracle** (it computes the true answer slowly). It may not use a fake that returns canned answers.
+
+---
+
+## 1. Goal and non-goals
+
+### 1.1 Goal (owner's words, condensed)
+
+A **Model Agnostic Exponentiator**:
+
+1. **Agentic harness.** Long-horizon, highly customizable, replay as a first-class ability, recursive self-improvement, and a native active-inference constraint network. Agent telemetry and auditability are core constraints.
+2. **Ares SpecialOps.** An interactive development platform with a chat interface and a co-work coding and product interface, so solo builders and people without a CS background can produce secure, scalable, enterprise-grade products.
+3. **Inference engine.** Deterministic, persistent, continuously self-improving during long-horizon work. High-throughput C++ / Metal / CUDA execution that identifies the model type and adapts the kernel network and forward-pass policy to it. Local-first privacy.
+4. **Scheduler.** Rust and Tokio run the scheduler policy, with types ported to TypeScript 7.1 through ts-rs.
+5. **Boundary rule.** No Python and no JSON inside the model boundary.
+6. **Frontier push.** Combine the best inference optimizations from MLX, vLLM, llama.cpp and CUDA servers, remove MLX's laziness, and require persistence and continuity as system design.
+
+### 1.2 What "done" means
+
+Each of the four pillars beats, or honestly reports losing to, the best available implementation of that aspect on a preregistered battery, and the unified system is shown to be worth more than its parts on a preregistered end-to-end task battery. Then the preprint is rewritten from the results ledger.
+
+### 1.3 Non-goals
+
+- Fixing or extending any source repo. They are read-only harvest sources.
+- Shipping a paper because something works. Weak links are optimized first.
+- Opening a new runtime before the current one is fully wrung out.
+- The Kaggle Gemma 4 competition entry (deadline passed 2026-12-02). Its repo is harvested for the SemDAG paper and failure data only.
+
+---
+
+## 2. Standing rules
+
+Collected from the project instructions and the owner's recorded rules. Each has an id so gates and packets can cite it.
+
+| Id | Rule |
+|---|---|
+| R1 | **One home.** All work lands only in the unified repo. The twelve source repos are read-only. |
+| R2 | **One document.** This file. No side plans, no side preregistrations, no side results. |
+| R3 | **No synthetic code, no synthetic benchmarks** (§0.4). |
+| R4 | **Reproducibility is a requirement.** Every number has a receipt, a commit id, an environment record and a reproduce command. |
+| R5 | **Prove it against the frontier.** Each aspect is measured against the top implementation of that aspect, matched and interleaved. |
+| R6 | **Gates first.** Quality gates are written before the code they judge and are never loosened to pass. |
+| R7 | **The goal does not move.** The approach or design may be adjusted. Every adjustment is logged in §11 with what and why. |
+| R8 | **Fail loud.** Runtime errors are developer errors that point at the hole. A generic MLX or vLLM fallback is allowed only where §3.7 names it, and it announces itself in every receipt. |
+| R9 | **Refactor often.** All implementations live in the runtime, not in scripts beside it. |
+| R10 | **No Python and no JSON inside the model boundary** (§3.2). Only typed IR crosses it. |
+| R11 | **Rust + Tokio scheduler; ts-rs for TypeScript types.** |
+| R12 | **Red blocks everything.** A failing suite stops all downstream work. No failure is accepted as "pre-existing" without a root cause. |
+| R13 | **Never compromise a gate to fit hardware.** A gate declares its hardware tier (§3.8). It runs in full on that tier or it does not run. |
+| R14 | **Math decides.** Each performance cycle opens with a closed-form bound and derives its falsifier from it. A bound that forbids the target kills the cycle and is recorded as the result. |
+| R15 | **Author is not reviewer.** No agent certifies its own work. Confidence moves only on an external verifier's receipt. |
+| R16 | **Paired timing only.** Candidate against committed baseline, interleaved, quiet machine with idle GPU, one GPU job at a time. |
+| R17 | **Two strikes.** Two cycles with no kept gain stop a campaign for an owner report. |
+| R18 | **Design on paper before automation runs.** |
+| R19 | **Everything finished is pushed, with the README updated in the same change.** Working tree stays clean. |
+| R20 | **Save sessions.** Work is decomposed into packets small enough for the owner's local inference to build (§8.2). Cloud sessions coordinate, gate and review. |
+| R21 | **Commits go directly to `main` in this repo.** No open pull requests are left behind; work is pushed straight to `main` (owner instruction, 2026-12-12). When parallel sessions touch the same file, they are landed one at a time and every conflict is resolved keep-both, with no section or metadata block lost. |
+
+---
+
+## 3. Design
+
+### 3.1 The system in one picture
+
+```text
+ Ares SpecialOps (TS 7.1, React)            chat | co-work coding | product | telemetry views
+        │  ts-rs generated types, FlatBuffers stream frames
+ ───────┼──────────────────────────────────────────────  process edge (JSON allowed here only)
+        ▼
+ om-server      HTTP / MCP edge. Decodes each external frame exactly once into typed IR.
+        ▼
+ om-harness     Agent loop, tools, lanes, missions, receipts, replay, recursive improvement
+        │            ▲ typed verdict: continue | revise | stop | reject
+        │       om-regulator   Deterministic FEP regulator (Meta Cognitive Automaton). Q32.31.
+        ▼            ▲ prediction error, receipts
+ ═══════╪════════════╪═════════════════════════════════  MODEL BOUNDARY (typed IR only)
+        ▼            │
+ om-sched       Rust + Tokio scheduler: admission, chunked prefill, hybrid continuous batching,
+        │       governors, propose → verify → accept → write-back loop
+        ▼
+ om-dag  ◄────► om-store     Recurrent context-relational typed IR DAG = KV reuse structure
+        │                    and storage policy. Tiers: GPU page pool, SSD, embedded graph store.
+        ▼  C ABI (typed structs, zero JSON in C++)
+ native/rt      C++20 / ObjC++ / Metal now, CUDA later. Layer-primitive dispatch on model
+                description discovered at load. Reference CPU oracle for bitwise gates.
+```
+
+### 3.2 The model boundary (proposed definition, Q2 in §13)
+
+Inside the boundary: `om-sched`, `om-dag`, `om-store` hot paths, `om-regulator`, `om-predict`, `om-engine-sys`, `om-intel`, `native/rt`, and every type in `om-ir`.
+
+Rules inside it:
+
+- Typed structs in process. FlatBuffers for anything persisted or streamed.
+- No Python interpreter, no `serde_json`, no stringly typed ids or ops.
+- Runtime-side numbers (scores, confidence, geometry, phases, addresses) are Q32.31 fixed point. Weights, logits and K/V tensors stay in the model's dtype (f16 or bf16, chosen at discovery).
+- Zero store calls on the decode path.
+
+Allowed at the edge, decoded exactly once into typed IR:
+
+- HTTP and MCP JSON in `om-server`.
+- `config.json` and the safetensors header at model load in `om-discover`. These formats are JSON by their own definition. They are read once and become a typed model description.
+
+Outside the boundary entirely: external baseline engines used in §7. They are Python or C++ programs run as separate processes and measured, never linked.
+
+Gate G-BND-1 enforces this mechanically.
+
+### 3.3 Repository layout (proposed)
+
+```text
+Atoma-Engineering-Lab/
+  ONE_MIND.md            this file
+  README.md              three paragraphs and a link here; updated with every change (R19)
+  Cargo.toml             one workspace
+  crates/
+    om-fixed             Q32.31, CORDIC, golden step, exact integer hyperbolic addresses
+    om-ir                typed IR: plans, page refs, atoms, DAG nodes and edges, receipts, errors, holes
+    om-discover          model identification at load: layer kinds, K/V layout, position scheme
+    om-engine-sys        C ABI bindings to native/rt
+    om-intel             AtomaIntelligence: hardware record and model facts in, activation out (§3.4.4)
+    om-sched             Tokio scheduler, admission, batching, governors, unified spec loop
+    om-dag               recurrent context-relational typed IR DAG and its storage policy
+    om-store             KV tiers, embedded graph store, receipt store
+    om-regulator         FEP regulator: F objective, kappa state, active-inference policy
+    om-predict           prediction operator
+    om-harness           agent loop, tools, MCP client, lanes, missions, replay, self-improvement
+    om-telemetry         receipts, traces, audit export
+    om-server            process edge
+    om-bench             battery runner, external-baseline drivers, statistics
+    om-freeze            preregistration freezer and document gates
+  native/rt/             execution engine and its tests
+  schema/                FlatBuffers schemas
+  apps/ares/             TypeScript 7.1 front end
+  bindings/              ts-rs output (generated, never hand edited)
+  evidence/              receipts, one folder per ledger row; intake/<component>/ holds audit tool output and parity receipts
+  sandbox/               quarantined intake copies at pinned commits (§4.0, stage I1); never built into the workspace, never shipped
+  prereg/                freeze hashes only; the text is in §6
+```
+
+### 3.4 Pillar A: inference and server
+
+Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
+
+Design commitments carried forward:
+
+1. One execution boundary, one in-process protocol, one deterministic gate.
+2. Model agnostic by discovery. No hardcoded model seat. **Required architecture coverage (owner, 2026-12-12)**: dense and sliding-window attention; **Mamba** (state-space layers); **looped** models (one block applied repeatedly in depth); **hybrid gated-DeltaNet** (HGDN, e.g. Qwen3.5/3.6); **sparse MoE**; and **hyperbolic** models (layers whose geometry is hyperbolic, D-ARCH). Each enters as a layer kind with its own L1 oracle (§5.0) before any model using it is certified. The Qwen3.5/3.6 family is the first certified family because the source loader already reads it, not because it is the only target. Today's source loader reads only `qwen3_5` / `qwen3_next` tensor naming with an MoE feed-forward path (INHERITED); discovery parses Mamba2 (Nemotron-H) and Gemma 4 configs but no executor runs them.
+3. Exactness is gated bitwise against the reference path. Lossy paths are opt-in behind a preregistered tolerance.
+4. One propose, verify, accept, write-back contract for MTP heads, a speculative drafter and store-sourced proposals, with two independent governors.
+5. Hybrid dynamic continuous batching.
+6. Persistence: KV, recurrent state and the mind survive restart and are restored bitwise.
+7. CUDA arrives as a second backend behind the same C ABI and the same gates, after Metal is wrung out.
+
+"Removing lazy MLX" is defined as: resident GPU buffers owned by the engine, pre-warmed kernel variants per governor band, and zero JIT compiles in a 1,000-step replay (gate G-INF-4).
+
+### 3.4.1 Scheduler direction (A-SCHED, stage I6 draft)
+
+**Status: DRAFT.** Written 2026-12-12 from the A-SCHED deepdive (`FRONTIER.md` A-SCHED.0 to A-SCHED.11) and a reading of the source scheduler at `e2ef7dc524`. Stages I1 to I4 have not run, so this is a proposal for I6, not a decision. Every statement about the source is **INHERITED**.
+
+**Where the source is.** `SchedulerCore` is a synchronous, clock-free state machine (`submit`, `next_step`, `complete_step`) driven by one Tokio task. The driver plans, awaits `engine.run`, applies results, copies persisted pages out of the engine, then plans again: **one plan in flight**, although the C ABI already allows `max_in_flight` 1 to 3 (default 2, `rt_abi.h`). Submissions arrive on an unbounded channel. A request gets one reply when it finishes; there is no token stream. Only waiting requests can be cancelled (`cancel_waiting`); cancelling a running one is designed in `RT_UNIFIED_RUNTIME_DESIGN.md` §1.2 and not built. Persistence copies run on the driver task between steps.
+
+**The measured opening.** On the MLX executor, a decode step at 32k context took 14.4 to 15.5 ms wall, of which 7.2 to 8.6 ms was CPU time on the executor thread (graph build and eval: about 2,973 graph nodes at about 2.4 µs each); the GPU bandwidth floor is estimated, not measured, at 8 to 9 ms (`evidence/rt-batching-probes/RESULTS.md` P1; `RT_BATCHING_TRACKS_DESIGN.md`). Whether that CPU time already overlaps the GPU was not separated. If it does not, hiding it is worth up to about 40% of decode step time, which is more than every single-stream kernel change left on the table (L6). If it already overlaps, this line of work is worth nothing, and the first measurement says which.
+
+**Six moves, in order.** Each states what Rust and Tokio specifically add.
+
+| # | Move | Rust / Tokio mechanism | Gate or preregistration |
+|---|---|---|---|
+| S1 | **Measure the host gap first.** Device-idle time between consecutive steps, and executor CPU against GPU time inside a step, on the MLX path. | Metal command-buffer GPU start and end times into the step receipt; host timestamps from a `Clock` trait, not `Instant::now()` scattered in code. | Falsifier of PR-SCHED-1, run before any S2 code. **Engine-shell half built 2026-12-12 (§3.4.3):** step timeline and totals in the C ABI, probe script. Still owed: GPU stamps in the MLX executor and the run on the Mac. |
+| S2 | **Pipelined step loop, depth 2.** Plan and submit step N+1 while step N runs, using the in-flight slot the ABI already has. Decode inputs of N+1 reference step N's sampled tokens on the device (LIT-A-SCHED-49). A finish is seen one step late; the extra token is discarded by a fixed rule and its page slot freed. | The core gains a `plan_ahead` that assumes every running sequence continues; the driver holds two `run` futures and completes them in submit order. The engine's existing ticket and abandoned-ticket protocol already supports this. The C++ executor must encode N+1 while N evaluates (MLX async eval). ABI change: a decode input can name "token k of plan P's output". | PR-SCHED-1. Token-identical output to depth 1 needs row-invariant kernels (L13, A-DET); until then depth-2 output is checked against the oracle, not against depth 1. |
+| S3 | **Split the driver into actors.** Ingress (tokenize, validate, bounded queue per lane), planner (owns `SchedulerCore`), egress (per-request token stream, detokenize), persistence (page copies and SSD writes). | Planner on its own OS thread with a current-thread runtime and raised QoS, so tokenizer pools and the HTTP edge cannot steal its core (LIT-A-SCHED-51). Bounded `mpsc` with `try_send` gives backpressure instead of unbounded growth. Each request returns a `Stream` of tokens. Persistence moves off the step path onto its own task, with `spawn_blocking` for file I/O. | G-DET still holds: every input to the planner carries a sequence number, so ordering stays deterministic across tasks. |
+| S4 | **Cancellation of running requests.** The source design §1.2 (cancel waiting, running, or in-flight; pages freed after the in-flight step). | Dropping a request's token stream sends a cancel on the same ordered channel as submits; `tokio_util` `CancellationToken` for the harness side. | Source design's certify list plus G-DET. Agents abandon work constantly; without this the KV of abandoned branches stays pinned. |
+| S5 | **Receipt-clocked adaptive control.** Every adaptive controller (VelServe budget calibration, admission window, KV to recurrent-state split, retention deadlines) reads only measured step costs that were written into receipts, never the wall clock directly. Measured costs enter the core as logged inputs. | Clock injected as a trait; `tokio::time::pause` in tests; the planner's event log (submits, cancels, step results, measured costs) is the replay input. | PR-SCHED-2. No source in the deepdive treats replay determinism as a scheduler property (`FRONTIER.md` A-SCHED.0); this is the candidate novel contribution. |
+| S6 | **Policy moves from the deepdive.** Workflow-level admission window, shrink chunk before evicting, priority-ordered victims, size-thresholded recompute versus SSD spill, bounded skip-ahead against Fill-and-Squeeze, two priority lanes. | Pure functions inside `SchedulerCore`; the actors in S3 supply lanes and spill I/O. | Candidates 2 to 8 in `FRONTIER.md` A-SCHED.0; each becomes its own preregistered arm once S1 to S5 exist. |
+| S7 | **Step plans whose host cost does not grow with context (candidate, found by S1's instrument).** Today every decode step re-sends the sequence's whole block table and the engine copies, validates, sorts, pins, hashes and unpins all of it: measured 5 to 6 µs per step at context 0 and 303 to 318 µs at 32k on x86, 3 to 8 µs and 223 to 227 µs on the M1 (§9 R-002, R-004, L15). The alternative: a sequence is opened once and holds a lease on its pages; a step names the lease and only the pages it appends; the receipt chains a per-sequence block-table digest instead of rehashing the table. | Lease handles are plain ids in `om-ir`; the planner in `om-sched` stops rebuilding block tables, which removes the same linear cost on the Rust side (not yet measured). | Not built. It changes the ABI and the receipt layout, so it is a challenger arm with the current engine as control, and it is ranked only after the S1 run on the Mac says what share of a real step this is. |
+
+**Verification that Rust makes cheap.** The engine's completion protocol (`engine.rs`: early completion recorded as `Done`, abandoned tickets reaped on the next call) is a hand-built race fix. It is model-checked with `loom` before depth 2 relies on it. The page table's conservation invariant (`check_conservation`) is a candidate for machine-checked proof (Verus), per the A-DET entry on the closest published Rust engine.
+
+**What is not proposed.** Prefill and decode disaggregation on one Apple GPU (naive two-stream overlap measured -5.5% and +1.5%, P2), multi-step scheduling that batches tokens back to the client (bursty inter-token latency, LIT-A-SCHED-50), and CPU decode engines (LIT-A-SCHED-52).
+
+### 3.4.2 Server edge: HTTP/1.1 and HTTP/2 (`om-server`)
+
+**Status: BUILT (transport only), 2026-12-12. Not independently reviewed (R15 pending).** The source engine had no HTTP front: its binary only idles, and its `hyper` dependency was declared with HTTP/1 alone and never used (INHERITED, `src/main.rs` at `e2ef7dc524`). There was nothing to port, so this is new code written to the rules, not an intake.
+
+- **Protocols.** One listener; each connection is HTTP/1.1 or cleartext HTTP/2 (prior knowledge), detected from its first bytes. HTTP/2 multiplexes many requests on one connection, with a stream cap and PING keep-alive for long generations.
+- **Seam to the engine.** `EngineHandle`: a bounded channel of typed `Submission`s, each with an edge sequence number and a per-request event channel (`Token`, `Done`, `Error`). This is the ingress and egress half of the actor split in §3.4.1 S3. The edge never calls the engine.
+- **Backpressure.** `try_send` on the bounded queue: a full queue is an immediate 429 with `retry-after`, never an unbounded backlog. The per-request event buffer bounds how far the engine runs ahead of a slow client.
+- **Streaming.** Tokens go out as server-sent events as they arrive, several per frame when several are ready, then exactly one terminal event. The status line waits for the engine's first event, so a refused request gets a real error status instead of a 200 stream that fails.
+- **Cancellation.** A client that disconnects drops the event receiver; the engine sees the channel closed. (The engine acting on it is §3.4.1 S4, not built.)
+- **Limits, all enforced.** Body size (413), prompt and output token counts (400), unknown JSON fields (400), HTTP/1 header read timeout, HTTP/2 concurrent streams.
+- **Shutdown.** On ctrl-c or SIGTERM: stop accepting, let open responses finish up to a drain timeout, report a timeout as an error.
+- **Routes.** `GET /healthz`, `GET /v1/engine`, `POST /v1/generate` (token ids in and out). `POST /v1/completions` and `/v1/chat/completions` are hole `H-TOKENIZER-01`.
+- **Boundary.** `om-server` is outside the model boundary, so JSON is allowed here; `om-ir` carries no JSON and no `String` ids.
+
+**Not built, stated plainly.** No engine is linked (`H-ENGINE-01`): every generation request answers 501 and names the hole. No tokenizer or chat template (`H-TOKENIZER-01`), so no OpenAI-compatible text API yet. No TLS, so browsers cannot use HTTP/2 against it directly (they require TLS with ALPN); local tools, `curl --http2-prior-knowledge` and gRPC-style clients can. No authentication, no per-lane priority, no metrics endpoint, no HTTP/3. No throughput or latency number has been measured for it.
+
+**Verified.** `cargo test --workspace`: 16 tests (14 end-to-end over loopback sockets on both protocols: streaming order, first token before completion, 32 multiplexed HTTP/2 streams, 429 and 503, cancellation, graceful and timed-out shutdown, every 4xx). The tests play the far side of the engine channel themselves; token values in them are test inputs, not model output. `cargo clippy -D warnings` and `cargo fmt --check` clean. Binary checked by hand with `curl` on HTTP/1.1 and HTTP/2.
+
+### 3.4.3 Engine core: failure rules, step timeline, hardware record (`native/rt`, IR-A-ENG-01)
+
+**Status: BUILT, parity proven on T-CPU and re-run on the M1 (T-M1), 2026-12-12. Not independently reviewed (R15 pending). The Metal and MLX half is not built.** The portable C++ core of the source engine came in through the intake (§4.6): the C ABI v3 header, the ticketed engine shell, plan validator, page pool, snapshot store, embed pool, the CPU reference oracle with its attention and position code, SHA-256, and the eight native test suites. The MLX and Metal sources are separate intakes that need the Mac. What the audit found is in `evidence/intake/engine-core/AUDIT.txt` (19 findings, 12 fixed, 4 accepted with reason, 3 open).
+
+**Failure rules (binding for everything under `native/`).**
+
+1. No catch block drops a message. A failure inside a step is stored on the ticket and returned at collect with the ticket, plan, sequence index, sequence id and cause, for example `ticket 1 plan 55 seq[1] seq_id=8: reference executor: speculative drafts are not implemented by the CPU oracle (draft_count=2)`. The source returned a bare status code here.
+2. One shape for every message: `<site>: <what is wrong> (<key>=<value>, ...)`. The site is the ABI function or component that refused; the tail carries the offending value next to the expected one. One line, no prose. A message cut by the 256-byte ABI buffer ends in `...`.
+3. No silent fallback. A request the build cannot honour is refused (`RT_UNSUPPORTED`), never downgraded. The source silently stored float32 when bf16 was asked of a build with no bf16 backend.
+4. A broken internal invariant is not survivable. The first one latches as the engine fault, every later submit is refused with its text, and `rt_engine_fault_get` returns it. Collect keeps working so in-flight work drains.
+5. A failure nobody collected is printed at destroy.
+
+**Step timeline (the engine-shell half of S1).** `rt_collect_detail` returns, per step and on one engine clock: submit, start, executor end, done, collect, the idle gap since the previous step finished, the share of that gap spent in the completion callback, the time inside `rt_submit`, the receipt-hash time, GPU time as the executor reports it, tokens out, failed sequences and queue depth. `rt_engine_timing_get` returns the running totals. Timings and failure text are not part of a receipt, so G-DET is unaffected (tested). `native/rt/tests/run_step_timeline.sh` drives a depth-1 decode loop and prints the breakdown; pointed at the MLX executor on the Mac, the same probe is the S1 measurement PR-SCHED-1 waits for. The MLX executor must still stamp Metal command-buffer start and end into `gpu_ns` for the GPU half.
+
+**Hardware record.** `rt_substrate_describe` reports operating system, architecture, logical and performance cores, physical memory, page size, CPU name and which backends were compiled in. A field the platform does not report is zero with its known-bit clear. This is the read-only first step of the owner's goal of an engine that identifies what it is attached to, and it is the machine line every throughput number must carry. Both branches have been run: Linux in the cloud, macOS on the M1 (it read the chip, 4 performance cores, 8 GB and 16 KB pages correctly). The accelerator half is a second call, `rt_accel_describe` (additive, extension bit `RT_EXT_ACCEL`). On macOS it reports what Metal states about the default device: its name, whether its memory is shared with the CPU, the working set the system recommends, and the largest single buffer. It has three answers that stay distinct up to the operator: a device, no device (the platform was asked), and `RT_UNSUPPORTED` on every platform with no probe, because "not looked" is not "none". Both platforms have run it. The macOS file (`rt_accel_metal.mm`, Objective-C++) compiled and passed on the M1 on its first build (R-006): device "Apple M1", unified memory, recommended working set 5,726,633,984 B (two thirds of the 8 GB), largest single buffer 4,294,967,296 B (4 GiB). The Linux answer is tested in the cloud. It uses a compile-time deployment-target check instead of a run-time `@available`, because the run-time form needs a helper from the compiler's own library that a Rust link line does not carry. Device family and measured memory bandwidth are not in the record: bandwidth needs the Metal backend to measure with.
+
+**Where this sits against the owner's goal (2026-12-12): a substrate-aware engine that selects its kernels for the hardware, adapts scheduling while it runs, attaches to every required architecture, and keeps the active-inference policy and a unified MTP and speculative loop whose two governors move independently each step.** In order, with what exists:
+
+| Capability | State today | Next gate |
+|---|---|---|
+| Know the machine | CPU and memory record built, run on both platforms and carried into Rust (`om-engine-sys`). Accelerator record built for macOS (device name, unified-memory flag, recommended working set, largest buffer), carried into Rust and run on the M1 (R-006) | The rule that reads it (AI-M0, §3.4.4). Measured bandwidth waits for the Metal backend |
+| Judge a step | Step timeline and totals built; oracle only | S1 on the Mac with the MLX executor |
+| Select kernels per machine and per governor band | Selection mechanism built (§3.4.4): a registry of kernel sets, each usable only on a substrate class it holds a parity receipt for. One set is registered, the oracle; serving is hole `H-KERNEL-01`. Per-band variants not built. `FRONTIER.md` A-KERN and A-DET are the inputs | A throughput kernel set in this repository with its L1 and L2 receipts (Phase 7); row-invariant kernels (G-INF-4, L13) before per-band selection is trusted |
+| Adapt policy while running | Not built. Static resolution at attach is built (§3.4.4 stage 1). Design for the running half in §3.4.1 S5: controllers read only costs written into receipts, so an adaptive run still replays | PR-SCHED-2, then PR-AI-1 |
+| Attach to every architecture | The descriptor expresses attention, sliding attention, gated-delta (HGDN), Mamba2 and MoE as a feed-forward kind. Looped and hyperbolic layers cannot be described yet. Only the Qwen3.5/3.6 loader runs real weights (INHERITED) | One layer kind and one L1 oracle per family (§3.4 item 2) |
+| Unified MTP and speculative loop, two governors | Not built. The oracle refuses drafts. Source design: engine M4 | PR-SPEC-1, after verify equals decode bitwise |
+| Active-inference policy over the above | Not built. Shadow mode first (§5.0), G-REG-5 | Phase 4 |
+
+**On beating vllm-metal and MLX now.** Nothing in this change is a speed claim. The candidates that could beat them (depth-2 step loop S2, packed batching, row-invariant and Metal kernels, S7) all need the Mac to be measured, and PR-SCHED-1 forbids building S2 before S1 is read. What this change adds is the instrument that makes those judgements possible, and its first run already found one cost nobody had listed (S7).
+
+### 3.4.4 AtomaIntelligence: from the machine to the activation (`om-intel`)
+
+**Status: FIRST SLICE BUILT 2026-12-12 and run on T-CPU and on T-M1 (R-006). Not independently reviewed (R15 pending). The A-ADAPT deepdive has run (2026-12-13, `FRONTIER.md` A-ADAPT). It is input to a decision that has not been made, so nothing here is a novelty claim.** The name is the owner's. This is new code written to the rules, not an intake: the source has no selection layer. Its drivers fix pool and scheduler values by hand in each example (INHERITED, `examples/rt_generate.rs`, `rt_moe_gates.rs`).
+
+**What it is.** One pure function. Three typed inputs go in and one typed activation comes out.
+
+| Input | Type | Comes from | State |
+|---|---|---|---|
+| The machine | `om_ir::substrate::Substrate`, and beside it `om_ir::substrate::Accelerator` | the native probes `rt_substrate_describe` and `rt_accel_describe`, through `om-engine-sys` | CPU and memory: built and run on both platforms. Accelerator: built for macOS and run on the M1 (R-006), printed and served, and read by no rule (AI-M0 below is designed). Off macOS the accelerator probe answers hole `H-ACCEL-01` |
+| The model | `om_ir::model::ModelFacts`: per layer its mixer kind, feed-forward kind, K/V geometry, window, page sharing, recurrent state; vocabulary size; element type, absent when the checkpoint states none | model discovery reading a checkpoint once (`om-discover`, P2-13): `ModelDescription::facts()` | The type is built. The reader is rebuilt (2026-12-13, IR-A-ADAPT-01 stage I7, below) and reads the five real architectures to the same facts the resolver was tested on. It is proven at parity with its source on the cloud host (I8, R-007). It is not wired to the command (P2-16) and not run on a real checkpoint, so `H-DISCOVER-01` stays open |
+| The operator | `om_intel::Operator`: purpose (verify or serve), longest context, device budget, working reserve, weight bytes, optional cap on running sequences | the command line | Built. Nothing is defaulted: a missing value is answered with the hole that would have supplied it |
+
+The activation holds the kernel set bound to each layer kind, the thread plan, and every engine value: `page_tokens`, `page_count`, `host_page_count`, `snapshot_count`, `max_in_flight`, `max_running`, `max_seqs_per_step`, `token_budget`, `prefill_chunk`, `prefix_cache`. Each value carries the id of the rule that produced it and one of five labels saying where the rule's inputs came from: **probed** (read from this machine), **declared** (stated by the operator or the model description), **derived** (exact arithmetic over probed and declared values), **inherited** (carried from the source at `e2ef7dc524`, not re-measured), **designed** (a decision in this file with no measurement behind it).
+
+**Three properties, each tested.** (1) Pure: no clock, no environment, no file; the same inputs give the same activation, so an activation can be replayed like a plan (G-AI-1). (2) Nothing guessed: there is no built-in default for a number that depends on the machine or the model. (3) No oracle in a serving seat: asked to serve with only the oracle registered, the answer is `H-KERNEL-01`.
+
+**Two stages.** Stage 1 resolves once at attach from the three inputs, and is what is built. Stage 2 measures at attach (working memory at the largest step, step cost per governor band) and then adjusts while serving. It is hole `H-CALIB-01`. Its controllers follow §3.4.1 S5: they read only costs written into receipts, so an adaptive run still replays.
+
+**The rules.** One row per `om_intel::RuleId`; gate G-AI-2 keeps code and table equal.
+
+| Rule | Statement | Label of the value |
+|---|---|---|
+| AI-S1 | The substrate class is the operating system and CPU architecture the probe read. Kernel certification is keyed by it. | probed |
+| AI-A1 | The attention style is the set of mixers the layers use (global attention, sliding attention, gated-delta, Mamba2) and whether any feed-forward is a sparse MoE. | derived |
+| AI-K1 | A kernel set is eligible when its backend is compiled in, it accepts every layer kind and feed-forward kind in the model, and it holds a parity receipt (§9) for this substrate class. | derived |
+| AI-K2 | Verifying may use the oracle. Serving needs a throughput-class set. With none eligible the answer is `H-KERNEL-01`, never the oracle. | derived |
+| AI-K3 | K/V pages and state are stored in the chosen set's element type. A difference from the model's own type is stated in the plan as a note, and so is a model that states no type, since the comparison could not be made. | derived |
+| AI-T1 | Edge worker threads = logical cores − 2 (one core for the engine's single worker thread, one for the planner thread of §3.4.1 S3), at least 1. | designed |
+| AI-M1 | Page bytes = `page_tokens` × Σ over page-owning attention layers of 2 × `kv_heads` × `head_dim` × element bytes. A layer that reads another layer's pages adds nothing. | derived |
+| AI-M2 | Snapshot bytes = Σ recurrent-state elements × element bytes. | derived |
+| AI-M3 | Usable bytes = device budget − weights (serving only) − working reserve. A model whose fixed costs reach the budget is refused. | derived |
+| AI-M4 | One running sequence costs ⌈context / `page_tokens`⌉ pages plus two snapshots when the model has recurrent layers. `max_running` is how many fit, or the operator's lower number. A higher number is refused with the number that fits. | derived, or declared |
+| AI-P1 | `page_tokens` = 16, the source's addressing contract (Q9). | inherited |
+| AI-P2 | `page_count` = every usable byte not held by snapshots, in whole pages. Pages beyond the running sequences' need are the prefix cache. | derived |
+| AI-P3 | `snapshot_count` = 0 with no recurrent layer, else 2 per running sequence: the plan validator forbids a step's output snapshot from aliasing any input (`rt_plan_validator.cpp`). | derived |
+| AI-P4 | `max_in_flight` = 1: the driver keeps one plan in flight until PR-SCHED-1 is decided. | designed |
+| AI-P5 | `host_page_count` = 0: the spill tier is not in this repository (Phase 3). | designed |
+| AI-Q1 | `max_seqs_per_step` = min(`max_running`, 256), the plan limit. | derived |
+| AI-Q2 | `token_budget` = `prefill_chunk` = 512, the values of the source's real-model drivers. | inherited |
+| AI-Q3 | `prefix_cache` = on, as in the source's real-model drivers. | inherited |
+| AI-V1 | Logits buffer = `max_seqs_per_step` × vocabulary size × 4 bytes (float32 logits per sequence in the ABI). The working reserve may not be smaller. | derived |
+
+**One designed rule, not in the table because it is not in code: AI-M0, the device budget.** When the chosen kernel set runs on the accelerator, the device budget is the working set the platform recommends for that device (label probed), and the operator may state a lower number. When the kernel set runs on the CPU, as the oracle does, the budget stays the operator's statement: Metal's working set says nothing about what a CPU process may take. It is not built for two reasons. No registered kernel set runs on the device, so the rule would have no case. And it settles Q10 (§13), which is the owner's ruling. Until then a missing device budget answers `H-ACCEL-01`. The M1 run gave the rule its first real inputs and a second clause (L20): Metal recommends 5,726,633,984 B on that machine but allocates no single buffer above 4,294,967,296 B, so a pool sized from the budget cannot be assumed to be one buffer. AI-M0 therefore also says: no pool buffer may exceed the device's largest buffer; a pool that would is split across buffers by the kernel set that owns it, or the plan is refused with both numbers.
+
+**What "optimal" means here.** The derived rows are exact for the layout the engine has: they are the largest pool the stated budget can hold, not an estimate. The inherited and designed rows (AI-T1, AI-P1, AI-P4, AI-Q2, AI-Q3) are starting values that nobody has measured on this system. No value is claimed to give the best throughput. PR-AI-1 (§6) is the test: the resolved activation against the best hand-tuned configuration from a grid search on the same machine and model.
+
+**Kernel sets.** The registry (`om_intel::REGISTRY`) lists only kernels that are in this repository and hold a parity receipt. Today that is one row.
+
+| Kernel set | Class | Backend | Layer kinds | Stores | Certified on |
+|---|---|---|---|---|---|
+| `reference-oracle` (`native/rt/rt_reference_executor.cpp`) | oracle | reference | global attention, sliding attention, gated-delta, Mamba2, feed-forward only; dense and MoE feed-forward | float32 | linux/x86_64 (R-001), macos/arm64 (R-003) |
+
+A machine class with no receipt gets no kernel: Linux on arm64 is refused today because the parity script has never run there. The MLX and Metal kernels of the source are not rows, because they are not in this repository (Phase 7 intake). When they arrive, each enters as a throughput-class set with its own receipts, and per-layer-kind binding (one set per layer kind, which the plan already records) is how a machine gets Metal attention with a different recurrence kernel.
+
+**Tokenizer and attention style, as the owner asked.** The attention style decides the memory shape of a sequence: which layers own pages, which read another layer's pages, which hold state instead, and whether a snapshot is needed to resume. That is rules AI-A1, AI-M1, AI-M2, AI-M4 and AI-P3, and the two notes below. Of the tokenizer, only the vocabulary size is used so far (AI-V1). Three further tokenizer rules are **DESIGNED**, and wait on the tokenizer itself (`H-TOKENIZER-01`): the chat template fixes where the shared system and tool prefix ends, so the reusable prefix is ⌊prefix tokens / `page_tokens`⌋ pages; the stop and control tokens become the engine's stop set; and a speculative drafter is eligible only if its tokenizer file hashes to the target's.
+
+**What the rules already found.** Typed notes travel with the activation. A note never changes a value; it names a cost the plan is carrying.
+
+1. *The source's capacity figure is one sequence high at 32k.* Its envelope (budget 16,535,624,089 B, 20,480 B per token, one state per sequence) gives 23, 6 and 3 sequences at 32k, 128k and 262k. The same arithmetic here reproduces those three numbers exactly. But a stepping sequence holds two snapshots, because the validator forbids the output from aliasing an input, and with two the count at 32k is 22 (L18).
+2. *Sliding layers keep K/V they never read again.* One page holds every attention layer's slot, so a sliding layer keeps K/V for every token. For Gemma 4 E4B (20 page-owning sliding layers, window 512) at a 32k context, 70.3% of a sequence's K/V lies more than a window behind its head. Storing sliding layers in their own window-sized pool would return that memory to the prefix cache. It changes the page layout and so the ABI. It is a challenger candidate, not built (L19).
+3. *Verifying costs twice the model's own K/V.* Without the MLX backend the pools store float32, so a bf16 model's pages are twice as large under the oracle. The plan says so (`StorageDiffers`); it is a property of the oracle, not a defect.
+4. *A recurrent model has no restore points yet.* With only the two snapshots a step needs, a cached prefix can be resumed only by the sequence that holds its state. How many spare snapshots to trade against pages is the K/V-to-state split, an arm of PR-AI-1.
+
+**At the process edge.** `om-server intel` identifies the machine and prints the record, the substrate class, the accelerator answer, each kernel set and whether it is usable here, the thread plan, the hole behind everything not yet resolved, and the rule table. `om-server` itself identifies the machine at start and refuses to run on one it cannot identify; `--edge-threads auto` (the default) applies AI-T1 to the edge runtime, and a number overrides it. `GET /v1/engine` returns the machine record, the accelerator answer (`probed` false with the reason where no probe exists) and the kernel sets. A missing accelerator probe is reported and does not stop the edge, since nothing runs on the device yet. The engine values (pages, snapshots, running sequences) are resolved and tested but not applied to anything yet, because no engine is linked (`H-ENGINE-01`).
+
+**A model directory (P2-16, built 2026-12-13).** `om-server intel --model DIR [--purpose verify|serve] [--context TOKENS] [--device-budget BYTES] [--working-reserve BYTES] [--max-running N]` reads the checkpoint through `om-discover` (the configuration and the safetensors headers; no weights are loaded) and prints four parts: the model as read (type, listed or unlisted family, layer counts by mixer and feed-forward kind, recurrent state size, element type or "not stated"), the weight files (per file and per stored type, with the manifest fingerprint marked as not a hash of the weights), the weights descriptor for the engine's loader or the reason it cannot be formed, and the activation resolved on this machine with every value's rule. No flag has a default. Without a purpose and a context the activation is not resolved and the report says which to state; a missing byte figure answers the hole that would have supplied it (`H-ACCEL-01` for the device budget, `H-CALIB-01` for the working reserve) and names the flag that states it; serving passes the tensor bytes of the weight files as the weights size, and a directory with no weight file passes none (`H-DISCOVER-01`). A serving plan still ends at `H-KERNEL-01` on every machine, since the only kernel set is the oracle. A directory that is not a checkpoint is an error naming the file, exit 1. Run on the cloud host against the real Qwen3.6 configuration with no weight file: a verify plan at 8,192 tokens with a 5 GiB budget and 512 MiB reserve resolves to 10 running sequences, 5,362 pages and 20 snapshots. It read a real checkpoint with its weight files on the M1 the same day (R-008).
+
+**Baseline model on T-M1 (owner decision 2026-12-13).** The owner asked for the smallest model with published benchmarks on named servers, to judge against. Chosen: Qwen3.5-0.8B, as `mlx-community/Qwen3.5-0.8B-8bit` (the build the published runs name by size) and `-4bit`. Its configuration states family `qwen3_5`, 24 layers (18 gated-delta, 6 full attention), dense feed-forward, hidden size 1024, affine quantization in groups of 64. It exercises the gated-delta and full-attention kinds with a dense feed-forward path, which the Qwen3.6 MoE target does not. Published reference, **EXTERNAL** and never a result of this system: community-submitted oMLX runs on an Apple M1 with 8 GB (oMLX 0.2.6 and 0.2.7, March 2026, 8-bit) report about 62 tokens/s generation and about 840 tokens/s prompt processing at 1k context with 1.8 GB peak memory, falling to about 48 and 746 at 16k with 2.4 GB. Caveats: the pages do not state the exact repository, the prompt or the output length; one 8k run reports 7.2 tokens/s and 4.0 GB without explanation; no published figure was found for this model on mlx-lm, vllm-metal or llama.cpp on an 8 GB machine. So the baselines this system is judged against are measured on the owner's M1 under one stated protocol (same checkpoint, prompt, output length, sampling and context) on each server before any number of ours is compared; the published figures are a plausibility check on those measurements, not the bar.
+
+**Verified.** `cargo test --workspace`: 110 tests on linux/x86_64 and on the M1 (2026-12-13, R-008), where the probe returns the device answer. The accelerator tests cover all three answers: no probe (the cloud host), no device, and the device record the M1 measured. The resolver's tests use the two hardware records this repository has measured (the M1 of R-003 and the cloud host of R-001) and five architectures the source reads from real checkpoint configs (INHERITED, `src/rt/testdata/` at `e2ef7dc524`): Qwen3.6-35B-A3B (gated-delta hybrid, MoE), Nemotron-H 30B (Mamba2 hybrid, MoE), Gemma 4 E4B and Muse Glimmer (sliding and global attention), QwQ-32B (dense). Among them: the M1 record refuses the 18.63 GiB checkpoint with its numbers; a verify plan for Qwen3.6 on the M1 resolves to 5 running sequences, 10,463 pages and 10 snapshots from an 8 GiB budget with 1 GiB reserved; every refusal text is asserted in full. Two machine records in the tests are not measured and are marked as such where they are built.
+
+**Reading the model (rebuilt 2026-12-13, intake IR-A-ADAPT-01 stages I7 and I8).** `crates/om-discover` is the one crate where a model's JSON enters the system. `discover(dir)` reads `config.json` and the header of every `*.safetensors` file and returns the typed `om_ir::model::ModelDescription`, a note saying whether the model's family is in the table of reference-code facts, the manifest fingerprint, and each weight file's tensors, from which the bytes of tensor data and the totals per element type are computed. Four things differ from the source by decision, each an audit finding. *Strict types:* a key is absent only when it is missing or null, and a value of the wrong type is refused with the field and the value; the source read it as absent and took a default (D1 to D7). *Nothing invented:* a model with no rotary evidence is refused instead of given a position scheme (D9); the element type is absent when the configuration states none, where the source wrote F32 (D5); expert and gated-delta geometry stated in part is refused, where the source wrote zero (D10). *Origins carried:* every value the configuration did not state is marked as the reference implementation's, on the description and on the weights descriptor, and a family that is not in the table is accepted and marked unlisted. *Files checked:* a safetensors header must be an object within the format's length limit, with no name twice and with tensor ranges that cover the data exactly (D12, LIT-A-ADAPT-02); a weight file behind a symbolic link is counted, where the source skipped it and so gave a Hugging Face cache snapshot the fingerprint of an empty directory (D24). The fingerprint is the source's formula and is **not a hash of the weights** (D13): it does not change when weight bytes change in place. Whether identity should be stronger is an owner question, not decided here. In `om-engine-sys`, the Rust mirror of the model and weights descriptors is now compared with the C++ compiler's own layout of `rt_abi.h` field by field (`abi::verify_layout`, 71 offsets and 6 sizes), where the source pinned sizes only, and `RawModel::new` takes the K/V element type from the caller because the description may hold none (AI-K3). Tests: 45 in `om-discover` on the six real configurations from the source's test data and on small weight files written by the format's rules, every refusal text asserted in full up to the operating system's own error text; one of them checks that discovery reads exactly the facts the resolver's tests were typed from by hand, for all five architectures. Parity with the source (R-007): on 55 inputs run through both, 33 answers are identical field for field and bit for bit, including all five real architectures apart from Muse Glimmer's unstated element type, and every input of the source's own tests; the other 22 differ exactly where the audit said the source was wrong. **Not shown yet:** any real checkpoint, and the same run on the M1.
+
+**Not built, stated plainly.** The device-budget rule that would read the accelerator record (AI-M0, `H-ACCEL-01`). Any throughput kernel (`H-KERNEL-01`). Calibration and online adjustment (`H-CALIB-01`). Looped and hyperbolic layer kinds, which `ModelFacts` cannot express because the ABI cannot. A receipt for the activation itself (its digest stamped into step receipts, G-AI-5).
+
+### 3.5 Pillar B: memory and graphs
+
+The SemDAG paper is the reference. The implementation is a **recurrent, context-relational, typed IR DAG** that is both the structure and the policy for storing K/V for reuse.
+
+- Nodes are typed context spans (system, tool schema, document, turn kinds, tool result, atom).
+- Only DAG paths authorize byte reuse. No reuse across near-but-different prefixes.
+- Edges are relational (tool relations, shared prefixes, conversation tails are the highest-leverage reuse).
+- Value of a block: V = P(reuse | typed edges, utility signals) × C(recompute). Eviction is a knapsack under a hard ceiling, leaf-first, recency only as a tie-break.
+- Geometry is an **addressing hypothesis**, not an assumption: radius encodes reuse probability (most reusable at the origin), maintained by block shuffling. It ships only if PR-MEM-2 passes.
+- The same DAG is what the active-inference forward-pass policy reads (beliefs about reuse) and writes (outcomes).
+- The mind (atoms and trajectories distilled from several models) is model agnostic; K/V tensors are never shared across models.
+
+### 3.6 Pillar C: the regulator and the harness
+
+**Regulator.** One deterministic dissipative FEP regulator sits outside the model. F is its objective. Conviction κ is a state variable of the regulator, not a term in F. Its contraction rate is ρ. It emits a typed verdict. It is never a prompt persona and never certifies itself. The kappa contract `CONV_DEF = asym_logodds_v1` is carried unchanged, with Amendment A1 (2026-11-30) applied: interval ≈ (0.047, 0.759); observation is prediction error, not price; the PAMI/PFAR seam κ gets its own definition tag; the trading-only machinery and law L6 are dropped; ρ = 0.10 is uncalibrated for this domain (PR-REG-1).
+
+**Harness.** One dual-profile harness (Full Agentic default, PLE as a restricted sub-profile). Plan before execution, receipts as evidence, fail-closed executor, lanes, missions, capability registry, MCP as the seam for tools and for hosted store migration. Replay is first class: any run can be re-executed from its receipts and must reach the same typed decisions (gate G-HAR-2). Recursive self-improvement changes skills, policies and stored atoms only through the regulator and an external verifier, and every change is reversible from the ledger.
+
+### 3.7 Pillar D: model architecture
+
+The served model keeps its own architecture and RoPE. Our architecture work enters in three ordered steps, each behind its own preregistration:
+
+1. Position and phase as page and atom geometry (TPPE, RoPE-first).
+2. Superposition holding as the governor of the unified MTP and speculative loop.
+3. Stretch: toroidal isotropic attention as a replacement attention primitive.
+
+The HNPA and toroidal transformer repos are Python research code. They are **mathematical references only**; anything adopted is re-derived and implemented in Rust or C++ under gates.
+
+**Fallback (R8).** A generic MLX executor path may exist for a layer kind the native engine does not yet cover. It is selected explicitly, never silently, and stamps `fallback=mlx` into every step receipt. Any benchmark row produced with a fallback active says so in the ledger.
+
+### 3.8 Hardware tiers (R13)
+
+| Tier | Machine | What may be gated here |
+|---|---|---|
+| T-M1 | M1 laptop, 8 GB (the only machine today) | All Rust-only crates, the CPU reference oracle, document and boundary gates, DAG and store logic, regulator, harness logic, small-model end-to-end |
+| T-MAC | Apple Silicon, 36 GB or more (pending new hardware) | 27B to 35B model gates, Metal kernel timing, the Apple-side battery |
+| T-CUDA | Cloud or Kaggle GPUs | CUDA backend gates, the CUDA-side battery, any gate too large for T-M1 while T-MAC is absent |
+| T-CPU | Any Linux or macOS CPU, including cloud sessions (added 2026-12-12) | Portable native code and Rust-only crates: build, sanitizer suites, the CPU oracle, intake parity (I8). A T-CPU pass does not replace the T-M1 run of the same script; it is recorded as T-CPU and the T-M1 run stays owed. Never a model throughput number. |
+
+A gate written for T-MAC is not run on T-M1 with shrunken settings. It waits or goes to the cloud.
+
+---
+
+## 4. Intake protocol and source map
+
+### 4.0 Intake protocol (owner directive, 2026-12-12)
+
+The owner's words: do not harvest everything and just pull it in. Bring each component into a sandbox, audit the code, refactor it and prove parity at minimum, audit the structure and systems, certify the languages used, and if a more novel and potentially breakthrough approach is available, pursue it. That requires a current preprint deepdive into each aspect.
+
+A **component** is one aspect at the grain the deepdive can judge, for example the scheduler, not the whole server. Each component has one intake record (§4.6) and passes these stages in order. A stage that cannot run on the available tier is **NOT RUN** and blocks the stages after it.
+
+| Stage | Name | Output | Passes when |
+|---|---|---|---|
+| I1 | Sandbox intake | The source files copied unchanged into `sandbox/<component>/` at the pinned §4 commit, with a manifest of paths and SHA-256 | Manifest hashes match the source commit. The sandbox is excluded from the workspace build and from shipping. |
+| I2 | Code audit | Findings: correctness, synthetic code (§0.4), silent fallbacks, dead code, test quality (do the tests check real outcomes or canned ones), unsafe code, error handling (fail loud, R-rule) | Every finding has a severity and a disposition (fix in I7, accept with reason, or blocks). The source's own tests have been run in the sandbox and the result recorded, red or green. |
+| I3 | Structure and systems audit | Module boundaries, data flow, ownership and concurrency model, persistence and crash behaviour, determinism, coupling to the rest of the system, fit with §3 | The component's contract (inputs, outputs, invariants, failure modes) is written as §3 text or a typed signature list in the record. |
+| I4 | Language certification | A decision for each part of the component: Rust, C++, Metal Shading Language, CUDA, or TypeScript, with the reason | The choice respects the model boundary (§3.2, no Python or JSON inside it) and names what the alternative language would have cost. A part that stays in its source language still needs the reason. |
+| I5 | Frontier deepdive | Summaries of current preprints and top implementations for this aspect, each with metadata (§4.7), in the frontier literature document | The search scope (sources, date window, query terms) is recorded, every summary has its metadata block, and the record names the current best published method and the best shipping implementation. |
+| I6 | Novelty decision | One of: **refactor** (the source design is at or near the frontier), **adopt** (a published method is better; the refactor implements it), **pursue** (a more novel, potentially breakthrough direction exists) | The decision cites I2 to I5. **Pursue** opens a preregistration in §6 with the refactored source as the control arm, so the novel path is measured, not assumed. |
+| I7 | Refactor | The component rebuilt in the workspace to the rules: typed IR, holes not stubs, fail loud, provenance headers | G-RED, G-BND-1, G-SYN, G-PROV, G-HOLE green. Packet format §8.2. |
+| I8 | Parity proof | Receipts that the refactored component matches the sandboxed source on the source's own tests and on recorded input and output traces from the source | Parity criterion declared before the run: bitwise where the source is deterministic, otherwise a stated tolerance. **Parity is the floor.** A component that loses to its own source does not merge. Beating the frontier is a separate question answered in §6 and §7. |
+| I9 | Certification | The record closed: independent review (R15), gates green, §9 row for the parity receipt, §12 harvest box ticked for that component | G-INTAKE passes for the component. |
+
+The sandbox copy is evidence, not code we own. It may be deleted after I9 because the manifest and the pinned commit reproduce it.
+
+Who runs which stage. I1, I2, I7 and I8 are packet work for local inference (§8.2). I3, I4 and I6 are design work for a cloud session, reviewed by an agent that did not write them (R15). I5 needs web research and runs in cloud sessions, one aspect per session.
+
+### 4.0.1 Aspect map for the deepdive
+
+Each row is one deepdive. Ids are cited by intake records and literature summaries.
+
+| Aspect | Pillar | Scope of the deepdive | Our source components |
+|---|---|---|---|
+| A-SCHED | A | Request scheduling: continuous batching, chunked prefill, admission, preemption, step budgets, prefill and decode disaggregation | engine `src/rt/scheduler.rs` |
+| A-ATTN | A | Attention kernels for prefill and decode: paged attention, flash-style tiling, split-KV decode, sliding and hybrid attention, linear and gated-delta recurrences | engine `native/rt` attention, S1 paged decode |
+| A-KERN | A | Kernel engineering per backend: Metal Shading Language (including Metal 4 tensor APIs), CUDA, quantized matmul (int4, FP8, MX formats), fusion, occupancy | engine `native/rt`, Metal 4.1 int4+E8M0 work |
+| A-PREFIX | A | Prefix and KV reuse: radix and trie caches, block hashing, cross-request sharing, KV offload tiers, KV compression and quantization | engine `pages.rs`, `policy.rs`, SSD tier, `ctx_trie.rs` |
+| A-SPEC | A | Speculative decoding and multi-token prediction: drafters, tree verification, MTP heads, acceptance governors | engine spec and MTP design, superposition holding |
+| A-DET | A | Determinism and batch invariance: row-invariant kernels, reproducible reductions, exact verify paths | engine determinism gates, L13 |
+| A-ADAPT | A | Model identification and adaptation: architecture discovery at load, per-model kernel and policy selection | engine `discover.rs` |
+| A-MLX | A | MLX, vllm-metal and llama.cpp internals on Apple Silicon: lazy evaluation costs, buffer residency, graph compilation | baselines in §7.1; fallback §3.7 |
+| B-DAG | B | Structured context and KV memory: typed context graphs, relational KV reuse, policy-driven eviction | SemDAG paper, `ctx_trie.rs`, `m6_*` |
+| B-GEO | B | Hyperbolic and product-manifold embeddings, δ-hyperbolicity measurement, learned addressing | Dynanic-Hyperbolic-Neural-Graph, elle-worker `hyper.ts` |
+| B-RET | B | Retrieval and agent memory: BM25, dense, graph-RAG, long-term agent memory systems | AtomaDB engine, SemDag-IR-BM25 |
+| C-REG | C | Active inference and free-energy control applied to LLM inference and agents; calibration of regulators | kappa contract and A1, elle-worker regulator, `om-regulator` design |
+| C-HAR | C | Long-horizon agent harnesses: planning, tool protocols, replay, self-improvement, receipts and audit | research-grade-harness, PLE-Harness, Elle harness |
+| D-POS | D | Position encodings and phase geometry: RoPE variants, toroidal and isotropic schemes | toroidal-isotropic-transformer, TPPE design |
+| D-ARCH | D | Hybrid architectures and active-inference-inspired model designs | hybrid-HNPA-active-inference-LLM, elle-worker Target C |
+
+The frontier server audit and frontier harness audit (§4.5) feed A-* and C-HAR when they arrive; they do not replac

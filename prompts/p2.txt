@@ -1,0 +1,215 @@
+# ONE MIND — the single living document
+
+**One Mind, One Home.** This file is the only design, preregistration, quality-gate, task, results and lessons document for the unified Atoma system. Nothing about the plan lives anywhere else. If it is not in this file, it is not decided.
+
+| | |
+|---|---|
+| Version | 0.6.3 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3, AtomaIntelligence first slice §3.4.4, run on the cloud host and on the M1; model discovery rebuilt, proven at parity with its source and connected to `om-server intel --model` on the cloud host, its M1 run on a real checkpoint owed) |
+| Date | 2026-12-13 |
+| Owner | Stewart Barteau |
+| Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
+| Home | The root of [`sbarteau2022/Atoma-Engineering-Lab`](https://github.com/sbarteau2022/Atoma-Engineering-Lab), the unified repository named by the owner on 2026-12-12. This is the only copy that counts. |
+
+---
+
+## 0. How this document works
+
+### 0.1 One file, eleven fixed sections
+
+| § | Section | Changes how |
+|---|---|---|
+| 1 | Goal and non-goals | Owner only |
+| 2 | Standing rules | Owner only |
+| 3 | Design (architecture, boundaries, repo layout) | Dated design adjustments, logged in §11 |
+| 4 | Intake protocol and source map (how each component enters, and from where) | §4.0 owner only; intake records updated as stages close |
+| 5 | Quality gates | Added early, never loosened; a change is a dated amendment |
+| 6 | Preregistrations | Frozen by hash before any measurement; amendments are appended, never edited in |
+| 7 | Benchmark battery against the frontier | Rosters frozen with pinned versions before the first run |
+| 8 | Build plan and task packets | Packets are added, claimed, closed |
+| 9 | Results ledger | Append only |
+| 10 | What we learned | Append only |
+| 11 | Design adjustment log (what changed and why, for the preprint) | Append only |
+| 12 | Decommission checklist | Ticked per source repo |
+| 13 | Open questions for the owner | Closed by owner answers |
+
+### 0.2 Evidence labels
+
+Every claim in this file carries one label.
+
+| Label | Meaning |
+|---|---|
+| **MEASURED** | Reproduced inside the unified repo. Has a receipt under `evidence/` and a one-line reproduce command. |
+| **INHERITED** | Reported by a source repo at the commit listed in §4. Not reproduced here. May guide design. May never be cited as a result of this system. |
+| **DESIGNED** | Specified here, not built. |
+| **OPEN** | Unknown or contested. |
+| **FALSIFIED** | A preregistered rule was not met. Published as it is. |
+
+### 0.3 How a preregistration is frozen inside a living file
+
+Each preregistration in §6 sits between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->` markers. Freezing means the owner approves, `om-freeze` (task P0-07) writes the SHA-256 of that block to `prereg/FREEZE.fbs.bin` with the commit id, and gate G-DOC-2 fails CI if a frozen block's bytes ever change. Corrections are dated amendments appended after the END marker. An old verdict is never edited. A broken measuring instrument is fixed only by a fresh preregistration committed before the next measurement.
+
+### 0.4 What "no synthetic code" means here
+
+1. No stubs, mocks, placeholder returns, scripted proposers or fake executors in any shipped path.
+2. Unbuilt functionality is a **hole**: a typed error `OmError::Hole { id, section }` that names its hole id and the section of this file that specifies it. It fails loud at the call site. Hole ids are listed in §8.6. Gate G-HOLE keeps code and document in step.
+3. No synthetic benchmarks. Scored runs use real models, real weights, real task sets and real external baselines. Simulations are allowed only as power and headroom analysis, are labelled as simulations, and license no claim about the live system.
+4. A test may use a deterministic reference executor as an **oracle** (it computes the true answer slowly). It may not use a fake that returns canned answers.
+
+---
+
+## 1. Goal and non-goals
+
+### 1.1 Goal (owner's words, condensed)
+
+A **Model Agnostic Exponentiator**:
+
+1. **Agentic harness.** Long-horizon, highly customizable, replay as a first-class ability, recursive self-improvement, and a native active-inference constraint network. Agent telemetry and auditability are core constraints.
+2. **Ares SpecialOps.** An interactive development platform with a chat interface and a co-work coding and product interface, so solo builders and people without a CS background can produce secure, scalable, enterprise-grade products.
+3. **Inference engine.** Deterministic, persistent, continuously self-improving during long-horizon work. High-throughput C++ / Metal / CUDA execution that identifies the model type and adapts the kernel network and forward-pass policy to it. Local-first privacy.
+4. **Scheduler.** Rust and Tokio run the scheduler policy, with types ported to TypeScript 7.1 through ts-rs.
+5. **Boundary rule.** No Python and no JSON inside the model boundary.
+6. **Frontier push.** Combine the best inference optimizations from MLX, vLLM, llama.cpp and CUDA servers, remove MLX's laziness, and require persistence and continuity as system design.
+
+### 1.2 What "done" means
+
+Each of the four pillars beats, or honestly reports losing to, the best available implementation of that aspect on a preregistered battery, and the unified system is shown to be worth more than its parts on a preregistered end-to-end task battery. Then the preprint is rewritten from the results ledger.
+
+### 1.3 Non-goals
+
+- Fixing or extending any source repo. They are read-only harvest sources.
+- Shipping a paper because something works. Weak links are optimized first.
+- Opening a new runtime before the current one is fully wrung out.
+- The Kaggle Gemma 4 competition entry (deadline passed 2026-12-02). Its repo is harvested for the SemDAG paper and failure data only.
+
+---
+
+## 2. Standing rules
+
+Collected from the project instructions and the owner's recorded rules. Each has an id so gates and packets can cite it.
+
+| Id | Rule |
+|---|---|
+| R1 | **One home.** All work lands only in the unified repo. The twelve source repos are read-only. |
+| R2 | **One document.** This file. No side plans, no side preregistrations, no side results. |
+| R3 | **No synthetic code, no synthetic benchmarks** (§0.4). |
+| R4 | **Reproducibility is a requirement.** Every number has a receipt, a commit id, an environment record and a reproduce command. |
+| R5 | **Prove it against the frontier.** Each aspect is measured against the top implementation of that aspect, matched and interleaved. |
+| R6 | **Gates first.** Quality gates are written before the code they judge and are never loosened to pass. |
+| R7 | **The goal does not move.** The approach or design may be adjusted. Every adjustment is logged in §11 with what and why. |
+| R8 | **Fail loud.** Runtime errors are developer errors that point at the hole. A generic MLX or vLLM fallback is allowed only where §3.7 names it, and it announces itself in every receipt. |
+| R9 | **Refactor often.** All implementations live in the runtime, not in scripts beside it. |
+| R10 | **No Python and no JSON inside the model boundary** (§3.2). Only typed IR crosses it. |
+| R11 | **Rust + Tokio scheduler; ts-rs for TypeScript types.** |
+| R12 | **Red blocks everything.** A failing suite stops all downstream work. No failure is accepted as "pre-existing" without a root cause. |
+| R13 | **Never compromise a gate to fit hardware.** A gate declares its hardware tier (§3.8). It runs in full on that tier or it does not run. |
+| R14 | **Math decides.** Each performance cycle opens with a closed-form bound and derives its falsifier from it. A bound that forbids the target kills the cycle and is recorded as the result. |
+| R15 | **Author is not reviewer.** No agent certifies its own work. Confidence moves only on an external verifier's receipt. |
+| R16 | **Paired timing only.** Candidate against committed baseline, interleaved, quiet machine with idle GPU, one GPU job at a time. |
+| R17 | **Two strikes.** Two cycles with no kept gain stop a campaign for an owner report. |
+| R18 | **Design on paper before automation runs.** |
+| R19 | **Everything finished is pushed, with the README updated in the same change.** Working tree stays clean. |
+| R20 | **Save sessions.** Work is decomposed into packets small enough for the owner's local inference to build (§8.2). Cloud sessions coordinate, gate and review. |
+| R21 | **Commits go directly to `main` in this repo.** No open pull requests are left behind; work is pushed straight to `main` (owner instruction, 2026-12-12). When parallel sessions touch the same file, they are landed one at a time and every conflict is resolved keep-both, with no section or metadata block lost. |
+
+---
+
+## 3. Design
+
+### 3.1 The system in one picture
+
+```text
+ Ares SpecialOps (TS 7.1, React)            chat | co-work coding | product | telemetry views
+        │  ts-rs generated types, FlatBuffers stream frames
+ ───────┼──────────────────────────────────────────────  process edge (JSON allowed here only)
+        ▼
+ om-server      HTTP / MCP edge. Decodes each external frame exactly once into typed IR.
+        ▼
+ om-harness     Agent loop, tools, lanes, missions, receipts, replay, recursive improvement
+        │            ▲ typed verdict: continue | revise | stop | reject
+        │       om-regulator   Deterministic FEP regulator (Meta Cognitive Automaton). Q32.31.
+        ▼            ▲ prediction error, receipts
+ ═══════╪════════════╪═════════════════════════════════  MODEL BOUNDARY (typed IR only)
+        ▼            │
+ om-sched       Rust + Tokio scheduler: admission, chunked prefill, hybrid continuous batching,
+        │       governors, propose → verify → accept → write-back loop
+        ▼
+ om-dag  ◄────► om-store     Recurrent context-relational typed IR DAG = KV reuse structure
+        │                    and storage policy. Tiers: GPU page pool, SSD, embedded graph store.
+        ▼  C ABI (typed structs, zero JSON in C++)
+ native/rt      C++20 / ObjC++ / Metal now, CUDA later. Layer-primitive dispatch on model
+                description discovered at load. Reference CPU oracle for bitwise gates.
+```
+
+### 3.2 The model boundary (proposed definition, Q2 in §13)
+
+Inside the boundary: `om-sched`, `om-dag`, `om-store` hot paths, `om-regulator`, `om-predict`, `om-engine-sys`, `om-intel`, `native/rt`, and every type in `om-ir`.
+
+Rules inside it:
+
+- Typed structs in process. FlatBuffers for anything persisted or streamed.
+- No Python interpreter, no `serde_json`, no stringly typed ids or ops.
+- Runtime-side numbers (scores, confidence, geometry, phases, addresses) are Q32.31 fixed point. Weights, logits and K/V tensors stay in the model's dtype (f16 or bf16, chosen at discovery).
+- Zero store calls on the decode path.
+
+Allowed at the edge, decoded exactly once into typed IR:
+
+- HTTP and MCP JSON in `om-server`.
+- `config.json` and the safetensors header at model load in `om-discover`. These formats are JSON by their own definition. They are read once and become a typed model description.
+
+Outside the boundary entirely: external baseline engines used in §7. They are Python or C++ programs run as separate processes and measured, never linked.
+
+Gate G-BND-1 enforces this mechanically.
+
+### 3.3 Repository layout (proposed)
+
+```text
+Atoma-Engineering-Lab/
+  ONE_MIND.md            this file
+  README.md              three paragraphs and a link here; updated with every change (R19)
+  Cargo.toml             one workspace
+  crates/
+    om-fixed             Q32.31, CORDIC, golden step, exact integer hyperbolic addresses
+    om-ir                typed IR: plans, page refs, atoms, DAG nodes and edges, receipts, errors, holes
+    om-discover          model identification at load: layer kinds, K/V layout, position scheme
+    om-engine-sys        C ABI bindings to native/rt
+    om-intel             AtomaIntelligence: hardware record and model facts in, activation out (§3.4.4)
+    om-sched             Tokio scheduler, admission, batching, governors, unified spec loop
+    om-dag               recurrent context-relational typed IR DAG and its storage policy
+    om-store             KV tiers, embedded graph store, receipt store
+    om-regulator         FEP regulator: F objective, kappa state, active-inference policy
+    om-predict           prediction operator
+    om-harness           agent loop, tools, MCP client, lanes, missions, replay, self-improvement
+    om-telemetry         receipts, traces, audit export
+    om-server            process edge
+    om-bench             battery runner, external-baseline drivers, statistics
+    om-freeze            preregistration freezer and document gates
+  native/rt/             execution engine and its tests
+  schema/                FlatBuffers schemas
+  apps/ares/             TypeScript 7.1 front end
+  bindings/              ts-rs output (generated, never hand edited)
+  evidence/              receipts, one folder per ledger row; intake/<component>/ holds audit tool output and parity receipts
+  sandbox/               quarantined intake copies at pinned commits (§4.0, stage I1); never built into the workspace, never shipped
+  prereg/                freeze hashes only; the text is in §6
+```
+
+### 3.4 Pillar A: inference and server
+
+Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
+
+Design commitments carried forward:
+
+1. One execution boundary, one in-process protocol, one deterministic gate.
+2. Model agnostic by discovery. No hardcoded model seat. **Required architecture coverage (owner, 2026-12-12)**: dense and sliding-window attention; **Mamba** (state-space layers); **looped** models (one block applied repeatedly in depth); **hybrid gated-DeltaNet** (HGDN, e.g. Qwen3.5/3.6); **sparse MoE**; and **hyperbolic** models (layers whose geometry is hyperbolic, D-ARCH). Each enters as a layer kind with its own L1 oracle (§5.0) before any model using it is certified. The Qwen3.5/3.6 family is the first certified family because the source loader already reads it, not because it is the only target. Today's source loader reads only `qwen3_5` / `qwen3_next` tensor naming with an MoE feed-forward path (INHERITED); discovery parses Mamba2 (Nemotron-H) and Gemma 4 configs but no executor runs them.
+3. Exactness is gated bitwise against the reference path. Lossy paths are opt-in behind a preregistered tolerance.
+4. One propose, verify, accept, write-back contract for MTP heads, a speculative drafter and store-sourced proposals, with two independent governors.
+5. Hybrid dynamic continuous batching.
+6. Persistence: KV, recurrent state and the mind survive restart and are restored bitwise.
+7. CUDA arrives as a second backend behind the same C ABI and the same gates, after Metal is wrung out.
+
+"Removing lazy MLX" is defined as: resident GPU buffers owned by the engine, pre-warmed kernel variants per governor band, and zero JIT compiles in a 1,000-step replay (gate G-INF-4).
+
+### 3.4.1 Scheduler direction (A-SCHED, stage I6 draft)
+
+**Status: DRAFT.** Written 2026-12-12 from the A-SCHED deepdive (`FRONTIER.md` A-SCHED.0 to A-SCHED.11) and a reading of the source scheduler at `e2ef7dc524`. Stages I1 to I4 have not run, so this is a proposal for I6, not a decision. Every statement about the source is **INHERITED**.
+
+**Where the source is.** `SchedulerCore` is a synchronous, clock-free state machine (`submit`, `nex

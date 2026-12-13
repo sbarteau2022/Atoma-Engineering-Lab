@@ -1,0 +1,56 @@
+# ONE MIND — the single living document
+
+**One Mind, One Home.** This file is the only design, preregistration, quality-gate, task, results and lessons document for the unified Atoma system. Nothing about the plan lives anywhere else. If it is not in this file, it is not decided.
+
+| | |
+|---|---|
+| Version | 0.6.3 (draft, awaiting owner review; code so far: server edge §3.4.2, engine core §3.4.3, AtomaIntelligence first slice §3.4.4, run on the cloud host and on the M1; model discovery rebuilt, proven at parity with its source and connected to `om-server intel --model` on the cloud host, its M1 run on a real checkpoint owed) |
+| Date | 2026-12-13 |
+| Owner | Stewart Barteau |
+| Status | **PROPOSED.** Nothing here is frozen until the owner freezes it (section 0.3). |
+| Home | The root of [`sbarteau2022/Atoma-Engineering-Lab`](https://github.com/sbarteau2022/Atoma-Engineering-Lab), the unified repository named by the owner on 2026-12-12. This is the only copy that counts. |
+
+---
+
+## 0. How this document works
+
+### 0.1 One file, eleven fixed sections
+
+| § | Section | Changes how |
+|---|---|---|
+| 1 | Goal and non-goals | Owner only |
+| 2 | Standing rules | Owner only |
+| 3 | Design (architecture, boundaries, repo layout) | Dated design adjustments, logged in §11 |
+| 4 | Intake protocol and source map (how each component enters, and from where) | §4.0 owner only; intake records updated as stages close |
+| 5 | Quality gates | Added early, never loosened; a change is a dated amendment |
+| 6 | Preregistrations | Frozen by hash before any measurement; amendments are appended, never edited in |
+| 7 | Benchmark battery against the frontier | Rosters frozen with pinned versions before the first run |
+| 8 | Build plan and task packets | Packets are added, claimed, closed |
+| 9 | Results ledger | Append only |
+| 10 | What we learned | Append only |
+| 11 | Design adjustment log (what changed and why, for the preprint) | Append only |
+| 12 | Decommission checklist | Ticked per source repo |
+| 13 | Open questions for the owner | Closed by owner answers |
+
+### 0.2 Evidence labels
+
+Every claim in this file carries one label.
+
+| Label | Meaning |
+|---|---|
+| **MEASURED** | Reproduced inside the unified repo. Has a receipt under `evidence/` and a one-line reproduce command. |
+| **INHERITED** | Reported by a source repo at the commit listed in §4. Not reproduced here. May guide design. May never be cited as a result of this system. |
+| **DESIGNED** | Specified here, not built. |
+| **OPEN** | Unknown or contested. |
+| **FALSIFIED** | A preregistered rule was not met. Published as it is. |
+
+### 0.3 How a preregistration is frozen inside a living file
+
+Each preregistration in §6 sits between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->` markers. Freezing means the owner approves, `om-freeze` (task P0-07) writes the SHA-256 of that block to `prereg/FREEZE.fbs.bin` with the commit id, and gate G-DOC-2 fails CI if a frozen block's bytes ever change. Corrections are dated amendments appended after the END marker. An old verdict is never edited. A broken measuring instrument is fixed only by a fresh preregistration committed before the next measurement.
+
+### 0.4 What "no synthetic code" means here
+
+1. No stubs, mocks, placeholder returns, scripted proposers or fake executors in any shipped path.
+2. Unbuilt functionality is a **hole**: a typed error `OmError::Hole { id, section }` that names its hole id and the section of this file that specifies it. It fails loud at the call site. Hole ids are listed in §8.6. Gate G-HOLE keeps code and document in step.
+3. No synthetic benchmarks. Scored runs use real models, real weights, real task sets and real external baselines. Simulations are allowed only as power and headroom analysis, are labelled as simulations, and license no claim about the live system.
+4. A test may use a deterministic reference executor as an **oracle** (it computes the true answer slowly). It may not use a fake that 

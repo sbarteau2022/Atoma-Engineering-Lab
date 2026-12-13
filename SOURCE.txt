@@ -1,0 +1,1 @@
+Tokenizer files copied unchanged from the local folder of the Hugging Face repository mlx-community/Qwen3.5-0.8B-8bit (license apache-2.0 per its README; revision not recorded in the folder); prompts/p1..p5 are ~/baselines/prompt_{1k,4k,8k,16k,32k}.txt as sent to the baselines.
