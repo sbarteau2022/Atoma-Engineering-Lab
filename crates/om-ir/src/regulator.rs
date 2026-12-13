@@ -1,0 +1,2633 @@
+//! Typed regulator IR: the conviction state, observation sources, decisions,
+//! verdicts, policy and receipt bodies (ONE_MIND.md §3.6, packet P1-06).
+//!
+//! Plain data and its canonical byte encoding. Nothing here hashes: `om-ir`
+//! has no SHA-256, so it only defines the bytes that `om-regulator` hashes.
+//! The digest type is [`crate::harness::Digest32`], shared with the harness
+//! (it stays in `harness.rs`; moving it to a shared module would be cleaner
+//! and is a one-line change for a later batch).
+//!
+//! Provenance: ours, written against `evidence/intake/regulator/AUDIT.txt`
+//! (I3 contract). The source of the conviction law
+//! (`sandbox/regulator/src/rt/predict/` at `e2ef7dc524`) carried tags as
+//! strings, state with public fields, a receipt that bound a measured
+//! duration and no chain. No code was carried over except the state fields
+//! (`z`, `step`, `dev_scale`, `mu`) and the rails, which are the law's own.
+//!
+//! # What is checked when
+//!
+//! Every type with a rule has private fields and a checked constructor, and
+//! the decoder builds each value through that constructor, so a value that
+//! broke a rule cannot exist and cannot be decoded:
+//!
+//! - [`ConvState`] and [`SpecState`]: `z` is finite and strictly inside the
+//!   open interval ([`Z_LOWER`], [`Z_UPPER`]); the scale is finite and not
+//!   negative; the level is finite and in `[0, 1]` (audit L1, O5);
+//! - [`EngineTelemetry`]: drafted in `1..=16`, accepted at most drafted, and a
+//!   receipt digest that is not zero. Zero drafted is a skip and cannot be
+//!   built as an observation. [`VerifierReceipt`] likewise needs a non-zero
+//!   digest. There is no constructor that takes a bare float or a model's
+//!   self-report;
+//! - [`Bases`], [`Weights`], [`Policy`], [`PlanOption`], [`Decision`],
+//!   [`Verdict`], [`DecideBody`]: see each constructor.
+//!
+//! A refusal has the shape `<site>: <what is wrong> (<key>=<value>, ...)`;
+//! decoding names the byte offset.
+//!
+//! # The canonical encoding
+//!
+//! Integers are fixed width little-endian; an `f64` is its IEEE-754 bits as
+//! `u64`; a `digest` is 32 raw bytes; an enum is one tag byte and tag 0 is
+//! never used; an option is `0x01` (absent) or `0x02` followed by the value.
+//!
+//! ```text
+//! receipt  = "om-regulator-receipt" (20 bytes)  version:u16 (=1)
+//!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
+//!            policy:digest  prev:digest  seq:u64  payload
+//! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
+//! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
+//! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
+//!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading
+//! skip     = seq:u64  key:digest  why:u8  drafted:u32  accepted:u32  state
+//!            l_cap:u8  lanes_cap:u8
+//! release  = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
+//! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
+//!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
+//!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
+//!            throttle:opt<state reading rule:u8 caps caps caps caps>
+//! source   = 0x01 drafted:u8 accepted:u8 engine_receipt:digest
+//!          | 0x02 receipt:digest verdict:u8
+//! state    = z:u64  step:u64  dev_scale:u64  mu:opt<u64>
+//! reading  = z_q:i64  kappa_q:i64  status:u8  l_cap:u8  lanes_cap:u8
+//! subject  = 0x01 engine | 0x02 seq:u64 key:digest
+//! action   = 0x01 requests:u16 | 0x02 tokens:u32 | 0x03 keep:u32 spill:u32
+//!          | 0x04 draft_len:u8 lanes:u8
+//! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
+//! caps     = draft:u8 lanes:u8
+//!
+//! policy   = "om-regulator-policy" (19 bytes) version:u16 (=1)
+//!            policy_version:u32  l_base:u8 lanes_base:u8  mode:u8  rule:u8
+//!            max_entries:u32 (1..=1_000_000)
+//!            rho:   0x01 value:i64                        (uncalibrated)
+//!            weights: 0x01 weights_version:u8 (=1) surprise:i64 per_token:i64
+//!                     per_micro:i64 per_page:i64         (uncalibrated)
+//! ```
+//!
+//! No measured duration and no clock value appears anywhere in a body. A
+//! decoder refuses another kind at offset 0, an unknown version, input that
+//! ends inside a field, an unknown tag, a count above its limit, a broken
+//! rule of a checked constructor, and bytes after the last field, each with
+//! the offset of the field. `decode(encode(x)) == x` and
+//! `encode(decode(b)) == b` for every accepted `b`.
+
+use crate::harness::Digest32;
+use crate::OmError;
+use std::fmt;
+
+/// First bytes of a receipt body encoding.
+pub const RECEIPT_MAGIC: &[u8] = b"om-regulator-receipt";
+/// The receipt body encoding version this build writes and reads.
+pub const RECEIPT_VERSION: u16 = 1;
+/// First bytes of a policy encoding.
+pub const POLICY_MAGIC: &[u8] = b"om-regulator-policy";
+/// The policy encoding version this build writes and reads.
+pub const POLICY_VERSION: u16 = 1;
+/// Largest draft chain one verify step may carry, and the largest lane count.
+pub const MAX_DRAFTS: u8 = 16;
+/// Most keys one sequence may be admitted with.
+pub const MAX_KEYS_PER_SEQ: usize = 8;
+/// Most options in one decision.
+pub const MAX_OPTIONS: usize = 16;
+/// Most live (sequence, key) entries a policy may allow.
+pub const MAX_ENTRIES_LIMIT: u32 = 1_000_000;
+/// The longest receipt body (the largest is a decision of 16 options, about
+/// 1.5 KB).
+pub const MAX_BODY_BYTES: usize = 2048;
+/// Lower open bound of `z`: `-ASYM_Z_MAX` (`law.rs:17` of the source).
+pub const Z_LOWER: f64 = -3.0;
+/// Upper open bound of `z`: `ASYM_Z_MAX / PHI^2` (`tests.rs:11` of the source
+/// writes it as this literal).
+pub const Z_UPPER: f64 = 1.145_898_033_750_315_5;
+
+fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
+    OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+// ------------------------------------------------------------------ sinks
+
+/// Where an encoder writes. A `Vec<u8>` is one; `om-regulator` implements it
+/// for a hasher and for a stack buffer so that encoding allocates nothing.
+pub trait ByteSink {
+    fn put(&mut self, bytes: &[u8]);
+}
+
+impl ByteSink for Vec<u8> {
+    fn put(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+
+fn p8<S: ByteSink + ?Sized>(s: &mut S, v: u8) {
+    s.put(&[v]);
+}
+fn p16<S: ByteSink + ?Sized>(s: &mut S, v: u16) {
+    s.put(&v.to_le_bytes());
+}
+fn p32<S: ByteSink + ?Sized>(s: &mut S, v: u32) {
+    s.put(&v.to_le_bytes());
+}
+fn p64<S: ByteSink + ?Sized>(s: &mut S, v: u64) {
+    s.put(&v.to_le_bytes());
+}
+fn pi64<S: ByteSink + ?Sized>(s: &mut S, v: i64) {
+    s.put(&v.to_le_bytes());
+}
+fn pdig<S: ByteSink + ?Sized>(s: &mut S, d: &Digest32) {
+    s.put(&d.0);
+}
+fn popt<S: ByteSink + ?Sized>(s: &mut S, v: Option<u64>) {
+    match v {
+        None => p8(s, 0x01),
+        Some(x) => {
+            p8(s, 0x02);
+            p64(s, x);
+        }
+    }
+}
+
+// ------------------------------------------------------------ tagged enums
+
+macro_rules! tagged {
+    ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $var:ident = $tag:literal),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum $name { $($(#[$vm])* $var),+ }
+        impl $name {
+            /// The encoding tag. Never 0.
+            pub const fn tag(self) -> u8 {
+                match self { $(Self::$var => $tag),+ }
+            }
+            fn from_tag(tag: u8) -> Option<Self> {
+                match tag { $($tag => Some(Self::$var),)+ _ => None }
+            }
+        }
+    };
+}
+
+tagged! {
+    /// The conviction law's definition tag. One variant: the frozen
+    /// `asym_logodds_v1`. A changed constant is a new variant by amendment.
+    ConvDef { AsymLogOddsV1 = 1 }
+}
+tagged! {
+    /// The observation adapter's definition tag (Amendment A1.1).
+    ObsDef { SpecAcceptDevV2 = 1 }
+}
+tagged! {
+    /// The composition rules' definition tag.
+    OpDef { PredOpV2 = 1 }
+}
+tagged! {
+    /// Which kappa instrument a value is (audit V3, Amendment A1.6). Only
+    /// `Conv` is ever a control input; a receipt that names another is
+    /// refused.
+    KappaDef {
+        Conv = 1,
+        /// The text kappa (`lex2`). Never a control input.
+        Text = 2,
+        /// The PAMI/PFAR seam kappa. Never a control input.
+        Seam = 3,
+    }
+}
+tagged! {
+    /// Direction of one observation.
+    Dir { Strain = 1, Recover = 2 }
+}
+tagged! {
+    /// Regulator status, a function of `z` only.
+    Status { Strained = 1, Holding = 2, Charged = 3 }
+}
+tagged! {
+    /// How the regulator is allowed to act (gate G-REG-5).
+    Mode {
+        /// Returns the caller's default, writes no decision receipt.
+        Off = 1,
+        /// Computes everything, writes the receipt, returns the default.
+        Shadow = 2,
+        /// Returns its own choice.
+        Acting = 3,
+    }
+}
+tagged! {
+    /// Which rule maps kappa to the caps (Question Q19).
+    ThrottleRule {
+        /// Amendment A1.5 as written: caps are cut only when the status is
+        /// Strained, by the source's `caps_for`.
+        StrainedBand = 1,
+        /// The source's rule: `caps_for` always, in proportion below 1/2.
+        Proportional = 2,
+    }
+}
+tagged! {
+    /// Why a step produced no observation. The state is unchanged.
+    SkipReason {
+        /// Nothing was drafted.
+        NoDrafts = 1,
+        /// Counts or a receipt outside the contract.
+        EngineError = 2,
+        Cancelled = 3,
+        RollbackFailure = 4,
+        /// An external verifier gave no usable verdict.
+        NoVerdict = 5,
+    }
+}
+tagged! {
+    /// What an external verifier decided.
+    VerifierVerdict { Pass = 1, Fail = 2 }
+}
+tagged! {
+    /// The four decisions of ONE_MIND.md §5.0 item 1.
+    DecisionPoint {
+        /// Which requests to admit.
+        Admission = 1,
+        /// The step budget.
+        StepBudget = 2,
+        /// Which pages to keep or spill.
+        PageResidency = 3,
+        /// How far to speculate.
+        Speculation = 4,
+    }
+}
+tagged! {
+    /// The version of the free-energy weights' meaning.
+    WeightsVersion { V1 = 1 }
+}
+
+/// The kind of one event, and of one receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EventKind {
+    Admit,
+    Observe,
+    Skip,
+    Release,
+    Decide,
+}
+
+impl EventKind {
+    pub const fn tag(self) -> u8 {
+        match self {
+            EventKind::Admit => 1,
+            EventKind::Observe => 2,
+            EventKind::Skip => 3,
+            EventKind::Release => 4,
+            EventKind::Decide => 5,
+        }
+    }
+}
+
+// --------------------------------------------------------------- primitives
+
+/// A sequence identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeqId(pub u64);
+
+/// A proposer key: 32 bytes, equal to the key the engine uses for its
+/// proposer statistics.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProposerKey(pub [u8; 32]);
+
+impl fmt::Debug for ProposerKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ProposerKey({})", Digest32(self.0))
+    }
+}
+
+/// The version of a policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PolicyVersion(pub u32);
+
+/// Raw Q32.31 fixed point: the value is `raw / 2^31`. Arithmetic is in
+/// `om-regulator`; this is the data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(transparent)]
+pub struct Q32_31(pub i64);
+
+impl Q32_31 {
+    pub const ZERO: Self = Self(0);
+    pub const ONE: Self = Self(1i64 << 31);
+    pub const HALF: Self = Self(1i64 << 30);
+
+    /// Report only. A control decision never reads this.
+    pub fn to_f64(self) -> f64 {
+        (self.0 as f64) / 2_147_483_648.0
+    }
+}
+
+/// A parameter and what is known about it. There is no `Measured` variant
+/// yet: nothing measures these, so nothing can read one as measured
+/// (Amendment A1.4, PR-REG-1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Calibration<T> {
+    /// Inherited or chosen, never calibrated for this domain.
+    Uncalibrated { value: T },
+}
+
+impl<T: Copy> Calibration<T> {
+    /// The value, under its label: the name says what it is.
+    pub fn value_uncalibrated(&self) -> T {
+        match self {
+            Calibration::Uncalibrated { value } => *value,
+        }
+    }
+}
+
+// ------------------------------------------------------------ conviction state
+
+/// The state of the conviction law for one key. The fields are private: the
+/// only ways to get one are [`ConvState::FRESH`], [`ConvState::new`] and
+/// decoding, and `new` refuses a `z` outside the open interval, so kappa's
+/// open interval is a property of the type (audit L1, gate G-REG-1).
+///
+/// ```compile_fail,E0451
+/// use om_ir::regulator::ConvState;
+/// fn planted() -> ConvState {
+///     ConvState { z: 50.0, step: 0, dev_scale: 0.0 }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct ConvState {
+    z: f64,
+    step: u64,
+    dev_scale: f64,
+}
+
+impl ConvState {
+    /// Fresh neutral state (`z = 0`, nothing observed).
+    pub const FRESH: ConvState = ConvState {
+        z: 0.0,
+        step: 0,
+        dev_scale: 0.0,
+    };
+
+    /// Refuses a non-finite `z`, a `z` not strictly inside
+    /// ([`Z_LOWER`], [`Z_UPPER`]), and a scale that is not finite or is
+    /// negative.
+    pub fn new(z: f64, step: u64, dev_scale: f64) -> Result<ConvState, OmError> {
+        if !z.is_finite() || z <= Z_LOWER || z >= Z_UPPER {
+            return Err(refuse(
+                "regulator.state",
+                "z is not strictly inside the open interval",
+                format!(
+                    "z_bits={:#018x}, lower={Z_LOWER}, upper={Z_UPPER}",
+                    z.to_bits()
+                ),
+            ));
+        }
+        if !dev_scale.is_finite() || dev_scale.is_sign_negative() {
+            return Err(refuse(
+                "regulator.state",
+                "the deviation scale is not a finite non-negative number",
+                format!("dev_scale_bits={:#018x}", dev_scale.to_bits()),
+            ));
+        }
+        Ok(ConvState { z, step, dev_scale })
+    }
+
+    pub fn z(&self) -> f64 {
+        self.z
+    }
+    /// Law steps taken (the first observation of a key takes none).
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+    /// The Wilder mean of `|e|` (the source calls it `atr`).
+    pub fn dev_scale(&self) -> f64 {
+        self.dev_scale
+    }
+}
+
+impl PartialEq for ConvState {
+    fn eq(&self, other: &Self) -> bool {
+        self.z.to_bits() == other.z.to_bits()
+            && self.step == other.step
+            && self.dev_scale.to_bits() == other.dev_scale.to_bits()
+    }
+}
+impl Eq for ConvState {}
+
+/// The state of one (sequence, key): the law's state and the Wilder level of
+/// the acceptance rate (`None` before the first observation).
+///
+/// ```compile_fail,E0451
+/// use om_ir::regulator::{ConvState, SpecState};
+/// fn planted() -> SpecState {
+///     SpecState { conv: ConvState::FRESH, mu: Some(7.0) }
+/// }
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct SpecState {
+    conv: ConvState,
+    mu: Option<f64>,
+}
+
+impl SpecState {
+    /// State at admission.
+    pub const FRESH: SpecState = SpecState {
+        conv: ConvState::FRESH,
+        mu: None,
+    };
+
+    /// Refuses a level that is not finite or not in `[0, 1]`.
+    pub fn new(conv: ConvState, mu: Option<f64>) -> Result<SpecState, OmError> {
+        if let Some(m) = mu {
+            if !m.is_finite() || !(0.0..=1.0).contains(&m) {
+                return Err(refuse(
+                    "regulator.state",
+                    "the acceptance level is not a finite number in [0, 1]",
+                    format!("mu_bits={:#018x}", m.to_bits()),
+                ));
+            }
+        }
+        Ok(SpecState { conv, mu })
+    }
+
+    pub fn conv(&self) -> &ConvState {
+        &self.conv
+    }
+    pub fn mu(&self) -> Option<f64> {
+        self.mu
+    }
+}
+
+impl PartialEq for SpecState {
+    fn eq(&self, other: &Self) -> bool {
+        self.conv == other.conv && self.mu.map(f64::to_bits) == other.mu.map(f64::to_bits)
+    }
+}
+impl Eq for SpecState {}
+
+/// What one law step used: the weight, direction and prior `z`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LawStep {
+    pub w: f64,
+    pub dir: Dir,
+    pub z_prev: f64,
+}
+
+/// The integer projection of a state: what control reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub z_q: Q32_31,
+    pub kappa_q: Q32_31,
+    pub status: Status,
+    pub l_cap: u8,
+    pub lanes_cap: u8,
+}
+
+/// A pair of small counts: caps, throttles or widenings of draft length and
+/// lanes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub draft: u8,
+    pub lanes: u8,
+}
+
+// ------------------------------------------------------------ observation source
+
+/// Why an observation source could not be built. Each maps to a skip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceError {
+    /// `drafted == 0`: nothing was drafted.
+    NoDrafts,
+    /// Counts outside `0 <= accepted <= drafted <= 16`.
+    InvalidCounts,
+    /// The receipt digest is zero: the reading names no receipt.
+    NoReceipt,
+}
+
+impl SourceError {
+    pub const fn skip_reason(self) -> SkipReason {
+        match self {
+            SourceError::NoDrafts => SkipReason::NoDrafts,
+            SourceError::InvalidCounts | SourceError::NoReceipt => SkipReason::EngineError,
+        }
+    }
+}
+
+/// Engine telemetry of one decode step: counts as integers and the digest of
+/// the engine receipt they were read from. The checks are the source's
+/// (`observe.rs:96-101`) in the same order.
+///
+/// There is no way to build one from a bare ratio or a float: the fields are
+/// private, so only [`EngineTelemetry::new`] (integers and a receipt digest,
+/// checked) makes one (gate G-REG-4).
+///
+/// ```compile_fail,E0451
+/// use om_ir::harness::Digest32;
+/// use om_ir::regulator::EngineTelemetry;
+/// let _ = EngineTelemetry { drafted: 4, accepted: 2, engine_receipt: Digest32([1; 32]) };
+/// ```
+///
+/// ```compile_fail,E0308
+/// use om_ir::harness::Digest32;
+/// use om_ir::regulator::EngineTelemetry;
+/// // A self-reported acceptance rate is not a count.
+/// let _ = EngineTelemetry::new(4, 0.5, Digest32([1; 32]));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EngineTelemetry {
+    drafted: u8,
+    accepted: u8,
+    engine_receipt: Digest32,
+}
+
+impl EngineTelemetry {
+    pub fn new(
+        drafted: u32,
+        accepted: u32,
+        engine_receipt: Digest32,
+    ) -> Result<EngineTelemetry, SourceError> {
+        if drafted > u32::from(MAX_DRAFTS) || accepted > drafted {
+            return Err(SourceError::InvalidCounts);
+        }
+        if drafted == 0 {
+            return Err(SourceError::NoDrafts);
+        }
+        if engine_receipt == Digest32::ZERO {
+            return Err(SourceError::NoReceipt);
+        }
+        Ok(EngineTelemetry {
+            drafted: drafted as u8,
+            accepted: accepted as u8,
+            engine_receipt,
+        })
+    }
+    pub fn drafted(&self) -> u8 {
+        self.drafted
+    }
+    pub fn accepted(&self) -> u8 {
+        self.accepted
+    }
+    pub fn engine_receipt(&self) -> Digest32 {
+        self.engine_receipt
+    }
+}
+
+/// An external verifier's receipt: its digest and a typed verdict.
+///
+/// ```compile_fail,E0451
+/// use om_ir::harness::Digest32;
+/// use om_ir::regulator::{VerifierReceipt, VerifierVerdict};
+/// let _ = VerifierReceipt { receipt: Digest32([1; 32]), verdict: VerifierVerdict::Pass };
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerifierReceipt {
+    receipt: Digest32,
+    verdict: VerifierVerdict,
+}
+
+impl VerifierReceipt {
+    pub fn new(
+        receipt: Digest32,
+        verdict: VerifierVerdict,
+    ) -> Result<VerifierReceipt, SourceError> {
+        if receipt == Digest32::ZERO {
+            return Err(SourceError::NoReceipt);
+        }
+        Ok(VerifierReceipt { receipt, verdict })
+    }
+    pub fn receipt(&self) -> Digest32 {
+        self.receipt
+    }
+    pub fn verdict(&self) -> VerifierVerdict {
+        self.verdict
+    }
+}
+
+/// Where an observation came from (gate G-REG-4). Closed: nothing else can
+/// change confidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObservationSource {
+    EngineTelemetry(EngineTelemetry),
+    VerifierReceipt(VerifierReceipt),
+}
+
+impl ObservationSource {
+    /// The `(drafted, accepted)` pair the law reads. A verifier verdict is
+    /// one verified trial: Pass is `(1, 1)` and Fail is `(1, 0)`. That
+    /// mapping is this crate's, not the source's or the amendment's, and is
+    /// uncalibrated.
+    pub fn counts(&self) -> (u8, u8) {
+        match self {
+            ObservationSource::EngineTelemetry(t) => (t.drafted, t.accepted),
+            ObservationSource::VerifierReceipt(v) => match v.verdict {
+                VerifierVerdict::Pass => (1, 1),
+                VerifierVerdict::Fail => (1, 0),
+            },
+        }
+    }
+}
+
+// ----------------------------------------------------------------- policy
+
+/// Frozen per policy version: no high-water ratchet (audit Q4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bases {
+    l_base: u8,
+    lanes_base: u8,
+}
+
+impl Bases {
+    /// `l_base` in `1..=16` (the source's rule, and law L2 needs at least 1)
+    /// and `lanes_base` in `0..=16`.
+    pub fn new(l_base: u8, lanes_base: u8) -> Result<Bases, OmError> {
+        if l_base == 0 || l_base > MAX_DRAFTS {
+            return Err(refuse(
+                "regulator.bases",
+                "l_base is outside 1..=16",
+                format!("l_base={l_base}"),
+            ));
+        }
+        if lanes_base > MAX_DRAFTS {
+            return Err(refuse(
+                "regulator.bases",
+                "lanes_base is above 16",
+                format!("lanes_base={lanes_base}"),
+            ));
+        }
+        Ok(Bases { l_base, lanes_base })
+    }
+    pub fn l_base(&self) -> u8 {
+        self.l_base
+    }
+    pub fn lanes_base(&self) -> u8 {
+        self.lanes_base
+    }
+}
+
+/// The weights of F, in Q32.31 per unit: the value of one unit of each term.
+/// Named, versioned and uncalibrated: no measurement produced them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Weights {
+    version: WeightsVersion,
+    surprise: Q32_31,
+    per_token: Q32_31,
+    per_micro: Q32_31,
+    per_page: Q32_31,
+}
+
+impl Weights {
+    /// Every weight must be at least zero.
+    pub fn new(
+        surprise: Q32_31,
+        per_token: Q32_31,
+        per_micro: Q32_31,
+        per_page: Q32_31,
+    ) -> Result<Weights, OmError> {
+        for (name, w) in [
+            ("surprise", surprise),
+            ("per_token", per_token),
+            ("per_micro", per_micro),
+            ("per_page", per_page),
+        ] {
+            if w.0 < 0 {
+                return Err(refuse(
+                    "regulator.weights",
+                    "a weight is negative",
+                    format!("weight={name}, raw={}", w.0),
+                ));
+            }
+        }
+        Ok(Weights {
+            version: WeightsVersion::V1,
+            surprise,
+            per_token,
+            per_micro,
+            per_page,
+        })
+    }
+    pub fn version(&self) -> WeightsVersion {
+        self.version
+    }
+    pub fn surprise(&self) -> Q32_31 {
+        self.surprise
+    }
+    pub fn per_token(&self) -> Q32_31 {
+        self.per_token
+    }
+    pub fn per_micro(&self) -> Q32_31 {
+        self.per_micro
+    }
+    pub fn per_page(&self) -> Q32_31 {
+        self.per_page
+    }
+}
+
+/// Everything the regulator is configured with. There is no default: the
+/// caller states every value, and the weights and rho carry their
+/// [`Calibration`] state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    version: PolicyVersion,
+    bases: Bases,
+    mode: Mode,
+    rule: ThrottleRule,
+    max_entries: u32,
+    rho: Calibration<Q32_31>,
+    weights: Calibration<Weights>,
+}
+
+impl Policy {
+    /// Refuses `max_entries` outside `1..=1_000_000` and a rho outside the
+    /// open interval (0, 1). Rho is recorded, never read by the law: the
+    /// frozen constant is the law's (PR-REG-1).
+    pub fn new(
+        version: PolicyVersion,
+        bases: Bases,
+        mode: Mode,
+        rule: ThrottleRule,
+        max_entries: u32,
+        rho: Calibration<Q32_31>,
+        weights: Calibration<Weights>,
+    ) -> Result<Policy, OmError> {
+        if max_entries == 0 || max_entries > MAX_ENTRIES_LIMIT {
+            return Err(refuse(
+                "regulator.policy",
+                "max_entries is outside 1..=1000000",
+                format!("max_entries={max_entries}"),
+            ));
+        }
+        let r = rho.value_uncalibrated();
+        if r.0 <= 0 || r.0 >= Q32_31::ONE.0 {
+            return Err(refuse(
+                "regulator.policy",
+                "rho is not strictly between 0 and 1",
+                format!("rho_raw={}", r.0),
+            ));
+        }
+        Ok(Policy {
+            version,
+            bases,
+            mode,
+            rule,
+            max_entries,
+            rho,
+            weights,
+        })
+    }
+    pub fn version(&self) -> PolicyVersion {
+        self.version
+    }
+    pub fn bases(&self) -> Bases {
+        self.bases
+    }
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn rule(&self) -> ThrottleRule {
+        self.rule
+    }
+    pub fn max_entries(&self) -> u32 {
+        self.max_entries
+    }
+    pub fn rho(&self) -> Calibration<Q32_31> {
+        self.rho
+    }
+    pub fn weights(&self) -> Calibration<Weights> {
+        self.weights
+    }
+
+    /// The canonical encoding (the `policy` production above).
+    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(POLICY_MAGIC);
+        p16(s, POLICY_VERSION);
+        p32(s, self.version.0);
+        p8(s, self.bases.l_base);
+        p8(s, self.bases.lanes_base);
+        p8(s, self.mode.tag());
+        p8(s, self.rule.tag());
+        p32(s, self.max_entries);
+        let Calibration::Uncalibrated { value: rho } = self.rho;
+        p8(s, 0x01);
+        pi64(s, rho.0);
+        let Calibration::Uncalibrated { value: w } = self.weights;
+        p8(s, 0x01);
+        p8(s, w.version.tag());
+        pi64(s, w.surprise.0);
+        pi64(s, w.per_token.0);
+        pi64(s, w.per_micro.0);
+        pi64(s, w.per_page.0);
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// Reads a policy back through [`Policy::new`]. `base` is the offset of
+    /// `bytes[0]` in the stream that holds it.
+    pub fn decode(bytes: &[u8], base: usize) -> Result<Policy, OmError> {
+        let mut r = Reader::new(bytes, base);
+        r.header(POLICY_MAGIC, POLICY_VERSION, "policy")?;
+        let version = PolicyVersion(r.u32("policy version")?);
+        let l_base = r.u8("l_base")?;
+        let lanes_base = r.u8("lanes_base")?;
+        let at = r.at();
+        let bases = Bases::new(l_base, lanes_base).map_err(|e| r.wrap(at, e))?;
+        let mode = r.tagged::<Mode>("mode")?;
+        let rule = r.tagged::<ThrottleRule>("throttle rule")?;
+        let at = r.at();
+        let max_entries = r.u32("max_entries")?;
+        let rho_at = r.at();
+        r.expect_tag(0x01, "rho calibration")?;
+        let rho = Calibration::Uncalibrated {
+            value: Q32_31(r.i64("rho")?),
+        };
+        r.expect_tag(0x01, "weights calibration")?;
+        let wv = r.tagged::<WeightsVersion>("weights version")?;
+        let wat = r.at();
+        let weights = Weights::new(
+            Q32_31(r.i64("surprise weight")?),
+            Q32_31(r.i64("token weight")?),
+            Q32_31(r.i64("microsecond weight")?),
+            Q32_31(r.i64("page weight")?),
+        )
+        .map_err(|e| r.wrap(wat, e))?;
+        debug_assert_eq!(wv, weights.version);
+        r.finish("policy")?;
+        let _ = rho_at;
+        Policy::new(
+            version,
+            bases,
+            mode,
+            rule,
+            max_entries,
+            rho,
+            Calibration::Uncalibrated { value: weights },
+        )
+        .map_err(|e| r.wrap(at, e))
+    }
+}
+
+// ------------------------------------------------------------ decisions
+
+/// What one option does. Each variant belongs to exactly one
+/// [`DecisionPoint`]; every one is an exact plan (ONE_MIND.md §5.0 item 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanAction {
+    /// Admit this many waiting requests.
+    Admit { requests: u16 },
+    /// Give the step this many tokens.
+    StepBudget { tokens: u32 },
+    /// Keep this many pages resident and spill that many.
+    Pages { keep: u32, spill: u32 },
+    /// Speculate this many draft tokens on this many lanes. Both at most 16.
+    Speculate { draft_len: u8, lanes: u8 },
+}
+
+impl PlanAction {
+    pub const fn point(&self) -> DecisionPoint {
+        match self {
+            PlanAction::Admit { .. } => DecisionPoint::Admission,
+            PlanAction::StepBudget { .. } => DecisionPoint::StepBudget,
+            PlanAction::Pages { .. } => DecisionPoint::PageResidency,
+            PlanAction::Speculate { .. } => DecisionPoint::Speculation,
+        }
+    }
+
+    fn check(&self) -> Result<(), OmError> {
+        if let PlanAction::Speculate { draft_len, lanes } = self {
+            if *draft_len > MAX_DRAFTS || *lanes > MAX_DRAFTS {
+                return Err(refuse(
+                    "regulator.option",
+                    "a speculation option is above 16 draft tokens or 16 lanes",
+                    format!("draft_len={draft_len}, lanes={lanes}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Typed integer cost terms of one option, supplied by the caller from
+/// measurement. Nothing here is a clock reading of the regulator's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanCost {
+    pub expected_tokens: u64,
+    pub expected_micros: u64,
+    pub pages: u32,
+    /// Expected surprise, Q32.31, not negative.
+    pub predicted_error: Q32_31,
+}
+
+/// One option of a decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanOption {
+    action: PlanAction,
+    cost: PlanCost,
+}
+
+impl PlanOption {
+    /// Refuses a speculation option above 16 and a negative predicted error.
+    pub fn new(action: PlanAction, cost: PlanCost) -> Result<PlanOption, OmError> {
+        action.check()?;
+        if cost.predicted_error.0 < 0 {
+            return Err(refuse(
+                "regulator.option",
+                "the predicted error is negative",
+                format!("predicted_error_raw={}", cost.predicted_error.0),
+            ));
+        }
+        Ok(PlanOption { action, cost })
+    }
+    pub fn action(&self) -> PlanAction {
+        self.action
+    }
+    pub fn cost(&self) -> PlanCost {
+        self.cost
+    }
+}
+
+/// A decision point, a non-empty bounded list of enumerated options that
+/// belong to it, and the index of the caller's default. Fields are private;
+/// the only constructors are [`Decision::new`] and decoding.
+#[derive(Clone, Copy, Debug)]
+pub struct Decision {
+    point: DecisionPoint,
+    len: u8,
+    default: u8,
+    options: [PlanOption; MAX_OPTIONS],
+}
+
+impl Decision {
+    /// Refuses no option, more than 16, an option of another point, two equal
+    /// actions, and a default index past the end.
+    pub fn new(
+        point: DecisionPoint,
+        options: &[PlanOption],
+        default: usize,
+    ) -> Result<Decision, OmError> {
+        if options.is_empty() || options.len() > MAX_OPTIONS {
+            return Err(refuse(
+                "regulator.decision",
+                "a decision needs 1 to 16 options",
+                format!("count={}, max={MAX_OPTIONS}", options.len()),
+            ));
+        }
+        for (i, o) in options.iter().enumerate() {
+            if o.action.point() != point {
+                return Err(refuse(
+                    "regulator.decision",
+                    "an option belongs to another decision point",
+                    format!(
+                        "option={i}, point={point:?}, option_point={:?}",
+                        o.action.point()
+                    ),
+                ));
+            }
+            if options[..i].iter().any(|p| p.action == o.action) {
+                return Err(refuse(
+                    "regulator.decision",
+                    "two options have the same action",
+                    format!("option={i}"),
+                ));
+            }
+        }
+        if default >= options.len() {
+            return Err(refuse(
+                "regulator.decision",
+                "the default index is past the options",
+                format!("default={default}, count={}", options.len()),
+            ));
+        }
+        let mut arr = [options[0]; MAX_OPTIONS];
+        arr[..options.len()].copy_from_slice(options);
+        Ok(Decision {
+            point,
+            len: options.len() as u8,
+            default: default as u8,
+            options: arr,
+        })
+    }
+    pub fn point(&self) -> DecisionPoint {
+        self.point
+    }
+    pub fn options(&self) -> &[PlanOption] {
+        &self.options[..self.len as usize]
+    }
+    pub fn default_index(&self) -> usize {
+        self.default as usize
+    }
+}
+
+impl PartialEq for Decision {
+    fn eq(&self, other: &Self) -> bool {
+        self.point == other.point
+            && self.default == other.default
+            && self.options() == other.options()
+    }
+}
+impl Eq for Decision {}
+
+/// F of one option, in Q32.31 raw units, by term. There is no kappa field:
+/// kappa is state, never a term of F (Amendment A1.2), so the sum cannot
+/// include it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreeEnergyTerms {
+    /// Weighted expected surprise.
+    pub surprise: i64,
+    /// Weighted expected tokens.
+    pub tokens: i64,
+    /// Weighted expected microseconds.
+    pub micros: i64,
+    /// Weighted pages.
+    pub pages: i64,
+    /// The sum of the four.
+    pub total: i64,
+}
+
+impl FreeEnergyTerms {
+    fn check(&self) -> Result<(), OmError> {
+        let sum = self
+            .surprise
+            .checked_add(self.tokens)
+            .and_then(|x| x.checked_add(self.micros))
+            .and_then(|x| x.checked_add(self.pages));
+        if sum != Some(self.total) {
+            return Err(refuse(
+                "regulator.terms",
+                "the total is not the sum of the terms",
+                format!("total={}", self.total),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The terms of one option and whether the throttle admits it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionTerms {
+    pub admissible: bool,
+    pub terms: FreeEnergyTerms,
+}
+
+const NO_TERMS: OptionTerms = OptionTerms {
+    admissible: false,
+    terms: FreeEnergyTerms {
+        surprise: 0,
+        tokens: 0,
+        micros: 0,
+        pages: 0,
+        total: 0,
+    },
+};
+
+/// What a decision returns. It can only name one of the options of the
+/// decision it was built for, and its mode fixes what it may name: Off and
+/// Shadow name the default, Acting names what the regulator proposed.
+#[derive(Clone, Copy, Debug)]
+pub struct Verdict {
+    chosen: u8,
+    proposed: Option<u8>,
+    mode: Mode,
+    len: u8,
+    terms: [OptionTerms; MAX_OPTIONS],
+}
+
+impl Verdict {
+    /// `chosen` is what the caller must use. `proposed` is the lowest-F
+    /// admissible option (ties to the lowest index), `None` when no option is
+    /// admissible or in Off, where nothing is computed. `terms` has one entry
+    /// per option, or none in Off.
+    pub fn new(
+        decision: &Decision,
+        mode: Mode,
+        chosen: usize,
+        proposed: Option<usize>,
+        terms: &[OptionTerms],
+    ) -> Result<Verdict, OmError> {
+        let n = decision.options().len();
+        let site = "regulator.verdict";
+        if chosen >= n || proposed.is_some_and(|p| p >= n) {
+            return Err(refuse(
+                site,
+                "the verdict names an option that the decision does not have",
+                format!("chosen={chosen}, proposed={proposed:?}, count={n}"),
+            ));
+        }
+        let want_terms = if mode == Mode::Off { 0 } else { n };
+        if terms.len() != want_terms {
+            return Err(refuse(
+                site,
+                "the verdict does not hold one term set per option",
+                format!("terms={}, expected={want_terms}", terms.len()),
+            ));
+        }
+        for t in terms {
+            t.terms.check()?;
+        }
+        match mode {
+            Mode::Off | Mode::Shadow => {
+                if chosen != decision.default_index() {
+                    return Err(refuse(
+                        site,
+                        "Off and Shadow must return the caller's default",
+                        format!(
+                            "mode={mode:?}, chosen={chosen}, default={}",
+                            decision.default_index()
+                        ),
+                    ));
+                }
+                if mode == Mode::Off && proposed.is_some() {
+                    return Err(refuse(
+                        site,
+                        "Off proposes nothing",
+                        format!("proposed={proposed:?}"),
+                    ));
+                }
+            }
+            Mode::Acting => {
+                if proposed != Some(chosen) {
+                    return Err(refuse(
+                        site,
+                        "Acting must return what it proposed",
+                        format!("chosen={chosen}, proposed={proposed:?}"),
+                    ));
+                }
+                if !terms[chosen].admissible {
+                    return Err(refuse(
+                        site,
+                        "Acting chose an option the throttle does not admit",
+                        format!("chosen={chosen}"),
+                    ));
+                }
+            }
+        }
+        let mut arr = [NO_TERMS; MAX_OPTIONS];
+        arr[..terms.len()].copy_from_slice(terms);
+        Ok(Verdict {
+            chosen: chosen as u8,
+            proposed: proposed.map(|p| p as u8),
+            mode,
+            len: terms.len() as u8,
+            terms: arr,
+        })
+    }
+    /// The option the caller must use.
+    pub fn chosen(&self) -> usize {
+        self.chosen as usize
+    }
+    /// What the regulator would choose.
+    pub fn proposed(&self) -> Option<usize> {
+        self.proposed.map(usize::from)
+    }
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+    pub fn terms(&self) -> &[OptionTerms] {
+        &self.terms[..self.len as usize]
+    }
+}
+
+impl PartialEq for Verdict {
+    fn eq(&self, other: &Self) -> bool {
+        self.chosen == other.chosen
+            && self.proposed == other.proposed
+            && self.mode == other.mode
+            && self.terms() == other.terms()
+    }
+}
+impl Eq for Verdict {}
+
+// ---------------------------------------------------------------- bodies
+
+/// A non-empty ascending list of at most 8 distinct keys.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyList {
+    len: u8,
+    keys: [ProposerKey; MAX_KEYS_PER_SEQ],
+}
+
+impl KeyList {
+    /// Refuses none, more than 8, and keys not strictly ascending: one set
+    /// has one byte string.
+    pub fn new(keys: &[ProposerKey]) -> Result<KeyList, OmError> {
+        if keys.is_empty() || keys.len() > MAX_KEYS_PER_SEQ {
+            return Err(refuse(
+                "regulator.keys",
+                "a sequence needs 1 to 8 keys",
+                format!("count={}, max={MAX_KEYS_PER_SEQ}", keys.len()),
+            ));
+        }
+        for i in 1..keys.len() {
+            if keys[i] <= keys[i - 1] {
+                return Err(refuse(
+                    "regulator.keys",
+                    "keys are not strictly ascending",
+                    format!("index={i}"),
+                ));
+            }
+        }
+        let mut arr = [keys[0]; MAX_KEYS_PER_SEQ];
+        arr[..keys.len()].copy_from_slice(keys);
+        Ok(KeyList {
+            len: keys.len() as u8,
+            keys: arr,
+        })
+    }
+    pub fn keys(&self) -> &[ProposerKey] {
+        &self.keys[..self.len as usize]
+    }
+}
+
+impl PartialEq for KeyList {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys() == other.keys()
+    }
+}
+impl Eq for KeyList {}
+
+/// What a decision is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Subject {
+    /// The engine as a whole.
+    Engine,
+    /// One stream: its kappa state is the throttle's input.
+    Stream { seq: SeqId, key: ProposerKey },
+}
+
+/// What the throttle read and did in a speculation decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThrottleRecord {
+    pub state: SpecState,
+    pub reading: Reading,
+    pub rule: ThrottleRule,
+    /// The caps of the rule "cut only on the Strained band".
+    pub caps_band: Caps,
+    /// The caps of the rule "in proportion below 1/2".
+    pub caps_proportional: Caps,
+    /// The caps after the rule in force and the widening.
+    pub caps_used: Caps,
+    /// The widening applied. Always zero while no drift estimator exists
+    /// (`H-REGULATOR-01`).
+    pub widening: Caps,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdmitBody {
+    pub seq: SeqId,
+    pub keys: KeyList,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObserveBody {
+    pub seq: SeqId,
+    pub key: ProposerKey,
+    pub source: ObservationSource,
+    /// The state after this observation.
+    pub state: SpecState,
+    /// The acceptance rate.
+    pub q: f64,
+    /// The level before; `None` on the first observation.
+    pub mu_prev: Option<f64>,
+    /// The prediction error; `None` on the first observation.
+    pub e: Option<f64>,
+    /// The law step taken; `None` on the first observation.
+    pub law: Option<LawStep>,
+    pub reading: Reading,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkipBody {
+    pub seq: SeqId,
+    pub key: ProposerKey,
+    pub why: SkipReason,
+    pub drafted: u32,
+    pub accepted: u32,
+    /// The state, unchanged by the skip.
+    pub state: SpecState,
+    pub l_cap: u8,
+    pub lanes_cap: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReleaseBody {
+    pub seq: SeqId,
+    /// The keys that were removed.
+    pub keys: KeyList,
+}
+
+/// One decision as recorded: the decision, what the verdict returned and
+/// would have chosen, F by option, and the throttle's reading for a
+/// speculation decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecideBody {
+    subject: Subject,
+    decision: Decision,
+    verdict: Verdict,
+    throttle: Option<ThrottleRecord>,
+}
+
+impl DecideBody {
+    /// Refuses an Off verdict (Off writes no receipt), a verdict built for
+    /// another decision size, a throttle record on a decision that is not a
+    /// speculation one and the lack of one on a speculation decision, and a
+    /// speculation decision about no stream.
+    pub fn new(
+        subject: Subject,
+        decision: Decision,
+        verdict: Verdict,
+        throttle: Option<ThrottleRecord>,
+    ) -> Result<DecideBody, OmError> {
+        let site = "regulator.decide";
+        if verdict.mode() == Mode::Off {
+            return Err(refuse(site, "Off writes no decision receipt", "mode=Off"));
+        }
+        if verdict.terms().len() != decision.options().len() {
+            return Err(refuse(
+                site,
+                "the verdict is not for this decision",
+                format!(
+                    "terms={}, options={}",
+                    verdict.terms().len(),
+                    decision.options().len()
+                ),
+            ));
+        }
+        if verdict.chosen() >= decision.options().len() {
+            return Err(refuse(
+                site,
+                "the verdict names a missing option",
+                format!("chosen={}", verdict.chosen()),
+            ));
+        }
+        let speculation = decision.point() == DecisionPoint::Speculation;
+        if speculation != throttle.is_some() {
+            return Err(refuse(
+                site,
+                "a throttle record belongs to speculation decisions and only to them",
+                format!(
+                    "point={:?}, throttle={}",
+                    decision.point(),
+                    throttle.is_some()
+                ),
+            ));
+        }
+        if speculation && !matches!(subject, Subject::Stream { .. }) {
+            return Err(refuse(
+                site,
+                "a speculation decision is about one stream",
+                "subject=Engine",
+            ));
+        }
+        Ok(DecideBody {
+            subject,
+            decision,
+            verdict,
+            throttle,
+        })
+    }
+    pub fn subject(&self) -> Subject {
+        self.subject
+    }
+    pub fn decision(&self) -> &Decision {
+        &self.decision
+    }
+    pub fn verdict(&self) -> &Verdict {
+        &self.verdict
+    }
+    pub fn throttle(&self) -> Option<&ThrottleRecord> {
+        self.throttle.as_ref()
+    }
+}
+
+/// The event a receipt records.
+// Boxing the large variant would put the heap on the hot path of decide
+// (gate G-REG-3): bodies are fixed-size values on purpose.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EventBody {
+    Admit(AdmitBody),
+    Observe(ObserveBody),
+    Skip(SkipBody),
+    Release(ReleaseBody),
+    Decide(DecideBody),
+}
+
+impl EventBody {
+    pub fn kind(&self) -> EventKind {
+        match self {
+            EventBody::Admit(_) => EventKind::Admit,
+            EventBody::Observe(_) => EventKind::Observe,
+            EventBody::Skip(_) => EventKind::Skip,
+            EventBody::Release(_) => EventKind::Release,
+            EventBody::Decide(_) => EventKind::Decide,
+        }
+    }
+}
+
+/// Everything a receipt says. Plain data; the sealed `Receipt` that wraps it
+/// in `om-regulator` is what only a regulator can mint. It holds the tags as
+/// closed enums, the digest of the policy (so the bases, the weights and the
+/// mode are bound), the previous receipt's digest and a sequence number. It
+/// holds no measured duration and no clock value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReceiptBody {
+    pub conv_def: ConvDef,
+    pub obs_def: ObsDef,
+    pub op_def: OpDef,
+    pub kappa_def: KappaDef,
+    /// The digest of the policy's canonical encoding.
+    pub policy: Digest32,
+    /// The digest of the previous receipt, zero for the first.
+    pub prev: Digest32,
+    /// 0 for the first receipt of a log, then consecutive.
+    pub seq: u64,
+    pub event: EventBody,
+}
+
+fn put_state<S: ByteSink + ?Sized>(s: &mut S, st: &SpecState) {
+    p64(s, st.conv.z.to_bits());
+    p64(s, st.conv.step);
+    p64(s, st.conv.dev_scale.to_bits());
+    popt(s, st.mu.map(f64::to_bits));
+}
+
+fn put_reading<S: ByteSink + ?Sized>(s: &mut S, r: &Reading) {
+    pi64(s, r.z_q.0);
+    pi64(s, r.kappa_q.0);
+    p8(s, r.status.tag());
+    p8(s, r.l_cap);
+    p8(s, r.lanes_cap);
+}
+
+fn put_caps<S: ByteSink + ?Sized>(s: &mut S, c: &Caps) {
+    p8(s, c.draft);
+    p8(s, c.lanes);
+}
+
+fn put_keys<S: ByteSink + ?Sized>(s: &mut S, k: &KeyList) {
+    p8(s, k.len);
+    for key in k.keys() {
+        s.put(&key.0);
+    }
+}
+
+fn put_source<S: ByteSink + ?Sized>(s: &mut S, src: &ObservationSource) {
+    match src {
+        ObservationSource::EngineTelemetry(t) => {
+            p8(s, 0x01);
+            p8(s, t.drafted);
+            p8(s, t.accepted);
+            pdig(s, &t.engine_receipt);
+        }
+        ObservationSource::VerifierReceipt(v) => {
+            p8(s, 0x02);
+            pdig(s, &v.receipt);
+            p8(s, v.verdict.tag());
+        }
+    }
+}
+
+impl ReceiptBody {
+    /// The canonical encoding (the `receipt` production above). Writes into
+    /// any sink and allocates nothing itself.
+    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(RECEIPT_MAGIC);
+        p16(s, RECEIPT_VERSION);
+        p8(s, self.event.kind().tag());
+        p8(s, self.conv_def.tag());
+        p8(s, self.obs_def.tag());
+        p8(s, self.op_def.tag());
+        p8(s, self.kappa_def.tag());
+        pdig(s, &self.policy);
+        pdig(s, &self.prev);
+        p64(s, self.seq);
+        match &self.event {
+            EventBody::Admit(b) => {
+                p64(s, b.seq.0);
+                put_keys(s, &b.keys);
+            }
+            EventBody::Observe(b) => {
+                p64(s, b.seq.0);
+                s.put(&b.key.0);
+                put_source(s, &b.source);
+                put_state(s, &b.state);
+                p64(s, b.q.to_bits());
+                popt(s, b.mu_prev.map(f64::to_bits));
+                popt(s, b.e.map(f64::to_bits));
+                match &b.law {
+                    None => p8(s, 0x01),
+                    Some(l) => {
+                        p8(s, 0x02);
+                        p64(s, l.w.to_bits());
+                        p8(s, l.dir.tag());
+                        p64(s, l.z_prev.to_bits());
+                    }
+                }
+                put_reading(s, &b.reading);
+            }
+            EventBody::Skip(b) => {
+                p64(s, b.seq.0);
+                s.put(&b.key.0);
+                p8(s, b.why.tag());
+                p32(s, b.drafted);
+                p32(s, b.accepted);
+                put_state(s, &b.state);
+                p8(s, b.l_cap);
+                p8(s, b.lanes_cap);
+            }
+            EventBody::Release(b) => {
+                p64(s, b.seq.0);
+                put_keys(s, &b.keys);
+            }
+            EventBody::Decide(b) => {
+                p8(s, b.verdict.mode().tag());
+                p8(s, b.decision.point().tag());
+                match b.subject {
+                    Subject::Engine => p8(s, 0x01),
+                    Subject::Stream { seq, key } => {
+                        p8(s, 0x02);
+                        p64(s, seq.0);
+                        s.put(&key.0);
+                    }
+                }
+                p8(s, b.decision.len);
+                for o in b.decision.options() {
+                    match o.action {
+                        PlanAction::Admit { requests } => {
+                            p8(s, 0x01);
+                            p16(s, requests);
+                        }
+                        PlanAction::StepBudget { tokens } => {
+                            p8(s, 0x02);
+                            p32(s, tokens);
+                        }
+                        PlanAction::Pages { keep, spill } => {
+                            p8(s, 0x03);
+                            p32(s, keep);
+                            p32(s, spill);
+                        }
+                        PlanAction::Speculate { draft_len, lanes } => {
+                            p8(s, 0x04);
+                            p8(s, draft_len);
+                            p8(s, lanes);
+                        }
+                    }
+                    p64(s, o.cost.expected_tokens);
+                    p64(s, o.cost.expected_micros);
+                    p32(s, o.cost.pages);
+                    pi64(s, o.cost.predicted_error.0);
+                }
+                p8(s, b.decision.default);
+                p8(s, b.verdict.chosen);
+                match b.verdict.proposed {
+                    None => p8(s, 0x01),
+                    Some(p) => {
+                        p8(s, 0x02);
+                        p8(s, p);
+                    }
+                }
+                for t in b.verdict.terms() {
+                    p8(s, if t.admissible { 0x02 } else { 0x01 });
+                    pi64(s, t.terms.surprise);
+                    pi64(s, t.terms.tokens);
+                    pi64(s, t.terms.micros);
+                    pi64(s, t.terms.pages);
+                    pi64(s, t.terms.total);
+                }
+                match &b.throttle {
+                    None => p8(s, 0x01),
+                    Some(t) => {
+                        p8(s, 0x02);
+                        put_state(s, &t.state);
+                        put_reading(s, &t.reading);
+                        p8(s, t.rule.tag());
+                        put_caps(s, &t.caps_band);
+                        put_caps(s, &t.caps_proportional);
+                        put_caps(s, &t.caps_used);
+                        put_caps(s, &t.widening);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// Reads a receipt body back through the same checked constructors the
+    /// regulator uses. `base` is the offset of `bytes[0]` in the stream that
+    /// holds it, added to every offset a refusal reports.
+    pub fn decode(bytes: &[u8], base: usize) -> Result<ReceiptBody, OmError> {
+        let mut r = Reader::new(bytes, base);
+        r.header(RECEIPT_MAGIC, RECEIPT_VERSION, "receipt")?;
+        let kind_at = r.at();
+        let kind = r.u8("kind")?;
+        let conv_def = r.tagged::<ConvDef>("conviction definition")?;
+        let obs_def = r.tagged::<ObsDef>("observation definition")?;
+        let op_def = r.tagged::<OpDef>("operator definition")?;
+        let kappa_at = r.at();
+        let kappa_def = r.tagged::<KappaDef>("kappa definition")?;
+        if kappa_def != KappaDef::Conv {
+            return Err(r.refuse_at(
+                kappa_at,
+                "only the conviction kappa is a control input",
+                format!("kappa_def={kappa_def:?}"),
+            ));
+        }
+        let policy = r.digest("policy digest")?;
+        let prev = r.digest("previous receipt digest")?;
+        let seq = r.u64("sequence number")?;
+        let event = match kind {
+            1 => {
+                let seq = SeqId(r.u64("sequence")?);
+                let keys = r.keys()?;
+                EventBody::Admit(AdmitBody { seq, keys })
+            }
+            2 => {
+                let seq = SeqId(r.u64("sequence")?);
+                let key = ProposerKey(r.digest("key")?.0);
+                let source = r.source()?;
+                let state = r.state()?;
+                let q = f64::from_bits(r.u64("q")?);
+                let mu_prev = r.opt_f64("mu_prev")?;
+                let e = r.opt_f64("e")?;
+                let at = r.at();
+                let law = match r.u8("law step flag")? {
+                    0x01 => None,
+                    0x02 => Some(LawStep {
+                        w: f64::from_bits(r.u64("w")?),
+                        dir: r.tagged::<Dir>("direction")?,
+                        z_prev: f64::from_bits(r.u64("z_prev")?),
+                    }),
+                    tag => return Err(r.unknown_tag("law step flag", at, tag)),
+                };
+                let reading = r.reading()?;
+                EventBody::Observe(ObserveBody {
+                    seq,
+                    key,
+                    source,
+                    state,
+                    q,
+                    mu_prev,
+                    e,
+                    law,
+                    reading,
+                })
+            }
+            3 => {
+                let seq = SeqId(r.u64("sequence")?);
+                let key = ProposerKey(r.digest("key")?.0);
+                let why = r.tagged::<SkipReason>("skip reason")?;
+                let drafted = r.u32("drafted")?;
+                let accepted = r.u32("accepted")?;
+                let state = r.state()?;
+                let l_cap = r.u8("l_cap")?;
+                let lanes_cap = r.u8("lanes_cap")?;
+                EventBody::Skip(SkipBody {
+                    seq,
+                    key,
+                    why,
+                    drafted,
+                    accepted,
+                    state,
+                    l_cap,
+                    lanes_cap,
+                })
+            }
+            4 => {
+                let seq = SeqId(r.u64("sequence")?);
+                let keys = r.keys()?;
+                EventBody::Release(ReleaseBody { seq, keys })
+            }
+            5 => EventBody::Decide(r.decide()?),
+            tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
+        };
+        r.finish("receipt")?;
+        Ok(ReceiptBody {
+            conv_def,
+            obs_def,
+            op_def,
+            kappa_def,
+            policy,
+            prev,
+            seq,
+            event,
+        })
+    }
+}
+
+// -------------------------------------------------------------------- read
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    base: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8], base: usize) -> Self {
+        Reader {
+            bytes,
+            pos: 0,
+            base,
+        }
+    }
+
+    fn at(&self) -> usize {
+        self.base + self.pos
+    }
+
+    fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
+        refuse(
+            "regulator.decode",
+            what,
+            format!("offset={offset}, {detail}"),
+        )
+    }
+
+    /// Re-words a constructor's refusal with the offset of the field.
+    fn wrap(&self, offset: usize, cause: OmError) -> OmError {
+        self.refuse_at(
+            offset,
+            "a value breaks a rule",
+            format!("cause=\"{cause}\""),
+        )
+    }
+
+    fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
+        self.refuse_at(
+            offset,
+            &format!("unknown {field} tag"),
+            format!("tag={tag:#04x}"),
+        )
+    }
+
+    fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
+        let available = self.bytes.len() - self.pos;
+        match self
+            .pos
+            .checked_add(n)
+            .and_then(|end| self.bytes.get(self.pos..end))
+        {
+            Some(slice) => {
+                self.pos += n;
+                Ok(slice)
+            }
+            None => Err(self.refuse_at(
+                self.at(),
+                "input ends inside a field",
+                format!("field={field}, needed={n}, available={available}"),
+            )),
+        }
+    }
+
+    fn u8(&mut self, field: &str) -> Result<u8, OmError> {
+        Ok(self.take(1, field)?[0])
+    }
+    fn u16(&mut self, field: &str) -> Result<u16, OmError> {
+        let b = self.take(2, field)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+    fn u32(&mut self, field: &str) -> Result<u32, OmError> {
+        let b = self.take(4, field)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn u64(&mut self, field: &str) -> Result<u64, OmError> {
+        let b = self.take(8, field)?;
+        let mut a = [0u8; 8];
+        a.copy_from_slice(b);
+        Ok(u64::from_le_bytes(a))
+    }
+    fn i64(&mut self, field: &str) -> Result<i64, OmError> {
+        Ok(self.u64(field)? as i64)
+    }
+    fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
+        let b = self.take(32, field)?;
+        let mut a = [0u8; 32];
+        a.copy_from_slice(b);
+        Ok(Digest32(a))
+    }
+
+    fn tagged<T: FromTag>(&mut self, field: &str) -> Result<T, OmError> {
+        let at = self.at();
+        let tag = self.u8(field)?;
+        T::from(tag).ok_or_else(|| self.unknown_tag(field, at, tag))
+    }
+
+    fn expect_tag(&mut self, want: u8, field: &str) -> Result<(), OmError> {
+        let at = self.at();
+        let tag = self.u8(field)?;
+        if tag == want {
+            Ok(())
+        } else {
+            Err(self.unknown_tag(field, at, tag))
+        }
+    }
+
+    fn opt_f64(&mut self, field: &str) -> Result<Option<f64>, OmError> {
+        let at = self.at();
+        match self.u8(field)? {
+            0x01 => Ok(None),
+            0x02 => Ok(Some(f64::from_bits(self.u64(field)?))),
+            tag => Err(self.unknown_tag(field, at, tag)),
+        }
+    }
+
+    fn header(&mut self, magic: &'static [u8], version: u16, kind: &str) -> Result<(), OmError> {
+        let at = self.at();
+        if self.take(magic.len(), "kind tag")? != magic {
+            return Err(self.refuse_at(
+                at,
+                &format!("the input is not a {kind} encoding"),
+                format!("expected={}", String::from_utf8_lossy(magic)),
+            ));
+        }
+        let at = self.at();
+        let found = self.u16("version")?;
+        if found != version {
+            return Err(self.refuse_at(
+                at,
+                &format!("unknown {kind} encoding version"),
+                format!("version={found}, supported={version}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn finish(&self, kind: &str) -> Result<(), OmError> {
+        let extra = self.bytes.len() - self.pos;
+        if extra == 0 {
+            Ok(())
+        } else {
+            Err(self.refuse_at(
+                self.at(),
+                &format!("bytes follow the end of the {kind}"),
+                format!("extra={extra}"),
+            ))
+        }
+    }
+
+    fn keys(&mut self) -> Result<KeyList, OmError> {
+        let at = self.at();
+        let n = self.u8("key count")? as usize;
+        if n == 0 || n > MAX_KEYS_PER_SEQ {
+            return Err(self.refuse_at(
+                at,
+                "a key list needs 1 to 8 keys",
+                format!("count={n}, max={MAX_KEYS_PER_SEQ}"),
+            ));
+        }
+        let mut keys = [ProposerKey([0; 32]); MAX_KEYS_PER_SEQ];
+        for slot in keys.iter_mut().take(n) {
+            *slot = ProposerKey(self.digest("key")?.0);
+        }
+        KeyList::new(&keys[..n]).map_err(|e| self.wrap(at, e))
+    }
+
+    fn state(&mut self) -> Result<SpecState, OmError> {
+        let at = self.at();
+        let z = f64::from_bits(self.u64("z")?);
+        let step = self.u64("step")?;
+        let dev = f64::from_bits(self.u64("dev_scale")?);
+        let mu = self.opt_f64("mu")?;
+        let conv = ConvState::new(z, step, dev).map_err(|e| self.wrap(at, e))?;
+        SpecState::new(conv, mu).map_err(|e| self.wrap(at, e))
+    }
+
+    fn reading(&mut self) -> Result<Reading, OmError> {
+        Ok(Reading {
+            z_q: Q32_31(self.i64("z_q")?),
+            kappa_q: Q32_31(self.i64("kappa_q")?),
+            status: self.tagged::<Status>("status")?,
+            l_cap: self.u8("l_cap")?,
+            lanes_cap: self.u8("lanes_cap")?,
+        })
+    }
+
+    fn caps(&mut self) -> Result<Caps, OmError> {
+        Ok(Caps {
+            draft: self.u8("draft")?,
+            lanes: self.u8("lanes")?,
+        })
+    }
+
+    fn source(&mut self) -> Result<ObservationSource, OmError> {
+        let at = self.at();
+        match self.u8("source tag")? {
+            0x01 => {
+                let drafted = self.u8("drafted")?;
+                let accepted = self.u8("accepted")?;
+                let receipt = self.digest("engine receipt")?;
+                EngineTelemetry::new(u32::from(drafted), u32::from(accepted), receipt)
+                    .map(ObservationSource::EngineTelemetry)
+                    .map_err(|e| {
+                        self.refuse_at(at, "engine telemetry breaks a rule", format!("error={e:?}"))
+                    })
+            }
+            0x02 => {
+                let receipt = self.digest("verifier receipt")?;
+                let verdict = self.tagged::<VerifierVerdict>("verifier verdict")?;
+                VerifierReceipt::new(receipt, verdict)
+                    .map(ObservationSource::VerifierReceipt)
+                    .map_err(|e| {
+                        self.refuse_at(
+                            at,
+                            "a verifier receipt breaks a rule",
+                            format!("error={e:?}"),
+                        )
+                    })
+            }
+            tag => Err(self.unknown_tag("source", at, tag)),
+        }
+    }
+
+    fn decide(&mut self) -> Result<DecideBody, OmError> {
+        let mode_at = self.at();
+        let mode = self.tagged::<Mode>("mode")?;
+        if mode == Mode::Off {
+            return Err(self.refuse_at(mode_at, "Off writes no decision receipt", "mode=Off"));
+        }
+        let point = self.tagged::<DecisionPoint>("decision point")?;
+        let at = self.at();
+        let subject = match self.u8("subject tag")? {
+            0x01 => Subject::Engine,
+            0x02 => Subject::Stream {
+                seq: SeqId(self.u64("sequence")?),
+                key: ProposerKey(self.digest("key")?.0),
+            },
+            tag => return Err(self.unknown_tag("subject", at, tag)),
+        };
+        let at = self.at();
+        let n = self.u8("option count")? as usize;
+        if n == 0 || n > MAX_OPTIONS {
+            return Err(self.refuse_at(
+                at,
+                "a decision needs 1 to 16 options",
+                format!("count={n}, max={MAX_OPTIONS}"),
+            ));
+        }
+        let mut options: Vec<PlanOption> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let at = self.at();
+            let action = match self.u8("action tag")? {
+                0x01 => PlanAction::Admit {
+                    requests: self.u16("requests")?,
+                },
+                0x02 => PlanAction::StepBudget {
+                    tokens: self.u32("tokens")?,
+                },
+                0x03 => PlanAction::Pages {
+                    keep: self.u32("keep")?,
+                    spill: self.u32("spill")?,
+                },
+                0x04 => PlanAction::Speculate {
+                    draft_len: self.u8("draft_len")?,
+                    lanes: self.u8("lanes")?,
+                },
+                tag => return Err(self.unknown_tag("action", at, tag)),
+            };
+            let cost = PlanCost {
+                expected_tokens: self.u64("expected tokens")?,
+                expected_micros: self.u64("expected microseconds")?,
+                pages: self.u32("pages")?,
+                predicted_error: Q32_31(self.i64("predicted error")?),
+            };
+            options.push(PlanOption::new(action, cost).map_err(|e| self.wrap(at, e))?);
+        }
+        let at = self.at();
+        let default = self.u8("default")? as usize;
+        let decision = Decision::new(point, &options, default).map_err(|e| self.wrap(at, e))?;
+        let chosen = self.u8("returned")? as usize;
+        let at = self.at();
+        let proposed = match self.u8("proposed flag")? {
+            0x01 => None,
+            0x02 => Some(self.u8("proposed")? as usize),
+            tag => return Err(self.unknown_tag("proposed flag", at, tag)),
+        };
+        let mut terms = Vec::with_capacity(n);
+        for _ in 0..n {
+            let at = self.at();
+            let admissible = match self.u8("admissible")? {
+                0x01 => false,
+                0x02 => true,
+                tag => return Err(self.unknown_tag("admissible", at, tag)),
+            };
+            terms.push(OptionTerms {
+                admissible,
+                terms: FreeEnergyTerms {
+                    surprise: self.i64("surprise term")?,
+                    tokens: self.i64("token term")?,
+                    micros: self.i64("microsecond term")?,
+                    pages: self.i64("page term")?,
+                    total: self.i64("total")?,
+                },
+            });
+        }
+        let at = self.at();
+        let verdict = Verdict::new(&decision, mode, chosen, proposed, &terms)
+            .map_err(|e| self.wrap(at, e))?;
+        let at = self.at();
+        let throttle = match self.u8("throttle flag")? {
+            0x01 => None,
+            0x02 => Some(ThrottleRecord {
+                state: self.state()?,
+                reading: self.reading()?,
+                rule: self.tagged::<ThrottleRule>("throttle rule")?,
+                caps_band: self.caps()?,
+                caps_proportional: self.caps()?,
+                caps_used: self.caps()?,
+                widening: self.caps()?,
+            }),
+            tag => return Err(self.unknown_tag("throttle flag", at, tag)),
+        };
+        DecideBody::new(subject, decision, verdict, throttle).map_err(|e| self.wrap(mode_at, e))
+    }
+}
+
+trait FromTag: Sized {
+    fn from(tag: u8) -> Option<Self>;
+}
+
+macro_rules! from_tag {
+    ($($t:ty),+) => { $(impl FromTag for $t { fn from(tag: u8) -> Option<Self> { <$t>::from_tag(tag) } })+ };
+}
+from_tag!(
+    ConvDef,
+    ObsDef,
+    OpDef,
+    KappaDef,
+    Dir,
+    Status,
+    Mode,
+    ThrottleRule,
+    SkipReason,
+    VerifierVerdict,
+    DecisionPoint,
+    WeightsVersion
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(n: u8) -> Digest32 {
+        Digest32([n; 32])
+    }
+
+    fn cost(t: u64) -> PlanCost {
+        PlanCost {
+            expected_tokens: t,
+            expected_micros: 2 * t,
+            pages: 1,
+            predicted_error: Q32_31(1 << 20),
+        }
+    }
+
+    fn spec_option(draft: u8, lanes: u8) -> PlanOption {
+        PlanOption::new(
+            PlanAction::Speculate {
+                draft_len: draft,
+                lanes,
+            },
+            cost(u64::from(draft)),
+        )
+        .unwrap()
+    }
+
+    fn weights() -> Weights {
+        Weights::new(Q32_31(5), Q32_31(1), Q32_31(2), Q32_31(3)).unwrap()
+    }
+
+    fn policy() -> Policy {
+        Policy::new(
+            PolicyVersion(7),
+            Bases::new(16, 4).unwrap(),
+            Mode::Shadow,
+            ThrottleRule::StrainedBand,
+            100,
+            Calibration::Uncalibrated {
+                value: Q32_31(214_748_365),
+            },
+            Calibration::Uncalibrated { value: weights() },
+        )
+        .unwrap()
+    }
+
+    fn terms(total: i64, admissible: bool) -> OptionTerms {
+        OptionTerms {
+            admissible,
+            terms: FreeEnergyTerms {
+                surprise: total,
+                tokens: 0,
+                micros: 0,
+                pages: 0,
+                total,
+            },
+        }
+    }
+
+    fn state() -> SpecState {
+        SpecState::new(ConvState::new(-0.3, 4, 0.2).unwrap(), Some(0.5)).unwrap()
+    }
+
+    fn reading() -> Reading {
+        Reading {
+            z_q: Q32_31(-644_245_094),
+            kappa_q: Q32_31(914_000_000),
+            status: Status::Holding,
+            l_cap: 16,
+            lanes_cap: 4,
+        }
+    }
+
+    fn header(event: EventBody, seq: u64) -> ReceiptBody {
+        ReceiptBody {
+            conv_def: ConvDef::AsymLogOddsV1,
+            obs_def: ObsDef::SpecAcceptDevV2,
+            op_def: OpDef::PredOpV2,
+            kappa_def: KappaDef::Conv,
+            policy: d(9),
+            prev: d(8),
+            seq,
+            event,
+        }
+    }
+
+    fn decide_body() -> ReceiptBody {
+        let decision = Decision::new(
+            DecisionPoint::Speculation,
+            &[spec_option(2, 1), spec_option(8, 2), spec_option(16, 4)],
+            1,
+        )
+        .unwrap();
+        let t = [terms(30, true), terms(10, true), terms(10, false)];
+        let verdict = Verdict::new(&decision, Mode::Shadow, 1, Some(1), &t).unwrap();
+        let throttle = ThrottleRecord {
+            state: state(),
+            reading: reading(),
+            rule: ThrottleRule::StrainedBand,
+            caps_band: Caps {
+                draft: 16,
+                lanes: 4,
+            },
+            caps_proportional: Caps {
+                draft: 14,
+                lanes: 4,
+            },
+            caps_used: Caps {
+                draft: 16,
+                lanes: 4,
+            },
+            widening: Caps { draft: 0, lanes: 0 },
+        };
+        let stream = Subject::Stream {
+            seq: SeqId(3),
+            key: ProposerKey([4; 32]),
+        };
+        header(
+            EventBody::Decide(DecideBody::new(stream, decision, verdict, Some(throttle)).unwrap()),
+            5,
+        )
+    }
+
+    fn all_bodies() -> Vec<ReceiptBody> {
+        let keys = KeyList::new(&[ProposerKey([1; 32]), ProposerKey([2; 32])]).unwrap();
+        vec![
+            header(
+                EventBody::Admit(AdmitBody {
+                    seq: SeqId(3),
+                    keys,
+                }),
+                0,
+            ),
+            header(
+                EventBody::Observe(ObserveBody {
+                    seq: SeqId(3),
+                    key: ProposerKey([1; 32]),
+                    source: ObservationSource::EngineTelemetry(
+                        EngineTelemetry::new(4, 3, d(5)).unwrap(),
+                    ),
+                    state: state(),
+                    q: 0.75,
+                    mu_prev: Some(0.5),
+                    e: Some(0.25),
+                    law: Some(LawStep {
+                        w: 0.5,
+                        dir: Dir::Recover,
+                        z_prev: -0.2,
+                    }),
+                    reading: reading(),
+                }),
+                1,
+            ),
+            header(
+                EventBody::Observe(ObserveBody {
+                    seq: SeqId(3),
+                    key: ProposerKey([1; 32]),
+                    source: ObservationSource::VerifierReceipt(
+                        VerifierReceipt::new(d(6), VerifierVerdict::Fail).unwrap(),
+                    ),
+                    state: SpecState::new(ConvState::FRESH, Some(0.0)).unwrap(),
+                    q: 0.0,
+                    mu_prev: None,
+                    e: None,
+                    law: None,
+                    reading: reading(),
+                }),
+                2,
+            ),
+            header(
+                EventBody::Skip(SkipBody {
+                    seq: SeqId(3),
+                    key: ProposerKey([2; 32]),
+                    why: SkipReason::NoDrafts,
+                    drafted: 0,
+                    accepted: 0,
+                    state: SpecState::FRESH,
+                    l_cap: 16,
+                    lanes_cap: 4,
+                }),
+                3,
+            ),
+            header(
+                EventBody::Release(ReleaseBody {
+                    seq: SeqId(3),
+                    keys,
+                }),
+                4,
+            ),
+            decide_body(),
+        ]
+    }
+
+    fn message(e: OmError) -> String {
+        match e {
+            OmError::Refused(t) => t,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_body_round_trips_to_the_same_value_and_the_same_bytes() {
+        for body in all_bodies() {
+            let bytes = body.encode();
+            assert!(bytes.len() <= MAX_BODY_BYTES);
+            let back = ReceiptBody::decode(&bytes, 0).unwrap();
+            assert_eq!(back, body);
+            assert_eq!(back.encode(), bytes);
+        }
+    }
+
+    #[test]
+    fn the_header_is_the_documented_bytes() {
+        let bytes = all_bodies()[0].encode();
+        assert_eq!(&bytes[..20], b"om-regulator-receipt");
+        assert_eq!(&bytes[20..22], &1u16.to_le_bytes());
+        assert_eq!(&bytes[22..27], &[1, 1, 1, 1, 1]);
+        assert_eq!(&bytes[27..59], &[9u8; 32]);
+        assert_eq!(&bytes[59..91], &[8u8; 32]);
+        assert_eq!(&bytes[91..99], &0u64.to_le_bytes());
+    }
+
+    #[test]
+    fn the_largest_decision_fits_the_body_limit() {
+        let options: Vec<PlanOption> = (1..=16).map(|i| spec_option(i, i.min(4))).collect();
+        let decision = Decision::new(DecisionPoint::Speculation, &options, 0).unwrap();
+        let t: Vec<OptionTerms> = (0..16).map(|i| terms(i, true)).collect();
+        let verdict = Verdict::new(&decision, Mode::Acting, 0, Some(0), &t).unwrap();
+        let throttle = ThrottleRecord {
+            state: state(),
+            reading: reading(),
+            rule: ThrottleRule::Proportional,
+            caps_band: Caps { draft: 1, lanes: 1 },
+            caps_proportional: Caps { draft: 1, lanes: 1 },
+            caps_used: Caps { draft: 1, lanes: 1 },
+            widening: Caps { draft: 0, lanes: 0 },
+        };
+        let body = header(
+            EventBody::Decide(
+                DecideBody::new(
+                    Subject::Stream {
+                        seq: SeqId(1),
+                        key: ProposerKey([1; 32]),
+                    },
+                    decision,
+                    verdict,
+                    Some(throttle),
+                )
+                .unwrap(),
+            ),
+            0,
+        );
+        let n = body.encode().len();
+        assert!(n < MAX_BODY_BYTES, "{n}");
+    }
+
+    #[test]
+    fn decoding_refuses_every_truncation_and_every_extra_byte() {
+        for body in all_bodies() {
+            let bytes = body.encode();
+            for cut in 0..bytes.len() {
+                assert!(ReceiptBody::decode(&bytes[..cut], 0).is_err(), "cut={cut}");
+            }
+            let mut more = bytes.clone();
+            more.push(0);
+            let text = message(ReceiptBody::decode(&more, 0).unwrap_err());
+            assert!(text.contains(&format!("offset={}", bytes.len())), "{text}");
+        }
+    }
+
+    #[test]
+    fn decoding_refuses_a_foreign_kind_a_version_and_an_unknown_kind() {
+        let bytes = all_bodies()[0].encode();
+        let mut bad = bytes.clone();
+        bad[0] = b'x';
+        assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=0"));
+        let mut bad = bytes.clone();
+        bad[20] = 2;
+        assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=20"));
+        let mut bad = bytes.clone();
+        bad[22] = 9;
+        assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=22"));
+        let mut bad = bytes;
+        bad[26] = 2;
+        let text = message(ReceiptBody::decode(&bad, 0).unwrap_err());
+        assert!(
+            text.contains("only the conviction kappa") && text.contains("offset=26"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn decoding_refuses_a_state_outside_the_open_interval() {
+        let body = all_bodies()[1];
+        let mut bytes = body.encode();
+        // observe payload: after the 99-byte header: seq 8, key 32, source 1+1+1+32.
+        let state_at = 99 + 8 + 32 + 35;
+        bytes[state_at..state_at + 8].copy_from_slice(&50.0f64.to_bits().to_le_bytes());
+        let text = message(ReceiptBody::decode(&bytes, 0).unwrap_err());
+        assert!(
+            text.contains("z is not strictly inside the open interval"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_state_needs_z_strictly_inside_and_a_sane_scale_and_level() {
+        assert!(ConvState::new(Z_UPPER, 0, 0.0).is_err());
+        assert!(ConvState::new(Z_LOWER, 0, 0.0).is_err());
+        assert!(ConvState::new(f64::NAN, 0, 0.0).is_err());
+        assert!(ConvState::new(0.0, 0, f64::INFINITY).is_err());
+        assert!(ConvState::new(0.0, 0, -0.0).is_err());
+        assert!(ConvState::new(0.0, 0, -1.0).is_err());
+        assert!(ConvState::new(-2.999_999_999_999_997_3, 9, 1e-300).is_ok());
+        let c = ConvState::FRESH;
+        assert!(SpecState::new(c, Some(1.0 + f64::EPSILON)).is_err());
+        assert!(SpecState::new(c, Some(f64::NAN)).is_err());
+        assert!(SpecState::new(c, Some(1.0)).is_ok());
+    }
+
+    #[test]
+    fn state_equality_is_by_bits() {
+        let a = ConvState::new(0.0, 1, 0.0).unwrap();
+        let b = ConvState::new(-0.0, 1, 0.0).unwrap();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn telemetry_refuses_zero_drafted_bad_counts_and_a_missing_receipt() {
+        assert_eq!(EngineTelemetry::new(0, 0, d(1)), Err(SourceError::NoDrafts));
+        assert_eq!(
+            EngineTelemetry::new(3, 4, d(1)),
+            Err(SourceError::InvalidCounts)
+        );
+        assert_eq!(
+            EngineTelemetry::new(17, 1, d(1)),
+            Err(SourceError::InvalidCounts)
+        );
+        assert_eq!(
+            EngineTelemetry::new(0, 1, d(1)),
+            Err(SourceError::InvalidCounts)
+        );
+        assert_eq!(
+            EngineTelemetry::new(4, 2, Digest32::ZERO),
+            Err(SourceError::NoReceipt)
+        );
+        assert!(EngineTelemetry::new(16, 16, d(1)).is_ok());
+        assert_eq!(SourceError::NoDrafts.skip_reason(), SkipReason::NoDrafts);
+        assert_eq!(
+            SourceError::InvalidCounts.skip_reason(),
+            SkipReason::EngineError
+        );
+        assert_eq!(
+            VerifierReceipt::new(Digest32::ZERO, VerifierVerdict::Pass),
+            Err(SourceError::NoReceipt)
+        );
+    }
+
+    #[test]
+    fn a_verifier_verdict_is_one_verified_trial() {
+        let pass = ObservationSource::VerifierReceipt(
+            VerifierReceipt::new(d(1), VerifierVerdict::Pass).unwrap(),
+        );
+        let fail = ObservationSource::VerifierReceipt(
+            VerifierReceipt::new(d(1), VerifierVerdict::Fail).unwrap(),
+        );
+        assert_eq!(pass.counts(), (1, 1));
+        assert_eq!(fail.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_decision_refuses_each_rule_it_states() {
+        let site = "regulator.decision";
+        let a = spec_option(2, 1);
+        let text = message(Decision::new(DecisionPoint::Speculation, &[], 0).unwrap_err());
+        assert!(text.starts_with(site) && text.contains("count=0"), "{text}");
+        let many = vec![a; 17];
+        assert!(Decision::new(DecisionPoint::Speculation, &many, 0).is_err());
+        let text = message(Decision::new(DecisionPoint::Admission, &[a], 0).unwrap_err());
+        assert!(text.contains("another decision point"), "{text}");
+        let text = message(Decision::new(DecisionPoint::Speculation, &[a, a], 0).unwrap_err());
+        assert!(text.contains("same action"), "{text}");
+        let text = message(Decision::new(DecisionPoint::Speculation, &[a], 1).unwrap_err());
+        assert!(text.contains("default=1"), "{text}");
+        assert!(PlanOption::new(
+            PlanAction::Speculate {
+                draft_len: 17,
+                lanes: 1
+            },
+            cost(1)
+        )
+        .is_err());
+        let mut neg = cost(1);
+        neg.predicted_error = Q32_31(-1);
+        assert!(PlanOption::new(PlanAction::StepBudget { tokens: 1 }, neg).is_err());
+    }
+
+    #[test]
+    fn a_verdict_can_only_name_an_option_and_its_mode_fixes_which() {
+        let decision = Decision::new(
+            DecisionPoint::Speculation,
+            &[spec_option(2, 1), spec_option(8, 2)],
+            0,
+        )
+        .unwrap();
+        let t = [terms(5, true), terms(1, true)];
+        assert!(Verdict::new(&decision, Mode::Shadow, 2, Some(1), &t).is_err());
+        assert!(Verdict::new(&decision, Mode::Shadow, 0, Some(2), &t).is_err());
+        assert!(
+            Verdict::new(&decision, Mode::Shadow, 1, Some(1), &t).is_err(),
+            "shadow must return the default"
+        );
+        assert!(Verdict::new(&decision, Mode::Shadow, 0, Some(1), &t).is_ok());
+        assert!(Verdict::new(&decision, Mode::Off, 1, None, &[]).is_err());
+        assert!(Verdict::new(&decision, Mode::Off, 0, Some(1), &[]).is_err());
+        assert!(Verdict::new(&decision, Mode::Off, 0, None, &[]).is_ok());
+        assert!(Verdict::new(&decision, Mode::Acting, 0, Some(1), &t).is_err());
+        assert!(Verdict::new(&decision, Mode::Acting, 1, Some(1), &t).is_ok());
+        let none = [terms(5, false), terms(1, false)];
+        assert!(Verdict::new(&decision, Mode::Acting, 1, Some(1), &none).is_err());
+        assert!(Verdict::new(&decision, Mode::Shadow, 0, Some(1), &t[..1]).is_err());
+        let bad_sum = OptionTerms {
+            admissible: true,
+            terms: FreeEnergyTerms {
+                surprise: 1,
+                tokens: 1,
+                micros: 0,
+                pages: 0,
+                total: 3,
+            },
+        };
+        assert!(Verdict::new(&decision, Mode::Shadow, 0, Some(1), &[bad_sum, t[1]]).is_err());
+    }
+
+    #[test]
+    fn a_decide_body_refuses_off_and_a_misplaced_throttle() {
+        let decision = Decision::new(DecisionPoint::Speculation, &[spec_option(2, 1)], 0).unwrap();
+        let off = Verdict::new(&decision, Mode::Off, 0, None, &[]).unwrap();
+        let stream = Subject::Stream {
+            seq: SeqId(1),
+            key: ProposerKey([1; 32]),
+        };
+        assert!(DecideBody::new(stream, decision, off, None).is_err());
+        let shadow = Verdict::new(&decision, Mode::Shadow, 0, Some(0), &[terms(1, true)]).unwrap();
+        assert!(
+            DecideBody::new(stream, decision, shadow, None).is_err(),
+            "speculation needs a throttle record"
+        );
+        let adm = Decision::new(
+            DecisionPoint::Admission,
+            &[PlanOption::new(PlanAction::Admit { requests: 1 }, cost(1)).unwrap()],
+            0,
+        )
+        .unwrap();
+        let v = Verdict::new(&adm, Mode::Shadow, 0, Some(0), &[terms(1, true)]).unwrap();
+        assert!(DecideBody::new(Subject::Engine, adm, v, None).is_ok());
+    }
+
+    #[test]
+    fn a_key_list_is_ascending_and_bounded() {
+        let k = |n: u8| ProposerKey([n; 32]);
+        assert!(KeyList::new(&[]).is_err());
+        assert!(KeyList::new(&[k(2), k(1)]).is_err());
+        assert!(KeyList::new(&[k(1), k(1)]).is_err());
+        let nine: Vec<ProposerKey> = (1..=9).map(k).collect();
+        assert!(KeyList::new(&nine).is_err());
+        assert!(KeyList::new(&nine[..8]).is_ok());
+    }
+
+    #[test]
+    fn a_policy_round_trips_and_refuses_what_it_states() {
+        let p = policy();
+        let bytes = p.encode();
+        assert_eq!(&bytes[..19], b"om-regulator-policy");
+        assert_eq!(Policy::decode(&bytes, 0).unwrap(), p);
+        assert_eq!(Policy::decode(&bytes, 0).unwrap().encode(), bytes);
+        for cut in 0..bytes.len() {
+            assert!(Policy::decode(&bytes[..cut], 0).is_err());
+        }
+        assert!(Bases::new(0, 1).is_err());
+        assert!(Bases::new(17, 1).is_err());
+        assert!(Bases::new(16, 17).is_err());
+        assert!(Bases::new(16, 0).is_ok());
+        assert!(Weights::new(Q32_31(-1), Q32_31(0), Q32_31(0), Q32_31(0)).is_err());
+        let rho = |r: i64| Calibration::Uncalibrated { value: Q32_31(r) };
+        let w = Calibration::Uncalibrated { value: weights() };
+        let b = Bases::new(4, 2).unwrap();
+        let mk = |max, r| {
+            Policy::new(
+                PolicyVersion(1),
+                b,
+                Mode::Off,
+                ThrottleRule::Proportional,
+                max,
+                rho(r),
+                w,
+            )
+        };
+        assert!(mk(0, 5).is_err());
+        assert!(mk(MAX_ENTRIES_LIMIT + 1, 5).is_err());
+        assert!(mk(1, 0).is_err());
+        assert!(mk(1, Q32_31::ONE.0).is_err());
+        assert!(mk(1, 5).is_ok());
+    }
+
+    #[test]
+    fn calibration_is_labelled_and_has_no_measured_state() {
+        let c = Calibration::Uncalibrated { value: Q32_31(7) };
+        assert_eq!(c.value_uncalibrated(), Q32_31(7));
+        let Calibration::Uncalibrated { value } = c;
+        assert_eq!(value, Q32_31(7));
+    }
+
+    #[test]
+    fn every_tag_is_nonzero_and_unique_within_its_enum() {
+        fn check(tags: &[u8]) {
+            let mut seen = std::collections::BTreeSet::new();
+            for t in tags {
+                assert_ne!(*t, 0);
+                assert!(seen.insert(*t));
+            }
+        }
+        check(&[Mode::Off.tag(), Mode::Shadow.tag(), Mode::Acting.tag()]);
+        check(&[
+            Status::Strained.tag(),
+            Status::Holding.tag(),
+            Status::Charged.tag(),
+        ]);
+        check(&[Dir::Strain.tag(), Dir::Recover.tag()]);
+        check(&[
+            KappaDef::Conv.tag(),
+            KappaDef::Text.tag(),
+            KappaDef::Seam.tag(),
+        ]);
+        check(&[
+            DecisionPoint::Admission.tag(),
+            DecisionPoint::StepBudget.tag(),
+            DecisionPoint::PageResidency.tag(),
+            DecisionPoint::Speculation.tag(),
+        ]);
+        check(&[
+            EventKind::Admit.tag(),
+            EventKind::Observe.tag(),
+            EventKind::Skip.tag(),
+            EventKind::Release.tag(),
+            EventKind::Decide.tag(),
+        ]);
+        assert_eq!(Mode::from_tag(0), None);
+        assert_eq!(Mode::from_tag(4), None);
+    }
+
+    #[test]
+    fn the_decode_offset_is_shifted_by_the_base() {
+        let bytes = all_bodies()[0].encode();
+        let text = message(ReceiptBody::decode(&bytes[..10], 100).unwrap_err());
+        assert!(text.contains("offset=100"), "{text}");
+    }
+}
