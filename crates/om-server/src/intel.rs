@@ -729,6 +729,14 @@ fn covered_line(row: &Covered<'_>) -> String {
                     names.join(", ")
                 );
             }
+            if !none.tied.is_empty() {
+                let names: Vec<&str> = none.tied.iter().map(|v| v.name()).collect();
+                let _ = write!(
+                    line,
+                    "; several variants fit and tied on measured cost: {}",
+                    names.join(", ")
+                );
+            }
             for (variant, why) in &none.set_aside {
                 let _ = write!(line, "; {variant}: {why}");
             }
@@ -1189,6 +1197,7 @@ mod tests {
                 KernelVariant::ReferenceAttention,
                 KernelVariant::ReferencePosition,
             ],
+            tied: Vec::new(),
             class: SubstrateClass {
                 os: om_ir::substrate::Os::Linux,
                 arch: om_ir::substrate::Arch::X86_64,
@@ -1208,6 +1217,29 @@ mod tests {
             covered_line(&row),
             "attention_paged (2 layers) -> none (H-CALIB-01; several variants fit and cannot be \
              ranked, no measured cost here for: reference-attention, reference-position)"
+        );
+        let tied_row = Covered {
+            need: row.need.clone(),
+            answer: Err(NoVariant {
+                operation: Operation::AttentionPaged,
+                band,
+                purpose: Purpose::Verify,
+                set_aside: Vec::new(),
+                unranked: Vec::new(),
+                tied: vec![
+                    KernelVariant::ReferenceAttention,
+                    KernelVariant::ReferencePosition,
+                ],
+                class: SubstrateClass {
+                    os: om_ir::substrate::Os::Linux,
+                    arch: om_ir::substrate::Arch::X86_64,
+                },
+            }),
+        };
+        assert_eq!(
+            covered_line(&tied_row),
+            "attention_paged (2 layers) -> none (H-CALIB-01; several variants fit and tied on \
+             measured cost: reference-attention, reference-position)"
         );
         assert_eq!(
             hole_line(HoleId::Calib01),
