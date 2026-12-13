@@ -156,15 +156,14 @@ struct ModelCopy {
 
 // Builds the executor from already-validated descriptors (rt_engine_create
 // validates first); the executor may still reject the model (RT_UNSUPPORTED).
-// `weights` non-NULL selects the real-weight MLX executor
-// (rt_engine_create_weighted has already checked executor == MLX).
+// `weights` non-NULL selects the real-weight MLX executor, whose settings
+// must be stated (rt_engine_create_mlx has already checked executor == MLX).
 std::unique_ptr<rt::Executor> build_executor(const rt_model_desc& model, const rt_pool_desc& pool,
                                              const rt_weights_desc* weights, const rt_mlx_settings* settings) {
 #ifdef RT_HAVE_MLX_EXECUTOR
-    // No stated settings (rt_engine_create_weighted) means the documented defaults of rt_abi.h.
-    auto exec = weights ? rt::make_mlx_model_executor(model, *weights,
-                                                      settings ? *settings : rt::default_mlx_settings(),
-                                                      pool.page_tokens)
+    if (weights && !settings)
+        rt::fail(RT_INTERNAL, "real weights reached the executor factory with no stated settings");
+    auto exec = weights ? rt::make_mlx_model_executor(model, *weights, *settings, pool.page_tokens)
         : pool.executor == RT_EXECUTOR_MLX
         ? rt::make_mlx_executor(model, pool.page_tokens)
         : rt::make_reference_executor(model, pool.page_tokens);
@@ -785,17 +784,17 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
     if (!model) { null_arg(err, kSite, "model"); return nullptr; }
     if (!weights) { null_arg(err, kSite, "weights"); return nullptr; }
     if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
-    rt_engine* engine = nullptr;
-    const int32_t st = guarded(err, kSite, [&] {
+    (void)on_complete;
+    (void)ctx;
+    // This call states no executor settings, and the engine assumes none.
+    guarded(err, kSite, [&] {
         validate_model_desc(*model);
         validate_pool_desc(*pool);
-        if (pool->executor != RT_EXECUTOR_MLX)
-            rt::fail(RT_UNSUPPORTED, Diag("pool.executor: real weights need RT_EXECUTOR_MLX")
-                                         .kv("got", pool->executor)
-                                         .kv("need", RT_EXECUTOR_MLX));
-        engine = new rt_engine(*model, *pool, on_complete, ctx, weights);
+        rt::fail(RT_UNSUPPORTED,
+                 "real weights are opened by rt_engine_create_mlx, which states the executor's settings; "
+                 "this call states none and is refused");
     });
-    return st == RT_OK ? engine : nullptr;
+    return nullptr;
 }
 
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,

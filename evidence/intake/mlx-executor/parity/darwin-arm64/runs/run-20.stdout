@@ -1,0 +1,11 @@
+gate 1 counted 198 failed 0
+gate 2 counted 198 failed 0
+gate 3 counted 5 failed 1
+gate 4 counted 6 failed 0
+gate 5 counted 198 failed 0
+gate 6 counted 197 failed 2
+gate 8 counted 198 failed 0
+gate 7 is gates 1, 2, 5, 6 and 8 at positions 1 to 32, counted above
+gate 9 pass (does not decide the result)
+refused_cases 0
+RESULT FAIL
