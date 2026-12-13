@@ -1,0 +1,47 @@
+// FlatBuffers schema for prediction-operator receipts (docs/prediction-operator/DESIGN.md 9.3,
+// encoding per Amendment A1.5: typed binary, no JSON inside the model boundary).
+//
+// file_identifier "RTPR". One table per observe or skip. Every field is always written (no
+// default elision) and the builder order is fixed, so equal receipts are equal bytes.
+// receipt_digest = SHA-256 over these bytes; it is stored beside the record, not inside it.
+//
+// Fields that do not apply are written as 0: on a skip, everything from first_observation to
+// mu; on a key's first observation (it sets the level and takes no law step), mu_prev, e, w,
+// dir and z_prev.
+
+namespace RtPredict;
+
+table PredictReceipt {
+  version: uint16 = 1;
+  seq_id: uint64;
+  step_plan_id: uint64;
+  step_receipt: [ubyte];     // engine step receipt, SHA-256
+  key: [ubyte];              // 32-byte proposer key (L12)
+  conv_def: string;          // "asym_logodds_v1"
+  obs_def: string;           // "spec_accept_dev_v2"
+  op_def: string;            // "pred_op_v2"
+  policy_version: uint32;
+  drafted: uint32;
+  accepted: uint32;
+  observed: bool;            // false = skip
+  skip_reason: uint8;        // 0 none, 1 no_drafts, 2 engine_error, 3 cancelled, 4 rollback_failure
+  first_observation: bool;
+  q: double;
+  mu_prev: double;
+  e: double;
+  w: double;
+  dir: uint8;                // 0 none, 1 strain, 2 recover
+  z_prev: double;
+  z: double;
+  z_q: int64;                // Q32.31 raw (control)
+  kappa_q: int64;            // Q32.31 raw (control)
+  status: uint8;             // 0 none (skip), 1 strained, 2 holding, 3 charged (from status_q)
+  l_cap: uint32;
+  lanes_cap: uint32;
+  operator_ns: uint64;       // measured by the caller; the operator has no clock
+  step: uint64;              // observations taken for this (sequence, key)
+  mu: double;                // level after this observation
+}
+
+root_type PredictReceipt;
+file_identifier "RTPR";
