@@ -133,3 +133,27 @@ WHAT WOULD HAVE TO BE TRUE FOR A RESCUE, IN ORDER (none built, none measured)
 
 Not audited here: the block-scaled int4 matmul, MoE postfix and GDN chunkwise kernels in the same
 file; the parity cases; bench_m4_splitkv_vs_sdpa.cpp. They belong to the file's intake.
+
+--------------------------------------------------------------------------------------------------
+ADDENDUM 2026-12-13: a second read, made on the owner's M1 against the owner's local clone
+--------------------------------------------------------------------------------------------------
+The same file was read a second time on the owner's Mac, in the local clone at commit 023d4c9 (a
+different commit from the one above; the kernels' structure described is the same). Nothing was run
+there either. It reached F1, F2, F3 and F4 separately, with the same byte and exponential counts,
+and adds three points this audit did not have:
+F8  The QK product is declared with dynamic_extent for the reduction dimension (line 177-178),
+    although D is fixed per model (256 here). The source's own S1 optimisation record shows a
+    compile-time page size moving that kernel's ratio from 1.62 to 1.38, so a constant D is worth
+    testing here.                                                                         [READ]
+F9  The fixed cost is about 35 us of GPU time per call (the 512-token row of the admitted run:
+    34.62 us), from two dispatches per head and two barriers per call. It is why the kernel loses
+    at short context whatever the storage format.                                         [DERIVED]
+F10 Not determinable by reading: how the 889 us divides between stage 1, stage 2 and the int4
+    unpack inside Apple's matmul2d, and whether the bare int4 matmul2d is itself slow at this tile
+    shape. If it is, restructuring is not enough and the unpack needs a hand-written kernel.
+Two cheap measurements it proposes before any rewrite, which replace item 1 of the rescue order
+with something concrete: GPU time with the stage 2 dispatch removed, at 8k and 32k; and the
+existing rt_metal4_bench_block_scaled_int4 at the 16 x 64 x 256 shape, reported in GB/s.
+One difference in emphasis, left standing: that read puts the partials traffic (F2) first and this
+audit puts the padding (F1) first. F1's arithmetic says padding alone accounts for the 32k figure;
+the two measurements above are what would settle the order.
