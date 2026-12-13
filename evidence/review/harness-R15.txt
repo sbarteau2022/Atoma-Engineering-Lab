@@ -1,0 +1,50 @@
+REVIEW (R15): the harness core, crates/om-harness and om_ir::harness
+Reviewer: the engine thread. Author: a separate builder agent (branch harness-ir, commits a98141e,
+2fce545, dfa1b77). The reviewer did not edit the reviewed code.
+
+PART 1  2026-12-13  Typed harness records and the fail-closed engine: ACCEPTED, with deviations
+
+What it is: om_ir::harness (plan, packet, judge, receipt body, a canonical byte encoding with
+refusals that name field and offset; 1,604 lines with its tests) and the crate om-harness (engine
+with and without an executor, sealed receipts in a hash chain, one real process executor, a
+content-addressed store, resume, replay and re-execution; 1,732 lines, 3,067 lines of tests).
+One new dependency edge only: sha2, already in the workspace.
+
+Gate, run by the reviewer on the tree merged with main (Linux x86-64):
+  cargo fmt --all --check                                   clean
+  cargo clippy --workspace --all-targets -- -D warnings     clean
+  cargo test --workspace                                    314 passed, 0 failed, 8 ignored
+                                                            (the 8 need OM_TOKENIZER_DIR; the 314
+                                                            include 5 documentation tests)
+Scan of the new source for todo!, unimplemented!, unsafe, serde, JSON, allow attributes and
+discarded results outside tests: none found.
+
+Reviewer's own probe (a program outside the repository, real /bin/sh processes, a plan of four
+packets where the second exits 3, the third depends on it and the fourth does not):
+  no executor:   passed_all false; the one receipt minted is Escalate
+  with executor: Passed, Failed, NotRun{blocked_by: 1}, Passed; passed_all false
+  the same plan run twice gives byte-identical logs
+  every single-bit flip of the 880-byte log file is refused against the held head (880 of 880)
+  every truncation of the file is refused against the held head (880 of 880)
+  replay of the log against plan and store: identical
+Not re-run by the reviewer: the builder's sixteen mutants and the twenty-run flake loop.
+
+G-HAR-1 (no executor, no PASS): met for this engine. A Receipt has no public constructor; the
+compile_fail documentation tests show outside code cannot build or alter one; without an executor
+every body is NotRun and the outcome is Escalate; the refusal names H-HARNESS-01.
+G-HAR-2 (replay reaches the same decisions and deliverable hashes): met for this engine, for
+plans of process commands.
+
+Deviations from the packet rows P5-04 and P5-05, accepted and recorded:
+1. No schema/harness_receipt.fbs. The persisted form is the hand-written canonical encoding
+   (versioned, magic-tagged, refusing malformed input at its offset). The workspace has no
+   FlatBuffers toolchain, and the audited FlatBuffers receipts of the regulator source needed
+   unsafe, which the workspace forbids. ONE_MIND §3.2 is amended to say so.
+2. No parity run against the source's engine tests. The source fails both gates, so equality with
+   it is not a goal; stage I8 for this component is the table of the audits' S1 findings, each
+   closed by a named test (the builder's report, checked by name for six of them).
+
+Limits the crate states and the reviewer confirms are real: a hash chain is not a signature, so
+the caller must hold the head; judges see exit code and stdout only; one command per packet;
+grandchildren of a killed command survive; receipts are in memory until the run ends; unix only.
+Not built: MCP client, capability gate, lanes, missions, agent loop, self-improvement ledger.

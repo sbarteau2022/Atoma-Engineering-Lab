@@ -19,8 +19,8 @@ Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary trans
 Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle, and the PR-M1-1 sitting on this M1: STREAM bandwidth (R-014), the Metal 4.1 tensor-ops probe (R-015), the discovery parity re-run (R-016), and the weights digests of both Qwen3.5-0.8B checkpoints (R-017). None is a model throughput number, and no performance claim about this system exists yet. PR-M1-1 was written before that sitting and run once. A review of the draft found three problems, fixed in the text before it was committed. A review of the sitting accepted the four rows.
 
 ```sh
-cargo test --workspace                      # 164 tests, 8 more ignored without the tokenizer files (server edge, hardware probe, resolver, model discovery, transducer)
-OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test --workspace -- --include-ignored   # 172; files on branch fixtures/qwen35-tokenizer
+cargo test --workspace                      # 314 tests, 8 more ignored without the tokenizer files (server edge, hardware probe, resolver, model discovery, transducer, harness)
+OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test --workspace -- --include-ignored   # 322; files on branch fixtures/qwen35-tokenizer
 cargo run -p om-server -- intel             # identify this machine and print what is resolved for it
 cargo run -p om-server -- intel --model ~/models/Qwen3.5-0.8B-8bit --purpose verify --context 8192 \
     --device-budget 4GiB --working-reserve 512MiB   # read a checkpoint and print the plan for it
@@ -48,6 +48,7 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | Typed vocabulary and boundary transducer | [transducer-R15.txt](evidence/review/transducer-R15.txt) | Two submissions not accepted (placeholder code, wrong ids, the real tokenizer file refused). Rebuilt and accepted: ids identical to the reference on every Unicode scalar and on the baseline prompts, after one fault found in review (Unicode tables newer than the reference's) was fixed. |
 | M1 measurements (bandwidth, Metal 4.1 probe, discovery parity, weights digests) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | The protocol was reviewed before the run; the run and its evidence were checked afterwards: sound. |
 | Harness intake (research-grade harness, Elle survey) | [harness-intake-R15.txt](evidence/review/harness-intake-R15.txt) | All five slices and the Elle survey accepted. The source meets neither G-HAR-1 nor G-HAR-2, so the engine and receipts are rebuilt, not ported. |
+| Harness core (`om-harness`, `om_ir::harness`) | [harness-R15.txt](evidence/review/harness-R15.txt) | Accepted. With no executor no Pass receipt can be made; a log replays to the same decisions; every bit flip and truncation of a log is refused against the held head. |
 | Regulator intake (conviction law and prediction operator) | [regulator-intake-R15.txt](evidence/review/regulator-intake-R15.txt) | Accepted. The law is carried unchanged; the source computes no F and nothing consumes it, so receipts, verdict, replay and the F ledger are built. |
 
 Where each kind of file goes is in section 3.3 of the plan.
