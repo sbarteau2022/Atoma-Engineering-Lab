@@ -41,7 +41,7 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | Resolver and its 19 rules | [intel-R15.txt](evidence/review/intel-R15.txt) | No finding. No worked derivation; two items owed. |
 | Engine core | [engine-core-R15.txt](evidence/review/engine-core-R15.txt) | One finding, fixed with a test. The C++ files were not reviewed line by line; two items owed. |
 | MLX executor audit | [mlx-executor-R15.txt](evidence/review/mlx-executor-R15.txt) | Seven corrections, applied. |
-| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite's two defects are fixed in the same change as its review; that fix has no second reviewer. The M1 measurement is still P2-24. |
+| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite was reviewed, two defects were found and fixed, and the fix was checked by the rewrite's author: accepted. The M1 measurement is P2-24. |
 | Tokenizer | [tokenizer-R15.txt](evidence/review/tokenizer-R15.txt) | Not accepted; kept in the sandbox as a parity reference. The design that replaces it is plan section 3.4.6. |
 
 Where each kind of file goes is in section 3.3 of the plan.

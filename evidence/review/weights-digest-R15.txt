@@ -109,3 +109,23 @@ STILL OPEN AFTER THE FIX
   the M1 under the rejected scheme stay void.
 - Element size against byte length, until a cited table exists.
 - D13, until a store uses this digest as its key.
+
+PART 3. CHECK OF THE FIX (commit f192744)
+2026-12-13, by the author of the rewrite, who did not write the fix. Read in full and run on
+linux/x86_64: fmt clean, clippy clean, 121 workspace tests passed.
+
+ACCEPTED. F1 and F2 are real defects of the rewrite and both fixes are right.
+- F1: the header is re-read from the file handle the data is then read from, parsed by the same
+  function discovery uses (parse_header, now shared with read_header), and compared whole with the
+  stored header. The test edits F16 to F32 in place and is refused; a changed data byte under the
+  same header is digested and moves the value.
+- F2: no tensor at all is refused; a file with no tensor beside one with tensors changes nothing.
+- F3: the checkpoint_dir cases are digested, and the manifest fingerprint is shown not to move
+  where the digest does, which is audit finding D13 as a test.
+The scheme is unchanged, so the two values read on the M1 at 459a537 under om-weights-digest-v1
+(8-bit 7c337305...509d93, 4-bit b4e3f20b...47e469) still stand as observations; they enter the
+ledger with P2-24.
+
+REMAINS, known and stated: the header check and the data read are two moments, so a file replaced
+between them is not caught by this function. A store that keys on the digest must read the weights
+through the same handle it hashed, or hash what it loaded.
