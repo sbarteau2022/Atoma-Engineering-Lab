@@ -1,0 +1,761 @@
+Intake IR-A-SCHED-01: request scheduler, stages I1 to I4
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+        (git rev-parse HEAD in the checkout = the expected e2ef7dc524; git status clean before
+        and after every build)
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64, kernel 6.18.44, rustc 1.97.0, cargo 1.97.0,
+c++ 13.3.0). No Mac, no Metal, no MLX. The author of this audit also wrote the probes and the
+harness, so R15 (independent review) is still owed for every line below.
+
+Scope: src/rt/scheduler.rs (3,555 lines: core, driver, 60 tests) and src/rt/determinism.rs
+(112 lines), plus what they import: plan.rs, pages.rs, policy.rs, ctx_trie.rs, m6_hazard.rs,
+b4_superpage.rs, b4_policy.rs, engine.rs, abi.rs. The sandbox copy is 44 files with
+sandbox/scheduler/MANIFEST.sha256. The unchanged C++ engine is the copy in sandbox/engine-core.
+Left out of the copy: src/rt/store/* (consumers of PersistSink, need the rt-stores crates),
+the rt modules the scheduler does not import (active_inference, free_address, georesolver,
+golden_step, twister, twister_ab, predict, metal4), native/rt (already in sandbox/engine-core
+at the same commit), the large data files evidence/rt-b4/loop_results.json (99 KB),
+evidence/rt-m6/*.jsonl (about 1.5 MB), evidence/rt-batching-probes/profile_*.txt and
+probe_overlap.cpp, and every doc not named in the manifest.
+
+How to read the citations. Paths without a prefix are in src/rt/ of the source repo; "sched:N"
+means src/rt/scheduler.rs line N (the sandbox copy is byte-identical, so the same line numbers
+hold in sandbox/scheduler/src/rt/). "abi.h" is native/rt/rt_abi.h of the source (identical to
+sandbox/engine-core/native/rt/rt_abi.h). The task named native/rt/rt_engine.h; no such file
+exists. The ABI v3 header is rt_abi.h and the engine is rt_engine.cpp (this repo's native/rt
+adds the additive One Mind extensions to rt_abi.h; the source has none of them).
+Labels: read = I read the cited line; derived = follows from read lines; run Pn = measured by
+probe Pn (evidence/intake/scheduler/probes/audit_probes_output.txt); hypothesis = not shown.
+Severity: S1 wrong result or lost request; S2 silent degradation; S3 poor diagnosability or
+hygiene. Disposition: carry / rebuild / drop (section h).
+
+Source tests: 195 passed, 0 failed, 4 ignored of 199, but only as the same bytes mounted by our
+harness. The source checkout does not build on Linux (unused unconditional dependency on the
+metal crate, Cargo.toml:28). See evidence/intake/scheduler/source_tests.txt.
+
+==================================================================================================
+(a) WHAT THE SCHEDULER IS
+==================================================================================================
+One-sentence form (read, sched:4-9): SchedulerCore is a synchronous state machine with no clock,
+no awaits and only ordered collections; the driver module is one tokio task that feeds it and
+awaits the engine. The driver exists only under feature rt-engine (sched:1619).
+
+Owned state (read, sched:257-327). All pages and snapshots of the engine pool are handed to the
+core at construction and owned by it from then on (sched:366-369, driver allocs every page and
+snapshot up front at sched:1827-1830):
+  free_pages, free_snaps       BTreeSet of (index, generation)          sched:260-261
+  blocks (BlockManager)        refcounts and chain-hash index           sched:264, pages.rs:55
+  cached_pages, hash_page      mirror of registered blocks              sched:266-267
+  meta                         PageMeta per cached page (hits, depth)   sched:268
+  snap_cache                   recurrent snapshots keyed by block hash  sched:269
+  waiting (VecDeque<Request>)  FCFS queue, preempted requests in front  sched:270, 1202
+  running (Vec<Seq>)           admission order                          sched:272
+  in_flight: Option<InFlight>  at most ONE plan in flight               sched:273, 1229, 1378
+  trie, paths                  typed context trie, request -> node path sched:281, 283
+  orig_prompt_len, generated_offset   per-request, survive preemption   sched:285, 287
+  blocks_info                  parent, tokens, children per cached block sched:288
+  stats (SchedStats)           counters                                 sched:126-142, 276
+  io, spill_io                 persistence queues                       sched:279, 326
+  optional policy state (all default off): budget_override, recurrent_budget_chunks,
+  superpage_alloc and sp_gov, srpt_prefill, prefix_hit_order with wait_hits, chain_index,
+  hit_recomputes, requeued, eviction_log, haz (SessionHazard), req_session   sched:291-326.
+
+Public surface (read; every pub type, fn and const; there are no pub consts in scheduler.rs):
+  types   SchedulerConfig 30 (fields 31-45), StepBudget 56 (FLAT 66, Default 69), RequestSampling
+          78, Request 84, FinishReason 98, Completion 106, SeqResult 119, SchedStats 126,
+          IoAction 150, SchedError 167, CachedBlock 228, EvictedBlock 358, SchedulerCore 257.
+  core    new 369; stats 444; set_budget_override 450; set_recurrent_budget_chunks 456;
+          set_superpage_alloc 461; set_session_policy 470; bind_session 479; note_session_clock
+          486; note_session_done 494; take_spill_io 501; session_policy_stats 505;
+          set_srpt_prefill 536; set_prefix_hit_order 541; observe_step_receipt 548;
+          set_step_budget 558; step_budget 562; set_emit_logits 567; set_persist 572; take_io 577;
+          adopt_block 592; adopt_block_typed 604; waiting_ids 667; is_idle 672; has_in_flight
+          676; reclaimable_pages 681; free_page_count 685; free_snapshot_count 689;
+          cached_snapshot_count 693; submit 703; submit_typed 709; set_eviction_log 899;
+          take_evicted 904; set_leaf_first 910; orphaned_cached_pages 916; trie 923; import_trie
+          929; cached_blocks 934; cancel_waiting 1027; next_step 1228; complete_step 1484;
+          check_conservation 1581.
+  driver  SchedulerHandle 1651 (generate 1657); BlockRecord 1668; StateRecord 1680; PersistSink
+          1688; RestoredBlock 1696; Persistence 1709; RestoreReport 1716; restore_blocks 1724;
+          drain_spills 1755; drain_io 1760; spawn 1785; spawn_with 1797; LogitsTap 1808;
+          spawn_full 1812 (task loop 1843-1905).
+  determinism.rs   Mode 26 (raw 35), derive_seed 55. splitmix64 is private (44).
+
+Data flow of one request through the driver (read):
+  1. caller: SchedulerHandle::generate(req) sends Submission{req, reply} on an UNBOUNDED mpsc
+     channel and awaits the oneshot (sched:1626, 1657-1663, 1842).
+  2. driver task top of loop: try_recv drains the channel into accept() (sched:1847-1853);
+     accept checks the live-reply map for a duplicate id (1635) and calls core.submit (1639).
+  3. submit validates (710-737), inserts the typed trie path (739-742), indexes the wait chain
+     (751), pushes to waiting (755). A rejection replies Err at once (1643-1645).
+  4. core.next_step() (1854): returns None if a plan is in flight (1229); admit() (1232, 1105-
+     1177); builds the step: decode phase then prefill phase (1241), allocating pages lazily and
+     evicting or preempting when short (1298-1332); builds a StepPlan (1374) and stores in_flight.
+  5. drain_spills (1857) or discard (1858); then engine.run(&plan).await (1860).
+  6. results become Vec<SeqResult> (1868-1872); the receipt, encode_ns and gpu_ns of StepOutput
+     are not read (the fields exist at engine.rs:171-173).
+  7. core.complete_step (1873): registers full blocks into the prefix cache, caches boundary
+     snapshots, appends the sampled token, finishes on stop token or length (1484-1577).
+  8. drain_io copies persisted pages out of the engine (1877, 1765-1780); finished requests
+     get their reply (1879-1883). Loop. When idle and the channel is closed the task runs
+     check_conservation and returns the stats (1885-1904).
+Threads and tasks (read): one tokio task for the whole driver (1843). The engine has its own
+completion thread that calls on_complete (engine.rs:228, abi.h:41-43); engine.run awaits a
+oneshot signalled from it (engine.rs:520-534). The core itself has no threads.
+
+Callers in the source (derived from grep over the repo, run once): examples/rt_generate.rs,
+rt_moe_gates.rs, rt_b1_gates.rs, rt_reference_smoke.rs (determinism only), examples/common/
+direct.rs, src/rt/store/*, and tests. src/main.rs is 18 lines and does not call the scheduler;
+there is no src/bin and no benches directory. So there is no server edge in this source.
+Example configs (read, examples/rt_generate.rs:92-102): page_tokens 16 (PAGE_TOKENS), max_running
+4, max_seqs_per_step 4, token_budget 512, prefill_chunk 512, Mode::Deterministic, prefix_cache
+true; policy LruPolicy in every example (rt_generate.rs:104).
+
+==================================================================================================
+(b) EVERY POLICY DECISION
+==================================================================================================
+For each: rule as coded; inputs; constants and origin (M measured, C configured by caller,
+L bare literal in the source); what is recorded.
+
+B1 Submit validation (reject) sched:710-737.
+   Rule: reject empty prompt, max_new_tokens 0, any prompt token >= vocab_size, positions beyond
+   u32, seeded sampling unless temperature finite and > 0 and 0 < top_p <= 1, prompt pages >
+   pool, duplicate live id, bad typed spans. Rejections are final (708).
+   Inputs: Request, cfg.vocab_size, pool size. Constants: u32::MAX (L, 719).
+   NOT checked: prompt plus max_new_tokens against the pool (only prompt_pages, 727, 698-700).
+   Recorded: Err string to the caller; no counter.
+
+B2 Admission, ordering of the waiting queue sched:1105-1177.
+   Rule: FCFS head-of-line. While running < max_running: take the front request, look up the
+   prefix, compute the pages needed for the FIRST CHUNK only (1113-1118), evict cached pages
+   and snapshots if short (1122-1129), and if still short release the hit pages and stop the
+   loop (1130-1135, the break is the head-of-line block). No max_new_tokens reservation (1104).
+   A request behind a blocked head never skips ahead (test head_of_line_waits_for_pages, 2443).
+   Inputs: waiting.front(), free and evictable pages, free snapshots, cfg.max_running,
+   page_tokens, prefill_chunk. Constants: none literal except need_snaps = 2 for recurrent
+   models (1118, L). max_running is C (examples: 4).
+   Variant: prefix_hit_order (default off, 541, 1106-1108, 1043-1059) stable-sorts non-requeued
+   waiting requests by exact-prefix hit key, descending; preempted requests stay in front.
+   Recorded: stats.admitted and stats.prefix_hit_tokens (1162-1163); Completion.prefix_hit_tokens.
+
+B3 Prefix lookup sched:760-782, pages.rs:84-114.
+   Rule: exact-prefix chain hash SHA-256(parent or 32 zero bytes, "rt-block-v1", len(salt) LE,
+   salt, tokens as u32 LE) (pages.rs:77-93). At least one prompt token is always computed
+   (766). For recurrent models a hit is cut back to the last block that has a cached snapshot
+   (769-778). Requests share blocks only with an equal cache_salt (Request.cache_salt, 94).
+   Inputs: prompt, salt, hash index. Constants: b"rt-block-v1" domain (L, persisted identity).
+
+B4 Step ordering and batching sched:1233-1297, 1340-1380.
+   Rule: decode sequences (pending == 1) first, then prefill (pending > 1), each in admission
+   order (1241-1256); stop at max_seqs_per_step or when the budget is 0 (1249). Prefill chunk =
+   min(pending, prefill_chunk, remaining budget); for recurrent models the chunk is page_tokens
+   (1282); with prefix cache on and a recurrent model "align mode" trims a chunk to the last page
+   boundary it crosses (1285-1294). The FIRST sequence of a step is always taken even if it
+   exceeds the budget (1262, 1270-1272). Budget = cfg.token_budget, lowered (never raised) by
+   budget_override (1235). Weights decode_weight, prefill_weight (clamped to >= 1, 1237-1238) and
+   context_block_weight (default 0) from StepBudget::FLAT (66, 425): with FLAT every query token
+   costs 1.
+   Inputs: running, cfg.{token_budget,max_seqs_per_step,prefill_chunk,page_tokens}, StepBudget.
+   Constants: C (examples: 512, 4, 512). The weights are C and default to 1/1/0 (L).
+   Variants, default off, no caller in the driver: srpt_prefill (1243-1247),
+   recurrent_budget_chunks (1276-1280), budget_override (set from a calibration, see B10).
+   Recorded: stats.steps, prefill_tokens, decode_tokens (1377, 1517-1521); the StepPlan itself
+   (plan_id, sequences) is returned to the caller, which does not keep it.
+
+B5 Page and KV budget sched:1298-1332, 807-896.
+   Rule: pages are assigned lazily, one block at a time as a sequence grows (1298-1299, 1328-
+   1331). When free pages are short: evict refcount-0 cached blocks through the PagePolicy
+   (1301), then preempt (B6). If still short: with nothing chosen and one running sequence the
+   whole core returns Err "page pool exhausted during generation" (1318-1321); otherwise skip
+   this sequence for this step (1322).
+   Eviction (evict_pages): leaf-first by default (set_leaf_first, 910; filter at 815); the
+   policy chooses victims (825); a victim with refcount != 0 or not cached is ignored (830-831);
+   a non-leaf pick is refused and re-inserted (837-840); Placement::Host is not honoured: it is
+   counted in host_placements_dropped and the page is dropped (833-835); the loop gives up when
+   no candidate (818) or no victim was usable (891). A cached snapshot goes with its block
+   (882-886). Snapshot eviction: unused snapshots, oldest first, ties by hash, never the one a
+   waiting hit needs (956-969).
+   Inputs: free sets, PageMeta, the PagePolicy. Constants: the policy's own (B11).
+   Superpage handout (default off, 461, 1324, 1064-1081): governor SuperpageGovernor::new(0, 4,
+   2, 8, 2, 1) = k_min 0, k_max 4, k_init 2, window 8 receipts, 2 windows to move, cooldown 1
+   (sched:429; signature b4_superpage.rs:135). Origin: bare literals, no comment, no measurement
+   cited in scheduler.rs.
+   Recorded: stats.evicted_pages, host_placements_dropped, evicted_snapshots; optional
+   eviction_log with hash, kind, node, depth, hits per victim (316-317, 868-876).
+
+B6 Preemption sched:1300-1316, 1181-1211.
+   Rule: recompute preemption. While pages are short and another sequence exists, take the LAST
+   entry of running that is not the sequence being grown (1303), refund its budget if it was
+   already chosen this step (1307-1310), release its pages and snapshots, and push it back to
+   the FRONT of waiting with prompt = all tokens so far and max_new_tokens = remaining (1198-1209).
+   generated_offset keeps the seeded-sampling index continuous (1198-1199, 1214).
+   Inputs: running order only. No consideration of context size, progress or priority; no
+   thrash guard. Constants: none. Recorded: stats.preemptions (1210).
+
+B7 Fairness. There is no explicit fairness rule (read, no hit for priority or lane in the
+   production half of the file). The effective rules are FCFS admission (B2), decode before
+   prefill (B4), and admission-order scan with a cut at max_seqs_per_step (1249). Nothing
+   validates max_running <= max_seqs_per_step (378), so when running exceeds the per-step cap
+   the later-admitted sequences wait for a slot each step (derived).
+
+B8 Cancellation sched:1027-1039. Only a WAITING request can be cancelled, and only by calling
+   cancel_waiting on the core. The driver never calls it and Submission has no cancel variant
+   (1626-1629). A running request cannot be cancelled in the core. Design only:
+   docs/RT_UNIFIED_RUNTIME_DESIGN.md:76-78 (section 1.2), table row at :33. Run P5: a dropped
+   generate future does not stop the request.
+
+B9 Deadline and backpressure. None in the core or driver (read; a case-insensitive search of
+   sched:1-1909 for deadline, timeout, priority, backpressure and bounded found nothing relevant).
+   Ingress is an unbounded channel (1842). The only waiting is engine.rs:502-517, which waits
+   when the engine answers RT_BUSY. The ABI allows max_in_flight 1 to 3, default 2 (abi.h:199);
+   the scheduler keeps one (B12).
+
+B10 Calibrated budget (B4 item a). b4_policy.rs: VelServe-style fit of t = a + c_p p + c_d b +
+   g sum(C_i k_i) by least squares in f64 offline, rounded to integer microseconds (b4_policy.rs:
+   8-11, calibrate at 184). In the source, calibrate is called only from a test,
+   b4_calibrated_budget
+   (sched:2917), on a synthetic calibration log; nothing feeds it a measured log. Recorded:
+   nothing in the core.
+
+B11 Eviction policies (policy.rs). LruPolicy (85, 100): oldest access first, ties by page index.
+   HyperbolicPolicy (144, 178): f64 distance = max(0, ln(1+age) - ln(1+hits)) + 0.1 * depth,
+   radius tanh(d/2), HOST_RADIUS_LIMIT 0.9, DEPTH_WEIGHT 0.1 (150-154, 162-170); doc says
+   "EXPERIMENTAL and UNQUALIFIED ... nothing here claims it performs better" (policy.rs:9-13).
+   TrieHyperbolicPolicy (280): rank by raw i128 Lorentz inner product in Q32.31 from the
+   frontier (policy.rs:289-304); falls back to LRU order (policy.rs:328-330). WorkloadAware
+   (388, 445): integer percent window, switches LRU and frequency regimes. Which policy runs is
+   chosen by the caller; every example passes LruPolicy (examples/rt_generate.rs:104).
+
+B12 One plan in flight sched:273, 1229, 1378, 1854-1873. The driver awaits each plan before
+   planning the next. The core structurally cannot plan ahead (next_step returns None while
+   in_flight is Some, 1229). The scheduler never reads caps.max_in_flight (it compares only
+   page_tokens, page_count, snapshot_count and recurrent layers, 1821-1824).
+
+B13 Sampling seed sched:1213-1224, determinism.rs:55-57. Seeded requests get
+   derive_seed(request_seed, request_id, generated_offset + generated). Greedy is Greedy.
+
+B14 Finish rule sched:1564-1570: stop token first, then length; a non-OK per-sequence engine
+   status finishes that sequence with FinishReason::Engine(status) (1509-1511).
+
+B15 Persistence and spill (M6 round 3, default off). Creation-time PersistBlock when persist is
+   on and spill is not on (1410); with a SessionHazard and a spill budget, spill is decided at
+   eviction (843-863) by SpillVerdict. Constants in m6_hazard.rs:21-28: CUT_TOOL_MS 60_000,
+   CUT_THINK_MS 180_000, PRIOR_TAU_TOOL_MS 1_500, PRIOR_TAU_THINK_MS 20_000, MIN_TAU_MS 100,
+   HIST_MIN_SAMPLES 8, MRL_MIN_TAIL 3, P_CROSS_HORIZON_MS 180_000. They mirror
+   m6_r2_sim.rs:129-145. Origin of the spill economics (m6_r2_sim.rs:136-141): RESTORE_US_BLOCK
+   203 = "104 ms / (32768 / 64) blocks", RECOMPUTE_US_BLOCK_LO 28_160 = "14.5 s / 32768 tokens",
+   _HI 58_880 = "30 s / 32768 tokens", SSD_TIER_BLOCKS 13_107 = "16 GiB / 1.25 MiB": cited in
+   comments as measured in the M6 rounds (m6_hazard.rs:114-115), not re-measured here. The two
+   session cut-offs and the priors are bare literals with no cited origin in these files.
+   SpillBudget::qwen36 (m6_hazard.rs:116) is specific to one model.
+   docs/RT_SCHEDULER_DESIGN.md and evidence/rt-m6/SPILL_COST_R3.md:111: "nothing in the engine,
+   server or SsdSink path calls bind_session / note_session_* yet, so the flag has no
+   production call site".
+
+What is RECORDED about decisions, overall (derived from the above): counters in SchedStats, the
+optional eviction log, the io queues, and the Completion fields (steps, prefix_hit_tokens). The
+decision itself (why a request was held, which sequences were chosen and under what budget,
+which victim and why, why a request was rejected) is not recorded anywhere. No event log, no
+arrival log, no receipt of a decision. The engine's receipt, encode_ns and gpu_ns are dropped by
+the driver (sched:1868-1872).
+
+==================================================================================================
+(c) DETERMINISM
+==================================================================================================
+What determinism.rs guarantees (read, determinism.rs:1-57):
+  * Mode::{Deterministic, Fast} maps to RT_MODE_* (35-40). The module sets no behaviour; the
+    engine decides what Fast means ("may pick faster, batch-shape-dependent kernels", 29).
+  * derive_seed(request_seed, seq_id, step) = splitmix64(splitmix64(splitmix64(request_seed) ^
+    seq_id) ^ step), wrapping u64 arithmetic only, no platform dependence (44-57). The doc calls
+    the formula part of the replay contract (19-20).
+Is it proven by a test? read: 5 unit tests (determinism.rs tests, 59-111). splitmix64(0) is
+checked against the known reference vector. The golden derive_seed values were "computed once
+from the documented formula and pinned" (read), so they detect a change and not an error in the
+formula: circular. run P9: 64 derive_seed values equal an independent re-implementation of the
+documented formula (written by us); derive_seed(0,0,0) = 0x238275bc38fcbe91. That settles the
+arithmetic, not the choice of inputs.
+What the scheduler passes in: index = generated_offset + generated (sched:1214), so a preempted
+and recomputed request draws the same seeds. run P7: on the reference engine, pool 8 pages,
+2 preemptions, all 3 requests (greedy and seeded) equal their cold runs.
+The unit test of this (lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded,
+sched:2465) uses the fake engine (sched:1950-1957), whose token depends only on seq_id and
+position, so it cannot detect a wrong seed (read). The real-engine proof is gate3 (3272) and P7.
+
+What can break determinism, one by one:
+  * Clock reads. None in the core, driver, plan, pages, policy, ctx_trie, m6_hazard, b4_*,
+    engine: grep for Instant|SystemTime|std::time over those files gave 0 lines (run, command
+    in the list at the end). Time enters only as caller-supplied values (note_session_clock,
+    observe_step_receipt, sched:486, 548).
+  * Hash-map iteration. The scheduler uses BTreeMap, BTreeSet, VecDeque (sched:23). Hash maps
+    exist in pages.rs (by_hash 59), policy.rs (last 86, 145; seen_hits 391), plan.rs (page_uses
+    172, seen_ids 185) and engine.rs; in the lines I read they are used for get, insert,
+    contains, entry only; a search for iteration over them in pages.rs and policy.rs found none
+    (run). Not shown: iteration in engine.rs HashMap (4 uses), not read for this.
+  * Thread interleaving. The core is single threaded. The driver is one task. What reaches the
+    core depends on WHEN submissions arrive relative to plan steps: try_recv at the top of each
+    loop (sched:1847-1853). run P8: the same two requests give 16 plan steps when they arrive
+    together and 19 when the second arrives later (per-request step counts [15,13] in both). So the
+    driver's plan sequence is arrival-timing dependent and there is no log of arrivals.
+    Core-level determinism is real: replay_is_deterministic (sched:2551) and
+    b4_replay_is_deterministic (2999) check identical plan digests for identical submit/result
+    sequences. run (section 4 of source_tests.txt): the four B4-REPLAY digests are identical in
+    two separate processes. That replay is a simulated cost model with owner-supplied constants
+    (sched:2718-2745) and a synthetic calibration log, not an engine measurement.
+  * Floats. Request.sampling carries f32 (sched:80); validated finite (723). HyperbolicPolicy
+    uses f64 ln_1p and tanh (policy.rs:162-170), which are libm functions: results may differ
+    across platforms for ties at the ulp level; the arm is unqualified and off by default.
+    TrieHyperbolic ranks in Q32.31 integers; the f64 frontier (sched:795) is converted with
+    Q32_31::from_f64 (policy.rs:300), derived from addr_q.to_f64() (ctx_trie.rs:283), so it is
+    reproducible. b4_policy fits in f64 offline (b4_policy.rs:8-11). frontier() returns f64.
+  * Mode::Fast is accepted by the config but never exercised: no scheduler test uses it
+    (grep Mode::Fast in scheduler.rs: 0 lines).
+  * Engine batch invariance is the engine's property: P7 and gate3 show equality only on the
+    reference executor.
+
+==================================================================================================
+(d) FAILURE BEHAVIOUR
+==================================================================================================
+Production sites (sched:1-1909 unless stated). Severity per section 0.
+
+Driver-level termination, all S1:
+  d1  sched:1854 `core.next_step()?` ends the task on any Err.
+  d2  sched:1857 `drain_spills(...)?`, 1877 `drain_io(...)?` end the task on a read_page or
+      read_snapshot failure (1769, 1774). A persistence failure kills generation although the
+      trait says "a sink failure never affects generation" (1687); the engine read failing is
+      not the sink failing, but the effect on callers is the same.
+  d3  sched:1860 `engine.run(&plan).await.map_err(...)?` ends the task on any step error.
+  d4  sched:1873 `core.complete_step(...)?` ends the task.
+  Effect of all four (run P1 driver): every caller waiting gets Err("driver dropped the
+  request") (1662); every later generate() gets Err("driver stopped") (1661); the cause is only
+  on the JoinHandle result (returned to whoever awaits the task, 1789). Replies of finished
+  requests that were queued in `done` after a later failure in the same iteration are lost
+  (1873 happens before 1879).
+  d5  sched:1318-1321 pool exhausted during generation: Err for the whole core. Reachable
+      because submit checks only prompt pages (727). run P1 core: pool 4 pages x 4 tokens, prompt
+      8 tokens accepted, max_new 100; next_step Err after 10 steps. S1.
+  d6  sched:1555-1561 complete_step errors AFTER partial application: `computed += query_len`
+      (1515) happened, then "engine returned no token" or "token >= vocab_size" returns Err
+      without restoring (1555-1560); in_flight was already taken (1485) and is not restored on
+      this path (it is restored only on the plan_id and result-set mismatch, 1490, 1498). run P2:
+      Err "request 2: engine token 512 >= vocab_size", has_in_flight false afterwards,
+      check_conservation Ok, and the next next_step fails with "internal: scheduler built an
+      invalid plan: invalid plan: seq 1: tokens: query_len must be >= 1" (derived: the failing
+      request has pending() == 0 and is planned with an empty query). S1.
+  d7  sched:1509-1511 per-sequence non-OK engine status finishes that request with
+      FinishReason::Engine. Through the driver this path is unreachable: engine.rs:545-549 turns
+      any non-OK step status into Err("step N failed"), and the ABI sets the plan status to the
+      first failing sequence's status (abi.h:34-36; rt_engine.cpp:250-259). run P4: Engine::run
+      with one refused sequence returns Err((6, "step 1 failed")). So one refused sequence ends
+      the driver (d3). The unit test engine_error_finishes_only_that_request (sched:2520) uses
+      the fake engine and does not cover the driver. S1.
+  d8  Lost reply by drop: `let _ = reply.send(...)` at sched:1636, 1644, 1881 ignores a closed
+      receiver. For a caller that gave up this is right; the request keeps running (run P5:
+      finished=1, decode_tokens=39 after the caller left). S2.
+Swallowed or defaulted, with severity:
+  d9  sched:1493 last_plan_id is set before the result-set check (1495-1500). run P3:
+      observe_step_receipt for a plan whose results were rejected returns Ok(()). S2.
+  d10 sched:830-831, 837-840, 891-892 eviction ignores victims it cannot use and gives up
+      silently; 833-835 Host placements are dropped (counted) and the counter increments even
+      when the victim is then refused (834 precedes 837-840). S2.
+  d11 sched:1858 `drop(core.take_spill_io())` with no sink discards spill actions. S2 (only
+      with the M6 policy on).
+  d12 sched:1735 `Err(_) => rep.refused += 1`: restore_blocks drops the refusal reason of
+      adopt_block_typed (it distinguishes "not idle", "parent not cached", "no free page" at
+      sched:614-643). S3. Hash mismatches are counted, not described (1729-1732). S3.
+  d13 sched:1214 `.unwrap_or(0)` (a missing generated_offset silently restarts the seed index
+      at 0); 1449 `.unwrap_or(prompt.len())`; 1433 `.unwrap_or(NO_SESSION)`. By construction the
+      entries exist from submit (749-750) until finish (1449-1450) or cancel (1035-1037), so
+      derived unreachable. S3.
+  d14 sched:883 the only assertion on snapshot use is debug_assert_eq (compiled out in
+      release); 1740 debug_assert_eq on the adopted hash. S3.
+  d15 Panics via expect on invariants (each is a task panic, which the driver reports as
+      "driver dropped the request", see d1): 515, 836, 965, 1019, 1047, 1053, 1056, 1089, 1095,
+      1100, 1137, 1154, 1155, 1312, 1343, 1347, 1539, 1540, 1543. No unwrap() and no panic! in
+      the production half; none shown reachable. S3 (S1 if reached).
+  d16 sched:1319 and 1322: when pages are short and other sequences exist the sequence is
+      skipped silently for the step. If every sequence is skipped the step is None and the
+      driver ends with "stalled: waiting work but nothing admissible" (1899), whose comment
+      (1895-1898) claims worst-case reservation makes this impossible. That comment is stale
+      (the code reserves lazily). Not reproduced. S3.
+Engine wrapper (engine.rs), affects the scheduler:
+  d17 engine.rs:221-223 the lock ignores poisoning (documented there). 228-252 a panic in the
+      completion callback aborts the process (243). 657-690 reap_abandoned drops the collect
+      outcome of an abandoned ticket (684, "_ => freed += 1"). S3.
+  d18 No lock is held across an await in the driver (single task, owned core). The core has no
+      lock at all.
+Lock poisoning in the core: none (no locks, d18).
+
+==================================================================================================
+(e) WHAT THE TESTS PROVE AND DO NOT
+==================================================================================================
+Run (source_tests.txt): scheduler::tests 47 and scheduler::engine_gates 13, determinism 5; all
+pass in the harness. Grouped, with what each asserts (read; names are the function names):
+  Admission and validation: submit_rejects_invalid_requests 2231; head_of_line_waits_for_pages
+    2443 (FCFS, request 3 that would fit still waits; order[0]==1, 3 done).
+  Single flow: single_request_runs_to_length_and_returns_every_page 2245; stop_token_ends_early
+    2261; decode_first_then_prefill_within_budget 2278; token_budget_and_seq_cap_hold 2295.
+  Prefix cache: prefix_hit_reuses_cached_pages_and_skips_compute 2313; fully_cached_prompt_still_
+    computes_one_token 2333; different_salt_never_shares 2345; eviction_frees_cached_blocks_for_
+    new_admissions 2427 (asserts evicted_pages 4, host_placements_dropped 4).
+  Recurrent: recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot 2358;
+    recurrent_resume_uses_the_state_written_at_that_exact_position 2390;
+    recurrent_hit_without_snapshot_is_not_used 2413.
+  Preemption: lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded 2465 (fake
+    engine: proves scheduling continuity of tokens, not seed correctness).
+  Failure: engine_error_finishes_only_that_request 2520 (fake engine, core only);
+    mismatched_results_are_rejected 2541 (its comment at 2547 is wrong: the code restores
+    in_flight at 1498, so next_step returning None is "plan still in flight", not "consumed").
+  Determinism: replay_is_deterministic 2551; b4_replay_is_deterministic 2999.
+  Persistence: persist_off_emits_nothing 2577; persist_emits_each_new_block_once_with_its_chain
+    2585; adopted_blocks_serve_prefix_hits_like_computed_ones 2626; adopt_block_refuses_bad_records
+    2659; adopt_keeps_two_snapshots_free 2679.
+  B4: weighted_step_budget... 2691; b4_srpt_* 2002, 2013; b4_prefixhit_* 2028-2207; b4_superpage_
+    receipt_api_checks_plan_id 2055; b4_velserve_budget_override_* 2933, 2944; b4_chunk_* 2954,
+    2962; b4_candidate_differs_from_baseline 2969 (asserts only that the digest differs);
+    b4_replay_runs_and_prints 2989 (asserts only that all requests finish).
+  M6: m6_* 3035-3138.
+  Engine gates (real C++ reference engine, engine_gates 3166-): gate2_prefix_cache_exact_* 3262,
+    3267; gate3_concurrent_requests_equal_cold_runs 3272; ab_h1_tppe_* 3299, 3306;
+    gate4_eviction_under_pressure_stays_exact 3331; gate5_restart_warm_equals_cold_* 3421-3431;
+    gate5_detects_corruption 3440; sg2_kind_cannot_change_bytes 3480;
+    driver_rejects_oversized_and_duplicate_requests 3519; g5_prefix_reuse_exact_recurrent 3530.
+  determinism.rs: mode_raw_matches_abi, splitmix64_reference_vector, derive_seed_golden_values,
+    derive_seed_is_stable, derive_seed_distinct_across_inputs.
+Untested rules (derived by reading the test list; "untested" means no assertion found):
+  * the max_running cap; evicted_snapshots; the "page pool exhausted" Err (P1 shows it);
+  * any driver error path: error propagation, the stalled branch, a per-sequence engine status
+    through the driver (P4 shows the opposite of the unit test), dropped callers (P5);
+  * Mode::Fast; cancel_waiting through the driver (it is not reachable);
+  * complete_step errors after partial application (P2); observe_step_receipt after a rejected
+    set (P3); trie growth (P6); arrival-timing dependence of the driver (P8);
+  * max_running > max_seqs_per_step; token_budget above the plan limit 1<<20 (plan.rs:29);
+  * two plans in flight (never tried by any test; the scheduler cannot produce it).
+What the tests do not prove at all: any speed, throughput or latency figure. The B4 replay is a
+simulation: the cost model uses owner-supplied constants (decode 12.4 ms at 8k, 14.9 ms at 32k;
+prefill 630 us per token and 410 us per 30k, sched:2718-2727; commented
+"owner-supplied") and a synthetic
+calibration log. docs and evidence/rt-b4/AMENDMENTS.md report "replay P99 TBT 96 -> 54 ms" for the
+candidate; the run here reproduces 96 -> 54 at load 80 and 50 -> 53 (worse) at load 50, in the
+simulator only.
+P10 (run, release build, x86, page_tokens 16): scheduler CPU per decode step (next_step) is
+0 us at context 16, 35 us (median) at 8,192, 135 us at 32,768; complete_step 0 to 3 us.
+Linear in context because every step clones the block table (sched:1356, plan.rs:172-186).
+Against the 14.4 to 15.5 ms step of RESULTS.md:5 that is under 1% of a step (derived).
+
+==================================================================================================
+(f) COUPLING
+==================================================================================================
+What the scheduler needs from the engine (read):
+  * caps: page_tokens, page_count, snapshot_count, recurrent_layers must equal the config
+    (sched:1820-1826); abi.rs:180-200 rt_engine_caps.
+  * Pool: alloc_pages(n), alloc_snapshots(n) once, all pages and snapshots, never freed by the
+    scheduler (1827-1830; engine.rs:696, 752). Page refs are (index, generation), generation 0 is
+    invalid (sched:389).
+  * run(&StepPlan) -> StepOutput{seqs[{seq_id, tokens, status, logits}], receipt, encode_ns,
+    gpu_ns} (engine.rs:155-173, 492). One sequence refused makes run an Err (d7).
+  * read_page / write_page / read_snapshot / write_snapshot for persistence and restore
+    (engine.rs:824, 834; sched:1743-1745, 1769-1774).
+  * StepPlan::build mirrors the C++ validate_plan and its limits (plan.rs:28-31, 146-150): 256
+    sequences, 1<<20 tokens, 1<<22 block-table entries, 16 drafts; page count per sequence must
+    equal ceil((context + query + drafts) / page_tokens) (plan.rs:~203-215).
+  * Semantics it relies on: results for exactly the plan's sequences (1495-1496); the engine
+    does not reorder the sampled token; RT_OK per sequence.
+From the page pool: the core ASSUMES it is the only user of the pool ("we are the only
+BlockManager caller", sched:265), tracks refcounts itself, and forgets a page ref on eviction
+(pages.rs:172) while the engine page stays allocated. Pages and snapshots are never given back.
+What it does NOT use: rt_collect_detail, rt_engine_completion_set/get, rt_engine_timing,
+the sticky engine fault, the substrate probes (engine.rs uses rt_submit and rt_collect only:
+engine.rs:571, 621; no other call found by grep in engine.rs).
+
+To drive the C++ engine in this repo from Rust (native/rt/rt_abi.h, ABI v3 plus additive
+extensions, completion modes inline and detached, rt_abi.h:593-632) the following would change:
+  1. om-engine-sys must bind the engine shell. Today it binds only rt_substrate_describe,
+     rt_accel_describe and om_abi_layout (crates/om-engine-sys/src/lib.rs:110-114); a search of
+     crates/ for rt_submit and rt_collect finds nothing; ONE_MIND packets P2-04 and P2-06 are
+     open (ONE_MIND.md:1074, 1076). Needed: create/destroy, page and snapshot alloc/free/read/
+     write, submit, collect and collect_detail, completion set/get, timing, fault get.
+  2. The Rust engine wrapper (the ticket protocol of engine.rs) is a port, not a copy: it
+     must register interest before re-checking (engine.rs:502-517), reap abandoned tickets
+     (657), never collect before Done (engine.rs:650 comment), and in detached mode the
+     callback runs on a second engine thread (abi.h:598 in this repo's header). The callback
+     must stay non-blocking and must not call rt_* in both modes (abi.h:41-43).
+  3. Status mapping: the wrapper must return per-sequence statuses with the step instead of an
+     Err (d7), and use rt_collect_detail's failure text so a failed step says why.
+  4. The scheduler must be given the receipt and the step timeline as typed inputs (today they
+     are dropped, 1868-1872), because S5 of the draft needs measured costs in the event log.
+  5. The core's assumption of exclusive pool ownership holds with the C++ engine; the pool
+     stays allocated for the engine's life.
+  6. max_in_flight: 1 to 3 (abi.h:199). A depth-2 loop needs the core to plan ahead
+     (structurally impossible now, 1229) and the driver to hold two futures.
+  7. Float layout: page and snapshot bytes cross as Vec<f32> (BlockRecord.page 1674) in the
+     engine float layout; this repo's engine has bf16 paths (B1); the persistence record format
+     would need the dtype (caps.page_dtype, abi.rs caps) - hypothesis, not tested.
+
+==================================================================================================
+(g) COMPARISON WITH ONE_MIND 3.4.1 (ONE_MIND.md:230-252; draft, stage I6)
+==================================================================================================
+Each statement: SUPPORTED, CONTRADICTED, SILENT (the source says nothing), with both citations.
+"Where the source is" paragraph (ONE_MIND.md:234):
+ G1  Sync clock-free state machine submit/next_step/complete_step driven by one Tokio task:
+     SUPPORTED (sched:4-9, 703, 1228, 1484, 1843).
+ G2  One plan in flight although max_in_flight is 1 to 3, default 2: SUPPORTED (sched:273,
+     1229, 1854-1873; abi.h:199).
+ G3  Plan, await run, apply, copy persisted pages, plan again: SUPPORTED (sched:1854-1878).
+ G4  Unbounded channel: SUPPORTED (sched:1842).
+ G5  One reply at finish, no token stream: SUPPORTED (sched:1657-1663, 1879-1882).
+ G6  Only waiting requests can be cancelled (cancel_waiting): SUPPORTED (sched:1027), with an
+     addition the draft lacks: the driver cannot reach it (Submission, sched:1626-1629).
+ G7  Cancelling a running one is designed in RT_UNIFIED_RUNTIME_DESIGN 1.2 and not built:
+     SUPPORTED (docs/RT_UNIFIED_RUNTIME_DESIGN.md:33, 76-78).
+ G8  Persistence copies run on the driver task between steps: SUPPORTED (sched:1857, 1877).
+"The measured opening" (ONE_MIND.md:236):
+ G9  14.4 to 15.5 ms wall, 7.2 to 8.6 ms CPU, about 2,973 nodes at about 2.4 us: SUPPORTED
+     (docs/RT_BATCHING_TRACKS_DESIGN.md:8; evidence/rt-batching-probes/RESULTS.md:5).
+ G10 GPU floor 8 to 9 ms estimated not measured: SUPPORTED (RT_BATCHING_TRACKS_DESIGN.md:9).
+ G11 Overlap not separated: SUPPORTED (RESULTS.md:6, "Encode vs GPU overlap is not separated").
+ G12 "worth up to about 40% of decode step time": CONTRADICTED as a citation of the source.
+     The source's own bound is "an estimated 20-35%, not 2x" (RT_BATCHING_TRACKS_DESIGN.md:9).
+     The measured CPU share is about half of eval (RESULTS.md:6; 7.2-8.6 of 14.4-15.5 ms).
+     The 40% figure is not in the files read; if it is the draft's own estimate it should say so.
+ G13 "more than every single-stream kernel change left (L6)": SILENT (L6 is not in the sources
+     read).
+S1 (Clock trait, GPU stamps): SILENT on a Clock trait; the source has no clock at all in the
+     core (c) and no GPU stamp consumer (sched:1868-1872 drops gpu_ns).
+S2 depth-2 loop: the statement that a finish is seen one step late and one token is discarded
+     by a fixed rule is SILENT in the source. "The core gains a plan_ahead": SUPPORTED as a need
+     (the core refuses to plan with a plan in flight, sched:1229). "The engine's existing ticket
+     and abandoned-ticket protocol already supports this": PARTLY SUPPORTED: engine.rs:502-517
+     waits on RT_BUSY and engine.rs:657 reaps, and the ABI allows 3; but no test or example runs
+     two plans in flight (derived from the test list), so this is a hypothesis until run.
+S3 actors: SILENT (the source has one task). The draft's "bounded mpsc with try_send gives
+     backpressure instead of unbounded growth" answers a real gap (F6). "Every input carries a
+     sequence number so ordering stays deterministic": SILENT in source; run P8 shows why it is
+     needed (plan sequence depends on arrival timing).
+S4 cancellation of running requests: gap SUPPORTED (B8, F5). "KV of abandoned branches stays
+     pinned": PARTLY CONTRADICTED by run P5: an abandoned request runs to completion and then
+     releases its pages; it is held for the length of the request, not forever.
+S5 receipt-clocked control: "No source treats replay determinism as a scheduler property":
+     CONTRADICTED. The source claims it (sched:4-9; docs/RT_SCHEDULER_DESIGN.md:23, "replayed
+     from receipts") and tests it at core level (sched:2551, 2999). What is true is narrower and
+     is the draft's actual point: the driver does not log its inputs (run P8), measured costs are
+     not logged (1868-1872), and embryonic logged-input APIs exist but are unused (observe_step_
+     receipt 548, note_session_clock 486). Calibration reads a synthetic log in tests only
+     (sched:2917; b4_policy.rs:8-11). Tokio time pause: SILENT.
+S6 policy moves: "workflow-level admission window", "two priority lanes", "priority-ordered
+     victims": SILENT (no priority exists, B7). "Shrink chunk before evicting": SILENT, and the
+     code does the opposite order: evict, then preempt (sched:1300-1316). "Bounded skip-ahead
+     against Fill-and-Squeeze": SILENT; the source is strict head-of-line (sched:1134, test 2443).
+     "Size-thresholded recompute versus SSD spill": an existing, default-off form is the M6 spill
+     rule (sched:843-863; m6_hazard.rs:113-127).
+S7 block table re-sent every step: SUPPORTED on the Rust side (sched:1356; plan.rs:172-186).
+     The draft says the Rust-side cost "is not yet measured": it is now: run P10, 0, 35 and
+     135 us per next_step at context 16, 8,192 and 32,768 (release, x86), about 1% of a step.
+Verification paragraph: "check_conservation is a candidate for machine-checked proof":
+     SUPPORTED that it exists (sched:1581); note it runs only in tests, at driver exit (1903),
+     and not in the driver loop. The loom claim concerns engine.rs (not run here).
+AI-P4 (max_in_flight = 1): consistent with the source (B12).
+
+==================================================================================================
+(h) FINDINGS
+==================================================================================================
+Counts: 24 findings: S1 5, S2 10, S3 9.
+
+F1  S1  Any error in next_step, engine.run, complete_step or a drain ends the driver task; every
+        waiting caller gets "driver dropped the request" and every later caller "driver stopped";
+        the cause exists only on the JoinHandle. sched:1854, 1857, 1860, 1873, 1877, 1661-1662.
+        run P1 driver. Rebuild.
+F2  S1  A request that can never fit is accepted: submit checks the prompt only (727); growth
+        beyond the pool is a core-wide Err (1318-1321), which by F1 kills every request. run P1
+        core (prompt 8, max_new 100, pool 16 positions). Rebuild: typed per-request error.
+F3  S1  A per-sequence engine refusal ends the driver. engine.rs:545-549 maps the plan status to
+        Err; the C++ sets it to the first failing sequence (rt_engine.cpp:250-259, abi.h:34-36).
+        The core's per-sequence path (sched:1509-1511) is unreachable through the driver; its
+        unit test uses a fake (2520). run P4. Rebuild the wrapper mapping.
+F4  S1  complete_step can fail after partial application and leaves the core inconsistent
+        (computed advanced, token not pushed, in_flight cleared): sched:1485, 1515, 1555-1561.
+        The "nothing applied; caller may retry" contract holds only for the mismatch check
+        (1498). run P2. Rebuild as validate-then-apply.
+F5  S1  No cancel of a running request and no cancel at all through the driver; a dropped
+        generate future leaves the request running and holding pages until it finishes.
+        sched:1626-1629, 1027; run P5; docs/RT_UNIFIED_RUNTIME_DESIGN.md:78. Rebuild.
+F6  S2  No backpressure and no bounds: unbounded ingress channel, unbounded waiting queue, no
+        deadline or timeout anywhere. sched:1842; B9. Rebuild with bounded queues and typed
+        rejection.
+F7  S2  last_plan_id is set before the result check, so a receipt is accepted for a plan whose
+        results were rejected. sched:1493 vs 1495-1500. run P3. Rebuild.
+F8  S2  The typed trie never shrinks: nodes are inserted at submit and never removed
+        (no removal fn in ctx_trie.rs; run P6: 500 finished requests leave 500 nodes).
+        Memory grows with distinct requests served. Rebuild or add eviction tied to block
+        eviction.
+F9  S2  The driver's plan sequence depends on arrival timing and no arrival log exists, while
+        the design doc promises replay from receipts. sched:1847-1853; run P8 (16 vs 19 steps);
+        docs/RT_SCHEDULER_DESIGN.md:23. Rebuild: ordered, sequenced inputs and an event log.
+F10 S2  No decision is recorded: only counters, an optional eviction log and the Completion
+        fields; the engine receipt, encode_ns and gpu_ns are dropped. sched:126-142, 316-317,
+        1868-1872. Rebuild: one typed record per decision, chained.
+F11 S2  The B4 and M6 policy flags (StepBudget weights, budget_override, recurrent chunks,
+        superpage, srpt, hit order, session policy) are default off and no driver or example
+        calls their setters (grep over examples and driver: none); the evidence for them is a
+        simulation with owner-supplied constants and a synthetic calibration log (sched:2718-
+        2745, 2917; SPILL_COST_R3.md:111). Carry as candidates behind real-run gates only.
+F12 S2  Eviction silently ignores unusable victims and gives up, drops Host placements, and counts
+        a dropped placement even when the victim is then refused. sched:830-840, 833-835, 891-892.
+        Rebuild with a typed outcome per eviction round.
+F13 S2  One plan in flight and the scheduler never reads caps.max_in_flight; a depth-2 loop is
+        structurally impossible in the core (1229). sched:1820-1826. Candidate (PR-SCHED-1).
+F14 S2  Preemption is LIFO over running with no thrash guard, no context-size or progress
+        awareness, and a preempted request re-enters at the front with its whole token list
+        (sched:1303, 1198-1209). Correctness shown (run P7), cost not measured. Carry rule,
+        add guard as a gated candidate.
+F15 S2  HyperbolicPolicy depends on libm f64 (policy.rs:162-170); the arm is "EXPERIMENTAL and
+        UNQUALIFIED" (policy.rs:9-13). Drop (or keep out of any default).
+F16 S3  The first sequence of a step may exceed the budget (sched:1262, 1270-1272); weights are
+        clamped to >= 1 without a word (1237-1238); budget_override only lowers (1235). Document
+        or make typed.
+F17 S3  token_budget is not checked against the plan limit 1<<20 (sched:381; plan.rs:29); it
+        would surface as "internal: scheduler built an invalid plan" at run time (1375). Also
+        max_running > max_seqs_per_step is accepted (378).
+F18 S3  Lost reasons: restore_blocks swallows the refusal reason (sched:1735); reap_abandoned
+        swallows collect errors (engine.rs:684); lock ignores poisoning (engine.rs:221-223);
+        spill actions are discarded with no sink (sched:1858).
+F19 S3  Invariant expects, unwrap_or defaults and debug-only assertions: sched:515, 836, 965,
+        1019, 1047, 1053, 1056, 1089, 1095, 1100, 1137, 1154-1155, 1214, 1312, 1343, 1347, 1433,
+        1449, 1539-1543; debug_assert at 883 and 1740. None shown reachable.
+F20 S3  Per-call costs grow with state: evictable() builds a Vec of every known page with
+        refcount 0 (pages.rs:161-168) and evict_pages rebuilds candidates every round (sched:
+        811-817); next_step copies the block table of every sequence every step (1356); run P10:
+        0, 35, 135 us at context 16, 8k, 32k. Small against a step today; keep out of any
+        per-token path.
+F21 S3  Stale text: docs/RT_SCHEDULER_DESIGN.md:31 ("Reservation means no preemption is ever
+        required") against the lazy code; driver comment sched:1895-1898; doc comment sched:448-449
+        (says "Configure VelServe-style ..." above set_budget_override); test comment sched:2547.
+F22 S3  The source crate does not build on Linux: metal, block and objc are unconditional
+        dependencies (Cargo.toml:28-30) and metal is not used in src (grep: no use). The error is
+        E0455 from core-graphics-types. Drop the three dependencies from anything carried.
+F23 S3  Test coverage gaps and weak tests (section e): fake engine ignores the seed; Mode::Fast,
+        max_running, driver error paths untested; b4_candidate_differs_from_baseline and
+        b4_replay_runs_and_prints assert almost nothing; the golden seeds are circular.
+F24 S3  Constants without a stated origin: superpage governor literals (sched:429), M6 cut-offs
+        and priors (m6_hazard.rs:21-28), need_snaps 2 (1118), example configs (examples/
+        rt_generate.rs:92-102). Each needs a measured or configured origin in the port.
+
+Top five (for the coordinator): F1, F3, F2, F4, F5 (all S1).
+
+Carry / rebuild / drop, per component:
+  CARRY  SchedulerCore state machine shape: synchronous, clock-free, ordered collections,
+         page and snapshot conservation (sched:1581-1615) and exclusive ownership of the pool;
+         reason: the invariants hold on every test and probe.
+  CARRY  Prefix-cache identity: chain hash format and BlockManager (pages.rs:77-114); changing
+         the domain string invalidates any persisted block.
+  CARRY  Align-mode recurrent snapshots and the lookup rule that cuts a hit back to a snapshot
+         (sched:760-782, 1285-1294, 1537-1551); tests 2358-2413 and gate2/g5 pass.
+  CARRY  derive_seed and the use of generated_offset (determinism.rs:55-57; sched:1214);
+         formula is the replay contract (P9, P7). Replace the circular golden values by values
+         from an independent implementation.
+  CARRY  FCFS head-of-line admission with lazy page assignment, leaf-first eviction and
+         recompute preemption as RULES (B2, B5, B6); rebuild their code as typed decision
+         points (section i).
+  CARRY  Adopt/restore core (sched:592-664) and the hash re-check (1728); REBUILD its reports
+         (F18).
+  CARRY  LruPolicy; TrieHyperbolicPolicy (integer, deterministic) as a candidate arm.
+  DEFER  StepBudget weights, budget_override, recurrent_budget_chunks, srpt, prefix-hit order,
+         superpage governor, WorkloadAware, M6 session hazard and spill: keep out of the
+         default, each enters only through a real-run gate (section i). Reason: F11, F24.
+  REBUILD driver: typed per-request errors, bounded ingress, cancel, sequenced inputs, event log,
+         receipts, injected Clock (F1-F6, F9, F10). Do not copy sched:1843-1905.
+  REBUILD complete_step as validate-then-apply (F4, F7).
+  REBUILD engine wrapper status mapping and the ticket protocol as part of om-engine-sys (F3,
+         section f); keep the protocol's design (register-before-check, reap).
+  REBUILD tests: keep the core tests; replace the fake engine in seed tests by the real
+         reference engine (P7 shows it works); add the untested rules of section e.
+  KEEP AS SIMULATOR ONLY: the B4 replay harness (sched:2718-2900); never cite its numbers as
+         engine results.
+  DROP   HyperbolicPolicy (F15); worst-case-reservation text and stale comments (F21); the
+         metal/objc/block dependencies (F22); hit_recomputes as a production field (test
+         observability, sched:314-315); reliance on debug_assert for invariants (F19).
+
+==================================================================================================
+(i) PORT REQUIREMENTS FOR om-sched (requirements only; no code)
+==================================================================================================
+Inputs, all typed, all carrying a sequence number assigned at one ingress point (so replay
+does not depend on task timing, F9):
+  Submit (request id, typed prompt ids, sampling, stop tokens, cache salt, typed spans, session
+  id if any); Cancel (request id; valid for waiting, running and in-flight); StepResult (plan id,
+  per-sequence status and tokens, engine receipt digest, measured step cost taken from the
+  receipt or the collect_detail timeline); Tick (logical milliseconds, written into the log, never
+  read from a clock inside the core); SessionNote (bind, done). Nothing else may change a
+  decision.
+Outputs, typed: StepPlan; per-request events (Token, Done with reason, Error with a typed cause
+and the request id it belongs to); IoAction; Rejected (request id and reason).
+Decision points, each a typed record in an append-only log with a hash chain (receipt per
+decision), written before the decision takes effect:
+  1. Reject(request, reason): validation, pool bound (prompt plus max_new against the pool),
+     queue full.
+  2. Admit(request, hit blocks, pages needed, free, evicted) and Hold(request, what was short):
+     head-of-line holds are recorded, not silent.
+  3. Plan(plan id, chosen sequences with query lengths, budget, weights, cap, which rule limited
+     the step); a skipped sequence records why.
+  4. Evict(round, candidates considered, policy name, victims, placements honoured or dropped,
+     refusals).
+  5. Preempt(victim, reason, pages freed, generated so far) with a thrash counter.
+  6. Cancel(request, state at cancel, pages released, whether in flight).
+  7. Finish(request, reason: length, stop, engine status with text, cancelled, pool).
+  8. Controller(name, inputs read from the log, output): every adaptive controller reads only
+     logged costs.
+Failure rules: no error ends the planner; a per-sequence failure finishes only that request
+with a typed cause; a step-level failure names the plan and fails the sequences it contains;
+complete_step validates fully before applying anything; conservation is checked after every
+failure and every cancel (not only at exit); no unwrap, expect or default-on-error on a
+decision path; no debug-only invariant.
+Determinism: no Instant or SystemTime in the crate (a grep gate in CI); BTree collections or
+sorted vectors only; integer arithmetic for every ranking and budget; any f32 or f64 that
+reaches a decision is forbidden or pinned; Mode::Fast is a typed variant with its own gate.
+Gates on real runs (none of these can be passed by a simulation):
+  G-S1  Replay: the same input log gives the same plan digests in two processes, and a log
+        recorded from the live driver (with real arrival timing) replays to the same plans.
+  G-S2  Token identity under preemption and eviction against cold runs, greedy and seeded, on
+        the real engine (generalise P7 and gate3, gate4), on the reference executor and, when
+        the Mac is available, MLX.
+  G-S3  Failure isolation through the real ABI: one refused sequence finishes only that request
+        (the reverse of P4); a pool-exhausting request is rejected or failed alone (reverse
+        of P1).
+  G-S4  Cancel of waiting, running and in-flight requests frees pages after the in-flight step
+        and passes conservation (reverse of P5).
+  G-S5  complete_step with a bad result leaves the state unchanged (reverse of P2, P3).
+  G-S6  Bounded memory under sustained load: queue, trie and logs stay bounded (reverse of P6).
+  G-S7  Host-gap measurement (PR-SCHED-1 S1) on the Mac before any depth-2 code.
+  G-S8  Any default-off flag of F11 and F24 enters only through a preregistered A/B on a real
+        engine with G-STAT; the source's simulated replay is not accepted as evidence.
+  G-S9  Scheduler CPU per decode step at 32k context stays within a stated share of the
+        measured step (P10 gives 135 us on x86, release, today).
+
+==================================================================================================
+LINE COUNT AND COMMANDS
+==================================================================================================
+Commands run to obtain measured facts (all on 2026-12-13 unless noted):
+  git -C /home/claude/Rust-TS-Tokio-Inference-Engine rev-parse HEAD
+  git -C /home/claude/Rust-TS-Tokio-Inference-Engine status --porcelain   (before and after builds)
+  rustc --version; cargo --version; c++ --version; uname -a
+  cd /home/claude/Rust-TS-Tokio-Inference-Engine && CARGO_TARGET_DIR=/home/claude/.sched-target \
+      cargo test --offline --locked --lib --no-run                         (exit 101, E0455)
+  cargo tree --offline --locked -i core-graphics-types                     (in the source checkout)
+  cd sandbox/scheduler && grep -v '^#' MANIFEST.sha256 | sha256sum -c      (44 OK)
+  sha256sum of each source file against the manifest                       (0 differ)
+  cd sandbox/scheduler/harness && CARGO_TARGET_DIR=/home/claude/.sched-target-harness \
+      cargo test --offline --lib -- --test-threads=4                       (195/0/4 of 199)
+  same, with -- --nocapture --exact rt::scheduler::tests::b4_replay_runs_and_prints, twice
+  cd sandbox/scheduler/harness && CARGO_TARGET_DIR=/home/claude/.sched-target-harness \
+      cargo test --offline --test audit_probes -- --nocapture --test-threads=1   (11 passed)
+  same with --release ... audit_probes p10 -- --nocapture
+  grep -nE 'Instant|SystemTime|std::time' over scheduler, determinism, plan, pages, policy,
+      ctx_trie, m6_hazard, b4_superpage, b4_policy, engine (src/rt)        (0 lines)
+  grep for HashMap, HashSet, Mutex, unsafe per file; grep for iteration over the hash maps in
+      pages.rs and policy.rs (none)
+  grep -nE "\.unwrap\(\)|\.expect\(|panic!|let _ =|unwrap_or|debug_assert" over sched:1-1909
+  grep -niE "deadline|timeout|priority|backpressure|bounded" over sched:1-1909
+  grep Mode::Fast scheduler.rs (0); grep rt_submit|rt_collect over crates/ (0)
+  cmp of rt_abi.h and rt_engine.cpp between the source, sandbox/engine-core and native/rt
+  awk over the test attributes in scheduler.rs to list test names and lines
+  Reads (Read tool) of the cited files and lines; reading of ONE_MIND.md:230-252 and 834-843.
+Not run: anything on a Mac; MLX or Metal paths; rt-stores, rt-predict and rt-mlx tests; the
+store/ consumers; two plans in flight; loom; any throughput or latency measurement.
+Line count of this file: 761 (including this line).
