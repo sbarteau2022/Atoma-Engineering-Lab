@@ -12,6 +12,9 @@ DEFECTS
 T1  [S1] Done condition unmet. The packet asks that the token counts for the PR-BASE-1 prompts
     equal what mlx-lm reported on Qwen3.5-0.8B (1,093 and 4,028). No test loads a real tokenizer
     file; the two tests cover a missing file and a malformed one.
+    Checked for this review on the owner's M1 with a program outside the repository: the crate
+    does give 1,093 and 4,028 (and 8,064, 16,242, 35,020 for the longer prompts), and decoding
+    returns each prompt exactly. So the library is right and the submission does not show it.
 T2  [S1] No intake. The packet says "intake first". The commit adds the Hugging Face `tokenizers`
     crate 0.23 and with it 79 packages to the workspace lock (67 to 146) with no sandbox record, no
     audit and no language certification (plan section 4.0: nothing is just pulled in).
