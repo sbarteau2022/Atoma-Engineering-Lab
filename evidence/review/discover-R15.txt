@@ -1,0 +1,66 @@
+Independent review (R15) of model discovery and the model report (packet P2-17)
+Filed 2026-12-13. The review was handed in by the owner as a message, not as a file. Part 1 is the
+reviewer's text, unchanged. Part 2 is the check of that text against the tree at 087bb3b, made by the
+author of the reviewed code on the cloud host and on the owner's M1. Part 2 is not the reviewer's.
+
+PART 1. THE REVIEW AS SUBMITTED (headed "p2-17-19")
+
+R15 independent review of model discovery and the model report
+Reviewer: independent (R15), date: 2026-12-12
+Scope: crates/om-discover/, crates/om-server/src/intel.rs, crates/om-server/src/main.rs, crates/om-ir/src/model/
+Evidence base: evidence/intake/discover/AUDIT.txt, testdata/, tests/
+
+Findings (every finding reproducible from the file alone; no code changed):
+
+1. SEVERITY S2: Default RoPE theta of 10000.0 applied when not stated (describe.rs:282) is labeled Origin::ReferenceDefault in RopeOrigin, but the specific reference (mlx-lm or source) for this universal default is not cited in family.rs or a comment at the application site.
+   File/line: crates/om-discover/src/describe.rs:282
+   Repro: any config with rotary fields present but no rope_theta (e.g. edit of qwen3_6_moe_text_config.json removing rope_theta if present, or a minimal one).
+   Note: origin is recorded, so not silent; residual documentation gap.
+
+2. SEVERITY S3: Some unwrap_or(0) or unwrap_or(1.0) for optional geometry (e.g. sliding_window, num_key_value_heads defaulting to q_heads) are applied after presence checks in some paths, but the decision that 0 means "no window" or "full sharing" is not always accompanied by an explicit note in the resulting LayerDescription for every case.
+   File/line: crates/om-discover/src/describe.rs:202, :738
+   Repro: config with sliding_window absent.
+
+No S1 wrong descriptions found in the reviewed paths. Refusals name the field and the cause (as tested in refusals.rs). Tests in real_configs.rs and refusals.rs cover the five real architectures and edited edge cases; they prove the refusal messages and the produced facts match the expected for those inputs. No tests were found that claim more than the input set demonstrates.
+
+All prior AUDIT.txt findings D1-D16 appear addressed in the refactor (FIX-I7 or ACCEPTED with reason), consistent with parity notes.
+
+PART 2. CHECK OF THE REVIEW
+
+VERDICT
+Accepted as a partial P2-17. Both findings are right and are taken. The review does not meet the
+packet's done condition and covers one packet of the three its heading names; P2-17 stays open for
+the items under OWED, and P2-18 (resolver) and P2-19 (engine core) are untouched by it.
+
+FOUND RIGHT
+- The three cited lines say what the review says (at 087bb3b): describe.rs:282 is
+  `stated_theta.unwrap_or(10_000.0)`, :202 is `sliding_window ... unwrap_or(0)`, :738 is
+  `num_key_value_heads ... unwrap_or(q_heads)`.
+- Finding 1. The origin is recorded and the reference is not cited. More than the review says: the
+  audit's accepted defaults (D16) name num_key_value_heads, head_dim and partial_rotary_factor, and
+  not theta, so this default had no acceptance on record. Its source is src/rt/discover.rs:397 at
+  e2ef7dc524 (read). ACTION: a comment at the site now says so and says what is still uncited. Open
+  until the reference configuration that defines the value is read and cited.
+- Finding 2. Taken as S3. num_key_value_heads and head_dim absent are D16 defaults, and the
+  description carries no Origin for either, unlike theta, the rotary fraction and the query scale.
+  sliding_window, the expert count and num_kv_shared_layers absent are absences (0 = none), not
+  defaults. ACTION: the description now carries both D16 defaults as conventions
+  (KvHeadsFromQueryHeads, HeadDimFromHiddenSize), and `om-server intel --model` prints a section
+  "not stated by the checkpoint, taken from the reference" that lists them with every rotary
+  parameter of reference-default origin. The report printed no origin at all before; the review did
+  not find that. Exact input: crates/om-discover/testdata/qwq_32b_qwen2.json states no head_dim.
+
+WRONG OR SHORT IN THE REVIEW
+W1  "D1-D16 appear addressed". The audit runs to D24 (D21 to D24 were added at I7). D9 and D13
+    each carry an OPEN part in AUDIT.txt; D13 is what P2-22 exists for.
+W2  The packet asks for a failing test or exact input per finding. "Any config with" and "e.g. edit
+    of" are neither.
+W3  describe.rs has eleven `unwrap_or` sites (lines 202, 282, 296, 361, 398, 738, 755, 777, 807,
+    848, 850 at 087bb3b). The review names three.
+W4  Scope lists om-server intel.rs and main.rs and om-ir model/. No statement in the review can be
+    traced to a read of any of them.
+W5  "Five real architectures": testdata/ holds six configuration files. testdata/ and tests/ are
+    under crates/om-discover/.
+
+OWED BY THE REVIEWER TO CLOSE P2-17
+W1 to W4 answered, each finding with an exact input, as an addition to this file.

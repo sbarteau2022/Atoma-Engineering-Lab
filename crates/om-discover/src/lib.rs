@@ -20,7 +20,7 @@
 mod cfg;
 mod checkpoint;
 mod describe;
-pub mod digest;
+mod digest;
 mod family;
 pub mod safetensors;
 mod weights;
@@ -28,6 +28,6 @@ mod weights;
 pub use checkpoint::{
     discover, identity_bytes, manifest_fingerprint, Checkpoint, DtypeTotal, Shard,
 };
-pub use digest::*;
 pub use describe::{family_of, from_config_json, FamilyNote};
+pub use digest::WEIGHTS_DIGEST_SCHEME;
 pub use weights::{discover_weights, weights_from_config};

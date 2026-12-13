@@ -141,12 +141,14 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
                     name: SCALES.into(),
                     dtype: "BF16".into(),
                     shape: vec![2, 1],
+                    offset: 24,
                     bytes: 4
                 },
                 Tensor {
                     name: EMBED.into(),
                     dtype: "U32".into(),
                     shape: vec![2, 3],
+                    offset: 0,
                     bytes: 24
                 },
             ],

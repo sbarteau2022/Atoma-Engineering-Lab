@@ -226,6 +226,12 @@ pub enum Convention {
     /// when the checkpoint gives the factor, `ReferenceDefault` when the
     /// reference code's own default was used.
     QueryScale { factor: Origin },
+    /// `num_key_value_heads` is not stated; the number of query heads was
+    /// used, as the reference configuration defines it (audit D16).
+    KvHeadsFromQueryHeads,
+    /// `head_dim` is not stated; `hidden_size / num_attention_heads` was
+    /// used, as the reference configuration defines it (audit D16).
+    HeadDimFromHiddenSize,
 }
 
 impl Convention {
@@ -239,6 +245,10 @@ impl Convention {
             Convention::QueryScale {
                 factor: Origin::ReferenceDefault,
             } => "query-scale(reference-default)",
+            Convention::KvHeadsFromQueryHeads => "kv-heads=query-heads(reference-default)",
+            Convention::HeadDimFromHiddenSize => {
+                "head-dim=hidden-size/query-heads(reference-default)"
+            }
         }
     }
 }

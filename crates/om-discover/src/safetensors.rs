@@ -35,6 +35,9 @@ pub struct Tensor {
     /// The format's element-type name, for example `BF16` or `U32`.
     pub dtype: String,
     pub shape: Vec<u64>,
+    /// Where the tensor's data begins, counted from the first byte after the
+    /// header.
+    pub offset: u64,
     /// Bytes of data: the length of the tensor's range in the file.
     pub bytes: u64,
 }
@@ -198,6 +201,7 @@ pub fn read_header(path: &Path) -> Result<Header, OmError> {
             name,
             dtype,
             shape,
+            offset: range.0,
             bytes: range.1 - range.0,
         });
     }

@@ -373,6 +373,13 @@ mod tests {
             })))
         );
         assert_eq!(
+            parse(&["intel", "--model", "/m/q", "--hash-weights"]).map(|c| match c {
+                Command::Intel(Some(r)) => r.hash_weights,
+                _ => false,
+            }),
+            Ok(true)
+        );
+        assert_eq!(
             parse(&["intel", "--model", "/m/q", "--device-budget", "1000"]).map(|c| match c {
                 Command::Intel(Some(r)) => r.device_budget_bytes,
                 _ => None,

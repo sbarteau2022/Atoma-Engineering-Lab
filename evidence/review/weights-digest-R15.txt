@@ -1,0 +1,54 @@
+Independent review (R15) of the weights digest (packet P2-22)
+Reviewed 2026-12-13. Subject: commit 087bb3b: crates/om-discover/src/digest.rs, tests/digest.rs, and
+the --hash-weights flag in crates/om-server/src/{main,intel}.rs. Two reads: the cloud host and the
+owner's M1. The reviewer did not write the submission.
+
+VERDICT
+Not accepted as submitted. It ran and met the packet's wording, and its digest could not be the
+identity a persistent store keys on. The digest was then rewritten by the reviewer (see REWRITE),
+which makes the rewrite unreviewed: R15 is owed on it by someone else.
+
+CHECKED AND FOUND RIGHT (as submitted)
+- Files where the packet put them; nothing stray. clippy clean. 113 workspace tests passed on the M1.
+- Off unless asked: no digest line without the flag.
+- M1, twice each, same value: Qwen3.5-0.8B-8bit 8ee0f725...4b8db9 (3.6 s, 1.00 GB), 4bit
+  0a846199...56241d (2.3 s, 625 MB); recomputed outside the crate with the same result. 847 tensors
+  per file; tensor data accounts for every byte after the header.
+  THESE TWO VALUES ARE OF THE REJECTED SCHEME. They identify nothing and go in no ledger.
+
+DEFECTS
+X1  [S1] Only tensor data was hashed, back to back. Names, element types, shapes and lengths were
+    not bound, so a moved boundary between neighbours, a relabelled type or shape, or a rename that
+    keeps the order gave the same digest. From reading; no colliding pair was built against 087bb3b.
+    The rewrite's test builds all five cases.
+X2  [S2] Tensors were ordered per file and files taken in order: the same weights in a different
+    number of files had a different digest.
+X3  [S1] A checkpoint with no weight file got SHA-256 of nothing as its identity, and a test fixed
+    that as expected. Fail loud requires a refusal.
+X4  [S2] Ten public functions, eight of them other names for one operation, all exported at the
+    crate root by a glob, `digest` and `hex` among them. None had a caller.
+X5  [S2] The header was parsed a second time by a walker of its own, without the duplicate-name and
+    range checks of safetensors::read_header, and the file was reopened once per tensor.
+X6  [S2] Three tests; no known answer, no multi-file case, no refusal exercised, none for the flag.
+X7  [S3] `cargo fmt --all --check` failed. No Provenance line. ONE_MIND.md and README not updated
+    (R19).
+
+REWRITE (same day, by the reviewer; R15 owed)
+Scheme `om-weights-digest-v1`, written out in crates/om-discover/src/digest.rs: a tag, the tensor
+count, then per tensor in byte order of name across all files: name, element type, shape, byte
+length, data; integers u64 little-endian, texts length-prefixed. Uses the headers discovery already
+checked (Tensor gained `offset`). One public entry, Checkpoint::weights_digest, and the constant
+WEIGHTS_DIGEST_SCHEME. Refuses: no weight file; a name in two files; a file whose size or header
+length is not what discovery read.
+Tests (crates/om-discover/tests/digest.rs, 6; om-server, 1 new and 1 extended): a known answer whose
+preimage was written by hand and hashed with sha256sum outside the crate
+(c88f622f6cfb789bb8d95ccbfed6513ffbe095b4b16305b2dba0238a5b05789c); one digest for one file, the
+reverse header order and two files; a different digest for a changed byte, name, type, shape and
+boundary; the three refusals; the flag parsed, silent when off, refused with no weight file.
+Linux x86_64: fmt clean, clippy clean, 117 workspace tests passed. Not run on the M1.
+
+STILL OPEN
+- R15 on the rewrite. The M1 run on Qwen3.5-0.8B under v1 (packet P2-24).
+- A tensor's byte length is still not checked against its shape and element type (safetensors.rs
+  says why). The digest binds all three, so a mismatch is identified, not detected.
+- D13 is closed only when a store uses this digest as its key; nothing does yet.

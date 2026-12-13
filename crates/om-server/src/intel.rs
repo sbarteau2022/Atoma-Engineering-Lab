@@ -9,7 +9,7 @@ use om_intel::{
     resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
     REGISTRY,
 };
-use om_ir::model::{FamilyStatus, FfnKind, LayerKind};
+use om_ir::model::{FamilyStatus, FfnKind, LayerKind, Mixer, Origin, Position};
 use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
@@ -228,6 +228,58 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         .count();
     let _ = writeln!(out, "  attention layers that own K/V pages: {page_owners}");
 
+    let _ = writeln!(
+        out,
+        "\nnot stated by the checkpoint, taken from the reference"
+    );
+    let mut taken: Vec<String> = description
+        .conventions
+        .iter()
+        .map(|c| c.name().to_string())
+        .collect();
+    let rope: Vec<(f32, om_ir::model::RopeOrigin)> = description
+        .layers
+        .iter()
+        .filter_map(|l| match l.mixer {
+            Mixer::Attention(a) => match a.position {
+                Position::Rope { theta, origin, .. } => Some((theta, origin)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let count = |pick: fn(&om_ir::model::RopeOrigin) -> Origin| {
+        rope.iter()
+            .filter(|(_, o)| pick(o) == Origin::ReferenceDefault)
+            .count()
+    };
+    let (scheme, theta, fraction) = (
+        count(|o| o.scheme),
+        count(|o| o.theta),
+        count(|o| o.fraction),
+    );
+    if scheme > 0 {
+        taken.push(format!("rotary scheme on {scheme} attention layers"));
+    }
+    if theta > 0 {
+        let value = rope
+            .iter()
+            .find(|(_, o)| o.theta == Origin::ReferenceDefault)
+            .map_or(0.0, |(t, _)| *t);
+        taken.push(format!("rope_theta={value} on {theta} attention layers"));
+    }
+    if fraction > 0 {
+        taken.push(format!(
+            "partial_rotary_factor=1 on {fraction} attention layers"
+        ));
+    }
+    if taken.is_empty() {
+        let _ = writeln!(out, "  nothing");
+    }
+    for line in &taken {
+        let _ = writeln!(out, "  {line}");
+    }
+
     let _ = writeln!(out, "\nweight files");
     if checkpoint.shards.is_empty() {
         let _ = writeln!(out, "  none in this directory");
@@ -263,8 +315,9 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         let digest = checkpoint.weights_digest()?;
         let _ = writeln!(
             out,
-            "  weights_digest={} (SHA-256 over tensor data in name order; read because --hash-weights)",
-            om_discover::digest::hex(&digest)
+            "  weights_digest={} ({}: every tensor's name, element type, shape and data; read because --hash-weights)",
+            hex(&digest),
+            om_discover::WEIGHTS_DIGEST_SCHEME
         );
     }
 
@@ -577,6 +630,8 @@ mod tests {
              sequence in all)",
             "  attention layers that own K/V pages: 10",
             "  none in this directory",
+            "not stated by the checkpoint, taken from the reference",
+            "  nothing",
             "  none: there is no weight file to describe",
             "  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is \
              assumed for either.",
@@ -584,6 +639,41 @@ mod tests {
             assert!(text.lines().any(|l| l == line), "missing line: {line}");
         }
         assert!(text.contains("not a hash of the weights"));
+    }
+
+    #[test]
+    fn the_weights_digest_is_reported_only_when_asked_and_refused_without_weights() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("digest");
+        let asked = ModelRequest {
+            hash_weights: true,
+            ..dir.request()
+        };
+        // No weight file: the digest is refused, not reported as a value.
+        let refused = model_report(&machine, &asked).unwrap_err().to_string();
+        assert!(
+            refused.contains("discover.weights_digest: the checkpoint has no weight file"),
+            "{refused}"
+        );
+
+        // One tensor, four bytes. The file is this test's own, written to
+        // carry bytes for the digest; it is no model's weights.
+        let header = r#"{"t":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}"#;
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(header.as_bytes());
+        file.extend_from_slice(&[1, 2, 3, 4]);
+        std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
+
+        let silent = model_report(&machine, &dir.request()).unwrap();
+        assert!(!silent.contains("weights_digest="), "{silent}");
+        let text = model_report(&machine, &asked).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.trim_start().starts_with("weights_digest="))
+            .unwrap_or_else(|| panic!("no digest line in:\n{text}"));
+        let value = line.trim_start().trim_start_matches("weights_digest=");
+        assert_eq!(value.split(' ').next().unwrap().len(), 64, "{line}");
+        assert!(line.contains("om-weights-digest-v1"), "{line}");
     }
 
     #[test]

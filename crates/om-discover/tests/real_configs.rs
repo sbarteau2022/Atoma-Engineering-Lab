@@ -285,7 +285,8 @@ fn qwq_is_a_dense_stack_whose_family_is_not_listed() {
     }
     assert_eq!(m.dtype, Some(Dtype::Bf16));
     assert_eq!(m.family, FamilyStatus::Unlisted);
-    assert!(m.conventions.is_empty());
+    // The configuration states no head_dim; the description says so.
+    assert_eq!(m.conventions, [Convention::HeadDimFromHiddenSize]);
 }
 
 #[test]

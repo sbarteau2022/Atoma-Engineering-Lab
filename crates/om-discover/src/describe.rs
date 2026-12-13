@@ -279,6 +279,11 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
         .transpose()?
         .flatten();
     let stated_theta = params_theta.or(config_theta);
+    // Not stated: 10000, recorded below as `Origin::ReferenceDefault`. The
+    // value is the source's (`src/rt/discover.rs:397` at `e2ef7dc524`, read).
+    // Which reference configuration the source took it from is not cited
+    // there, and the audit's list of accepted defaults (D16) does not name
+    // it: review finding 1 of `evidence/review/discover-R15.txt`, open.
     let theta = stated_theta.unwrap_or(10_000.0);
     if !(theta.is_finite() && theta > 0.0) {
         return Err(refuse(
@@ -735,9 +740,11 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     } else {
         0
     };
-    let kv_heads = c.u32_opt("num_key_value_heads")?.unwrap_or(q_heads);
+    let stated_kv_heads = c.u32_opt("num_key_value_heads")?;
+    let kv_heads = stated_kv_heads.unwrap_or(q_heads);
     let global_kv = c.u32_opt("num_global_key_value_heads")?;
-    let head_dim = match c.u32_opt("head_dim")? {
+    let stated_head_dim = c.u32_opt("head_dim")?;
+    let head_dim = match stated_head_dim {
         Some(d) => d,
         None if has_attention => {
             if q_heads == 0 || !hidden_size.is_multiple_of(q_heads) {
@@ -980,6 +987,14 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
             if let Some((_, factor)) = q_scale_origin {
                 conventions.push(Convention::QueryScale { factor });
             }
+        }
+        // The two defaults of audit D16, said in the description so that the
+        // report can say them (review finding 2, discover-R15.txt).
+        if stated_kv_heads.is_none() {
+            conventions.push(Convention::KvHeadsFromQueryHeads);
+        }
+        if stated_head_dim.is_none() {
+            conventions.push(Convention::HeadDimFromHiddenSize);
         }
     }
 
