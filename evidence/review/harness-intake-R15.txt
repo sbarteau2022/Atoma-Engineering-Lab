@@ -83,3 +83,25 @@ What it settles (the certifier's reading):
 - Self-improvement certifies itself and cannot revert: G-HAR-5 and G-REG-4 need a new ledger.
 - Carried as ideas only: the four deterministic judge predicates, and evolution.rs's Pareto, prune
   and noise-band functions.
+
+PART 4  2026-12-13  P5-01 slices (c) and (d), capability and registry, MCP client: ACCEPTED
+Files: evidence/intake/harness/AUDIT-capability-registry.txt (573 lines, 28 findings, 2 S1) and
+AUDIT-mcp-client.txt (564 lines, 26 findings, 6 S1), each with its probes in an appendix.
+Ten citations read against the sandbox copy, ten correct: mcp_client.rs:84-96 (status is a deny
+list of four words; has_receipt is all that is asked of the digest), :175-178 (64 hex characters,
+nothing recomputed), :65 (the request is built by text splicing); engine.rs:88-90 (a tool not
+named "map." is skipped), :125 (the literal "present" is stored); map_plugin.rs:36-48 (load
+accepts a listing that contains the five names, discards the health reply, registers literals);
+capability.rs:300-312 (resolution by trimmed name, first match in manifest order; the function at
+those lines is resolve_tool, which admit calls); validate_dag is called at :416, :447, :461 only,
+all tests; plugins.rs:128 (dependents checked by name), :66-67 (inverse_held and session_continued
+are literal true).
+Not re-run by the certifier: the probes.
+
+With this part the intake stages I1 to I4 of record IR-C-HAR-01 are complete for all five slices.
+What the five audits say together, for stages I6 and I7: the engine, receipts, MCP client,
+capability gate, judges registry and self-improvement ledger are REBUILT; the plan and packet
+shapes, the four judge predicates and the chain idea of the session log are carried as designs;
+the regulator comes from another source. A rebuilt MCP client needs a pinned executor identity, a
+typed parse with matching ids and an allow-list of statuses, a digest computed by the harness
+over the bytes it saw, write-ahead audit rows including refusals and skips, and a deadline.
