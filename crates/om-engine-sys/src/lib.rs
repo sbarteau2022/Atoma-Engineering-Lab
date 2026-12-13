@@ -10,14 +10,18 @@
 //! The descriptors a model is attached with: [`abi`] mirrors the header's
 //! model and weights structs, [`raw`] builds the C model descriptor from a
 //! typed [`om_ir::model::ModelDescription`], and [`weights`] holds the
-//! weights descriptor and its C form. Nothing calls the engine with them yet:
-//! the engine shell is not bound (packets P2-04 and P2-06).
+//! weights descriptor and its C form.
+//!
+//! The engine shell: [`engine`] binds `rt_engine_create` with the CPU
+//! reference executor, step submission and collection, and the page and
+//! snapshot calls (packet P2-37). The real-weight executor is not bound.
 //!
 //! Nothing is guessed on the way through: an operating system or CPU
 //! architecture the probe cannot name, or a missing core count or memory
 //! size, is refused with the probe's own values in the message.
 
 pub mod abi;
+pub mod engine;
 pub mod raw;
 pub mod weights;
 

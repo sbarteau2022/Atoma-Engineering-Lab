@@ -1,0 +1,1050 @@
+//! The engine shell of `native/rt`, bound with the CPU reference executor
+//! (ONE_MIND.md §3.3; packet P2-37).
+//!
+//! What is bound: create and destroy an engine, describe it, allocate and
+//! free pages and recurrent-state snapshots, copy a page or a snapshot out
+//! (and a page in), submit a step plan and collect its result with the step
+//! timeline. What is not: the real-weight MLX executor, host spill and
+//! restore, the embedding pool, draft tokens, the completion modes and the
+//! engine timing and fault calls. A plan with drafts or embeds cannot be
+//! built from the types here.
+//!
+//! The C++ is compiled by `build.rs` from `native/rt` unchanged, without
+//! `RT_TESTING` and without the MLX executor. The engine runs its own worker
+//! thread; this binding passes no completion callback and polls
+//! `rt_collect_detail`, which answers `RT_NOT_READY` until the step is done.
+//!
+//! # What is unsafe, and why it is small
+//!
+//! Every `unsafe` block is in the private module `sys`, one block per C call,
+//! each with a `// SAFETY:` comment. Everything the C side may read or write
+//! is passed as a Rust reference or slice (a `&`/`&mut` to a `#[repr(C)]`
+//! struct whose size and field offsets are checked against the header,
+//! [`crate::abi::verify_layout`]); the raw structs that hold pointers
+//! (`rt_step_plan`, `rt_step_result`) are built inside `sys`, from borrowed
+//! vectors, in the same function that makes the call, so no pointer outlives
+//! the borrow it came from. The engine handle is created by one function and
+//! destroyed by `Drop`, so a handle that exists is a live engine.
+//!
+//! # Stated limits
+//!
+//! - The reference executor is a hash-based toy (see its header in
+//!   `native/rt/rt_reference_executor.cpp`): its pages, states and tokens
+//!   are deterministic functions of the plan and not of any weight bytes.
+//! - The engine's receipt, the step timeline and the page and snapshot bytes
+//!   are all this binding reads. The engine reports no kernel, variant,
+//!   per-kernel byte, compile, graph-build or store counter; nothing here
+//!   invents one.
+
+use crate::abi;
+use crate::raw::RawModel;
+use om_ir::model::{Dtype, ModelDescription};
+use om_ir::OmError;
+use std::time::{Duration, Instant};
+
+/// How long [`Engine::run`] waits for a step before it refuses. The reference
+/// executor takes microseconds per step; this bounds a hung engine.
+pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
+
+fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("engine.{site}: {what} ({detail})"))
+}
+
+fn status_name(status: i32) -> &'static str {
+    match status {
+        abi::RT_OK => "OK",
+        abi::RT_INVALID_ARGUMENT => "INVALID_ARGUMENT",
+        abi::RT_STALE_REF => "STALE_REF",
+        abi::RT_OUT_OF_PAGES => "OUT_OF_PAGES",
+        abi::RT_BUSY => "BUSY",
+        abi::RT_NOT_READY => "NOT_READY",
+        abi::RT_UNSUPPORTED => "UNSUPPORTED",
+        abi::RT_INTERNAL => "INTERNAL",
+        abi::RT_SHUTDOWN => "SHUTDOWN",
+        abi::RT_UNKNOWN_TICKET => "UNKNOWN_TICKET",
+        _ => "UNKNOWN_STATUS",
+    }
+}
+
+/// The text of an `rt_error`, up to its first NUL.
+fn message(err: &abi::rt_error) -> String {
+    let bytes: Vec<u8> = err
+        .message
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn engine_error(site: &str, status: i32, err: &abi::rt_error) -> OmError {
+    refuse(
+        site,
+        "the engine refused",
+        format!(
+            "status={} ({}), message=\"{}\"",
+            status,
+            status_name(status),
+            message(err)
+        ),
+    )
+}
+
+fn blank_error() -> abi::rt_error {
+    abi::rt_error {
+        status: 0,
+        message: [0; 256],
+    }
+}
+
+/// A page in the engine's pool: its slot and generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PageId {
+    pub index: u32,
+    pub generation: u32,
+}
+
+impl PageId {
+    /// One `u64` for receipts: the generation in the high half.
+    pub fn packed(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
+
+    fn raw(self) -> abi::rt_page_ref {
+        abi::rt_page_ref {
+            index: self.index,
+            generation: self.generation,
+        }
+    }
+
+    fn from_raw(r: abi::rt_page_ref) -> PageId {
+        PageId {
+            index: r.index,
+            generation: r.generation,
+        }
+    }
+}
+
+/// A recurrent-state snapshot in the engine's store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SnapshotId {
+    pub index: u32,
+    pub generation: u32,
+}
+
+impl SnapshotId {
+    pub fn packed(self) -> u64 {
+        (u64::from(self.generation) << 32) | u64::from(self.index)
+    }
+
+    fn raw(self) -> abi::rt_snapshot_ref {
+        abi::rt_snapshot_ref {
+            index: self.index,
+            generation: self.generation,
+        }
+    }
+
+    /// The "none" reference (generation 0) is `None`.
+    fn from_raw(r: abi::rt_snapshot_ref) -> Option<SnapshotId> {
+        (r.generation != 0).then_some(SnapshotId {
+            index: r.index,
+            generation: r.generation,
+        })
+    }
+}
+
+/// The pool the engine is created with. The executor is the reference
+/// executor, always; there is no host spill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolConfig {
+    /// Tokens per page; a power of two.
+    pub page_tokens: u32,
+    pub page_count: u32,
+    pub snapshot_count: u32,
+    /// 1 to 3.
+    pub max_in_flight: u32,
+}
+
+/// What `rt_engine_describe` reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caps {
+    pub layer_count: u32,
+    pub attention_layers: u32,
+    pub recurrent_layers: u32,
+    pub page_tokens: u32,
+    pub page_count: u32,
+    pub snapshot_count: u32,
+    /// K+V bytes of one page across all attention layers.
+    pub page_bytes: u64,
+    /// Bytes of one recurrent snapshot; 0 when the model has no recurrence.
+    pub snapshot_bytes: u64,
+    pub page_dtype: Dtype,
+    pub snapshot_dtype: Dtype,
+}
+
+fn dtype_of(code: u32) -> Result<Dtype, OmError> {
+    match code {
+        abi::RT_DTYPE_F32 => Ok(Dtype::F32),
+        abi::RT_DTYPE_BF16 => Ok(Dtype::Bf16),
+        abi::RT_DTYPE_F16 => Ok(Dtype::F16),
+        other => Err(refuse(
+            "describe",
+            "the engine reported an element type this binding does not know",
+            format!("code={other}"),
+        )),
+    }
+}
+
+/// How a sequence's last row becomes a token.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sample {
+    /// The lowest index among equal maxima.
+    Greedy,
+    Seeded {
+        seed: u64,
+        temperature: f32,
+        top_p: f32,
+        top_k: u32,
+    },
+}
+
+/// One sequence's work in a step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeqPlan {
+    pub seq_id: u64,
+    /// Tokens already in the sequence's pages; the first row sits at this
+    /// position.
+    pub context_len: u32,
+    /// The query tokens, one row each.
+    pub tokens: Vec<u32>,
+    /// The sequence's pages, in position order; the engine requires
+    /// `ceil((context_len + tokens) / page_tokens)` of them.
+    pub pages: Vec<PageId>,
+    /// The state after `context_len` tokens; `None` iff `context_len == 0`.
+    pub snapshot_in: Option<SnapshotId>,
+    /// Where the state after this step goes; required when the model has
+    /// recurrent layers.
+    pub snapshot_out: Option<SnapshotId>,
+    pub sample: Sample,
+    /// Copy the final row's logits into the result.
+    pub emit_logits: bool,
+}
+
+/// A step plan: sequences batched into one engine step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepPlan {
+    pub plan_id: u64,
+    pub seqs: Vec<SeqPlan>,
+}
+
+/// One sequence's result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeqOutcome {
+    pub seq_id: u64,
+    pub status: i32,
+    /// The token the sequence's last row produced (one per sequence: no
+    /// drafts can be planned).
+    pub tokens: Vec<u32>,
+    pub snapshot_out: Option<SnapshotId>,
+}
+
+/// The engine's own step timeline, on its monotonic clock whose zero is the
+/// engine's creation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeline {
+    pub submit_ns: u64,
+    pub start_ns: u64,
+    pub exec_end_ns: u64,
+    pub done_ns: u64,
+}
+
+/// What a completed step returned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepOutcome {
+    pub plan_id: u64,
+    pub seqs: Vec<SeqOutcome>,
+    /// `vocab` floats for each sequence that asked for logits, in plan order.
+    pub logits: Vec<f32>,
+    /// SHA-256 the engine computed over the ABI version, its weights
+    /// fingerprint, the canonical plan bytes, the input generations and the
+    /// output tokens.
+    pub receipt_sha256: [u8; 32],
+    /// Executor wall time (`rt_step_result.encode_ns`).
+    pub encode_ns: u64,
+    /// As the engine reports it; 0 for a CPU executor, which is not a timing.
+    pub gpu_ns: u64,
+    pub timeline: Timeline,
+}
+
+/// Plain buffers for one `rt_submit`, built from a [`StepPlan`].
+struct PlanBuf {
+    plan_id: u64,
+    seqs: Vec<abi::rt_seq_plan>,
+    tokens: Vec<u32>,
+    cu_seqlens: Vec<u32>,
+    block_table: Vec<abi::rt_page_ref>,
+}
+
+fn to_u32(site: &str, what: &str, n: usize) -> Result<u32, OmError> {
+    u32::try_from(n).map_err(|_| {
+        refuse(
+            site,
+            "a count does not fit the header's 32 bits",
+            format!("{what}={n}"),
+        )
+    })
+}
+
+impl PlanBuf {
+    fn new(plan: &StepPlan) -> Result<PlanBuf, OmError> {
+        let mut seqs = Vec::with_capacity(plan.seqs.len());
+        let mut tokens = Vec::new();
+        let mut cu_seqlens = vec![0u32];
+        let mut block_table = Vec::new();
+        for s in &plan.seqs {
+            let sample = match s.sample {
+                Sample::Greedy => abi::rt_sample_spec {
+                    kind: abi::RT_SAMPLE_GREEDY,
+                    temperature: 0.0,
+                    top_p: 0.0,
+                    top_k: 0,
+                    seed: 0,
+                },
+                Sample::Seeded {
+                    seed,
+                    temperature,
+                    top_p,
+                    top_k,
+                } => abi::rt_sample_spec {
+                    kind: abi::RT_SAMPLE_SEEDED,
+                    temperature,
+                    top_p,
+                    top_k,
+                    seed,
+                },
+            };
+            let block_offset = to_u32("submit", "block_table_len", block_table.len())?;
+            let block_count = to_u32("submit", "pages", s.pages.len())?;
+            block_table.extend(s.pages.iter().map(|p| p.raw()));
+            tokens.extend_from_slice(&s.tokens);
+            let query_len = to_u32("submit", "query_len", s.tokens.len())?;
+            cu_seqlens.push(to_u32("submit", "token_count", tokens.len())?);
+            let none = abi::rt_snapshot_ref {
+                index: 0,
+                generation: 0,
+            };
+            seqs.push(abi::rt_seq_plan {
+                seq_id: s.seq_id,
+                query_len,
+                context_len: s.context_len,
+                first_position: s.context_len,
+                block_offset,
+                block_count,
+                flags: 0,
+                snapshot_in: s.snapshot_in.map_or(none, SnapshotId::raw),
+                snapshot_out: s.snapshot_out.map_or(none, SnapshotId::raw),
+                sample,
+                draft_offset: 0,
+                draft_count: 0,
+                emit_logits: u32::from(s.emit_logits),
+                reserved: 0,
+                embed_offset: 0,
+                embed_count: 0,
+            });
+        }
+        to_u32("submit", "seq_count", seqs.len())?;
+        to_u32("submit", "block_table_len", block_table.len())?;
+        Ok(PlanBuf {
+            plan_id: plan.plan_id,
+            seqs,
+            tokens,
+            cu_seqlens,
+            block_table,
+        })
+    }
+}
+
+/// The buffers one `rt_collect_detail` fills, and what it filled.
+struct ResultBuf {
+    seqs: Vec<abi::rt_seq_result>,
+    tokens: Vec<u32>,
+    logits: Vec<f32>,
+    result: abi::rt_step_result,
+    detail: abi::rt_step_detail,
+}
+
+impl ResultBuf {
+    fn new(seq_count: usize, logits_floats: usize) -> ResultBuf {
+        let none = abi::rt_snapshot_ref {
+            index: 0,
+            generation: 0,
+        };
+        ResultBuf {
+            seqs: vec![
+                abi::rt_seq_result {
+                    seq_id: 0,
+                    token_offset: 0,
+                    token_count: 0,
+                    accepted_drafts: 0,
+                    status: 0,
+                    snapshot_out: none,
+                };
+                seq_count
+            ],
+            tokens: vec![0; seq_count],
+            logits: vec![0.0; logits_floats],
+            result: abi::rt_step_result {
+                plan_id: 0,
+                status: 0,
+                seq_count: 0,
+                seqs: std::ptr::null_mut(),
+                seq_capacity: 0,
+                token_capacity: 0,
+                tokens: std::ptr::null_mut(),
+                token_count: 0,
+                reserved: 0,
+                logits: std::ptr::null_mut(),
+                logits_capacity: 0,
+                logits_count: 0,
+                encode_ns: 0,
+                gpu_ns: 0,
+                receipt_sha256: [0; 32],
+            },
+            detail: abi::rt_step_detail {
+                ticket: 0,
+                prev_ticket: 0,
+                submit_ns: 0,
+                start_ns: 0,
+                exec_end_ns: 0,
+                done_ns: 0,
+                collect_ns: 0,
+                gap_ns: 0,
+                prev_callback_ns: 0,
+                submit_cost_ns: 0,
+                receipt_ns: 0,
+                gpu_ns: 0,
+                seq_count: 0,
+                failed_seqs: 0,
+                tokens_out: 0,
+                queue_depth: 0,
+                failure: blank_error(),
+                reserved: 0,
+            },
+        }
+    }
+}
+
+/// The only module with `unsafe`: one block per C call.
+mod sys {
+    #![allow(unsafe_code)]
+
+    use super::{PlanBuf, ResultBuf};
+    use crate::abi;
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
+
+    /// The opaque `rt_engine`.
+    #[repr(C)]
+    pub struct RtEngine {
+        _opaque: [u8; 0],
+    }
+
+    type CompleteFn = unsafe extern "C" fn(*mut c_void, u64);
+
+    extern "C" {
+        fn rt_engine_create(
+            model: *const abi::rt_model_desc,
+            pool: *const abi::rt_pool_desc,
+            on_complete: Option<CompleteFn>,
+            ctx: *mut c_void,
+            err: *mut abi::rt_error,
+        ) -> *mut RtEngine;
+        fn rt_engine_destroy(engine: *mut RtEngine);
+        fn rt_engine_describe(
+            engine: *const RtEngine,
+            out: *mut abi::rt_engine_caps,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_page_alloc(
+            engine: *mut RtEngine,
+            count: u32,
+            out: *mut abi::rt_page_ref,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_page_free(
+            engine: *mut RtEngine,
+            pages: *const abi::rt_page_ref,
+            count: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_alloc(
+            engine: *mut RtEngine,
+            count: u32,
+            out: *mut abi::rt_snapshot_ref,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_free(
+            engine: *mut RtEngine,
+            snaps: *const abi::rt_snapshot_ref,
+            count: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_page_read_raw(
+            engine: *mut RtEngine,
+            page: abi::rt_page_ref,
+            out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_page_write_raw(
+            engine: *mut RtEngine,
+            page: abi::rt_page_ref,
+            input: *const c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_read_raw(
+            engine: *mut RtEngine,
+            snap: abi::rt_snapshot_ref,
+            out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_submit(
+            engine: *mut RtEngine,
+            plan: *const abi::rt_step_plan,
+            ticket: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_collect_detail(
+            engine: *mut RtEngine,
+            ticket: u64,
+            out: *mut abi::rt_step_result,
+            detail: *mut abi::rt_step_detail,
+            err: *mut abi::rt_error,
+        ) -> i32;
+    }
+
+    /// A live engine. Only [`create`] makes one and only `Drop` ends it, so
+    /// a value of this type is always a pointer to an engine that exists.
+    pub struct Handle(NonNull<RtEngine>);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a successful `rt_engine_create`,
+            // has not been destroyed (this is the only place that does it,
+            // and `Drop` runs once), and no reference to the engine outlives
+            // this call.
+            unsafe { rt_engine_destroy(self.0.as_ptr()) }
+        }
+    }
+
+    /// Creates an engine with no completion callback.
+    pub fn create(
+        model: &abi::rt_model_desc,
+        pool: &abi::rt_pool_desc,
+        err: &mut abi::rt_error,
+    ) -> Option<Handle> {
+        // SAFETY: `model`, `pool` and `err` are references, so valid and
+        // aligned for the call. The model's pointer fields point into a
+        // `RawModel` the caller holds for the call (the engine copies what it
+        // needs). No callback and a null context: the engine accepts a NULL
+        // `on_complete` (`rt_engine.cpp`, `if (on_complete)`).
+        let p = unsafe { rt_engine_create(model, pool, None, std::ptr::null_mut(), err) };
+        NonNull::new(p).map(Handle)
+    }
+
+    pub fn describe(h: &Handle, out: &mut abi::rt_engine_caps, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is a live engine; `out` and `err` are exclusive
+        // references to correctly sized `#[repr(C)]` structs.
+        unsafe { rt_engine_describe(h.0.as_ptr(), out, err) }
+    }
+
+    pub fn page_alloc(
+        h: &mut Handle,
+        out: &mut [abi::rt_page_ref],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; `out` is a slice of exactly `count` entries,
+        // which the engine fills.
+        unsafe { rt_page_alloc(h.0.as_ptr(), out.len() as u32, out.as_mut_ptr(), err) }
+    }
+
+    pub fn page_free(h: &mut Handle, pages: &[abi::rt_page_ref], err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; `pages` is a slice of exactly `count` entries
+        // the engine only reads.
+        unsafe { rt_page_free(h.0.as_ptr(), pages.as_ptr(), pages.len() as u32, err) }
+    }
+
+    pub fn snapshot_alloc(
+        h: &mut Handle,
+        out: &mut [abi::rt_snapshot_ref],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: as `page_alloc`.
+        unsafe { rt_snapshot_alloc(h.0.as_ptr(), out.len() as u32, out.as_mut_ptr(), err) }
+    }
+
+    pub fn snapshot_free(
+        h: &mut Handle,
+        snaps: &[abi::rt_snapshot_ref],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: as `page_free`.
+        unsafe { rt_snapshot_free(h.0.as_ptr(), snaps.as_ptr(), snaps.len() as u32, err) }
+    }
+
+    pub fn page_read_raw(
+        h: &mut Handle,
+        page: abi::rt_page_ref,
+        out: &mut [u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the engine writes at most `bytes` bytes (it
+        // requires `bytes` to equal the page size, else it refuses without
+        // writing) into the exclusively borrowed slice of that length.
+        unsafe {
+            rt_page_read_raw(
+                h.0.as_ptr(),
+                page,
+                out.as_mut_ptr().cast(),
+                out.len() as u64,
+                err,
+            )
+        }
+    }
+
+    pub fn page_write_raw(
+        h: &mut Handle,
+        page: abi::rt_page_ref,
+        bytes: &[u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; the engine reads `bytes.len()` bytes from the
+        // borrowed slice.
+        unsafe {
+            rt_page_write_raw(
+                h.0.as_ptr(),
+                page,
+                bytes.as_ptr().cast(),
+                bytes.len() as u64,
+                err,
+            )
+        }
+    }
+
+    pub fn snapshot_read_raw(
+        h: &mut Handle,
+        snap: abi::rt_snapshot_ref,
+        out: &mut [u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: as `page_read_raw`.
+        unsafe {
+            rt_snapshot_read_raw(
+                h.0.as_ptr(),
+                snap,
+                out.as_mut_ptr().cast(),
+                out.len() as u64,
+                err,
+            )
+        }
+    }
+
+    /// Submits a plan. The `rt_step_plan` is built here from the buffers
+    /// borrowed for the call; the engine copies the plan before returning.
+    pub fn submit(h: &mut Handle, buf: &PlanBuf, ticket: &mut u64, err: &mut abi::rt_error) -> i32 {
+        let plan = abi::rt_step_plan {
+            abi_version: abi::RT_ABI_VERSION,
+            mode: abi::RT_MODE_DETERMINISTIC,
+            plan_id: buf.plan_id,
+            seqs: buf.seqs.as_ptr(),
+            seq_count: buf.seqs.len() as u32,
+            token_count: buf.tokens.len() as u32,
+            tokens: buf.tokens.as_ptr(),
+            cu_seqlens: buf.cu_seqlens.as_ptr(),
+            block_table: buf.block_table.as_ptr(),
+            block_table_len: buf.block_table.len() as u32,
+            draft_token_count: 0,
+            draft_tokens: std::ptr::null(),
+            embed_spans: std::ptr::null(),
+            embed_span_count: 0,
+            reserved_v3: 0,
+        };
+        // SAFETY: `h` is live. Every pointer in `plan` points into a vector
+        // of `buf`, which is borrowed for this whole call, with the length
+        // the plan states (counts checked to fit 32 bits when `buf` was
+        // built). `rt_submit` copies the plan, so nothing is kept after it
+        // returns. `ticket` and `err` are exclusive references.
+        unsafe { rt_submit(h.0.as_ptr(), &plan, ticket, err) }
+    }
+
+    /// Collects a ticket into `buf`. The `rt_step_result` pointers are set
+    /// here, from `buf`'s vectors, which are exclusively borrowed for the
+    /// call and have the capacities the result states.
+    pub fn collect_detail(
+        h: &mut Handle,
+        ticket: u64,
+        buf: &mut ResultBuf,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        buf.result.seqs = buf.seqs.as_mut_ptr();
+        buf.result.seq_capacity = buf.seqs.len() as u32;
+        buf.result.tokens = buf.tokens.as_mut_ptr();
+        buf.result.token_capacity = buf.tokens.len() as u32;
+        buf.result.logits = if buf.logits.is_empty() {
+            std::ptr::null_mut()
+        } else {
+            buf.logits.as_mut_ptr()
+        };
+        buf.result.logits_capacity = buf.logits.len() as u64;
+        // SAFETY: `h` is live. `buf.result` points at `buf`'s own vectors
+        // with their true capacities (set just above), and `&mut buf` is the
+        // only access to them for the call. `detail` and `err` are
+        // exclusive references.
+        unsafe { rt_collect_detail(h.0.as_ptr(), ticket, &mut buf.result, &mut buf.detail, err) }
+    }
+}
+
+/// A live engine over the reference executor.
+pub struct Engine {
+    handle: sys::Handle,
+    /// Kept alive for the engine's life although the engine copies it.
+    _model: RawModel,
+    vocab: u32,
+    caps: Caps,
+}
+
+impl Engine {
+    /// Creates a reference-executor engine for `model`.
+    ///
+    /// `kv_dtype` is the element type asked of the pool; `fingerprint` goes
+    /// into `rt_model_desc.weights_sha256` and so into every engine receipt.
+    /// The reference executor loads no weights; the fingerprint is the
+    /// caller's statement of which weights the run stands for.
+    pub fn reference(
+        model: &ModelDescription,
+        kv_dtype: Dtype,
+        fingerprint: [u8; 32],
+        pool: PoolConfig,
+    ) -> Result<Engine, OmError> {
+        crate::abi::verify_layout()?;
+        let raw = RawModel::new(model, kv_dtype, None, fingerprint)?;
+        let pool_desc = abi::rt_pool_desc {
+            page_tokens: pool.page_tokens,
+            page_count: pool.page_count,
+            host_page_count: 0,
+            snapshot_count: pool.snapshot_count,
+            max_in_flight: pool.max_in_flight,
+            executor: abi::RT_EXECUTOR_REFERENCE,
+        };
+        let mut err = blank_error();
+        let handle = sys::create(raw.raw(), &pool_desc, &mut err)
+            .ok_or_else(|| engine_error("create", err.status, &err))?;
+        let mut caps = abi::rt_engine_caps {
+            abi_version: 0,
+            layer_count: 0,
+            attention_layers: 0,
+            recurrent_layers: 0,
+            max_kv_heads: 0,
+            max_head_dim: 0,
+            page_tokens: 0,
+            page_count: 0,
+            snapshot_count: 0,
+            determinism_modes: 0,
+            max_in_flight: 0,
+            executor: 0,
+            page_bytes: 0,
+            snapshot_bytes: 0,
+            page_dtype: 0,
+            snapshot_dtype: 0,
+        };
+        let status = sys::describe(&handle, &mut caps, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("describe", status, &err));
+        }
+        if caps.abi_version != abi::RT_ABI_VERSION {
+            return Err(refuse(
+                "describe",
+                "the engine is another ABI version",
+                format!(
+                    "engine={}, binding={}",
+                    caps.abi_version,
+                    abi::RT_ABI_VERSION
+                ),
+            ));
+        }
+        let caps = Caps {
+            layer_count: caps.layer_count,
+            attention_layers: caps.attention_layers,
+            recurrent_layers: caps.recurrent_layers,
+            page_tokens: caps.page_tokens,
+            page_count: caps.page_count,
+            snapshot_count: caps.snapshot_count,
+            page_bytes: caps.page_bytes,
+            snapshot_bytes: caps.snapshot_bytes,
+            page_dtype: dtype_of(caps.page_dtype)?,
+            snapshot_dtype: dtype_of(caps.snapshot_dtype)?,
+        };
+        Ok(Engine {
+            handle,
+            vocab: model.vocab_size,
+            _model: raw,
+            caps,
+        })
+    }
+
+    pub fn caps(&self) -> Caps {
+        self.caps
+    }
+
+    pub fn vocab(&self) -> u32 {
+        self.vocab
+    }
+
+    /// Allocates `count` pages.
+    pub fn alloc_pages(&mut self, count: u32) -> Result<Vec<PageId>, OmError> {
+        let mut out = vec![
+            abi::rt_page_ref {
+                index: 0,
+                generation: 0
+            };
+            count as usize
+        ];
+        let mut err = blank_error();
+        let status = sys::page_alloc(&mut self.handle, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("page_alloc", status, &err));
+        }
+        Ok(out.into_iter().map(PageId::from_raw).collect())
+    }
+
+    pub fn free_pages(&mut self, pages: &[PageId]) -> Result<(), OmError> {
+        let raw: Vec<abi::rt_page_ref> = pages.iter().map(|p| p.raw()).collect();
+        let mut err = blank_error();
+        let status = sys::page_free(&mut self.handle, &raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("page_free", status, &err));
+        }
+        Ok(())
+    }
+
+    /// Allocates `count` snapshots; refuses for a model with no recurrence.
+    pub fn alloc_snapshots(&mut self, count: u32) -> Result<Vec<SnapshotId>, OmError> {
+        let mut out = vec![
+            abi::rt_snapshot_ref {
+                index: 0,
+                generation: 0
+            };
+            count as usize
+        ];
+        let mut err = blank_error();
+        let status = sys::snapshot_alloc(&mut self.handle, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_alloc", status, &err));
+        }
+        out.into_iter()
+            .map(|r| {
+                SnapshotId::from_raw(r).ok_or_else(|| {
+                    refuse(
+                        "snapshot_alloc",
+                        "the engine returned a snapshot with generation 0",
+                        format!("index={}", r.index),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    pub fn free_snapshots(&mut self, snaps: &[SnapshotId]) -> Result<(), OmError> {
+        let raw: Vec<abi::rt_snapshot_ref> = snaps.iter().map(|s| s.raw()).collect();
+        let mut err = blank_error();
+        let status = sys::snapshot_free(&mut self.handle, &raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_free", status, &err));
+        }
+        Ok(())
+    }
+
+    fn sized(&self, site: &str, what: &str, bytes: u64) -> Result<usize, OmError> {
+        usize::try_from(bytes).map_err(|_| {
+            refuse(
+                site,
+                &format!("the {what} size does not fit usize"),
+                format!("bytes={bytes}"),
+            )
+        })
+    }
+
+    /// The pool's own bytes of one page (no conversion). The page must be
+    /// live and not in a step in flight.
+    pub fn read_page(&mut self, page: PageId) -> Result<Vec<u8>, OmError> {
+        let mut out = vec![0u8; self.sized("page_read", "page", self.caps.page_bytes)?];
+        let mut err = blank_error();
+        let status = sys::page_read_raw(&mut self.handle, page.raw(), &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("page_read", status, &err));
+        }
+        Ok(out)
+    }
+
+    /// Overwrites a page's bytes. `bytes` must be exactly one page.
+    pub fn write_page(&mut self, page: PageId, bytes: &[u8]) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::page_write_raw(&mut self.handle, page.raw(), bytes, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("page_write", status, &err));
+        }
+        Ok(())
+    }
+
+    /// The pool's own bytes of one recurrent snapshot.
+    pub fn read_snapshot(&mut self, snap: SnapshotId) -> Result<Vec<u8>, OmError> {
+        let mut out = vec![0u8; self.sized("snapshot_read", "snapshot", self.caps.snapshot_bytes)?];
+        let mut err = blank_error();
+        let status = sys::snapshot_read_raw(&mut self.handle, snap.raw(), &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_read", status, &err));
+        }
+        Ok(out)
+    }
+
+    /// Submits `plan`, waits for it and returns what the engine reported.
+    ///
+    /// Refuses when the engine rejects the plan, when a sequence or the plan
+    /// fails (with the engine's own message), when the answer does not have
+    /// the shape the plan asked for, or when the step is not done within
+    /// [`COLLECT_DEADLINE`].
+    pub fn run(&mut self, plan: &StepPlan) -> Result<StepOutcome, OmError> {
+        let buf = PlanBuf::new(plan)?;
+        let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count();
+        let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
+            refuse(
+                "run",
+                "the logits size does not fit usize",
+                format!("seqs={emitting}"),
+            )
+        })?;
+        let mut ticket = 0u64;
+        let mut err = blank_error();
+        let status = sys::submit(&mut self.handle, &buf, &mut ticket, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("submit", status, &err));
+        }
+        let mut result = ResultBuf::new(plan.seqs.len(), logits_floats);
+        let started = Instant::now();
+        loop {
+            let status = sys::collect_detail(&mut self.handle, ticket, &mut result, &mut err);
+            match status {
+                abi::RT_OK => break,
+                abi::RT_NOT_READY => {
+                    if started.elapsed() > COLLECT_DEADLINE {
+                        return Err(refuse(
+                            "collect",
+                            "the step was not done in time",
+                            format!(
+                                "ticket={ticket}, plan_id={}, waited_ms={}",
+                                plan.plan_id,
+                                started.elapsed().as_millis()
+                            ),
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+                other => return Err(engine_error("collect", other, &err)),
+            }
+        }
+        let r = &result.result;
+        if r.status != abi::RT_OK {
+            return Err(refuse(
+                "run",
+                "the engine failed the step",
+                format!(
+                    "plan_id={}, status={} ({}), message=\"{}\"",
+                    plan.plan_id,
+                    r.status,
+                    status_name(r.status),
+                    message(&result.detail.failure)
+                ),
+            ));
+        }
+        if r.plan_id != plan.plan_id || r.seq_count as usize != plan.seqs.len() {
+            return Err(refuse(
+                "run",
+                "the result is not for the plan submitted",
+                format!(
+                    "plan_id={}, result_plan_id={}, seqs={}, result_seqs={}",
+                    plan.plan_id,
+                    r.plan_id,
+                    plan.seqs.len(),
+                    r.seq_count
+                ),
+            ));
+        }
+        if r.logits_count != logits_floats as u64 {
+            return Err(refuse(
+                "run",
+                "the engine returned another number of logits than the plan asked for",
+                format!(
+                    "plan_id={}, expected={logits_floats}, got={}",
+                    plan.plan_id, r.logits_count
+                ),
+            ));
+        }
+        let mut seqs = Vec::with_capacity(plan.seqs.len());
+        for (planned, got) in plan.seqs.iter().zip(&result.seqs) {
+            if got.seq_id != planned.seq_id || got.status != abi::RT_OK {
+                return Err(refuse(
+                    "run",
+                    "a sequence's result is not the sequence planned or did not succeed",
+                    format!(
+                        "plan_id={}, seq_id={}, result_seq_id={}, status={} ({})",
+                        plan.plan_id,
+                        planned.seq_id,
+                        got.seq_id,
+                        got.status,
+                        status_name(got.status)
+                    ),
+                ));
+            }
+            let start = got.token_offset as usize;
+            let end = start
+                .checked_add(got.token_count as usize)
+                .filter(|e| *e <= (r.token_count as usize).min(result.tokens.len()))
+                .ok_or_else(|| {
+                    refuse(
+                        "run",
+                        "a sequence's tokens lie outside the returned tokens",
+                        format!(
+                            "plan_id={}, seq_id={}, token_offset={}, token_count={}, returned={}",
+                            plan.plan_id,
+                            got.seq_id,
+                            got.token_offset,
+                            got.token_count,
+                            r.token_count
+                        ),
+                    )
+                })?;
+            seqs.push(SeqOutcome {
+                seq_id: got.seq_id,
+                status: got.status,
+                tokens: result.tokens[start..end].to_vec(),
+                snapshot_out: SnapshotId::from_raw(got.snapshot_out),
+            });
+        }
+        Ok(StepOutcome {
+            plan_id: r.plan_id,
+            seqs,
+            logits: result.logits[..logits_floats].to_vec(),
+            receipt_sha256: r.receipt_sha256,
+            encode_ns: r.encode_ns,
+            gpu_ns: r.gpu_ns,
+            timeline: Timeline {
+                submit_ns: result.detail.submit_ns,
+                start_ns: result.detail.start_ns,
+                exec_end_ns: result.detail.exec_end_ns,
+                done_ns: result.detail.done_ns,
+            },
+        })
+    }
+}

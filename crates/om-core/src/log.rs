@@ -1,0 +1,1012 @@
+//! The receipt log: steps chained within a request, requests chained within a
+//! session, the whole verified against a head the caller holds.
+//!
+//! # Two chains and a head
+//!
+//! - *Within a request.* Step 0 links (`prev`) to the request's opening
+//!   digest ([`crate::request_open_digest`]); step `k` links to step `k - 1`.
+//!   Both are inside the step's deterministic body, so they are in its
+//!   digest.
+//! - *Within a session.* A request receipt links
+//!   (`previous_request`) to the receipt of the request finished before it.
+//! - *The file.* Every frame carries a link: SHA-256 over the link before
+//!   it, the frame kind, the receipt digest and the measured bytes. The first
+//!   link comes from the identity digest. The head of a log is the last
+//!   link, which the caller keeps. The link covers the measured part, so a
+//!   stored time cannot be edited unnoticed even though the receipt digest
+//!   does not cover it; and it orders frames of different requests, which
+//!   the per-request chains do not.
+//!
+//! # The log file, `om-core-log` version 1
+//!
+//! ```text
+//! log   = "om-core-log" (11 bytes)  version:u16 (=1)
+//!         identity_len:u32  identity record  frame*
+//! frame = kind:u8 (0x01 step | 0x02 request)
+//!         body_len:u32 (<= 67108864)  body  digest:32
+//!         measured_len:u32 (<= 67108864)  measured  link:32
+//! ```
+//!
+//! `body` is the deterministic canonical encoding and `digest` its SHA-256;
+//! `measured` is the measured part's own encoding.
+//!
+//! # What is verified at read
+//!
+//! [`CoreLog::decode_verified`] accepts a log only if, in order: the header
+//! and identity record decode and the identity digests recompute; every frame
+//! is within its limits; every digest is the SHA-256 of its body; every link
+//! is the link of its frame; every step carries this log's identity and
+//! obeys the per-step rules; steps count up from 0 within their request and
+//! link to the step before (the first to the request's opening digest, which
+//! the request receipt must then state); positions are contiguous; every
+//! request receipt equals what its steps derive (step count, first and last
+//! step, outputs, totals, refusals) and links to the request before it; no
+//! request is left open at the end; and the last link is `expected_head`.
+//! Every refusal names the frame (counted from 0) or the byte offset.
+
+use crate::digest::{
+    log_link, log_start, outputs_digest, request_open_digest, request_receipt_digest, sha256,
+    step_digest, RequestOpen,
+};
+use crate::identity::Identity;
+use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
+use om_ir::core::{
+    BandId, Launch, PageRef, Phase, Reported, RequestDeterministic, RequestField, RequestMeasured,
+    RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal, StopReason,
+};
+use om_ir::harness::Digest32;
+use om_ir::OmError;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::Path;
+
+/// First bytes of a log file.
+pub const LOG_MAGIC: &[u8; 11] = b"om-core-log";
+/// The log file version this build writes and reads.
+pub const LOG_VERSION: u16 = 1;
+/// The longest body or measured part a frame may hold, in bytes.
+pub const MAX_FRAME_BYTES: usize = 1 << 26;
+
+const KIND_STEP: u8 = 0x01;
+const KIND_REQUEST: u8 = 0x02;
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("core.log: {what} ({detail})"))
+}
+
+/// What a step contributes. The log fills in the identity, the request, the
+/// step index, the sampling rule and the link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepDraft {
+    pub phase: Phase,
+    pub position_start: u32,
+    pub input_tokens: Vec<u32>,
+    pub outputs: Vec<RowOutput>,
+    pub plan_id: u64,
+    pub engine_receipt: Digest32,
+    pub band: Reported<BandId>,
+    pub launches: Reported<Vec<Launch>>,
+    pub weight_bytes_read: Reported<u64>,
+    pub pages_read: Vec<PageRef>,
+    pub pages_appended: Vec<PageRef>,
+    pub state_after: Reported<Option<Digest32>>,
+    pub logits: Reported<Digest32>,
+    pub store_calls: Reported<u32>,
+    pub compiles: Reported<u32>,
+    pub graph_builds: Reported<u32>,
+    pub refusal: Option<StepRefusal>,
+}
+
+/// What a request contributes when it ends. The step count, the first and
+/// last step, the outputs, the totals of the counters and the refusals are
+/// derived from the steps, not stated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestClose {
+    pub stop: StopReason,
+    /// The write-behind set.
+    pub pages_published: Vec<PageRef>,
+    pub snapshots_published: Vec<Digest32>,
+    pub kv_bytes_read: Reported<u64>,
+}
+
+/// What a request was opened with, as far as its receipt keeps it.
+#[derive(Clone, Debug)]
+struct Opened {
+    request_digest: Digest32,
+    prompt_tokens: u32,
+    token_budget: u32,
+    time_budget_ms: u32,
+    pages_restored: Vec<PageRef>,
+    snapshots_restored: Vec<Digest32>,
+}
+
+/// The fields of a request receipt that the steps do not derive.
+struct Supplied {
+    opened: Opened,
+    sampling: SamplingRule,
+    close: RequestClose,
+}
+
+struct Fault {
+    what: &'static str,
+    detail: String,
+}
+
+fn fault(what: &'static str, detail: String) -> Fault {
+    Fault { what, detail }
+}
+
+/// A counter total: the sum while every step reports, else the first reason a
+/// step did not.
+fn fold<T: Copy>(
+    total: &mut Reported<T>,
+    next: &Reported<T>,
+    add: impl Fn(T, T) -> Option<T>,
+) -> Result<(), ()> {
+    match (&*total, next) {
+        (Reported::Value(a), Reported::Value(b)) => {
+            *total = Reported::Value(add(*a, *b).ok_or(())?);
+        }
+        (Reported::Value(_), Reported::NotReported(r)) => *total = Reported::NotReported(*r),
+        (Reported::NotReported(_), _) => {}
+    }
+    Ok(())
+}
+
+/// What a request has accumulated from its steps.
+#[derive(Clone, Debug)]
+struct RequestState {
+    /// The inputs of a request opened in this process; `None` for one read
+    /// back from a file, whose inputs are in its request receipt.
+    opened: Option<Opened>,
+    sampling: Option<SamplingRule>,
+    open: Option<Digest32>,
+    step_count: u32,
+    first: Digest32,
+    last: Digest32,
+    next_position: Option<u32>,
+    outputs: Vec<u32>,
+    weight_bytes: Reported<u64>,
+    store_calls: Reported<u32>,
+    compiles: Reported<u32>,
+    graph_builds: Reported<u32>,
+    refusals: Vec<StepRefusal>,
+}
+
+impl RequestState {
+    fn new() -> RequestState {
+        RequestState {
+            opened: None,
+            sampling: None,
+            open: None,
+            step_count: 0,
+            first: Digest32::ZERO,
+            last: Digest32::ZERO,
+            next_position: None,
+            outputs: Vec::new(),
+            weight_bytes: Reported::Value(0),
+            store_calls: Reported::Value(0),
+            compiles: Reported::Value(0),
+            graph_builds: Reported::Value(0),
+            refusals: Vec::new(),
+        }
+    }
+
+    /// A request opened here: step 0 must link to `open`.
+    fn opened(digest: Digest32, input: &RequestOpen) -> RequestState {
+        let mut s = RequestState::new();
+        s.open = Some(digest);
+        s.sampling = Some(input.sampling);
+        s.last = digest;
+        s.opened = Some(Opened {
+            request_digest: digest,
+            prompt_tokens: input.prompt.len() as u32,
+            token_budget: input.token_budget,
+            time_budget_ms: input.time_budget_ms,
+            pages_restored: input.pages_restored.clone(),
+            snapshots_restored: input.snapshots_restored.clone(),
+        });
+        s
+    }
+
+    /// The link step `step_count` must carry, when it is known.
+    fn expected_prev(&self) -> Option<Digest32> {
+        if self.step_count == 0 {
+            self.open
+        } else {
+            Some(self.last)
+        }
+    }
+
+    /// Checks `det` against this request and, if it passes, takes it in.
+    /// Nothing changes on a refusal.
+    fn admit(&mut self, det: &StepDeterministic, digest: Digest32) -> Result<(), Fault> {
+        if det.step_index != self.step_count {
+            return Err(fault(
+                "a step's index is not the count of steps before it",
+                format!("expected_step_index={}", self.step_count),
+            ));
+        }
+        let adopt_prev = self.expected_prev().is_none();
+        if let Some(expected) = self.expected_prev() {
+            if det.prev != expected {
+                return Err(fault(
+                    "a step does not link to the one before it",
+                    format!("prev={}, expected_prev={expected}", det.prev),
+                ));
+            }
+        }
+        if let Some(rule) = self.sampling {
+            if rule != det.sampling {
+                return Err(fault(
+                    "a step's sampling rule is not its request's",
+                    format!("sampling={:?}", det.sampling),
+                ));
+            }
+        }
+        if let Some(next) = self.next_position {
+            if det.position_start != next {
+                return Err(fault(
+                    "a step's position is not where the step before it ended",
+                    format!("position_start={}, expected={next}", det.position_start),
+                ));
+            }
+        }
+        let rows = det.input_tokens.len() as u32;
+        let next_position = det.position_start.checked_add(rows).ok_or_else(|| {
+            fault(
+                "a step's positions do not fit 32 bits",
+                format!("position_start={}, rows={rows}", det.position_start),
+            )
+        })?;
+        let mut weight = self.weight_bytes.clone();
+        let mut store = self.store_calls.clone();
+        let mut compiles = self.compiles.clone();
+        let mut builds = self.graph_builds.clone();
+        let overflow = |what| {
+            fault(
+                "a counter total does not fit its width",
+                format!("counter={what}"),
+            )
+        };
+        fold(&mut weight, &det.weight_bytes_read, u64::checked_add)
+            .map_err(|()| overflow("weight_bytes_read"))?;
+        fold(&mut store, &det.store_calls, u32::checked_add)
+            .map_err(|()| overflow("store_calls"))?;
+        fold(&mut compiles, &det.compiles, u32::checked_add).map_err(|()| overflow("compiles"))?;
+        fold(&mut builds, &det.graph_builds, u32::checked_add)
+            .map_err(|()| overflow("graph_builds"))?;
+        if self.outputs.len() + det.outputs.len() > u32::MAX as usize {
+            return Err(overflow("output_tokens"));
+        }
+
+        if adopt_prev {
+            self.open = Some(det.prev);
+        }
+        self.sampling = Some(det.sampling);
+        self.next_position = Some(next_position);
+        self.outputs
+            .extend(det.outputs.iter().filter_map(|o| match o {
+                RowOutput::Token(t) => Some(*t),
+                RowOutput::Unused => None,
+            }));
+        self.weight_bytes = weight;
+        self.store_calls = store;
+        self.compiles = compiles;
+        self.graph_builds = builds;
+        if let Some(r) = det.refusal {
+            self.refusals.push(r);
+        }
+        if self.step_count == 0 {
+            self.first = digest;
+        }
+        self.last = digest;
+        self.step_count += 1;
+        Ok(())
+    }
+
+    /// The request body these steps and `supplied` make, but for the link to
+    /// the request before.
+    fn complete(
+        &self,
+        identity: Digest32,
+        request_id: u64,
+        supplied: Supplied,
+        previous_request: Digest32,
+    ) -> RequestDeterministic {
+        RequestDeterministic {
+            identity,
+            request_id,
+            request_digest: supplied.opened.request_digest,
+            prompt_tokens: supplied.opened.prompt_tokens,
+            sampling: supplied.sampling,
+            token_budget: supplied.opened.token_budget,
+            time_budget_ms: supplied.opened.time_budget_ms,
+            pages_restored: supplied.opened.pages_restored,
+            pages_published: supplied.close.pages_published,
+            snapshots_restored: supplied.opened.snapshots_restored,
+            snapshots_published: supplied.close.snapshots_published,
+            step_count: self.step_count,
+            first_step: self.first,
+            last_step: if self.step_count == 0 {
+                Digest32::ZERO
+            } else {
+                self.last
+            },
+            output_digest: outputs_digest(&self.outputs),
+            output_tokens: self.outputs.len() as u32,
+            stop: supplied.close.stop,
+            weight_bytes_read: self.weight_bytes.clone(),
+            kv_bytes_read: supplied.close.kv_bytes_read,
+            store_calls: self.store_calls.clone(),
+            compiles: self.compiles.clone(),
+            graph_builds: self.graph_builds.clone(),
+            refusals: self.refusals.clone(),
+            previous_request,
+        }
+    }
+}
+
+/// The receipts of one session under one identity.
+///
+/// Appending is not public: the entries cannot be edited.
+///
+/// ```compile_fail,E0616
+/// use om_core::CoreLog;
+/// fn append(log: &mut CoreLog) {
+///     log.entries.clear();
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct CoreLog {
+    identity: Identity,
+    entries: Vec<Entry>,
+    open: BTreeMap<u64, RequestState>,
+    closed: BTreeSet<u64>,
+    last_request: Digest32,
+    head: Digest32,
+}
+
+impl CoreLog {
+    /// An empty log for a session under `identity`.
+    pub fn new(identity: &Identity) -> CoreLog {
+        CoreLog {
+            head: log_start(identity.digest()),
+            identity: identity.clone(),
+            entries: Vec::new(),
+            open: BTreeMap::new(),
+            closed: BTreeSet::new(),
+            last_request: Digest32::ZERO,
+        }
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// The last link, or the start link of an empty log. The caller keeps
+    /// this: it is what a later verification is checked against.
+    pub fn head(&self) -> Digest32 {
+        self.head
+    }
+
+    /// The step receipts of one request, in order.
+    pub fn steps_of(&self, request_id: u64) -> impl Iterator<Item = &StepReceipt> {
+        self.entries.iter().filter_map(move |e| match e {
+            Entry::Step(s) if s.det.request_id == request_id => Some(s),
+            _ => None,
+        })
+    }
+
+    /// The receipt of a finished request.
+    pub fn request(&self, request_id: u64) -> Option<&RequestReceipt> {
+        self.entries.iter().find_map(|e| match e {
+            Entry::Request(r) if r.det.request_id == request_id => Some(r),
+            _ => None,
+        })
+    }
+
+    /// Opens a request and returns its opening digest, which step 0 links to.
+    pub fn begin(&mut self, open: RequestOpen) -> Result<Digest32, OmError> {
+        if self.open.contains_key(&open.request_id) || self.closed.contains(&open.request_id) {
+            return Err(refuse(
+                "a request id is already in this log",
+                format!("request_id={}", open.request_id),
+            ));
+        }
+        open.sampling.check()?;
+        if open.prompt.len() > u32::MAX as usize {
+            return Err(refuse(
+                "the prompt is longer than 32 bits count",
+                format!(
+                    "request_id={}, prompt={}",
+                    open.request_id,
+                    open.prompt.len()
+                ),
+            ));
+        }
+        for (field, len) in [
+            ("pages_restored", open.pages_restored.len()),
+            ("snapshots_restored", open.snapshots_restored.len()),
+        ] {
+            if len > om_ir::core::MAX_LIST {
+                return Err(refuse(
+                    "a list is longer than the limit",
+                    format!("request_id={}, field={field}, len={len}", open.request_id),
+                ));
+            }
+        }
+        let digest = request_open_digest(self.identity.digest(), &open);
+        self.open
+            .insert(open.request_id, RequestState::opened(digest, &open));
+        Ok(digest)
+    }
+
+    /// Records one step of an open request and returns its receipt. The log
+    /// fills in the identity, the step index, the sampling rule and the link
+    /// to the step before, applies every per-step rule, and changes nothing
+    /// on a refusal.
+    pub fn record_step(
+        &mut self,
+        request_id: u64,
+        draft: StepDraft,
+        measured: StepMeasured,
+    ) -> Result<&StepReceipt, OmError> {
+        let state = self.open.get(&request_id).ok_or_else(|| {
+            refuse(
+                "a step for a request that is not open",
+                format!("request_id={request_id}"),
+            )
+        })?;
+        let (Some(prev), Some(sampling)) = (state.expected_prev(), state.sampling) else {
+            return Err(refuse(
+                "an open request has no opening digest",
+                format!("request_id={request_id}"),
+            ));
+        };
+        let det = StepDeterministic {
+            identity: self.identity.digest(),
+            request_id,
+            step_index: state.step_count,
+            phase: draft.phase,
+            position_start: draft.position_start,
+            input_tokens: draft.input_tokens,
+            outputs: draft.outputs,
+            sampling,
+            plan_id: draft.plan_id,
+            engine_receipt: draft.engine_receipt,
+            band: draft.band,
+            launches: draft.launches,
+            weight_bytes_read: draft.weight_bytes_read,
+            pages_read: draft.pages_read,
+            pages_appended: draft.pages_appended,
+            state_after: draft.state_after,
+            logits: draft.logits,
+            store_calls: draft.store_calls,
+            compiles: draft.compiles,
+            graph_builds: draft.graph_builds,
+            refusal: draft.refusal,
+            prev,
+        };
+        det.check().map_err(|f| {
+            refuse(
+                f.what(),
+                format!(
+                    "request_id={request_id}, step_index={}, {}",
+                    det.step_index,
+                    f.detail()
+                ),
+            )
+        })?;
+        check_measured(&det, &measured).map_err(|(what, detail)| {
+            refuse(
+                what,
+                format!(
+                    "request_id={request_id}, step_index={}, {detail}",
+                    det.step_index
+                ),
+            )
+        })?;
+        let digest = step_digest(&det);
+        let measured_bytes = measured.encode();
+        let link = log_link(self.head, KIND_STEP, digest, &measured_bytes);
+        let state = self
+            .open
+            .get_mut(&request_id)
+            .expect("the request was found above");
+        state.admit(&det, digest).map_err(|f| {
+            refuse(
+                f.what,
+                format!(
+                    "request_id={request_id}, step_index={}, {}",
+                    det.step_index, f.detail
+                ),
+            )
+        })?;
+        self.head = link;
+        self.entries.push(Entry::Step(StepReceipt {
+            det,
+            measured,
+            digest,
+            link,
+        }));
+        match self.entries.last() {
+            Some(Entry::Step(s)) => Ok(s),
+            _ => unreachable!("a step was just pushed"),
+        }
+    }
+
+    /// Ends an open request and returns its receipt. The step count, the
+    /// first and last step, the outputs, the totals and the refusals come from
+    /// the steps recorded; `close` states the rest.
+    pub fn finish(
+        &mut self,
+        request_id: u64,
+        close: RequestClose,
+        measured: RequestMeasured,
+    ) -> Result<&RequestReceipt, OmError> {
+        let state = self.open.get(&request_id).ok_or_else(|| {
+            refuse(
+                "a request that is not open cannot be finished",
+                format!("request_id={request_id}"),
+            )
+        })?;
+        for (field, len) in [
+            ("pages_published", close.pages_published.len()),
+            ("snapshots_published", close.snapshots_published.len()),
+        ] {
+            if len > om_ir::core::MAX_LIST {
+                return Err(refuse(
+                    "a list is longer than the limit",
+                    format!("request_id={request_id}, field={field}, len={len}"),
+                ));
+            }
+        }
+        let opened = state.opened.clone().ok_or_else(|| {
+            refuse(
+                "an open request has no inputs",
+                format!("request_id={request_id}"),
+            )
+        })?;
+        if state.outputs.len() as u64 > u64::from(opened.token_budget) {
+            return Err(refuse(
+                "a request produced more tokens than its budget",
+                format!(
+                    "request_id={request_id}, output_tokens={}, token_budget={}",
+                    state.outputs.len(),
+                    opened.token_budget
+                ),
+            ));
+        }
+        let sampling = state.sampling.ok_or_else(|| {
+            refuse(
+                "an open request has no sampling rule",
+                format!("request_id={request_id}"),
+            )
+        })?;
+        let det = state.complete(
+            self.identity.digest(),
+            request_id,
+            Supplied {
+                opened,
+                sampling,
+                close,
+            },
+            self.last_request,
+        );
+        let digest = request_receipt_digest(&det);
+        let measured_bytes = measured.encode();
+        let link = log_link(self.head, KIND_REQUEST, digest, &measured_bytes);
+        self.open.remove(&request_id);
+        self.closed.insert(request_id);
+        self.last_request = digest;
+        self.head = link;
+        self.entries.push(Entry::Request(RequestReceipt {
+            det,
+            measured,
+            digest,
+            link,
+        }));
+        match self.entries.last() {
+            Some(Entry::Request(r)) => Ok(r),
+            _ => unreachable!("a request receipt was just pushed"),
+        }
+    }
+
+    /// The log file bytes (see the module documentation). Refuses while a
+    /// request is open: a log is written whole after a run.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        if let Some(id) = self.open.keys().next() {
+            return Err(refuse(
+                "a request is still open, so the log is not complete",
+                format!("request_id={id}, open={}", self.open.len()),
+            ));
+        }
+        let identity = self.identity.encode();
+        let mut out = Vec::new();
+        out.extend_from_slice(LOG_MAGIC);
+        out.extend_from_slice(&LOG_VERSION.to_le_bytes());
+        out.extend_from_slice(&(identity.len() as u32).to_le_bytes());
+        out.extend_from_slice(&identity);
+        for entry in &self.entries {
+            let (kind, body, digest, measured, link) = match entry {
+                Entry::Step(s) => (
+                    KIND_STEP,
+                    s.det.encode(),
+                    s.digest,
+                    s.measured.encode(),
+                    s.link,
+                ),
+                Entry::Request(r) => (
+                    KIND_REQUEST,
+                    r.det.encode(),
+                    r.digest,
+                    r.measured.encode(),
+                    r.link,
+                ),
+            };
+            out.push(kind);
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&digest.0);
+            out.extend_from_slice(&(measured.len() as u32).to_le_bytes());
+            out.extend_from_slice(&measured);
+            out.extend_from_slice(&link.0);
+        }
+        Ok(out)
+    }
+
+    /// Reads a log back and accepts it only if everything in the module
+    /// documentation holds.
+    pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<CoreLog, OmError> {
+        let mut at = Cursor { bytes, pos: 0 };
+        let magic = at.take(LOG_MAGIC.len(), "kind tag", None)?;
+        if magic != LOG_MAGIC {
+            return Err(refuse(
+                "the input is not a core log",
+                format!("offset=0, expected={}", String::from_utf8_lossy(LOG_MAGIC)),
+            ));
+        }
+        let version_at = at.pos;
+        let version = at.u16("version")?;
+        if version != LOG_VERSION {
+            return Err(refuse(
+                "unknown log version",
+                format!("offset={version_at}, version={version}, supported={LOG_VERSION}"),
+            ));
+        }
+        let len = at.u32("identity length")? as usize;
+        let identity_at = at.pos;
+        let identity_bytes = at.take(len, "identity record", None)?;
+        let identity = Identity::decode(identity_bytes, identity_at)?;
+        let mut log = CoreLog::new(&identity);
+        let mut frame = 0usize;
+        while at.pos < bytes.len() {
+            let frame_at = at.pos;
+            let kind = at.u8("frame kind", Some(frame))?;
+            let body_len = at.length("body length", frame, frame_at)?;
+            let body_at = at.pos;
+            let body = at.take(body_len, "body", Some(frame))?;
+            let stored = at.digest("digest", frame)?;
+            let measured_len = at.length("measured length", frame, frame_at)?;
+            let measured_at = at.pos;
+            let measured = at.take(measured_len, "measured part", Some(frame))?;
+            let stored_link = at.digest("link", frame)?;
+
+            let computed = sha256(body);
+            if computed != stored {
+                return Err(refuse(
+                    "a receipt's digest is not the digest of its bytes",
+                    format!(
+                        "frame={frame}, offset={body_at}, stored={stored}, computed={computed}"
+                    ),
+                ));
+            }
+            let link = log_link(log.head, kind, stored, measured);
+            if link != stored_link {
+                return Err(refuse(
+                    "a frame does not link to the one before it",
+                    format!(
+                        "frame={frame}, offset={frame_at}, stored_link={stored_link}, \
+                         computed_link={link}"
+                    ),
+                ));
+            }
+            let wrap = |cause: OmError, what: &str| {
+                refuse(what, format!("frame={frame}, cause=\"{cause}\""))
+            };
+            match kind {
+                KIND_STEP => {
+                    let det = StepDeterministic::decode(body, body_at)
+                        .map_err(|e| wrap(e, "a step body is malformed"))?;
+                    let time = StepMeasured::decode(measured, measured_at)
+                        .map_err(|e| wrap(e, "a step's measured part is malformed"))?;
+                    if det.identity != identity.digest() {
+                        return Err(refuse(
+                            "a step belongs to another identity",
+                            format!(
+                                "frame={frame}, step_identity={}, log_identity={}",
+                                det.identity,
+                                identity.digest()
+                            ),
+                        ));
+                    }
+                    check_measured(&det, &time).map_err(|(what, detail)| {
+                        refuse(what, format!("frame={frame}, {detail}"))
+                    })?;
+                    if log.closed.contains(&det.request_id) {
+                        return Err(refuse(
+                            "a step follows the receipt of its request",
+                            format!("frame={frame}, request_id={}", det.request_id),
+                        ));
+                    }
+                    let state = log
+                        .open
+                        .entry(det.request_id)
+                        .or_insert_with(RequestState::new);
+                    state.admit(&det, stored).map_err(|f| {
+                        refuse(
+                            f.what,
+                            format!(
+                                "frame={frame}, request_id={}, step_index={}, {}",
+                                det.request_id, det.step_index, f.detail
+                            ),
+                        )
+                    })?;
+                    log.entries.push(Entry::Step(StepReceipt {
+                        det,
+                        measured: time,
+                        digest: stored,
+                        link,
+                    }));
+                }
+                KIND_REQUEST => {
+                    let det = RequestDeterministic::decode(body, body_at)
+                        .map_err(|e| wrap(e, "a request body is malformed"))?;
+                    let time = RequestMeasured::decode(measured, measured_at)
+                        .map_err(|e| wrap(e, "a request's measured part is malformed"))?;
+                    log.admit_request(&det, frame)?;
+                    log.last_request = stored;
+                    log.entries.push(Entry::Request(RequestReceipt {
+                        det,
+                        measured: time,
+                        digest: stored,
+                        link,
+                    }));
+                }
+                other => {
+                    return Err(refuse(
+                        "unknown frame kind",
+                        format!("frame={frame}, offset={frame_at}, kind={other:#04x}"),
+                    ))
+                }
+            }
+            log.head = link;
+            frame += 1;
+        }
+        if let Some((id, state)) = log.open.iter().next() {
+            return Err(refuse(
+                "a request has steps and no request receipt",
+                format!(
+                    "request_id={id}, steps={}, frames={frame}",
+                    state.step_count
+                ),
+            ));
+        }
+        if log.head != expected_head {
+            return Err(refuse(
+                "the log's head is not the head the caller holds",
+                format!(
+                    "frames={frame}, found_head={}, expected_head={expected_head}",
+                    log.head
+                ),
+            ));
+        }
+        Ok(log)
+    }
+
+    /// Checks a request receipt read from a file against what its steps
+    /// derive, and closes the request.
+    fn admit_request(&mut self, det: &RequestDeterministic, frame: usize) -> Result<(), OmError> {
+        let id = det.request_id;
+        if det.identity != self.identity.digest() {
+            return Err(refuse(
+                "a request belongs to another identity",
+                format!("frame={frame}, request_id={id}"),
+            ));
+        }
+        if self.closed.contains(&id) {
+            return Err(refuse(
+                "a request has two receipts",
+                format!("frame={frame}, request_id={id}"),
+            ));
+        }
+        let state = self.open.remove(&id).unwrap_or_else(RequestState::new);
+        if state.step_count > 0 && state.open != Some(det.request_digest) {
+            return Err(refuse(
+                "a request's opening digest is not the one its first step links to",
+                format!("frame={frame}, request_id={id}"),
+            ));
+        }
+        if let Some(rule) = state.sampling {
+            if rule != det.sampling {
+                return Err(refuse(
+                    "a request's sampling rule is not its steps'",
+                    format!("frame={frame}, request_id={id}"),
+                ));
+            }
+        }
+        if u64::from(det.output_tokens) > u64::from(det.token_budget) {
+            return Err(refuse(
+                "a request produced more tokens than its budget",
+                format!(
+                    "frame={frame}, request_id={id}, output_tokens={}, token_budget={}",
+                    det.output_tokens, det.token_budget
+                ),
+            ));
+        }
+        let expected = state.complete(
+            self.identity.digest(),
+            id,
+            Supplied {
+                opened: Opened {
+                    request_digest: det.request_digest,
+                    prompt_tokens: det.prompt_tokens,
+                    token_budget: det.token_budget,
+                    time_budget_ms: det.time_budget_ms,
+                    pages_restored: det.pages_restored.clone(),
+                    snapshots_restored: det.snapshots_restored.clone(),
+                },
+                sampling: det.sampling,
+                close: RequestClose {
+                    stop: det.stop,
+                    pages_published: det.pages_published.clone(),
+                    snapshots_published: det.snapshots_published.clone(),
+                    kv_bytes_read: det.kv_bytes_read.clone(),
+                },
+            },
+            self.last_request,
+        );
+        let differing: Vec<RequestField> = expected.differing_fields(det);
+        if let Some(first) = differing.first() {
+            return Err(refuse(
+                "a request receipt is not what its steps derive",
+                format!(
+                    "frame={frame}, request_id={id}, field={first}, differing={}",
+                    differing
+                        .iter()
+                        .map(|f| f.name())
+                        .collect::<Vec<_>>()
+                        .join("+")
+                ),
+            ));
+        }
+        self.closed.insert(id);
+        Ok(())
+    }
+
+    /// Writes the log to a new file and returns its head, which the caller
+    /// must keep to verify it later. Refuses if `path` exists: a log is never
+    /// overwritten.
+    pub fn write_new(&self, path: &Path) -> Result<Digest32, OmError> {
+        let bytes = self.encode()?;
+        let io = |what: &str, e: std::io::Error| {
+            refuse(what, format!("path={}, error=\"{e}\"", path.display()))
+        };
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| io("cannot create the log file", e))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| io("cannot write the log file", e))?;
+        Ok(self.head)
+    }
+
+    /// Reads a log file and verifies it with [`CoreLog::decode_verified`].
+    pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<CoreLog, OmError> {
+        let bytes = fs::read(path).map_err(|e| {
+            refuse(
+                "cannot read the log file",
+                format!("path={}, error=\"{e}\"", path.display()),
+            )
+        })?;
+        CoreLog::decode_verified(&bytes, expected_head)
+    }
+
+    /// The kind of every entry, in order.
+    pub fn kinds(&self) -> Vec<EntryKind> {
+        self.entries.iter().map(Entry::kind).collect()
+    }
+}
+
+/// The rules that tie a step's measured part to its body.
+fn check_measured(
+    det: &StepDeterministic,
+    measured: &StepMeasured,
+) -> Result<(), (&'static str, String)> {
+    match (&det.launches, &measured.launch_times) {
+        (Reported::Value(list), Reported::Value(times)) if list.len() != times.len() => Err((
+            "a step has a time for a different number of launches than it has launches",
+            format!("launches={}, launch_times={}", list.len(), times.len()),
+        )),
+        (Reported::NotReported(_), Reported::Value(times)) => Err((
+            "a step has launch times and no launches",
+            format!("launch_times={}", times.len()),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A byte cursor whose refusals name the frame and the offset.
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize, field: &str, frame: Option<usize>) -> Result<&'a [u8], OmError> {
+        let from = self.pos;
+        match from
+            .checked_add(n)
+            .and_then(|end| self.bytes.get(from..end))
+        {
+            Some(slice) => {
+                self.pos += n;
+                Ok(slice)
+            }
+            None => Err(refuse(
+                "input ends inside a frame",
+                format!(
+                    "offset={from}, frame={}, field={field}, needed={n}, available={}",
+                    frame.map_or_else(|| "header".to_string(), |f| f.to_string()),
+                    self.bytes.len().saturating_sub(from)
+                ),
+            )),
+        }
+    }
+
+    fn u8(&mut self, field: &str, frame: Option<usize>) -> Result<u8, OmError> {
+        Ok(self.take(1, field, frame)?[0])
+    }
+
+    fn u16(&mut self, field: &str) -> Result<u16, OmError> {
+        let b = self.take(2, field, None)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn u32(&mut self, field: &str) -> Result<u32, OmError> {
+        let b = self.take(4, field, None)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// A frame's length field, held to the limit before anything is taken.
+    fn length(&mut self, field: &str, frame: usize, frame_at: usize) -> Result<usize, OmError> {
+        let at = self.pos;
+        let b = self.take(4, field, Some(frame))?;
+        let len = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+        if len > MAX_FRAME_BYTES {
+            return Err(refuse(
+                "a frame part is longer than the limit",
+                format!(
+                    "offset={at}, frame={frame}, frame_offset={frame_at}, field={field}, \
+                     len={len}, max={MAX_FRAME_BYTES}"
+                ),
+            ));
+        }
+        Ok(len)
+    }
+
+    fn digest(&mut self, field: &str, frame: usize) -> Result<Digest32, OmError> {
+        let b = self.take(32, field, Some(frame))?;
+        let mut a = [0u8; 32];
+        a.copy_from_slice(b);
+        Ok(Digest32(a))
+    }
+}

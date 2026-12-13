@@ -1,0 +1,320 @@
+//! The identity of an attached model, computed from bytes, never accepted from
+//! a caller (audit findings H1 to H3, H5, H7; ONE_MIND.md §3.4.5).
+//!
+//! [`Identity`] has private fields and no constructor that takes a digest.
+//! [`Identity::attach`] builds the record from the typed inputs and hashes it;
+//! [`Identity::decode`] reads a record from a log, recomputes the geometry
+//! digest and the combined digest and refuses a record that disagrees with
+//! its own stored geometry digest. There is no function that takes a combined
+//! digest, and none that returns a record with a digest it did not compute.
+//!
+//! What the inputs are:
+//!
+//! - the weights digest: the bytes `om_discover::Checkpoint::weights_digest`
+//!   returned (`om-weights-digest-v1`, over every tensor);
+//! - the tokenizer: [`Vocabulary::digest`] (`om-vocab-digest-v1`) and
+//!   [`Template::source_digest`] (SHA-256 of the template text);
+//! - the geometry: [`Geometry::from_facts`] or [`Geometry::from_description`]
+//!   of the model, plus the model-level facts only the caller can state
+//!   ([`GeometryExtras`]);
+//! - the element types, the numeric profile and the adapter.
+//!
+//! Anything the typed inputs do not state is `Unknown` and the attach is
+//! refused (`core.identity: ... hole=H-DISCOVER-01`).
+
+use crate::digest::{
+    geometry_digest, identity_digest, page_content_digest, page_digest, state_content_digest,
+    state_digest,
+};
+use om_ir::core::{
+    AdapterDigest, Component, ElementTypes, Fact, Geometry, IdentityParts, IdentityRecord,
+    KernelFamily, NumericProfile, RopeScaling,
+};
+use om_ir::harness::Digest32;
+use om_ir::model::{ModelDescription, ModelFacts};
+use om_ir::text::{Template, Vocabulary};
+use om_ir::OmError;
+
+/// The typed model the geometry is derived from.
+#[derive(Clone, Copy, Debug)]
+pub enum ModelSource<'a> {
+    /// What selection reads. Hidden size, query heads, the attention scale and
+    /// the position schemes stay unknown, so a real attach from facts alone is
+    /// refused.
+    Facts(&'a ModelFacts),
+    /// The full description discovery builds.
+    Description(&'a ModelDescription),
+}
+
+/// The model-level geometry facts no typed model description holds yet. They
+/// are the caller's statement, in the open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeometryExtras {
+    pub norm_eps: Fact<u32>,
+    pub logit_softcap: Fact<u32>,
+    pub tied_embeddings: Fact<bool>,
+    pub rope_scaling: Fact<RopeScaling>,
+}
+
+impl GeometryExtras {
+    /// Nothing stated. An attach with these is refused for every model.
+    pub const UNKNOWN: GeometryExtras = GeometryExtras {
+        norm_eps: Fact::Unknown,
+        logit_softcap: Fact::Unknown,
+        tied_embeddings: Fact::Unknown,
+        rope_scaling: Fact::Unknown,
+    };
+
+    /// What the CPU reference executor lacks: it has no normalisation, no
+    /// logit cap, no output head to tie and no rotary scaling extension (its
+    /// numbers are hashes, `native/rt/rt_reference_executor.cpp`, header).
+    /// An attach under any other kernel family refuses these.
+    pub const REFERENCE_EXECUTOR: GeometryExtras = GeometryExtras {
+        norm_eps: Fact::NotApplicable,
+        logit_softcap: Fact::NotApplicable,
+        tied_embeddings: Fact::NotApplicable,
+        rope_scaling: Fact::NotApplicable,
+    };
+}
+
+/// Everything an attach reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Attach<'a> {
+    /// The result of the weights digest function (`om-weights-digest-v1`).
+    pub weights_digest: [u8; 32],
+    pub vocabulary: &'a Vocabulary,
+    pub template: &'a Template,
+    pub model: ModelSource<'a>,
+    pub extras: GeometryExtras,
+    pub elements: ElementTypes,
+    pub profile: NumericProfile,
+    pub adapter: AdapterDigest,
+}
+
+/// The identity of an attached model: the record and the digest computed from
+/// it.
+///
+/// There is no constructor that takes a digest:
+///
+/// ```compile_fail,E0451
+/// use om_core::Identity;
+/// use om_ir::core::IdentityRecord;
+/// use om_ir::harness::Digest32;
+/// fn forge(record: IdentityRecord, digest: Digest32) -> Identity {
+///     Identity { record, digest }
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use om_core::Identity;
+/// use om_ir::harness::Digest32;
+/// fn forge(digest: Digest32) -> Identity {
+///     Identity::from_digest(digest)
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    record: IdentityRecord,
+    digest: Digest32,
+}
+
+/// A page's identity and content digests. The page digest the receipts carry
+/// is [`PageTag::digest`], whose preimage contains the identity digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageTag {
+    pub identity: Digest32,
+    pub content: Digest32,
+}
+
+impl PageTag {
+    /// The digest receipts carry for this page.
+    pub fn digest(&self) -> Digest32 {
+        page_digest(self.identity, self.content)
+    }
+}
+
+/// A recurrent-state snapshot's identity and content digests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateTag {
+    pub identity: Digest32,
+    pub content: Digest32,
+}
+
+impl StateTag {
+    pub fn digest(&self) -> Digest32 {
+        state_digest(self.identity, self.content)
+    }
+}
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("core.identity: {what} ({detail})"))
+}
+
+impl Identity {
+    /// Computes the record from the typed inputs and hashes it.
+    ///
+    /// Refuses, naming the cause: a model that breaks its own structural
+    /// rules; a vocabulary with an id the model cannot embed; and any
+    /// unknown or inapplicable field (see [`IdentityRecord::new`]).
+    pub fn attach(input: Attach<'_>) -> Result<Identity, OmError> {
+        let (facts, mut geometry) = match input.model {
+            ModelSource::Facts(f) => (f.clone(), Geometry::from_facts(f)),
+            ModelSource::Description(d) => (d.facts(), Geometry::from_description(d)?),
+        };
+        facts.validate()?;
+        let ids = input.vocabulary.id_count();
+        if ids as u64 > u64::from(facts.vocab_size) {
+            return Err(refuse(
+                "the vocabulary has an id the model cannot embed",
+                format!(
+                    "vocabulary_ids={ids}, model_vocab_size={}",
+                    facts.vocab_size
+                ),
+            ));
+        }
+        geometry.norm_eps = input.extras.norm_eps;
+        geometry.logit_softcap = input.extras.logit_softcap;
+        geometry.tied_embeddings = input.extras.tied_embeddings;
+        geometry.rope_scaling = input.extras.rope_scaling;
+        // The reference executor has no checkpoint, so a configuration that
+        // states no element type has nothing to be unknown about.
+        if input.profile.kernel_family == KernelFamily::CpuReference
+            && geometry.checkpoint_dtype.is_unknown()
+        {
+            geometry.checkpoint_dtype = Fact::NotApplicable;
+        }
+        let mut parts = IdentityParts {
+            weights: Digest32(input.weights_digest),
+            vocabulary: Digest32(*input.vocabulary.digest()),
+            template: Digest32(*input.template.source_digest()),
+            geometry,
+            // Replaced below, once the rules have shown the geometry is
+            // complete and so has an encoding to hash.
+            geometry_digest: Digest32::ZERO,
+            elements: input.elements,
+            profile: input.profile,
+            adapter: input.adapter,
+        };
+        parts.check()?;
+        parts.geometry_digest = geometry_digest(&parts.geometry)?;
+        let record = IdentityRecord::new(parts)?;
+        let digest = identity_digest(&record);
+        Ok(Identity { record, digest })
+    }
+
+    /// Reads a record (as written by [`Identity::encode`]) and recomputes both
+    /// digests. A stored geometry digest that is not the digest of the stored
+    /// geometry is refused.
+    pub fn decode(bytes: &[u8], base: usize) -> Result<Identity, OmError> {
+        let record = IdentityRecord::decode(bytes, base)?;
+        let computed = geometry_digest(&record.parts().geometry)?;
+        if computed != record.parts().geometry_digest {
+            return Err(refuse(
+                "the stored geometry digest is not the digest of the stored geometry",
+                format!(
+                    "offset={base}, stored={}, computed={computed}",
+                    record.parts().geometry_digest
+                ),
+            ));
+        }
+        let digest = identity_digest(&record);
+        Ok(Identity { record, digest })
+    }
+
+    /// The canonical bytes of the record.
+    pub fn encode(&self) -> Vec<u8> {
+        self.record.encode()
+    }
+
+    pub fn record(&self) -> &IdentityRecord {
+        &self.record
+    }
+
+    /// The combined digest.
+    pub fn digest(&self) -> Digest32 {
+        self.digest
+    }
+
+    /// Refuses unless `other` is this identity, naming the first component
+    /// that differs.
+    pub fn check(&self, other: &Identity) -> Result<(), OmError> {
+        if self.digest == other.digest {
+            return Ok(());
+        }
+        let component = self.record.diff(&other.record).map_or_else(
+            || "none (the combined digests differ)".to_string(),
+            |c: Component| c.to_string(),
+        );
+        Err(refuse(
+            "another identity",
+            format!(
+                "component={component}, attached={}, found={}",
+                self.digest, other.digest
+            ),
+        ))
+    }
+
+    /// The tag of a page's bytes under this identity.
+    pub fn tag_page(&self, bytes: &[u8]) -> PageTag {
+        PageTag {
+            identity: self.digest,
+            content: page_content_digest(bytes),
+        }
+    }
+
+    /// Checks, at hydration, that `bytes` is the page `tag` says and that the
+    /// tag is this identity's. Returns the page digest receipts carry.
+    pub fn verify_page(&self, tag: &PageTag, bytes: &[u8]) -> Result<Digest32, OmError> {
+        if tag.identity != self.digest {
+            return Err(refuse(
+                "a page belongs to another identity",
+                format!("page_identity={}, attached={}", tag.identity, self.digest),
+            ));
+        }
+        let content = page_content_digest(bytes);
+        if content != tag.content {
+            return Err(refuse(
+                "a page's bytes are not the bytes its tag names",
+                format!(
+                    "tag_content={}, computed={content}, len={}",
+                    tag.content,
+                    bytes.len()
+                ),
+            ));
+        }
+        Ok(tag.digest())
+    }
+
+    /// The tag of a recurrent-state snapshot's bytes under this identity.
+    pub fn tag_state(&self, bytes: &[u8]) -> StateTag {
+        StateTag {
+            identity: self.digest,
+            content: state_content_digest(bytes),
+        }
+    }
+
+    /// As [`Identity::verify_page`], for a snapshot.
+    pub fn verify_state(&self, tag: &StateTag, bytes: &[u8]) -> Result<Digest32, OmError> {
+        if tag.identity != self.digest {
+            return Err(refuse(
+                "a snapshot belongs to another identity",
+                format!(
+                    "snapshot_identity={}, attached={}",
+                    tag.identity, self.digest
+                ),
+            ));
+        }
+        let content = state_content_digest(bytes);
+        if content != tag.content {
+            return Err(refuse(
+                "a snapshot's bytes are not the bytes its tag names",
+                format!(
+                    "tag_content={}, computed={content}, len={}",
+                    tag.content,
+                    bytes.len()
+                ),
+            ));
+        }
+        Ok(tag.digest())
+    }
+}
