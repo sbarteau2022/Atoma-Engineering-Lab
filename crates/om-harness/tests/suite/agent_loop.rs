@@ -994,7 +994,12 @@ fn a_long_result_is_shown_clipped_by_head_and_tail_and_stored_whole() {
 // ------------------------------------------------------------- the capability gate
 
 fn remote_plan(grants: Vec<Capability>) -> om_ir::harness_loop::LoopPlan {
-    let mut p = parts();
+    let mut p = remote_parts(parts());
+    p.capabilities = CapabilitySet::new(grants).unwrap();
+    plan(p)
+}
+
+fn remote_parts(mut p: om_ir::harness_loop::LoopPlanParts) -> om_ir::harness_loop::LoopPlanParts {
     p.tools.push(om_ir::harness_loop::ToolDecl {
         offer: om_ir::harness_loop::ToolOffer {
             name: b"remote".to_vec(),
@@ -1008,8 +1013,7 @@ fn remote_plan(grants: Vec<Capability>) -> om_ir::harness_loop::LoopPlan {
         },
         target: om_ir::harness_loop::ToolTarget::Tool(remote_id()),
     });
-    p.capabilities = CapabilitySet::new(grants).unwrap();
-    plan(p)
+    p
 }
 
 fn remote_id() -> ToolId {
@@ -1433,4 +1437,92 @@ fn several_calls_in_one_turn_run_one_at_a_time_in_the_models_order() {
         })
         .collect();
     assert_eq!(results, [b"c1".as_slice(), b"c2", b"c3"]);
+}
+
+// ------------------------------------------- boundaries found by mutation
+
+#[test]
+fn a_value_exactly_at_its_declared_limit_is_accepted_and_one_past_is_not() {
+    // Hand-built protocol cases at the edges of the declared schema: the
+    // largest integer, the smallest, a string of exactly the limit.
+    let at_limit = "a".repeat(200);
+    for (call, ok) in [
+        (native("c1", "counter", &[("n", ArgValue::Int(100))]), true),
+        (native("c1", "counter", &[("n", ArgValue::Int(0))]), true),
+        (native("c1", "counter", &[("n", ArgValue::Int(-1))]), false),
+        (native("c1", "counter", &[("n", ArgValue::Int(101))]), false),
+        (native("c1", "echo", &[("text", s(&at_limit))]), true),
+        (
+            native("c1", "echo", &[("text", s(&format!("{at_limit}a")))]),
+            false,
+        ),
+    ] {
+        let (_, run, _rig) = one_refusal(call.clone());
+        let t = turns(&run);
+        assert_eq!(
+            matches!(t[0].calls[0].disposition, Disposition::Ran { .. }),
+            ok,
+            "{call:?}: {:?}",
+            t[0].calls[0].disposition
+        );
+    }
+}
+
+#[test]
+fn the_window_check_stops_only_when_the_next_call_could_pass_the_share() {
+    // Hand-built protocol case (C103 a). Window 10000 at 900 permille allows
+    // 9000. The last call used 8744 tokens and the next may add 256: 9000
+    // needed is not past 9000 allowed, so the run goes on; one token more
+    // stops it.
+    for (prompt, stops) in [(8644u32, false), (8645u32, true)] {
+        let mut rig = Rig::new("window-edge");
+        let plan = plan(parts());
+        let mut model = HandBuilt::replies(vec![
+            calling_with(vec![echo("c1", "x")], usage(prompt, 100)),
+            finish_reply(),
+        ]);
+        model.window = Some(10_000);
+        let run = rig.run(&plan, &mut model, &mut Clock::ticking(10));
+        if stops {
+            assert_eq!(run.outcome, LoopOutcome::ContextWindow, "prompt={prompt}");
+            assert_eq!(model.requests.len(), 1);
+        } else {
+            assert_eq!(run.outcome, LoopOutcome::Finished, "prompt={prompt}");
+            assert_eq!(model.requests.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn the_run_wide_call_budget_refuses_the_call_past_it_before_any_gate_for_both_kinds_of_tool() {
+    // Hand-built protocol cases: a budget of one call and two calls in one
+    // turn. The second is refused for the budget, with that reason, whether
+    // it is a process tool or a tool with no grant (which would otherwise be
+    // refused at the gate for another reason).
+    for second in ["process", "remote"] {
+        let mut rig = Rig::new("call-budget");
+        let mut p = parts();
+        p.budget.max_tool_calls = 1;
+        let plan = {
+            let mut with_remote = remote_parts(p);
+            with_remote.budget.max_tool_calls = 1;
+            plan(with_remote)
+        };
+        let next = if second == "process" {
+            echo("c2", "b")
+        } else {
+            remote_call("c2")
+        };
+        let mut model =
+            HandBuilt::replies(vec![calling(vec![echo("c1", "a"), next]), finish_reply()]);
+        let run = rig.run(&plan, &mut model, &mut Clock::ticking(10));
+        let t = turns(&run);
+        assert!(matches!(t[0].calls[0].disposition, Disposition::Ran { .. }));
+        assert_eq!(
+            t[0].calls[1].disposition,
+            Disposition::Refused(CallRefusal::CallBudget),
+            "second call: {second}"
+        );
+        assert_eq!(run.tool_calls, 1);
+    }
 }

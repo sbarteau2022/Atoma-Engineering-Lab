@@ -175,3 +175,47 @@ pub(crate) fn clip(text: &str, limit: usize, digest_hex: &str) -> String {
         &text[tail..]
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_of_exactly_the_limit_is_kept_whole_and_one_byte_more_is_clipped() {
+        let text = "x".repeat(40);
+        assert_eq!(clip(&text, 40, "ab"), text);
+        let longer = "x".repeat(41);
+        let clipped = clip(&longer, 40, "ab");
+        assert_ne!(clipped, longer);
+        assert!(
+            clipped.contains("bytes truncated; full result sha256=ab"),
+            "{clipped}"
+        );
+        // 20 bytes of head, 20 of tail, 1 byte gone.
+        assert!(clipped.starts_with(&"x".repeat(20)));
+        assert!(clipped.ends_with(&"x".repeat(20)));
+        assert!(clipped.contains("[1 bytes truncated"), "{clipped}");
+    }
+
+    #[test]
+    fn a_clip_never_splits_a_character_and_says_how_much_is_gone() {
+        // Three-byte characters: some limit lands inside one for every offset.
+        let text = "\u{20ac}".repeat(30);
+        for limit in 1..text.len() {
+            let clipped = clip(&text, limit, "ab");
+            let marker = clipped
+                .lines()
+                .find(|l| l.contains("bytes truncated"))
+                .unwrap_or_else(|| panic!("no marker at limit {limit}: {clipped}"));
+            let dropped: usize = marker
+                .trim_start_matches("... [")
+                .split(' ')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            let kept = clipped.matches('\u{20ac}').count() * 3;
+            assert_eq!(kept + dropped, text.len(), "limit {limit}: {clipped}");
+        }
+    }
+}

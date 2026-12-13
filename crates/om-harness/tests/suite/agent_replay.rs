@@ -525,3 +525,72 @@ fn what_a_run_stores_is_what_replay_needs() {
     };
     assert_eq!(rig.store.get(&s.digest).unwrap().unwrap(), b"the claim");
 }
+
+// ---------------------------------- chain links found by mutation
+
+/// The frames of a log file: the length, the body and the digest of each.
+fn frames(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut at = header().len();
+    while at < bytes.len() {
+        let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let end = at + 4 + len + 32;
+        out.push(bytes[at..end].to_vec());
+        at = end;
+    }
+    out
+}
+
+#[test]
+fn an_entry_taken_from_another_run_breaks_the_link_of_the_entry_after_it() {
+    // Two runs of the same shape that differ in what the model said. Every
+    // frame of the spliced file is internally consistent and in its place;
+    // only the link from the entry after the splice to the entry before it
+    // is wrong. The head is the genuine one, because the last frame is.
+    let mut rig = Rig::new("splice");
+    let a = small_run(&mut rig);
+    let plan_b = plan(parts());
+    let mut model_b = HandBuilt::replies(vec![
+        calling(vec![echo("c1", "a different text")]),
+        calling(vec![finish("c2", "done")]),
+    ]);
+    let b = rig.run(&plan_b, &mut model_b, &mut Clock::ticking(10));
+    let fa = frames(&a.log.encode());
+    let fb = frames(&b.log.encode());
+    assert_eq!(fa.len(), fb.len(), "the two runs have the same shape");
+    let k = (0..fa.len())
+        .find(|i| fa[*i] != fb[*i])
+        .expect("the runs differ");
+    assert!(
+        k + 1 < fa.len(),
+        "the first difference is not the last entry"
+    );
+    let mut spliced = header();
+    for (i, frame) in fa.iter().enumerate() {
+        spliced.extend_from_slice(if i == k { &fb[k] } else { frame });
+    }
+    let err = text(LoopLog::decode_verified(&spliced, a.log.head()).unwrap_err());
+    assert!(err.contains("does not link to the one before it"), "{err}");
+}
+
+#[test]
+fn a_chain_whose_sequence_numbers_are_not_positions_is_refused() {
+    // A forger who recomputes every prev and digest still has to number the
+    // entries by position.
+    let mut rig = Rig::new("seq");
+    let run = small_run(&mut rig);
+    let kinds = kinds_of(&run);
+    let mut out = header();
+    let mut prev = Digest32::ZERO;
+    for (index, kind) in kinds.into_iter().enumerate() {
+        let seq = if index == 3 { 4 } else { index as u64 };
+        let encoded = LoopEntryBody { prev, seq, kind }.encode();
+        let digest = sha(&encoded);
+        out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        out.extend_from_slice(&encoded);
+        out.extend_from_slice(&digest.0);
+        prev = digest;
+    }
+    let err = text(LoopLog::decode_verified(&out, prev).unwrap_err());
+    assert!(err.contains("sequence number is not its position"), "{err}");
+}
