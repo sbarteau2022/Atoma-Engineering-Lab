@@ -242,3 +242,46 @@ orders; accepted, with the three-link case owed when a third variant is register
 thread re-planted its surviving fault: it is now caught by that test. om-intel's tests pass; the
 workspace count becomes 1134 (1150 with the tokenizer files) by adding this one test to the
 last full run, not by a new full run.
+
+PART 4, 2026-12-13: submit/paged-attention at ad73d84 (typed paged attention kernel), first read
+Author: the owner's kernel agent. Reviewer: the engine thread's cloud side. Read: the commit message,
+rt_paged_sdpa.h in full, the whole diff of rt_paged_sdpa.cpp against the copy on main (0642f79), the
+row wrapper, the test list, the test script and the draft protocol. Nothing was compiled or run: the
+kernel needs MLX and Metal.
+
+VERDICT
+Not merged yet; returned for three things, none of them a defect of the kernel. The kernel change
+itself reads right and is wanted.
+
+FOUND RIGHT (by reading)
+- No environment is read: MLX_SDPA_BLOCKS, RT_ROWS_R, RT_ROWS_TK and RT_ROWS_ABL are gone, the
+  block count and row settings are typed (paged_sdpa_select_with_blocks, PagedSdpaRowsConfig), and
+  the ablation branch is out of the shader. This closes finding F1 of mlx-executor-R15 part 2 at
+  the kernel.
+- paged_sdpa_grouped, the path that aborted on the M1, is removed (lossless first, Q12).
+- Every refusal names its field and value; the page view is validated (null, rank, dtype, slot and
+  block-table bounds); the row wrapper refuses when the default block count differs between
+  ctx + 1 and ctx + M unless blocks is stated.
+- paged_sdpa_select and paged_sdpa keep the signatures the executor on main calls (lines 373, 869,
+  882), so the executor compiles against the new header unchanged.
+- No timed run was made; the protocol is a draft and says so.
+
+RETURNED
+P1  The branch starts from 927ff6e and adds rt_paged_sdpa.{h,cpp} as new files. Main now holds
+    those files (from submit/mlx-executor), so the merge is an add/add conflict, and
+    native/rt/tests/test_paged_decode.cpp on main calls paged_sdpa_grouped and
+    paged_sdpa_group_rows, which this commit removes. Rebase on main, drop the grouped half of
+    that test, and build both MLX suites on the M1.
+P2  The commit states bitwise parity with stock MLX attention, bounded error against the float32
+    oracle and 81 row-invariance configurations on the M1, and commits no output of that run.
+    Commit the test's own output with the commit hash, machine and MLX version under
+    evidence/intake/paged-attention/.
+P3  The protocol note gives the M1 thread limit per group as 896; the executor's author measured
+    704 for the grouped kernel. State which limit each figure is and how it was read.
+Also: PROTOCOL.txt belongs in ONE_MIND section 6 once frozen (one plan file); the reviewer moves
+it there before the first timed run.
+
+WHAT THIS DOES NOT CHANGE
+PR-MLX-1. Its five failing checks are the same on the gather read, which never calls this kernel,
+and the paged and gather logits were bit-identical. A kernel change with no new parity run cannot
+move that result.
