@@ -1,0 +1,5 @@
+Reference runs only (no run of ours exists yet), 2026-12-13, Apple M1 8 GB, mlx-lm 0.32.2, mlx 0.32.5, transformers 5.27.1.
+for q in 8bit 4bit: HF_HUB_OFFLINE=1 ~/baselines/mlx-lm/bin/python -I sandbox/mlx-executor/parity/reference.py ~/models/Qwen3.5-0.8B-$q evidence/intake/tokenizer/template-parity/darwin-arm64/reference.txt <fixtures>/prompts/p1.txt <fixtures>/tokenizer/qwen3.5-0.8b <out> $q
+8bit: cases=6 N=0.375 T=1.5
+4bit: cases=6 N=0.345703125 T=1.3828125
+The .f32 files (full logits, 993,280 bytes each) are not in this tree; their hashes are in SHA256SUMS.

@@ -1,5 +1,7 @@
-Reference runs only (no run of ours exists yet), 2026-12-13, Apple M1 8 GB, mlx-lm 0.32.2, mlx 0.32.5, transformers 5.27.1.
+Reference runs only (no run of ours exists), 2026-12-13, Apple M1 8 GB, mlx-lm 0.32.2, mlx 0.32.5, transformers 5.27.1.
+Tree: submit/mlx-executor with main a44d732 (PR-MLX-1) merged.
 for q in 8bit 4bit: HF_HUB_OFFLINE=1 ~/baselines/mlx-lm/bin/python -I sandbox/mlx-executor/parity/reference.py ~/models/Qwen3.5-0.8B-$q evidence/intake/tokenizer/template-parity/darwin-arm64/reference.txt <fixtures>/prompts/p1.txt <fixtures>/tokenizer/qwen3.5-0.8b <out> $q
-8bit: cases=6 N=0.375 T=1.5
-4bit: cases=6 N=0.345703125 T=1.3828125
-The .f32 files (full logits, 993,280 bytes each) are not in this tree; their hashes are in SHA256SUMS.
+8bit: R32_output_dtype mlx.core.float32 N 1.54882812 T 6.1953125 M 0.245512724 M4 0.982050896 
+4bit: R32_output_dtype mlx.core.float32 N 2.75 T 11 M 0.278163403 M4 1.11265361 
+The .f32 files (S and R32, 33 positions x 248,320 float32 each) are on the M1, not in this tree; their hashes are in SHA256SUMS.
+first-reference/ holds the output of the script as it was before PR-MLX-1 (commit 6b8bc1f), unchanged.
