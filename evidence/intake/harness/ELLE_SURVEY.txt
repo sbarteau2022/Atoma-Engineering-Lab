@@ -1,0 +1,542 @@
+ELLE RUST HARNESS: READ SURVEY (P5-02)
+======================================
+
+Scope: the five crates under elle_rust_harness/crates/ in the Elle repo.
+Nothing from Elle is copied into this repo. This file is the only output.
+Nothing in Elle was modified (git status of /home/claude/Elle is clean; tests
+were run on a `git archive` copy, see section 2).
+
+1. SOURCE PIN
+-------------
+Elle HEAD, from `git -C /home/claude/Elle rev-parse HEAD`:
+    7cd7236caa9c46d3b216d0bee6db077c61aed278
+(expected 7cd7236caa: match.)
+Comparison target for "overlap with research-grade-harness": the intake copy
+of research-grade-harness at 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a, crate
+`rgah`. Its cites below are written rgah/src/<file>:<line> and refer to the
+unchanged copy under sandbox/harness/src/.
+
+Citation shorthand used below (all line numbers read with grep -n / sed -n on
+the pinned tree; none from memory):
+    core/   = elle_rust_harness/crates/harness-core/src/
+    crypto/ = elle_rust_harness/crates/harness-crypto/src/
+    dhng/   = elle_rust_harness/crates/harness-dhng/src/
+    server/ = elle_rust_harness/crates/harness-server/src/
+    tools/  = elle_rust_harness/crates/harness-tools/src/
+    <crate>/tests/ = the same crate's tests directory
+Labels: (read) = read in the source; (derived) = follows from lines read but not
+executed; (run) = observed in the test run of section 2.
+
+Workspace: elle_rust_harness/Cargo.toml:1-10 lists as members the five crates plus
+`tests` and `benches` (read). Its [workspace.dependencies] table includes
+serde_json, tokio (features = ["full"]), chrono and async-trait (read).
+Outside the five crates, in the same workspace, there are also
+elle_rust_harness/tests/*.rs (tier1..tier4, prediction_operator_tests,
+dt_conformance_tests) and elle_rust_harness/tests/dt_conformance.py (a Python
+file). These are not part of the five crates and were NOT run or audited here.
+
+2. TEST RUN (exact)
+-------------------
+Method: `git -C /home/claude/Elle archive 7cd7236caa` extracted into a scratch
+directory; separate CARGO_TARGET_DIR; default features; Linux x86_64; rustc 1.97.0.
+Command:
+    cargo test --no-fail-fast -p harness-core -p harness-tools -p harness-crypto -p harness-dhng -p harness-server
+Exit status 0. Passed counts from the run log:
+    harness-core    59 (unit tests in src)
+    harness-crypto  50 (unit) + 16 (tests/crypto_tests.rs) = 66
+    harness-dhng    61 (unit) +  8 (tests/dhng_integration_tests.rs) = 69
+    harness-tools   30 (unit) +  5 (tests/integration_tests.rs) + 10 (tests/sandbox_containment.rs) = 45
+    harness-server   0
+    Total: 59 + 66 + 69 + 45 + 0 = 239 passed, 0 failed.
+Caveat that bounds every "tests pass" statement below: on Linux the macOS
+Seatbelt path cannot run, and every harness-tools test builds its runner with
+`.with_seatbelt(false)` (`grep -n` over harness-tools tests/ and src/: 22 calls:
+posix.rs 9, sandbox.rs 7, tests/integration_tests.rs 5 (first at :20, :107, :151),
+tests/sandbox_containment.rs 1). The only Seatbelt test only checks the profile text
+(tools/sandbox.rs:931-940 `test_seatbelt_profile_generation`: asserts the string
+contains "(deny default)" and "(deny network*)"). Seatbelt enforcement itself is
+therefore never exercised by any test in this tree (derived from those lines).
+
+3. LINE COUNTS (`wc -l`, pinned tree)
+-------------------------------------
+harness-core   2884 total incl. Cargo.toml (16); Rust 2868:
+    budget.rs 538, checkpoint.rs 690, fsm.rs 739, lib.rs 25, result.rs 284, types.rs 592
+harness-crypto 3850 incl. Cargo.toml (30); Rust 3820:
+    coros.rs 691, error.rs 36, geodesic.rs 341, handshake.rs 175, lib.rs 494,
+    pqc.rs 248, ratchet.rs 1485, tests/crypto_tests.rs 350
+harness-dhng   5076 incl. Cargo.toml (17); Rust 5059:
+    kappa.rs 216, lib.rs 528, predict.rs 729, product.rs 730, recovery.rs 506,
+    structure.rs 773, swarm_eval.rs 766, temporal.rs 639,
+    tests/dhng_integration_tests.rs 172
+harness-server   34 incl. Cargo.toml (16); Rust 18: lib.rs 15, main.rs 3
+harness-tools  3263 incl. Cargo.toml (20); Rust 3243:
+    posix.rs 1111, reflection.rs 224, registry.rs 462, sandbox.rs 940, lib.rs 23,
+    tests/integration_tests.rs 258, tests/sandbox_containment.rs 225
+Five-crate total (sum of the lines above incl. Cargo.toml): 2884 + 3850 + 5076 + 34 + 3263 = 15107
+(matches the `total` line of the wc command).
+
+Common to every crate: serde_json is a workspace dependency, chrono is used by
+harness-core, tokio by harness-tools and harness-server. rgah's own Cargo.toml says
+the opposite policy: rgah/Cargo.toml:18 "serde_json REMOVED. No JSON anywhere in
+this crate".
+
+4. harness-core  (FSM, budgets, checkpoints, wire types, errors)
+=================================================================
+4.1 What it does
+  A nine-state agent finite-state machine, step and wall-clock budgets, an
+  on-disk checkpoint with validated resume, and the message / tool-call / error
+  types the other crates use.
+  - 9 states: core/types.rs:12-22 (lib doc at core/lib.rs:5 lists them).
+  - Transition table `Fsm::legal_targets` core/fsm.rs:41; `Done` is reachable only
+    from `Dispatching` (core/fsm.rs:51-56, read).
+  - `Fsm::validate_model_request` core/fsm.rs:132: a REASON-phase request carrying
+    a grammar is rejected with a State error (core/fsm.rs:134-138).
+  - `StateMachine` core/fsm.rs:171; deserialization goes through
+    `TryFrom<RawStateMachine>` core/fsm.rs:187, which checks step_count against
+    history length (:191-197), checks step numbers (:205) and continuity (:211),
+    and tests every recorded edge against the table (:217). A forged history is
+    rejected on load (read).
+  - `transition_to` core/fsm.rs:284 stamps each record with `Utc::now()` (:291).
+  - `reset` core/fsm.rs:328 refuses to leave a terminal state.
+  - Budgets: `StepBudget` core/budget.rs:15 (`resume` :38, `consume_step` :75);
+    `WallClockBudget` core/budget.rs:92 (`new` :112 sanitizes NaN and negative
+    limits to 0.0, i.e. already expired, via `sanitize` :182 and its doc at
+    :180-181; `try_new` :122 errors instead; `resume` :167 keeps prior elapsed time
+    in its own field instead of rewinding an `Instant`, explained at :157-160);
+    `BudgetTracker` core/budget.rs:233 (`resume` :252, `check_budget` :295, `tick` :308).
+  - Checkpoint: struct core/checkpoint.rs:29-40, fields run_id String, state,
+    step, messages Vec<Message>, scratch serde_json::Value, step_budget_taken,
+    step_budget_max, wall_clock_elapsed_secs f64, wall_clock_max_secs f64,
+    timestamp DateTime<Utc>.
+    `validate` :85, `validate_run_id` :127 (allow-list characters, max length 128,
+    elapsed bound 1e12 per the constants in that function).
+    `CheckpointStore::save_to_file` core/checkpoint.rs:241: validates first (:242),
+    writes a uniquely named temp file (:255-264), then rename and parent-directory
+    sync; `load_from_file` :357; `cold_resume` :379.
+  - Errors: `ErrorKind` core/result.rs:9 (nine kinds: Parse, ToolInit, ToolExec,
+    Backend, Budget, State, Crypto, Sandbox, Dhng as read from :9-27 and the
+    constructors at result.rs:102-146), `is_fatal` :55, `retriable` field and
+    `set_retriable` :151, `HarnessError` :71 with `detail: Option<serde_json::Value>` :75.
+
+4.2 Public surface (core/lib.rs:12-24, read)
+  Modules budget, checkpoint, fsm, result, types; re-exports BudgetTracker,
+  StepBudget, WallClockBudget, Checkpoint, CheckpointStore, ResumedRun, Fsm,
+  StateMachine, TransitionRecord, ErrorKind, HarnessError, HarnessResult,
+  AgentState, ExecutionPhase, Message, ModelRequest, ModelResponse, Role,
+  RunContext, ToolCall, ToolResult, ToolSpec.
+  There is no model-backend trait and no agent loop in this crate or in any of
+  the five (the only trait in the five crates is `ToolHandler`,
+  tools/registry.rs:41; `grep` for backend/loop trait names over crates/*/src
+  returned no hit). A simulated loop exists only in
+  elle_rust_harness/tests/tier4_e2e_scenarios.rs (outside the five crates, not read
+  in this survey).
+
+4.3 Tests (59 passed, run)
+  They assert real outcomes: rejection of illegal transitions, history-replay
+  rejection on deserialize, halt reachable from every non-terminal state
+  (named in the comment at core/fsm.rs:40; the test is core/fsm.rs:397
+  `test_halt_reachable_from_every_non_terminal_state`),
+  a regression guard for the `Instant::now() - elapsed` underflow
+  (core/budget.rs:438-439), checkpoint atomic-write and run_id rejection tests.
+  Not determined: whether each of the 59 asserts a value rather than only
+  "does not panic". I read the names and the headline cases, not all 59 bodies.
+
+4.4 JSON / Python / String ids / silent fallbacks
+  - serde_json::Value in core types: ToolSpec.parameters core/types.rs:176,
+    ToolCall.args :194, RunContext.scratchpad :368, HarnessError.detail
+    core/result.rs:75, Checkpoint.scratch core/checkpoint.rs:34.
+  - String ids: Checkpoint.run_id core/checkpoint.rs:30, RunContext.run_id
+    core/types.rs:364, ToolCall.id :192, ToolResult.id :210.
+  - Python: none in this crate.
+  - Time: `Utc::now()` in every transition record (core/fsm.rs:291) and
+    `TransitionRecord` derives PartialEq/Eq (core/fsm.rs:9) with `timestamp` a
+    member (core/fsm.rs:14). Two otherwise identical runs therefore produce
+    unequal histories (derived). This conflicts with a replay-equality
+    requirement of the G-HAR-2 kind.
+  - f64 in budgets and checkpoint (core/checkpoint.rs:37-38, core/budget.rs:112).
+  - unsafe: core/checkpoint.rs:327 (`fcntl(F_FULLFSYNC)` inside
+    `#[cfg(target_os = "macos")]`, SAFETY comment at :323-326). The workspace
+    root of THIS repo sets `unsafe_code = "forbid"`, so this line cannot be
+    ported as is.
+  - Ignored errors: `let _ = fs::remove_file(&temp_file_path)` at
+    core/checkpoint.rs:284, :289, :296 (cleanup of a temp file after a failed
+    write; the original error is still returned, derived);
+    `unwrap_or(0)` on the timestamp used in a temp file name, :263 (only
+    affects name uniqueness; a process-wide counter is also in the name, :259 and :16).
+  - Integrity: no checksum or MAC on a saved checkpoint (the pattern search over
+    checkpoint.rs for "checksum" and "hash" found nothing). A file edited on disk
+    is accepted if it still passes `validate` (derived).
+  - `cold_resume` core/checkpoint.rs:379-399 builds the machine with
+    `StateMachine::new(checkpoint.state)` (:397): the history is empty after a
+    resume, and the stored `step` and `messages` are not given to the returned
+    `ResumedRun` (fields `fsm`, `budget` only, :396-399). The caller has to
+    restore messages by itself (derived from those lines).
+
+4.5 Versus research-grade-harness
+  - Budget: rgah/src/energy.rs:4 `EnergyBudget` has public fields and no
+    validation: `can_afford` :23 and `charge` :26 do arithmetic only. In the
+    executed probe of the lanes/missions audit (AUDIT-lanes-missions.txt, P6) a
+    budget of -5 gave remaining -5 and NaN gave NaN. Elle's `WallClockBudget`
+    sanitizes NaN and negatives (core/budget.rs:182) and its `resume` takes a
+    validated pair (core/budget.rs:167). Different quantity (seconds and steps in
+    Elle, joules in rgah); the validation technique is what Elle adds.
+  - Persistence: rgah resumes from a text file of receipt lines
+    (rgah/src/receipt.rs:63 `parse_prior_receipt_text`), unauthenticated.
+    Elle's checkpoint is validated and written atomically, but also
+    unauthenticated (4.4). Neither is a hash chain.
+  - The FSM is a different grain from rgah's plan-DAG engine
+    (rgah/src/engine.rs:213 `run_sequential`, :299 `run_parallel`): rgah has no
+    agent-turn state machine, Elle has no plan DAG, no receipts, no judges.
+  - Elle has no replay log of tool results at all in these crates, so Elle does
+    not meet G-HAR-2 either (nothing here records outputs).
+
+4.6 G-HAR-3 (a `finish` beside another tool call is refused)
+  `ModelResponse.tool_call` is `Option<ToolCall>` (core/types.rs:342): the type
+  carries at most one call, so "finish plus another call in one response" cannot
+  be expressed once a response has been turned into this type (read). Where a
+  multi-call model output would be split or rejected is not determined: no
+  parser and no model-backend code exists in the five crates (4.2).
+
+4.7 Decision: REBUILD (port the tests as specifications; ONE_MIND.md:150 bars
+  serde_json and stringly ids inside the boundary, :151 requires Q32.31 numbers)
+  Reasons, each with a line: (1) `serde_json::Value` and String ids sit in the
+  core types (core/types.rs:176, :194, :368; core/checkpoint.rs:30); (2)
+  wall-clock time is stored inside the transition record that is compared with
+  `==` (core/fsm.rs:9, :14, :291); (3) `unsafe` at core/checkpoint.rs:327 against
+  the workspace `forbid`. The transition table (core/fsm.rs:41-66), the
+  history-replay validation (core/fsm.rs:187-223) and the budget sanitization
+  rules (core/budget.rs:180-184) are the parts worth keeping as the design to
+  rebuild from, with typed ids and the clock passed in by the caller.
+
+5. harness-tools  (tool registry, sandboxed execution, POSIX tools, reflection)
+===============================================================================
+5.1 What it does
+  - `ToolRegistry` tools/registry.rs:84, a HashMap<String, RegisteredTool> :85.
+    `register` :116 rejects a duplicate name (:117-122) and compiles the JSON
+    Schema when `parameters` is an object (:127-129, using the `jsonschema`
+    crate); a null `parameters` means "accepts anything" (:124-126, comment
+    "accepts arbitrary arguments by design"). `dispatch` :197 validates the
+    arguments against the schema BEFORE calling the handler, and keeps the
+    handler's original ErrorKind on failure (match at :255, comment from :258,
+    message prefix at :263; read).
+  - `generate_gbnf_grammar` tools/registry.rs:270 builds the tool-name
+    alternation from `self.tools.keys()` (:275). A HashMap has no stable order, so
+    the grammar text can differ between runs (derived). The arguments rule is the
+    generic `tool_args ::= json_object` (:282), not the per-tool schema.
+  - `SandboxRunner` tools/sandbox.rs:190: `SandboxConfig` :50-65 (defaults :68-76:
+    `use_seatbelt: cfg!(target_os = "macos")` :74, `allow_network: false` :71);
+    `validate_path_jail` :243 canonicalizes and refuses paths outside the
+    workspace root, including via symlinked ancestors (tests below);
+    `build_seatbelt_profile` :399; `execute_process` :464; `execute_shell` :723
+    (runs `/bin/sh -c`); `execute_code` :728 (python3, node, `npx -y tsx` :737,
+    /bin/bash, /bin/sh; stages the snippet in a temp file inside the workspace,
+    `let _ = tokio::fs::remove_file` :772).
+  - Environment filter: `is_blocked_env_key` tools/sandbox.rs:34 refuses PATH,
+    LD_*, and the DYLD_* loader variables from caller-supplied environments;
+    the child gets the fixed `SANDBOX_PATH` (:27).
+  - Process-group kill: `kill_process_group` tools/sandbox.rs:94, `unsafe`
+    `libc::killpg` at :99 with a SAFETY comment (:96-98).
+  - macOS confinement: `sandbox_init` called inside `pre_exec` under `unsafe`
+    (tools/sandbox.rs:539-553). On a non-macOS target with `use_seatbelt = true`
+    the runner REFUSES: "refusing to run the command unconfined"
+    (tools/sandbox.rs:557-561). With `use_seatbelt = false` (what Linux callers
+    and every test use) the command runs through `/bin/sh -c` with only the path
+    check on tool arguments, no confinement of what the shell itself does
+    (derived), and `allow_network` has no effect off macOS because it is only
+    used to build the Seatbelt profile text (tools/sandbox.rs:401-405, derived).
+  - POSIX tools tools/posix.rs: run_shell :51, run_code :146, read_file :246,
+    write_file :381, grep_files :548, `register_posix_tools` :767.
+    write_file writes through a temp file and rename (:511, :519, :529 clean up
+    with `let _ =`).
+  - Reflection tools/reflection.rs: `reflect` :70 builds a retry message from an
+    error and the last call, field lengths capped at 2000 characters (:15);
+    `extract_offending_argument` :29.
+
+5.2 Public surface (tools/lib.rs:12-22, read)
+  posix::{register_posix_tools, GrepFilesTool, ReadFileTool, RunCodeTool,
+  RunShellTool, WriteFileTool}, reflection::{extract_offending_argument, reflect},
+  registry::{FnToolHandler, ToolContext, ToolHandler, ToolRegistry},
+  sandbox::{SandboxConfig, SandboxResult, SandboxRunner}.
+  Dependencies: harness-core, serde, serde_json, thiserror, tokio, regex,
+  tempfile, async-trait, libc, walkdir, jsonschema (tools Cargo.toml, [dependencies]).
+  harness-tools uses harness-core only for HarnessError, Message, ToolCall,
+  ToolResult, ToolSpec (tools/registry.rs:8, tools/reflection.rs:7).
+
+5.3 Tests (30 + 5 + 10 = 45 passed, run)
+  Real outcomes. tests/sandbox_containment.rs names defects reproduced by
+  execution: jail_rejects_live_symlinked_ancestor (:31),
+  jail_rejects_dangling_symlinked_ancestor (:56), jail_still_allows_legitimate_paths
+  (:75), write_file_cannot_escape_the_workspace (:93), large_output_does_not_time_out
+  (:126), neither_stream_starves_the_other (:143), real_timeout_returns_promptly
+  (:162), detached_grandchild_does_not_hang_the_harness (:176),
+  partial_output_survives_a_bounded_drain (:190), signal_death_is_reported_as_failure
+  (:210). These run real subprocesses and check results. Limit: all with Seatbelt off
+  (section 2). The registry tests assert error kinds
+  (tools/registry.rs:310, :347, :360, :383, :405: "fatal State kind was clobbered by dispatch").
+
+5.4 JSON / Python / String ids / silent fallbacks
+  - JSON: `serde_json::Value` is the argument type of every tool call
+    (tools/posix.rs:86, :185, :286, :420, :708) and the schema type
+    (tools/registry.rs:9 imports `jsonschema::Validator`). ONE_MIND.md:150 forbids
+    serde_json inside the model boundary; ONE_MIND.md:154-158 allows JSON only at
+    the edge, in the crates it names there (om-server, om-discover). Whether a
+    tool-execution crate is an edge crate is not determined: ONE_MIND.md:145 lists
+    what is inside the boundary and names no tool runner, and the edge list names
+    no crate that runs tools.
+  - Python: only as a language the user code runner accepts (tools/sandbox.rs:735)
+    and in the Seatbelt allow list (the `/usr/bin/python3`
+    literal at tools/sandbox.rs:414). No Python source file in the crate.
+  - String ids: tool names (registry HashMap key, tools/registry.rs:85),
+    `ToolContext::new(run_id: impl Into<String>, ...)` tools/registry.rs:25.
+  - Fallbacks: `unwrap_or("python3")` for a missing language (tools/posix.rs:189);
+    `unwrap_or(true)` for overwrite (tools/posix.rs:427; a caller who omits the
+    field gets overwrite, derived); `unwrap_or(1)` for read offset
+    (tools/posix.rs:290); `unwrap_or(".")` for grep path (:713);
+    `unwrap_or_else(|_| PathBuf::from("."))` for the default workspace root
+    (tools/sandbox.rs:70); `canonicalize().unwrap_or(root)` in
+    `SandboxConfig::new` (tools/sandbox.rs:124) which only matters before
+    `try_new` :212 (that one returns an error, read). `reflect` falls back to
+    "UnknownTool" and "{}" when there is no last call (tools/reflection.rs:73, :78).
+  - unsafe: four sites: tools/sandbox.rs:99, :539 (production), :864, :877 (inside
+    the test module).
+  - `npx -y tsx` (tools/sandbox.rs:737) would try to fetch a package from the
+    network when it is not cached; with Seatbelt off nothing blocks that
+    (derived; not executed).
+
+5.5 Versus research-grade-harness
+  rgah has a capability gate, not a schema-validated tool registry:
+  rgah/src/capability.rs:1-8 describes a "Runtime capability DAG dispatcher" that
+  "admits tool calls through [`CapabilityGate`]" against a manifest. That is an
+  admission check by capability (is this tool allowed here), where Elle's
+  `dispatch` is an argument check (do these arguments fit the tool's schema,
+  tools/registry.rs:197). I did not read capability.rs beyond its header for this
+  survey, so how far the two overlap is not determined. rgah's name registry
+  (rgah/src/registry.rs:1) is a list of native names, not a tool registry.
+  Execution: rgah spawns one child process (rgah/src/mcp_client.rs:23 `McpChild`,
+  `Command::new` :33). A case-insensitive search of rgah/src/*.rs for "schema"
+  found no hit, so I found no argument validation there. A search of rgah/src/*.rs
+  for seatbelt, sandbox_init, "path jail" and canonicalize found no hit, so I found
+  no counterpart to the path jail or the Seatbelt runner. Reflection (turning an
+  error into a retry message) has no counterpart in rgah (a case-insensitive search
+  of rgah/src/*.rs for "reflect" found no hit). So schema validation, the jail and
+  reflection are additions; the gate question is not determined.
+
+5.6 Decision: PORT the concepts into an edge crate, rebuild the code
+  What is worth keeping: schema check before dispatch (tools/registry.rs:197),
+  path jail with symlink handling (tools/sandbox.rs:243 plus the ten containment
+  tests), blocked environment keys (tools/sandbox.rs:34), process-group kill and
+  bounded output (tools/sandbox.rs:94, :464). What must change: grammar order
+  (tools/registry.rs:275 iterates a HashMap, so use an ordered map); confinement
+  on non-macOS (the default there is no confinement, tools/sandbox.rs:74 and
+  :557); typed ids; `unsafe` has to be confined to a single crate that opts out of
+  the workspace `forbid` (the repo already does this for om-engine-sys, which uses
+  `deny`); the five `unwrap_or` defaults listed above should become explicit
+  errors. ONE_MIND.md does not say where this crate would live: not determined.
+
+6. harness-crypto  (session-bus lane cipher)
+=============================================
+6.1 What it does
+  An encrypted message "lane" for a session bus. NOTE: "lane" here is a bus
+  channel, not rgah's contributor lane in rgah/src/lanes.rs.
+  - `LaneCipher` crypto/lib.rs:73. Constructors: `new_v1` :105 and `new_v2` :120,
+    both marked `#[deprecated]` (:102, :117; doc at :54-58 says v1/v2 have no
+    forward secrecy and no post-compromise security); `new_v3` :139 builds a
+    Double Ratchet (`LaneRatchet` crypto/ratchet.rs:297).
+  - Handshake: hybrid ML-KEM-768 plus X25519. `pqc_hybrid_keygen`
+    crypto/pqc.rs:98, `pqc_hybrid_encaps` :124, `pqc_hybrid_decaps` :178,
+    `pqc_combine` :85, `pqc_transcript` :69; lane handshake in
+    crypto/handshake.rs (`lane_transcript` :31, `derive_lane_root` :55,
+    `lane_master` :78, `lane_handshake_accept` :152,
+    `lane_handshake_client_finish` :164).
+  - Ratchet limits: `MAX_SKIP: u32 = 1000` and `MAX_SKIPPED_KEYS: usize = 2000`
+    crypto/ratchet.rs:121, :123; secrets wiped on drop (`impl Drop for LaneRatchet`
+    :326, with zeroize calls through :341).
+  - Older construction: crypto/coros.rs implements AES-256-GCM with a
+    "golden-ratio" padding and framing (`PHI_INV` :20, `seal` :93, `open` :133,
+    `CorosRatchet` :209); crypto/geodesic.rs derives keystream material from an
+    f64 Poincare-disk walk (`R_MAX = 0.9` :10, `hyper_distance` :53) for v1/v2.
+  - Serialization: `seal_payload` crypto/lib.rs:192 and `open_payload` :202 take and
+    return `serde_json::Value`; `export_state` :244 and `import_state` :277 move the
+    cipher state through a JSON string; wire structs `LaneHelloWire`
+    crypto/handshake.rs:14 and `LaneAcceptWire` :23.
+
+6.2 Public surface: LaneCipher (seal/open payload and bytes, export/import state,
+  `try_clone` :173 instead of Clone, deliberately; doc at :60-67 explains the
+  nonce-reuse reason), WireFrame (`encode` :324, `decode` :333), the pqc
+  functions, the handshake functions, LaneRatchet, CorosRatchet.
+
+6.3 Tests: 50 unit + 16 integration = 66 passed (run). Names and the crate doc
+  show a canonical known-answer test and tamper tests (derived from the file
+  names and the test attributes at crypto/lib.rs:368-490 region, which include
+  tests that import a stale or hostile state blob, :454 and :472). I did not read
+  every test body. Whether the known-answer values were generated by an independent
+  implementation is not determined.
+
+6.4 JSON / Python / String ids / silent fallbacks / unsafe
+  - JSON in the cipher API and state export (6.1). `export_state` ends in
+    `.expect("HypState is always serializable")` (crypto/lib.rs:248); a
+    non-panicking `try_export_state` exists at :252.
+  - String ids: `lane: &str` / `lane: String` in the handshake
+    (crypto/handshake.rs:16, :78).
+  - `.expect(...)` on HKDF expansions that cannot fail for these lengths:
+    crypto/handshake.rs:72, :83; crypto/coros.rs:58, :186.
+  - A fixed string `profile: "vetted"` is compared at crypto/pqc.rs:125 and :183.
+    It is a version tag, not a security parameter (derived).
+  - No `unsafe` anywhere in harness-crypto (searched all of crates/harness-crypto:
+    no hit).
+  - Python: none.
+  - Dependencies: ml-kem 0.2, x25519-dalek 2, aes-gcm 0.10, hkdf, sha2, zeroize
+    (crypto Cargo.toml [dependencies]). The source calls these "Standard Audited
+    RustCrypto Crates" (comment in that Cargo.toml). I did not audit the
+    protocol, and make no claim about its security.
+  - harness-crypto declares a dependency on harness-core in Cargo.toml but no
+    `harness_core` identifier occurs under crypto/ (search over src: no hit); the
+    declared dependency is not used by the source (derived from that search).
+
+6.5 Versus research-grade-harness: no overlap. rgah has no transport crypto
+  (its hashes are SHA-256 for logs: rgah/src/session.rs and rgah/src/sqlite_sink.rs).
+  Elle's crypto matches elle-worker's lane v1/v2 modules by topic
+  (elle-worker/CLAUDE.md:19-21 names src/lane-envelope.ts, src/lane-handshake.ts
+  and src/pqc-hybrid.ts; X25519 + ML-KEM-768 at :21); I did not compare the two implementations, so
+  "same protocol" is not determined.
+
+6.6 Decision: LEAVE
+  Nothing in the harness gates (G-HAR-1..5) needs a transport cipher. If a
+  transport is designed later, port only `ratchet.rs` + `pqc.rs` + `handshake.rs`
+  on the standard crates and drop geodesic.rs, coros.rs and the deprecated v1/v2
+  (crypto/lib.rs:102, :117), which exist for the f64 walk that the doc itself says
+  is not forward secret (crypto/lib.rs:54-58). The JSON payload API
+  (crypto/lib.rs:192-204) would be replaced by a byte API (`seal_bytes` :209 exists).
+
+7. harness-dhng  (hyperbolic x torus "cartographer")
+=====================================================
+7.1 What it does
+  Builds an atlas of memory events in a product of Poincare ball and torus, with
+  prediction, structure measurements, recovery regulation and a benchmark
+  evaluator. Modules: kappa, predict, product, recovery, structure, swarm_eval,
+  temporal (dhng/lib.rs:11-17).
+  - `Cartographer::build_atlas` dhng/lib.rs:259 takes `&[MemEvent]`
+    (`MemEvent.src: String` :64); `MemorySnapshot` :382, `is_publishable` :400.
+  - `temporal_hyper_map` dhng/temporal.rs:198 and `hyper_map` :534 with
+    `MAX_NODES = 256` (:18) and `MAX_EDGES = 2048` (:19), the same two caps that
+    elle-worker/CLAUDE.md:49 gives for its hyperMap ("caps at 256 nodes / 2048
+    edges"). Deterministic PRNG `Mulberry32` dhng/temporal.rs:33.
+  - `delta_hyperbolicity` dhng/structure.rs:434 samples at most
+    `MAX_DELTA_SAMPLE = 48` points (:430, :449-450).
+  - Geometry in dhng/product.rs: `poincare_dist` :75 (uses `acosh` :83), `depth` :87
+    (uses `atanh` :89), `exp_map0` :93, `log_map0` :104, torus functions :128-179,
+    `product_dist` :404.
+  - Kappa: dhng/kappa.rs defines kappa as a multi-modal coherence number
+    (`compute_kappa` :95, `estimate_r` :36). ONE_MIND.md:465 defines kappa as a state variable of the
+    regulator under the contract `CONV_DEF = asym_logodds_v1`; dhng/kappa.rs:3-4
+    defines kappa as a "multi-modal coherence observable" computed from
+    correlations (:95). The two definitions differ (read); whether they are meant
+    to be the same quantity is not determined.
+    A gate constant `SEAM_KAPPA_VALIDATED: bool = false` (dhng/kappa.rs:21). With
+    the gate off, `kappa_of` returns a constant 0.0 with the comment "Stub:
+    explicitly zero" (dhng/kappa.rs:162-166). With the gate on, `validated_kappa`
+    returns a constant `Ok(1.0)` (dhng/kappa.rs:171-175): a canned value, so the
+    validated path does not compute anything either (read).
+  - Benchmark: dhng/swarm_eval.rs `run_validate_kappa` :250 and
+    `evaluate_swarm_benchmark` :474, with kill-test thresholds near :20-25.
+
+7.2 Tests: 61 unit + 8 integration = 69 passed (run).
+  Most are numeric property tests. One is weak by construction:
+  dhng/tests/dhng_integration_tests.rs:163-172 `test_swarm_eval_benchmark_execution`
+  passes four hand-typed numbers where the DHNG distances equal the graph
+  geodesics, then asserts `dhng_distortion < flat_distortion`. It checks the
+  arithmetic of the formula, not any measured comparison between a DHNG embedding
+  and a flat one.
+
+7.3 JSON / Python / String ids / silent fallbacks
+  - serde_json is a declared dependency but appears in the source only inside test
+    modules: dhng/recovery.rs:456-458, dhng/temporal.rs:607-609 (and in comments,
+    dhng/temporal.rs:488, :599).
+  - String ids: `MemEvent.src` (dhng/lib.rs:64), node ids in `temporal_hyper_map`
+    (dhng/temporal.rs:216-229 uses `n.id` strings and `by_id` map).
+  - All geometry is f64: `grep -c f64` per file: kappa 19, lib 25, predict 70,
+    product 91, recovery 37, structure 18, swarm_eval 62, temporal 54. This does
+    not follow the Q32.31 rule: ONE_MIND.md:151 requires runtime geometry in Q32.31
+    inside the boundary, and gate G-MEM-5 (ONE_MIND.md:705) requires a geometric
+    address in Q32.31.
+  - Fallbacks: `unwrap_or(0.0)` dhng/kappa.rs:164; `unwrap_or(0)` dhng/kappa.rs:150
+    (peak index defaults to 0); `.unwrap_or(MAX_DELTA_SAMPLE)` dhng/structure.rs:449.
+  - No `unsafe` (searched crates/harness-dhng: no hit). No Python.
+  - Dependencies declare harness-core, chrono, rand (dhng Cargo.toml); no
+    `harness_core` identifier occurs under dhng/ (search: no hit).
+
+7.4 Versus research-grade-harness: no overlap with rgah modules. Overlaps in
+  topic with ONE_MIND.md:577 (intake row for Dynanic-Hyperbolic-Neural-Graph,
+  decision REBUILD in Rust on `om-fixed`) and with elle-worker/CLAUDE.md:44-47
+  (`hyperMap()` "fits radius and angle jointly"; caps at 256 nodes / 2048 edges,
+  :49). Whether Elle's `hyper_map` (dhng/temporal.rs:534) is
+  the same algorithm as that hyperMap is not determined: I did not read
+  elle-worker/src/hyper.ts for this survey.
+
+7.5 Decision: LEAVE in this record; hand to the geometry/regulator intake
+  (ONE_MIND.md:533 B-GEO, hyperbolic and product-manifold embeddings;
+  ONE_MIND.md:535 C-REG). It is not harness material: nothing in it feeds a harness gate. If it is
+  adopted, REBUILD on the repo's fixed-point type, because every function above
+  is f64 (dhng/product.rs:83, :89, :98) and the validated-kappa path returns a
+  constant (dhng/kappa.rs:175).
+
+8. harness-server
+=================
+8.1 What it does: nothing. Its lib.rs says, line 1:
+      "harness-server: **unimplemented placeholder. There is no server here.**"
+  (server/lib.rs:1; quoted from the source) and at lines 13-14 says the crate
+  "is deliberately retained as a placeholder for that future work"
+  (server/lib.rs:13, quoted from the source). `main` prints
+  "harness-server starting" (server/main.rs:2). The library exposes no items
+  (server/lib.rs:4).
+8.2 Dependencies: the four sibling crates, serde, serde_json, thiserror, tokio
+  (server Cargo.toml [dependencies]); none is used by the 18 lines of source
+  (derived: lib.rs is all comments; main.rs :1-3).
+8.3 Tests: 0 (run).
+8.4 Versus rgah: none.
+8.5 Decision: LEAVE (no code to port). If an Electron IPC server is wanted, it is a
+  new design: the doc itself says the old description "described an intention, not
+  the code" (server/lib.rs:9-11).
+
+9. SUMMARY TABLE
+================
+crate           Rust lines  tests (run)  unsafe sites            decision
+harness-core        2868        59       1 (core/checkpoint.rs:327)   REBUILD, tests as spec
+harness-tools       3243        45       4 (sandbox.rs:99,:539,:864,:877)  PORT concepts, rebuild code
+harness-crypto      3820        66       0                        LEAVE (port ratchet/pqc/handshake only if a transport is designed)
+harness-dhng        5059        69       0                        LEAVE here; send to geometry intake; REBUILD on fixed-point if adopted
+harness-server        18         0       0                        LEAVE
+Test total 239 passed, 0 failed (section 2).
+
+10. WHAT REPEATS rgah AND WHAT ADDS
+===================================
+Repeats (same job, different code): a budget that stops work (Elle BudgetTracker
+core/budget.rs:233 against rgah EnergyBudget rgah/src/energy.rs:4) and a resume
+from saved state (Elle core/checkpoint.rs:379 against rgah/src/receipt.rs:63).
+Adds: the agent-turn FSM (rgah/src has no state-machine type: a search for
+`enum .*State` and `struct .*State` found only BeliefState active_inference.rs:2,
+EngineRuntimeState hear.rs:8 and HoldingState superposition.rs:63), schema-validated
+tool dispatch and the confined subprocess runner (5.5), and the transport cipher
+(a search of rgah/src/*.rs for aes, ratchet, ml-kem and x25519 found no hit).
+The hyperbolic atlas is not wholly new: rgah/src/map_plugin.rs:1 is the boundary to a
+"HyperbolicMap/KV MCP plugin" and rgah/src/rag.rs:6 mentions a Poincare feature
+vector, so the topic recurs in rgah; I did not compare the geometry code.
+Missing from Elle but present in rgah: receipts, judges, a plan DAG, hash-chained
+event logs (rgah/src/session.rs:61 `SessionLog`). Neither tree has a replay check
+that re-runs decisions from stored outputs. For rgah, `replay_from`
+(rgah/src/session.rs:144 and rgah/src/sqlite_sink.rs:219) only reads rows back, and
+the receipt record has no output field (rgah/src/receipt.rs:4-13). For Elle it
+follows from 4.5 (nothing in the five crates stores tool results).
+
+11. NOT DETERMINED (with reason)
+================================
+- Whether all 59 core tests assert values (only names and headline cases read).
+- Whether the crypto known-answer values come from an independent implementation
+  (test bodies not read).
+- Behaviour of Seatbelt confinement: needs macOS; this machine is Linux. No test
+  in the tree exercises it either (section 2).
+- Whether the elle_rust_harness/tests/tier*.rs files pass or what they assert:
+  not run, not read.
+- Whether a tool-execution crate counts as an edge crate: ONE_MIND.md:154-158
+  names om-server and om-discover (and :1093 om-tokenizer) and no tool runner.
+- Whether Elle's lane cipher equals elle-worker's lane v1/v2: not compared.
