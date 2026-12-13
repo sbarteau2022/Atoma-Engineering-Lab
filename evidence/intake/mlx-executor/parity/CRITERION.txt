@@ -1,0 +1,47 @@
+Forward-pass parity of the MLX model executor with mlx-lm, for Qwen3.5-0.8B
+Record IR-A-MLX-01, stage I8. Written 2026-12-13, before the executor is refactored and before any
+run of ours. Nothing below has been run on our side.
+
+What is compared
+  Ours: the refactored executor in native/rt, reached through the engine (rt_engine_create_weighted,
+  executor RT_EXECUTOR_MLX), real weights, one sequence, greedy sampling, deterministic mode.
+  Reference: mlx-lm 0.32.2 (mlx 0.32.5) on this M1, the same checkpoint folder, loaded by
+  mlx_lm.load. Python is the reference only; it is outside the model boundary.
+  Checkpoints: Qwen3.5-0.8B-8bit and Qwen3.5-0.8B-4bit, identified by the weights digests of
+  evidence/weights/m1/ (8bit 7c337305..., 4bit b4e3f20b...).
+
+Cases (token ids, fixed in sandbox/mlx-executor/parity/reference.py; the ids come from the committed
+tokenizer evidence, so no tokenizer of ours is inside the comparison)
+  chat-b02    the 13 ids of conversation b02 of the template parity set (user "Hello", generation prompt)
+  chat-b04    the ids of conversation b04 of that set
+  p1-64       the first 64 ids of baseline prompt p1
+  p1-256      the first 256 ids of baseline prompt p1
+  p1-1024     the first 1,024 ids of baseline prompt p1
+  one         one id, 248045
+For each case and each checkpoint the reference records: the logits of the last position (float32,
+all 248,320), their argmax, the 64 largest with ids, a SHA-256 of the float32 bytes, and the 32
+ids that greedy decoding gives after the case.
+
+Tolerance, fixed by a procedure, not by looking at our numbers
+  The reference computes the last-position logits twice: once in one pass over the whole case, and
+  once token by token through its own cache. N is the largest absolute difference between the two
+  over every logit of every case of a checkpoint. T = 4 x N for that checkpoint. reference.py
+  writes N and T into reference.txt; they are committed before the first run of ours. If N is 0,
+  T is 0 and the comparison is exact.
+
+Pass, per checkpoint, every case
+  1. the argmax equals the reference's;
+  2. the largest absolute logit difference over all 248,320 logits is at most T;
+  3. the 32 greedy ids equal the reference's, where the reference's own two computations agree on
+     them (a case where the reference disagrees with itself is listed and not counted);
+  4. the same plan run twice on ours gives bit-identical logits (deterministic mode).
+A failing case stays in the set. No case is added or dropped after a run of ours.
+
+What a pass shows, and what it does not
+  It shows that this executor computes this model's forward pass. It is not a throughput result,
+  it says nothing about drafts, batches over one sequence, or context past 1,024 tokens, and it
+  does not register a kernel (H-KERNEL-01 stays open).
+
+Known differences, expected to stay inside T
+  mlx-lm builds its graph through Python modules; ours builds it in C++. Operation order inside
+  MLX primitives is the same library; the order of our own sums may differ.
