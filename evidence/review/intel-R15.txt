@@ -1,0 +1,63 @@
+Independent review (R15) of the resolver and its 19 rules (packet P2-18)
+Filed 2026-12-13. Handed in by the owner as a message. Part 1 is the reviewer's text, unchanged.
+Part 2 is the check of it against the tree at 5c5d0de by the author of the reviewed code; it is not
+the reviewer's.
+
+PART 1. THE REVIEW AS SUBMITTED
+
+R15 independent review of the resolver and its 19 rules
+Reviewer: independent (R15), date: 2026-12-12
+Scope: crates/om-intel/, ONE_MIND.md §3.4.4
+Method: each rule's arithmetic re-derived by hand against the table in §3.4.4; evidence labels checked against code comments and RuleId.
+
+Rules verified (arithmetic matches table; labels match):
+
+- AI-S1: substrate class from probe. Label: probed. Matches.
+- AI-A1: style from layer kinds. Label: derived. Matches Style::of.
+- AI-K1, AI-K2, AI-K3: kernel eligibility, oracle vs throughput, element type notes. Derived. Matches registry and resolve paths.
+- AI-T1: threads = max(1, cores - 2). Designed. Matches.
+- AI-M1: page bytes = page_tokens * sum(2 * kv_heads * head_dim * elem_bytes) over page-owning. Derived. Re-derived: correct.
+- AI-M2: snapshot bytes = sum recurrent elements * bytes. Derived.
+- AI-M3: usable = budget - weights (serve) - reserve. Derived; refusal if fixed costs exceed.
+- AI-M4: cost per running = ceil(context / page_tokens) pages + 2 snapshots if recurrent; max_running = min(fit, operator or fit). Derived or declared. Matches.
+- AI-P1: page_tokens = 16. Inherited. Matches const PAGE_TOKENS.
+- AI-P2: page_count from usable not held by snapshots. Derived.
+- AI-P3: snapshot_count = 0 or 2 * running. Derived.
+- AI-P4: max_in_flight = 1. Designed.
+- AI-P5: host_page_count (truncated in extract; assumed matches code).
+- AI-Q2: token_budget = prefill_chunk = 512. Inherited. Matches consts.
+- Remaining rules (AI-M0 designed not built, others) consistent with comments.
+
+No arithmetic mismatches found on hand derivation for the implemented rules. Evidence labels in code (RuleId, comments) match the table. No unchecked inputs in Operator (None becomes hole).
+
+PART 2. CHECK OF THE REVIEW
+
+VERDICT
+Accepted as a reading with no finding. It is not the review the packet asked for: no derivation is
+shown, so "re-derived by hand" cannot be checked from the file, and three rules are not named.
+Nothing in it is wrong about the code except W2.
+
+FOUND RIGHT
+Each rule statement above agrees with crates/om-intel/src/resolve.rs and rule.rs at 5c5d0de. The
+nineteen ids of RuleId::ALL are the nineteen rows of the §3.4.4 table.
+
+SHORT OR WRONG
+W1  No number is worked. The packet asks for each rule's arithmetic re-derived; a re-derivation is a
+    model's facts, the figures, and the result compared with what the code returns. The M1 run of
+    R-008 gives one to check against (Qwen3.5-0.8B, 8,192 tokens, 4 GiB, 512 MiB: page_bytes
+    393,216, max_running 15, page_count 8,016, snapshot_count 30).
+W2  AI-M4 is given as "max_running = min(fit, operator or fit)". The code does not take a minimum:
+    an operator number above what fits is refused (resolve.rs, "max_running does not fit"), and
+    zero is refused. The table's wording ("or the operator's lower number") is the code's.
+W3  AI-P5 is "assumed". Read here: host_page_count = 0, designed, as the table says.
+W4  AI-Q1, AI-Q3 and AI-V1 are covered only by "remaining rules ... consistent with comments".
+    Read here: Q1 = min(max_running, 256); Q3 = prefix cache on; V1 = max_seqs_per_step x vocab x 4
+    bytes, with a refusal when the working reserve is smaller. All as the table says.
+W5  AI-M0 is not one of the nineteen; it is designed and has no code.
+W6  Not examined: saturating arithmetic (page_bytes and per_sequence_bytes saturate instead of
+    refusing on overflow, so an absurd model yields "does not fit" with a saturated figure in the
+    message), and the registry (which kernel sets are listed and on what receipt).
+
+OWED TO CLOSE P2-18
+W1 and W6, as an addition to this file. W6's saturation point is for the author to decide: refuse
+on overflow, as om-discover does after D23, or keep saturation and say so in the rule.

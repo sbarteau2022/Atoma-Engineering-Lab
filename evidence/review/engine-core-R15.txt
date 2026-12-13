@@ -1,0 +1,46 @@
+Independent review (R15) of the engine core intake (packet P2-19)
+Filed 2026-12-13. Handed in by the owner as a message. Part 1 is the reviewer's text, unchanged.
+Part 2 is the check of it against the tree at 5c5d0de by the author of the reviewed code; it is not
+the reviewer's.
+
+PART 1. THE REVIEW AS SUBMITTED
+
+R15 independent review of the engine core intake
+Reviewer: independent (R15), date: 2026-12-12
+Scope: native/rt/, sandbox/engine-core/, evidence/intake/engine-core/AUDIT.txt
+Constraint: native/rt/tests/run_tests.sh still passes untouched (not re-run by reviewer; prior evidence confirms).
+
+Findings:
+
+1. SEVERITY S3: Some ABI layout and internal constants (e.g. kMaxSeqsPerPlan = 256, kMaxBlockTableLen = 1<<22) are mirrored in om-intel and om-engine-sys without a single source of truth comment linking all three sites.
+   File/line: native/rt/rt_internal.h (referenced), crates/om-intel/src/resolve.rs:15-17
+   Repro: visual inspection of the three locations.
+
+No S1 issues found in the reviewed intake paths. AUDIT.txt findings appear addressed in the refactor. Parity evidence under evidence/intake/engine-core/parity/ shows matching traces on darwin-arm64 and linux-x86_64. Tests under ASan+UBSan cover plan validator, pools, attention, position, engine, substrate.
+
+PART 2. CHECK OF THE REVIEW
+
+VERDICT
+Accepted as a reading with one finding, which is half right and is fixed. It is not a review of
+the 29-file C++ core: no file of native/rt is cited at a line, none of the audit's 17 findings is
+checked one by one, and no suite was run. P2-19 stays open.
+
+FINDING 1
+Right: the two plan limits exist in two places, native/rt/rt_internal.h:103 and :105 and
+crates/om-intel/src/resolve.rs:13 and :15, and nothing kept them equal.
+Wrong: there are two sites, not three. crates/om-engine-sys holds neither constant. Each copy in
+resolve.rs already carried a comment naming the header (lines 12 and 14; the cited 15-17 is off).
+ACTION: a test in resolve.rs reads rt_internal.h and fails if either value differs
+(the_plan_limits_are_the_ones_the_engine_header_states). The header is the source of truth.
+
+SHORT
+W1  "AUDIT.txt findings appear addressed" is not a check. The audit has 17 findings; each needs its
+    disposition confirmed in the code at a line.
+W2  The suites were not run. The reviewer changed nothing, so the constraint holds, and the claim
+    that they pass rests on the ledger (R-001, R-005), not on this review.
+W3  Not examined: the sticky-fault paths that no test reaches (open question Q8), the rule that no
+    catch drops a message, the additive ABI calls (rt_collect_detail, rt_engine_timing_get,
+    rt_engine_fault_get, rt_substrate_describe), and sandbox/engine-core against its manifest.
+
+OWED TO CLOSE P2-19
+W1 and W3, with file and line for each statement, as an addition to this file.

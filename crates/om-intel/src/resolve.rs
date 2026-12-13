@@ -657,3 +657,27 @@ pub fn resolve(
         memory,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_BLOCK_TABLE_LEN, MAX_SEQS_PER_PLAN};
+
+    /// The engine's header is the one source of the two plan limits. The
+    /// copies above are checked against its text, so a change there fails
+    /// here (review finding 1 of `evidence/review/engine-core-R15.txt`).
+    #[test]
+    fn the_plan_limits_are_the_ones_the_engine_header_states() {
+        let header = include_str!("../../../native/rt/rt_internal.h");
+        let stated = |name: &str| -> String {
+            let line = header
+                .lines()
+                .find(|l| l.contains(&format!("{name} =")))
+                .unwrap_or_else(|| panic!("rt_internal.h no longer defines {name}"));
+            let value = line.split('=').nth(1).unwrap();
+            value.trim().trim_end_matches(';').to_string()
+        };
+        assert_eq!(stated("kMaxSeqsPerPlan"), MAX_SEQS_PER_PLAN.to_string());
+        assert_eq!(stated("kMaxBlockTableLen"), "1u << 22");
+        assert_eq!(MAX_BLOCK_TABLE_LEN, 1u64 << 22);
+    }
+}

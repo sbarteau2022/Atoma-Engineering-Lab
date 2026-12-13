@@ -17,7 +17,7 @@ Section 3.4.5 of the plan is a design draft, with nothing built, for the next la
 Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle. None is a model throughput number, and no performance claim about this system exists yet.
 
 ```sh
-cargo test --workspace                      # 117 tests (server edge, hardware probe, resolver, model discovery)
+cargo test --workspace                      # 118 tests (server edge, hardware probe, resolver, model discovery)
 cargo run -p om-server -- intel             # identify this machine and print what is resolved for it
 cargo run -p om-server -- intel --model ~/models/Qwen3.5-0.8B-8bit --purpose verify --context 8192 \
     --device-budget 4GiB --working-reserve 512MiB   # read a checkpoint and print the plan for it
@@ -28,3 +28,17 @@ native/rt/tests/run_tests.sh                # 10 native suites under ASan + UBSa
 native/rt/tests/run_parity.sh               # intake parity: source against refactor
 native/rt/tests/run_step_timeline.sh        # where a decode step's wall time goes (engine shell)
 ```
+
+## Independent reviews
+
+Everything here is reviewed by someone who did not write it (plan rule R15). Each review is a file under [evidence/review](evidence/review), holding the reviewer's text unchanged and then a check of that text against the code. None of them certifies a component: certification is intake stage I9, and no component has reached it.
+
+| Subject | File | State |
+|---|---|---|
+| Model discovery and the model report | [discover-R15.txt](evidence/review/discover-R15.txt) | Two findings, both fixed. The review is partial; four items are owed by the reviewer. |
+| Resolver and its 19 rules | [intel-R15.txt](evidence/review/intel-R15.txt) | No finding. No worked derivation; two items owed. |
+| Engine core | [engine-core-R15.txt](evidence/review/engine-core-R15.txt) | One finding, fixed with a test. The C++ files were not reviewed line by line; two items owed. |
+| MLX executor audit | [mlx-executor-R15.txt](evidence/review/mlx-executor-R15.txt) | Seven corrections, applied. |
+| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted and rewritten; the rewrite has no review yet. |
+
+Where each kind of file goes is in section 3.3 of the plan.
