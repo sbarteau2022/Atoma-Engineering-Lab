@@ -1,5 +1,6 @@
 //! Typed description of a checkpoint's tokenizer (ONE_MIND.md section 3.4.6,
-//! items 1 and 2).
+//! items 1 and 2), and the typed chat template, chat request and spans
+//! (items 3 and 5; the submodules `template`, `chat` and `span`).
 //!
 //! A [`Vocabulary`] is what the edge (`om-discover`) produces from a
 //! checkpoint's own tokenizer files, once. It is a description: the compiler
@@ -13,6 +14,14 @@
 //! edge and never enters the boundary.
 
 use crate::error::OmError;
+
+mod chat;
+mod span;
+mod template;
+
+pub use chat::{ChatMessage, ChatRequest, Content, ContentPart, Role};
+pub use span::{check_tiling, Span, SpanId, SpanKind};
+pub use template::{Template, TemplateParts, TurnLayout, TurnPiece};
 
 /// The id a checkpoint was trained with for one piece.
 pub type TokenId = u32;

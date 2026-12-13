@@ -157,3 +157,43 @@ Accepted with these stated limits, none of them a defect:
 - Speed is not measured. The merge lookup is a binary search within a row and the ingress allocates
   per call; a preregistration comes before any timing.
 - Chat templates and typed spans (P2-31) are not built; the text routes still answer the hole.
+
+PART 4  2026-12-13  Chat template and typed spans (P2-31), branch submit/template at 9a1b172: ACCEPTED
+
+Author: a builder agent on the M1; first audit on the M1; this review on Linux x86-64.
+What it is: om_ir::text::{chat, span, template} (typed chat request, ten closed span kinds, a typed
+Template with a checked constructor), om_discover::template (the template recognised by the SHA-256
+of its text; one entry, Qwen3.5-0.8B; any other digest refused under H-TOKENIZER-01),
+om_transduce::{chat, span} (rendering, turn spans, span identity in the source's layout), and the
+two text routes of om-server up to the engine hole. No template language is interpreted. No new
+dependency; Cargo.lock unchanged.
+
+Run by the reviewer on the tree merged with main:
+  cargo fmt --all --check: clean.  cargo clippy --workspace --all-targets -- -D warnings: clean.
+  cargo test --workspace: 361 passed, 0 failed, 15 ignored.
+  With OM_TOKENIZER_DIR and --include-ignored: 376 passed, 0 failed.
+  sha256 of the fixture branch's chat_template.jinja: 273d8e0e...a1822d80, equal to the constant.
+  sha256 of the committed reference.txt: 89c636e6...62293cc2, equal to the M1's re-run.
+  One id changed by hand in reference.txt (case 3, 8678 to 8679): the ids test fails; restored.
+  Scan of the new source for serde, JSON, todo!, unimplemented!, unsafe, allow in om-ir and
+  om-transduce: none.
+Taken from the M1 audit, not re-run here (no transformers or mlx-lm on this machine): the
+reference reproduces; 115 of 142 fixed conversations render with text and ids equal, 17 refused
+by design, 10 refused where the reference raises; 3,000 random conversations outside the set, all
+equal in text and ids; span identity read against ctx_trie.rs node_hash.
+
+Observations, none blocking:
+O1. Under the changed reference id the test spans_and_identities_equal_those_computed_
+    independently_from_the_references_ids still passed. It appears to derive both sides from the
+    reference's ids, so it proves the identity function and not our ids; the ids test covers ids.
+O2. Tokenizing runs on the async worker thread of the server. With a long prompt that holds a
+    worker; to be measured and moved when the engine is linked.
+O3. Deviation from §3.4.6 item 4, stated by the builder and accepted: template literals are
+    carried as text and the whole rendering is tokenized once, because a token can straddle a
+    literal and content; turn cuts come from the added-token positions.
+O4. Spans are per turn only (system, user turn, assistant turn). Finer kinds exist in the enum and
+    are not yet produced. The salt is empty from the server.
+Open after this part: tools, tool calls, tool results, images, video, content parts, the thinking
+switch, reasoning_content and streaming are each refused by name; one template digest only
+(G-TX-6's second class); the stop-token contract with the engine is undefined, so with an engine
+linked the reply path refuses by name; the server binary was exercised through tests only.

@@ -1,0 +1,37 @@
+# Intake IR-A-SCHED-01, stage I2. This harness is ours, not a source file. It
+# mounts the unchanged sandbox copies of the scheduler and the modules it needs
+# under the same paths the source uses (crate::rt::..., crate::cordic), and
+# compiles the unchanged C++ core of sandbox/engine-core, because the source
+# crate itself cannot be built off macOS (metal, objc and block are
+# unconditional dependencies; see evidence/intake/scheduler/source_tests.txt).
+# Own workspace, so the repository's workspace never builds it. Dependency
+# versions are the source's Cargo.toml requirements; harness/Cargo.lock starts
+# as a copy of the source's Cargo.lock.
+[workspace]
+
+[package]
+name = "sandbox-scheduler-harness"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+[lib]
+path = "lib.rs"
+
+[features]
+default = ["rt-engine"]
+rt-engine = []
+# Declared so the source's cfg(feature = ...) lines are known cfgs. Never on:
+# the harness has no MLX, no prediction operator and no stores.
+rt-mlx = []
+rt-predict = []
+rt-stores = []
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10.9"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+
+[build-dependencies]
+cc = "1"

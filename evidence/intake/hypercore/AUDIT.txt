@@ -1,0 +1,1575 @@
+Read audit of CoreLM (runtime/core_lm) and its neighbours, written so that HyperCore, the persistent model core with receipts, can be specified. Stage I2 (code audit), I3, I4, read only.
+
+SCOPE LIMITS OF THIS FILE (stated first because a reader may assume otherwise)
+  No sandbox copy of the source was made in this task: stage I1 (copy with SHA-256 manifest) is owed later. No workspace code was written or copied. ONE_MIND.md was read and not edited.
+  Nothing in the two source repositories was modified. The only things built were (a) the source crate itself, once, to record whether it builds, and (b) a probe crate outside every repository
+  (Appendix A) that includes the unchanged source files by path.
+  The author wrote none of the source and has not written the successor; R15 (independent review) is still owed for every line below.
+
+SOURCES (pinned; verified with git rev-parse HEAD and git status, which was clean before and after every build)
+  Source A: PLE-Harness @ 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72. Read in full: runtime/core_lm/ (77 files, Section 1). Read at survey depth: runtime/globalmind-runtime/
+    (37,653 lines of Rust): src/kv_identity.rs, src/store.rs, src/model.rs, src/model_loader.rs, src/replay/, src/manifest.rs, src/trace/mod.rs, EXACT-GLIMMER-KV-DESIGN.md, and a grep for every caller of core_lm.
+  Source B: Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55. Read in full: docs/RT_PERSISTENT_MIND_LOOP_PLAN.md (61 lines). Read because it points at the persistent core:
+    docs/RT_BATCHING_TRACKS_DESIGN.md (39 lines) and docs/RT_B1_SSD_KV_TIER.md (first 45 lines).
+  Target document: ONE_MIND.md in this worktree (branch hypercore-intake), sections 0.4, 3.2, 3.4.3, 3.4.5, 4.0 to 4.2.
+  Environment: Linux 6.18.44 x86_64, rustc 1.97.0 (2d8144b78 2026-07-07), cargo 1.97.0 (c980f4866 2026-06-30), 4 cores. No Apple hardware, so nothing here measures Metal, MLX or Accelerate.
+
+HOW LINE NUMBERS AND LABELS WORK
+  A citation is  <root>:<path>:<line or range> "quoted words". Roots: C = PLE-Harness/runtime/core_lm, G = PLE-Harness/runtime/globalmind-runtime,
+  R = Rust-TS-Tokio-Inference-Engine, O = ONE_MIND.md of this worktree (written O:ONE_MIND.md:<line>). Line numbers are against the pinned, unmodified checkouts. The quoted words are from the cited line(s).
+  Labels: read = seen in the code at the cited line. derived = follows from cited lines but was not executed. hypothesis = a guess the code does not settle; each one is stated with
+  the measurement that would settle it. "run P<n>" after a label means the behaviour was also executed against the unchanged source by the probe program of Appendix A (source and output reproduced there).
+  "not determined" means the reason is stated and nothing is guessed.
+  Severity: S1 hides a wrong result, lets a false assurance stand, or makes a rule of ONE_MIND impossible to meet. S2 makes a failure hard to act on, or a contract is dead or misleading. S3 hygiene.
+  Disposition: FIX (in the HyperCore design or build), ACCEPT (with reason), BLOCKS (HyperCore cannot claim a requirement until this is resolved), DOES NOT CROSS (synthetic, canned or research-only; section 0.4 of ONE_MIND).
+  For module-level decisions section 10(d) uses PORT, REBUILD, REFERENCE, DOES NOT CROSS (the source-map vocabulary of O:ONE_MIND.md section 4).
+
+SOURCE TESTS, AS FOUND (stage I2 requirement)
+  1. The crate as shipped does not build on Linux. Command: cd C && CARGO_TARGET_DIR=<scratch> cargo test --no-fail-fast --locked. Exit code 101. Zero tests ran. The error, copied from the output:
+         error[E0455]: link kind `framework` is only supported on Apple targets
+            --> /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/core-graphics-types-0.2.0/src/geometry.rs:169:69
+         169 |     #[cfg_attr(feature = "link", link(name = "CoreGraphics", kind = "framework"))]
+         error: could not compile `core-graphics-types` (lib) due to 1 previous error
+     Cause, read: cargo tree -i core-graphics-types prints  core-graphics-types v0.2.0 <- metal v0.33.0 <- core_lm v0.1.0, and `metal = "0.33"` is an unconditional dependency (C:Cargo.toml:13 "metal =").
+     Gates the source would need (none applied; derived): the dependency moved under [target.'cfg(target_os = "macos")'.dependencies]; `pub mod metal_quant;` (C:src/lib.rs:24 "pub mod metal_quant;") and the two files that name it
+     (C:src/qwen_model.rs:12 "use crate::metal_quant::MetalQuantGemm;" and C:src/glimmer_model.rs:3 "use crate::metal_quant::MetalQuantGemm;") behind cfg(target_os = "macos") with a typed no-device arm.
+     Two modules already carry such gates: C:src/backend.rs:178 "#[cfg(target_os =" and C:src/metal/mod.rs:53 "#[cfg(target_os =". The git status of Source A was empty after the run.
+  2. What does build, and how many tests pass. Because the failure comes from one module, the probe crate (Appendix A, "Build") includes every source file of core_lm unchanged by #[path], except metal_quant.rs,
+     which is replaced by a stand-in whose constructor returns the error the source itself defines for no device (C:src/metal_quant.rs:22 "DeviceNotFound"). Everything else compiled: the library, all nine binaries, all six integration test files.
+     Command: cd <probe> && cargo test --offline --no-fail-fast. Exit code 0. Per target (copied from the output): library 45 passed 0 failed 0 ignored; bin serve_glimmer 3 passed (its private copy of sha256.rs, C:src/bin/serve_glimmer.rs:53-54 "mod sha256;");
+     the other eight bins 0 tests; integration tests: qwen_expert_matvec 0 passed 1 ignored, qwen_greedy_parity 1 ignored, qwen_layer0_oracle 1 ignored, qwen_layer31_attn_probe 2 ignored, qwen_layer31_split 3 ignored, qwen_layer_local 1 ignored; doc-tests 0.
+     So the core_lm tests that can run without weights are 45 (all passed); the source has 46 #[test] attributes in src/ (grep), the 46th being the one in metal_quant.rs (C:src/metal_quant.rs:466-540 "scales_bf16.extend_from_slice(&encode_bf16(0.125"), which needs a Metal device and was not run. The 9 #[ignore] tests all need Qwen3.6 weights
+     and Python-oracle tensors; none was run. Probe tests (15) ran in the same command and passed; they are not core_lm tests.
+     Not run on any machine here: the three [[bench]] targets (macOS only for two of them, C:benches/kuramoto_gpu.rs:20 "[cfg(not(target_os ="), and every test and binary that needs weights.
+  3. Documents that claim results this checkout cannot confirm: C:src/README.md names globalmind-runtime/tests/glimmer_native_full_pass.rs and ../../results/glimmer-forward/*.md; neither exists in Source A (G:tests/ has no such file; there is no results/ directory at the repository root).
+     The claim "full 52-layer bit-exact continuation" (G:EXACT-GLIMMER-KV-DESIGN.md) is therefore not determined here: the evidence file is absent and the weights are not available.
+
+==================================================================================================
+1. INVENTORY (every file of runtime/core_lm, wc -l counts from the pinned checkout)
+==================================================================================================
+  Totals (wc -l): all 77 files 17,410 lines. Rust excluding vendor/ 12,948. Rust in vendor/ 430. Metal Shading Language 2,361. (wc -l on the five .bin files counts newline bytes, not lines of code.)
+  "Reach" says how the file is reached: library = declared in C:src/lib.rs:7-32 "pub mod native_session_wire;" and so part of the crate other crates link; bin X = only from that binary; tests only / bench only = never from a binary or the library;
+  "no Rust reference" = a grep over Source A for the file name (and for the kernel names) finds no include, no read and no dispatch.
+  Cargo.lock                             371  lockfile (371 lines)
+                                              reach: build input
+  Cargo.toml                              29  package manifest, edition 2024; deps serde, serde_json, fancy-regex, memmap2, byteorder, metal 0.33 (unconditional), sha2; [patch.crates-io] block = vendor/block; three [[bench]]
+                                              reach: build input
+  benches/kuramoto_fusedk.rs              53  bench: two fused Kuramoto Metal kernels timed; body gated cfg(target_os = "macos") (:9-10)
+                                              reach: bench only, macOS
+  benches/kuramoto_gpu.rs                135  bench: Kuramoto mean-field on Metal against CPU; gated cfg(macos) (:20,:25)
+                                              reach: bench only, macOS
+  benches/kuramoto_opt.rs                 38  bench: all-pairs against mean-field Kuramoto on CPU; not gated
+                                              reach: bench only
+  src/README.md                           67  prose; describes the exact-K/V routes, then a section "Purpose" (:53-55) naming a Tier 0 scheduler that this crate does not contain
+                                              reach: documentation
+  src/amst.rs                             74  hand-built binary "AMST" frame writer; header says reconstructed after the original was lost (:11-13)
+                                              reach: reachable from bin serve_glimmer only (#[path] at serve_glimmer.rs:55-56); not in the library
+  src/artifact_digest.rs                  77  ArtifactDigest {weights, tokenizer, config, composite}; hashes files of a Glimmer directory
+                                              reach: library; wires, serve_glimmer, smoke bins
+  src/attention_backend.rs                46  AttentionInput struct and AttentionBackend trait (the seam for K/V memory)
+                                              reach: library; exact_kv, glimmer_forward
+  src/backend.rs                         257  Kuramoto microkernel dispatch with an FNV-1a Receipt; detect() of Metal, Cpu, CudaShim, WasmShim
+                                              reach: library export; no caller anywhere in the source tree (grep)
+  src/bin/bench_geometric.rs              21  writes identical atoms into GeometricMemoryMap and times it
+                                              reach: bin
+  src/bin/bench_glimmer_lm_head.rs       118  times GlimmerModel::decode_lm_head against a CPU control on real weights
+                                              reach: bin (needs weights)
+  src/bin/generate.rs                     67  Qwen prompt-to-text loop for a developer
+                                              reach: bin (needs weights)
+  src/bin/generate_glimmer.rs            129  Glimmer prompt-to-text loop
+                                              reach: bin (needs weights)
+  src/bin/glimmer_exact_smoke.rs          98  Glimmer exact K/V prefix then continuation, bit comparison; model path hard-coded (:8)
+                                              reach: bin (needs weights)
+  src/bin/serve_glimmer.rs              1015  loopback HTTP server for Glimmer: JSON routes and binary routes; header says reconstructed after loss (:1-10)
+                                              reach: bin; the only server with K/V export
+  src/bin/serve_qwen.rs                  233  loopback HTTP server for Qwen: one binary route QNC1/QNR1
+                                              reach: bin
+  src/bin/smoke_exact_wire.rs             85  client probe for /v1/forward-exact against a running server
+                                              reach: bin (needs a running server)
+  src/bin/smoke_token_wire.rs            152  client probe for /v1/tokenize-native against a running server
+                                              reach: bin (needs a running server)
+  src/cache/geometric.rs                 558  GeometricMemoryMap: atoms keyed by Lorentz address, VP-tree index, eviction, audit log
+                                              reach: library; glimmer_forward geometric path, Engine, bench_geometric
+  src/exact_kv.rs                        181  ExactKvCache: per layer, per KV head growable f32 key and value vectors; implements AttentionBackend
+                                              reach: library; exact wire, serve_glimmer, glimmer_exact_smoke
+  src/geometry/bridge.rs                 256  f32 vector to (LorentzVector, Phase, BridgeLossReport)
+                                              reach: library; called per layer per token by glimmer_forward on both attention paths
+  src/geometry/fixed.rs                  752  Q32_31 fixed-point type with saturating arithmetic and a 256-entry sin/cos table
+                                              reach: library
+  src/geometry/lorentz.rs                198  LorentzVector on the H3 hyperboloid, boost, inner product
+                                              reach: library
+  src/geometry/mod.rs                      5  declares the five geometry modules
+                                              reach: library
+  src/geometry/picard.rs                 198  reduction of a Lorentz point into a fundamental domain
+                                              reach: library
+  src/geometry/torus.rs                  489  TorPhaseEncoder: toroidal phase evolution, trajectories, Kuramoto steps
+                                              reach: library
+  src/glimmer_forward.rs                 820  GlimmerModel forward pass (52 layers, per its header), two attention paths, permit gate, profiling atomics
+                                              reach: library; four bins
+  src/glimmer_model.rs                   844  GlimmerConfig from config.json and WeightManager over safetensors shards (CPU and Metal GEMV)
+                                              reach: library
+  src/kuramoto_fused_tg.metal            103  Metal kernel, fused Kuramoto threadgroup variant
+                                              reach: bench only (benches/kuramoto_fusedk.rs:14)
+  src/kuramoto_meanfield.metal           118  Metal kernel, Kuramoto mean-field
+                                              reach: backend.rs:189 at run time, benches
+  src/kuramoto_tile.metal                 57  Metal kernel, Kuramoto tile step
+                                              reach: embedded as a constant (metal/mod.rs:24) and asserted with contains (:867); never compiled for the GPU in the library
+  src/lib.rs                             340  crate root: module list, ForwardCompliancePermit, ImmuneForwardGate, Engine (seeded-string retrieval), qualify_token_parity
+                                              reach: library root
+  src/lock.rs                            181  Q32.31 CORDIC sin/cos in pi units, invariant extraction, all-pairs Kuramoto step
+                                              reach: library; torus.rs, benches
+  src/main.rs                             11  executable `core_lm`: seeds one fact into Engine and prints it back (health check)
+                                              reach: bin
+  src/metal/glimmer_kernels.metal        208  five Metal kernels (group-sum precompute, q4 and generic qmatvec, f32 matvec, swiglu)
+                                              reach: embedded as a constant (metal/mod.rs:21), asserted with contains (:866); never dispatched
+  src/metal/mod.rs                       869  despite its name, CPU code: fused quantized matvec, Accelerate sgemv on macOS, telemetry counters, row dequantization
+                                              reach: library; qwen_model, glimmer_model, bins
+  src/metal_quant.rs                     661  MetalQuantGemm: device, command queue, four pipelines, buffer cache; one synchronous submit per GEMV
+                                              reach: library; macOS only in effect (needs the metal crate)
+  src/model_config.rs                    147  Qwen3.6-MoE config parsing
+                                              reach: library; qwen_model, qwen_forward
+  src/native_exact_wire.rs               292  GFX2 request, GFO2 response, GVX2 verify request; exact_kv_digest
+                                              reach: library; serve_glimmer, smoke bins
+  src/native_pages_wire.rs               440  GPF2 prefill request, GPO2 pages response, GCX2 continue request, GCO2 session response
+                                              reach: library; serve_glimmer
+  src/native_session_wire.rs             156  GSF2 fork, GST2 turn, GSR2 reply
+                                              reach: library; serve_glimmer
+  src/native_token_wire.rs               222  GTK2 tokenize, GTO2 reply, GDT2 detokenize, GDR2 reply
+                                              reach: library; serve_glimmer, smoke_token_wire
+  src/ops.rs                             135  rmsnorm, softmax, silu, top_k_indices, argmax, matvec, apply_rope
+                                              reach: library; matvec and apply_rope have no caller outside ops.rs (grep)
+  src/optiq.rs                           405  affine dequantizer for packed codes and a tensor loader (not the OptiQ search algorithm)
+                                              reach: library; qwen_model, glimmer_model
+  src/projection.rs                       54  ProjectionHead: Lorentz atom to token id
+                                              reach: library export; held by Engine only
+  src/q32_cordic.metal                    66  Metal CORDIC (no kernel function; helpers only)
+                                              reach: no Rust reference (comment at lock.rs:92)
+  src/quant_gemv.metal                   354  four Metal kernels: q5_gemv, q4_gemv, q6_gemv, q_generic_gemv
+                                              reach: compiled at load by qwen_model.rs:173 and glimmer_model.rs:232
+  src/quant_gemv_opt.metal               181  two Metal kernels q4_gemv_opt, q6_gemv_opt
+                                              reach: no Rust reference (grep)
+  src/qwen_forward.rs                    504  QwenModel forward: full attention, gated DeltaNet linear attention, MoE with shared expert
+                                              reach: library; serve_qwen, generate, tests
+  src/qwen_model.rs                      489  Qwen WeightManager over safetensors (CPU fused matvec, Metal GEMV, routed-expert matvec)
+                                              reach: library
+  src/safetensors.rs                     182  safetensors header parser over memmap2
+                                              reach: library
+  src/sha256.rs                          147  pure-Rust SHA-256 with three known-answer tests; header says "Used only for seat identity" (:3-5) while the wire modules use it for every receipt
+                                              reach: library; also compiled a second time into serve_glimmer (#[path] at serve_glimmer.rs:53-54)
+  src/sin_lut_4096.inc                   512  4096-entry sine table
+                                              reach: no Rust include; only named in comments of two .metal files
+  src/tokenizer.rs                       393  byte-level BPE from tokenizer.json (vocab, merges, Split regex, added tokens)
+                                              reach: library; bins
+  src/tpe_coherence.metal                363  Metal kernel
+                                              reach: no Rust reference (grep)
+  src/tpe_coherence_int.metal            727  Metal kernel, integer variant
+                                              reach: no Rust reference (grep)
+  src/tpe_phase.metal                    184  Metal kernel
+                                              reach: no Rust reference (grep)
+  tests/data/ref_h31.bin                   8  reference tensor from a Python oracle
+                                              reach: used by ignored tests
+  tests/data/ref_hidden_760.bin          470  reference hidden states, 41 x 2048 f32
+                                              reach: used by ignored tests
+  tests/data/ref_l31_gated.bin            23  reference tensor
+                                              reach: used by ignored tests
+  tests/data/ref_l31_qg.bin               61  reference tensor
+                                              reach: used by ignored tests
+  tests/data/ref_l31_v.bin                 5  reference tensor
+                                              reach: used by ignored tests
+  tests/qwen_expert_matvec.rs             44  routed-expert matvec against full dequantization; one #[ignore] test
+                                              reach: tests only, needs weights
+  tests/qwen_greedy_parity.rs             38  greedy continuation against ids recorded from mlx_lm; one #[ignore] test
+                                              reach: tests only, needs weights
+  tests/qwen_layer0_oracle.rs             81  residual norms for early layers; one #[ignore] test, marked superseded
+                                              reach: tests only, needs weights
+  tests/qwen_layer31_attn_probe.rs        73  layer 31 attention intermediates; two #[ignore] tests
+                                              reach: tests only, needs weights
+  tests/qwen_layer31_split.rs            109  layer 31 attention half and MoE half; three #[ignore] tests
+                                              reach: tests only, needs weights
+  tests/qwen_layer_local.rs               76  every layer given the reference input; one #[ignore] test
+                                              reach: tests only, needs weights
+  tests/ref_attn_probe_dump.py            27  oracle dump script (mlx_lm); path /Users/stewartbarteau/... inside
+                                              reach: not run by cargo
+  tests/ref_block_dump.py                 22  oracle dump script
+                                              reach: not run by cargo
+  tests/ref_hidden_dump.py                18  oracle dump script
+                                              reach: not run by cargo
+  tests/ref_layer_dump.py                 12  oracle diagnostic script
+                                              reach: not run by cargo
+  tests/ref_router_margin.py              26  oracle diagnostic script (expert router margins)
+                                              reach: not run by cargo
+  vendor/block/Cargo.toml                 20  copy of crates.io `block` 0.1.6 (Steven Sheldon, MIT) with edition = "2015" added and the dev-dependency removed
+                                              reach: build input via [patch.crates-io]
+  vendor/block/src/lib.rs                399  copy of block 0.1.6 src/lib.rs with `extern` made `extern "C"` and the empty enum Class made a repr(C) struct (diff against the crates.io copy, section 1)
+                                              reach: build input; compiled on Apple targets as a dependency of the metal crate
+  vendor/block/src/test_utils.rs          31  test helper of block 0.1.6
+                                              reach: test cfg of the vendor crate only
+
+  vendor/block (read; the diff below is executed output): what it is, where it comes from, which version, why.
+    What: a copy of the crates.io crate `block` (C:vendor/block/Cargo.toml:3 "version" is 0.1.6; authors "Steven Sheldon", MIT, repository github.com/SSheldon/rust-block), the Rust binding for Apple's C blocks extension.
+    From where: the registry copy is byte-comparable, and was compared: diff -r ~/.cargo/registry/src/index.crates.io-*/block-0.1.6 vendor/block gives exactly these differences and no others except the two files absent from the vendor copy (README.md, .cargo-ok):
+      Cargo.toml: line 4 added `edition = "2015"`; the [dev-dependencies.objc_test_utils] table (4 lines) removed.
+      src/lib.rs: `enum Class { }` replaced by `#[repr(C)] struct Class { _private: [u8; 0], }` (C:vendor/block/src/lib.rs:57-60 "_private: [u8; 0],"); `extern {` replaced by `extern "C" {` (:66); and every `unsafe extern fn` replaced by `unsafe extern "C" fn` (eleven sites, for example :86, :116, :206, :214, :260, :314, :319, :327, :328).
+    How it is used: C:Cargo.toml:16 "[patch.crates-io]" and :17 "block = { path" replace the registry `block` for the whole dependency graph; the lockfile shows `block` as a path package (C:Cargo.lock:36 "name = "block"", no `source` line)
+      and as a dependency of `metal` 0.33.0 (C:Cargo.lock:226 "block"). So it matters only to the Metal binding and builds only where `metal` builds.
+    Why: not stated anywhere in Source A (grep for "vendor/block" and "patch.crates-io" in the repository finds only Cargo.toml and Cargo.lock; the one commit touching vendor/ is titled "Establish PLE harness baseline"). Derived from the diff alone: the edits are the ones a current
+      compiler asks for (explicit ABI on `extern`, a FFI-safe opaque type in place of an empty enum, an explicit edition). The reason is not determined; it is not a behavioural change to the crate.
+    Disposition for HyperCore: DOES NOT CROSS. A Rust Metal binding is chosen when the Metal side is built (O:ONE_MIND.md section 3.4.5 option B); this copy is a build workaround for one dependency.
+
+==================================================================================================
+2. WHAT CORELM IS
+==================================================================================================
+
+2.1 The thing in one paragraph (derived from Sections 1 to 8)
+  CoreLM is a library crate plus nine binaries that run two checkpoints one token at a time on the CPU with the quantized projections optionally sent to Metal one at a time: Muse-Glimmer (a 52-layer dense transformer, 4 to 6 bit mixed quantization, C:src/glimmer_forward.rs:6 "52 layers, pure transformer")
+  and Qwen3.6-35B-A3B (hybrid gated-DeltaNet and full attention, every layer a mixture of experts, C:src/qwen_forward.rs:104 "fn full_attention(&mut self, layer: usize, x:",212,304). Around it sit two loopback HTTP servers, a family of binary wire frames, and a geometry layer (Lorentz, torus, Q32.31 fixed point, Kuramoto) that is research code
+  and, on the Glimmer default path, replaces the K/V cache by a retrieval structure. It is not a persistent core: every request builds its own cache, and every token step formats names, looks up tensors, allocates Metal buffers and submits one synchronous command buffer per projection (3.3).
+  The type named `Engine` is not a model: C:src/lib.rs:175 "Bind each question to its answer in geometric memory." and :186 "Return the nearest seeded answer" (it is what C:src/main.rs runs as a health check).
+
+2.2 Lifecycle: what happens at each level, and what persists
+  Per process (C:src/bin/serve_glimmer.rs, read):
+    main :642. Parse bind address, refuse a non-loopback host (:667 "host != "), compute seat_identity from two files (:679), load the model (:683 "GlimmerModel::load"), compute ArtifactDigest::from_dir over five files (:680) and again after the model load (:689 "ArtifactDigest::from_dir(&model_dir)? != artifact"),
+    set retain_cache = false (:692), bind (:697), then `for stream in listener.incoming()` (:699): one request at a time on one thread (header :50 area says "sequential"). C:src/bin/serve_qwen.rs: load :143, bind :148, same loop shape.
+    Model load (C:src/glimmer_forward.rs:151-196 "WeightManager::load(model_dir, &model_dir.join(" and C:src/glimmer_model.rs): parse config.json into GlimmerConfig, open each shard with memmap2 (C:src/safetensors.rs:66 "Mmap::map(&file)", unsafe), build the tensor-to-shard map from model.safetensors.index.json, read quantization settings (C:src/glimmer_model.rs:674 "fn read_quant_config(" read_quant_config),
+    create the Metal device, compile the MSL source at run time with new_library_with_source (C:src/metal_quant.rs:66 ".new_library_with_source(msl_source, &options)") and build four pipelines, create an ImmuneForwardGate pinned to structural_fingerprint (C:src/glimmer_forward.rs:188 "let fp = weights.structural_fingerprint();",194), allocate geo_maps (52 x kv-heads GeometricMemoryMap, C:src/glimmer_forward.rs:178 "let mut geo_maps: Vec<Vec<GeometricMemoryMap>>").
+  Per request:
+    Exact binary routes: a fresh ExactKvCache::new (for example C:src/bin/serve_glimmer.rs:356-361 "model.config.num_attention_heads," in handle_verify) and model.reset_memory(); the cache is dropped at the end of the request.
+    JSON routes (/v1/forward, /v1/generate): model.reset_memory() (:122, :211, :261) and the geometric path; the cache is rebuilt, not kept.
+    Sessions: a server-resident HashMap<u64, ExactKvCache>, capacity 64, oldest inserted evicted (C:src/bin/serve_glimmer.rs:480-498 "const CAP: usize = 64;", :490 "let oldest = self.order.remove(0);"). It lives in process memory; a restart loses all of it (derived: no write of a session anywhere in core_lm).
+    Qwen: model.reset_memory() at the start of every request (C:src/bin/serve_qwen.rs:53 "model.reset_memory();"), which clears the K/V vectors and the gated-DeltaNet states (C:src/qwen_forward.rs:450-460 "*geo = GeometricMemoryMap::new(1_000_000);").
+  Per token step (one forward call): see 3.1 and 3.3. In short: build tensor names with format!, look each tensor up in a HashMap, run each projection as GEMV (Metal: new x buffer, new out buffer, new command buffer, commit, wait), run norms, RoPE, attention, activation in scalar Rust f32 loops, and return all logits.
+  What persists across requests (read): the mapped shard files and the parsed config; the Metal device, queue, four pipelines and the buffer cache; small tensors dequantized to f32 (norms, scales; C:src/glimmer_model.rs:298 "if self.retain_cache || data.len() <= 65_536"); the ArtifactDigest; the gate counters; the session map (Glimmer only).
+  What is rebuilt every request or every token (read): the K/V cache (every request); tensor-name strings and lookups (every token, C:src/qwen_forward.rs:114-116 "let qg = self.weights.matvec_weight(&format!(", :88); Metal x and out buffers and command buffers (every projection, C:src/metal_quant.rs:405-415 "let cmd_buf = self.queue.new_command_buffer();");
+    one embedding row dequantized (every token, C:src/glimmer_model.rs:308 "pub fn get_weight_row(" get_weight_row); the full logits vector (every token).
+  What persists across restarts: nothing, inside core_lm. K/V pages leave over the wire as f32 bytes and are persisted by a different crate (G:src/store.rs, SurrealDB over HTTP, Section 5).
+
+2.3 Where weights live and who owns buffers
+  Weights: the mapped safetensors files, owned by WeightManager.shards (C:src/glimmer_model.rs:173 "pub retain_cache: bool," area, C:src/qwen_model.rs:81 "shards"); tensors are slices of the mapping (zero copy) until dequantized. Dequantized tensors: a HashMap<String, Vec<f32>> in the same struct, owner WeightManager, filled only
+    when retain_cache is set or the tensor is at most 65,536 elements (C:src/qwen_model.rs:242 "if self.retain_cache || data.len() <= 65_536 {", C:src/glimmer_model.rs:298 "if self.retain_cache || data.len() <= 65_536 {"); both servers and all bins set retain_cache = false (C:src/bin/serve_glimmer.rs:692 "model.weights.retain_cache = false;"), so large tensors are never kept dequantized (read).
+  Metal buffers: owner MetalQuantGemm.buffer_cache, a Mutex<HashMap<(ptr, len), Buffer>> (C:src/metal_quant.rs:54 "buffer_cache: Mutex<HashMap<(usize, usize),"). A weight tensor becomes a no-copy Metal buffer only when its pointer and its byte length are both multiples of 16,384 (C:src/metal_quant.rs:123-126 "APPLE_SILICON_PAGE_SIZE"
+    "% APPLE_SILICON_PAGE_SIZE == 0"); otherwise `new_buffer_with_data` copies it (:134). Derived: safetensors places tensors back to back after a variable-length JSON header, so alignment is not guaranteed; the share of tensors that take the copy branch is not determined here
+    (Mac measurement M1 in 10(e)). The 5-bit head path always copies: C:src/metal_quant.rs:249 "Metal owns an aligned cached buffer copy". The cache stops growing at 4,096 entries (:143 "if guard.len() < 4096"), after which a buffer is created per call and dropped (read; derived for the consequence).
+  Per-call buffers: x and out are created and dropped on every GEMV (C:src/metal_quant.rs:405-413 "let x_buf = self.device.new_buffer_with_data("). K/V: owned by ExactKvCache (exact path) or by GeometricMemoryMap atoms (default path) or by KvLayerCache (Qwen), all plain Rust heap vectors, f32. Nothing is engine-resident in the sense of O:ONE_MIND.md K-R5.
+
+2.4 Quantized weights: is dequantization in the per-token path?
+  Formats (read): affine group quantization, packed codes in U32 words, scales and biases in BF16, F16 or F32, bits per tensor from config.json (C:src/glimmer_model.rs:674-727 ") -> Result<(u32, usize, HashMap<String, (u32," read_quant_config accepts only mode "affine"), optional per-row `.out_scale` (C:src/glimmer_model.rs:359-361 "let os_vec = self.get_weight(&out_scale_name)?;").
+  Metal path (read, C:src/quant_gemv.metal): kernels q4_gemv, q5_gemv, q6_gemv, q_generic_gemv read the packed words and apply scale and bias in registers. There is no dequantized copy and no atomic. So expansion to 16 bit is not in the per-token path on the GPU.
+    But the kernel does not factor the bias term across output rows: C:src/quant_gemv.metal:169 "float x_sum = (x0 + x1) + (x2 + x3)" is computed per 8-weight word, per output row, per simdgroup; and scale and bias are re-read from memory for every word
+    (:150-151 read_scale_or_bias inside the word loop). O:ONE_MIND.md section 3.4.5 form (a) ("per-group sum(x) computed once per input row and shared by every output row") is therefore not what the GPU kernel does (derived). The generic and non-aligned branches dequantize per element
+    ((float(q) * scale + bias) * x[col], :150 and :331 area). One output row per simdgroup; 256 threads = 8 rows per threadgroup (C:src/metal_quant.rs:438-441 "let num_threadgroups = ((rows as u64) + 7) / 8;").
+  CPU path (read, C:src/metal/mod.rs): qmatvec_fused_zero_copy computes the per-group sums of x once per call (:534-543 "x_group_sums"), then `scale * q_dot + bias * x_group_sums[g]` per group in fast paths for 4, 6 and 8 bits (:303, :349, :407), generic path otherwise.
+    This is form (a). It is multi-threaded across output rows (:562-568) and each row's value does not depend on how rows are chunked (derived; run P6 confirms bit equality of 1,024 rows against 1,024 single-row calls, and the same output digest with 1 and with 4 cores).
+  Where dequantization to f32 still happens per token (read): the embedding row (C:src/glimmer_model.rs:308-330 "multiplication by the f32 per-row output scale." get_weight_row, Glimmer; C:src/qwen_model.rs:249 "pub fn get_weight_row(" for Qwen), and any tensor that has scales when `get_weight` is called with retain_cache false: it dequantizes the whole tensor each call
+    (C:src/glimmer_model.rs:357 "if has_scales && !self.retain_cache"). Which tensors take that route in a real forward is not determined without weights; norms are not quantized.
+  Rows per weight pass (read): every kernel and every CPU routine takes one input vector x. There is no multi-row (M rows, verify, batch) kernel anywhere in core_lm: grep for the parameter shows only `rows` meaning output rows. Decode, verify and prefill are the same one-token path. K-R2 has no counterpart here.
+
+2.5 K/V representation (exact_kv.rs, cache/geometric.rs, qwen_forward.rs, the wire)
+  ExactKvCache (read, C:src/exact_kv.rs:15-20 "pub struct ExactKvCache {"): `layers: Vec<LayerCache>`, each LayerCache holding `keys: Vec<Vec<f32>>` and `values: Vec<Vec<f32>>` (C:src/exact_kv.rs:8-9 "values: Vec<Vec<f32>>,"), one growable vector per KV head, appended per token (:131-132 "extend_from_slice").
+    Contiguous and growable, not paged. Element type f32 only. No identity field of any kind: the struct holds layers, query_heads, kv_heads, head_dim and the vectors (:15-20). `Clone` is derived (:14), which is how snapshots are made (C:src/bin/glimmer_exact_smoke.rs:65 "cache.clone()").
+    Bounds: layers and head_dim at most 4,096 (C:src/exact_kv.rs:34-35 "|| head_dim > 4096"), 1,000,000 tokens (:125). Position must equal the layer's token count (:122-123 "layer.tokens != input.position"; run P11 shows the refusal).
+  Attention over it (read, :136-174): for every query head, a dot product against every eligible key in f32 with sequential accumulation (:150-153), softmax with libm `exp` (:163), weighted sum of values (:169-174). Bytes read per token per layer grow with the context window (derived), and the whole window is read for every head.
+  Pages: the wire exports one page per (layer, KV head) holding all tokens of the prefix (C:src/native_pages_wire.rs:33-34 "|| !(1..=MAX_PAGE_TOKENS).contains(&self.tokens)" shape bounds, MAX_PAGE_TOKENS 160 at :12). The runtime side stores pages with token_start and token_end (G:src/model.rs:902-927 "[derive(Clone, Debug, Eq, PartialEq)]" TensorPage), so paging is a property of globalmind-runtime, not of CoreLM.
+  Identity keys: none in core_lm's cache. The wire GFO2/GPO2 responses carry the four artifact digests next to the K/V digest (C:src/native_exact_wire.rs:215-220 "bytes.extend_from_slice(&artifact.tokenizer);"); the identity of a cache is whatever the caller remembers (Section 5).
+  Default Glimmer path (read, C:src/glimmer_forward.rs:326-394 "let is_sliding = self.config.is_sliding(layer);"): K and V of each KV head are written as one f32 payload atom into a GeometricMemoryMap keyed by the Lorentz image of the key (:332-341); attention retrieves at most 512 nearest atoms by Lorentz inner product (:352-353 "let top_k = 512.min(n_atoms).max(1)"),
+    applies the sliding window by atom clock (:359-362), and softmaxes only over what was retrieved (:384-385). Beyond 512 tokens a full-attention layer therefore attends to a subset: this path is approximate attention (derived), not a cache. The exact path is a different entry point (forward_with_backend, :577-586).
+  Qwen (read, C:src/qwen_forward.rs:485-488 "pub struct KvLayerCache {" KvLayerCache {k, v: Vec<f32>}): layout [position][kv_head][head_dim], contiguous, one per full-attention layer, with a contiguity check (:148 "cache.k.len() != pos * nkv * hd"). The gated-DeltaNet layers keep a recurrent state (:22-31 LinearAttnLayerState). Neither is exportable on any wire (grep: native_* wires are used by serve_glimmer only).
+    The header says the opposite of what the struct does: C:src/qwen_forward.rs:5 "There are NO k_cache / v_cache tensors in this module." while :53 declares `pub kv: Vec<KvLayerCache>`; and :46,:65-67 allocate a GeometricMemoryMap per full-attention KV head that no forward code uses (grep: geo_maps appears only at :46, :65-68, :451-452).
+  Size per token (derived from G:src/model_loader.rs:17-21 "pub const GLIMMER_VOCAB_SIZE: usize = 202048;", 52 layers, 2 KV heads, head_dim 128, and f32): 52 x 2 x 128 x 2 x 4 = 106,496 bytes of K/V per token for Glimmer (shell arithmetic). Qwen is not computed because its config is not in Source A.
+
+==================================================================================================
+3. THE FORWARD PASS
+==================================================================================================
+
+3.1 Layer kinds and the steps of one token
+  Glimmer (C:src/glimmer_forward.rs, read): per layer: input RMS norm, q/k/v projections, scaleless RMS norm on q and k (:296-304), interleaved ("traditional") RoPE only when config.use_rope(layer) (:305-308), attention (two paths, 2.5) with sliding window 2048 on 39 layers and full attention on 13 (header :6),
+    q-gate sigmoid on the output (:396-399), o_proj, sandwich post-norms, SwiGLU MLP; after the layers a final norm, lm_head GEMV over the whole vocabulary, and a tanh logit soft cap (:540-550 "cap * (*v * mult / cap).tanh()"). The embedding row is dequantized on CPU (:202-215) and scaleless-normalized.
+  Qwen (C:src/qwen_forward.rs, read): per layer either full attention (:104 full_attention) or gated-DeltaNet linear attention (:304 linear_attention), chosen by config.layer_types (:200); then a sparse MoE block (:212 moe_mlp): router softmax, top-k selection by ops::top_k_indices (:236), renormalization over the top-k (:246),
+    routed experts through expert_matvec (only the chosen expert slices are read, C:src/qwen_model.rs:413 "pub fn expert_matvec("), plus a shared expert gated by a sigmoid (:260, :285-287). The output head multiplies the whole vocabulary table every token (:432-437).
+  Silent mapping of an unknown layer type: C:src/model_config.rs:85 "_ => LayerType::LinearAttention". RoPE parameters are constants, not read from the file: C:src/model_config.rs:110-111 "rope_theta: 10_000_000.0" and "partial_rotary_factor: 0.25", with the schema struct marked dead (:61 "rope params not yet parsed from JSON").
+  End-of-sequence ids: a numeric eos becomes 0 when it does not parse as unsigned (C:src/model_config.rs:90 "n.as_u64().unwrap_or(0)").
+  One token at a time. Both models have a single forward entry taking (token_id, position) (C:src/glimmer_forward.rs:556 "pub fn forward(&mut self, token_id: u32, pos:", C:src/qwen_forward.rs:441 "pub fn forward(&mut self, token_id: u32, pos:"). Prefill is a loop of these calls (C:src/bin/generate_glimmer.rs:62 "let logits = model.forward(tokens[pos], pos)?;", C:src/bin/serve_glimmer.rs:215 ".forward_with_backend(id, position, &mut cache)"). No batching, no verify of L rows.
+
+3.2 CPU against Metal, and the switches between them
+  Metal is used for the quantized GEMV projections only (C:src/glimmer_model.rs:464-562 "let result = if bits == 5 && group_size == 128 {" try_metal_gemv, C:src/qwen_model.rs:337-389 "if let Some(gemm) = self.metal_gemm.as_ref() {"). Norms, RoPE, attention, softmax, activation, router, DeltaNet recurrence and the logit cap run in scalar Rust on the CPU. The shaders glimmer_kernels.metal, tpe_*.metal, q32_cordic.metal,
+  quant_gemv_opt.metal are never dispatched (Section 1). The names `metal` (the module C:src/metal/mod.rs) and `metal_quant` are misleading in different ways: the first is CPU code.
+  Switches, each with its condition (read unless marked):
+    S-a  Metal device absent -> CPU, silently in Qwen: C:src/qwen_model.rs:174 "MetalQuantGemm::new(MSL_SOURCE).ok()" discards the error; in Glimmer it prints to stderr (C:src/glimmer_model.rs:213-217 "Metal not available, using CPU").
+    S-b  Metal GEMV returns an error -> CPU, silently in Qwen: C:src/qwen_model.rs:383 "if let Ok(out) = res {" and falls through to qmatvec_fused_zero_copy (:389); in Glimmer logged to stderr only: C:src/glimmer_model.rs:559 "falling back to CPU".
+    S-c  Metal is skipped when the weight is not U32, its length is not a multiple of 4, or its pointer is not 4-byte aligned (C:src/qwen_model.rs:337 "if self.use_metal && w_info.dtype =="; C:src/glimmer_model.rs:484 "if w_dtype !=", :501), then CPU.
+    S-d  Scale or bias dtype not one of BF16, F16, F32 -> CPU in Glimmer (C:src/glimmer_model.rs:481 "if !matches!(s_dtype,"). In Qwen there is no such pre-check, and the Metal host code maps any unknown dtype string to code 0 (F32): C:src/metal_quant.rs:313 "_ => 0".
+    S-e  Quantization bits absent from the config -> 4: C:src/qwen_model.rs:204 ".unwrap_or(4)".
+    S-f  Buffer cache full (4,096 entries) -> per-call buffers, silently (C:src/metal_quant.rs:143 "if guard.len() < 4096 {").
+    S-g  Accelerate against a plain loop: C:src/metal/mod.rs:82-110 "let row_slice = &matrix[r * cols..(r + 1) *" uses cblas_sgemv on macOS and an 8-way unrolled loop elsewhere. Two different summation orders behind one function name (derived; run P14 shows the unrolled loop and a sequential loop differ in the last bits on this host).
+    S-h  bits and group size select a kernel: q5 only when bits == 5 and group_size == 128 (C:src/glimmer_model.rs:488 "let result = if bits == 5 && group_size == 128 {"), q4 fast path only when cols is a multiple of 8 and group size at least one word (C:src/quant_gemv.metal:139 "if (words_per_group >= 1u && (cols % 8u == 0u))" area), 6-bit super-word path needs group_size % 16 == 0 and cols % 16 == 0 (C:src/metal/mod.rs:349 "if bits == 6 && group_size % 16 == 0 && cols %").
+    S-i  Exact against geometric attention: decided by the entry point the caller uses (forward or forward_with_permit against forward_with_backend); not a runtime switch inside one call (2.5).
+  Not one of these switches reaches a receipt or a step record: they are an eprintln or nothing (derived from Section 6).
+
+3.3 Cost structure of one token (derived from the cited lines; no timing was taken on Apple hardware)
+  Glimmer has 52 layers with 7 projections each (q, k, v, o, gate, up, down) plus the head: 52 x 7 + 1 = 365, the number the source quotes (C:src/metal_quant.rs:6 "(`365` calls/token)"). Each is one GEMV with one command buffer, committed and waited on (C:src/metal_quant.rs:415 "let cmd_buf = self.queue.new_command_buffer();", :445-446), so 365 synchronous GPU round trips per token.
+  Each call allocates an x buffer and an out buffer (:405-413), and locks a Mutex'd HashMap three to four times for the weight, scale, bias and out-scale buffers (:115-120). The CPU waits idle during each GEMV and the GPU idles during each CPU stage (derived).
+  Per layer the exact path also runs the geometry bridge to fill a loss report: C:src/glimmer_forward.rs:324 "f32_to_atom_address(&k[..hd])" once per layer per token. Run P15 measured 24.49 us per call for 128 floats on this x86_64 host (release profile), 1,215.8 us for 52 layers; the Mac figure is not determined.
+  Tensor names are built with format! and looked up in a HashMap<String, ...> on every call (C:src/qwen_forward.rs:88 "format!(", :114-116). There is no step program, no pre-bound argument table and no resident scratch (O:ONE_MIND.md K-R5 is unmet, finding H10).
+  Instrumentation that exists (read): global atomics GEMV_NS and GEMV_CALLS (C:src/metal_quant.rs:458-464 "(calls, total nanoseconds inside quantized GEMV"), PROF_PERMIT_NS, PROF_ATTN_NS, PROF_MLP_NS (C:src/glimmer_forward.rs:124-126 "pub static PROF_PERMIT_NS:"), printed to stderr only when GLIMMER_PROFILE is set (C:src/bin/serve_glimmer.rs:603-618 "permit_ns as f64 / 1e9, attn_ns as f64 / 1e9,"). They are process-wide sums reset on read, not per-step records,
+    and they measure time, not bytes. The counter BYTES_SAVED_FROM_HEAP_ALLOC adds rows x cols x 4 per call (C:src/metal/mod.rs:532 "(rows * cols * 4) as u64"): a size the call avoided allocating, not a measurement of bytes read.
+
+3.4 Determinism
+  Source of nondeterminism checked, with result:
+    HashMap iteration order. WeightManager keeps tensors in HashMaps but only looks them up by name (derived from the call sites; the only iteration, building shards from weight_map, fixes shard order only, C:src/qwen_model.rs:107 "for (tensor_name, shard_name) in weight_map {"). GeometricMemoryMap iterates atoms.values() in retrieve but sorts by (inner product, id) afterwards (C:src/cache/geometric.rs:264-270 "let dist = LorentzVector::inner_product(&q_eff,"), so the result order is independent of hash order (read).
+    Time. SystemTime::now() appears only in the audit log timestamps (C:src/cache/geometric.rs:213 "timestamp: SystemTime::now(),", :235); Instant only feeds telemetry (read). No wall-clock value enters a numeric result.
+    Threads. The CPU quantized matvec splits output rows across min(available_parallelism, 16) threads when rows >= 256 (C:src/metal/mod.rs:562-568 "std::thread::available_parallelism()"); each output row is computed by one thread over the same inputs, so the result does not depend on the thread count (derived; run P6: equal bits for 1 core and 4 cores and against single-row calls). Atomics are counters only.
+    Environment. Two environment variables change numerics or write files inside the forward pass: GLIMMER_BF16_EMBED_ABLATION is read on every embedding (C:src/glimmer_forward.rs:204 "let bf16_ablation = std::env::var(") and ATOMA_DUMP_HIDDEN writes /tmp/hidden_l20.bin from the forward (:507, :516). Neither is part of any identity.
+    Platform. Cross-machine bit identity is not available even on CPU: f32 exp (C:src/exact_kv.rs:163 "*score = (*score - max_score).exp();"), tanh (C:src/glimmer_forward.rs:544 "*v = cap * (*v * mult / cap).tanh();"), powf (C:src/qwen_forward.rs:496 "let freq = theta.powf(-(2.0 * i as f32) / rot") and f64 sin and cos in the torus code (C:src/geometry/torus.rs:289-295 "0.96 * harmonic_angle.cos() + 0.04 * phi_f64[r]", :361) call the platform math library; the matvec uses Accelerate on macOS (S-g). Derived: a replay is bit-exact only on the machine class that recorded it. Whether two Apple chips agree is not determined.
+    Metal. Run to run and machine to machine bit stability of the GPU kernels is not determined here (hypothesis: stable on one device since simd_sum order is fixed by hardware, not guaranteed across GPU families). Measurement M2 in 10(e). The source's own tests accept GPU against CPU differences of 1e-3 and 1e-2 (C:src/metal_quant.rs:537 "(gpu_y4[r] - cpu_y4[r]).abs() < 1e-3,", :593, :654), so the two paths are not bit-equal (read).
+  Sampling path (read): greedy argmax only. ops::argmax returns the first maximum (C:src/ops.rs:122-135 "for (i, &v) in x.iter().enumerate().skip(1) {"; run P7: argmax([1,3,3,2]) = 1). There is no temperature, no top-k or top-p, no logit processor, no seed. NaN logits are not refused: argmax([NaN,1,3,2]) = 0 (run P7).
+    The router's top_k_indices sorts with partial_cmp(...).unwrap_or(Equal) (C:src/ops.rs:118 "indexed.sort_by(|a, b|"); with a NaN in the scores it returned [0, 1] for scores [1, NaN, 3, 2] (run P7), which are the smallest scores, i.e. a wrong expert set without an error (the source cites the router at C:src/qwen_forward.rs:236 "let top_experts = top_k_indices(&gate_probs,").
+
+==================================================================================================
+4. WIRE MODULES (native_*_wire.rs)
+==================================================================================================
+  Common (read): little-endian binary, 4-byte ASCII magic ending in "2", bounded counts, finite checks on floats, exact length checks; ids are u32 for tokens and u64 for sessions; no JSON and no strings as ids inside the frames; every response ends with a SHA-256 over request bytes followed by response bytes (not a signature; Section 6).
+  native_exact_wire.rs (292 lines): GFX2 request (magic, count, max_tokens, u32 ids), GFO2 response (magic, count, ids, logits_digest, kv_digest, weights, tokenizer, config, composite, receipt; fixed size 232 + 4 x count, C:src/native_exact_wire.rs:38 "232 + count * 4"), GVX2 verify request (context ids plus up to 16 draft ids). Bounds: 4,096 input, 128 output, 16 draft (:11-13).
+    logits_digest covers the final logits only; kv_digest is SHA-256 over a roster of per-layer, per-head SHA-256 page hashes under the domain string "glimmer-exact-kv-v1" (C:src/native_exact_wire.rs:177 "roster.extend_from_slice(b"), with layers, kv_heads and tokens in front; there is no element-type tag and no model identity in that preimage (run P11: two caches filled with the same numbers give the same digest).
+  native_pages_wire.rs (440 lines): GPF2 prefill request (ids, at most 160), GPO2 response (shape, f32 pages for every layer and head, the four artifact digests, receipt), GCX2 continue request (shape, pages, continuation ids, max_tokens), GCO2 session response (updated pages plus tokens plus artifact digests plus receipt).
+    The continue request carries no artifact digest of any kind: C:src/native_pages_wire.rs:309-334 "|| req.continuation_ids.len() > MAX_CONTINUE_IDS" writes magic, six u32 counts, the pages and the ids and nothing else (run P5: encoded length is exactly 4 + 24 + page bytes + 4 per id). The server checks only that layers, kv_heads and head_dim equal its own (C:src/bin/serve_glimmer.rs:301 "return Err(", :414 "page shape differs from loaded model").
+  native_session_wire.rs (156 lines): GSF2 fork [magic][id u64], GST2 turn [magic][id u64][cont u32][max u32][cont ids], GSR2 reply [magic][id u64][tokens u32][out u32][out ids][logits][kv][w][t][c][composite][receipt] (C:src/native_session_wire.rs:4-6 "GSR2 reply: [magic][id u64][tokens u32][out"). The session id is a u64 counter chosen by the server (C:src/bin/serve_glimmer.rs:493 "self.next += 1").
+  native_token_wire.rs (222 lines): GTK2 text, GTO2 ids with the tokenizer digest, GDT2 ids, GDR2 decoded text; text bound 16 KiB (C:src/native_token_wire.rs:8 "pub const MAX_TEXT_BYTES: usize = 16 * 1024;"). Text crosses as bytes with a length, which is the edge of ONE_MIND section 3.6, not the inside.
+  What does not stay binary: serve_glimmer also serves JSON routes with a hand-rolled parser (C:src/bin/serve_glimmer.rs:797 "fn parse_json_u32_array") and prints hex digests as text (C:src/bin/serve_glimmer.rs:154-157 "fn logits_digest_hex(logits: &[f32]) -> String {"). Stringly typed dtype ids inside the runtime: weights and scales are described to the kernels by strings such as "U32" and "BF16"
+    (C:src/metal/mod.rs:486-488 "weight_dtype: &str", C:src/metal_quant.rs:166 "scale_dtype: &str"), which O:ONE_MIND.md section 3.2 forbids inside the boundary.
+  Tests (run, Appendix A build output): native_exact_wire 3, native_pages_wire 3, native_session_wire 1, native_token_wire 3, all passed; they assert real outcomes (round trip, truncation, tampering and request binding), for example C:src/native_exact_wire.rs:228 "[cfg(test)]" area "response_receipt_rejects_changed_output".
+
+==================================================================================================
+5. IDENTITY, FIELD BY FIELD AGAINST THE ONE_MIND TUPLE
+==================================================================================================
+  The target rule (O:ONE_MIND.md:415 "valid for one (weights digest, tokenizer digest, layer geometry, element type)"): K/V and state are valid for exactly one tuple of four things and refused for any other; and the blocker named there is that the manifest fingerprint is not a hash of the weights.
+  Source B states the same rule at R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md:12 "- **R1 Model agnosticism has two layers.**" and asks for it to be checked by hash, not by name (R2).
+
+5.1 core_lm: ArtifactDigest (C:src/artifact_digest.rs, read, run P4)
+  Struct (C:src/artifact_digest.rs:8-13 "pub struct ArtifactDigest {"): four 32-byte values: weights, tokenizer, config, composite.
+  composite = SHA-256( "model-artifact-v1" 0x00 || weights || tokenizer || config ) (C:src/artifact_digest.rs:30-35 "model-artifact-v1"). verify_composite (:44-54) recomputes the same function from the three parts it carries, so it detects a struct whose parts and composite disagree; it does not touch any file (read).
+  from_dir (C:src/artifact_digest.rs:56-76 "roster.update(file_digest(&dir.join(name))?);") is the only constructor that reads files:
+    config   = SHA-256 of the bytes of config.json (:57 "config.json").
+    tokenizer = SHA-256 of the bytes of tokenizer.json (:58 "tokenizer.json").
+    weights  = SHA-256 of a roster: domain string "glimmer-weights-roster-v1" 0x00 (:60), then for each of five file names (:61-67: model.safetensors.index.json and model-00001-of-00004 to model-00004-of-00004 .safetensors) the name length as u64 LE, the name, and the SHA-256 of the whole file streamed in 1 MiB blocks (:68-70, :15-27).
+  Run P4 (executed against the unchanged file): base composite bfa7ab45e9caa7d5d5ccfecc0caade40d7ad5c692b26ea13a84e83766d736287 over a synthetic directory; changing one byte of one shard changed weights and composite; changing tokenizer.json changed composite; a whitespace-only change to config.json changed config and composite;
+    adding tokenizer_config.json and optiq_metadata.json left composite unchanged; a directory with two shards failed with "No such file or directory (os error 2)" on model-00001-of-00004.safetensors; changing the index file changed weights.
+
+  Field by field against the ONE_MIND tuple:
+    Weights digest. PRESENT for Glimmer, over every byte of all four shards and the index (read, run P4). Bound to file names (the roster) and not to a directory path, so a copy in another directory has the same digest (read). Hard-coded to Glimmer's exact shard layout: any other model, including a Glimmer re-sharded differently, is an error (run P4). It hashes the stored (quantized) bytes, which is the right object, because the quantized tensors are what is read each token (Section 2.4).
+      Not present for Qwen: C:src/bin/serve_qwen.rs:139-141 "let tok_bytes = std::fs::read(model_dir.join(" computes only "let tokenizer_digest = sha256(&tok_bytes);" and never calls ArtifactDigest (read; grep: ArtifactDigest appears in serve_glimmer.rs, native_*_wire.rs and the smoke binaries only).
+    Tokenizer digest. PRESENT as SHA-256 of tokenizer.json bytes only (C:src/artifact_digest.rs:58 "let tokenizer = file_digest(&dir.join("). Added tokens and the pre-tokenizer live inside that file, so they are covered; a chat template or tokenizer_config.json is not (run P4: composite unchanged). Whether this model's template is inside tokenizer.json is not determined (no weights directory here).
+    Layer geometry. NOT a field. It is covered only implicitly, because config.json bytes are hashed (:57), and config.json carries layer counts, heads, head_dim, sliding window and layer types. Two costs follow (derived, run P4): the digest is sensitive to whitespace and key order in a file that means the same thing, so equal geometry can give unequal digests;
+      and the digest cannot be compared to a typed record, because no code reads geometry back out of the digest. RoPE parameters are not read from config.json for Qwen at all (C:src/model_config.rs:110-111 "rope_theta: 10_000_000.0"), so for Qwen the hashed file does not even decide them (read).
+    Element type. NOT a field. K/V are Rust f32 vectors (C:src/exact_kv.rs:8-9 "Vec<Vec<f32>>"), so the element type of a cache is fixed by the program, not recorded. The weight format (bits, group size, mode) is read from the quantization section of config.json (C:src/glimmer_model.rs:674 "read_quant_config") and so is covered only by the config bytes.
+      The numeric profile that actually decides the result (Metal against CPU, Accelerate against the plain loop, the GLIMMER_BF16_EMBED_ABLATION switch read at C:src/glimmer_forward.rs:204 "let bf16_ablation = std::env::var(") is in no digest (Section 3.2, 3.4).
+    Result: of the four things ONE_MIND requires, one is complete (Glimmer weights), one is partial (tokenizer), and two are carried only by hashing a JSON file (geometry) or by the program text (element type).
+
+5.2 Where the identity is, and is not, enforced inside core_lm
+  The artifact digest is computed at server start (C:src/bin/serve_glimmer.rs:680 "ArtifactDigest", recheck :689) and copied into the binary responses (C:src/native_exact_wire.rs:219-222 "artifact.composite"), so a client of the GFO2/GPO2/GCO2/GSR2 replies can see which artifact answered (read).
+  It is not checked on the way in. The request frames for continuation carry no identity (C:src/native_pages_wire.rs:309-334 "|| req.continuation_ids.len() > MAX_CONTINUE_IDS", run P5), the in-memory ExactKvCache has no identity field (C:src/exact_kv.rs:15-20 "pub struct ExactKvCache"), and the cache digest has no model or element-type tag (C:src/native_exact_wire.rs:177 "glimmer-exact-kv-v1"; run P11: the digest of the same numbers is identical under "model A" and "model B").
+  The only check on a supplied page set is its shape (layers, kv heads, head_dim) against the loaded model (C:src/bin/serve_glimmer.rs:301 "return Err(", :414 "page shape differs from loaded model"). A page set taken from another model of the same shape is accepted and produces tokens (derived from those lines; not executed, no weights).
+  Two other identities exist in the same process: the "seat" is SHA-256 of config bytes, 0x00, tokenizer bytes with no weights (C:src/bin/serve_glimmer.rs:79-86 "fn seat_identity(model_dir: &PathBuf) ->"; doc :49 "Seat: SHA-256 over config.json bytes"), and the "structural fingerprint" is an FNV hash over shard count, tensor count and bits and group size, not weight bytes (C:src/glimmer_model.rs:659-667 "pub fn structural_fingerprint(&self) -> u64 {"; run P13: two different weight byte sets give 0xd0a6b64c6729a775 both times).
+  The permit gate compares that fingerprint with itself (Section 3.4 and finding H4), so it asserts nothing about weights (run P1).
+
+5.3 globalmind-runtime: ExactKvIdentity and its neighbours (G:src/kv_identity.rs, read at survey depth)
+  ExactKvIdentity (G:src/kv_identity.rs:8-37 "pub tppe_configuration_digest: Digest,", 28 fields): workspace, session, page, model_id, model_revision, model_digest (:14), request_digest, prefix_digest (:16), tppe_version, tppe_configuration_digest, address_contract_digest, tensor_contract_digest, geometry_space, dtype (:22 "pub dtype: TensorDtype"), layer_count (:23), kv_head_count (:24), head_dim (:25), layer, kv_head, token_start, token_end, tensor_shape, layout, address, phase_state_digest, revision, key_digest, value_digest.
+  Against the tuple:
+    Weights digest: one field, model_digest (:14), a Digest the caller passes in. Nothing in this file computes it. The restart test supplies core_lm's composite (G:tests/glimmer_server_kv_restart.rs:347 "artifact.composite") and hard-codes model id and revision (:22-23); the MCP tool of the runtime builds the identity from strings supplied by its client, including the digest (G:src/bin/globalmind_mcp.rs:301 "model_digest: Digest::parse"). Two more test files construct the identity (G:tests/tensor_kv_qualification.rs:1201 "ExactKvIdentity {" and G:tests/glimmer_exact_kv.rs:793 "ExactKvIdentity {"); where their digest comes from was not read (not determined). So in this identity the weights digest is only as good as the caller, and core_lm's composite also folds in the tokenizer and config (read).
+    Tokenizer digest: NO field in ExactKvIdentity. It is covered only if the caller folds it into model_digest, as core_lm's composite does. The recurrent-state identity next to it has the field (G:src/kv_identity.rs:582 "pub tokenizer_digest").
+    Layer geometry: layer_count (:23), kv_head_count (:24), head_dim (:25), layer, kv_head and tensor_shape are typed integers, validated for range (G:src/kv_identity.rs:86-103 "fn validate(&self) -> Result<(), String> {"). Per-layer kind (sliding or full, linear), window size and RoPE parameters are not fields. A different window or RoPE base with the same counts is the same identity here (read).
+    Element type: dtype is a typed enum (G:src/model.rs:822-828 "F16", "Bf16", "F32", "Q8_0", "Q4_0"); publication accepts only F32, F16, Bf16 (G:src/kv_identity.rs:307-312 "publication needs an explicit dense scalar format") and refuses non-finite values (:304-311).
+      The numeric profile of the kernels that produced the page is not a field.
+  Checks (read): the session record is matched on every identity field by SurrealQL string equality (G:src/kv_identity.rs:261-294 "fn require_tensor_session_exact"); the payload is fetched and its SHA-256 recomputed against key_digest and value_digest (G:src/kv_identity.rs:399-403 "if Digest::sha256(&payload.key) != q.key_digest" area, fetch at :370); contiguous spans compare identity fields across pages (:410, :442-461).
+  The receipt field on a page, receipt_digest (G:src/model.rs:922 "pub receipt_digest: Digest,"), is an opaque digest compared for equality with the one already stored (G:src/kv_identity.rs:363 "receipt_digest"); nothing verifies what it is a receipt of (read).
+  Recurrent state has its own identity, ExactNamedStateIdentity (G:src/kv_identity.rs:572 "pub struct ExactNamedStateIdentity {"), with model_digest, state_contract_digest (:581), tokenizer_digest (:582) and adapter_digest (:583). That is the only place in Source A where an adapter digest is a field. It is the closer match to ONE_MIND's tuple for state than ExactKvIdentity is for K/V (read).
+
+5.4 Two model digests in Source A, and the manifest
+  G:src/manifest.rs:133-177 "roster.update(artifact.sha256.as_str().as_bytes(" (verify_artifacts) rehashes every artifact, and the roster digest it produces includes the artifact path, provider, name, revision and modality (G:src/manifest.rs:164 "roster.update(artifact.path.as_bytes());" area, read). The trace envelope carries model_digest, config_digest and tokenizer_digest as three separate fields (G:src/trace/mod.rs:107-120 "TraceEnvelope") and validate recomputes the payload digest.
+  So Source A holds at least two incompatible model digests: core_lm's composite (file names and bytes, no paths) and the manifest roster digest (paths and provider metadata). The trace path uses the manifest's (G:src/trace/qwen36.rs and G:src/bin/globalmind_stage.rs:147 "model_digest: model.roster_digest.clone(),", read); the K/V path uses core_lm's. No code converts between them (derived: grep found none). This is the D13 blocker of ONE_MIND in concrete form.
+  G:src/model_loader.rs is a second, separate Glimmer loader with its own constants (GLIMMER_QUANT_GROUP_SIZE 32 at :23) that refuses mixed-bit checkpoints (:131 "does not support the checkpoint's mixed-bit quantization"), which core_lm's loader does not refuse; its config digest is a separate function (:506-508 "glimmer-config-v1"). Which of the two loaders is the intended one is not determined from the source.
+
+5.5 What this means for the tuple (derived; section 10(b) turns it into a requirement)
+  Reusable ideas: streaming SHA-256 of whole files with a domain string and length-prefixed names (core_lm); typed counts and dtype plus range validation (globalmind); a separate state identity that carries tokenizer and adapter digests (globalmind); exact-match refusal rather than conversion (G:src/replay/mod.rs:8-9 "is a MISS (error), never a conversion").
+  Not reusable as it stands: a weights digest tied to one shard layout; a config digest over raw JSON bytes; element type and kernel numeric profile outside every digest; identity checked only by shape at the continue routes.
+
+==================================================================================================
+6. RECEIPTS
+==================================================================================================
+  Plain answer first. There is no per-token receipt and no per-step receipt anywhere in core_lm or in globalmind-runtime (grep for "receipt" over both trees; the hits are the ones listed below). There is one receipt per request on each wire route, and none of them is chained, signed, or a record of what the forward pass did.
+  Nothing in Source A replays a decode step. What replays is a distillation walk (6.4).
+
+6.1 Request receipts in core_lm (read)
+  GFO2 exact-forward response: receipt = SHA-256( request bytes || response bytes before the receipt ) (C:src/native_exact_wire.rs:219-224 "bytes.extend_from_slice(&sha256(&bound))"; checked on decode at :41-46 "exact-forward response receipt mismatch").
+    What the response bytes contain: output ids, logits_digest (SHA-256 of the final logits only), kv_digest, the four artifact digests (:215-222). So this one route does bind model identity under the receipt; the other routes below do not.
+    Fixed length 232 + 4 x count (C:src/native_exact_wire.rs:38 "232 + count * 4").
+  GPO2/GCO2/GSR2 (pages and session routes): same construction, with the page bytes and the four digests in the body (C:src/native_pages_wire.rs:253 "for d in [artifact.weights, artifact.tokenizer,", and the receipt lines C:src/native_pages_wire.rs:157 "out.extend_from_slice(&sha256(&bound))", :258; C:src/native_session_wire.rs:97 "out.extend_from_slice(&sha256(&bound))"; read).
+  JSON route /v1/forward, /v1/generate: receipt_sha256 = SHA-256( input ids || output ids || logits digest as ASCII hex ) (C:src/bin/serve_glimmer.rs:159-169 "fn receipt_hex"; stated in the header at :44-48). No model identity, no kernel, no per-token data.
+  Qwen: receipt = SHA-256( request bytes || "QNR1" || n || output ids ) (C:src/bin/serve_qwen.rs:77-88 "fn encode_complete(request: &[u8], out: &[u32])"; header :13). No model identity at all; the tokenizer digest is computed (:139-141) but is not in the receipt.
+  None is signed: the checker needs only the request and the response, which anyone holding both can recompute. It proves integrity of a transcript against accident, not that any model produced it (derived).
+  None is chained: no field carries a previous receipt (read, all five constructions above).
+  Final logits only: the digest covers the last logits, so two runs that differ at an earlier step but agree at the last logits and tokens give the same receipt, and a verifier cannot locate where two runs diverge (derived).
+
+6.2 The only other "receipt" type in core_lm: backend.rs
+  C:src/backend.rs:22-32 "pub kernel: &'static str," defines struct Receipt (backend, kernel, n, k_steps, time_us, arch, seed_tag, req_hash, out_hash). The comment above it says the two hashes are "NOT cryptographic" (C:src/backend.rs:20 "FNV-1a over the raw buffers (NOT cryptographic") and they are 64-bit FNV values.
+  It describes only the Kuramoto phase-update kernel, not the transformer. On this Linux host detect() returned CudaShim and the receipt carried seed_tag 0x1234 (run P10; C:src/backend.rs:97-101 "CUDA probe would live here (nvml/device query);", :134 "0x1234"). The Metal arm of its dispatch function returns true unconditionally after the dispatch (C:src/backend.rs:241 "true") so the fallback arm after it cannot run.
+  Nothing calls kuramoto_step (C:src/backend.rs:109 "pub fn kuramoto_step("; grep over Source A finds no caller). Disposition: DOES NOT CROSS (finding H8, H27).
+
+6.3 The gate's "audit sequence" (lib.rs)
+  ImmuneForwardGate (C:src/lib.rs:80-156 "pub last_loss_report: Option<BridgeLossReport>,") keeps a monotonic counter and a chain value updated by chain_hash, a u64 multiply-xor (C:src/lib.rs:119-123 "h ^= ((token_id as u64) << 32) | (pos as u64);"). The doc says "Monotonic hash-chained audit sequence" (:79).
+  verify_permit_and_loss (:135-155) checks only three things: not quarantined (:140), permit fingerprint equals the pinned one (:143), and the loss report has at least one input dimension (:147). It never reads the sequence or the chain (read).
+  Run P1: permit sequences 1 then 2; verifying the older permit after the newer returned Ok; the same permit twice returned Ok, Ok; a freshly created gate with sequence 0 accepted a permit with sequence 2; chain_hash after two steps 0x553db58ea349ee42. So the sequence is not a chain a verifier can use, and nothing is replayable from it.
+  The "pinned" fingerprint handed to the gate is read from the gate itself (C:src/lib.rs:193 "gate.pinned_weight_fingerprint"), so the fingerprint check cannot fail for a model run through Engine::generate (read, tautology). In the Glimmer forward it is the structural fingerprint (Section 5.2).
+
+6.4 globalmind-runtime: what replay means there (G:src/replay/mod.rs, read at survey depth)
+  The module header states what it replays (G:src/replay/mod.rs:1-6 "Walks admitted rank-1 transitions"): admitted distillation trajectories and trace envelopes, with a real TPPE state stepped, loops closed, and a replay receipt digest emitted. REPLAY_VERSION (:33), ReplayContext with a model roster digest (:43-55), replay() (:154) and verify_bindings (:847).
+  It does not call core_lm and has no notion of a decode step, a kernel, or bytes read. It is therefore not a replay of a token step of a model. Disposition: REFERENCE for the rule "a different model or digest is a miss, never a conversion" (:8-9); not usable as the replay of ONE_MIND's step timeline.
+  TraceEnvelope (G:src/trace/mod.rs:107-120 "Digest of the observer-nonperturbation receipt:") records a tensor payload with model, config and tokenizer digests, kind, dtype, shape, layer, head, token_position, an observer receipt digest and a payload digest, and validate recomputes the payload digest. It is a per-tensor trace, captured by a tracer for the distillation work, not a per-step receipt of serving (derived from the field list).
+  EXACT-GLIMMER-KV-DESIGN.md claims a bit-exact 52-layer continuation. The evidence files it cites (tests/glimmer_native_full_pass.rs and results/glimmer-forward/*.md) are not in this checkout (Section "SOURCE TESTS", item 3); the claim is not determined here.
+
+6.5 K-R3 and K-R8 against this
+  K-R3 (O:ONE_MIND.md:404 "its id is written into the step receipt"): no kernel choice id exists anywhere; the choice is made at run time by conditions in code (Section 3.2 switches S-a to S-i), so there is nothing to write.
+  K-R8 (O:ONE_MIND.md:409 "Each kernel reports bytes read and time"): the closest things are the telemetry counters in C:src/metal/mod.rs:28-50 "static BYTES_SAVED_FROM_HEAP_ALLOC: AtomicU64 =" and GEMV_NS/GEMV_CALLS in C:src/metal_quant.rs:458-464 "(calls, total nanoseconds inside quantized GEMV", which count calls and nanoseconds, are process-wide atomics, and are printed to stderr when GLIMMER_PROFILE is set (C:src/bin/serve_glimmer.rs:603-618 "permit_ns as f64 / 1e9, attn_ns as f64 / 1e9,"). BYTES_SAVED_FROM_HEAP_ALLOC is rows x cols x 4, the size of a dequantized matrix that was not built (C:src/metal/mod.rs:532 "BYTES_SAVED_FROM_HEAP_ALLOC.fetch_add((rows *"), not bytes read.
+    No bytes-read figure exists for any kernel (read). K-R8 has no counterpart in this code.
+
+==================================================================================================
+7. GEOMETRY AND NON-STANDARD PARTS
+==================================================================================================
+  Every entry says what it computes, whether it is on the serving path, and the ONE_MIND section 0.4 reading. "Serving path" means reachable from a server binary that returns tokens (serve_glimmer, serve_qwen); "research" means only tests, benches or no caller.
+
+  geometry/lorentz.rs (C:src/geometry/lorentz.rs): Lorentz-model vectors; validate accepts a point when the constraint error is under 0.1 (C:src/geometry/lorentz.rs:75 "diff > 0.1"), and a fold applies when eta exceeds 11.5 (:108-111). Serving path: yes, on Glimmer's default forward, through bridge.rs and cache/geometric.rs (Section 3.1).
+    Concern (read): a 0.1 tolerance on a constraint that the retrieval ranks by makes retrieval order depend on what the tolerance admits; the effect on attention output is not measured here (not determined).
+  geometry/bridge.rs (C:src/geometry/bridge.rs): f32_to_atom_address maps a head vector to a Lorentz point plus phase and returns a BridgeLossReport (struct :36-46). Serving path: yes, called per layer and token on both Glimmer paths (C:src/glimmer_forward.rs:324 "f32_to_atom_address(&k[..hd])" on the exact path, :332 "f32_to_atom_address(k_head)" on the default path, and f32_to_lorentz for the query at :350); on the exact path the result is used only for the loss report passed to the gate.
+    What the loss report says (read, run P2): on the normal branch retained_3d is the larger of the measured value and 0.25 (C:src/geometry/bridge.rs:165 "r3.max(0.25)"), retained_5d is ONE (:166), discarded is ZERO (:167) and rope integrity is ONE (:168). Over 100 random keys of dimension 8, 64, 128 and 256 there was one distinct (5d, discarded, rope, discarded dims) tuple and the minimum retained_3d was 0.250000.
+      A key with all of its energy in coordinates 3 to 127 still reported retained_3d 0.250000 (run P2). The report states a loss that the computation does not measure; the gate accepts it on "input_dimensions == 0" being false only (C:src/lib.rs:147 "if rep.input_dimensions == 0 {"). Label: read, run P2.
+    There is a branch that exists for a unit test: "if d == 4 && (key[3] - 100.0).abs() < 1e-4" (C:src/geometry/bridge.rs:118 "if d == 4 && (key[3] - 100.0).abs() < 1e-4 {"; the comment at :117 calls it a "synthetic 4-element hyperboloid unit test") returns fixed constants (:130-137). A production key with those values would take it (derived). DOES NOT CROSS (section 0.4: canned report, a test shape inside the serving function). Finding H23.
+    Cost (run P15, x86_64 release build here): 24.49 us per call over 2000 calls, which for 52 layers is 1273.3 us per token on this host. M-series cost not determined (measurement in 10(e)).
+  geometry/picard.rs (C:src/geometry/picard.rs): maps points to a fundamental domain (:11 "map_to_fundamental_domain"), with a test that the radius stays at most 8 (:14) and a log1p at :118. Serving path: yes, on the default Glimmer path: GeometricMemoryMap applies it in write and retrieve when use_picard is true (C:src/cache/geometric.rs:183-184 "map_to_fundamental_domain"; :253-254), and Glimmer sets use_picard to true on every map it creates (C:src/glimmer_forward.rs:183 "m.use_picard = true"). It also reduces the stored address, so what is retrieved depends on it (derived). Disposition DOES NOT CROSS (it exists to place atoms for retrieval, which a dense exact cache does not need).
+  geometry/fixed.rs (C:src/geometry/fixed.rs): Q32.31 fixed point (:5 "Q32_31"), 256-entry lookup tables (:134), SIN_LUT (:152). It is the fixed-point arithmetic ONE_MIND names for runtime numbers (section 3.2). Used (grep for Q32_31 over src) by lorentz, bridge, picard, torus, cache/geometric, lock, lib.rs (Engine), bench_geometric and the Kuramoto and TPE shaders, i.e. the geometry stack; neither qwen_forward.rs nor glimmer_forward.rs names it. Disposition: REFERENCE for the type, not the tables.
+  geometry/torus.rs (C:src/geometry/torus.rs): TorPhaseEncoder (:58), evolve_vector (:178), a Kuramoto resultant step (:351 "kuramoto_resultant_step"), with f64 sin and cos in the evolution (:289-295, :319-320, :361). Serving path: no. Its test named "patch03_meanfield_matches_allpairs_bit_exact" (:404) asserts maxd <= 1 (:420), i.e. a difference of one unit in the last place of Q32.31, not bit equality (read). The name overstates the assertion. DOES NOT CROSS.
+  lock.rs (C:src/lock.rs): CORDIC sine and cosine and a CPU Kuramoto step; 3 tests (:157, :161, :172). Serving path: no. Disposition: REFERENCE (CORDIC) for a deterministic trig oracle; DOES NOT CROSS otherwise.
+  cache/geometric.rs (C:src/cache/geometric.rs): GeometricMemoryMap, atoms with a payload of raw bytes (PayloadRef is a byte vector, :19), a write (:173), retrieve (:264-270, sorts by inner product then id, so ties are deterministic) and evict (:225-241). Serving path: yes, on the default Glimmer path, per layer and kv head.
+    Eviction is not least-recently-used. The victim is the unpinned atom with the largest first coordinate (farthest from the origin), then the largest id (C:src/cache/geometric.rs:225-241 "pub fn evict(&mut self) -> Option<AtomId> {"). Run P9: a newer atom far from the origin was evicted while the oldest near-origin atom stayed alive. For attention, that deletes old context by geometric position, not by age (read, run P9).
+    The index is cleared on every write (:207 "index = None"), so any index is rebuilt (derived). The audit log stores wall-clock time (:119-123, :213, :235 "SystemTime::now"), which is the one place time enters the structure; it is not read back into numeric output (read).
+  projection.rs (C:src/projection.rs): ProjectionHead. weight() returns (index as f64).sin() (:19-24), the output projection range is hard-coded as (0..248320).step_by(248) (:37), and project_manual returns its target argument (:51-53). Run P3: ProjectionHead::new(4) has 0 weights, project() returned 56048 (a stride id), project_manual(atom, 31337) returned 31337. Serving path: no (held by Engine only). It returns a chosen answer, so section 0.4 applies. DOES NOT CROSS. Finding H24.
+  lib.rs Engine (C:src/lib.rs:158-163 "pub memory_map: GeometricMemoryMap,"): binds questions to answers and "Return the nearest seeded answer" (:175, :186). A lookup of seeded pairs presented as generation. Serving path: no. DOES NOT CROSS.
+  amst.rs (C:src/amst.rs, 74 lines): a hand-built FlatBuffers frame encoder (:1 "AMST frame encoder") whose layout "matches the backend parser in native_mtp.rs" (:3), a file that is not in core_lm; it is stated to be a reconstruction made after the original was lost and "parser-compatible, not claimed byte-identical" (:11-13). Compiled only into serve_glimmer by #[path] (C:src/bin/serve_glimmer.rs:55-56 "mod amst;") and used to frame the /v1/info reply and the streamed generate reply with the seat identity (C:src/bin/serve_glimmer.rs:880 "amst::frame"; :973). Serving path: yes, as a response framing, not in the numeric path. Whether the frames match the parser they target is not determined (the parser is not in this tree). DOES NOT CROSS.
+  optiq.rs (C:src/optiq.rs): plain affine dequantizer (unpack, scale, bias), 3 tests that pass (Appendix A output). Serving path: yes, for the tensors that are expanded to f32: both weight managers call dequantize and load_f32_tensor from it (C:src/qwen_model.rs:229 "dequantize("; C:src/glimmer_model.rs:279 "dequantize("; which tensors take that route is Section 2.4). The quantized GEMV kernels do not use it. Disposition: REFERENCE as a small oracle for unpacking.
+  backend.rs and the Kuramoto Metal kernels: Section 6.2. kuramoto_meanfield.metal is read by backend.rs:189 and by benches; kuramoto_fused_tg.metal by one bench; tpe_coherence*.metal, tpe_phase.metal, q32_cordic.metal and sin_lut_4096.inc have no Rust reference (inventory, Section 1). DOES NOT CROSS.
+  What on this list affects tokens today: only lorentz, bridge, and cache/geometric on the default Glimmer path; they change the attention computation (retrieval of at most 512 atoms) and the loss reported to the gate, and they are not in the exact path's arithmetic (Section 2.5). For a HyperCore that issues receipts the right reading is that none of the geometry is needed to produce a token, so none of it is on the critical path (derived; the measurement that would show otherwise is the exact-path against default-path token comparison in 10(e)).
+
+==================================================================================================
+8. TESTS AND BENCHES, FILE BY FILE
+==================================================================================================
+  Counts are from Section "SOURCE TESTS, AS FOUND" and the run outputs in Appendix A. In-source #[test] count is 46: cache 3, bridge 4, fixed 1, lorentz 2, picard 2, torus 3, glimmer_forward 1, glimmer_model 2, lib 3, lock 3, metal/mod 1, metal_quant 1, native_exact_wire 3, native_pages_wire 3, native_session_wire 1, native_token_wire 3, optiq 3, safetensors 1, sha256 3, tokenizer 3.
+  Run on this host: 45 passed (the 46th, in metal_quant.rs, needs a Metal device); serve_glimmer's private sha256 copy 3 passed. Not run anywhere here: nine #[ignore] integration tests, three benches, every binary that needs weights.
+
+  In-source tests, whether they assert real outcomes (read unless marked):
+    sha256.rs 3 tests (C:src/sha256.rs:123 "[test]", :131, :139): known-answer tests; assert real values. Real. Also run P12: against the sha2 crate, lengths 0 to 599 and a 1 MiB input, 0 mismatches.
+    native_exact_wire 3, native_pages_wire 3, native_session_wire 1, native_token_wire 3: round trip, truncation, tampering and request binding. Real (Section 4).
+    cache/geometric.rs 3, torus 3, lock 3, fixed 1, lorentz 2, picard 2, optiq 3, safetensors 1: assert computed values against closed forms or known inputs; real but about code that is not on the HyperCore path.
+    bridge.rs 4: includes test_projection_ignores_dimensions_outside_h3 (C:src/geometry/bridge.rs), which asserts that dimensions outside H3 are ignored. It passes, and it is the behaviour finding H23 reports as a defect: the test certifies the missing measurement.
+    glimmer_model.rs 2 (exact equality asserts on small synthetic tensors), glimmer_forward.rs 1, lib.rs 3, tokenizer.rs 3: see below for the three that are weak.
+    metal/mod.rs 1 and metal_quant.rs 1: the first compares the CPU fused path against a reference with tolerances 1e-4 and 1e-3 (C:src/metal/mod.rs:767 "1e-4", :810, :855) and also asserts only that shader sources contain strings (:866-867 ".contains"), which says the embedded source text has a name in it, not that the kernel runs. The second returns early without Metal (C:src/metal_quant.rs:480 "return; // Skip only if running on a headless") and so passes vacuously on a machine without a device; with a device it uses tolerances 1e-3 (:537) and 1e-2 (:593, :654).
+    tokenizer.rs test at :330-372: returns early printing a SKIP line when the model file is absent (hard-coded user home path at :361) and so passes without testing; observed in the run (the SKIP line printed). The other two tokenizer tests are real. Finding H28.
+    lib.rs 3 tests: they pass (Appendix A output); they exercise qualify_token_parity (C:src/lib.rs:265 "pub fn qualify_token_parity(baseline: &[u32],") and the gate; P1 shows what the gate does and does not refuse.
+
+  Integration tests (C:tests/), all nine #[ignore] and all needing weights, and Python reference tensors in C:tests/data:
+    qwen_expert_matvec.rs (44 lines): 1 test, ignored "loads real Qwen3.6 weights (multi-GB reads)" (C:tests/qwen_expert_matvec.rs:16 "[ignore ="). Asserts numeric agreement. Real when run; not run.
+    qwen_greedy_parity.rs (38 lines): 1 test (C:tests/qwen_greedy_parity.rs:22 "greedy_continuation_matches_reference"); prefill five prompt ids, then eight decode steps, compared with assert_eq against recorded reference ids (:37 "greedy ids diverge from the reference"). The reference is a bf16 mlx_lm run (:1-2). It decodes with the correct positions (:30-35), which generate.rs does not (finding H15). Real when run; not run (no weights).
+    qwen_layer0_oracle.rs (81 lines): 1 test, ignored with a stated reason: "superseded by tests/qwen_layer_local.rs: cumulative bf16 drift, not a layer defect (fails at layer 29, 2.15%)" (C:tests/qwen_layer0_oracle.rs:65 "[ignore ="). A test whose own ignore reason records that it fails.
+    qwen_layer31_attn_probe.rs (73 lines): 2 tests ignored; qwen_layer31_split.rs (109 lines): 3 tests ignored, one of them "documented unattainable: element-wise bf16 step fails (1360/2048 over one step)" (C:tests/qwen_layer31_split.rs:79 "[ignore ="). These are diagnostics of one layer; asserts present (grep: 2 and 4).
+    qwen_layer_local.rs (76 lines): 1 test, each layer is run from the reference's own input and compared by relative L2 with a gate (C:tests/qwen_layer_local.rs:47 "each_layer_matches_reference_given_reference_input"); layers 31 and 35 are excluded by a named list with stated reasons (:23 "DOCUMENTED_EXCEPTIONS"). The exclusion for layer 35 is "router tie: 8th/9th expert scores equal at bf16 precision"  (C:tests/qwen_layer_local.rs:25 "router tie: 8th/9th expert scores"): a discrete routing choice differing from the reference. Real when run; not run. The gate is a relative L2 error of 1e-2 (C:tests/qwen_layer_local.rs:17 "LOCAL_REL_L2_GATE: f32 = 1e-2"), applied to the worst non-excepted layer (:70).
+    All six use a default model path under a hard-coded home directory (C:tests/qwen_greedy_parity.rs:15 "/Users/stewartbarteau"), overridable by QWEN_MODEL_DIR. The Python scripts that make the reference tensors (C:tests/ref_hidden_dump.py and four others) need mlx_lm and a hard-coded path (read).
+    Gap that matters for HyperCore: no test runs a full forward offline on a small synthetic model, so no test of the forward pass can run in CI without the model weights (derived from the list). No test of K/V identity refusal exists (grep over tests and in-source tests; run P5 and P11 are the first executions of those paths).
+
+  Binaries that act as smoke tests and have no assertions (grep for assert, panic and exit over them: no hits):
+    C:src/bin/smoke_exact_wire.rs (85 lines): "Real local hardware probe for the binary exact-forward endpoint" (:1); prints. C:src/bin/smoke_token_wire.rs (152): same kind. C:src/bin/glimmer_exact_smoke.rs (98): computes an uninterrupted continuation and a resumed one from a cloned cache and compares them (:65-67); model path hard-coded (:8); needs the machine and weights.
+    The resume-equals-uninterrupted check is the experiment closest to what HyperCore must guarantee, and its outcome is printed, not asserted, and not reproduced here (no weights). Label: read.
+
+  Benches (3 [[bench]] targets, harness = false, C:Cargo.toml:19-29 "harness = false"): all timing prints, no assertion (grep: none).
+    kuramoto_opt.rs (38 lines): CPU all-pairs against mean-field Kuramoto and fused against sequential phase evolution. kuramoto_gpu.rs (135): requires macOS for the whole body (:20 "#[cfg(not(target_os"). kuramoto_fusedk.rs (53): reads kuramoto_fused_tg.metal (:14). None concerns the transformer.
+    src/bin/bench_geometric.rs (21): 100 atoms all written at the same origin point (:13-15), so it measures a degenerate case. src/bin/bench_glimmer_lm_head.rs (118): uses a sine-generated hidden state (:113 "deterministic synthetic hidden state") and checks repeat equality with tolerance 1e-5. It measures the lm_head GEMV, which is the one bench that touches the model; it needs weights and Metal.
+    No bench reports bytes read per token or tokens per second end to end. K-E1 to K-E6 of ONE_MIND have no counterpart here (derived).
+
+==================================================================================================
+9. FINDINGS
+==================================================================================================
+Format: ID  severity  DISPOSITION (gate)   label, run Pn   one-line statement; then the evidence. "gate" names the ONE_MIND rule that the finding blocks or bears on. Grouped by theme; the order inside a group is by severity.
+
+--- Identity (D13, section 5) ---------------------------------------------------------------------------------------------------
+
+H1  S1  BLOCKS (D13)   read, run P5   The continuation routes accept K/V pages that carry no identity beyond their shape.
+    C:src/native_pages_wire.rs:309-334 "|| req.continuation_ids.len() > MAX_CONTINUE_IDS" encode_continue_request writes the magic, six u32 counts, the page floats and the continuation ids; there is no digest field. The server's only check is shape: C:src/bin/serve_glimmer.rs:301 "return Err(" and :414 return "page shape differs from loaded model" when layers, kv heads or head_dim differ.
+    Run P5: the encoded GCX2 request is 420 bytes for a small shape, equal to 4 + 6 x 4 + page bytes + 4 x ids; nothing else is in it. Consequence (derived): a page set produced by any model of the same shape is accepted and decoded against, and the receipt of the reply then covers a mixture. ONE_MIND (O:ONE_MIND.md:415 "From CoreLM to a persistent HyperCore.** The") requires refusal for any other tuple.
+    Disposition BLOCKS: HyperCore cannot claim K/V reuse until every page entering a decode step is checked against the identity of the model it enters.
+
+H2  S1  BLOCKS (D13)   read, run P11   The in-memory cache and its digest have no model or element-type field.
+    C:src/exact_kv.rs:15-20 "pub struct ExactKvCache {" (struct ExactKvCache: keys and values as vectors of f32, layer counts, no identity). C:src/native_exact_wire.rs:169-197 "let mut roster = Vec::with_capacity(32 + layers" exact_kv_digest hashes layers, kv_heads, tokens and every page, under "glimmer-exact-kv-v1" (:177); no model digest, no tokenizer digest, no dtype in the preimage.
+    Run P11: two caches filled with the same numbers produce the same digest under "model A" and "model B". The digest therefore proves that the numbers are the same, not that they belong to the model that is about to read them. Same disposition as H1.
+
+H3  S1  BLOCKS (D13)   read, run P4   The weights digest exists only for one model and one shard layout.
+    C:src/artifact_digest.rs:61-67 "for name in [" lists five file names; any other layout is an error (run P4: a two-shard directory fails with "No such file or directory"). The Qwen server never builds an ArtifactDigest and its only digest is of tokenizer.json (C:src/bin/serve_qwen.rs:139-141 "let tok_bytes = std::fs::read(model_dir.join("). So the model with the recurrent layers, the one HyperCore most needs a state identity for, has no weights digest at all.
+    Disposition BLOCKS until the digest is computed over the stored tensors of whatever model is attached (10(b)).
+
+H4  S1  DOES NOT CROSS (section 0.4)   read, run P1, P13   The "immune gate" and the fingerprints assert nothing about weights.
+    C:src/lib.rs:3-5 "every forward pass in `Engine`, `GlimmerModel`," claims every forward pass needs a verified permit. verify_permit_and_loss (:135-155) checks the quarantine flag, a fingerprint equality and "input_dimensions == 0" (:140, :143, :147) and never the sequence or chain value (run P1: an old permit verifies after a newer one, one permit verifies twice, a fresh gate accepts a permit numbered 2).
+    The fingerprint compared is computed by the caller of the gate from the same object: Engine passes the gate's own pinned value back (C:src/lib.rs:193 "gate.pinned_weight_fingerprint"); Glimmer's forward computes a structural FNV over shard count, tensor count, bits and group size (C:src/glimmer_model.rs:659-667 "pub fn structural_fingerprint(&self) -> u64 {"); Qwen's is hidden_size shifted left 32 bits OR the layer count (C:src/qwen_forward.rs:74 "(config.hidden_size as u64) << 32"; again at :442).
+    Run P13: two different weight byte sets gave the same fingerprint 0xd0a6b64c6729a775. A compliance mechanism whose pass condition cannot fail is a false assurance, which ONE_MIND section 0.4 forbids. Disposition DOES NOT CROSS; the real check is the hash of weights at attach (10(b)).
+
+H5  S2  FIX   read, run P4   The identity inputs are raw bytes of config.json and tokenizer.json, with no typed geometry, no element type and no numeric profile.
+    Section 5.1. Run P4: a whitespace-only change to config.json changes the composite; tokenizer_config.json and another sidecar file do not. The GLIMMER_BF16_EMBED_ABLATION switch (C:src/glimmer_forward.rs:204 "let bf16_ablation = std::env::var(") and the Metal against CPU choice change numbers and are in no digest. Fix: typed geometry record and numeric profile id inside the identity (10(b)).
+
+H6  S2  FIX   read   Three different identities in one process, and two of the receipt formats bind none.
+    "Seat" (C:src/bin/serve_glimmer.rs:79-86 "fn seat_identity(model_dir: &PathBuf) ->", config and tokenizer, no weights), ArtifactDigest (:680) and the structural fingerprint (H4). The JSON receipt hashes ids and a logits digest only (C:src/bin/serve_glimmer.rs:159-169 "data.extend_from_slice(logits_digest.as_bytes())") and the Qwen receipt hashes request and ids only (C:src/bin/serve_qwen.rs:77-88 "fn encode_complete(request: &[u8], out: &[u32])"); only the binary exact route carries the artifact digests under its receipt (C:src/native_exact_wire.rs:215-224 "bytes.extend_from_slice(&artifact.tokenizer);").
+
+H7  S2  FIX (D13)   read   The globalmind identity takes model_digest from the caller, and Source A has two incompatible model digests.
+    G:src/kv_identity.rs:14 "pub model_digest: Digest" is never computed in that file; the test passes core_lm's composite (G:tests/glimmer_server_kv_restart.rs:347 "artifact.composite"). The manifest roster digest includes the artifact path (G:src/manifest.rs:164 "artifact.path") and is what the trace path uses (G:src/bin/globalmind_stage.rs:147 "model_digest: model.roster_digest.clone(),"). No code maps one to the other (derived: grep). Fix: one digest function, owned by the model core, whose result the store only compares.
+
+--- Receipts and replay (section 6) --------------------------------------------------------------------------------------------
+
+H8  S1  BLOCKS (K-R3, K-R8)   read, run P1, P10   There is no step receipt and no request receipt that records what the forward pass did.
+    Section 6.1 to 6.3: request receipts are SHA-256 of request and response bytes, unchained, unsigned, covering final logits only (C:src/native_exact_wire.rs:224 "bytes.extend_from_slice(&sha256(&bound));"); backend::Receipt covers the Kuramoto kernel only and says "NOT cryptographic" (C:src/backend.rs:20 "FNV-1a over the raw buffers (NOT cryptographic"; run P10); the gate's sequence is not checked (run P1).
+    Nothing records a kernel choice (K-R3), bytes read or time per kernel (K-R8), pages read, state digests, or store calls. Disposition BLOCKS: this is the main missing object (10(c)).
+
+H9  S2  BLOCKS (K-R4)   read   Nothing in Source A replays decode steps.
+    G:src/replay/mod.rs:1-6 "immutable walk artifact ([`artifact`]) plus a" replays admitted distillation trajectories; it does not call core_lm. The 1,000-step zero-compile replay of K-R4 and the zero-store-call count of T-P1 (R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md) have no code here to start from. The claimed bit-exact 52-layer continuation (G:EXACT-GLIMMER-KV-DESIGN.md) cannot be confirmed, its evidence files being absent (Section "SOURCE TESTS", item 3). Disposition BLOCKS.
+
+--- Engine: persistence, per-token cost, fallbacks (sections 2 and 3) ----------------------------------------------------------
+
+H10  S1  BLOCKS (K-R4, K-R5)   read, derived   Each token rebuilds objects that K-R4 and K-R5 require to be resident.
+    Per projection call: two new Metal buffers (C:src/metal_quant.rs:405-413 "new_buffer_with_data", "new_buffer"), a new command buffer and encoder (:415 "new_command_buffer"), one dispatch, commit and a blocking wait (:445-446 "cmd_buf.commit()", "wait_until_completed"). The header counts 365 calls per token (:6 "365"), i.e. 365 synchronous command buffers per token for Glimmer (derived: 52 x 7 + 1).
+    Per layer the Qwen path builds weight names with format! on every token (C:src/qwen_forward.rs:88 "format!(", :114 "format!") and looks them up in a map. The Metal pipeline states are built when the model is created (MSL compiled at run time, C:src/metal_quant.rs:60-66 ".new_library_with_source(msl_source, &options)"), which is warm-up, but nothing counts compiles, so K-R4's counter has nothing to read.
+    Weight buffers are cached by (pointer, length) of the mapped slice (C:src/metal_quant.rs:54 "buffer_cache: Mutex<HashMap<(usize, usize),", :115) with a cap of 4096 entries (:143 "guard.len() < 4096"): beyond the cap a tensor is re-wrapped or copied on every call (derived; if each call caches its weight, scale and bias buffers, Glimmer needs about 3 x 365 = 1,095 entries, below the cap; Qwen's expert tensors not determined). Whether a given weight tensor is no-copy depends on 16 KB alignment of its address and length (:123-126), so some may be copied once at load (measurement M1).
+    The cost of all of this per token on Apple hardware is not determined here (no Apple hardware); measurement M4.
+
+H11  S1  FIX   read   Silent defaults that make a wrong configuration look valid.
+    C:src/model_config.rs:85 "_ => LayerType::LinearAttention," maps any unknown layer type to LinearAttention; :90 turns an unparsable eos id into 0; :110-111 hard-codes rope_theta 10,000,000 and partial_rotary_factor 0.25 for Qwen (and the struct that would carry them is marked dead, :61); C:src/qwen_model.rs:204 ".unwrap_or(4);" takes 4 bits when a tensor has no entry; C:src/metal_quant.rs:313 "_ => 0," maps an unknown scale dtype string to F32 code 0.
+    Each can produce a model that runs and returns plausible-looking wrong numbers. ONE_MIND K-R6 and section 3.4.3 require a refusal that names the missing item. Fix: typed config with exhaustive parse; no defaults.
+
+H12  S2  FIX (K-R6)   read   Metal to CPU switches are silent and conditions are scattered.
+    C:src/qwen_model.rs:174 "MetalQuantGemm::new(MSL_SOURCE).ok()" drops the error that says why no GPU; :383-389 "if let Ok(out) = res {" falls through to the CPU path on any Metal error with no message; C:src/glimmer_model.rs:559 "eprintln!(" prints "falling back to CPU" to stderr only; the Glimmer skip conditions at :484 and :501 (dtype pre-check, 4-byte alignment) return None without reporting. Which path ran is in no receipt.
+    Fix: the registry (K-R1) names the variant; absence is a typed refusal.
+
+H13  S1  DOES NOT CROSS (section 0.4)   read, derived   The default Glimmer JSON route uses a retrieval-based approximation of attention under the same identity as the exact path.
+    C:src/bin/serve_glimmer.rs:127 ".forward(input_ids[pos], pos)", :139 call forward (the geometric path), while the binary routes call forward_with_backend with ExactKvCache (:215, :264, :316 and others). The geometric path retrieves at most 512 atoms per query head by Lorentz inner product (C:src/glimmer_forward.rs:352 "let top_k = 512.min(n_atoms).max(1)") and softmaxes over them (:384-385), so beyond 512 tokens attention covers a subset; and for 512 or fewer it sums in retrieval order, not position order, so it is not bit-equal to the exact path (derived).
+    Both routes return the same artifact digests and the same kind of receipt; a reader of a receipt cannot tell which attention produced it. Disposition DOES NOT CROSS for the geometric path; whether it changes tokens beyond 512 tokens is not determined (measurement M9).
+
+H14  S3  FIX   read   Qwen contradicts its own header.
+    C:src/qwen_forward.rs:5 "There are NO k_cache / v_cache tensors in this" says there are "NO k_cache / v_cache tensors" while the struct holds `pub kv: Vec<KvLayerCache>` (:53) and the K/V cache is the path actually used (:485-488); geo_maps are allocated and reset but not read (:46, :65-67, :450-452).
+
+H15  S2  FIX   derived   The Qwen command-line generator feeds the wrong token and then fails.
+    C:src/bin/generate.rs:34-36 "let logits = model.forward(tokens[pos], pos)?;" prefill positions 0..n; the loop feeds `*tokens.last()` at position tokens.len() + i (:42-45), i.e. the last prompt token again at position n, and pushes the new token afterwards (:59), so the next iteration feeds the previous output at position n + 2 while the cache has n + 1 entries. C:src/qwen_forward.rs:148-149 "return Err(ModelError::MissingWeight(format!(" returns an error (variant MissingWeight, "non-contiguous position") when positions are not contiguous. Not executed (needs weights). The tested path, C:tests/qwen_greedy_parity.rs:30-35 "logits = model.forward(next, pos).expect(", uses the correct positions, so the test does not cover the binary.
+
+H16  S2  BLOCKS (K-R5)   read   Qwen's K/V and recurrent state are plain growable vectors with no export, no identity and no snapshot.
+    C:src/qwen_forward.rs:485-488 "pub struct KvLayerCache {" KvLayerCache holds two Vec<f32>; reset_memory clears everything (:450-460); linear-attention state is created fresh by new_linear_state. The server is stateless per request (C:src/bin/serve_qwen.rs:10 "stateless"). There is no way to save or restore a state, so persistence across requests, the purpose of HyperCore, has no starting point for models with recurrent layers. Disposition BLOCKS for those models.
+
+H17  S2  BLOCKS (K-R8)   read   No kernel reports bytes read.
+    Section 6.5. BYTES_SAVED_FROM_HEAP_ALLOC counts a matrix that was not built (C:src/metal/mod.rs:532 "rows * cols * 4"); GEMV_NS and GEMV_CALLS are process-wide atomics read once and printed (C:src/metal_quant.rs:458-464 "(calls, total nanoseconds inside quantized GEMV"; C:src/bin/serve_glimmer.rs:603-618 "permit_ns as f64 / 1e9, attn_ns as f64 / 1e9,"). Neither is per step, and neither is a byte count of what the kernel read.
+
+H18  S2  FIX   read, run P14   Results depend on the platform math library and on the BLAS in use.
+    C:src/metal/mod.rs:82-105 "if rows <= i32::MAX as usize && cols <=" uses Accelerate cblas_sgemv on macOS and an unrolled loop elsewhere (:116 "dot_f32_unrolled8"). Run P14: for n = 4096 the unrolled loop gave 2.208149e1 and the sequential loop 2.2081503e1 (reference in f64 2.208149191492204e1), not bit equal. The exp, tanh and powf calls use the platform libm (C:src/exact_kv.rs:163 "*score = (*score - max_score).exp();"; C:src/glimmer_forward.rs:544 "*v = cap * (*v * mult / cap).tanh();"; C:src/qwen_forward.rs:496 "let freq = theta.powf(-(2.0 * i as f32) / rot"). Replays are valid only on the machine class that recorded them (Section 3.4). Fix: the numeric profile is a field of identity and of every step receipt.
+
+H19  S2  FIX   read, run P7   NaN is neither refused nor handled.
+    run P7: argmax([1,NaN,3,2]) = 2 and argmax([NaN,1,3,2]) = 0, i.e. the result depends on NaN position; top_k_indices([1,NaN,3,2], 2) = [0, 1], which omits the two largest scores (indices 2 and 3). C:src/ops.rs:118 "unwrap_or(std::cmp::Ordering::Equal)"; the router calls it (C:src/qwen_forward.rs:236 "let top_experts = top_k_indices(&gate_probs,"). Fix: a non-finite logit or router score ends the step with a typed refusal.
+
+H20  S3  FIX   read, run P8   Tokenizer decode drops unknown ids and invalid bytes without saying so.
+    C:src/tokenizer.rs:298-306 "pub fn decode(&self, ids: &[u32]) -> String {" filter_map over ids and characters, then from_utf8_lossy. Run P8: decode of [2, 9999, 0, 4000000000, 1] gave "abab" for a three-entry vocabulary, with no error. For receipts, ids are what count; the fix is a decode that refuses.
+
+H21  S3  FIX (section 3.2)   read   Stringly typed dtype crosses the kernel boundary ("U32", "BF16" as &str; C:src/metal/mod.rs:486-488 "pub fn qmatvec_fused_zero_copy(", C:src/metal_quant.rs:166 "scale_dtype: &str,"); unknown values map to F32 (H11).
+
+H22  S2  BLOCKS (K-R2)   read   There is no M-row kernel anywhere, so the row-invariance rule has nothing to hold.
+    Every GEMV takes one x vector (C:src/metal_quant.rs:156 "pub fn q4_gemv(" q4_gemv, :251 q5_gemv_bytes; CPU C:src/metal/mod.rs:486 "pub fn qmatvec_fused_zero_copy(" qmatvec_fused_zero_copy). K-R2 wants rows up to 32 in one pass with row r bitwise equal to row r alone; verify (L drafted rows) is implemented as L sequential forwards (C:src/bin/serve_glimmer.rs:377 "forward_with_backend(request.draft_ids[step]"). The CPU single-row path is row-invariant by construction (run P6: per-row calls equal the full call bitwise; threads 1 and 4 equal); the GPU kernels were not measured (M2, M7).
+
+--- Non-standard parts and synthetic code (section 7) ---------------------------------------------------------------------------
+
+H23  S1  DOES NOT CROSS (section 0.4)   read, run P2   The "bridge loss report" is mostly constants, with a floor and a branch built for a unit test.
+    Section 7, bridge.rs: C:src/geometry/bridge.rs:162-169 "retained_5d_energy_ratio_q32: Q32_31::ONE," (retained_3d floored at 0.25, retained_5d ONE, discarded ZERO, rope integrity ONE), C:src/geometry/bridge.rs:118 "if d == 4 && (key[3] - 100.0).abs() < 1e-4 {" the test-shaped branch returning constants (:130-137). Run P2: over 100 keys of four dimensions one distinct tuple; a key with all energy outside the first three coordinates reports retained_3d 0.250000.
+    The gate treats the report as a measurement. A passing check on a number that is not measured is the false PASS pattern of the previous audits.
+
+H24  S2  DOES NOT CROSS (section 0.4)   read, run P3   ProjectionHead and Engine return chosen answers.
+    C:src/projection.rs:19-24 ".unwrap_or_else(|| (index as f64).sin())" weight() is sin(index); :37 the vocabulary range is hard-coded; :51-53 project_manual returns its target. Run P3: ProjectionHead::new(4) has no weights and project() returns a stride id; project_manual(atom, 31337) = 31337. Engine (C:src/lib.rs:175 "Bind each question to its answer in geometric", :186) binds questions to seeded answers. Neither is on the serving path.
+
+H25  S2  DOES NOT CROSS   read, run P9   The geometric cache evicts by distance from the origin, not by age or use.
+    C:src/cache/geometric.rs:225-241 "pub fn evict(&mut self) -> Option<AtomId> {". Run P9: the older near-origin atom stayed alive and the newer far one was evicted. With attention built on this memory (H13) the context that is dropped is decided by geometry. Not applicable to a dense page pool.
+
+H26  S2  DOES NOT CROSS   read   Two files the server depends on are reconstructions after a loss, not originals.
+    C:src/bin/serve_glimmer.rs:1-10 "(native_mtp.rs, stream_wire::Frame layout), and" and C:src/amst.rs:11-13 "This is a reconstruction, 2026-11-03, after the" say the original serve_glimmer.rs, amst.rs and sha256.rs were lost and rebuilt. The rebuilt sha256 matches the sha2 crate on every input tried (run P12), which settles that file; the AMST frames are "parser-compatible, not claimed byte-identical" to a parser that is not in this tree (not determined).
+
+H27  S3  DOES NOT CROSS   read   Dead or unreferenced code, and a README that describes code the crate does not contain.
+    No Rust reference: quant_gemv_opt.metal, tpe_coherence*.metal, tpe_phase.metal, q32_cordic.metal, sin_lut_4096.inc (Section 1). backend::kuramoto_step has no caller (C:src/backend.rs:109 "pub fn kuramoto_step("); ops::matvec and ops::apply_rope have none; projection.rs is held only by Engine. C:src/README.md:55 "Tier 0 scheduler" names a scheduler that the crate does not contain.
+
+--- Tests, build, hygiene -------------------------------------------------------------------------------------------------------
+
+H28  S2  FIX   read   Tests that pass without testing, and tests whose name or reason does not match.
+    Tokenizer SKIP when a file is absent (C:src/tokenizer.rs:361 "Muse-Glimmer-q4km-gs128-MLX"; observed in the run); metal_quant test returns early without Metal (C:src/metal_quant.rs:480 "return; // Skip only if running on a headless"); shader tests that only check `.contains` (C:src/metal/mod.rs:866-867 "assert!(KURAMOTO_METAL_KERNEL_SOURCE.contains("); the torus test named "bit_exact" asserts a difference of at most one unit (C:src/geometry/torus.rs:404 "patch03_meanfield_matches_allpairs_bit_exact", :420 "maxd <= 1"); nine integration tests ignored, one with its own reason "fails at layer 29" (C:tests/qwen_layer0_oracle.rs:65 "[ignore ="); no forward pass runs without the model weights; no test of identity refusal.
+
+H29  S2  FIX   read   The crate does not build on Linux.
+    Section "SOURCE TESTS", item 1 (E0455, exit 101, zero tests run). The Apple-only dependency is unconditional (C:Cargo.toml:13 "metal ="). A model core that is to be tested in CI and on a Mac needs the device layer behind a trait with a typed no-device arm.
+
+H30  S3  FIX   hypothesis   The Q4 GPU kernel recomputes the activation group sum for every output row and re-reads scale and bias per word.
+    C:src/quant_gemv.metal:169 "x_sum" is computed inside the per-row, per-word loop. If this is the cost it looks like, sharing the sum across the rows of a threadgroup would remove work with no change to the values (not shown: the order of float additions may change the bits). Measurement M14 settles whether it matters.
+
+H31  S3  FIX   read, run P15   The exact path pays for a geometric bridge it does not use.
+    C:src/glimmer_forward.rs:324 "let (_, _, loss) =" calls f32_to_atom_address once per layer per token only to produce a loss report for the gate. Run P15 (x86_64, release): 24.49 us per call, 1273.3 us per token over 52 layers. M-series cost not determined (M5).
+
+H32  S2  FIX   read   Sessions live only in process memory and have unclear failure behaviour.
+    C:src/bin/serve_glimmer.rs:480-498 "fn insert(&mut self, cache: ExactKvCache) ->" holds a map with CAP 64 (:487) and drops the oldest on insert (:490-491), with ids from a counter (:493 "self.next += 1"). session_turn mutates the stored cache in place (:571-625), so an error mid-turn leaves it partly advanced (derived). A fork replies with logits [0.0] (:563 "&[0.0]"). The server accepts one connection at a time (:699 "listener.incoming()"). Nothing is written to disk by core_lm; persistence exists only in globalmind through SurrealDB over a hand-written HTTP client (G:src/store.rs:1626 "TcpStream::connect").
+
+H33  S3  FIX   read   Documents cite evidence that is not in the tree (Section "SOURCE TESTS", item 3).
+
+H34  S3  DOES NOT CROSS   read   vendor/block is a patched copy of crates.io block 0.1.6 and the reason for the patch is not recorded.
+    Differences from the registry copy: edition = "2015" added, an extern "C" ABI qualifier on eleven functions and a repr(C) struct replacing an empty enum (Section 1 vendor paragraph); wired in by C:Cargo.toml:16-17 "[patch.crates-io]". Not needed unless the metal crate is; the source does not say why it was patched (not determined).
+
+H35  S3  FIX   read   Error values are strings or the wrong variant. C:src/qwen_forward.rs:148-149 "return Err(ModelError::MissingWeight(format!(" reports a position gap as ModelError::MissingWeight; the wire modules and ArtifactDigest return String errors. Typed errors are required by ONE_MIND section 3.2 and by K-R6.
+
+--- Items checked and found clean (so the certifier need not search) -----------------------------------------------------------
+
+C1  C:src/sha256.rs equals the sha2 crate on lengths 0 to 599 and on 1 MiB (run P12); known-answer tests pass (3).
+C2  The wire modules bound every count, check finite floats, check exact lengths, and reject tampered receipts; their tests assert those outcomes and pass (Section 4).
+C3  The CPU quantized matvec gives the same bits for one thread and four, for repeat calls, and for row-at-a-time calls (run P6, sha256 3a396a2d3759089f146abd1c505c681adc77afd3e6df2e85d0b07c0ba136f834 on both). Label: read, run P6.
+C4  ExactKvCache refuses a position gap or duplicate with an error (run P11: "exact K/V position gap or duplicate"; C:src/exact_kv.rs:122-123 "position").
+C5  The Metal path builds no dequantized weight matrix: the kernels read packed words with scale and bias (C:src/quant_gemv.metal:55 "kernel void q5_gemv(", :110, :199, :304 kernel entries) and the buffers hold the stored bytes (Section 2.4).
+C6  Retrieval order in the geometric map is deterministic: sort by inner product with id as tie-break (C:src/cache/geometric.rs:264-270 "let dist = LorentzVector::inner_product(&q_eff,"). Wall-clock time enters only the audit log (:213, :235) and is not read back into numeric output.
+C7  ArtifactDigest changes when any byte of the five weight files, config.json or tokenizer.json changes, and its composite is checked against its parts (run P4).
+C8  Both servers refuse a non-loopback bind address (C:src/bin/serve_glimmer.rs:667 "if host !=").
+C9  Reads of mapped tensors check 4-byte alignment before reinterpreting bytes as u32 (C:src/glimmer_model.rs:501 "is_multiple_of(4)"; C:src/qwen_model.rs:337 "% 4 == 0"); the mmap itself is unsafe at C:src/safetensors.rs:66 "let mmap = unsafe {". Ten unsafe sites in six files in total (grep: backend.rs 1, glimmer_model.rs 3, metal_quant.rs 2, qwen_model.rs 1, safetensors.rs 1, metal/mod.rs 2); no other site was read for soundness (not determined).
+
+==================================================================================================
+10. WHAT A PERSISTENT HYPERCORE WITH RECEIPTS NEEDS
+==================================================================================================
+  This section is derived from Sections 2 to 9 and from O:ONE_MIND.md:402-415 "| K-R6 | A band with no registered variant is a" (K-R1 to K-R8 and the paragraph "From CoreLM to a persistent HyperCore"). It is a requirement list, not a design: it names objects, fields and measurements, and contains no code. Items that depend on what the audit could not see are marked "not determined".
+  Naming note (read): Source B calls the embedded store, not the model core, "HyperCore" (R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md:7 "HyperCore and the multimodel mind are embedded SurrealDB instances"), while ONE_MIND uses the word for the persistent model core. The two uses must not be merged when the requirements are cited.
+
+10(a) Objects that persist, and who owns each
+  What core_lm persists today: nothing across process lifetime (Section 2.2). The list below is what HyperCore must own for the life of the process, with the owner in the sense of K-R5 (the engine, not a request, not a store).
+   1. Weight mapping and resident quantized buffers: one per attached model identity. Created once at attach, never dequantized as a whole, released only at detach. Owner: engine. Today: a map plus a (pointer, length) buffer cache that can be capped (H10).
+   2. Identity record: the tuple of 10(b), computed from bytes at attach, immutable afterwards, referenced by every other object below. Owner: engine. Today: computed in one server only, not carried by the objects (H1, H2).
+   3. Kernel registry and step programs: one built variant per (operation, band), warm before the first request, with a build counter. Owner: engine. Today: pipeline states built at load, selected by conditions in code (H12).
+   4. Activation and scratch buffers: sized by the largest band, bound by the step, never allocated per step. Owner: engine. Today: allocated per call (H10).
+   5. K/V page pool: fixed-size pages, each tagged with the identity record and a content digest, with pin and release by sessions; pages are the unit that is read by attention, written behind to the store and hydrated after a restart. Owner: engine. Today: one growable vector per layer and head (Section 2.5).
+   6. Recurrent state snapshots for layers that have state (gated-DeltaNet in Qwen): same tagging and digests as pages, taken at defined step boundaries. Owner: engine. Today: none (H16).
+   7. Session table: ids chosen by the engine, each a list of page references plus a state snapshot reference and the identity record; persisted behind, never on the decode path. Owner: engine. Today: a 64-entry in-memory map that evicts the oldest (H32).
+   8. Receipt log: append-only, chained, one entry per step and one per request, written by the engine's own code. Owner: engine. Today: none (H8).
+   9. Timeline counters: per kernel bytes read and time, per step store-call count, compile count and graph-build count. Owner: engine. Today: process-wide atomics (H17).
+  Not owned by the core: the store (writes behind, reads at hydration, zero calls per step; T-P1 at R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md), the tokenizer text edge (section 3.6 of ONE_MIND), the router that picks bands.
+
+10(b) The identity tuple: what must be hashed
+  Rule from O:ONE_MIND.md:415 "From CoreLM to a persistent HyperCore.** The": one (weights digest, tokenizer digest, layer geometry, element type); anything else is refused. The requirements below say what each part must cover, using Section 5 as the evidence for why.
+   Weights digest. Over the stored bytes the kernels read (the quantized tensors, their scales and biases, norms, embeddings), not over a file list tied to one shard layout (H3) and not over a path (H7). Two admissible forms, to be decided by measurement of cost and by review, not by this audit: (i) a roster of files by name and byte hash as core_lm does (C:src/artifact_digest.rs:59-71 "roster.update(file_digest(&dir.join(name))?);"), generalised to the files the model's index names; (ii) a roster of tensors by name, dtype, shape and byte hash, which survives re-sharding. Either way: domain-separated, length-prefixed, streamed, recomputed at attach and not accepted from a caller.
+   Tokenizer digest. tokenizer.json bytes plus the added-token and special-token tables and the chat template wherever they live (core_lm covers only tokenizer.json, run P4). Whether a model keeps its template inside tokenizer.json is not determined for the models in scope.
+   Layer geometry. A typed record, not JSON bytes: layer count; per-layer kind (full attention, sliding attention with window, linear/recurrent, feed-forward dense or expert gather with expert count and top-k); hidden size; query heads, kv heads, head_dim; vocabulary size; norm epsilon; RoPE kind, base, rotary fraction and scaling; logit soft cap; tying of embedding and head. Hashed from its canonical encoding; the record is stored next to the digest so a refusal can name the field that differs (K-R6 style). Counts alone (as in G:src/kv_identity.rs:23-25 "pub kv_head_count: u32,") are not enough: window and RoPE decide the numbers (Section 5.3).
+   Element type. K/V element type; activation and accumulation precision; weight format (bits, group size, mode, scale and bias element type); and a numeric profile id naming the kernel family and the math class (exact-reduction order, library exp and tanh class, Accelerate or plain loop). The profile belongs here because bit-exact replay holds only inside one profile (Section 3.4, H18); a page written under one profile and read under another is a different identity, not a conversion (rule at G:src/replay/mod.rs:8-9 "contract, runtime, or digest is a MISS (error),").
+   Adapter digest. Present as a field, with a fixed value meaning "none", following G:src/kv_identity.rs:583 "pub adapter_digest", since ONE_MIND's own tuple will need it when a LoRA is attached.
+   Combination. One digest over the above with a domain string and length-prefixed fields, plus the four component digests kept individually so that a refusal can say which part differs. No component is accepted from a client.
+   Where it must be checked (not only computed): at attach, at page hydration, on every continue and fork request, and at snapshot restore (H1, H2). The page digest preimage must contain the identity digest (R:docs/RT_B1_SSD_KV_TIER.md:13 "| `<hash>.rtkv` | K/V of every attention layer" states the same for its page digest: model, layout, hash, parent, index, tokens, salt).
+
+10(c) Receipts: typed field lists
+  Principle (derived): split every receipt into a deterministic part, which is hashed into the chain and is what replay re-computes, and a measured part (times), which is recorded next to it but not in the chained preimage, so a replay can be compared on the first without being failed by the second. Bytes read are deterministic for a given program and belong in the first part.
+  Step receipt (one per forward pass; a pass carries 1 to 32 rows, K-R2):
+    identity_digest            32 bytes   the record of 10(b)
+    request_id                 u64        engine-assigned
+    step_index                 u32        count, from 0 within the request
+    phase                      enum       prefill chunk, decode, verify
+    rows                       u16        count of rows in this pass
+    position_start             u32        token position of row 0
+    input_token_ids            u32 x rows token ids as given
+    output_token_ids           u32 x rows ids chosen, or none for prefill rows whose output is unused
+    sampling_rule_id           u16        the rule, including the tie rule for equal logits (today: first maximum, C:src/ops.rs:122-135 "for (i, &v) in x.iter().enumerate().skip(1) {")
+    band_id                    u16        row band and context band chosen (K-R3)
+    kernel_launches            list, one entry per launch:
+        operation_id           u16        registry operation
+        variant_id             u16        registry variant chosen (K-R3)
+        layer_index            u16
+        rows                   u16
+        bytes_read             u64 bytes  weights and scales read by this launch (K-R8)
+        bytes_written          u64 bytes
+        gpu_time_ns            u64 ns     measured part
+        encode_time_ns         u64 ns     measured part
+    weight_bytes_read_total    u64 bytes  sum over launches
+    kv_pages_read              list of (page_id u64, page_digest 32 bytes) or one digest over that list plus a count u32
+    kv_pages_appended          list of (page_id u64, page_digest 32 bytes)
+    state_digest_after         32 bytes   recurrent state after the step, absent when the model has none
+    logits_digest              32 bytes   over the final logits of every row (core_lm covers the last row only, H8)
+    store_calls                u32 count  must be 0 on the decode path
+    compiles                   u32 count  must be 0 after warm-up (K-R4)
+    graph_builds               u32 count  must be 0 after warm-up (K-R4)
+    refusal                    enum + u16 operation_id or none   the typed hole if the step was refused (K-R6)
+    previous_step_digest       32 bytes   the chain link; the first step links to the request's opening digest
+    step_digest                32 bytes   over every deterministic field above
+    wall_time_ns               u64 ns     measured part
+  Request receipt (one per request):
+    identity_digest            32 bytes
+    request_digest             32 bytes   over prompt ids, sampling rule, limits and the page references used
+    prompt_token_count         u32 count
+    sampling_rule_id           u16
+    token_budget               u32 count; time_budget_ms u32 ms
+    pages_restored             list of (page_id u64, page_digest 32 bytes), each verified against the identity before first use
+    pages_published            list of (page_id u64, page_digest 32 bytes), the write-behind set
+    state_snapshots_restored   list of digests, and state_snapshots_published
+    step_count                 u32 count
+    first_step_digest and last_step_digest   32 bytes each
+    output_token_ids_digest    32 bytes; output_token_count u32
+    stop_reason                enum: end token, budget, time, refusal
+    weight_bytes_read_total    u64 bytes; kv_bytes_read_total u64 bytes
+    store_calls_total          u32 count (decode path); compiles_total, graph_builds_total u32 count
+    refusals                   list of typed holes, may be empty
+    previous_request_digest    32 bytes   chain across requests of one session
+    request_receipt_digest     32 bytes
+    total_wall_time_ns         u64 ns     measured part
+  Derived metrics, computed and not stored as authority: bytes read per output token = weight_bytes_read_total / output_token_count (K-R8's purpose). Replay verdict: a replay under the same identity and numeric profile must reproduce every deterministic field; under another profile it is refused, not compared (10(b)).
+  What a reader needs to replay a request: the identity record, the request digest's inputs (prompt ids, sampling rule, limits), the pages and snapshots named by digest, and the registry that maps variant ids to programs. Nothing in this list is available from core_lm's receipts today (Section 6).
+  Authenticity: whether the receipt log needs a signature (a keyed MAC or an asymmetric signature) or only a chain is not decided by the source; core_lm's receipts are unkeyed (Section 6.1). Not determined here; it is a question for the owner of the receipt crate.
+
+10(d) Module by module: PORT, REBUILD, REFERENCE, DOES NOT CROSS
+  Vocabulary of O:ONE_MIND.md section 4: PORT = take the code after review; REBUILD = same job, new code against the typed IR; REFERENCE = read as a specification or oracle, not copied; DOES NOT CROSS = excluded. No module is marked PORT: none of the code is typed to the boundary of section 3.2 (strings for dtypes and errors, JSON on some routes, f32 and f64 transcendentals where Q32.31 is required), and nothing was reviewed independently (R15 is owed).
+    src/sha256.rs                REFERENCE   matches the sha2 crate (run P12); the receipt crate should use a reviewed digest implementation; the 3 known-answer tests are worth carrying as vectors.
+    src/artifact_digest.rs       REBUILD     keep the streaming, domain-separated, length-prefixed pattern; replace the five hard-coded names and the raw JSON hashing (H3, H5).
+    src/safetensors.rs           REFERENCE   an mmap reader with one unsafe call at :66; the format knowledge (header, data_start, dtype strings) is what carries over. Ownership of the map becomes the weights object of 10(a).1.
+    src/tokenizer.rs             REFERENCE   byte-level BPE behaviour as an oracle for ids; decode must refuse unknown ids (H20). Text edge, so not part of the core.
+    src/model_config.rs          REBUILD     typed geometry record with exhaustive parsing and no defaults (H11).
+    src/qwen_forward.rs, qwen_model.rs      REBUILD     functional reference for the layer structure and the MoE routing; the per-token name formatting, the String errors and the cache layout do not carry (H10, H16, H35). The reference tensors in tests/data are DATA after an I1 copy with manifest and a note of their provenance (Python scripts that need mlx_lm).
+    src/glimmer_forward.rs, glimmer_model.rs REBUILD     the exact path (forward_with_backend) is the reference; the geometric branch and the permit/gate do not cross (H4, H13).
+    src/exact_kv.rs              REBUILD     as the page pool with identity and digest per page (10(a).5); keep the contract: positions arrive contiguously, duplicates and gaps refuse (C4).
+    src/metal_quant.rs           REBUILD     persistent buffers and encoders, one command buffer per step, counters for bytes (H10, H17); the 16 KB no-copy rule and the dispatch shape (8 rows per threadgroup, 256 threads, C:src/metal_quant.rs:438-441 "let num_threadgroups = ((rows as u64) + 7) / 8;") are REFERENCE.
+    src/quant_gemv.metal         REFERENCE   the bit-unpacking and scale/bias arithmetic for 4, 5, 6 and generic widths and the scale dtype codes; the registry needs M-row, row-invariant variants that this file does not have (H22), so it is a starting point for kernel text and an oracle for results.
+    src/metal/mod.rs (CPU path)  REFERENCE   the plain-loop fused matvec is the CPU oracle (row-invariant, run P6); the Accelerate branch is not an oracle (H18). Its misleading name (it is CPU code) is a hazard when citing it.
+    src/native_*_wire.rs         REFERENCE   framing discipline (magic, bounded counts, finite checks, exact lengths) and the tamper tests; the frames themselves are replaced by typed IR and FlatBuffers (O:ONE_MIND.md section 3.2), with identity inside the continue request (H1).
+    src/bin/serve_glimmer.rs, serve_qwen.rs  DOES NOT CROSS   sequential single-connection servers with JSON routes and hard-coded model paths (H32); REFERENCE for the list of routes (prefill, continue, fork, turn, verify).
+    src/bin/generate*.rs, smoke_*.rs, glimmer_exact_smoke.rs, bench_*.rs   DOES NOT CROSS   (H15); the resume-equals-uninterrupted check in glimmer_exact_smoke is REFERENCE for an experiment K-E-class test, as an assertion rather than a print.
+    src/lib.rs (Engine, ImmuneForwardGate, permits, qualify_token_parity)   DOES NOT CROSS   H4, H24. qualify_token_parity (:265) is a comparison of two id lists, REFERENCE only.
+    src/geometry/lorentz.rs, bridge.rs, picard.rs, torus.rs; src/cache/geometric.rs; src/projection.rs   DOES NOT CROSS   H13, H23, H24, H25. They are not on the exact path, and what they do (placement of atoms for retrieval) is not needed by a dense page pool.
+    src/geometry/fixed.rs        REFERENCE   the Q32.31 type that section 3.2 names; the 256-entry tables are not an accuracy statement and are not reviewed.
+    src/lock.rs                  REFERENCE   CORDIC trig as a deterministic oracle for fixed-point work, if needed.
+    src/optiq.rs                 REFERENCE   small unpacking oracle (3 tests).
+    src/backend.rs, kuramoto_*.metal, tpe_*.metal, q32_cordic.metal, sin_lut_4096.inc, quant_gemv_opt.metal   DOES NOT CROSS   H8 (receipt type), H27 (no callers).
+    src/amst.rs                  DOES NOT CROSS   H26.
+    vendor/block                 DOES NOT CROSS   H34; the metal crate is replaced by the project's own device layer.
+    tests/qwen_*.rs              REFERENCE   the oracle design is good: each layer from the reference's own input with a stated gate and named exceptions (C:tests/qwen_layer_local.rs:23 "const DOCUMENTED_EXCEPTIONS: &[(usize, &str)] ="), and greedy parity (C:tests/qwen_greedy_parity.rs:37 "assert_eq!(ours, REF_GREEDY.to_vec(),"). They are REBUILT as tests that run offline on a small synthetic checkpoint plus a gated real-weights lane (H28).
+    benches/                     DOES NOT CROSS   none concerns the transformer.
+    globalmind-runtime kv_identity.rs   REFERENCE   field list, range validation, finite check, refusal on mismatch, the separate state identity with tokenizer and adapter digests (Section 5.3); the SurrealQL string equality is not carried (survey depth only; not determined whether the rest of the store layer is sound).
+    globalmind-runtime replay/, trace/, manifest.rs   REFERENCE   "miss, never a conversion" (replay/mod.rs:8-9), the trace envelope's digest triple, and the fail-closed re-hash gate (G:src/manifest.rs:133-177 "rehash every rostered artifact"); none replays decode steps (H9).
+    globalmind-runtime model_loader.rs   REFERENCE   refuses mixed-bit checkpoints (:131), which core_lm's loader does not.
+
+10(e) Questions only a Mac measurement can answer, each stated as the measurement to run
+  M1   What share of weight tensors takes the zero-copy Metal buffer and what share is copied at load? Instrument get_or_cache_buffer-equivalent code to log, per tensor, address and length modulo 16,384 and bytes copied; run on Glimmer and on Qwen; report count and bytes (C:src/metal_quant.rs:123-126 "&& byte_len % APPLE_SILICON_PAGE_SIZE == 0", :134). Also report how many buffers exceed the 4,096-entry cache (C:src/metal_quant.rs:143 "if guard.len() < 4096 {").
+  M2   Is the Metal GEMV bit-stable? Run one projection 1,000 times in one process, in two processes, and on two Macs of different GPU families, hash the output each time; report distinct hashes. Same for CPU Accelerate against the plain loop (C:src/metal/mod.rs:82-110 "let row_slice = &matrix[r * cols..(r + 1) *").
+  M3   Is decode bandwidth-bound? For one token of Glimmer sum the stored bytes of every tensor read (derived from tensor sizes) and divide by the measured token time; compare with the device's memory bandwidth. This is the figure K-R8 should report per kernel.
+  M4   What is the encode, commit and wait cost of the 365 synchronous command buffers per token, against the GPU execution time of the same kernels? Time command-buffer creation to completion and kernel start to end separately (Metal counters), per token, 128 tokens; then the same work in one command buffer.
+  M5   What does f32_to_atom_address cost on an M-series core per call (x86_64 here: 24.49 us, run P15) and per token over 52 layers?
+  M6   Do Accelerate and the plain loop give different tokens? Run 128 greedy tokens on three prompts with each and compare ids and logits digests.
+  M7   Is there an M-row quantized kernel whose row r is bitwise equal to the single-row kernel for M = 1 to 32 (K-E4 of ONE_MIND)? Write it as a test over random weights and report the number of unequal elements.
+  M8   Does a persistent step program remove all compiles and graph builds in 1,000 steps (K-E5)? Count them with and without the registry.
+  M9   Does the default (geometric) attention change tokens against the exact path? Run both on the same prompts at 100, 512, 513 and 2,000 context tokens and compare token ids and logits digests (H13).
+  M10  Is resume from persisted pages bit-equal to uninterrupted decoding across a process restart on Apple hardware? Run C:src/bin/glimmer_exact_smoke.rs's comparison with pages written to disk and read back by a new process, and assert equality of logits digests (H9).
+  M11  Do two Apple chips produce the same logits digest for the same weights and prompt? Run on two machines; if not, the numeric profile id of 10(b) must include the chip family.
+  M12  What is resident memory after attach compared with the mapped weight size, and how long does the first token take compared with the second (page-in of lazily mapped weights)?
+  M13  What does hashing cost per token? SHA-256 over the K/V page bytes appended each step and over the page set read, for page sizes of 16, 64 and 256 tokens, as a share of token time. This decides the receipt granularity (per page or per step).
+  M14  Does recomputing the activation group sum per output row in the Q4 kernel (C:src/quant_gemv.metal:169 "float x_sum = (x0 + x1) + (x2 + x3) + (x4 + x5)") cost measurable time? Microbenchmark the kernel with and without a shared sum, same bits required (H30).
+  M15  How long does the weights digest take to compute on the stored files (streamed, 1 MiB blocks) at attach, and is it acceptable at every start?
+
+==================================================================================================
+I3  STRUCTURE AND SYSTEMS AUDIT (core_lm and the parts of globalmind-runtime it meets)
+==================================================================================================
+  Module graph (read, C:src/lib.rs:7-32 "pub mod native_session_wire;" and the inventory in Section 1). Layers, bottom to top: sha256, safetensors, tokenizer, model_config; weights managers (qwen_model, glimmer_model) over the kernels (metal_quant for the GPU, metal/mod.rs for the CPU path, with Accelerate on macOS); forward passes (qwen_forward, glimmer_forward) over exact_kv or the geometric cache; wire modules; binaries.
+    Two vertical stacks (Qwen, Glimmer) share ops.rs, the kernels and the tokenizer and nothing else; the geometric side (geometry/, cache/, projection, backend, Engine) hangs off Glimmer's default route and off the gate. There is no trait that the two models implement; each has its own entry points and server (Section 2.1).
+    The gate points the wrong way: lib.rs holds the gate and the forwards call it, so the "compliance" code sits above the model it is meant to check and takes its inputs from that model (H4).
+  Concurrency (read). Both servers accept one connection at a time in a loop (C:src/bin/serve_glimmer.rs:699 "for stream in listener.incoming() {", C:src/bin/serve_qwen.rs:151 "for stream in listener.incoming() {"), so a long request blocks every other. The CPU matvec spawns threads per call, up to 16, when rows are 256 or more (C:src/metal/mod.rs:562-568 "std::thread::available_parallelism()"); results do not depend on the thread count (run P6). The Metal buffer cache is behind a Mutex (C:src/metal_quant.rs:54 "buffer_cache: Mutex<HashMap<(usize, usize),"). Profiling counters are atomics. There is no queue, no cancellation and no per-request time limit inside core_lm (read: no deadline or cancellation check in the forward loops).
+  Persistence (read). core_lm writes no state to disk (one debug dump behind an environment variable, ATOMA_DUMP_HIDDEN, C:src/glimmer_forward.rs:507 "let dump_hidden = std::env::var(", :516). Sessions are in memory, 64 at most (H32). K/V persistence is globalmind's: pages are published to SurrealDB through a hand-written HTTP client with string-built SurrealQL (G:src/store.rs:1626 "TcpStream::connect"; survey depth). On this evidence the persistent object that ONE_MIND wants (pages kept across requests, state restored after a restart by hydration) does not exist as one thing: its halves live in two crates with two model digests (H7).
+  Crash behaviour (derived). A crash loses sessions and any in-flight turn; session_turn advances the stored cache before it can fail (H32), so an error mid-turn leaves a partly advanced session. A mid-request failure on the exact routes returns an error string, and the server keeps running. No recovery protocol exists. The restart test in globalmind (G:tests/glimmer_server_kv_restart.rs:288 "#[ignore") is the only attempt and needs a running server and weights; not run.
+  Determinism (read, run P6, P14). On one machine and one numeric path the CPU kernels are deterministic and row-invariant. The GPU kernels are not shown to be (M2). Across platforms results differ by library (H18). Time and HashMap order do not reach numeric output (C6). Two environment variables change numerics or write files (Section 3.4).
+  Resource limits (read). Wire bounds: 4,096 input tokens, 128 output, 16 draft, 160 page tokens (C:src/native_exact_wire.rs:11-13 "pub const MAX_INPUT_TOKENS: usize = 4096;"; C:src/native_pages_wire.rs:12 "pub const MAX_PAGE_TOKENS: usize = 160;"). ExactKvCache bounds: 4,096 per page and 1,000,000 tokens (C:src/exact_kv.rs:34-35 "|| head_dim > 4096", :72). The geometric map is created with capacity 1,000,000 atoms per layer and kv head (C:src/glimmer_forward.rs:182 "GeometricMemoryMap::new(1_000_000)"), which for 52 layers and the model's kv heads is a bound in the tens of millions of payload atoms, each holding two f32 head vectors; the memory this implies was not computed here (not determined; the number of kv heads is read from the model's config, which is not in this tree).
+  Error model (read). Errors are Strings in the wire modules, the digest and the servers, and enums with a catch-all in the models (H35); panics are possible through unwrap in the wire code on slices that were length-checked first (C2). No error carries the identity or the kernel it concerns.
+  Unsafe code (read). Ten sites in six files (C9). The reinterpretation of mapped bytes as u32 is guarded by an alignment test; the mmap itself assumes the file is not truncated while mapped (derived: a shrinking file raises SIGBUS on access; not tested).
+  Coupling to ONE_MIND (derived from Sections 5 to 9). Rules that core_lm, as written, cannot meet: 0.4 (H4, H23, H24), 3.2 (strings, JSON, f32 in the boundary: H21, H35), K-R2 (H22), K-R3 (H8), K-R4 (H9, H10), K-R5 (H10, H16), K-R6 (H11, H12), K-R8 (H17), and the D13 identity rule (H1, H2, H3, H7). K-R1 and K-R7 are not met either, for lack of any registry or coverage statement (Section 3.2), but they are requirements for new code and not defects of the source.
+
+==================================================================================================
+I4  LANGUAGE CERTIFICATION (HyperCore parts, by what this audit found)
+==================================================================================================
+  Standard applied: the language choice of ONE_MIND (Rust for the core, receipts and the store boundary; Metal Shading Language for kernels; C++ only where the MLX path is chosen; Python only as an oracle outside the repository). Each line gives the reason and the cost of the alternative.
+  Identity, digests, receipts, the chain and the replay checker: Rust. Reason: they must be one typed implementation shared by the engine and the store boundary, and the receipt must be minted by code that saw the step (the argument made for receipts in the harness audit). Cost of the alternative: a C++ identity would need a C ABI and a second set of field definitions; Python or TypeScript would put the rule that refuses foreign pages outside the process that holds the pages.
+  Page pool, session table, step programs and registry: Rust. Reason: ownership and lifetimes of buffers (K-R5) are the problem; the core_lm failures came from per-call allocation and untyped names (H10), which typed owners remove. Cost of the alternative: C++ gives the same control and no checked ownership; the existing wrapper for the MLX path would add a second memory owner.
+  GPU kernels: Metal Shading Language, written to the registry's variants. Reason: the quantized GEMV is the work, and quant_gemv.metal shows the idiom (simdgroup reductions, packed words, scale and bias dtype codes). Cost of the alternative: MLX graph kernels would put build and compile behaviour back in the loop, which K-R4 forbids unless the MLX path is the named, chosen set (K-R6).
+  Host side of kernel dispatch: Rust through the Metal API crate or a thin Objective-C++ layer; which of the two is not decided by this audit. core_lm's use of the metal crate required a patched vendored dependency (H34), which is a reason to measure the thin layer in M4 before choosing. Not determined.
+  Tokenizer: not part of the core; the text edge belongs with the edge crate (section 3.6). The Rust BPE in core_lm is an oracle for ids.
+  Oracles and reference tensors: Python, outside the repository, as core_lm does (tests/ref_*.py) with its scripts and tensors reviewed and the provenance of every tensor file recorded. They never run on the serving path.
+  Servers and command lines: not part of this audit's scope; the sequential JSON servers do not cross (H32, 10(d)).
+
+==================================================================================================
+DISPOSITION SUMMARY
+==================================================================================================
+  BLOCKS (9):         H1 H2 H3 H8 H9 H10 H16 H17 H22
+  DOES NOT CROSS (8): H4 H13 H23 H24 H25 H26 H27 H34
+  FIX (18):            H5 H6 H7 H11 H12 H14 H15 H18 H19 H20 H21 H28 H29 H30 H31 H32 H33 H35
+  ACCEPT (0):         none. Nothing found was judged acceptable as it stands; the clean checks C1 to C9 are items that need no action.
+  Severity: S1 9 (H1 H2 H3 H4 H8 H10 H11 H13 H23); S2 17 (H5 H6 H7 H9 H12 H15 H16 H17 H18 H19 H22 H24 H25 H26 H28 H29 H32); S3 9 (H14 H20 H21 H27 H30 H31 H33 H34 H35).
+  Finding counts: 35 findings (H1 to H35), nine clean checks (C1 to C9).
+  Findings numbering: IDs are labels; groups are by theme (identity H1 to H7, receipts H8 and H9, engine H10 to H22, non-standard parts H23 to H27, tests, build and hygiene H28 to H35).
+  What blocks HyperCore from claiming a rule: identity refusal (H1, H2, H3), a step and request receipt (H8), replay (H9), resident engine-owned buffers and zero compiles (H10), state for recurrent models (H16), bytes read per kernel (H17), row-invariant M-row kernels (H22).
+
+==================================================================================================
+APPENDIX A  THE PROBE PROGRAM (executed against the unchanged source; it is not part of the repository)
+==================================================================================================
+Method. The source crate does not build on Linux (Section "SOURCE TESTS", item 1), so the probes could not be written as tests inside it, and nothing in it was edited (git status of Source A: 0 changes after every run, re-checked at the end;
+HEAD 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72; Source B HEAD e2ef7dc5245bcd00abdec78bacff4f7a006b8f55, 0 changes). A scratch crate outside both repositories (A.1) names the package core_lm, includes every source file of core_lm by an absolute #[path] (the library
+modules, the nine binaries and the six integration test files) so the source is used unchanged, and substitutes one file, metal_quant.rs, with a stand-in (A.2) whose constructor returns the source's own no-device error. Everything else in the source compiled and its tests ran.
+What the stand-in changes: any behaviour that needs a Metal device (the GPU kernels, the Metal arm of the weight managers) is not exercised; the CPU paths, the digests, the wire code, the gate, the geometry and the cache are the source's own code, byte for byte.
+Probes P1 to P15 are in A.3. Each is a Rust test that prints lines beginning "P<n>" and asserts only what it states. Timing in P15 is host-specific (Linux x86_64, release profile, 4 cores) and varies between runs (an earlier run gave 23.38 us); the number quoted in the sections above is the one in A.4.
+Environment: Linux 6.18.44 x86_64, 4 cores, rustc 1.97.0 (2d8144b78 2026-07-07), cargo 1.97.0 (c980f4866 2026-06-30), crates resolved from the source's Cargo.lock copy with --offline. Each build used its own CARGO_TARGET_DIR under the session scratch directory.
+
+--- A.1 Probe crate manifest (Cargo.toml) --------------------------------------------------------------------------------------------
+[package]
+name = "core_lm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+fancy-regex = "0.14"
+memmap2 = "0.9"
+byteorder = "1.5"
+sha2 = "0.10"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bench_geometric"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/bench_geometric.rs"
+
+[[bin]]
+name = "bench_glimmer_lm_head"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/bench_glimmer_lm_head.rs"
+
+[[bin]]
+name = "generate"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/generate.rs"
+
+[[bin]]
+name = "generate_glimmer"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/generate_glimmer.rs"
+
+[[bin]]
+name = "glimmer_exact_smoke"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/glimmer_exact_smoke.rs"
+
+[[bin]]
+name = "serve_glimmer"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/serve_glimmer.rs"
+
+[[bin]]
+name = "serve_qwen"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/serve_qwen.rs"
+
+[[bin]]
+name = "smoke_exact_wire"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/smoke_exact_wire.rs"
+
+[[bin]]
+name = "smoke_token_wire"
+path = "/home/claude/PLE-Harness/runtime/core_lm/src/bin/smoke_token_wire.rs"
+
+[[test]]
+name = "qwen_expert_matvec"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_expert_matvec.rs"
+
+[[test]]
+name = "qwen_greedy_parity"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_greedy_parity.rs"
+
+[[test]]
+name = "qwen_layer0_oracle"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_layer0_oracle.rs"
+
+[[test]]
+name = "qwen_layer31_attn_probe"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_layer31_attn_probe.rs"
+
+[[test]]
+name = "qwen_layer31_split"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_layer31_split.rs"
+
+[[test]]
+name = "qwen_layer_local"
+path = "/home/claude/PLE-Harness/runtime/core_lm/tests/qwen_layer_local.rs"
+
+The library root src/lib.rs is generated by this shell script (run in the probe crate directory; it copies lines 34 to the end of the audited src/lib.rs unchanged):
+#!/bin/sh
+# Generates the probe crate's src/lib.rs from the audited lib.rs. Run in the probe crate directory.
+S=/home/claude/PLE-Harness/runtime/core_lm/src
+P=$(pwd)
+{
+  echo "// GENERATED by the shell commands of Appendix A of AUDIT.txt: every 'pub mod X;' of the audited lib.rs is a #[path] into the untouched source tree;"
+  echo "// metal_quant is redirected to the probe stub. Lines 34..end of the audited lib.rs are copied unchanged."
+  for m in attention_backend artifact_digest exact_kv native_exact_wire native_pages_wire native_session_wire native_token_wire sha256 backend \
+           glimmer_forward glimmer_model lock model_config ops optiq projection qwen_forward qwen_model safetensors tokenizer; do
+    echo "#[path = \"$S/$m.rs\"] pub mod $m;"
+  done
+  echo "#[path = \"$S/geometry/mod.rs\"] pub mod geometry;"
+  echo "#[path = \"$S/metal/mod.rs\"] pub mod metal;"
+  echo "pub mod cache { #[path = \"$S/cache/geometric.rs\"] pub mod geometric; }"
+  echo "#[path = \"$P/src/metal_quant_stub.rs\"] pub mod metal_quant;"
+  sed -n '34,$p' "$S/lib.rs"
+} > src/lib.rs
+
+--- A.2 Stand-in for metal_quant.rs (src/metal_quant_stub.rs) ------------------------------------------------------------------------
+//! PROBE-ONLY stand-in for core_lm/src/metal_quant.rs, which needs the `metal` crate (Apple only).
+//! Every constructor returns the documented no-device outcome (MetalQuantError::DeviceNotFound,
+//! metal_quant.rs:21-26 in the audited source). No GPU result is ever produced here.
+use std::error::Error;
+use std::fmt;
+
+#[derive(Debug)]
+pub enum MetalQuantError {
+    DeviceNotFound,
+    LibraryCompile(String),
+    FunctionNotFound(String),
+    InvalidShape(String),
+}
+impl fmt::Display for MetalQuantError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "probe stub: {:?}", self)
+    }
+}
+impl Error for MetalQuantError {}
+
+pub struct MetalQuantGemm {
+    _never: (),
+}
+#[allow(clippy::too_many_arguments)]
+impl MetalQuantGemm {
+    pub fn new(_msl_source: &str) -> Result<Self, MetalQuantError> {
+        Err(MetalQuantError::DeviceNotFound)
+    }
+    pub fn q4_gemv(&self, _p: &[u32], _s: &[u8], _b: &[u8], _o: Option<&[f32]>, _x: &[f32], _r: u32, _c: u32, _g: u32, _sd: &str, _bd: &str) -> Result<Vec<f32>, MetalQuantError> { Err(MetalQuantError::DeviceNotFound) }
+    pub fn q6_gemv(&self, _p: &[u32], _s: &[u8], _b: &[u8], _o: Option<&[f32]>, _x: &[f32], _r: u32, _c: u32, _g: u32, _sd: &str, _bd: &str) -> Result<Vec<f32>, MetalQuantError> { Err(MetalQuantError::DeviceNotFound) }
+    pub fn q_generic_gemv(&self, _p: &[u32], _s: &[u8], _b: &[u8], _o: Option<&[f32]>, _x: &[f32], _r: u32, _c: u32, _g: u32, _bits: u32, _sd: &str, _bd: &str) -> Result<Vec<f32>, MetalQuantError> { Err(MetalQuantError::DeviceNotFound) }
+    pub fn q5_gemv_bytes(&self, _p: &[u8], _s: &[u8], _b: &[u8], _o: Option<&[f32]>, _x: &[f32], _r: u32, _c: u32, _g: u32, _sd: &str, _bd: &str) -> Result<Vec<f32>, MetalQuantError> { Err(MetalQuantError::DeviceNotFound) }
+}
+pub fn gemv_stats_take() -> (u64, u64) { (0, 0) }
+
+--- A.3 Probe source (tests/probes.rs, verbatim) --------------------------------------------------------------------------------------
+//! Audit probes P1..P14 for core_lm (PLE-Harness 8dc2ff0b39). Lives outside the audited repository.
+//! Each probe prints one or more lines starting "P<n>" and asserts the property it reports.
+use core_lm::artifact_digest::ArtifactDigest;
+use core_lm::backend;
+use core_lm::cache::geometric::GeometricMemoryMap;
+use core_lm::exact_kv::ExactKvCache;
+use core_lm::geometry::bridge::f32_to_atom_address;
+use core_lm::geometry::lorentz::LorentzVector;
+use core_lm::glimmer_model::WeightManager;
+use core_lm::metal::qmatvec_fused_zero_copy;
+use core_lm::native_exact_wire::exact_kv_digest;
+use core_lm::native_pages_wire::{encode_continue_request, ContinueRequest, Shape};
+use core_lm::projection::ProjectionHead;
+use core_lm::sha256::sha256;
+use core_lm::tokenizer::BpeTokenizer;
+use core_lm::{ops, ImmuneForwardGate};
+use sha2::{Digest as _, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("core_probe_{}_{}", tag, std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    p
+}
+
+struct Xs(u64);
+impl Xs {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn f32(&mut self) -> f32 {
+        ((self.next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
+    }
+}
+
+// P1: gate. Permits are Copy, replay is accepted, a permit from a different gate with the same
+// fingerprint is accepted, the sequence and chain hash are never compared on verify.
+#[test]
+fn p1_gate_permit_replay_and_cross_gate() {
+    let fp: u64 = (6656u64 << 32) | 52; // same shape as qwen_forward's self-supplied fingerprint
+    let mut a = ImmuneForwardGate::new(fp);
+    let p1 = a.authorize_forward_pass(42, 0, fp).unwrap();
+    let p2 = a.authorize_forward_pass(43, 1, fp).unwrap();
+    let r_old_after_new = a.verify_permit_and_loss(&p1, None);
+    let r_replay_1 = a.verify_permit_and_loss(&p1, None);
+    let r_replay_2 = a.verify_permit_and_loss(&p1, None);
+    let mut b = ImmuneForwardGate::new(fp);
+    let r_cross = b.verify_permit_and_loss(&p2, None);
+    println!(
+        "P1 permit seq {} then {}; verify(old permit after newer issued)={:?}; replay x2 = {:?},{:?}; fresh gate B (sequence {}) verifies gate A's permit seq {}: {:?}",
+        p1.sequence(), p2.sequence(), r_old_after_new, r_replay_1, r_replay_2, b.sequence, p2.sequence(), r_cross
+    );
+    assert!(r_old_after_new.is_ok() && r_replay_1.is_ok() && r_replay_2.is_ok() && r_cross.is_ok());
+    // tautology: the gate is asked to authorise with the very value it pinned
+    let mut c = ImmuneForwardGate::new(fp);
+    assert!(c.authorize_forward_pass(1, 0, c.pinned_weight_fingerprint).is_ok());
+    // tamper with the fingerprint, gate quarantines (the one thing it does check)
+    assert!(c.authorize_forward_pass(1, 1, fp ^ 1).is_err() && c.quarantined);
+    println!("P1 quarantine on fingerprint mismatch works; chain_hash after 2 steps = {:#x} (u64 multiply-xor)", a.chain_hash);
+}
+
+// P2: bridge report fields and the test-shaped branch.
+#[test]
+fn p2_bridge_report_constants_and_test_branch() {
+    let mut rng = Xs(0x9E3779B97F4A7C15);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut min_r3 = f64::MAX;
+    for n in [8usize, 64, 128, 256] {
+        for _ in 0..25 {
+            let key: Vec<f32> = (0..n).map(|_| rng.f32() * 3.0).collect();
+            let (_lv, _ph, rep) = f32_to_atom_address(&key).unwrap();
+            seen.insert((
+                rep.retained_5d_energy_ratio_q32.to_f64().to_bits(),
+                rep.discarded_energy_ratio_q32.to_f64().to_bits(),
+                rep.rope_pair_integrity_q32.to_f64().to_bits(),
+                rep.discarded_dimensions,
+            ));
+            min_r3 = min_r3.min(rep.retained_3d_energy_ratio_q32.to_f64());
+        }
+    }
+    println!(
+        "P2 100 random keys (dims 8,64,128,256): distinct (5d,discarded,rope_integrity,discarded_dims) tuples = {}; min retained_3d = {:.6}",
+        seen.len(), min_r3
+    );
+    assert_eq!(seen.len(), 1);
+    // A 128-dim key whose energy is entirely outside the first 3 coordinates:
+    let mut key = vec![0.0f32; 128];
+    for k in key.iter_mut().skip(3) {
+        *k = 1.0;
+    }
+    let (_lv, _ph, rep) = f32_to_atom_address(&key).unwrap();
+    println!(
+        "P2 key with all energy in coords 3..128: retained_3d reported = {:.6} (true 3-coordinate energy share = 0)",
+        rep.retained_3d_energy_ratio_q32.to_f64()
+    );
+    // Test-shaped branch: d==4 and key[3]==100 -> exact vertical lift, whatever the data
+    let (lv_special, _p, rep_special) = f32_to_atom_address(&[0.5, 0.25, 0.125, 100.0]).unwrap();
+    let (lv_plain, _p2, rep_plain) = f32_to_atom_address(&[0.5, 0.25, 0.125, 99.0]).unwrap();
+    println!(
+        "P2 d=4,key[3]=100.0 -> x0={:.6} retained_3d={:.3}; d=4,key[3]=99.0 -> x0={:.6} retained_3d={:.6}",
+        lv_special.x[0].to_f64(), rep_special.retained_3d_energy_ratio_q32.to_f64(),
+        lv_plain.x[0].to_f64(), rep_plain.retained_3d_energy_ratio_q32.to_f64()
+    );
+    assert!((lv_special.x[0].to_f64() - lv_plain.x[0].to_f64()).abs() > 1e-3);
+}
+
+// P3: projection head: no weights -> sin(index); project_manual returns its argument.
+#[test]
+fn p3_projection_head_canned() {
+    let mut map = GeometricMemoryMap::new(8);
+    let lv = LorentzVector::from_f64([(1.0f64 + 0.3 * 0.3 + 0.2 * 0.2 + 0.1 * 0.1).sqrt(), 0.3, 0.2, 0.1]);
+    let id = map.store(lv, vec![]).unwrap();
+    let atom = map.atoms.get(&id.0).unwrap().clone();
+    let head = ProjectionHead::new(4);
+    let a = head.project(&atom);
+    let b = head.project(&atom);
+    println!(
+        "P3 ProjectionHead::new(4) with empty weights: project()={} (stride-248 id, deterministic: {}); project_manual(atom,31337)={}; weights.len()={}",
+        a, a == b, head.project_manual(&atom, 31337), head.weights.len()
+    );
+    assert_eq!(head.project_manual(&atom, 31337), 31337);
+    assert_eq!(a % 248, 0);
+}
+
+// P4: ArtifactDigest. Hard-coded shard roster; byte-level; no dtype or geometry input.
+fn write_artifact_dir(dir: &Path, cfg: &str, tok: &str, shards: [&[u8]; 4], index: &str) {
+    fs::write(dir.join("config.json"), cfg).unwrap();
+    fs::write(dir.join("tokenizer.json"), tok).unwrap();
+    fs::write(dir.join("model.safetensors.index.json"), index).unwrap();
+    for (i, s) in shards.iter().enumerate() {
+        fs::write(dir.join(format!("model-{:05}-of-00004.safetensors", i + 1)), s).unwrap();
+    }
+}
+#[test]
+fn p4_artifact_digest() {
+    let base = tmp("art_base");
+    let idx = r#"{"weight_map":{}}"#;
+    write_artifact_dir(&base, r#"{"a":1}"#, r#"{"t":1}"#, [b"s1", b"s2", b"s3", b"s4"], idx);
+    let d0 = ArtifactDigest::from_dir(&base).unwrap();
+    // (a) whitespace-only change of config.json
+    let v = tmp("art_ws");
+    write_artifact_dir(&v, "{\"a\": 1}", r#"{"t":1}"#, [b"s1", b"s2", b"s3", b"s4"], idx);
+    let d_ws = ArtifactDigest::from_dir(&v).unwrap();
+    // (b) one byte of one shard
+    let w = tmp("art_w");
+    write_artifact_dir(&w, r#"{"a":1}"#, r#"{"t":1}"#, [b"s1", b"s2", b"s3", b"sX"], idx);
+    let d_w = ArtifactDigest::from_dir(&w).unwrap();
+    // (c) tokenizer.json changes
+    let t = tmp("art_t");
+    write_artifact_dir(&t, r#"{"a":1}"#, r#"{"t":2}"#, [b"s1", b"s2", b"s3", b"s4"], idx);
+    let d_t = ArtifactDigest::from_dir(&t).unwrap();
+    // (d) tokenizer_config.json / chat template not read: add one, digest unchanged
+    let e = tmp("art_e");
+    write_artifact_dir(&e, r#"{"a":1}"#, r#"{"t":1}"#, [b"s1", b"s2", b"s3", b"s4"], idx);
+    fs::write(e.join("tokenizer_config.json"), r#"{"chat_template":"changed"}"#).unwrap();
+    fs::write(e.join("optiq_metadata.json"), r#"{"x":1}"#).unwrap();
+    let d_e = ArtifactDigest::from_dir(&e).unwrap();
+    // (e) shard roster is name-bound: a 2-shard layout (with its index.json) is refused outright
+    let f = tmp("art_f");
+    fs::write(f.join("config.json"), "{}").unwrap();
+    fs::write(f.join("tokenizer.json"), "{}").unwrap();
+    fs::write(f.join("model.safetensors"), b"all in one").unwrap();
+    fs::write(f.join("model.safetensors.index.json"), r#"{"weight_map":{}}"#).unwrap();
+    fs::write(f.join("model-00001-of-00002.safetensors"), b"half").unwrap();
+    fs::write(f.join("model-00002-of-00002.safetensors"), b"half").unwrap();
+    let r_f = ArtifactDigest::from_dir(&f);
+    // (f) index.json is part of the weights roster (5 names), so an index change moves the digest
+    let g = tmp("art_g");
+    write_artifact_dir(&g, r#"{"a":1}"#, r#"{"t":1}"#, [b"s1", b"s2", b"s3", b"s4"], r#"{"weight_map":{"x":"y"}}"#);
+    let d_g = ArtifactDigest::from_dir(&g).unwrap();
+    println!("P4 base composite {}", hex(&d0.composite));
+    println!("P4 config whitespace-only change: config digest changed={} composite changed={}", d_ws.config != d0.config, d_ws.composite != d0.composite);
+    println!("P4 one shard byte changed: weights changed={} composite changed={}", d_w.weights != d0.weights, d_w.composite != d0.composite);
+    println!("P4 tokenizer.json changed: tokenizer changed={} composite changed={}", d_t.tokenizer != d0.tokenizer, d_t.composite != d0.composite);
+    println!("P4 tokenizer_config.json + optiq_metadata.json added: composite unchanged={}", d_e.composite == d0.composite);
+    println!("P4 2-shard checkpoint model-0000N-of-00002 + index.json: from_dir -> {:?}", r_f.as_ref().map(|_| ()).map_err(|e| e.clone()));
+    println!("P4 index.json content changed: weights digest changed={}", d_g.weights != d0.weights);
+    println!("P4 verify_composite on base: {:?}", d0.verify_composite());
+    assert!(d_ws.composite != d0.composite && d_w.composite != d0.composite && d_t.composite != d0.composite);
+    assert!(d_e.composite == d0.composite);
+    assert!(r_f.is_err());
+}
+
+// P5: GCX2 continue request has exactly header + pages + ids; no room for a model digest.
+#[test]
+fn p5_continue_request_has_no_identity() {
+    let shape = Shape { layers: 2, kv_heads: 2, head_dim: 4, tokens: 3 };
+    let page = (vec![0.5f32; 12], vec![0.25f32; 12]);
+    let pages = vec![page; 4];
+    let req = ContinueRequest { shape: shape.clone(), pages, continuation_ids: vec![7, 8], max_tokens: 4 };
+    let bytes = encode_continue_request(&req).unwrap();
+    let expect = 4 + 6 * 4 + shape.layers * shape.kv_heads * shape.tokens * shape.head_dim * 2 * 4 + 2 * 4;
+    println!("P5 GCX2 encoded length {} == magic(4)+six u32(24)+pages+ids = {}", bytes.len(), expect);
+    assert_eq!(bytes.len(), expect);
+    // same pages, same ids: identical bytes whatever model produced them
+    let again = encode_continue_request(&req).unwrap();
+    assert_eq!(bytes, again);
+}
+
+// P6: qmatvec: chunk/thread independence and run-to-run bit equality.
+fn make_q4(rows: usize, cols: usize, group: usize, seed: u64) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<f32>) {
+    let mut r = Xs(seed);
+    let words = rows * cols * 4 / 32;
+    let mut w = Vec::with_capacity(words * 4);
+    for _ in 0..words {
+        w.extend_from_slice(&(r.next() as u32).to_le_bytes());
+    }
+    let groups = rows * cols / group;
+    let mut s = Vec::new();
+    let mut b = Vec::new();
+    for _ in 0..groups {
+        s.extend_from_slice(&(0.01 + 0.02 * r.f32().abs()).to_le_bytes());
+        b.extend_from_slice(&(0.05 * r.f32()).to_le_bytes());
+    }
+    let x: Vec<f32> = (0..cols).map(|_| r.f32()).collect();
+    (w, s, b, x)
+}
+#[test]
+fn p6_qmatvec_chunk_and_run_invariance() {
+    let (rows, cols, group) = (1024usize, 256usize, 64usize);
+    let (w, s, b, x) = make_q4(rows, cols, group, 0x1234_5678_9abc_def1);
+    let full = qmatvec_fused_zero_copy(&w, "U32", &s, "F32", &b, "F32", None, 4, group, rows, cols, &x).unwrap();
+    let full2 = qmatvec_fused_zero_copy(&w, "U32", &s, "F32", &b, "F32", None, 4, group, rows, cols, &x).unwrap();
+    let wb = cols * 4 / 8; // bytes per row
+    let gb = (cols / group) * 4; // scale/bias bytes per row (F32)
+    let mut per_row = Vec::with_capacity(rows);
+    for r in 0..rows {
+        let y = qmatvec_fused_zero_copy(
+            &w[r * wb..(r + 1) * wb], "U32", &s[r * gb..(r + 1) * gb], "F32", &b[r * gb..(r + 1) * gb], "F32",
+            None, 4, group, 1, cols, &x,
+        )
+        .unwrap();
+        per_row.push(y[0]);
+    }
+    let bits = |v: &[f32]| -> String {
+        let mut h = Sha256::new();
+        for f in v {
+            h.update(f.to_le_bytes());
+        }
+        hex(&h.finalize())
+    };
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+    println!("P6 available_parallelism={} rows={} cols={} bits=4 group={}", threads, rows, cols, group);
+    println!("P6 full-call sha256(out)={}", bits(&full));
+    println!("P6 full-call repeat equal bitwise={} ; per-row (rows=1, single-thread path) equal bitwise={}", full == full2, full.iter().zip(&per_row).all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert!(full.iter().zip(&per_row).all(|(a, b)| a.to_bits() == b.to_bits()));
+    assert_eq!(full, full2);
+}
+
+// P7: ops tie and NaN policy.
+#[test]
+fn p7_ops_tie_and_nan_policy() {
+    let tie = [1.0f32, 3.0, 3.0, 2.0];
+    println!("P7 argmax([1,3,3,2]) = {}", ops::argmax(&tie).unwrap());
+    let with_nan = [1.0f32, f32::NAN, 3.0, 2.0];
+    println!("P7 argmax([1,NaN,3,2]) = {}", ops::argmax(&with_nan).unwrap());
+    let nan_first = [f32::NAN, 1.0, 3.0, 2.0];
+    println!("P7 argmax([NaN,1,3,2]) = {}  (NaN at index 0 is never replaced: v > NaN is false)", ops::argmax(&nan_first).unwrap());
+    println!("P7 top_k_indices([1,NaN,3,2],2) = {:?}", ops::top_k_indices(&with_nan, 2));
+    assert_eq!(ops::argmax(&tie).unwrap(), 1);
+    assert_eq!(ops::argmax(&nan_first).unwrap(), 0);
+}
+
+// P8: tokenizer decode silently drops unknown ids.
+#[test]
+fn p8_tokenizer_decode_drops_unknown_ids() {
+    let dir = tmp("tok");
+    let path = dir.join("tokenizer.json");
+    fs::write(&path, r#"{"model":{"vocab":{"a":0,"b":1,"ab":2},"merges":[["a","b"]]}}"#).unwrap();
+    let t = BpeTokenizer::from_json_file(&path).unwrap();
+    let out = t.decode(&[2, 9999, 0, 4_000_000_000, 1]);
+    println!("P8 decode([2,9999,0,4000000000,1]) = {:?} (vocab_size {}; ids 9999 and 4000000000 unknown)", out, t.vocab_size());
+    assert_eq!(out, "abab");
+}
+
+// P9: geometric memory eviction victim and timestamps.
+#[test]
+fn p9_geometric_eviction_victim() {
+    let mut m = GeometricMemoryMap::new(3);
+    let mk = |r: f64| LorentzVector::from_f64([(1.0 + r * r).sqrt(), r, 0.0, 0.0]);
+    let a = m.store(mk(0.9), vec![1]).unwrap(); // oldest, FAR from origin
+    let b = m.store(mk(0.1), vec![2]).unwrap();
+    let c = m.store(mk(0.2), vec![3]).unwrap();
+    let d = m.store(mk(0.05), vec![4]).unwrap(); // forces one eviction
+    let alive: Vec<u64> = { let mut v: Vec<u64> = m.atoms.keys().copied().collect(); v.sort(); v };
+    println!("P9 ids written a={} b={} c={} d={}; after saturation alive={:?}; audit_log len={}; first entry has SystemTime timestamp", a.0, b.0, c.0, d.0, alive, m.audit_log.len());
+    // victim is by radius, not age: a (oldest, radius 0.9) is evicted; but test the inverse too
+    let mut m2 = GeometricMemoryMap::new(3);
+    let a2 = m2.store(mk(0.05), vec![1]).unwrap(); // oldest, NEAR origin
+    let _b2 = m2.store(mk(0.9), vec![2]).unwrap(); // newer, far
+    let _c2 = m2.store(mk(0.2), vec![3]).unwrap();
+    let _d2 = m2.store(mk(0.1), vec![4]).unwrap();
+    let alive2: Vec<u64> = { let mut v: Vec<u64> = m2.atoms.keys().copied().collect(); v.sort(); v };
+    println!("P9 second run: oldest atom id {} (near origin) alive={}; alive ids={:?} (newest-but-far atom id 1 evicted)", a2.0, m2.atoms.contains_key(&a2.0), alive2);
+    assert!(m2.atoms.contains_key(&a2.0) && !m2.atoms.contains_key(&1));
+}
+
+// P10: backend::detect and the receipt on this (Linux) host.
+#[test]
+fn p10_backend_receipt_on_linux() {
+    let mut theta = vec![0i64; 16];
+    let omega = vec![1i64 << 20; 16];
+    let mut receipts = Vec::new();
+    backend::kuramoto_step(&mut theta, &omega, 1 << 20, 1 << 20, &mut receipts);
+    let r = &receipts[0];
+    println!(
+        "P10 detect()={:?}; receipt.backend={:?} kernel={} arch={} seed_tag={:#x} req_hash={:#x} out_hash={:#x}",
+        backend::detect(), r.backend, r.kernel, r.arch, r.seed_tag, r.req_hash, r.out_hash
+    );
+    assert_eq!(format!("{:?}", r.backend), "CudaShim");
+}
+
+// P11: exact K/V digest depends only on K/V bytes and shape; identical for any producing model.
+#[test]
+fn p11_exact_kv_identity_free() {
+    use core_lm::attention_backend::{AttentionBackend, AttentionInput};
+    let (layers, qh, kvh, hd) = (2usize, 4usize, 2usize, 4usize);
+    let mut rng = Xs(77);
+    let toks: Vec<(Vec<f32>, Vec<f32>, Vec<f32>)> = (0..3)
+        .map(|_| ((0..qh * hd).map(|_| rng.f32()).collect(), (0..kvh * hd).map(|_| rng.f32()).collect(), (0..kvh * hd).map(|_| rng.f32()).collect()))
+        .collect();
+    let fill = |tag_model_name: &str| {
+        let _ = tag_model_name; // nothing in the API accepts a model identity
+        let mut c = ExactKvCache::new(layers, qh, kvh, hd).unwrap();
+        for (pos, (q, k, v)) in toks.iter().enumerate() {
+            for layer in 0..layers {
+                c.attend(AttentionInput { layer, token_id: pos as u32, position: pos, window_start: 0, query_heads: qh, kv_heads: kvh, head_dim: hd, dot_scale: 0.5, query: q, key: k, value: v }).unwrap();
+            }
+        }
+        c
+    };
+    let a = fill("model A");
+    let b = fill("model B");
+    let da = exact_kv_digest(&a, layers, kvh, 3).unwrap();
+    let db = exact_kv_digest(&b, layers, kvh, 3).unwrap();
+    println!("P11 exact_kv_digest(model A) == exact_kv_digest(model B) for identical K/V bytes: {}", da == db);
+    assert_eq!(da, db);
+    // position gap is refused
+    let mut c = ExactKvCache::new(layers, qh, kvh, hd).unwrap();
+    let (q, k, v) = &toks[0];
+    let gap = c.attend(AttentionInput { layer: 0, token_id: 0, position: 1, window_start: 0, query_heads: qh, kv_heads: kvh, head_dim: hd, dot_scale: 0.5, query: q, key: k, value: v });
+    println!("P11 attend at position 1 on empty layer: {:?}", gap.as_ref().map(|_| ()).map_err(|e| e.clone()));
+    assert!(gap.is_err());
+}
+
+// P12: pure-Rust sha256 against the sha2 crate, lengths 0..600 and a 1 MiB buffer.
+#[test]
+fn p12_sha256_differential() {
+    let mut rng = Xs(5);
+    let mut mismatches = 0;
+    for len in 0..600usize {
+        let data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+        let a = sha256(&data);
+        let b: [u8; 32] = Sha256::digest(&data).into();
+        if a != b {
+            mismatches += 1;
+        }
+    }
+    let big: Vec<u8> = (0..(1usize << 20)).map(|_| rng.next() as u8).collect();
+    let big_ok = sha256(&big) == <[u8; 32]>::from(Sha256::digest(&big));
+    println!("P12 sha256.rs vs sha2 crate: lengths 0..599 mismatches={} ; 1 MiB equal={}", mismatches, big_ok);
+    assert_eq!(mismatches, 0);
+    assert!(big_ok);
+}
+
+// P13: glimmer WeightManager::structural_fingerprint does not depend on weight bytes.
+fn write_st(path: &Path, name: &str, dtype: &str, bytes: &[u8]) {
+    let header = format!(r#"{{"{name}":{{"dtype":"{dtype}","shape":[{}],"data_offsets":[0,{}]}}}}"#, bytes.len() / 4, bytes.len());
+    let mut f = (header.len() as u64).to_le_bytes().to_vec();
+    f.extend_from_slice(header.as_bytes());
+    f.extend_from_slice(bytes);
+    fs::write(path, f).unwrap();
+}
+fn fp_for(tag: &str, weight_bytes: [u8; 4]) -> u64 {
+    let root = tmp(tag);
+    write_st(&root.join("weight.safetensors"), "layer.weight", "U32", &weight_bytes);
+    fs::write(root.join("model.safetensors.index.json"), r#"{"weight_map":{"layer.weight":"weight.safetensors"}}"#).unwrap();
+    let m = WeightManager::load(&root, &root.join("model.safetensors.index.json")).unwrap();
+    m.structural_fingerprint()
+}
+#[test]
+fn p13_structural_fingerprint_ignores_weights() {
+    let a = fp_for("fp_a", [0x10, 0x32, 0x54, 0x76]);
+    let b = fp_for("fp_b", [0xff, 0xee, 0xdd, 0xcc]);
+    println!("P13 structural_fingerprint with weight bytes 10325476 = {:#x}; with ffeeddcc = {:#x}; equal={}", a, b, a == b);
+    assert_eq!(a, b);
+}
+
+// P14: order sensitivity of the non-Accelerate matvec loop on this host (platform numerics).
+#[test]
+fn p14_dot_order_sensitivity() {
+    let mut rng = Xs(99);
+    let n = 4096;
+    let a: Vec<f32> = (0..n).map(|_| rng.f32()).collect();
+    let b: Vec<f32> = (0..n).map(|_| rng.f32()).collect();
+    let unrolled = core_lm::metal::dot_f32_unrolled8(&a, &b);
+    let mut seq = 0.0f32;
+    for i in 0..n {
+        seq += a[i] * b[i];
+    }
+    let exact: f64 = a.iter().zip(&b).map(|(x, y)| *x as f64 * *y as f64).sum();
+    println!("P14 dot n=4096: unrolled8={:e} sequential={:e} f64 reference={:e}; unrolled==sequential bitwise: {}", unrolled, seq, exact, unrolled.to_bits() == seq.to_bits());
+    // The claim is only that the two orders are different computations; equality here would be luck.
+}
+
+// P15: cost of the per-layer bridge report that the exact path computes only to fill a loss report
+// (glimmer_forward.rs:324). Host-specific timing: this Linux x86_64 machine, release profile.
+#[test]
+fn p15_bridge_report_cost_per_call() {
+    let mut rng = Xs(4242);
+    let key: Vec<f32> = (0..128).map(|_| rng.f32()).collect();
+    let n = 2000;
+    let t = std::time::Instant::now();
+    let mut sink = 0.0f64;
+    for _ in 0..n {
+        let (lv, _p, rep) = f32_to_atom_address(&key).unwrap();
+        sink += lv.x[0].to_f64() + rep.input_dimensions as f64;
+    }
+    let per_call_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
+    println!(
+        "P15 f32_to_atom_address(128 f32): {:.2} us per call over {} calls (sink {:.3}); x52 layers = {:.1} us per token on this host, profile={}",
+        per_call_us, n, sink, per_call_us * 52.0, if cfg!(debug_assertions) { "debug" } else { "release" }
+    );
+}
+
+--- A.4 Output ----------------------------------------------------------------------------------------------------------------------
+Commands: (1) the original crate: cd runtime/core_lm && cargo test --no-fail-fast --locked (output below, A.4.1). (2) the probe crate: cargo test --offline --no-fail-fast (summary lines, A.4.3). (3) cargo test --release --offline --test probes -- --nocapture --test-threads=1 (P lines, A.4.2).
+(4) taskset -c 0 cargo test --release --offline --test probes p6_ -- --nocapture --test-threads=1 (A.4.2, last block). P lines are copied and sorted by probe number (stable within a probe); the output of (1) is shown in full, as printed.
+
+A.4.1 Original crate build (exit code 101)
+   Compiling proc-macro2 v1.0.107
+   Compiling libc v0.2.191
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.7
+   Compiling serde_core v1.0.229
+   Compiling memchr v2.8.3
+   Compiling syn v3.0.9
+   Compiling paste v1.0.15
+   Compiling core-foundation-sys v0.8.7
+   Compiling zmij v1.0.23
+   Compiling core-foundation v0.10.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling malloc_buf v0.0.6
+   Compiling aho-corasick v1.1.5
+   Compiling bit-vec v0.8.0
+   Compiling foreign-types-shared v0.3.1
+   Compiling serde_json v1.0.154
+   Compiling bitflags v2.13.2
+   Compiling regex-syntax v0.8.11
+   Compiling serde v1.0.229
+   Compiling foreign-types-macros v0.2.4
+   Compiling serde_derive v1.0.229
+   Compiling regex-automata v0.4.18
+   Compiling foreign-types v0.5.0
+   Compiling core-graphics-types v0.2.0
+error[E0455]: link kind `framework` is only supported on Apple targets
+   --> /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/core-graphics-types-0.2.0/src/geometry.rs:169:69
+    |
+169 |     #[cfg_attr(feature = "link", link(name = "CoreGraphics", kind = "framework"))]
+    |                                                                     ^^^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0455`.
+error: could not compile `core-graphics-types` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+
+A.4.2 Probe output (P lines, release build, copied from the run)
+P1 permit seq 1 then 2; verify(old permit after newer issued)=Ok(()); replay x2 = Ok(()),Ok(()); fresh gate B (sequence 0) verifies gate A's permit seq 2: Ok(())
+P1 quarantine on fingerprint mismatch works; chain_hash after 2 steps = 0x553db58ea349ee42 (u64 multiply-xor)
+P2 100 random keys (dims 8,64,128,256): distinct (5d,discarded,rope_integrity,discarded_dims) tuples = 1; min retained_3d = 0.250000
+P2 key with all energy in coords 3..128: retained_3d reported = 0.250000 (true 3-coordinate energy share = 0)
+P2 d=4,key[3]=100.0 -> x0=1.152443 retained_3d=1.000; d=4,key[3]=99.0 -> x0=1.241094 retained_3d=1.000000
+P3 ProjectionHead::new(4) with empty weights: project()=56048 (stride-248 id, deterministic: true); project_manual(atom,31337)=31337; weights.len()=0
+P4 base composite bfa7ab45e9caa7d5d5ccfecc0caade40d7ad5c692b26ea13a84e83766d736287
+P4 config whitespace-only change: config digest changed=true composite changed=true
+P4 one shard byte changed: weights changed=true composite changed=true
+P4 tokenizer.json changed: tokenizer changed=true composite changed=true
+P4 tokenizer_config.json + optiq_metadata.json added: composite unchanged=true
+P4 2-shard checkpoint model-0000N-of-00002 + index.json: from_dir -> Err("/tmp/core_probe_art_f_13265/model-00001-of-00004.safetensors: No such file or directory (os error 2)")
+P4 index.json content changed: weights digest changed=true
+P4 verify_composite on base: Ok(())
+P5 GCX2 encoded length 420 == magic(4)+six u32(24)+pages+ids = 420
+P6 available_parallelism=4 rows=1024 cols=256 bits=4 group=64
+P6 full-call sha256(out)=3a396a2d3759089f146abd1c505c681adc77afd3e6df2e85d0b07c0ba136f834
+P6 full-call repeat equal bitwise=true ; per-row (rows=1, single-thread path) equal bitwise=true
+P7 argmax([1,3,3,2]) = 1
+P7 argmax([1,NaN,3,2]) = 2
+P7 argmax([NaN,1,3,2]) = 0  (NaN at index 0 is never replaced: v > NaN is false)
+P7 top_k_indices([1,NaN,3,2],2) = [0, 1]
+P8 decode([2,9999,0,4000000000,1]) = "abab" (vocab_size 3; ids 9999 and 4000000000 unknown)
+P9 ids written a=0 b=1 c=2 d=3; after saturation alive=[1, 2, 3]; audit_log len=5; first entry has SystemTime timestamp
+P9 second run: oldest atom id 0 (near origin) alive=true; alive ids=[0, 2, 3] (newest-but-far atom id 1 evicted)
+P10 detect()=CudaShim; receipt.backend=CudaShim kernel=kuramoto_resultant_step arch=x86_64 seed_tag=0x1234 req_hash=0x9023bb3f644a4725 out_hash=0x4e02a98503371725
+P11 exact_kv_digest(model A) == exact_kv_digest(model B) for identical K/V bytes: true
+P11 attend at position 1 on empty layer: Err("exact K/V position gap or duplicate")
+P12 sha256.rs vs sha2 crate: lengths 0..599 mismatches=0 ; 1 MiB equal=true
+P13 structural_fingerprint with weight bytes 10325476 = 0xd0a6b64c6729a775; with ffeeddcc = 0xd0a6b64c6729a775; equal=true
+P14 dot n=4096: unrolled8=2.208149e1 sequential=2.2081503e1 f64 reference=2.208149191492204e1; unrolled==sequential bitwise: false
+P15 f32_to_atom_address(128 f32): 23.56 us per call over 2000 calls (sink 258919.225); x52 layers = 1224.9 us per token on this host, profile=release
+
+P6 again, pinned to one core with taskset -c 0:
+P6 available_parallelism=1 rows=1024 cols=256 bits=4 group=64
+P6 full-call sha256(out)=3a396a2d3759089f146abd1c505c681adc77afd3e6df2e85d0b07c0ba136f834
+P6 full-call repeat equal bitwise=true ; per-row (rows=1, single-thread path) equal bitwise=true
+
+A.4.3 Probe crate test run, summary lines (debug build; paths shortened; exit code 0)
+     Running unittests src/lib.rs 
+test geometry::bridge::tests::test_empty_rejected ... ok
+test cache::geometric::tests::retrieve_5d_and_torus_distance_saturate_on_extreme_phase_and_boost ... ok
+test cache::geometric::tests::store_populates_nonzero_phase_and_retrieve_5d_works_with_picard_enabled ... ok
+test geometry::bridge::tests::test_projection_ignores_dimensions_outside_h3 ... ok
+test geometry::bridge::tests::test_roundtrip_within_tolerance ... ok
+test geometry::fixed::tests::q32_31_arithmetic_saturates_without_panic ... ok
+test geometry::lorentz::tests::test_boost_rapidity_unbounded_stays_on_hyperboloid ... ok
+test cache::geometric::tests::vptree_matches_linear_order ... ok
+test geometry::lorentz::tests::test_flag02_high_boost_no_i64_overflow ... ok
+test geometry::picard::tests::origin_is_fixed_and_distant_point_stays_farther ... ok
+test geometry::picard::tests::picard_reduction_handles_unbounded_radii_without_leaving_hyperboloid ... ok
+test geometry::torus::tests::patch03_fused_matches_sequential ... ok
+test glimmer_forward::tests::traditional_rope_matches_mlx_fast_rope ... ok
+test geometry::bridge::tests::test_flag01_full_dim_projection_and_loss_report ... ok
+test geometry::torus::tests::tor_phase_encoder_expands_radius_and_amplitude_with_every_rotation_and_uses_all_128_dims ... ok
+test lock::tests::cordic_zero ... ok
+test lock::tests::rad_and_pi_unit_roundtrip_matches_cordic ... ok
+test glimmer_model::tests::applies_config_group_size_and_out_scale ... ok
+test glimmer_model::tests::resolves_quantization_companions_from_separate_shards ... ok
+test native_exact_wire::tests::exact_request_rejects_truncation_and_unknown_version ... ok
+test native_exact_wire::tests::response_receipt_rejects_changed_output ... ok
+test native_exact_wire::tests::verify_request_round_trips_and_rejects_bad_frames ... ok
+test metal::tests::test_qmatvec_fused_zero_copy_matches_dequantize_plus_matvec_4bit_and_5bit ... ok
+test native_pages_wire::tests::continue_request_round_trips_and_rejects_bad_frames ... ok
+test native_pages_wire::tests::prefill_response_round_trips_and_rejects_tampering ... ok
+test native_pages_wire::tests::session_response_round_trips_and_binds_request ... ok
+test native_token_wire::tests::detokenize_frames_round_trip_and_bind_request ... ok
+test native_session_wire::tests::frames_round_trip_and_reject_tampering ... ok
+test native_token_wire::tests::native_token_frames_reject_changed_text_and_ids ... ok
+test native_token_wire::tests::native_token_frames_reject_malformed_and_truncated_requests ... ok
+test optiq::tests::splits_four_bit_groups_at_the_requested_size ... ok
+test optiq::tests::expands_eight_four_bit_values_from_one_u32 ... ok
+test safetensors::tests::ignores_file_metadata_when_parsing_tensor_headers ... ok
+test sha256::tests::abc_input ... ok
+test optiq::tests::unpacks_codes_that_cross_a_u32_boundary ... ok
+test sha256::tests::empty_input ... ok
+test sha256::tests::fifty_six_byte_multi_block_input ... ok
+test lock::tests::sectors_cover_12 ... ok
+test tests::immune_forward_gate_blocks_quarantined_or_tampered_forward_pass ... ok
+test tests::parity_gate_accepts_identical_prefix ... ok
+test tests::parity_gate_rejects_short_or_divergent_streams ... ok
+test tokenizer::tests::glimmer_prompt_matches_mlx_pretokenizer ... ok
+test tokenizer::tests::loads_hf_style_joined_merges ... ok
+test tokenizer::tests::loads_qwen_style_pair_merges ... ok
+test geometry::torus::tests::patch03_meanfield_matches_allpairs_bit_exact ... ok
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+     Running unittests src/bin/bench_geometric.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/bench_glimmer_lm_head.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/generate.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/generate_glimmer.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/glimmer_exact_smoke.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/serve_glimmer.rs 
+test sha256::tests::abc_input ... ok
+test sha256::tests::empty_input ... ok
+test sha256::tests::fifty_six_byte_multi_block_input ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/serve_qwen.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/smoke_exact_wire.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/smoke_token_wire.rs 
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/probes.rs 
+test p10_backend_receipt_on_linux ... ok
+test p11_exact_kv_identity_free ... ok
+test p14_dot_order_sensitivity ... ok
+test p1_gate_permit_replay_and_cross_gate ... ok
+test p13_structural_fingerprint_ignores_weights ... ok
+test p3_projection_head_canned ... ok
+test p4_artifact_digest ... ok
+test p5_continue_request_has_no_identity ... ok
+test p6_qmatvec_chunk_and_run_invariance ... ok
+test p7_ops_tie_and_nan_policy ... ok
+test p8_tokenizer_decode_drops_unknown_ids ... ok
+test p9_geometric_eviction_victim ... ok
+test p2_bridge_report_constants_and_test_branch ... ok
+test p12_sha256_differential ... ok
+test p15_bridge_report_cost_per_call ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+     Running tests/qwen_expert_matvec.rs 
+test expert_matvec_matches_full_dequant_for_a_routed_expert ... ignored, loads real Qwen3.6 weights (multi-GB reads)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/qwen_greedy_parity.rs 
+test greedy_continuation_matches_reference ... ignored, real Qwen3.6 weights; run with --ignored
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/qwen_layer0_oracle.rs 
+test residual_norms_match_reference_for_first_layers ... ignored, superseded by tests/qwen_layer_local.rs: cumulative bf16 drift, not a layer defect (fails at layer 29, 2.15%)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/qwen_layer31_attn_probe.rs 
+test layer31_attention_intermediates_match_reference ... ignored, real Qwen3.6 weights; run with --ignored
+test layer31_o_proj_matches_reference_given_reference_gated ... ignored, real Qwen3.6 weights; run with --ignored
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/qwen_layer31_split.rs 
+test layer31_attention_half_matches_reference ... ignored, real Qwen3.6 weights; run with --ignored
+test layer31_attention_residual_within_one_bf16_step ... ignored, documented unattainable: element-wise bf16 step fails (1360/2048 over one step); see decision 2026-11-05
+test layer31_moe_half_matches_reference ... ignored, real Qwen3.6 weights; run with --ignored
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/qwen_layer_local.rs 
+test each_layer_matches_reference_given_reference_input ... ignored, real Qwen3.6 weights; run with --ignored
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

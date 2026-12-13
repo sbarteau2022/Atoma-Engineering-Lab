@@ -1,0 +1,74 @@
+[workspace]
+members = ["."]
+resolver = "2"
+
+[package]
+name = "rust-server"
+version = "2.0.0"
+edition = "2021"
+
+[features]
+default = ["rt-engine"]
+debug-validation = []
+mtp-phase-timing = []
+# v2/v3 runtime split: C++ rt_* engine (native/rt) + safe Rust wrapper (src/rt/engine.rs).
+rt-engine = []
+# Prediction operator (docs/prediction-operator/DESIGN.md). Off until QUALIFIED.
+rt-predict = []
+# TypeScript display types for the prediction operator via ts-rs (design section 11). Dev-only.
+ts-bindings = ["rt-predict", "dep:ts-rs"]
+# Stores slice 1+: SurrealDB KV tier + Disk FlatBuffers + restart, SQLite receipts (src/rt/store).
+rt-stores = ["rt-engine", "dep:rusqlite"]
+# MLX-backed rt executor (native/rt/rt_mlx_executor.cpp, rt_mlx_model_executor.cpp).
+rt-mlx = ["rt-engine", "dep:tokenizers"]
+
+[dependencies]
+anyhow = "1"
+flatbuffers = "25.12.19"
+metal = "0.33"
+block = "0.1.6"
+objc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "signal"] }
+sha2 = "0.10.9"
+bytes = "=1.12.1"
+hyper = { version = "=1.12.0", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+http-body-util = "=0.1.5"
+tokio-stream = { version = "=0.1.19", default-features = false }
+
+ts-rs = { version = "=12.0.1", optional = true }
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+
+[build-dependencies]
+cc = "1"
+
+[[example]]
+name = "rt_reference_smoke"
+required-features = ["rt-engine"]
+
+[[example]]
+name = "rt_generate"
+required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_moe_gates"
+required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_v3_gates"
+required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_m4_bench"
+required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_s1_gates"
+required-features = ["rt-mlx"]
+
+[[example]]
+name = "rt_b1_gates"
+required-features = ["rt-mlx", "rt-stores"]

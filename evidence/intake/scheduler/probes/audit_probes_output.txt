@@ -1,0 +1,55 @@
+# IR-A-SCHED-01 stage I3/I4 probes: output of sandbox/scheduler/harness/tests/audit_probes.rs (copy in this folder).
+# date_utc: 2026-12-13, host Linux x86_64, rustc 1.97.0 (2d8144b78 2026-07-07)
+# debug, all probes:  cd sandbox/scheduler/harness && CARGO_TARGET_DIR=/home/claude/.sched-target-harness cargo test --offline --test audit_probes -- --nocapture --test-threads=1
+# release, P10 only:  same with --release ... audit_probes p10 -- --nocapture
+## debug
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running tests/audit_probes.rs (/home/claude/.sched-target-harness/debug/deps/audit_probes-326c7c8ca58b3a1c)
+
+running 11 tests
+test p10_scheduler_cost_per_decode_step_against_context ... PROBE P10: context ~16 tokens: next_step median 6 us (min 2 us, max 37 us); complete_step median 0 us
+PROBE P10: context ~8192 tokens: next_step median 287 us (min 279 us, max 451 us); complete_step median 0 us
+PROBE P10: context ~32768 tokens: next_step median 1154 us (min 1130 us, max 1694 us); complete_step median 3 us
+ok
+test p1_driver_pool_exhaustion_kills_the_driver_and_hides_the_cause_from_the_caller ... PROBE P1 driver: generate(1) = Err(SchedError("driver dropped the request")); generate(2, submitted after) = Err(SchedError("driver stopped")); task result = Err(SchedError("request 1: page pool exhausted during generation"))
+ok
+test p1_pool_exhaustion_during_generation_is_a_core_error ... PROBE P1 core: next_step Err after 10 steps: scheduler: request 1: page pool exhausted during generation
+ok
+test p2_complete_step_error_after_partial_application ... PROBE P2: complete_step Err: scheduler: request 2: engine token 512 >= vocab_size; has_in_flight after = false
+PROBE P2: conservation after = Ok(()); next_step after = Err(SchedError("internal: scheduler built an invalid plan: invalid plan: seq 1: tokens: query_len must be >= 1"))
+ok
+test p3_receipt_accepted_for_a_plan_whose_results_were_rejected ... PROBE P3: observe_step_receipt for an uncompleted plan = Ok(())
+ok
+test p4_engine_run_reports_a_sequence_refusal_as_a_step_error ... PROBE P4: Engine::run with one refused sequence = Err((6, "step 1 failed"))
+ok
+test p5_dropped_generate_future_does_not_cancel ... PROBE P5: caller gave up: timeout result is_err = true
+PROBE P5: driver stats after the caller left: finished=1 decode_tokens=39 prefill_tokens=9
+ok
+test p6_trie_grows_with_requests_served ... PROBE P6: after 500 finished requests: idle=true trie nodes=500
+ok
+test p7_preemption_with_seeded_requests_equals_cold_on_the_reference_engine ... PROBE P7: concurrent run result stats = Ok(SchedStats { steps: 22, admitted: 5, finished: 3, prefill_tokens: 41, decode_tokens: 26, prefix_hit_tokens: 12, evicted_pages: 7, host_placements_dropped: 7, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 2 })
+PROBE P7: request 1 equal_to_cold=true steps=11
+PROBE P7: request 2 equal_to_cold=true steps=11
+PROBE P7: request 3 equal_to_cold=true steps=3
+PROBE P7: preemptions=2 all_equal=true
+ok
+test p8_driver_plan_sequence_depends_on_arrival_timing ... PROBE P8: arrival together: per-request steps [15, 13], total steps 16; B arrives later: per-request steps [15, 13], total steps 19
+ok
+test p9_derive_seed_matches_an_independent_implementation ... PROBE P9: 64 derive_seed values equal the independent formula; derive_seed(0,0,0)=0x238275bc38fcbe91
+ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+
+## release (P10)
+    Finished `release` profile [optimized] target(s) in 21.73s
+     Running tests/audit_probes.rs (/home/claude/.sched-target-harness/release/deps/audit_probes-d2127f223466a9fd)
+
+running 1 test
+PROBE P10: context ~16 tokens: next_step median 0 us (min 0 us, max 1 us); complete_step median 0 us
+PROBE P10: context ~8192 tokens: next_step median 35 us (min 29 us, max 115 us); complete_step median 0 us
+PROBE P10: context ~32768 tokens: next_step median 135 us (min 131 us, max 203 us); complete_step median 0 us
+test p10_scheduler_cost_per_decode_step_against_context ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.04s
+

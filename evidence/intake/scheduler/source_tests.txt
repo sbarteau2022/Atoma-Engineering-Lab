@@ -1,0 +1,285 @@
+# IR-A-SCHED-01 stage I2: the source's own tests for the scheduler and determinism modules.
+# date_utc: 2026-12-13
+# host: Linux x86_64 (kernel 6.18.44), rustc 1.97.0 (2d8144b78 2026-07-07), cargo 1.97.0 (c980f4866 2026-06-30),
+#       c++ (Ubuntu 13.3.0). No Mac, no Metal, no MLX in this sandbox.
+# source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+#         (git rev-parse HEAD in /home/claude/Rust-TS-Tokio-Inference-Engine; matches the expected prefix e2ef7dc524).
+#         git status --porcelain there: 0 lines before the builds and 0 lines after them. Nothing in the source was modified.
+
+STATEMENT OF WHAT WAS AND WAS NOT RUN
+  1. The source's tests could NOT be run in the source checkout. The crate does not build on Linux (section 1).
+  2. They WERE run, unmodified, as the same bytes mounted by a harness of ours (section 2): 195 passed,
+     0 failed, 4 ignored of 199. That is a run of the sandbox copies through sandbox/scheduler/harness, not a
+     run of the source crate. Sections of the source crate that the harness does not mount were not run (section 3).
+  3. Every result below was printed by the command shown; none is quoted from the source's own docs.
+
+## 1. In the source checkout: does not build (exit 101)
+# cd /home/claude/Rust-TS-Tokio-Inference-Engine && CARGO_TARGET_DIR=/home/claude/.sched-target cargo test --offline --locked --lib --no-run
+   Compiling tokio v1.54.1
+   Compiling core-graphics-types v0.2.0
+error[E0455]: link kind `framework` is only supported on Apple targets
+   --> /root/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/core-graphics-types-0.2.0/src/geometry.rs:169:69
+    |
+169 |     #[cfg_attr(feature = "link", link(name = "CoreGraphics", kind = "framework"))]
+    |                                                                     ^^^^^^^^^^^
+error: could not compile `core-graphics-types` (lib) due to 1 previous error
+exit=101
+# Cause, measured: cargo tree --offline --locked -i core-graphics-types prints
+#   core-graphics-types v0.2.0 -> metal v0.33.0 -> rust-server
+# Cargo.toml:28 declares metal = "0.33" with no target gate (block at :29 and objc at :30 likewise). A grep for
+# "metal" in src/ finds no use of the crate. Fixing it needs an edit to the source Cargo.toml, which is forbidden
+# here, so no source test ran in the checkout. Feature rt-engine is the default (see the harness Cargo.toml).
+
+## 2. Same bytes through the harness: 195 passed, 0 failed, 4 ignored (199 tests, 81.35 s, exit 0)
+# What the harness is: sandbox/scheduler/harness (ours). Its lib.rs and rt_mount.rs mount the unchanged files of
+# sandbox/scheduler/src with #[path], under the source's own module names (crate::rt::scheduler, ...). The C++ core
+# is compiled by harness/build.rs from sandbox/engine-core/native/rt (same commit, its own manifest). Fourteen of
+# the 24 module declarations of src/rt/mod.rs are mounted, plus its `tests` module. Cargo.lock started as a copy of
+# the source lock; cargo pruned it to the harness's dependencies (tokio 1.54.1, sha2 0.10.9, serde_json 1.0.154, cc 1.9.0:
+# same versions as the source lock).
+# Manifest check before the run: cd sandbox/scheduler && grep -v '^#' MANIFEST.sha256 | sha256sum -c  -> 44 OK, 0 failed.
+#   The same 44 digests were also compared with the files in the source checkout: 0 differ.
+# cd sandbox/scheduler/harness && CARGO_TARGET_DIR=/home/claude/.sched-target-harness cargo test --offline --lib -- --test-threads=4
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests lib.rs (/home/claude/.sched-target-harness/debug/deps/sandbox_scheduler_harness-f4c35cf096b89de4)
+
+running 199 tests
+test cordic::q32_31::tests::q32_31_hyperbolic_cordic_and_lorentz_stay_on_hyperboloid ... ok
+test rt::b4_policy::b4_memsplit_tests::b4_memsplit_makespan_worked_example ... ok
+test cordic::q32_31::tests::q32_31_circular_cordic_matches_f64_within_few_ulps ... ok
+test cordic::q32_31::tests::q32_31_exp_neg_matches_f64 ... ok
+test rt::b4_policy::b4_memsplit_tests::b4_memsplit_rejects_bad_params ... ok
+test rt::b4_policy::tests::b4_velserve_nstar_monotone_and_infeasible ... ok
+test rt::b4_policy::tests::b4_velserve_fit_recovers_known_coefficients ... ok
+test rt::b4_policy::tests::b4_velserve_calibrate_end_to_end_is_deterministic ... ok
+test rt::b4_superpage::tests::b4_superpage_governor_measured_receipts_drive_band ... ok
+test rt::b4_policy::tests::b4_velserve_rank_q_hand_value ... ok
+test rt::b4_superpage::tests::b4_superpage_governor_respects_cap ... ok
+test rt::b4_superpage::tests::b4_superpage_governor_one_step_down_on_fragmentation_with_cooldown ... ok
+test rt::b4_superpage::tests::b4_superpage_lowest_run_and_fragmentation_count ... ok
+test rt::b4_superpage::tests::b4_superpage_mixed_table_after_fragmentation_fallback ... ok
+test rt::b4_superpage::tests::b4_superpage_partial_tail_superpage ... ok
+test rt::b4_superpage::tests::b4_superpage_p0_table_walk_for_any_k ... ok
+test rt::b4_superpage::tests::b4_superpage_resize_mid_sequence_keeps_old_pages ... ok
+test rt::ctx_trie::tests::floor_behaviour_is_as_documented ... ok
+test rt::ctx_trie::tests::identity_is_a_typed_chain ... ok
+test rt::determinism::tests::derive_seed_distinct_across_inputs ... ok
+test rt::determinism::tests::derive_seed_golden_values ... ok
+test rt::determinism::tests::derive_seed_is_stable ... ok
+test rt::determinism::tests::mode_raw_matches_abi ... ok
+test rt::determinism::tests::splitmix64_reference_vector ... ok
+test rt::discover::tests::dense_defaults ... ok
+test rt::discover::tests::encoder_is_rejected ... ok
+test rt::discover::tests::gemma4_per_layer_geometry_kv_sharing_and_proportional_rope ... ok
+test rt::discover::tests::identity_bytes_round_trip_and_rejects ... ok
+test rt::discover::tests::interval_fallback_and_mlp_only_layers ... ok
+test rt::discover::tests::mrope_sections_checked ... ok
+test rt::discover::tests::muse_glimmer_nope_global_layers_and_q_scale ... ok
+test rt::discover::tests::nemotron_h_hybrid_mamba2 ... ok
+test rt::discover::tests::qwen3_6_moe_hybrid ... ok
+test rt::discover::tests::qwq_dense_qwen2_disabled_sliding_window ... ok
+test rt::discover::tests::refusals_name_the_feature ... ok
+test rt::discover::tests::to_raw_points_into_owned_storage ... ok
+test rt::discover::tests::weights_from_qwen3_6_moe_config ... ok
+test rt::discover::tests::weights_prefix_detection_and_refusals ... ok
+test rt::discover::tests::with_tppe_switches_rope_layers_only ... ok
+test rt::engine::tests::callback_before_registration_leaves_done ... ok
+test rt::engine::tests::error_from_ffi_prefers_return_status_then_err_status ... ok
+test rt::engine::tests::executor_kind_maps_to_abi ... ok
+test rt::engine::tests::logits_rows_follow_plan_order_not_result_order ... ok
+test rt::engine::tests::rejects_duplicate_plan_seq_id ... ok
+test rt::engine::tests::rejects_out_of_range_tokens ... ok
+test rt::engine::tests::rejects_unknown_seq_id ... ok
+test rt::engine::tests::rejects_wrong_logits_length ... ok
+test rt::engine::tests::splits_tokens_and_logits_in_plan_order ... ok
+test rt::m6_hazard::tests::constants_match_the_simulator ... ok
+test rt::m6_hazard::tests::cross_session_reuse_lowers_the_key ... ok
+test rt::m6_hazard::tests::deterministic_same_events_same_keys ... ok
+test rt::m6_hazard::tests::finished_session_tail_ages_out ... ok
+test rt::m6_hazard::tests::open_session_tail_is_protected_while_tool_call_pending ... ok
+test rt::m6_hazard::tests::selective_spill_respects_the_hard_budget_and_dedups ... ok
+test rt::m6_hazard::tests::spilled_victim_commits_its_ancestors_past_the_cap ... ok
+test rt::m6_hazard::tests::unknown_and_ownerless_blocks_are_evicted_first ... ok
+test rt::ctx_trie::tests::export_import_rebuilds_exactly_and_refuses_tampering ... ok
+test rt::m6_policy_sim::tests::closed_form_bounds ... ok
+test rt::ctx_trie::tests::distance_tracks_tree_distance ... ok
+test rt::m6_policy_sim::tests::huge_capacity_collapses_all_arms_to_compulsory ... ok
+test rt::m6_policy_sim::tests::knapsack_order_is_prefix_closed_for_monotone_reach ... ok
+test rt::ctx_trie::tests::geometry_invariants_hold_on_a_deep_branchy_tree ... ok
+test rt::m6_policy_sim::tests::m6_headroom_report ... ignored
+test rt::m6_policy_sim::tests::accounting_identity ... ok
+test rt::m6_policy_sim::tests::trace_is_reproducible_and_seed_sensitive ... ok
+test rt::m6_policy_sim::tests::workload_has_documented_sharing_structure ... ok
+test rt::m6_r2_sim::tests::crossover_matches_machine_numbers ... ok
+test rt::m6_r2_sim::tests::m6_r2_pressure_calibration ... ignored
+test rt::m6_r2_sim::tests::m6_r2_report ... ignored
+test rt::m6_r2_sim::tests::m6_r3_report ... ignored
+test rt::m6_r2_sim::tests::pressure_is_concurrent_not_cumulative ... ok
+test rt::m6_r2_sim::tests::r2_constants_and_criteria ... ok
+test rt::m6_policy_sim::tests::replay_is_deterministic ... ok
+test rt::m6_policy_sim::tests::leaf_first_invariant_never_orphans_and_capacity_holds ... ok
+test rt::m6_r2_sim::tests::r2_h0_matches_round1_h0 ... ok
+test rt::m6_r2_sim::tests::r2_inf_is_floor_and_huge_capacity_collapses ... ok
+test rt::m6_r2_sim::tests::r2_spill_tier_restores_and_is_bounded ... ok
+test rt::m6_r2_sim::tests::r3_chain_commit_keeps_leaf_first_and_writes_only_committed_extra ... ok
+test rt::m6_r2_sim::tests::r2_deterministic_and_accounting_identity ... ok
+test rt::m6_r2_sim::tests::r3_retain_removes_rewrites ... ok
+test rt::m6_r2_sim::tests::r3_legacy_cfg_reproduces_round2_exactly ... ok
+test rt::m6_r2_sim::tests::r3_write_queue_charges_restore_waits_and_read_priority_removes_them ... ok
+test rt::pages::tests::evictable_ordered_by_page_index_with_hashes ... ok
+test rt::pages::tests::extra_or_one_token_changes_all_later_hashes ... ok
+test rt::pages::tests::first_registration_wins ... ok
+test rt::pages::tests::identical_prefixes_share_hashes ... ok
+test rt::pages::tests::lookup_returns_longest_consecutive_hit_run ... ok
+test rt::pages::tests::pages_needed_rounds_up_in_u64 ... ok
+test rt::pages::tests::partial_tail_block_not_cached ... ok
+test rt::pages::tests::refcount_lifecycle ... ok
+test rt::pages::tests::vision_feature_cache_refcount_and_lru ... ok
+test rt::plan::tests::accepts_basic_plan_and_packs_layout ... ok
+test rt::plan::tests::as_raw_counts_and_pointers_consistent ... ok
+test rt::plan::tests::draft_rules ... ok
+test rt::plan::tests::embed_span_rules ... ok
+test rt::plan::tests::empty_tokens_rejected ... ok
+test rt::plan::tests::page_count_rule ... ok
+test rt::plan::tests::page_ref_rules ... ok
+test rt::plan::tests::plan_size_rule ... ok
+test rt::plan::tests::position_overflow_rejected ... ok
+test rt::plan::tests::recurrent_rules ... ok
+test rt::plan::tests::rejects_zero_page_tokens ... ok
+test rt::plan::tests::sampling_maps_to_raw ... ok
+test rt::plan::tests::seeded_sampling_rules ... ok
+test rt::plan::tests::shared_read_only_prefix_pages_accepted ... ok
+test rt::plan::tests::snapshot_out_unique_and_not_an_input ... ok
+test rt::plan::tests::snapshot_ref_rules ... ok
+test rt::plan::tests::token_total_rule ... ok
+test rt::plan::tests::unique_seq_id_rule ... ok
+test rt::plan::tests::vocab_rule ... ok
+test rt::plan::tests::written_page_shared_rejected ... ok
+test rt::plan::tests::written_page_twice_in_own_table_rejected ... ok
+test rt::policy::tests::hyperbolic_orders_boundary_first ... ok
+test rt::policy::tests::hyperbolic_placement_threshold ... ok
+test rt::policy::tests::hyperbolic_ties_by_index_and_depth_breaks_ties ... ok
+test rt::policy::tests::lru_on_access_overrides_meta ... ok
+test rt::policy::tests::lru_orders_oldest_first_with_index_ties ... ok
+test rt::policy::tests::lru_placement_by_hash ... ok
+test rt::policy::tests::need_zero_and_need_above_candidates ... ok
+test rt::policy::tests::policies_are_deterministic ... ok
+test rt::policy::tests::radius_always_in_unit_interval ... ok
+test rt::policy::tests::radius_monotonic_in_age_and_hits ... ok
+test rt::policy::tests::trie_hyperbolic_evicts_farthest_from_frontier ... ok
+test rt::policy::tests::typed_lru_ranks_kinds_then_age ... ok
+test rt::policy::tests::wakman_adapts_between_recency_and_frequency_deterministically ... ok
+test rt::scheduler::engine_gates::ab_h1_tppe_arm_concurrency_exact_and_tppe_is_active ... ok
+test rt::scheduler::engine_gates::ab_h1_tppe_arm_prefix_cache_exact ... ok
+test rt::scheduler::engine_gates::driver_rejects_oversized_and_duplicate_requests ... ok
+test rt::scheduler::engine_gates::g5_prefix_reuse_exact_recurrent ... ok
+test rt::scheduler::engine_gates::gate2_prefix_cache_exact_attention_only ... ok
+test rt::m6_r2_sim::tests::r3_selective_respects_budget_and_is_selective_and_leaf_first ... ok
+test rt::scheduler::engine_gates::gate2_prefix_cache_exact_hybrid_align_mode ... ok
+test rt::m6_policy_sim::tests::inf_is_floor_and_oracle_not_worse_than_h0 ... ok
+test rt::scheduler::engine_gates::gate5_detects_corruption ... ok
+test rt::scheduler::engine_gates::gate4_eviction_under_pressure_stays_exact ... ok
+test rt::scheduler::engine_gates::gate3_concurrent_requests_equal_cold_runs ... ok
+test rt::scheduler::engine_gates::gate5_restart_warm_equals_cold_attention_only ... ok
+test rt::scheduler::engine_gates::sg2_kind_cannot_change_bytes ... ok
+test rt::scheduler::tests::adopt_block_refuses_bad_records ... ok
+test rt::scheduler::tests::adopt_keeps_two_snapshots_free ... ok
+test rt::scheduler::tests::adopted_blocks_serve_prefix_hits_like_computed_ones ... ok
+test rt::scheduler::engine_gates::gate5_restart_warm_equals_cold_hybrid ... ok
+test rt::scheduler::tests::b4_chunk_budget_sized_recurrent_aligned ... ok
+test rt::scheduler::tests::b4_chunk_default_is_page_sized ... ok
+test rt::scheduler::tests::b4_prefixhit_block_event_touches_only_affected_requests ... ok
+test rt::scheduler::tests::b4_prefixhit_cache_lookups_amortized ... ok
+test rt::scheduler::tests::b4_prefixhit_higher_hit_admitted_first ... ok
+test rt::scheduler::tests::b4_prefixhit_keys_match_lookup_recurrent_snapshots ... ok
+test rt::scheduler::tests::b4_prefixhit_keys_match_lookup_with_evictions ... ok
+test rt::scheduler::tests::b4_prefixhit_off_keeps_fcfs_order ... ok
+test rt::scheduler::tests::b4_prefixhit_order_matches_uncached_on_mixed_trace ... ok
+test rt::scheduler::tests::b4_prefixhit_requeue_cancel_front ... ok
+test rt::scheduler::tests::b4_prefixhit_requeue_preempt_twice_with_arrivals ... ok
+test rt::scheduler::engine_gates::gate5_restart_warm_equals_cold_tppe_arm ... ok
+test rt::m6_r2_sim::tests::r2_leaf_first_invariant_all_arms_with_and_without_tier ... ok
+test rt::scheduler::tests::b4_srpt_off_and_ties_keep_admission_order ... ok
+test rt::scheduler::tests::b4_srpt_shorter_prefill_goes_first ... ok
+test rt::scheduler::tests::b4_superpage_receipt_api_checks_plan_id ... ok
+test rt::scheduler::tests::b4_velserve_budget_override_caps_step ... ok
+test rt::scheduler::tests::b4_velserve_budget_override_off_is_default ... ok
+test rt::scheduler::tests::decode_first_then_prefill_within_budget ... ok
+test rt::scheduler::tests::different_salt_never_shares ... ok
+test rt::scheduler::tests::engine_error_finishes_only_that_request ... ok
+test rt::scheduler::tests::eviction_frees_cached_blocks_for_new_admissions ... ok
+test rt::scheduler::tests::fully_cached_prompt_still_computes_one_token ... ok
+test rt::scheduler::tests::head_of_line_waits_for_pages ... ok
+test rt::scheduler::tests::lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded ... ok
+test rt::scheduler::tests::m6_deterministic_and_leaf_first_under_pressure ... ok
+test rt::scheduler::tests::m6_finished_session_tail_ages_out ... ok
+test rt::scheduler::tests::m6_flag_off_reproduces_h0_exactly ... ok
+test rt::scheduler::tests::m6_open_session_tail_protected_while_tool_call_pending ... ok
+test rt::scheduler::tests::m6_spill_decision_wires_to_the_io_queue_at_eviction_not_creation ... ok
+test rt::scheduler::tests::mismatched_results_are_rejected ... ok
+test rt::scheduler::tests::persist_emits_each_new_block_once_with_its_chain ... ok
+test rt::scheduler::tests::persist_off_emits_nothing ... ok
+test rt::scheduler::tests::prefix_hit_reuses_cached_pages_and_skips_compute ... ok
+test rt::scheduler::tests::recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot ... ok
+test rt::scheduler::tests::recurrent_hit_without_snapshot_is_not_used ... ok
+test rt::scheduler::tests::recurrent_resume_uses_the_state_written_at_that_exact_position ... ok
+test rt::scheduler::tests::replay_is_deterministic ... ok
+test rt::scheduler::tests::single_request_runs_to_length_and_returns_every_page ... ok
+test rt::scheduler::tests::stop_token_ends_early ... ok
+test rt::scheduler::tests::submit_rejects_invalid_requests ... ok
+test rt::scheduler::tests::token_budget_and_seq_cap_hold ... ok
+test rt::scheduler::tests::weighted_step_budget_accounts_for_decode_prefill_and_context_depth ... ok
+test rt::tests::engine_tests::abandoned_run_slot_is_reclaimed ... ok
+test rt::tests::engine_tests::batch_invariance ... ok
+test rt::tests::engine_tests::create_and_caps_match_model ... ok
+test rt::tests::engine_tests::deterministic_across_engines ... ok
+test rt::tests::engine_tests::embed_pool_pinning_and_lru_eviction ... ok
+test rt::tests::engine_tests::mlx_executor_is_unsupported ... ok
+test rt::tests::engine_tests::spill_restore_roundtrip_preserves_decode ... ok
+test rt::tests::engine_tests::two_sequence_prefill_then_decode ... ok
+test rt::tests::engine_tests::weighted_engine_unsupported_without_rt_mlx ... ok
+test rt::tests::family_acceptance::every_representable_family_runs_through_the_engine ... ok
+test rt::tests::prefix_reuse_across_plan_pages_and_policy ... ok
+test rt::scheduler::tests::b4_candidate_differs_from_baseline ... ok
+test rt::scheduler::tests::b4_replay_is_deterministic ... ok
+test rt::scheduler::tests::b4_replay_runs_and_prints has been running for over 60 seconds
+test rt::scheduler::tests::b4_replay_runs_and_prints ... ok
+
+test result: ok. 195 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 81.35s
+
+exit=0
+
+# Per-module counts from the run above (all ok unless noted):
+#   cordic::q32_31 3 | b4_policy 6 | b4_superpage 8 | ctx_trie 5 | determinism 5 | discover 15 | engine 9
+#   m6_hazard 8 | m6_policy_sim 9 (+1 ignored) | m6_r2_sim 13 (+3 ignored) | pages 9 | plan 21 | policy 13
+#   scheduler::tests 47 | scheduler::engine_gates 13 | rt::tests::engine_tests 9 | rt::tests::family_acceptance 1
+#   rt::tests::prefix_reuse_across_plan_pages_and_policy 1
+# Ignored (4), all report generators, none a scheduler test:
+#   rt::m6_policy_sim::tests::m6_headroom_report, rt::m6_r2_sim::tests::m6_r2_pressure_calibration,
+#   rt::m6_r2_sim::tests::m6_r2_report, rt::m6_r2_sim::tests::m6_r3_report
+# Failures: none. scheduler::tests::b4_replay_runs_and_prints took longer than 60 s in debug (the runner printed
+#   "has been running for over 60 seconds" and it then passed).
+
+## 3. Source test modules NOT mounted, so NOT run (9 of the 24 module declarations of src/rt/mod.rs, plus features)
+#   rt::active_inference, free_address, georesolver, golden_step, twister, twister_ab (not imported by the
+#   scheduler; not mounted), rt::store::* including live_tests (feature rt-stores, database crates),
+#   rt::predict (feature rt-predict), rt::metal4 and everything else behind rt-mlx (needs Metal), examples/,
+#   and the rest of the crate outside src/rt. The determinism.rs tests (5) and all scheduler.rs tests (60: 47 + 13) DID run.
+
+## 4. Replay in two separate processes (does the simulated schedule repeat across processes?)
+# cd sandbox/scheduler/harness && CARGO_TARGET_DIR=/home/claude/.sched-target-harness cargo test --offline --lib -- --nocapture --exact rt::scheduler::tests::b4_replay_runs_and_prints   (twice, two processes)
+# Lines B4-REPLAY, run 1:
+B4-REPLAY load=50 policy=baseline p99_tbt_ms=50 p99_ttft_ms=72243 prefix_hit_tokens=33792 preemptions=0 schedule_digest=9402af2b11bca114
+B4-REPLAY load=50 policy=candidate p99_tbt_ms=53 p99_ttft_ms=65239 prefix_hit_tokens=33792 preemptions=0 schedule_digest=c42c0d84bbe65862
+B4-REPLAY load=80 policy=baseline p99_tbt_ms=96 p99_ttft_ms=146229 prefix_hit_tokens=33792 preemptions=0 schedule_digest=53cc27b1ad6271ee
+B4-REPLAY load=80 policy=candidate p99_tbt_ms=54 p99_ttft_ms=119534 prefix_hit_tokens=33792 preemptions=0 schedule_digest=00ff21f25010aa79
+# Lines B4-REPLAY, run 2:
+B4-REPLAY load=50 policy=baseline p99_tbt_ms=50 p99_ttft_ms=72243 prefix_hit_tokens=33792 preemptions=0 schedule_digest=9402af2b11bca114
+B4-REPLAY load=50 policy=candidate p99_tbt_ms=53 p99_ttft_ms=65239 prefix_hit_tokens=33792 preemptions=0 schedule_digest=c42c0d84bbe65862
+B4-REPLAY load=80 policy=baseline p99_tbt_ms=96 p99_ttft_ms=146229 prefix_hit_tokens=33792 preemptions=0 schedule_digest=53cc27b1ad6271ee
+B4-REPLAY load=80 policy=candidate p99_tbt_ms=54 p99_ttft_ms=119534 prefix_hit_tokens=33792 preemptions=0 schedule_digest=00ff21f25010aa79
+# Result: all four schedule_digest values are identical across the two processes. This is a simulated cost model with
+# owner-supplied constants and a synthetic calibration log (scheduler.rs tests), not an engine measurement.
+
+## 5. Audit probes (ours): see evidence/intake/scheduler/probes/audit_probes_output.txt (copy of the source of the probes
+##    in the same folder). 11 passed, 0 failed (debug); P10 timing also run with --release.
