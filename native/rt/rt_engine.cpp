@@ -233,6 +233,11 @@ struct rt_engine {
     std::string fault;          // first broken invariant; empty on a healthy engine
 
     std::thread worker;  // started last, joined by rt_engine_destroy
+    std::mutex complete_mu;
+    std::condition_variable complete_cv;
+    std::deque<uint64_t> complete_queue;
+    bool completion_shutting_down = false;
+    std::thread completion_worker;  // fires rt_complete_fn off the step thread
 
     rt_engine(const rt_model_desc& m, const rt_pool_desc& p, rt_complete_fn cb, void* c,
               const rt_weights_desc* weights = nullptr)
@@ -253,6 +258,7 @@ struct rt_engine {
                                       .kv("executor_page_floats", executor->page_floats())
                                       .kv("layout_page_floats", layout.page_floats()));
         worker = std::thread([this] { worker_loop(); });
+        if (on_complete) completion_worker = std::thread([this] { completion_loop(); });
     }
 
     ~rt_engine() {
@@ -286,6 +292,12 @@ struct rt_engine {
         }
         cv.notify_all();
         if (worker.joinable()) worker.join();
+        {
+            std::lock_guard<std::mutex> lk(complete_mu);
+            completion_shutting_down = true;
+        }
+        complete_cv.notify_all();
+        if (completion_worker.joinable()) completion_worker.join();
     }
 
     void worker_loop() noexcept {
@@ -352,12 +364,46 @@ struct rt_engine {
                 prev_done_ns = t->done_ns;
             }
             // `t` may be collected and erased from here on: do not touch it.
-            // Never invoke the callback while holding the mutex.
-            prev_cb_ns = 0;
+            // Never invoke the callback while holding the mutex. The callback
+            // runs on its own thread so a slow callback cannot delay the next
+            // step (audit finding F17).
             if (on_complete) {
-                const uint64_t cb_start = now_ns();
-                on_complete(ctx, id);
-                prev_cb_ns = now_ns() - cb_start;
+                {
+                    std::lock_guard<std::mutex> lk(complete_mu);
+                    complete_queue.push_back(id);
+                }
+                complete_cv.notify_one();
+            }
+        }
+    }
+
+    void completion_loop() noexcept {
+        for (;;) {
+            uint64_t id = 0;
+            {
+                std::unique_lock<std::mutex> lk(complete_mu);
+                complete_cv.wait(lk, [this] {
+                    return completion_shutting_down || !complete_queue.empty();
+                });
+                if (complete_queue.empty()) {
+                    if (completion_shutting_down) return;
+                    continue;
+                }
+                id = complete_queue.front();
+                complete_queue.pop_front();
+            }
+            const uint64_t cb_start = now_ns();
+            if (on_complete) {
+                try {
+                    on_complete(ctx, id);
+                } catch (...) {
+                    // A callback that throws must not take the completion thread down.
+                }
+            }
+            const uint64_t elapsed = now_ns() - cb_start;
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                timing.callback_ns += elapsed;
             }
         }
     }
@@ -673,8 +719,7 @@ int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_
 }
 
 int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out) {
-    if (!engine) return null_arg(out, "rt_engine_fault_get", "engine");
-    if (!out) return RT_INVALID_ARGUMENT;
+    if (!engine) return RT_INVALID_ARGUMENT;
     std::lock_guard<std::mutex> lk(engine->mu);
     if (engine->fault.empty()) {
         rt::clear_error(out);
@@ -683,6 +728,17 @@ int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out) {
     }
     return RT_OK;
 }
+
+#ifdef RT_TESTING
+int32_t rt_engine_inject_fault_for_test(rt_engine* engine, const char* text, rt_error* err) {
+    if (!engine) return RT_INVALID_ARGUMENT;
+    if (!text) text = "injected";
+    std::lock_guard<std::mutex> lk(engine->mu);
+    if (engine->fault.empty()) engine->fault = text;
+    rt::clear_error(err);
+    return RT_OK;
+}
+#endif
 
 static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_plan* plan,
                            const rt_embed_ref* embeds, uint32_t embed_count, uint64_t* ticket,

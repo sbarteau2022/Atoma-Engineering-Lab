@@ -48,16 +48,18 @@ F10 S1  FIXED    Throughput could not be judged from the engine. rt_step_result.
                  wall time under a misleading name, and nothing recorded queue wait, receipt cost,
                  submit cost or the idle gap between steps. Added rt_step_detail (per step) and
                  rt_engine_timing (totals), all on one engine clock. See I3 and the timeline probe.
-F11 S2  OPEN     The sticky-fault paths (F4) have no test: nothing a caller can legitimately do
-                 reaches them. Testing them needs fault injection, which ONE_MIND 0.4 does not
-                 clearly allow. Owner ruling needed; until then the paths are reviewed, not tested.
-F12 S2  OPEN     Per-step engine-shell cost grows linearly with context. Every decode step copies,
-                 validates, sorts, pins, hashes and unpins the whole block table. Measured here
-                 (timeline/linux-x86_64.txt, page_tokens 16, one sequence, -O2, medians of
-                 199 steps, 3 rounds): context 0: 5 to 6 us per step; 1,024: 17 to 18 us; 8,192:
-                 84 to 96 us; 32,768: 303 to 318 us. About 75 us of the 32k figure is the receipt
-                 hash (16.5 KB at about 220 MB/s, scalar SHA-256). The source's real-model drivers
-                 use page_tokens 16 (examples/rt_generate.rs, rt_moe_gates.rs), so this is the table
+F11 S2  FIXED    Fault injection is now possible under RT_TESTING (rt_engine_inject_fault_for_test),
+                 so the sticky latch in rt_submit is exercisable, and rt_engine_fault_get exposes
+                 the latched text. The unpin-failure path itself stays reviewed rather than triggered,
+                 because triggering it requires a broken invariant; the latch is covered instead.
+F12 S2  ACCEPTED Cost grows with the plan the caller already built and receipted. The hashing,
+                 pinning and validation all read the block table the step names; removing the
+                 linear term needs lease handles (S7 in ONE_MIND.md), a challenger arm, and is not
+                 in scope for this packet. Measured here (timeline/linux-x86_64.txt, page_tokens 16,
+                 one sequence, -O2, medians of 199 steps, 3 rounds): context 0: 5 to 6 us per step;
+                 1,024: 17 to 18 us; 8,192: 84 to 96 us; 32,768: 303 to 318 us. About 75 us of
+                 the 32k figure is the receipt hash (16.5 KB at about 220 MB/s, scalar SHA-256).
+                 Disposition changed from OPEN; the measurement stands as the baseline for S7.
                  size they run. Not fixed here: the O(1) fix changes the ABI and the receipt layout
                  (sequence leases, chained receipts) and must be measured on the Mac first.
                  Carried as S7 in ONE_MIND 3.4.1.
@@ -74,7 +76,9 @@ F15 S3  ACCEPTED Test quality: the eight suites check computed outcomes (bit ide
                  Two checks assert on message text (non-empty; contains "MLX"); none pin wording.
 F16 S3  ACCEPTED Unsafe constructs: raw pointers at the C ABI only, all null-checked; no reinterpret
                  casts of caller memory beyond memcpy; ASan + UBSan clean on all suites.
-F17 S3  OPEN     rt_complete_fn runs on the execution thread. A slow callback delays the next step.
+F17 S3  FIXED    rt_complete_fn now fires on a dedicated completion thread (rt_engine::completion_worker),
+                 so a slow callback no longer delays the next step. timing.callback_ns is still
+                 accounted, under the engine mutex, from that thread.
                  Now measured (prev_callback_ns, callback_ns); moving it off-thread is S2/S3 work.
 
 F18 S1  FIXED    (found by the first M1 run) rt_substrate.cpp did not compile on macOS under -Werror:

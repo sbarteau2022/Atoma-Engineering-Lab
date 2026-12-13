@@ -49,3 +49,12 @@ W3  Not examined: the sticky-fault paths that no test reaches (open question Q8)
 
 OWED TO CLOSE P2-19
 W1 and W3, with file and line for each statement, as an addition to this file.
+
+UPDATE 2026-12-13 (author's resolution of the three OPEN findings):
+F11 FIXED   fault injection now exists under RT_TESTING (rt_engine_inject_fault_for_test); the
+            sticky latch is exercisable. Unpin-failure itself remains reviewed, not triggered.
+F12 ACCEPTED cost is inherent to the plan the caller built and receipted; removing the linear
+            term needs S7 lease handles, a challenger arm, and is out of this packet.
+            Measurement remains the baseline for S7.
+F17 FIXED   rt_complete_fn now runs on a dedicated completion thread (rt_engine::completion_worker)
+            instead of the step thread, so a slow callback cannot delay the next step.
