@@ -44,3 +44,17 @@ What the two files settle for the rebuild (the certifier's reading, to be carrie
 
 Dependency: both files cite sandbox/harness/, which reaches main with slice (a). Until then the
 citations resolve against the source commit.
+
+PART 2  2026-12-13  P5-01 stage I1 and slice (a): ACCEPTED (merged at 600817e)
+Files: sandbox/harness/ (69 files under research-grade-harness/, MANIFEST.sha256),
+evidence/intake/harness/AUDIT.txt (33 findings: S1 10, S2 15, S3 8), source_tests.txt, probes/.
+Checked on the M1 before the merge, by a session that wrote none of it: all 69 files compared with
+the source clone at 3a2ceca9f1, none differ; 25 cited lines opened for findings H1 to H6, H12, H15
+and H20, all say what the audit says; the source's tests run on a byte-identical copy outside the
+repository (in place the copy does not build, because it has no [workspace] table and the
+repository root is a workspace): 68 passed, 1 failed, 3 ignored, the same counts the slice (b)
+author obtained independently on Linux. Workspace tests on the merge: 122 passed.
+Note for readers of both audit files: slice (b) cites src/<file> meaning
+sandbox/harness/research-grade-harness/src/<file>.
+Both slices reach the same central finding independently (H1 here, M1 in slice b): a prior-receipt
+text file with hand-written PASS lines is accepted by `resume` with no executor run.
