@@ -9,13 +9,16 @@
 //! [`EngineHandle`], a bounded channel of typed [`Submission`]s.
 //!
 //! What is not built is a hole, never a stub: with no engine linked every
-//! generation request fails with `H-ENGINE-01`, and the text routes fail with
-//! `H-TOKENIZER-01`.
+//! generation request fails with `H-ENGINE-01`; the text routes tokenize and
+//! render first and then fail the same way, or with `H-TOKENIZER-01` when the
+//! process has no tokenizer loaded (see [`text`]).
 
 pub mod engine;
 pub mod http;
 pub mod intel;
 mod sse;
+pub mod text;
 
 pub use engine::{EngineHandle, Event, FinishReason, GenerateRequest, Submission};
 pub use http::{serve, ServerConfig};
+pub use text::{TextEdge, TextRoute};

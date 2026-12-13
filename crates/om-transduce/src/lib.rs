@@ -19,6 +19,15 @@
 //! - `ingress(egress(i)) = i` for every id sequence `i` that `ingress`
 //!   produced.
 //!
+//! On top of it, [`TransducerProgram::render_chat`] renders typed chat
+//! messages with a typed [`om_ir::text::Template`] and cuts the ids into typed
+//! spans, one per turn, each with its identity ([`span_identity`]); the
+//! parity of text and ids with the reference's `apply_chat_template` is
+//! `tests/template_parity.rs`. Whatever the template carries and the build
+//! does not (tools, tool calls, tool results, images, videos, the thinking
+//! switch, content as a list, a reasoning field) is refused by name with the
+//! hole `H-TOKENIZER-01`.
+//!
 //! Nothing is dropped or replaced: input that is not UTF-8, an id outside the
 //! vocabulary, and id bytes that are not UTF-8 are each a refusal that names
 //! the offset or the id.
@@ -28,14 +37,18 @@
 //! (`sandbox/tokenizer/reference/`), not a dependency.
 
 mod bpe;
+mod chat;
 mod egress;
 mod ingress;
 mod program;
+pub mod span;
 pub mod split;
 
+pub use chat::{jinja_trim, render_text, Cut, RenderedText, Transduced};
 pub use egress::{Egress, EgressReceipt};
 pub use ingress::{AddedMatch, Ingress, IngressReceipt};
 pub use program::{compile, TransducerProgram, COMPILER_VERSION, PROGRAM_DIGEST_SCHEME};
+pub use span::{span_identities, span_identity, SPAN_IDENTITY_TAG};
 
 use om_ir::OmError;
 

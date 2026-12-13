@@ -7,7 +7,7 @@
 //! | `GET /healthz` | 200 `ok` while the listener is up |
 //! | `GET /v1/engine` | whether an engine is linked, and the limits in force |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
-//! | `POST /v1/completions`, `POST /v1/chat/completions` | hole `H-TOKENIZER-01` (501) |
+//! | `POST /v1/completions`, `POST /v1/chat/completions` | text in, ids out (see [`crate::text`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
 //!
 //! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
 //! 413 body too large, 429 engine queue full (with `retry-after`),
@@ -15,6 +15,7 @@
 
 use crate::engine::{EngineHandle, Event, GenerateRequest};
 use crate::sse::SseBody;
+use crate::text::{reply_not_built, TextEdge, TextRoute};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -65,6 +66,10 @@ pub struct ServerConfig {
     /// What the accelerator probe answered at start, reported by
     /// `GET /v1/engine`. `None` when the embedding program did not probe.
     pub accelerator: Option<crate::intel::AcceleratorAnswer>,
+    /// The tokenizer and chat template of the served checkpoint, for the text
+    /// routes. `None` when none was loaded: those routes answer
+    /// `H-TOKENIZER-01`.
+    pub text: Option<Arc<TextEdge>>,
 }
 
 impl Default for ServerConfig {
@@ -81,6 +86,7 @@ impl Default for ServerConfig {
             drain_timeout: Duration::from_secs(30),
             machine: None,
             accelerator: None,
+            text: None,
         }
     }
 }
@@ -171,8 +177,12 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
             Method::POST => generate(&state, req).await,
             _ => method_not_allowed("POST"),
         },
-        "/v1/completions" | "/v1/chat/completions" => match *method {
-            Method::POST => error_response(&OmError::hole(HoleId::Tokenizer01)),
+        "/v1/completions" => match *method {
+            Method::POST => text_route(&state, req, TextRoute::Completions).await,
+            _ => method_not_allowed("POST"),
+        },
+        "/v1/chat/completions" => match *method {
+            Method::POST => text_route(&state, req, TextRoute::ChatCompletions).await,
             _ => method_not_allowed("POST"),
         },
         _ => json(
@@ -218,29 +228,55 @@ struct GenerateBody {
     stream: bool,
 }
 
-async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
-    let cfg = &state.cfg;
+/// The request body, or the response that refuses it: too large, or unreadable.
+async fn read_body(req: Request<Incoming>, limit: usize) -> Result<Bytes, Response<Body>> {
     let declared = req
         .headers()
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > cfg.max_body_bytes as u64) {
-        return too_large(cfg.max_body_bytes);
+    if declared.is_some_and(|n| n > limit as u64) {
+        return Err(too_large(limit));
     }
-    let bytes = match Limited::new(req.into_body(), cfg.max_body_bytes)
-        .collect()
-        .await
-    {
-        Ok(b) => b.to_bytes(),
-        Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => {
-            return too_large(cfg.max_body_bytes)
-        }
-        Err(e) => {
-            return error_response(&OmError::Invalid(format!(
-                "could not read the request body: {e}"
-            )))
-        }
+    match Limited::new(req.into_body(), limit).collect().await {
+        Ok(b) => Ok(b.to_bytes()),
+        Err(e) if e.downcast_ref::<LengthLimitError>().is_some() => Err(too_large(limit)),
+        Err(e) => Err(error_response(&OmError::Invalid(format!(
+            "could not read the request body: {e}"
+        )))),
+    }
+}
+
+/// `POST /v1/completions` and `POST /v1/chat/completions`: the body becomes ids
+/// and spans, then goes toward the engine. See [`crate::text`] for what stops
+/// it on the way.
+async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> Response<Body> {
+    let cfg = &state.cfg;
+    let bytes = match read_body(req, cfg.max_body_bytes).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
+    };
+    let Some(edge) = cfg.text.as_ref() else {
+        return error_response(&OmError::hole(HoleId::Tokenizer01));
+    };
+    let request = match edge.prepare(route, &bytes, cfg.max_prompt_tokens, cfg.max_new_tokens) {
+        Ok(r) => r,
+        Err(e) => return error_response(&e),
+    };
+    if state.engine.is_linked() {
+        return error_response(&reply_not_built());
+    }
+    match state.engine.try_submit(request, cfg.event_buffer) {
+        Err(e) => error_response(&e),
+        Ok(_) => error_response(&reply_not_built()),
+    }
+}
+
+async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
+    let cfg = &state.cfg;
+    let bytes = match read_body(req, cfg.max_body_bytes).await {
+        Ok(b) => b,
+        Err(resp) => return resp,
     };
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
