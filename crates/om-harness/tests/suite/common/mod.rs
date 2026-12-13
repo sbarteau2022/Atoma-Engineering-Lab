@@ -2,8 +2,8 @@
 
 use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
 use om_ir::harness::{
-    Budget, Command, Digest32, Ended, JudgeKind, Outcome, Packet, Plan, ReceiptBody, Termination,
-    Verdict,
+    Action, Budget, Command, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan,
+    ReceiptBody, Termination, Verdict,
 };
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -89,7 +89,7 @@ pub fn packet(label: &str, deps: &[u32], judges: Vec<JudgeKind>, command: Comman
         label: label.as_bytes().to_vec(),
         dependencies: deps.to_vec(),
         judges,
-        command,
+        action: Action::Process(command),
         budget: Budget {
             tool_calls: 1,
             wall_millis: 20_000,
@@ -182,6 +182,8 @@ pub fn forged_pass(plan: &Plan, packet: usize, output: &[u8]) -> ReceiptBody {
             })
             .collect(),
         tool_calls_used: 1,
+        dispatch: Dispatch::Process,
+        refusal: None,
         prev: Digest32::ZERO,
         seq: 0,
     }
@@ -193,7 +195,7 @@ pub fn forged_pass(plan: &Plan, packet: usize, output: &[u8]) -> ReceiptBody {
 pub fn forge_log(bodies: Vec<ReceiptBody>) -> (Vec<u8>, Digest32) {
     let mut out = Vec::new();
     out.extend_from_slice(b"om-harness-log");
-    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
     let mut head = Digest32::ZERO;
     for (index, mut body) in bodies.into_iter().enumerate() {
         body.prev = head;

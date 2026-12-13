@@ -5,7 +5,7 @@ use om_harness::{
     plan_digest, DeliverableStore, Escalation, Executor, PacketReport, ProcessExecutor,
 };
 use om_ir::harness::{
-    Budget, Digest32, Ended, JudgeKind, Outcome, Packet, Plan, Termination, Verdict,
+    Budget, Digest32, Dispatch, Ended, JudgeKind, Outcome, Packet, Plan, Termination, Verdict,
 };
 use om_ir::OmError;
 use std::time::{Duration, Instant};
@@ -33,6 +33,11 @@ fn a_three_packet_plan_with_dependencies_passes_and_its_receipts_bind_the_real_o
         [(HELLO, HELLO_SHA), (ONETWO, ONETWO_SHA), (THREE, THREE_SHA)];
     let plan_sha = sha(&plan.encode());
     let identity = executor(dir.path()).identity();
+    // The chain is attempt 0, receipt 0, attempt 1, receipt 1, attempt 2,
+    // receipt 2: each call is announced before it is made.
+    let attempts = report.log().attempts();
+    assert_eq!(attempts.len(), 3);
+    assert_eq!(report.log().len(), 6);
     let mut previous = Digest32::ZERO;
     for (index, (bytes, literal)) in expected.iter().enumerate() {
         let receipt = &receipts[index];
@@ -57,9 +62,21 @@ fn a_three_packet_plan_with_dependencies_passes_and_its_receipts_bind_the_real_o
             assert_eq!(said.definition, judge_definition(judge));
             assert_eq!(said.verdict, Verdict::Pass);
         }
+        assert_eq!(body.dispatch, Dispatch::Process);
+        assert_eq!(body.refusal, None);
+        // The attempt record before it names the same packet and executor.
+        let attempt = &attempts[index];
+        assert_eq!(attempt.body().plan, plan_sha);
+        assert_eq!(attempt.body().packet, index as u32);
+        assert_eq!(attempt.body().attempt, 1);
+        assert_eq!(attempt.body().executor, identity);
+        assert_eq!(attempt.body().dispatch, Dispatch::Process);
+        assert_eq!(attempt.body().seq, 2 * index as u64);
+        assert_eq!(attempt.body().prev, previous);
+        assert_eq!(attempt.digest(), sha(&attempt.body().encode()));
         // The chain.
-        assert_eq!(body.seq, index as u64);
-        assert_eq!(body.prev, previous);
+        assert_eq!(body.seq, 2 * index as u64 + 1);
+        assert_eq!(body.prev, attempt.digest());
         assert_eq!(receipt.digest(), sha(&body.encode()));
         previous = receipt.digest();
     }
@@ -206,7 +223,7 @@ fn a_plan_with_a_judgeless_packet_cannot_be_built_so_it_cannot_run() {
     // of packet 1.
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"om-harness-plan");
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
     bytes.extend_from_slice(&2u32.to_le_bytes());
     for p in &judgeless {
         bytes.extend_from_slice(&p.encode());
