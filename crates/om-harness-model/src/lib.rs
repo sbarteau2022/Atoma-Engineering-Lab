@@ -1,0 +1,50 @@
+//! The model edge of the harness: the one real [`om_harness::ModelPort`].
+//!
+//! `om-ir` and `om-harness` have no JSON and no network in them. This crate
+//! is where an OpenAI-compatible `/v1/chat/completions` endpoint's bytes
+//! become a typed [`om_ir::harness_loop::ModelReply`] (or a typed failure),
+//! and where a typed request becomes bytes. Strict hand-written JSON (the
+//! reader and writer of `om-harness-mcp`), no retries here (the loop retries,
+//! by policy, contract C54), a wall budget on every call.
+//!
+//! - [`http`]: a small blocking HTTP/1.1 client over `std::net::TcpStream`.
+//!   No HTTP client crate is in the workspace's lock file and none was added,
+//!   so it is written here; plain `http` only, no TLS (stated limits there).
+//! - [`wire`]: the request writer, the reply reader and the status-code
+//!   mapping, with their rules stated in the module docs.
+//! - [`port`]: [`HttpModelPort`], which ties them together and keeps every
+//!   exchange byte for byte for the recorder.
+//! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
+//!   run.
+//!
+//! Two examples are built by the tests and by hand, never shipped:
+//! `om-loop-record` runs the loop against a real endpoint and writes the
+//! transcript and the loop log; `om-protocol-peer` is a program that speaks
+//! the protocol with chosen faults, so the client is tested against a real
+//! peer without a model. The peer is a protocol conformance fixture and its
+//! output is never a model's answer.
+//!
+//! # Stated limits
+//!
+//! - **Not run against a real model endpoint.** Everything here was exercised
+//!   against the protocol peer and the real MCP test server, none against
+//!   llama.cpp, vLLM, Ollama or a hosted API. The `#[ignore]`d test in
+//!   `tests/suite/real_endpoint.rs` and the recorder are how that is done.
+//! - No TLS, no redirects, no proxies, no keep-alive (see [`http`]).
+//! - Non-streaming only. A server that ignores `"stream": false` and streams
+//!   would answer with a content type the port refuses.
+//! - The reply reader accepts the documented OpenAI shape and is lenient in
+//!   one place (an absent `content` is null); everything else it does not
+//!   know is ignored, and everything it needs and cannot read is a typed
+//!   `Malformed`.
+
+pub mod clock;
+pub mod http;
+pub mod port;
+pub mod wire;
+
+pub use clock::WallClock;
+pub use port::{
+    window_from_models, Exchange, ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource,
+    HTTP_MODEL_SCHEME, MAX_REPLY_BODY,
+};

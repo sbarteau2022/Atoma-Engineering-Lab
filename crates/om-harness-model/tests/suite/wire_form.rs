@@ -1,0 +1,524 @@
+//! The request writer and the reply reader, checked against an independent
+//! JSON implementation (`serde_json`, a dev-dependency only) and against
+//! bodies written out in the tests.
+
+use om_harness_model::wire::{parse_arguments, parse_reply, render_request, status_failure};
+use om_ir::harness_loop::{
+    ArgFault, ArgValue, CallArgs, CallRef, Message, ModelFailureKind, ModelRequest, NoticeRole,
+    OtherKind, ParamDecl, ParamType, Sampling, StopReason, ToolOffer,
+};
+use serde_json::{json, Value};
+
+fn offer() -> ToolOffer {
+    ToolOffer {
+        name: b"lookup".to_vec(),
+        description: "finds \"things\"\nin a place".as_bytes().to_vec(),
+        params: vec![
+            ParamDecl {
+                name: b"flag".to_vec(),
+                ty: ParamType::Bool,
+                description: b"a flag".to_vec(),
+                required: false,
+            },
+            ParamDecl {
+                name: b"n".to_vec(),
+                ty: ParamType::Int { lo: -3, hi: 9 },
+                description: b"a count".to_vec(),
+                required: true,
+            },
+            ParamDecl {
+                name: b"q".to_vec(),
+                ty: ParamType::Str { max_bytes: 50 },
+                description: "a query \\ with é and \u{1}".as_bytes().to_vec(),
+                required: true,
+            },
+        ],
+    }
+}
+
+fn request() -> ModelRequest {
+    ModelRequest {
+        messages: vec![
+            Message::System(
+                "sys \"quoted\"\n\ttabbed \\ backslash \u{7} bell é 日本 😀"
+                    .as_bytes()
+                    .to_vec(),
+            ),
+            Message::User(b"the task".to_vec()),
+            Message::Notice {
+                role: NoticeRole::TimeWarning,
+                text: b"hurry".to_vec(),
+            },
+            Message::Assistant {
+                text: b"".to_vec(),
+                calls: vec![
+                    CallRef {
+                        id: b"call_1".to_vec(),
+                        name: b"lookup".to_vec(),
+                        raw_arguments: br#"{"n":1, "q" : "x\n"}"#.to_vec(),
+                    },
+                    CallRef {
+                        id: b"call_2".to_vec(),
+                        name: b"lookup".to_vec(),
+                        raw_arguments: b"{not json".to_vec(),
+                    },
+                ],
+            },
+            Message::ToolResult {
+                call_id: b"call_1".to_vec(),
+                text: b"result one".to_vec(),
+            },
+            Message::ToolResult {
+                call_id: b"call_2".to_vec(),
+                text: b"refused".to_vec(),
+            },
+            Message::Assistant {
+                text: b"plain words".to_vec(),
+                calls: vec![],
+            },
+        ],
+        tools: vec![offer()],
+        sampling: Sampling {
+            temperature_milli: 200,
+            top_p_milli: 950,
+            max_output_tokens: 512,
+            seed: Some(42),
+        },
+    }
+}
+
+#[test]
+fn the_request_is_the_json_the_documentation_says() {
+    let body = render_request("some-model", &request()).unwrap();
+    let got: Value = serde_json::from_slice(&body).expect("the request is valid JSON");
+    let expected = json!({
+        "model": "some-model",
+        "messages": [
+            {"role": "system", "content": "sys \"quoted\"\n\ttabbed \\ backslash \u{7} bell é 日本 😀"},
+            {"role": "user", "content": "the task"},
+            {"role": "user", "content": "hurry"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": "{\"n\":1, \"q\" : \"x\\n\"}"}},
+                {"id": "call_2", "type": "function", "function": {"name": "lookup", "arguments": "{not json"}}
+            ]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "result one"},
+            {"role": "tool", "tool_call_id": "call_2", "content": "refused"},
+            {"role": "assistant", "content": "plain words"}
+        ],
+        "tools": [{"type": "function", "function": {
+            "name": "lookup",
+            "description": "finds \"things\"\nin a place",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "flag": {"type": "boolean", "description": "a flag"},
+                    "n": {"type": "integer", "minimum": -3, "maximum": 9, "description": "a count"},
+                    "q": {"type": "string", "maxLength": 50, "description": "a query \\ with é and \u{1}"}
+                },
+                "required": ["n", "q"],
+                "additionalProperties": false
+            }
+        }}],
+        "temperature": 0.2,
+        "top_p": 0.95,
+        "max_tokens": 512,
+        "seed": 42,
+        "stream": false
+    });
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn a_request_with_no_tools_and_no_seed_omits_them() {
+    let mut q = request();
+    q.tools.clear();
+    q.sampling.seed = None;
+    q.sampling.temperature_milli = 1000;
+    let got: Value = serde_json::from_slice(&render_request("m", &q).unwrap()).unwrap();
+    let object = got.as_object().unwrap();
+    assert!(!object.contains_key("tools"));
+    assert!(!object.contains_key("seed"));
+    assert_eq!(object["temperature"], json!(1.0));
+}
+
+#[test]
+fn text_that_is_not_utf8_is_unrenderable_and_never_repaired() {
+    let cases: Vec<ModelRequest> = vec![
+        ModelRequest {
+            messages: vec![Message::System(vec![0xff])],
+            ..request()
+        },
+        ModelRequest {
+            messages: vec![Message::User(vec![b'a', 0xc0])],
+            ..request()
+        },
+        ModelRequest {
+            messages: vec![Message::Assistant {
+                text: vec![],
+                calls: vec![CallRef {
+                    id: b"i".to_vec(),
+                    name: b"n".to_vec(),
+                    raw_arguments: vec![0x80],
+                }],
+            }],
+            ..request()
+        },
+        ModelRequest {
+            messages: vec![Message::ToolResult {
+                call_id: b"i".to_vec(),
+                text: vec![0xed, 0xa0, 0x80],
+            }],
+            ..request()
+        },
+    ];
+    for q in cases {
+        let err = render_request("m", &q).unwrap_err();
+        assert_eq!(err.kind, ModelFailureKind::Unrenderable, "{}", err.detail);
+        assert!(err.detail.contains("is not UTF-8"), "{}", err.detail);
+    }
+}
+
+fn reply_with(message: &str, finish: &str, usage: &str) -> Vec<u8> {
+    format!(
+        "{{\"choices\":[{{\"message\":{message},\"finish_reason\":{finish}}}],\"usage\":{usage}}}"
+    )
+    .into_bytes()
+}
+
+const USAGE: &str = r#"{"prompt_tokens":10,"completion_tokens":4}"#;
+
+#[test]
+fn a_reply_with_tool_calls_is_read_into_typed_calls_with_raw_arguments_kept() {
+    let message = r#"{"role":"assistant","content":null,"tool_calls":[
+        {"id":"call_a","type":"function","function":{"name":"lookup","arguments":"{ \"q\": \"x\", \"n\": 3, \"flag\": true }"}},
+        {"id":"call_b","function":{"name":"other","arguments":"{}"}}]}"#;
+    let body = reply_with(message, "\"tool_calls\"", USAGE);
+    let reply = parse_reply(&body).unwrap();
+    assert_eq!(reply.text, b"");
+    assert_eq!(reply.stop, StopReason::ToolCalls);
+    assert_eq!(reply.raw, body);
+    assert_eq!(reply.calls.len(), 2);
+    let first = &reply.calls[0];
+    assert_eq!(first.call.id, b"call_a");
+    assert_eq!(first.call.name, b"lookup");
+    assert_eq!(
+        first.call.raw_arguments,
+        br#"{ "q": "x", "n": 3, "flag": true }"#
+    );
+    assert_eq!(
+        first.args,
+        CallArgs::Parsed {
+            values: vec![
+                (b"flag".to_vec(), ArgValue::Bool(true)),
+                (b"n".to_vec(), ArgValue::Int(3)),
+                (b"q".to_vec(), ArgValue::Str(b"x".to_vec())),
+            ],
+            forward: br#"{"flag":true,"n":3,"q":"x"}"#.to_vec(),
+        }
+    );
+    assert_eq!(
+        reply.calls[1].args,
+        CallArgs::Parsed {
+            values: vec![],
+            forward: b"{}".to_vec()
+        }
+    );
+    // The reply encodes (the loop stores it): it is a valid typed reply.
+    reply.encode().unwrap();
+}
+
+#[test]
+fn arguments_are_typed_by_value_and_the_forward_bytes_are_canonical() {
+    let text = br#"{"z":null,"b":true,"i":-7,"big":99999999999999999999,"f":1.5,"e":1e3,"s":"a\u00e9\n","arr":[1,{"x":1}],"obj":{"b":1,"a":2}}"#;
+    let CallArgs::Parsed { values, forward } = parse_arguments(text) else {
+        panic!("not parsed");
+    };
+    let names: Vec<&[u8]> = values.iter().map(|(n, _)| n.as_slice()).collect();
+    assert_eq!(
+        names,
+        [
+            &b"arr"[..],
+            b"b",
+            b"big",
+            b"e",
+            b"f",
+            b"i",
+            b"obj",
+            b"s",
+            b"z"
+        ],
+        "ascending by name"
+    );
+    let get = |n: &[u8]| &values.iter().find(|(k, _)| k == n).unwrap().1;
+    assert_eq!(*get(b"z"), ArgValue::Null);
+    assert_eq!(*get(b"b"), ArgValue::Bool(true));
+    assert_eq!(*get(b"i"), ArgValue::Int(-7));
+    assert_eq!(*get(b"big"), ArgValue::Other(OtherKind::Number));
+    assert_eq!(*get(b"f"), ArgValue::Other(OtherKind::Number));
+    assert_eq!(*get(b"e"), ArgValue::Other(OtherKind::Number));
+    assert_eq!(*get(b"arr"), ArgValue::Other(OtherKind::Array));
+    assert_eq!(*get(b"obj"), ArgValue::Other(OtherKind::Object));
+    assert_eq!(*get(b"s"), ArgValue::Str("aé\n".as_bytes().to_vec()));
+    // Differential: the forward bytes are valid JSON that means the same as
+    // the input, with member names in byte order and no whitespace.
+    let ours: Value = serde_json::from_slice(&forward).unwrap();
+    let theirs: Value = serde_json::from_slice(text).unwrap();
+    assert_eq!(ours, theirs);
+    assert!(!forward.contains(&b' ') && !forward.contains(&b'\n'));
+    let again = parse_arguments(&forward);
+    assert_eq!(
+        again,
+        CallArgs::Parsed {
+            values: values.clone(),
+            forward: forward.clone()
+        },
+        "canonical form is a fixed point"
+    );
+}
+
+#[test]
+fn arguments_that_are_not_one_strict_object_carry_their_fault() {
+    for (text, fault) in [
+        (&b""[..], ArgFault::NotJson),
+        (b"{oops", ArgFault::NotJson),
+        (b"{\"a\":1,}", ArgFault::NotJson),
+        (b"{\"a\":1} x", ArgFault::NotJson),
+        (b"{'a':1}", ArgFault::NotJson),
+        (b"{\"a\":01}", ArgFault::NotJson),
+        (b"\xff", ArgFault::NotJson),
+        (b"[1]", ArgFault::NotObject),
+        (b"\"text\"", ArgFault::NotObject),
+        (b"3", ArgFault::NotObject),
+        (b"null", ArgFault::NotObject),
+        (b"{\"a\":1,\"a\":2}", ArgFault::DuplicateName),
+        (b"{\"a\":{\"b\":1,\"b\":2}}", ArgFault::DuplicateName),
+    ] {
+        assert_eq!(
+            parse_arguments(text),
+            CallArgs::Malformed(fault),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_reply_the_reader_cannot_use_is_malformed_naming_where() {
+    let ok_message = r#"{"role":"assistant","content":"x"}"#;
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (b"".to_vec(), "the reply is not strict JSON"),
+        (b"[1]".to_vec(), "the reply is not a JSON object"),
+        (b"{}".to_vec(), "member=choices"),
+        (
+            br#"{"choices":{},"usage":{}}"#.to_vec(),
+            "choices is not an array",
+        ),
+        (
+            br#"{"choices":[],"usage":{}}"#.to_vec(),
+            "exactly one choice",
+        ),
+        (
+            br#"{"choices":[1],"usage":{}}"#.to_vec(),
+            "a choice is not an object",
+        ),
+        (
+            br#"{"choices":[{"finish_reason":"stop"}],"usage":{}}"#.to_vec(),
+            "member=message",
+        ),
+        (
+            br#"{"choices":[{"message":3,"finish_reason":"stop"}],"usage":{}}"#.to_vec(),
+            "a message is not an object",
+        ),
+        (
+            reply_with(r#"{"content":5}"#, "\"stop\"", USAGE),
+            "neither a string nor null",
+        ),
+        (
+            reply_with(r#"{"content":"x","tool_calls":3}"#, "\"stop\"", USAGE),
+            "tool_calls is not an array",
+        ),
+        (
+            reply_with(r#"{"content":"x","tool_calls":[3]}"#, "\"stop\"", USAGE),
+            "a tool call is not an object",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"","function":{"name":"n","arguments":"{}"}}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "id is not a non-empty string",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"a","type":"code","function":{"name":"n","arguments":"{}"}}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "not of type function",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"a","function":3}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "function is not an object",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"a","function":{"name":"","arguments":"{}"}}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "name is not a non-empty string",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"a","function":{"name":"n"}}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "member=arguments",
+        ),
+        (
+            reply_with(
+                r#"{"tool_calls":[{"id":"a","function":{"name":"n","arguments":{}}}]}"#,
+                "\"tool_calls\"",
+                USAGE,
+            ),
+            "arguments are not a string",
+        ),
+        (
+            reply_with(ok_message, "null", USAGE),
+            "finish_reason is not a string",
+        ),
+        (
+            reply_with(ok_message, "\"tool_calls\"", USAGE),
+            "holds none",
+        ),
+        (
+            format!("{{\"choices\":[{{\"message\":{ok_message},\"finish_reason\":\"stop\"}}]}}")
+                .into_bytes(),
+            "reports no usage",
+        ),
+        (
+            reply_with(ok_message, "\"stop\"", "3"),
+            "usage is not an object",
+        ),
+        (
+            reply_with(ok_message, "\"stop\"", r#"{"completion_tokens":1}"#),
+            "reports no token count",
+        ),
+        (
+            reply_with(ok_message, "\"stop\"", r#"{"prompt_tokens":1}"#),
+            "reports no token count",
+        ),
+        (
+            reply_with(
+                ok_message,
+                "\"stop\"",
+                r#"{"prompt_tokens":-1,"completion_tokens":1}"#,
+            ),
+            "fits u32",
+        ),
+        (
+            reply_with(
+                ok_message,
+                "\"stop\"",
+                r#"{"prompt_tokens":4294967296,"completion_tokens":1}"#,
+            ),
+            "fits u32",
+        ),
+        (
+            reply_with(
+                ok_message,
+                "\"stop\"",
+                r#"{"prompt_tokens":1.5,"completion_tokens":1}"#,
+            ),
+            "fits u32",
+        ),
+        (
+            reply_with(
+                ok_message,
+                "\"stop\"",
+                r#"{"prompt_tokens":"1","completion_tokens":1}"#,
+            ),
+            "fits u32",
+        ),
+    ];
+    for (body, expect) in cases {
+        let err = parse_reply(&body).expect_err(expect);
+        assert_eq!(
+            err.kind,
+            ModelFailureKind::Malformed,
+            "{expect}: {}",
+            err.detail
+        );
+        assert!(
+            err.detail.contains(expect),
+            "wanted {expect:?} in {:?}",
+            err.detail
+        );
+    }
+}
+
+#[test]
+fn the_extremes_of_a_valid_reply_are_accepted() {
+    let body = reply_with(
+        r#"{"content":"x"}"#,
+        "\"stop\"",
+        r#"{"prompt_tokens":4294967295,"completion_tokens":0}"#,
+    );
+    let r = parse_reply(&body).unwrap();
+    assert_eq!(
+        (r.usage.prompt_tokens, r.usage.completion_tokens),
+        (u32::MAX, 0)
+    );
+}
+
+#[test]
+fn http_statuses_map_to_the_closed_set_of_failures() {
+    use ModelFailureKind::*;
+    for (status, kind) in [
+        (429, RateLimited),
+        (408, TimedOut),
+        (500, ServerError),
+        (502, ServerError),
+        (599, ServerError),
+        (401, Auth),
+        (403, Auth),
+        (404, Unsupported),
+        (405, Unsupported),
+        (415, Unsupported),
+        (422, Unsupported),
+        (301, Unsupported),
+        (307, Unsupported),
+        (400, BadRequest),
+        (409, BadRequest),
+        (413, BadRequest),
+        (499, BadRequest),
+        (100, Malformed),
+        (999, Malformed),
+    ] {
+        assert_eq!(status_failure(status, b"{}").kind, kind, "status {status}");
+    }
+    // The typed code, and only the typed code, marks a context-length refusal.
+    let typed = br#"{"error":{"code":"context_length_exceeded","message":"x"}}"#;
+    assert_eq!(status_failure(400, typed).kind, ContextLength);
+    assert_eq!(status_failure(413, typed).kind, ContextLength);
+    let text_only = br#"{"error":{"message":"maximum context length exceeded"}}"#;
+    assert_eq!(status_failure(400, text_only).kind, BadRequest);
+    assert_eq!(status_failure(400, b"not json").kind, BadRequest);
+    // A 5xx stays a server error whatever its body says.
+    assert_eq!(status_failure(500, typed).kind, ServerError);
+}
+
+#[test]
+fn a_reply_cut_by_the_output_limit_is_truncated_even_when_it_holds_calls() {
+    let message = r#"{"content":"x","tool_calls":[{"id":"a","function":{"name":"n","arguments":"{\"q\":"}}]}"#;
+    let r = parse_reply(&reply_with(message, "\"length\"", USAGE)).unwrap();
+    assert!(r.truncated);
+    assert_eq!(r.stop, StopReason::Length);
+    assert_eq!(r.calls[0].args, CallArgs::Malformed(ArgFault::NotJson));
+    assert_eq!(r.calls[0].call.raw_arguments, br#"{"q":"#);
+}

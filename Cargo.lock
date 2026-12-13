@@ -359,6 +359,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-harness-model"
+version = "0.1.0"
+dependencies = [
+ "om-harness",
+ "om-harness-mcp",
+ "om-ir",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "om-intel"
 version = "0.1.0"
 dependencies = [

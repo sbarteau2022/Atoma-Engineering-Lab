@@ -1,0 +1,324 @@
+//! [`HttpModelPort`]: the one real [`om_harness::ModelPort`].
+//!
+//! One `complete` call is one HTTP exchange: the request is rendered by
+//! [`crate::wire`], posted to `<base>/v1/chat/completions` within the call's
+//! wall budget, and the answer is read by [`crate::wire`] or becomes a typed
+//! [`ModelFailureKind`]. The port does not retry (C54: retries live in the
+//! loop). Every exchange is kept, byte for byte, for the recorder
+//! ([`HttpModelPort::take_exchanges`]).
+//!
+//! # The context window
+//!
+//! The loop does not open without one (C103 a), and it must be one the
+//! endpoint reported. The port takes it from the operator
+//! ([`HttpConfig::context_window`], stated and recorded as such) or asks
+//! `GET <base>/v1/models` and reads, from the entry whose `id` is the model
+//! (or from the only entry), the first of `max_model_len` (vLLM),
+//! `context_length`, `context_window`, `max_context_length`, `n_ctx`, looked
+//! for in the entry and in its `meta` object. Finding none leaves the window
+//! unreported and the run refuses to open, saying so.
+//!
+//! # Identity
+//!
+//! SHA-256 over the scheme text `om-harness-model-http-v1`, the base URL, the
+//! model name, whether a bearer token is sent (not the token), the context
+//! window and where it came from. Two ports with the same identity send the
+//! same requests to the same place.
+
+use crate::http::{self, HttpError, Url};
+use crate::wire;
+use om_harness::{sha256, ModelError, ModelPort};
+use om_harness_mcp::json;
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use std::time::Duration;
+
+/// Hashed first in a port's identity.
+pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
+
+/// The most bytes of reply body the port reads.
+pub const MAX_REPLY_BODY: usize = 48 << 20;
+
+/// Where a context window came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSource {
+    /// The operator stated it.
+    Operator,
+    /// The endpoint reported it in `/v1/models`.
+    Endpoint,
+}
+
+/// How to reach the endpoint.
+#[derive(Clone, Debug)]
+pub struct HttpConfig {
+    /// `http://host[:port]` of the server; the paths `/v1/chat/completions`
+    /// and `/v1/models` are appended. A trailing slash is dropped.
+    pub base: String,
+    pub model: String,
+    /// Sent as `Authorization: Bearer <token>` when set.
+    pub bearer: Option<String>,
+    /// The window to use instead of asking the endpoint.
+    pub context_window: Option<u32>,
+    /// Wall budget of the `/v1/models` probe.
+    pub probe_millis: u64,
+}
+
+impl HttpConfig {
+    pub fn new(base: &str, model: &str) -> HttpConfig {
+        HttpConfig {
+            base: base.trim_end_matches('/').to_string(),
+            model: model.to_string(),
+            bearer: None,
+            context_window: None,
+            probe_millis: 10_000,
+        }
+    }
+}
+
+/// What one exchange was, for the transcript.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exchange {
+    /// The request body as sent.
+    pub request: Vec<u8>,
+    pub outcome: ExchangeOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExchangeOutcome {
+    /// A response arrived: its status, `content-type` and body bytes.
+    Response {
+        status: u16,
+        content_type: Option<String>,
+        body: Vec<u8>,
+    },
+    /// No whole response arrived.
+    Failed(String),
+}
+
+pub struct HttpModelPort {
+    chat: Url,
+    model: String,
+    bearer: Option<String>,
+    window: Option<u32>,
+    window_source: Option<WindowSource>,
+    identity: Digest32,
+    exchanges: Vec<Exchange>,
+}
+
+fn map_http(e: HttpError) -> ModelError {
+    let kind = match &e {
+        HttpError::Url(_) => ModelFailureKind::Unrenderable,
+        HttpError::Connect(_) | HttpError::Io(_) | HttpError::Cut(_) => {
+            ModelFailureKind::Connection
+        }
+        HttpError::TimedOut => ModelFailureKind::TimedOut,
+        HttpError::Protocol(_) | HttpError::TooLarge(_) => ModelFailureKind::Malformed,
+    };
+    ModelError::new(kind, e.to_string())
+}
+
+const WINDOW_KEYS: [&str; 5] = [
+    "max_model_len",
+    "context_length",
+    "context_window",
+    "max_context_length",
+    "n_ctx",
+];
+
+/// The window an `/v1/models` body reports for `model`, if it does.
+pub fn window_from_models(body: &[u8], model: &str) -> Option<u32> {
+    let root = json::parse(body).ok()?;
+    let data = root.get("data")?.value.as_array()?;
+    let entry = data
+        .iter()
+        .find(|e| {
+            e.get("id")
+                .and_then(|m| m.value.as_str())
+                .is_some_and(|id| id == model)
+        })
+        .or_else(|| if data.len() == 1 { data.first() } else { None })?;
+    let find = |node: &json::Node| {
+        WINDOW_KEYS.iter().find_map(|key| {
+            node.get(key)
+                .and_then(|m| m.value.as_i64())
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n >= 1)
+        })
+    };
+    find(entry).or_else(|| entry.get("meta").and_then(|m| find(&m.value)))
+}
+
+impl HttpModelPort {
+    /// Checks the configuration, finds the context window (stated, or asked
+    /// of the endpoint) and derives the identity. A probe that fails is not
+    /// an error: the window is then unreported and the loop will refuse to
+    /// open; the reason is in the returned note.
+    pub fn connect(config: HttpConfig) -> Result<(HttpModelPort, String), ModelError> {
+        if config.model.is_empty() {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                "the model name is empty",
+            ));
+        }
+        let base = Url::parse(&config.base).map_err(map_http)?;
+        if base.path != "/" {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                format!(
+                    "the base URL has a path, give only http://host:port (base={})",
+                    config.base
+                ),
+            ));
+        }
+        let chat = base.with_path("/v1/chat/completions");
+        let headers = bearer_headers(&config.bearer);
+        let (window, window_source, note) = match config.context_window {
+            Some(w) if w >= 1 => (
+                Some(w),
+                Some(WindowSource::Operator),
+                format!("context window {w} stated by the operator"),
+            ),
+            Some(_) => {
+                return Err(ModelError::new(
+                    ModelFailureKind::Unrenderable,
+                    "the stated context window is 0",
+                ))
+            }
+            None => {
+                let models = base.with_path("/v1/models");
+                match http::get(
+                    &models,
+                    &headers,
+                    Duration::from_millis(config.probe_millis),
+                    1 << 20,
+                ) {
+                    Ok(r) if (200..300).contains(&r.status) => {
+                        match window_from_models(&r.body, &config.model) {
+                            Some(w) => (
+                                Some(w),
+                                Some(WindowSource::Endpoint),
+                                format!("context window {w} reported by {models}"),
+                            ),
+                            None => (
+                                None,
+                                None,
+                                format!(
+                                    "{models} answered but names no context window for {}",
+                                    config.model
+                                ),
+                            ),
+                        }
+                    }
+                    Ok(r) => (None, None, format!("{models} answered status {}", r.status)),
+                    Err(e) => (None, None, format!("{models} failed: {e}")),
+                }
+            }
+        };
+        let mut bytes = Vec::new();
+        for field in [
+            HTTP_MODEL_SCHEME.as_bytes(),
+            b"\0",
+            chat.to_string().as_bytes(),
+            b"\0",
+            config.model.as_bytes(),
+            b"\0",
+            &[u8::from(config.bearer.is_some())],
+            &window.unwrap_or(0).to_le_bytes(),
+            &[match window_source {
+                None => 0,
+                Some(WindowSource::Operator) => 1,
+                Some(WindowSource::Endpoint) => 2,
+            }],
+        ] {
+            bytes.extend_from_slice(field);
+        }
+        let port = HttpModelPort {
+            chat,
+            model: config.model,
+            bearer: config.bearer,
+            window,
+            window_source,
+            identity: sha256(&bytes),
+            exchanges: Vec::new(),
+        };
+        Ok((port, note))
+    }
+
+    pub fn window_source(&self) -> Option<WindowSource> {
+        self.window_source
+    }
+
+    /// The exchanges made since the last call, oldest first.
+    pub fn take_exchanges(&mut self) -> Vec<Exchange> {
+        std::mem::take(&mut self.exchanges)
+    }
+}
+
+fn bearer_headers(bearer: &Option<String>) -> Vec<(String, String)> {
+    bearer
+        .as_ref()
+        .map(|t| vec![("Authorization".to_string(), format!("Bearer {t}"))])
+        .unwrap_or_default()
+}
+
+impl ModelPort for HttpModelPort {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        self.window
+    }
+
+    fn complete(
+        &mut self,
+        request: &ModelRequest,
+        wall_millis: u64,
+    ) -> Result<ModelReply, ModelError> {
+        let body = wire::render_request(&self.model, request)?;
+        let headers = bearer_headers(&self.bearer);
+        let answer = http::post(
+            &self.chat,
+            &headers,
+            &body,
+            Duration::from_millis(wall_millis),
+            MAX_REPLY_BODY,
+        );
+        let response = match answer {
+            Ok(r) => r,
+            Err(e) => {
+                self.exchanges.push(Exchange {
+                    request: body,
+                    outcome: ExchangeOutcome::Failed(e.to_string()),
+                });
+                return Err(map_http(e));
+            }
+        };
+        let content_type = response.header("content-type").map(str::to_string);
+        self.exchanges.push(Exchange {
+            request: body,
+            outcome: ExchangeOutcome::Response {
+                status: response.status,
+                content_type: content_type.clone(),
+                body: response.body.clone(),
+            },
+        });
+        if !(200..300).contains(&response.status) {
+            return Err(wire::status_failure(response.status, &response.body));
+        }
+        let is_json = content_type.as_deref().is_some_and(|ct| {
+            let media = ct.split(';').next().unwrap_or("").trim();
+            media.eq_ignore_ascii_case("application/json")
+        });
+        if !is_json {
+            return Err(ModelError::new(
+                ModelFailureKind::Malformed,
+                format!(
+                    "the reply's content-type is not application/json (status={}, content_type={content_type:?})",
+                    response.status
+                ),
+            ));
+        }
+        wire::parse_reply(&response.body)
+    }
+}
