@@ -333,16 +333,19 @@ impl Runner {
     /// The case as one step, then our own greedy ids: gate 3.
     fn greedy(&mut self, case: &Case) -> Result<Vec<u32>, String> {
         let mut seq = self.new_seq(case.ids.len() + FED);
-        let out = self.greedy_on(&mut seq);
+        let out = self.greedy_on(&mut seq, case);
         seq.free(&mut self.engine);
-        out.and_then(|first| {
-            let _ = case;
-            Ok(first)
-        })
+        out
     }
 
-    fn greedy_on(&mut self, seq: &mut Seq) -> Result<Vec<u32>, String> {
-        unreachable!()
+    fn greedy_on(&mut self, seq: &mut Seq, case: &Case) -> Result<Vec<u32>, String> {
+        let (_, mut t) = self.step(seq, &case.ids)?;
+        let mut ids = vec![t];
+        while ids.len() < FED {
+            (_, t) = self.step(seq, &[t])?;
+            ids.push(t);
+        }
+        Ok(ids)
     }
 
     /// Gate 9: two cases stepped in the same plans; each one's last-position
@@ -355,15 +358,16 @@ impl Runner {
             plan_id: self.plan_id,
             seqs: vec![sa.plan(&a.ids), sb.plan(&b.ids)],
         };
-        let out = self.engine.run(&plan).map_err(|e| e.to_string())?;
+        let out = self.engine.run(&plan).map_err(|e| e.to_string());
+        sa.free(&mut self.engine);
+        sb.free(&mut self.engine);
+        let out = out?;
         if out.logits.len() != 2 * self.vocab {
             return Err(format!(
                 "two sequences returned {} logits",
                 out.logits.len()
             ));
         }
-        sa.free(&mut self.engine);
-        sb.free(&mut self.engine);
         Ok((
             out.logits[..self.vocab].to_vec(),
             out.logits[self.vocab..].to_vec(),
@@ -480,6 +484,7 @@ fn main() {
             Ok(x) => x,
             Err(e) => {
                 let _ = writeln!(report, "REFUSED {e}");
+                eprintln!("parity: case {} refused: {e}", case.name);
                 fails[0] += 1;
                 continue;
             }
