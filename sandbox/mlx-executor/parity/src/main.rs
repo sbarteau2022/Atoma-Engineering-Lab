@@ -3,7 +3,8 @@
 //!
 //! Usage:
 //!   parity <checkpoint dir> <weights digest hex> <reference.txt> <f32 dir>
-//!          <label> <gather-sdpa|paged-decode> <out file> [ignored prefix ...]
+//!          <label> <gather-sdpa|paged-decode> <out file> [--profile]
+//!          [ignored prefix ...]
 //!
 //! `<f32 dir>` holds the reference's `<label>-<case>.S.f32` and `.R32.f32`
 //! (their SHA-256 is in `reference.txt`, and is checked here); our logits are
@@ -398,7 +399,11 @@ fn main() {
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let out_path = PathBuf::from(&args[7]);
-    let ignored: Vec<String> = args[8..].to_vec();
+    // `--profile` asks the executor for its timing line per step on stderr,
+    // which also says how many attention layers read through the paged
+    // kernel. It changes no number.
+    let profile = args.get(8).map(String::as_str) == Some("--profile");
+    let ignored: Vec<String> = args[if profile { 9 } else { 8 }..].to_vec();
 
     let ck = discover(&dir).unwrap_or_else(|e| stop(&e.to_string()));
     let weights = discover_weights(&dir).unwrap_or_else(|e| stop(&e.to_string()));
@@ -420,7 +425,7 @@ fn main() {
     let settings = MlxSettings {
         attn_read,
         moe_path: MoePath::DecodeFast,
-        profile: false,
+        profile,
         ignored_prefixes: ignored.clone(),
     };
     let engine = Engine::mlx(

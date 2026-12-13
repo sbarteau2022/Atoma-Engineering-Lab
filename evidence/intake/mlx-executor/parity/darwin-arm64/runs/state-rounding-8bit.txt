@@ -1,0 +1,6 @@
+chat-b04 state_kept_float32 max_ratio 1.499 at pos 32 flagged []
+chat-b04 state_rounded_to_bf16 max_ratio 1.354 at pos 14 flagged []
+chat-b02 state_kept_float32 max_ratio 1.763 at pos 27 flagged []
+chat-b02 state_rounded_to_bf16 max_ratio 1.626 at pos 0 flagged [(20, 0.769, 8)]
+one state_kept_float32 max_ratio 1.000 at pos 19 flagged []
+one state_rounded_to_bf16 max_ratio 1.565 at pos 10 flagged []
