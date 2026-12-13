@@ -26,12 +26,23 @@ run  code at   checkpoint  attn_read     result
 12   2d03226   4bit        gather-sdpa   the handed-in tree. Report byte-identical to run 07.
 13   2d03226   8bit        paged-decode  the handed-in tree. Report byte-identical to run 08.
 14   2d03226   4bit        paged-decode  the handed-in tree. Report byte-identical to run 09.
+15   see note  8bit        paged-decode  with --profile, on the typed paged kernel of submit/paged-attention ad73d84
+                                          merged onto main 0642f79 in a scratch checkout (an uncommitted tree; the
+                                          executor and the runner are main's, unchanged). Report byte-identical to
+                                          run 13. 570 single-token steps with all 6 attention layers on that kernel.
+16   see note  4bit        paged-decode  the same tree, with --profile. Report byte-identical to run 14.
+17   d583aa1   8bit        gather-sdpa   after the refusals of review R15 findings F7 and F2. Byte-identical to run 11.
+18   d583aa1   8bit        paged-decode  the same tree. Report byte-identical to run 13.
+19   d583aa1   4bit        gather-sdpa   the same tree. Report byte-identical to run 12.
+20   d583aa1   4bit        paged-decode  the same tree. Report byte-identical to run 14.
 Gate 9 (two sequences in the same plans, each bit-identical to its solo run) passes in every run from 04 on.
 
 Changes to the executor between runs (no gate, case or tolerance changed):
   after 02: float32 recurrent state is written to the snapshot row (the source rounded it to bfloat16 on the host).
   after 04: the gated-delta gates and state are float32 inside the recurrence, as the reference's are (0239a7f).
   after 05: the snapshot row is float32, so the state crosses steps unrounded (6467b6a).
+  after 14: the call without stated settings refuses; a model with MoE layers and a step with draft tokens,
+            embed spans or seeded sampling are refused by name (d583aa1). No run of ours takes any of them.
 
 Result under PR-MLX-1: FAIL for both attn_read values on both checkpoints. Not linked into om-server.
 

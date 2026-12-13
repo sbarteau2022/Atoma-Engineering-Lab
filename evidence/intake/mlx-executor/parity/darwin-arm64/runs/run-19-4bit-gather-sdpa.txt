@@ -1,0 +1,246 @@
+PR-MLX-1, our side. setting attn_read=gather-sdpa moe_path=decode-fast
+checkpoint_label 4bit
+weights_digest b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+ignored_prefixes vision_tower.
+page_tokens 64
+T 11 M4 1.11265361
+case chat-b02
+ours_sha256 a93fa30b599d225e1ae537a7dc2772202eece376c1bf2290d325b4d864f84202
+gate4 twice_bit_identical yes
+pos 0 argmax 9419 ref_argmax 9419 near_tie no max_abs 0.375000000 mean_abs 0.050634877 top10_common 10 E_ours 0.041406141 E_ref 0.062837966 ratio 0.6589 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 0 ref_argmax 0 near_tie no max_abs 0.265625000 mean_abs 0.042221396 top10_common 10 E_ours 0.031134397 E_ref 0.038128790 ratio 0.8166 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 2500 ref_argmax 2500 near_tie no max_abs 0.281250000 mean_abs 0.042012398 top10_common 9 E_ours 0.031305445 E_ref 0.044332776 ratio 0.7061 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 628 ref_argmax 628 near_tie no max_abs 0.281250000 mean_abs 0.042821784 top10_common 10 E_ours 0.035738013 E_ref 0.035741564 ratio 0.9999 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 353 ref_argmax 353 near_tie no max_abs 0.312500000 mean_abs 0.046900106 top10_common 10 E_ours 0.040393794 E_ref 0.042951126 ratio 0.9405 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 1438 ref_argmax 1438 near_tie no max_abs 0.281250000 mean_abs 0.041167135 top10_common 9 E_ours 0.033276944 E_ref 0.039195098 ratio 0.8490 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 488 ref_argmax 488 near_tie no max_abs 0.312500000 mean_abs 0.042915486 top10_common 10 E_ours 0.032920666 E_ref 0.035870936 ratio 0.9178 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 3242 ref_argmax 3242 near_tie no max_abs 0.453125000 mean_abs 0.074971686 top10_common 10 E_ours 0.049867960 E_ref 0.054942135 ratio 0.9076 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 30 ref_argmax 30 near_tie no max_abs 0.328125000 mean_abs 0.045390511 top10_common 10 E_ours 0.036595600 E_ref 0.041568261 ratio 0.8804 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 248046 ref_argmax 248046 near_tie yes max_abs 0.265625000 mean_abs 0.044953954 top10_common 10 E_ours 0.032450174 E_ref 0.041691527 ratio 0.7783 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 198 ref_argmax 198 near_tie no max_abs 0.500000000 mean_abs 0.073601721 top10_common 10 E_ours 0.066689559 E_ref 0.068393186 ratio 0.9751 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 248044 ref_argmax 248044 near_tie no max_abs 0.562500000 mean_abs 0.078385910 top10_common 10 E_ours 0.065812785 E_ref 0.070416533 ratio 0.9346 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 248045 ref_argmax 248045 near_tie no max_abs 0.812500000 mean_abs 0.138699554 top10_common 8 E_ours 0.080530438 E_ref 0.162635103 ratio 0.4952 g1 ok g2 ok g5 ok g6 FAIL g8 ok
+pos 13 argmax 846 ref_argmax 846 near_tie yes max_abs 1.521484375 mean_abs 0.257836987 top10_common 9 E_ours 0.262026848 E_ref 0.197639793 ratio 1.3258 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 198 ref_argmax 198 near_tie no max_abs 1.218750000 mean_abs 0.207879413 top10_common 10 E_ours 0.160364895 E_ref 0.187844545 ratio 0.8537 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 248068 ref_argmax 248068 near_tie yes max_abs 1.257812500 mean_abs 0.218645393 top10_common 8 E_ours 0.120036427 E_ref 0.186226666 ratio 0.6446 g1 ok g2 ok g5 ok g6 not-counted g8 ok
+pos 16 argmax 271 ref_argmax 271 near_tie no max_abs 0.671875000 mean_abs 0.099685348 top10_common 10 E_ours 0.075374073 E_ref 0.079450406 ratio 0.9487 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 248069 ref_argmax 248069 near_tie no max_abs 0.750000000 mean_abs 0.119992559 top10_common 10 E_ours 0.097438879 E_ref 0.112296768 ratio 0.8677 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 271 ref_argmax 271 near_tie no max_abs 0.343750000 mean_abs 0.058637023 top10_common 10 E_ours 0.041579097 E_ref 0.062113743 ratio 0.6694 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 9419 ref_argmax 9419 near_tie no max_abs 0.328125000 mean_abs 0.054037654 top10_common 9 E_ours 0.042379153 E_ref 0.053211097 ratio 0.7964 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 0 ref_argmax 0 near_tie no max_abs 0.281250000 mean_abs 0.053251890 top10_common 10 E_ours 0.041467683 E_ref 0.042782698 ratio 0.9693 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 353 ref_argmax 353 near_tie no max_abs 0.265625000 mean_abs 0.043277241 top10_common 10 E_ours 0.035106349 E_ref 0.039079178 ratio 0.8983 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 2688 ref_argmax 2688 near_tie no max_abs 0.281250000 mean_abs 0.045241751 top10_common 9 E_ours 0.038851186 E_ref 0.046326086 ratio 0.8386 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 5354 ref_argmax 5354 near_tie yes max_abs 0.250000000 mean_abs 0.046068631 top10_common 9 E_ours 0.030937835 E_ref 0.044464175 ratio 0.6958 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 310 ref_argmax 310 near_tie no max_abs 0.281250000 mean_abs 0.040220168 top10_common 10 E_ours 0.031705534 E_ref 0.033349179 ratio 0.9507 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 1438 ref_argmax 1438 near_tie yes max_abs 0.234375000 mean_abs 0.035997117 top10_common 10 E_ours 0.029254862 E_ref 0.032474339 ratio 0.9009 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 13 ref_argmax 13 near_tie yes max_abs 0.250000000 mean_abs 0.038808210 top10_common 10 E_ours 0.029138656 E_ref 0.030700035 ratio 0.9491 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 3437 ref_argmax 3437 near_tie no max_abs 0.266113281 mean_abs 0.046809983 top10_common 10 E_ours 0.029442734 E_ref 0.042954177 ratio 0.6854 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 28 argmax 579 ref_argmax 579 near_tie no max_abs 0.250000000 mean_abs 0.037570002 top10_common 10 E_ours 0.031747003 E_ref 0.032015834 ratio 0.9916 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 383 ref_argmax 383 near_tie no max_abs 0.253906250 mean_abs 0.039187159 top10_common 10 E_ours 0.030454621 E_ref 0.033993512 ratio 0.8959 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 678 ref_argmax 678 near_tie no max_abs 0.312500000 mean_abs 0.047235668 top10_common 10 E_ours 0.034116087 E_ref 0.044537287 ratio 0.7660 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 3838 ref_argmax 3838 near_tie no max_abs 0.281250000 mean_abs 0.045999279 top10_common 10 E_ours 0.034881116 E_ref 0.042718019 ratio 0.8165 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 30 ref_argmax 30 near_tie no max_abs 0.265625000 mean_abs 0.043575795 top10_common 10 E_ours 0.032408403 E_ref 0.037398331 ratio 0.8666 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 9419 0 2500 628 353 1438 488 3242 30 248046 198 248044 248045 846 198 248068 271 248069 271 9419 0 353 2688 5354 310 1438 13 3437 579 383 678 3838
+gate3 greedy_equal NO not-counted (the reference disagrees with itself)
+case chat-b04
+ours_sha256 ab61998a595b828baa289810daf5904e76f991329d352725a89408a517548399
+gate4 twice_bit_identical yes
+pos 0 argmax 9419 ref_argmax 9419 near_tie no max_abs 0.417968750 mean_abs 0.056758492 top10_common 10 E_ours 0.043819921 E_ref 0.046949912 ratio 0.9333 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 0 ref_argmax 0 near_tie no max_abs 0.281250000 mean_abs 0.043523608 top10_common 10 E_ours 0.033717963 E_ref 0.036564071 ratio 0.9222 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 2500 ref_argmax 2500 near_tie no max_abs 0.296875000 mean_abs 0.052417869 top10_common 9 E_ours 0.043324263 E_ref 0.037931379 ratio 1.1422 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 628 ref_argmax 628 near_tie no max_abs 0.312500000 mean_abs 0.050160008 top10_common 10 E_ours 0.038847801 E_ref 0.036251802 ratio 1.0716 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 353 ref_argmax 353 near_tie no max_abs 0.359375000 mean_abs 0.051939191 top10_common 9 E_ours 0.044413933 E_ref 0.040721714 ratio 1.0907 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 7543 ref_argmax 7543 near_tie yes max_abs 0.296875000 mean_abs 0.046577907 top10_common 9 E_ours 0.036314320 E_ref 0.039045758 ratio 0.9300 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 488 ref_argmax 488 near_tie no max_abs 0.281250000 mean_abs 0.041638034 top10_common 10 E_ours 0.036770039 E_ref 0.036533807 ratio 1.0065 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 3242 ref_argmax 3242 near_tie no max_abs 0.312500000 mean_abs 0.048313351 top10_common 10 E_ours 0.039007926 E_ref 0.037067234 ratio 1.0524 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 30 ref_argmax 30 near_tie no max_abs 0.367187500 mean_abs 0.045718085 top10_common 10 E_ours 0.037749686 E_ref 0.039877478 ratio 0.9466 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 248046 ref_argmax 248046 near_tie no max_abs 0.359375000 mean_abs 0.047869619 top10_common 10 E_ours 0.038527131 E_ref 0.041508202 ratio 0.9282 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 198 ref_argmax 198 near_tie no max_abs 0.468750000 mean_abs 0.072183944 top10_common 10 E_ours 0.065765121 E_ref 0.066922940 ratio 0.9827 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 248044 ref_argmax 248044 near_tie no max_abs 0.687500000 mean_abs 0.098164400 top10_common 10 E_ours 0.082185816 E_ref 0.081929430 ratio 1.0031 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 248045 ref_argmax 248045 near_tie no max_abs 1.062500000 mean_abs 0.153164158 top10_common 9 E_ours 0.102834658 E_ref 0.106996022 ratio 0.9611 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 13 argmax 846 ref_argmax 846 near_tie yes max_abs 1.718750000 mean_abs 0.269855204 top10_common 10 E_ours 0.242282760 E_ref 0.211721897 ratio 1.1443 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 198 ref_argmax 198 near_tie yes max_abs 1.519531250 mean_abs 0.227865041 top10_common 10 E_ours 0.231336504 E_ref 0.227040365 ratio 1.0189 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 1919 ref_argmax 4199 near_tie yes max_abs 1.593750000 mean_abs 0.239465588 top10_common 9 E_ours 0.210899043 E_ref 0.169845656 ratio 1.2417 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 16 argmax 628 ref_argmax 628 near_tie yes max_abs 0.734375000 mean_abs 0.112635372 top10_common 9 E_ours 0.044925681 E_ref 0.105836257 ratio 0.4245 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 353 ref_argmax 353 near_tie no max_abs 0.390625000 mean_abs 0.058205242 top10_common 10 E_ours 0.038532607 E_ref 0.065024801 ratio 0.5926 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 958 ref_argmax 958 near_tie yes max_abs 0.218750000 mean_abs 0.036413180 top10_common 10 E_ours 0.027815900 E_ref 0.038007867 ratio 0.7318 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 279 ref_argmax 279 near_tie no max_abs 0.187500000 mean_abs 0.025953358 top10_common 10 E_ours 0.023738232 E_ref 0.024207396 ratio 0.9806 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 2614 ref_argmax 2614 near_tie yes max_abs 0.232421875 mean_abs 0.038959065 top10_common 10 E_ours 0.037809196 E_ref 0.052833904 ratio 0.7156 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 1970 ref_argmax 1970 near_tie no max_abs 0.218750000 mean_abs 0.039731483 top10_common 10 E_ours 0.028076590 E_ref 0.032228433 ratio 0.8712 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 30 ref_argmax 30 near_tie yes max_abs 0.312500000 mean_abs 0.035344323 top10_common 10 E_ours 0.028623464 E_ref 0.028881231 ratio 0.9911 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 198 ref_argmax 198 near_tie no max_abs 0.291503906 mean_abs 0.048743895 top10_common 10 E_ours 0.037368825 E_ref 0.030874914 ratio 1.2103 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 71093 ref_argmax 71093 near_tie no max_abs 0.382812500 mean_abs 0.086361657 top10_common 10 E_ours 0.038667065 E_ref 0.078002021 ratio 0.4957 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 12305 ref_argmax 12305 near_tie yes max_abs 0.250000000 mean_abs 0.046182500 top10_common 10 E_ours 0.037042216 E_ref 0.035510559 ratio 1.0431 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 198 ref_argmax 198 near_tie no max_abs 0.261718750 mean_abs 0.039976192 top10_common 10 E_ours 0.034064379 E_ref 0.029908167 ratio 1.1390 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 464 ref_argmax 464 near_tie no max_abs 0.218750000 mean_abs 0.027602530 top10_common 10 E_ours 0.026572295 E_ref 0.022922045 ratio 1.1592 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 28 argmax 6673 ref_argmax 6673 near_tie yes max_abs 0.234375000 mean_abs 0.035059803 top10_common 10 E_ours 0.022655578 E_ref 0.031586897 ratio 0.7172 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 198 ref_argmax 198 near_tie no max_abs 0.250000000 mean_abs 0.055103889 top10_common 10 E_ours 0.038105975 E_ref 0.029693216 ratio 1.2833 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 727 ref_argmax 727 near_tie no max_abs 0.218750000 mean_abs 0.029351552 top10_common 10 E_ours 0.025921372 E_ref 0.028085006 ratio 0.9230 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 10724 ref_argmax 10724 near_tie yes max_abs 0.218750000 mean_abs 0.029134041 top10_common 10 E_ours 0.021919622 E_ref 0.025310758 ratio 0.8660 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 18873 ref_argmax 18873 near_tie no max_abs 0.187500000 mean_abs 0.026548099 top10_common 10 E_ours 0.023754277 E_ref 0.027714154 ratio 0.8571 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 9419 0 2500 628 353 7543 488 3242 30 248046 198 248044 248045 846 198 1919 369 279 1483 854 353 628 958 411 5224 13 198 248046 198 248045 74455 198
+gate3 greedy_equal NO counted
+case p1-64
+ours_sha256 bc9eee1b95ad6599a5f4e85363ccaf5c5b781c6d43ef457a2cae923a1f6b95b9
+gate4 twice_bit_identical yes
+pos 0 argmax 303 ref_argmax 303 near_tie no max_abs 0.218750000 mean_abs 0.030553451 top10_common 10 E_ours 0.025819331 E_ref 0.025164651 ratio 1.0260 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 279 ref_argmax 279 near_tie yes max_abs 0.250000000 mean_abs 0.034190014 top10_common 9 E_ours 0.029966897 E_ref 0.030833567 ratio 0.9719 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 999 ref_argmax 999 near_tie yes max_abs 0.218750000 mean_abs 0.030698406 top10_common 10 E_ours 0.024426772 E_ref 0.032798458 ratio 0.7448 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 13 ref_argmax 13 near_tie no max_abs 0.218750000 mean_abs 0.034159296 top10_common 10 E_ours 0.026140974 E_ref 0.040451262 ratio 0.6462 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 271 ref_argmax 271 near_tie no max_abs 0.140625000 mean_abs 0.021492562 top10_common 10 E_ours 0.017726509 E_ref 0.023614802 ratio 0.7507 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 550 ref_argmax 550 near_tie no max_abs 0.187500000 mean_abs 0.034638582 top10_common 10 E_ours 0.026062407 E_ref 0.031094892 ratio 0.8382 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 6424 ref_argmax 6424 near_tie no max_abs 0.171875000 mean_abs 0.027337199 top10_common 10 E_ours 0.024638554 E_ref 0.026618552 ratio 0.9256 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 314 ref_argmax 314 near_tie no max_abs 0.171875000 mean_abs 0.027047568 top10_common 9 E_ours 0.028599708 E_ref 0.026231052 ratio 1.0903 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 34672 ref_argmax 34672 near_tie no max_abs 0.218750000 mean_abs 0.031369074 top10_common 10 E_ours 0.039570925 E_ref 0.039507423 ratio 1.0016 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 271 ref_argmax 271 near_tie no max_abs 0.312500000 mean_abs 0.036295091 top10_common 10 E_ours 0.025993510 E_ref 0.031095628 ratio 0.8359 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 12 ref_argmax 12 near_tie no max_abs 0.195312500 mean_abs 0.037468344 top10_common 10 E_ours 0.022094157 E_ref 0.025133021 ratio 0.8791 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 498 ref_argmax 498 near_tie no max_abs 0.142578125 mean_abs 0.026576303 top10_common 10 E_ours 0.021119672 E_ref 0.024782835 ratio 0.8522 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 3833 ref_argmax 3833 near_tie no max_abs 0.187500000 mean_abs 0.033772590 top10_common 10 E_ours 0.023261508 E_ref 0.023343505 ratio 0.9965 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 13 argmax 22191 ref_argmax 22191 near_tie no max_abs 0.218750000 mean_abs 0.030438719 top10_common 10 E_ours 0.023684897 E_ref 0.033933312 ratio 0.6980 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 1892 ref_argmax 1892 near_tie no max_abs 0.187500000 mean_abs 0.028449161 top10_common 10 E_ours 0.025935069 E_ref 0.030522801 ratio 0.8497 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 279 ref_argmax 279 near_tie no max_abs 0.250000000 mean_abs 0.031595704 top10_common 9 E_ours 0.025280859 E_ref 0.027661845 ratio 0.9139 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 16 argmax 3074 ref_argmax 3074 near_tie no max_abs 0.250000000 mean_abs 0.031171592 top10_common 10 E_ours 0.027233779 E_ref 0.032972589 ratio 0.8260 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 5214 ref_argmax 5214 near_tie no max_abs 0.234375000 mean_abs 0.033812899 top10_common 9 E_ours 0.033989728 E_ref 0.043666497 ratio 0.7784 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 2128 ref_argmax 2128 near_tie no max_abs 0.250000000 mean_abs 0.040076800 top10_common 10 E_ours 0.034265461 E_ref 0.040330231 ratio 0.8496 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 9251 ref_argmax 9251 near_tie no max_abs 0.218750000 mean_abs 0.030105120 top10_common 10 E_ours 0.026869178 E_ref 0.029359845 ratio 0.9152 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 2 ref_argmax 2 near_tie no max_abs 0.335937500 mean_abs 0.047377910 top10_common 10 E_ours 0.055485884 E_ref 0.046789143 ratio 1.1859 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 8 ref_argmax 8 near_tie no max_abs 0.250000000 mean_abs 0.038159447 top10_common 10 E_ours 0.031465063 E_ref 0.040319160 ratio 0.7804 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 198 ref_argmax 198 near_tie no max_abs 0.164062500 mean_abs 0.027020699 top10_common 10 E_ours 0.027284503 E_ref 0.028454496 ratio 0.9589 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 12 ref_argmax 12 near_tie no max_abs 0.187500000 mean_abs 0.030174173 top10_common 10 E_ours 0.024729340 E_ref 0.036018919 ratio 0.6866 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 498 ref_argmax 498 near_tie no max_abs 0.171875000 mean_abs 0.028914134 top10_common 10 E_ours 0.024656992 E_ref 0.028738275 ratio 0.8580 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 3833 ref_argmax 3833 near_tie yes max_abs 0.156250000 mean_abs 0.025716670 top10_common 9 E_ours 0.018653572 E_ref 0.022552798 ratio 0.8271 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 22191 ref_argmax 22191 near_tie no max_abs 0.164062500 mean_abs 0.025128244 top10_common 10 E_ours 0.020460850 E_ref 0.029499728 ratio 0.6936 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 1892 ref_argmax 1892 near_tie no max_abs 0.187500000 mean_abs 0.025645723 top10_common 10 E_ours 0.021230798 E_ref 0.021564918 ratio 0.9845 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 28 argmax 279 ref_argmax 279 near_tie no max_abs 0.218750000 mean_abs 0.039585936 top10_common 10 E_ours 0.025596269 E_ref 0.026825577 ratio 0.9542 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 3074 ref_argmax 3074 near_tie no max_abs 0.203125000 mean_abs 0.033937048 top10_common 10 E_ours 0.031568592 E_ref 0.022858344 ratio 1.3811 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 5214 ref_argmax 5214 near_tie no max_abs 0.281250000 mean_abs 0.056654859 top10_common 9 E_ours 0.036813771 E_ref 0.031291060 ratio 1.1765 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 2128 ref_argmax 2128 near_tie no max_abs 0.218750000 mean_abs 0.030898699 top10_common 10 E_ours 0.026770032 E_ref 0.028275384 ratio 0.9468 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 9251 ref_argmax 9251 near_tie no max_abs 0.218750000 mean_abs 0.030161238 top10_common 10 E_ours 0.022146826 E_ref 0.027160063 ratio 0.8154 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 303 279 999 13 271 550 6424 314 34672 271 12 498 3833 22191 1892 279 3074 5214 2128 9251 2 8 198 12 498 3833 22191 1892 279 3074 5214 2128
+gate3 greedy_equal yes counted
+case p1-256
+ours_sha256 faf9071fc3d445cac85eaf26b1112a653dca2dc43a99e060f8be3a60fe96de06
+gate4 twice_bit_identical yes
+pos 0 argmax 2770 ref_argmax 2770 near_tie no max_abs 0.250000000 mean_abs 0.035586107 top10_common 9 E_ours 0.033376850 E_ref 0.037599415 ratio 0.8877 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 17 ref_argmax 17 near_tie no max_abs 0.187500000 mean_abs 0.030760218 top10_common 10 E_ours 0.024918371 E_ref 0.030782383 ratio 0.8095 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 15 ref_argmax 15 near_tie no max_abs 0.250000000 mean_abs 0.033401394 top10_common 10 E_ours 0.025854856 E_ref 0.026616540 ratio 0.9714 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 17 ref_argmax 17 near_tie no max_abs 0.199218750 mean_abs 0.030318468 top10_common 10 E_ours 0.024391008 E_ref 0.024065221 ratio 1.0135 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 17 ref_argmax 17 near_tie no max_abs 0.187500000 mean_abs 0.029186634 top10_common 10 E_ours 0.036486861 E_ref 0.032413524 ratio 1.1257 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 14 ref_argmax 14 near_tie no max_abs 0.187500000 mean_abs 0.030823272 top10_common 10 E_ours 0.032044834 E_ref 0.030440260 ratio 1.0527 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 1597 ref_argmax 1597 near_tie no max_abs 0.312500000 mean_abs 0.036542584 top10_common 10 E_ours 0.025624871 E_ref 0.037900876 ratio 0.6761 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 7540 ref_argmax 7540 near_tie no max_abs 0.312500000 mean_abs 0.046900806 top10_common 10 E_ours 0.039984286 E_ref 0.038241956 ratio 1.0456 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 12 ref_argmax 12 near_tie no max_abs 0.203125000 mean_abs 0.033602672 top10_common 10 E_ours 0.024798944 E_ref 0.028717235 ratio 0.8636 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 83032 ref_argmax 83032 near_tie no max_abs 0.218750000 mean_abs 0.040628219 top10_common 10 E_ours 0.035597839 E_ref 0.037085034 ratio 0.9599 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 7869 ref_argmax 7869 near_tie no max_abs 0.218750000 mean_abs 0.032125007 top10_common 10 E_ours 0.027166905 E_ref 0.025760788 ratio 1.0546 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 365 ref_argmax 365 near_tie no max_abs 0.281250000 mean_abs 0.039633711 top10_common 9 E_ours 0.029929873 E_ref 0.034609087 ratio 0.8648 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 8 ref_argmax 8 near_tie no max_abs 0.181640625 mean_abs 0.028652093 top10_common 10 E_ours 0.023579331 E_ref 0.025021574 ratio 0.9424 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 13 argmax 735 ref_argmax 735 near_tie no max_abs 0.203125000 mean_abs 0.029217897 top10_common 10 E_ours 0.022885406 E_ref 0.027794967 ratio 0.8234 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 198 ref_argmax 198 near_tie no max_abs 0.190429688 mean_abs 0.033739922 top10_common 10 E_ours 0.022595677 E_ref 0.033503499 ratio 0.6744 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 91 ref_argmax 91 near_tie no max_abs 0.187500000 mean_abs 0.027659196 top10_common 10 E_ours 0.020983903 E_ref 0.022136143 ratio 0.9479 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 16 argmax 2793 ref_argmax 2793 near_tie yes max_abs 0.175781250 mean_abs 0.026270540 top10_common 10 E_ours 0.020364637 E_ref 0.024598557 ratio 0.8279 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 735 ref_argmax 735 near_tie no max_abs 0.187500000 mean_abs 0.029027571 top10_common 10 E_ours 0.030257267 E_ref 0.022026969 ratio 1.3736 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 39180 ref_argmax 39180 near_tie no max_abs 0.187500000 mean_abs 0.027441535 top10_common 10 E_ours 0.021213526 E_ref 0.025629863 ratio 0.8277 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 16398 ref_argmax 16398 near_tie no max_abs 0.195312500 mean_abs 0.033965263 top10_common 9 E_ours 0.032329595 E_ref 0.030146917 ratio 1.0724 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 19235 ref_argmax 19235 near_tie no max_abs 0.343750000 mean_abs 0.050796557 top10_common 10 E_ours 0.048819836 E_ref 0.042377506 ratio 1.1520 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 2770 ref_argmax 2770 near_tie no max_abs 0.281250000 mean_abs 0.038394082 top10_common 9 E_ours 0.039622039 E_ref 0.066726111 ratio 0.5938 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 17 ref_argmax 17 near_tie no max_abs 0.218750000 mean_abs 0.032396927 top10_common 10 E_ours 0.026963970 E_ref 0.029765990 ratio 0.9059 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 15 ref_argmax 15 near_tie no max_abs 0.218750000 mean_abs 0.034515043 top10_common 9 E_ours 0.030438055 E_ref 0.028548347 ratio 1.0662 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 17 ref_argmax 17 near_tie no max_abs 0.203125000 mean_abs 0.032732082 top10_common 10 E_ours 0.027066477 E_ref 0.031490449 ratio 0.8595 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 17 ref_argmax 17 near_tie no max_abs 0.179687500 mean_abs 0.029250870 top10_common 10 E_ours 0.025645625 E_ref 0.030101798 ratio 0.8520 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 14 ref_argmax 14 near_tie no max_abs 0.218750000 mean_abs 0.045231395 top10_common 10 E_ours 0.025808211 E_ref 0.039342351 ratio 0.6560 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 1597 ref_argmax 1597 near_tie no max_abs 0.195312500 mean_abs 0.029624984 top10_common 8 E_ours 0.024611342 E_ref 0.039991423 ratio 0.6154 g1 ok g2 ok g5 ok g6 FAIL g8 ok
+pos 28 argmax 7540 ref_argmax 7540 near_tie no max_abs 0.289062500 mean_abs 0.042181496 top10_common 10 E_ours 0.036109847 E_ref 0.034572173 ratio 1.0445 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 12 ref_argmax 12 near_tie no max_abs 0.214843750 mean_abs 0.029442674 top10_common 10 E_ours 0.023445315 E_ref 0.025473166 ratio 0.9204 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 83032 ref_argmax 83032 near_tie no max_abs 0.250000000 mean_abs 0.042525469 top10_common 10 E_ours 0.048987100 E_ref 0.034068752 ratio 1.4379 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 7869 ref_argmax 7869 near_tie no max_abs 0.187500000 mean_abs 0.031090631 top10_common 10 E_ours 0.028111813 E_ref 0.029311789 ratio 0.9591 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 365 ref_argmax 365 near_tie no max_abs 0.281250000 mean_abs 0.045834385 top10_common 10 E_ours 0.030243186 E_ref 0.046346787 ratio 0.6525 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 2770 17 15 17 17 14 1597 7540 12 83032 7869 365 8 735 198 91 2793 735 39180 16398 19235 2770 17 15 17 17 14 1597 7540 12 83032 7869
+gate3 greedy_equal yes counted
+case p1-1024
+ours_sha256 4b6afe9c99e6f22024e72ffc3d86b1516d20a8235638dcad121359ab4eb5c020
+gate4 twice_bit_identical yes
+pos 0 argmax 795 ref_argmax 795 near_tie no max_abs 0.171875000 mean_abs 0.028276046 top10_common 9 E_ours 0.024530181 E_ref 0.024709951 ratio 0.9927 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 11 ref_argmax 11 near_tie no max_abs 0.187500000 mean_abs 0.028414326 top10_common 10 E_ours 0.024953803 E_ref 0.023738032 ratio 1.0512 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.157714844 mean_abs 0.025492609 top10_common 10 E_ours 0.022417483 E_ref 0.020639433 ratio 1.0861 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 11436 ref_argmax 11436 near_tie no max_abs 0.171875000 mean_abs 0.027830856 top10_common 10 E_ours 0.021765468 E_ref 0.023031550 ratio 0.9450 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 11 ref_argmax 11 near_tie yes max_abs 0.218750000 mean_abs 0.034098016 top10_common 10 E_ours 0.027565394 E_ref 0.025496473 ratio 1.0811 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.164062500 mean_abs 0.025316665 top10_common 10 E_ours 0.020940432 E_ref 0.021223953 ratio 0.9866 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.179687500 mean_abs 0.027279007 top10_common 10 E_ours 0.022474151 E_ref 0.023095390 ratio 0.9731 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 11 ref_argmax 11 near_tie yes max_abs 0.187500000 mean_abs 0.030730219 top10_common 9 E_ours 0.035768811 E_ref 0.027500870 ratio 1.3006 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.156250000 mean_abs 0.031779900 top10_common 10 E_ours 0.021232836 E_ref 0.022995673 ratio 0.9233 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 3061 ref_argmax 3061 near_tie yes max_abs 0.210937500 mean_abs 0.026835447 top10_common 10 E_ours 0.022408593 E_ref 0.021802435 ratio 1.0278 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 11 ref_argmax 11 near_tie no max_abs 0.187500000 mean_abs 0.027273222 top10_common 10 E_ours 0.023362874 E_ref 0.025612084 ratio 0.9122 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.140625000 mean_abs 0.024769507 top10_common 10 E_ours 0.018638524 E_ref 0.022005353 ratio 0.8470 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 3061 ref_argmax 3061 near_tie yes max_abs 0.171875000 mean_abs 0.025459626 top10_common 10 E_ours 0.022919625 E_ref 0.032383405 ratio 0.7078 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 13 argmax 11 ref_argmax 11 near_tie no max_abs 0.156250000 mean_abs 0.025928351 top10_common 10 E_ours 0.023288967 E_ref 0.028119033 ratio 0.8282 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.187500000 mean_abs 0.028940858 top10_common 10 E_ours 0.022805380 E_ref 0.020620886 ratio 1.1059 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.187500000 mean_abs 0.024890174 top10_common 9 E_ours 0.023985055 E_ref 0.024352916 ratio 0.9849 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 16 argmax 11 ref_argmax 11 near_tie no max_abs 0.195556641 mean_abs 0.030530755 top10_common 10 E_ours 0.024764339 E_ref 0.027517466 ratio 0.8999 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.171875000 mean_abs 0.030932693 top10_common 10 E_ours 0.021180439 E_ref 0.027761692 ratio 0.7629 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.218750000 mean_abs 0.028110936 top10_common 10 E_ours 0.022388758 E_ref 0.026641460 ratio 0.8404 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 11 ref_argmax 11 near_tie no max_abs 0.171875000 mean_abs 0.026592200 top10_common 10 E_ours 0.022139527 E_ref 0.024859542 ratio 0.8906 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.187500000 mean_abs 0.029998532 top10_common 9 E_ours 0.025212962 E_ref 0.027266867 ratio 0.9247 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.171875000 mean_abs 0.026175178 top10_common 10 E_ours 0.026760329 E_ref 0.024063917 ratio 1.1121 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 11 ref_argmax 11 near_tie no max_abs 0.187500000 mean_abs 0.029244422 top10_common 10 E_ours 0.025656430 E_ref 0.024264362 ratio 1.0574 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.191406250 mean_abs 0.027570970 top10_common 10 E_ours 0.025109288 E_ref 0.026244486 ratio 0.9567 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.195312500 mean_abs 0.035840652 top10_common 10 E_ours 0.026461006 E_ref 0.040430252 ratio 0.6545 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 11 ref_argmax 11 near_tie no max_abs 0.187500000 mean_abs 0.028477111 top10_common 10 E_ours 0.026090974 E_ref 0.024007797 ratio 1.0868 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.156250000 mean_abs 0.025888058 top10_common 9 E_ours 0.025862379 E_ref 0.025022756 ratio 1.0336 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.187500000 mean_abs 0.027973716 top10_common 10 E_ours 0.030946383 E_ref 0.027183438 ratio 1.1384 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 28 argmax 11 ref_argmax 11 near_tie no max_abs 0.187500000 mean_abs 0.034158473 top10_common 10 E_ours 0.037566922 E_ref 0.023435149 ratio 1.6030 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.156250000 mean_abs 0.028036588 top10_common 10 E_ours 0.024278110 E_ref 0.025908651 ratio 0.9371 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 3061 ref_argmax 3061 near_tie no max_abs 0.240234375 mean_abs 0.038398158 top10_common 10 E_ours 0.036900720 E_ref 0.028961467 ratio 1.2741 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 11 ref_argmax 11 near_tie no max_abs 0.203125000 mean_abs 0.028138396 top10_common 10 E_ours 0.024668602 E_ref 0.026208557 ratio 0.9412 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 1865 ref_argmax 1865 near_tie no max_abs 0.226562500 mean_abs 0.032182903 top10_common 10 E_ours 0.032152215 E_ref 0.028703500 ratio 1.1201 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 795 11 1865 11436 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11 1865 3061 11
+gate3 greedy_equal yes counted
+case one
+ours_sha256 fb47380d428cc9d23cb4cdac6dae296de171fd747ff46dc0219ac2d7a93995e0
+gate4 twice_bit_identical yes
+pos 0 argmax 220 ref_argmax 220 near_tie no max_abs 0.375000000 mean_abs 0.061291912 top10_common 9 E_ours 0.066450116 E_ref 0.077129625 ratio 0.8615 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 1 argmax 96804 ref_argmax 96804 near_tie yes max_abs 0.554687500 mean_abs 0.092798645 top10_common 10 E_ours 0.094218962 E_ref 0.179024190 ratio 0.5263 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 2 argmax 198 ref_argmax 198 near_tie no max_abs 0.312500000 mean_abs 0.052766985 top10_common 9 E_ours 0.037491165 E_ref 0.046239041 ratio 0.8108 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 3 argmax 2 ref_argmax 2 near_tie no max_abs 0.156250000 mean_abs 0.024926276 top10_common 10 E_ours 0.026350698 E_ref 0.031920090 ratio 0.8255 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 4 argmax 220 ref_argmax 220 near_tie no max_abs 0.257812500 mean_abs 0.040741150 top10_common 10 E_ours 0.034519340 E_ref 0.049208716 ratio 0.7015 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 5 argmax 16 ref_argmax 16 near_tie no max_abs 0.187500000 mean_abs 0.019966559 top10_common 10 E_ours 0.018356066 E_ref 0.039200515 ratio 0.4683 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 6 argmax 13 ref_argmax 13 near_tie yes max_abs 0.148437500 mean_abs 0.028873790 top10_common 10 E_ours 0.023437477 E_ref 0.023717506 ratio 0.9882 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 7 argmax 220 ref_argmax 220 near_tie no max_abs 0.125000000 mean_abs 0.020424277 top10_common 10 E_ours 0.019757527 E_ref 0.021152524 ratio 0.9341 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 8 argmax 16 ref_argmax 16 near_tie no max_abs 0.132812500 mean_abs 0.017826555 top10_common 10 E_ours 0.016358584 E_ref 0.030627275 ratio 0.5341 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 9 argmax 13 ref_argmax 13 near_tie yes max_abs 0.132812500 mean_abs 0.023918869 top10_common 10 E_ours 0.018584923 E_ref 0.019716298 ratio 0.9426 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 10 argmax 198 ref_argmax 198 near_tie yes max_abs 0.152343750 mean_abs 0.021517994 top10_common 10 E_ours 0.021032681 E_ref 0.024660723 ratio 0.8529 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 11 argmax 2 ref_argmax 2 near_tie no max_abs 0.156250000 mean_abs 0.026233301 top10_common 9 E_ours 0.021165393 E_ref 0.030065659 ratio 0.7040 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 12 argmax 220 ref_argmax 220 near_tie no max_abs 0.156250000 mean_abs 0.024157819 top10_common 10 E_ours 0.023531364 E_ref 0.031559329 ratio 0.7456 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 13 argmax 16 ref_argmax 16 near_tie no max_abs 0.187500000 mean_abs 0.023449285 top10_common 10 E_ours 0.016943092 E_ref 0.030721942 ratio 0.5515 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 14 argmax 13 ref_argmax 13 near_tie no max_abs 0.148437500 mean_abs 0.025424692 top10_common 10 E_ours 0.022924607 E_ref 0.025946792 ratio 0.8835 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 15 argmax 198 ref_argmax 198 near_tie no max_abs 0.171875000 mean_abs 0.026581977 top10_common 10 E_ours 0.019925409 E_ref 0.022407038 ratio 0.8892 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 16 argmax 2 ref_argmax 2 near_tie no max_abs 0.156250000 mean_abs 0.023073107 top10_common 10 E_ours 0.020897328 E_ref 0.025751371 ratio 0.8115 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 17 argmax 220 ref_argmax 220 near_tie no max_abs 0.156250000 mean_abs 0.028674934 top10_common 10 E_ours 0.023801443 E_ref 0.023121761 ratio 1.0294 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 18 argmax 16 ref_argmax 16 near_tie no max_abs 0.125000000 mean_abs 0.019393059 top10_common 10 E_ours 0.016283674 E_ref 0.018930458 ratio 0.8602 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 19 argmax 13 ref_argmax 13 near_tie no max_abs 0.140625000 mean_abs 0.021752440 top10_common 9 E_ours 0.023197940 E_ref 0.020755697 ratio 1.1177 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 20 argmax 198 ref_argmax 198 near_tie no max_abs 0.156250000 mean_abs 0.023103267 top10_common 10 E_ours 0.019728515 E_ref 0.023944989 ratio 0.8239 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 21 argmax 2 ref_argmax 2 near_tie no max_abs 0.142578125 mean_abs 0.026922331 top10_common 10 E_ours 0.018856829 E_ref 0.025702570 ratio 0.7337 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 22 argmax 220 ref_argmax 220 near_tie no max_abs 0.156250000 mean_abs 0.024506053 top10_common 10 E_ours 0.021564464 E_ref 0.023856651 ratio 0.9039 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 23 argmax 16 ref_argmax 16 near_tie no max_abs 0.132812500 mean_abs 0.025705416 top10_common 10 E_ours 0.018794677 E_ref 0.026802525 ratio 0.7012 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 24 argmax 13 ref_argmax 13 near_tie no max_abs 0.171875000 mean_abs 0.029309388 top10_common 10 E_ours 0.023821427 E_ref 0.020216752 ratio 1.1783 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 25 argmax 198 ref_argmax 198 near_tie no max_abs 0.156250000 mean_abs 0.023024111 top10_common 10 E_ours 0.020008230 E_ref 0.022761341 ratio 0.8790 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 26 argmax 2 ref_argmax 2 near_tie no max_abs 0.156250000 mean_abs 0.024051718 top10_common 10 E_ours 0.024625648 E_ref 0.021791354 ratio 1.1301 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 27 argmax 220 ref_argmax 220 near_tie no max_abs 0.140625000 mean_abs 0.023392486 top10_common 10 E_ours 0.019187746 E_ref 0.025301712 ratio 0.7584 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 28 argmax 16 ref_argmax 16 near_tie no max_abs 0.140625000 mean_abs 0.028385547 top10_common 10 E_ours 0.022136042 E_ref 0.030138766 ratio 0.7345 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 29 argmax 13 ref_argmax 13 near_tie no max_abs 0.156250000 mean_abs 0.025745690 top10_common 10 E_ours 0.019865076 E_ref 0.022332462 ratio 0.8895 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 30 argmax 198 ref_argmax 198 near_tie no max_abs 0.187500000 mean_abs 0.029257840 top10_common 10 E_ours 0.019322346 E_ref 0.024583939 ratio 0.7860 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 31 argmax 2 ref_argmax 2 near_tie no max_abs 0.156250000 mean_abs 0.028607127 top10_common 10 E_ours 0.022515164 E_ref 0.023521487 ratio 0.9572 g1 ok g2 ok g5 ok g6 ok g8 ok
+pos 32 argmax 220 ref_argmax 220 near_tie no max_abs 0.156250000 mean_abs 0.023269963 top10_common 9 E_ours 0.027524530 E_ref 0.027489832 ratio 1.0013 g1 ok g2 ok g5 ok g6 ok g8 ok
+greedy32 220 96804 198 2 220 16 13 220 16 13 198 2 220 16 13 198 2 220 16 13 198 2 220 16 13 198 2 220 16 13 198 2
+gate3 greedy_equal yes counted
+gate9 p1-64 bit_identical true chat-b02 bit_identical true max_abs 0.000000000
+gate 1 counted 198 failed 0
+gate 2 counted 198 failed 0
+gate 3 counted 5 failed 1
+gate 4 counted 6 failed 0
+gate 5 counted 198 failed 0
+gate 6 counted 197 failed 2
+gate 8 counted 198 failed 0
+gate 7 is gates 1, 2, 5, 6 and 8 at positions 1 to 32, counted above
+gate 9 pass (does not decide the result)
+refused_cases 0
+RESULT FAIL
