@@ -1,0 +1,853 @@
+Intake IR-C-HAR-01: research-grade harness, slice (a) of five, stages I1, I2, I3, I4
+Source: sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @
+        3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a, directory research-grade-harness/
+Audited 2026-12-13 on the owner's M1 (darwin arm64, 8 GB): rustc 1.100.1 (20ddd0171 2026-11-25),
+cargo 1.100.1 (3acc79c0c 2026-11-05). Written by one agent in one pass. R15 (independent review) is
+owed for every line.
+
+Scope of this file: slice (a) only, that is engine.rs, receipt.rs, gate.rs, mode.rs, session.rs,
+sqlite_sink.rs and the tests engine_n3.rs and implementation.rs (8 files, 2,445 lines). Slices (b)
+to (e) are NOT yet audited; section 3 scopes them. Every path below that is not marked otherwise is
+a path inside sandbox/harness/research-grade-harness/, and every line number is a line of the
+sandbox copy (the copy is byte-identical to the source, section 1).
+
+Read in full: the eight slice (a) files. Read in part, for context or because a slice (a) finding
+depends on them, and not audited: README.md, NO-SYNTHETIC-BENCHMARKS.md, Cargo.toml, src/lib.rs,
+src/main.rs, src/runbook.rs, src/mission.rs, src/judge.rs (lines 1-102), src/energy.rs,
+src/mcp_client.rs (lines 28-100 and 175-179), src/recursive.rs (lines 85-145), tests/a14_run01.rs
+(lines 1-30 and 120-145). Findings that rest on those parts say so. Not read: MATH-INVARIANTS.md and
+everything else.
+
+Run: manifest check; blob-by-blob identity check against the source commit; the source's own test
+suite on the sandbox copy (default features, and with synthetic-scaffold); the one failing test in
+place in the source clone; ten probe tests and two CLI runs on the unchanged source
+(evidence/intake/harness/probes/). Not run: --features live-n3 and --features live-map-plugin (they
+need external binaries this packet does not contain), cargo fmt, cargo clippy, any release build.
+
+Labels (ONE_MIND.md section 0.2 has none for audit findings, so the packet's three are used): READ =
+stated by a line I read; DERIVED = follows from several lines, or was shown by a probe or a command
+I ran on the unchanged source; HYPOTHESIS = reasoned from the code and not run. Severity: S1 loses
+information or hides a wrong result; S2 makes a failure hard to act on; S3 hygiene. Disposition:
+OPEN (carried to I6/I7 or to the owner), ACCEPTED (with the reason given). Nothing is FIXED: this
+packet changes no source.
+
+--------------------------------------------------------------------------------------------------
+1  I1  SANDBOX COPY
+--------------------------------------------------------------------------------------------------
+Made once, for the whole directory: git archive of commit 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+path research-grade-harness, extracted into sandbox/harness/research-grade-harness/. Confirmed full
+hash: git rev-parse HEAD in the source clone printed 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a (clone
+detached at that commit, status clean afterwards).
+Files: 69, all tracked at that commit (git ls-tree, 69 blobs, no submodule or link). 11,742 lines in
+all; 10,433 lines in 52 .rs files, which is the figure in the packet row (P5-01).
+Manifest: sandbox/harness/MANIFEST.sha256, same shape as sandbox/mlx-executor/MANIFEST.sha256 (four
+comment lines naming intake, source repo, commit and verify command; then one `sha256  path` line
+per file; here paths start with research-grade-harness/). One extra comment line gives the macOS
+verify command, because /sbin/sha256sum on this Mac does not accept -c. Result of `cd
+sandbox/harness && shasum -a 256 -c MANIFEST.sha256`: 69 lines OK, 0 failed, exit 0. It was run
+again after the tests.
+Byte identity, two independent checks: (1) git hash-object --no-filters of each copied file,
+computed with the source clone's git (SHA-1 object format), against the blob id in `git ls-tree -r
+3a2ceca9f1`: 69 checked, 0 mismatches. (2) cmp of each copy against the source clone's working tree:
+69 compared, 0 differ. No file has a carriage return (grep, 0 files), so the source repository's `*
+text=auto` setting (.gitattributes at the source root) changed nothing.
+Not copied, and why: nothing was left out of the directory. At the commit the directory contains no
+target/, no .git, no database file and no .env (git ls-files; git status --ignored in the source
+directory printed nothing). A search of the directory for secrets (file names matching env, key,
+secret, token, pass, cred, .db, .sqlite3, .pem; contents matching api key, secret, password, bearer,
+private-key headers, sk-, ghp_, token=) found no key, token or password value. It found 9 lines that
+name the environment variable OMLX_API_KEY or build an `Authorization: Bearer {}` header from it,
+with default text "dummy" (src/ppc_probe.rs:258; src/bin/hardware_ppc.rs:29, 268, 332, 357;
+src/bin/hardware_ppc_adopt.rs:20, 136; src/bin/hardware_ppc_hard.rs:14, 154). Those are code, not
+secrets, and are copied as they are.
+Outside the directory and NOT copied: tests/a14_run01.rs reads
+../CapabilityTreeSitter/capability-tree-manifest.json, a file at the root of the source repository
+(section 2). The packet asks for research-grade-harness/ only, so it is not in the sandbox.
+
+--------------------------------------------------------------------------------------------------
+2  THE SOURCE'S OWN TESTS, RUN IN THE SANDBOX
+--------------------------------------------------------------------------------------------------
+Full output: evidence/intake/harness/source_tests.txt. Toolchain: rustc 1.100.1 (20ddd0171
+2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05), darwin arm64. Features in Cargo.toml (lines
+9-13): default (empty), live-n3, live-map-plugin, synthetic-scaffold. Every run used --locked, so
+Cargo.lock was honoured and unchanged.
+
+Step 1. In place, inside the repository:
+    cd sandbox/harness/research-grade-harness &&
+        CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-sandbox cargo test --locked
+        --all-targets
+    Result: does not build. cargo exit 101, error text, verbatim: "error: current package believes
+    it's in a workspace when it's not: current:
+    /Users/alexbutkovich/dev/atoma-h1/sandbox/harness/research-grade-harness/Cargo.toml workspace:
+    /Users/alexbutkovich/dev/atoma-h1/Cargo.toml" (the line breaks of the original are in
+    source_tests.txt). Cause: the repository root is a cargo workspace and the unchanged Cargo.toml
+    has no [workspace] table. The sandbox rule is that the copy is never edited, so it was not
+    fixed. (Other sandboxes carry a harness crate with its own [workspace] under
+    sandbox/<record>/harness/; none was made here because the packet did not ask for one.)
+
+Step 2. Same bytes, outside the repository: cp -R of sandbox/harness/research-grade-harness and
+MANIFEST.sha256 into /Users/alexbutkovich/dev/targets/harness-sandbox-src, manifest verified there
+(0 lines not OK), then:
+    cd /Users/alexbutkovich/dev/targets/harness-sandbox-src/research-grade-harness &&
+        CARGO_TARGET_DIR=/Users/alexbutkovich/dev/targets/harness-sandbox cargo test --locked
+        --all-targets --no-fail-fast
+    RESULT: RED. 68 passed, 1 failed, 3 ignored, 0 doc-tests (plain `cargo test --locked
+    --no-fail-fast` gives the same counts). Per test binary: unit tests in src/lib.rs 35 passed
+    (listed in source_tests.txt); the five bin targets 0 tests; tests/a14_run01.rs 0 passed, 1
+    FAILED; tests/build_345.rs 10 passed; tests/engine_n3.rs 5 passed, 3 ignored;
+    tests/implementation.rs 8 passed; tests/longtask_bench.rs 0 (whole file is behind
+    synthetic-scaffold); tests/map_plugin_live.rs 0 (behind live-map-plugin); tests/pressure.rs 10
+    passed. 35 + 10 + 5 + 8 + 10 = 68. benches/smoke.rs also ran under --all-targets and printed two
+    timing lines (not evidence).
+    The failure: a14_run01_determinism_50k, panicked at tests/a14_run01.rs:138:6, "vault manifest
+    must be readable for RUN-01: Os { code: 2, kind: NotFound, message: \"No such file or
+    directory\" }". Lines 134-138 read <crate
+    dir>/../CapabilityTreeSitter/capability-tree-manifest.json, outside the packet's directory. Run
+    in place in the source clone at the same commit, with a separate target directory, the same test
+    passes (1 passed, 14.17 s). So the red is a dependency of one test on a file outside
+    research-grade-harness/, not a defect found in the source's logic; it still makes the sandbox
+    suite red as the packet defines it, and the rule that red blocks everything (R12) applies until
+    the owner decides whether that one JSON file gets a second sandbox copy. Both slice (a) test
+    files are green: engine_n3.rs 5 passed and 3 ignored, implementation.rs 8 passed.
+    The 3 ignored tests are the only ones that run the live executor and mint PASS
+    (engine_n3.rs:247, 391, 466). The ignore is `#[cfg_attr(not(feature = "live-n3"), ignore =
+    "requires live N3 hardware gate")]`; with the feature they need HYPERMIND_MCP_BIN, a path to an
+    external hypermind-mcp binary that is not in this directory. NOT RUN.
+
+Step 3. synthetic-scaffold on (cargo test --locked --features synthetic-scaffold --no-fail-fast,
+same copy): same counts, plus tests/longtask_bench.rs now compiles and lists
+longtask_40_packet_head_to_head as 1 ignored ("historical synthetic scaffold; never acceptance
+evidence"). That test was not run (it is #[ignore]); no number from it is used.
+
+Step 4. The probes and the two CLI runs of this audit were run on the outside copy; their source and
+output are in evidence/intake/harness/probes/ (audit_probes_a.rs, audit_probes_a_output.txt,
+h1_resume_forged_prior.txt). The probe file was added to tests/ of the outside copy only; the
+sandbox copy and the source clone were not touched. Probe result: 10 tests, 10 passed (each passes
+when the source behaves as the finding says).
+
+--------------------------------------------------------------------------------------------------
+3  INVENTORY OF THE WHOLE DIRECTORY (file, lines counted with wc -l, slice)
+--------------------------------------------------------------------------------------------------
+Slice assignment follows the packet row P5-01: (a) engine, receipt, gate, mode, session,
+sqlite_sink, tests engine_n3 and implementation; (b) lanes, mission, runbook; (c) capability,
+registry, plugins; (d) mcp_client; (e) rsi, fep, active_inference, superposition, evolution,
+recursive, distillation, judge 'and the rest'. Every file the row does not name is placed in (e) as
+'the rest'; the owner or reviewer may split (e) further. Line counts are from the sandbox copy.
+
+  file                                              lines  slice
+  Cargo.lock                                          526  e
+  Cargo.toml                                           40  e
+  HARDWARE-GATE-RUNBOOK.md                             60  e
+  HARDWARE-PPC-ADOPT-RECEIPT.txt                       31  e
+  HARDWARE-PPC-ADOPT-RUN-02-RECEIPT.txt                32  e
+  HARDWARE-PPC-ADOPT-RUN-03-RECEIPT.txt                32  e
+  HARDWARE-PPC-RECEIPT.txt                             34  e
+  LONGTASK-BENCH-PRE-REG.md                            44  e
+  LONGTASK-BENCH-RESULTS.md                            52  e
+  MATH-INVARIANTS.md                                   95  e
+  NO-SYNTHETIC-BENCHMARKS.md                           30  e
+  PRESSURE-AUDIT.md                                   122  e
+  README.md                                            66  e
+  RG-N3-WIRE-RECEIPT-KILL-DRILL.txt                     7  e
+  RG-N3-WIRE-RECEIPT.txt                               18  e
+  TS-CLEARANCE.md                                      68  e
+  benches/smoke.rs                                     67  e
+  build.rs                                             15  e
+  cpp-bridge/hotloop.cpp                               52  e
+  src/active_inference.rs                              93  e
+  src/bench.rs                                        182  e
+  src/bin/hardware_ppc.rs                             471  e
+  src/bin/hardware_ppc_adopt.rs                       323  e
+  src/bin/hardware_ppc_hard.rs                        266  e
+  src/bin/rg_n3_wire.rs                               364  e
+  src/cache.rs                                        201  e
+  src/calibration.rs                                   83  e
+  src/capability.rs                                   560  c
+  src/cordis.rs                                        86  e
+  src/cpp_bridge.rs                                    52  e
+  src/distill_judge.rs                                255  e
+  src/distillation.rs                                 245  e
+  src/energy.rs                                        59  e
+  src/engine.rs                                       576  a
+  src/evaluator.rs                                    106  e
+  src/evolution.rs                                    171  e
+  src/fep.rs                                          136  e
+  src/gate.rs                                         105  a
+  src/hear.rs                                          31  e
+  src/judge.rs                                        102  e
+  src/lanes.rs                                        132  b
+  src/lib.rs                                          100  e
+  src/main.rs                                         233  e
+  src/map_plugin.rs                                    61  e
+  src/mcp_client.rs                                   273  d
+  src/mission.rs                                      254  b
+  src/mode.rs                                         148  a
+  src/plugins.rs                                      180  c
+  src/policy_kernel.rs                                 36  e
+  src/ppc_probe.rs                                    332  e
+  src/rag.rs                                           95  e
+  src/receipt.rs                                      150  a
+  src/recursive.rs                                    145  e
+  src/register.rs                                      54  e
+  src/registry.rs                                     347  c
+  src/rsi.rs                                          391  e
+  src/runbook.rs                                      141  b
+  src/session.rs                                      164  a
+  src/sqlite_sink.rs                                  555  a
+  src/superposition.rs                                236  e
+  src/telemetry.rs                                     12  e
+  src/temple.rs                                        24  e
+  tests/a14_run01.rs                                  194  e
+  tests/build_345.rs                                  456  e
+  tests/engine_n3.rs                                  532  a
+  tests/implementation.rs                             215  a
+  tests/longtask_bench.rs                             211  e
+  tests/map_plugin_live.rs                             39  e
+  tests/pressure.rs                                   174  e
+
+  slice                                     files   lines
+  (a) this file                                 8    2445
+  (b) lanes, mission, runbook                   3     527
+  (c) capability, registry, plugins             3    1087
+  (d) mcp_client                                1     273
+  (e) the rest, not yet audited                54    7410
+  total                                        69   11742
+  of which .rs files                           52   10433  (packet row: 10,433)
+
+--------------------------------------------------------------------------------------------------
+4  I2  CODE AUDIT, SLICE (a): FINDINGS
+--------------------------------------------------------------------------------------------------
+The fail-closed claim, in one paragraph. The README says default local orchestration is fail-closed
+(README.md:10-14). For Engine::run_sequential and Engine::run_parallel it holds (H31). It does not
+hold for the CLI resume path (H1), nor for any caller that builds a Receipt by hand (H2), and inside
+run_sequential_n3 and run_parallel_n3 a PASS rests only on what the executor reply and the judges
+enforce (H5, H6, H11). What a PASS receipt binds is close to nothing (H3, H4). The research gate
+that is described as mechanical is not called by the engine (H20). The minting paths are tabulated
+in section 5.
+
+H1  S1  OPEN      DERIVED
+    Where: receipt.rs:63-114; mission.rs:106-134,147-151; main.rs:104-118,187-216.
+    PASS can be minted with no executor and no evidence. `rgah resume --prior <file>` reads a text
+    file and accepts every line of the form `receipt packet=<id> attempt=<n> outcome=PASS
+    judges=<non-empty>` whose packet id belongs to the built-in mission (receipt.rs:71-100). For
+    each it appends a Receipt with outcome PASS, empty judge_ids, empty evidence_hash and attempt
+    fixed to 1 (receipt.rs:101-110). run_mission_with_prior marks those packets Passed
+    (mission.rs:114-119), copies the prior receipts into the output log (121) and adds the ids to
+    report.passed (130-134). passed_all() is true when nothing failed or escalated and passed is not
+    empty (mission.rs:148-150), and main.rs:113-117 turns that into exit code 0. Run on the
+    byte-identical copy: a two-line hand-typed prior file gave
+    `passed=packet-geometry-01,packet-geometry-02` and exit 0, while `rgah run` on the same binary
+    gave one ESCALATE and exit 1 (evidence/intake/harness/probes/h1_resume_forged_prior.txt). The
+    source says in comments that a prior file is not acceptance proof (receipt.rs:61-62,
+    main.rs:47-49), but the `passed=` line and the exit code do not say it. README.md:10-14
+    ('default local orchestration is fail-closed') is true of the two engine functions (H31) and not
+    of this path. For I7: a resumed PASS is accepted only if it re-verifies against a hash-bound
+    receipt (H3) or a sink row (H15); otherwise the packet runs again.
+
+H2  S1  OPEN      READ
+    Where: receipt.rs:3-13,15-23; mission.rs:223-233; tests/pressure.rs:163.
+    Any caller can mint a PASS. Receipt and ReceiptLog have only public fields, and
+    ReceiptLog::append takes any Receipt (receipt.rs:4-13, 16-23); nothing ties a PASS receipt to an
+    executor result. mission.rs:223-233 and tests/pressure.rs:163 build PASS receipts by hand as
+    fixtures, and nothing stops production code from doing the same. The fail-closed property
+    therefore rests on convention. For I7: the receipt type has no public constructor for PASS, and
+    the engine gets one only from a verified executor-result type.
+
+H3  S1  OPEN      READ
+    Where: receipt.rs:9; engine.rs:248,336,419-424,442-448; main.rs:77-86.
+    A receipt binds nothing cryptographically. `evidence_hash` is free text, not a hash:
+    'executor=unavailable;required=run_sequential_n3' (engine.rs:248), the same for the parallel
+    form (336), `swarm=<id> receipt=present|absent degraded=<note>` on PASS (419-424), and the same
+    plus the first 200 characters of output on ESCALATE (442-448). receipt.rs has no hash function
+    and no link from one receipt to the previous one (session.rs and sqlite_sink.rs have chains;
+    ReceiptLog has none). A PASS does not bind: tool names and arguments, the executor's output, the
+    verdict of each judge, the plan, the sink row (seq or event_hash), or which executor ran. What
+    it does carry: packet id, attempt, outcome, judge ids, swarm id, a present/absent flag, the last
+    degraded note, energy, erased bits and a timestamp that is always 0 (H12). The text receipt the
+    CLI writes drops evidence_hash and timestamp_ms altogether (main.rs:78-86), which is why the
+    resume path (H1) needs no evidence.
+
+H4  S1  OPEN      READ
+    Where: engine.rs:119-126; mcp_client.rs:92-96,175-179; sqlite_sink.rs:30,66.
+    The sink stores the literal text `present` where its column says sha256. mcp_client::call
+    accepts a reply only if it carries a 64-hex `receipt_sha256` field (has_receipt_sha256,
+    mcp_client.rs:175-179; refusal at 92-95), and engine.rs:125 then passes `Some("present")` to
+    record_call as receipt_sha256. The hash the executor returned is dropped. The hash-chained sink
+    therefore commits to 'a receipt existed' and never to which one, and nothing in the sink or the
+    ReceiptLog can be compared with the executor's own receipts later. Because call() returns Err
+    when the receipt is missing, has_receipt is true on every Ok, so the 'absent' branches
+    (engine.rs:122-125, 193-196) are reachable only through the no-output case of H13.
+
+H5  S1  OPEN      READ
+    Where: engine.rs:137,186; judge.rs:35-46 (slice e, read for this finding only).
+    The ExitCodeZero judge cannot fail on the live path. Both calls of judge_output on executor
+    output pass the literal exit code 0 (engine.rs:137 per call, 186 joined), and an MCP tool result
+    carries no exit code, so JudgeKind::ExitCodeZero (judge.rs:35-46) always passes there. A packet
+    whose only judge is ExitCodeZero is certified PASS whenever the call returns with a 64-hex
+    receipt. The test that covers 'exit code passthrough' calls judge_output directly with 0 and 1
+    (tests/engine_n3.rs:91-104), so it cannot see this.
+
+H6  S1  OPEN      READ
+    Where: engine.rs:45-58; runbook.rs:69-71; mission.rs:36.
+    A packet with no judges passes vacuously. judge_output starts with all_pass = true and loops
+    over packet.judges (engine.rs:45-58); with an empty list it returns (true, []). The rule 'packet
+    has no judges' lives only in Plan::validate (runbook.rs:69-71). validate is called by
+    mission::dry_run (mission.rs:36) and by tests (tests/pressure.rs:31,
+    tests/longtask_bench.rs:101); run_sequential_n3 and run_parallel_n3 never call it. Given an
+    unvalidated plan with a map.* call and no judges, they would mint PASS on the call alone (read
+    from the code; not run, it needs a live executor). A judge id that is not registered fails the
+    packet (engine.rs:54-56) without the failure note naming the id (H13).
+
+H7  S2  OPEN      READ
+    Where: engine.rs:87-90,171-179; runbook.rs:16-20.
+    Tool calls whose name does not start with `map.` are skipped without a trace: `continue` at
+    engine.rs:88-90, with the comment 'caller appends it'. engine.rs:87 is the only place in the
+    directory that reads packet.tool_calls (grep), so nobody appends it. A packet with one map call
+    and one other call passes on the map call alone, and the other call leaves no sink row and no
+    note. `ToolCall.declared` (runbook.rs:19) is only written (mission.rs:55, 171;
+    tests/engine_n3.rs:48) and never read (grep -w declared over src, tests and benches: no read). A
+    packet whose calls are all non-map fails closed as 'n3-not-invoked' (engine.rs:171-179).
+
+H8  S1  OPEN      DERIVED
+    Where: engine.rs:255-282,454-480; probe_h8.
+    A packet that was never tried is marked Skipped. When a packet escalates, each direct dependent
+    is pushed onto report.skipped without checking whether it is already there (engine.rs:255-266,
+    454-465). With two escalated parents of one child the child is counted twice, the 'everything is
+    accounted for' test (passed + failed + escalated + skipped >= packets, 267-282 and 467-480)
+    fires early, and every remaining Pending packet is set to Skipped. Probe on the unchanged source
+    (evidence/intake/harness/probes/audit_probes_a.rs): packets A and B (roots), C (needs A and B),
+    D (independent root); run_sequential gave escalated=[A, B], skipped=[C, C, D], 2 receipts, and D
+    has attempts 0. run_sequential_n3 has the same lines against a live executor, so there D would
+    be reported Skipped with no attempt and no receipt (same code by reading; the _n3 form was not
+    run).
+
+H9  S1  OPEN      DERIVED
+    Where: engine.rs:285-293,314-316,330-343,566-574; runbook.rs:119-132;
+           tests/implementation.rs:117; probe_h9.
+    Packets below a failure appear in no report list, and a failed packet in run_parallel_n3 leaves
+    no receipt. Plan::ready_packets requires every dependency to be Passed (runbook.rs:119-132). (i)
+    run_parallel: a failed root makes its dependent never ready, the loop breaks
+    (engine.rs:314-316), and the dependent stays Pending, absent from passed, failed, skipped and
+    escalated. Probe: chain a -> b gave failed=[a], skipped=[], b Pending.
+    tests/implementation.rs:117 asserts only failed == [a], so the test passes over it. (ii)
+    run_sequential and run_sequential_n3 mark only direct dependents Skipped (engine.rs:255-266,
+    454-465). Probe: chain A -> B -> C gave escalated=[A], skipped=[B], C Pending. (iii)
+    run_parallel_n3 sets Failed and writes no receipt at all (engine.rs:566-569); only PASS gets one
+    there (548-565), so the ReceiptLog of a parallel run says nothing about its failures.
+
+H10 S2  OPEN      DERIVED
+    Where: engine.rs:63-67,147,357-361,388-395,430-434; tests/engine_n3.rs:225-227; probe_h10.
+    Retry behaviour does not match its comments. (a) The comments say identical retry is forbidden
+    (engine.rs:63-67) and that a transport error retries once (357-361). The code retries when
+    `attempt < max_rounds && material_change_required && !transport` (430-434): a transport error is
+    never retried (it escalates at once), any other failure is retried identically when the flag is
+    true, nothing checks that anything changed, and with the flag false there is no retry at all.
+    That last reading looks inverted; the intent is not stated (HYPOTHESIS). The source's own test
+    comment describes the identical retry of a deterministic gate denial
+    (tests/engine_n3.rs:225-227). (b) `transport && attempt > 1` (393-395) sets all_pass = false
+    when execute_packet_n3 already did (147). (c) A failed attempt that is retried gets no receipt.
+    Probe on a gate-denied packet through run_sequential_n3 with the source's stand-in child:
+    attempts = 2, receipts = [(attempt 2, ESCALATE)], while the sink holds two FAIL verdicts.
+    Attempt 1 exists only in the sink.
+
+H11 S2  OPEN      DERIVED
+    Where: mcp_client.rs:32-40,62-96; engine.rs:111-131; tests/engine_n3.rs:214,249,393,468.
+    The 'live executor' is any process the caller names. McpChild::spawn takes a path and an
+    environment root (mcp_client.rs:32-40). A call counts as executed when the reply has a status
+    that is not error, denied, fail-explained or refused, and a 64-hex `receipt_sha256` field
+    (mcp_client.rs:83-96); that hash is not checked against anything (H4). A PASS then needs only
+    the judges' needles in the returned text. A child that printed such a line would be certified.
+    The source's own test uses /usr/bin/true as a stand-in child on the gate-denial path
+    (tests/engine_n3.rs:214), and the live tests take the binary path from an environment variable
+    (249, 393, 468). The receipt does not record which binary ran. Read from the code: no such child
+    was written or run. An executor that stops answering blocks the engine for good, because the
+    reply is read with a blocking read_line and no timeout (mcp_client.rs:76-78; not run).
+
+H12 S2  OPEN      DERIVED
+    Where: engine.rs:113-118,241,396-400,411,534-538,563; sqlite_sink.rs:111-118;
+           mcp_client.rs:70,79; receipt.rs:33-35,109.
+    Replay diverges in three places. (1) Wall clock in the verdict: `cost = dt_ns * 1e-9 +
+    declared_context_tokens * 0.0005` (engine.rs:114-115), where dt_ns is an Instant measurement of
+    the executor round trip (mcp_client.rs:70, 79). The comment calls it 'measured energy' (113),
+    but it is seconds of wall time plus a constant per declared token, charged again for every call
+    of the packet (116-118). The cost goes into the budget test, so a slow call can turn a PASS into
+    a FAIL (396-400, 534-538: when the budget cannot afford the cost, all_pass = false and nothing
+    is charged). (2) dt_ns is part of the hashed sink payload (sqlite_sink.rs:111-118), so two runs
+    of one plan give different event hashes. (3) timestamp_ms is the constant 0 in every receipt the
+    engine makes (engine.rs:241, 411, 563; receipt.rs:109): deterministic, but it carries no time.
+    Map iteration order does not reach any output in slice (a): the HashMap and HashSets
+    (engine.rs:19, 307, 508; receipt.rs:25) are used for lookup, removal and emptiness, and
+    ReceiptLog::passed_packets, which returns an unordered set, has no caller. energy_joules is an
+    f64 summed in log order (receipt.rs:33-35). Gate G-HAR-2 (ONE_MIND.md:717, replay reaches the
+    same typed decisions) cannot hold for the energy figure or the budget verdict as built.
+
+H13 S2  OPEN      READ
+    Where: engine.rs:51,54-56,101-108,119-130,141,149-156,177-178,193-197.
+    Failure reasons are dropped or overwritten. (a) The sink writes on gate denial and on transport
+    error use `let _ =` (engine.rs:101-108, 149-156), while the call and verdict writes are checked
+    (119-130, 401-409). (b) The judge's own failure text and evidence (JudgeOutcome::Fail(String),
+    JudgeResult.evidence) are discarded: only `matches!(.., Pass)` is read (engine.rs:51). The note
+    says 'judge-fail:<tool>' (141) with no judge id and no reason, and an unregistered judge gives
+    the same result (54-56). (c) `degraded` keeps the last writer. For a packet with no admitted
+    output, 'n3-not-invoked' (178) is replaced by 'missing-receipt' (195) because receipt_present
+    was set false at 177. A telemetry-write failure (129) is replaced by a later judge failure
+    (141). (d) execute_packet_n3 takes swarm_run_id and discards it (197).
+
+H14 S2  OPEN      DERIVED
+    Where: session.rs:38-54,80-100,116-123; probe_h14.
+    The session event hash has no field boundaries and leaves out the timestamp. hash_of feeds seq
+    (8 bytes, little endian), session id, workflow id, kind name, payload and prev hash to SHA-256
+    as consecutive byte strings with no length and no separator (session.rs:46-52); the kind is the
+    Debug text of the enum (87, 120). Two different events hash alike when the concatenations match.
+    Probe: in two fresh logs, (workflow 'Fork', kind Fork, payload '') and (workflow '', kind Fork,
+    payload 'Fork') gave the same event_hash (922e16dd...ab45fd) and both logs pass verify_chain.
+    timestamp_ms is stored (session.rs:100) but is not an input to the hash (88-95), so it can be
+    edited without detection. Renaming an enum variant changes every hash.
+
+H15 S1  OPEN      DERIVED
+    Where: sqlite_sink.rs:111-118,143,197-208,329-336; probe_h15.
+    The sink's hash leaves columns uncovered and joins text without escaping. The payload of a tool
+    call is tool|args|dt_ns|ok|receipt (111-118), of a verdict packet|outcome|judges (143); the hash
+    adds seq, kind and prev (329-336). Not covered: for a tool_call row packet_id, outcome and
+    judges; for a verdict row tool, args_json, dt_ns, ok and receipt_sha256; for every row
+    idempotency_key. Probe (columns): a verdict row with outcome FAIL, after `UPDATE events SET ok =
+    1, dt_ns = 99, idempotency_key = 'other'`, still gave verify() = Ok(1), and replay shows ok =
+    true. Probe (payload): record_call('k','a|b','c',...) and record_call('k','a','b|c',...) in two
+    fresh sinks gave the same event_hash (93b5b1c1...ceb3c) and both verify. verify() treats every
+    kind other than 'tool_call' as a verdict (206). The source's tamper test changes `tool`, a
+    covered column (sqlite_sink.rs:502), so it does not meet this.
+
+H16 S2  OPEN      DERIVED
+    Where: session.rs:58-59,110-130; sqlite_sink.rs:161-215,513-526; probe_h16.
+    Neither chain can detect a cut tail, and neither is keyed. verify_chain and verify() walk what
+    exists, starting from GENESIS; nothing outside the chain records the expected length or last
+    hash (no head anchor, no signature). Probe: a 4-event SessionLog cut to 2 events gave
+    verify_chain = None. For the sink, verify() returns Ok(count) for any prefix by the same reading
+    (not run); the tamper test deletes a middle row only (sqlite_sink.rs:513-526). SHA-256 with no
+    key means anyone who can write the database file or the Vec can recompute every hash after an
+    edit (by construction; not run). verify_chain does not compare seq with position
+    (session.rs:113-127), so the 'gapless' claim at lines 58-59 is only as strong as the hash.
+
+H17 S2  OPEN      DERIVED
+    Where: sqlite_sink.rs:67,71-72,284-297,449-485; probe_h17.
+    An idempotent write drops a different result without a signal. A record call under an existing
+    key returns the first seq and writes nothing (sqlite_sink.rs:284-297), even when the new payload
+    differs; the source's test asserts this as intended (449-485). Probe: verdict PASS, then verdict
+    FAIL under one key: both calls returned seq 1 and the stored outcome is PASS. The engine builds
+    its keys from packet, attempt, tool and call index (engine.rs:95, 401-405), so today a repeat
+    under one key is a re-run of one attempt, but a caller that reuses a key is not told. An empty
+    key skips the lookup (284) and not the unique index (71-72). Probe: the second empty-key insert
+    returned Err('insert: UNIQUE constraint failed: events.idempotency_key').
+
+H18 S2  OPEN      READ
+    Where: sqlite_sink.rs:55-74,79-96.
+    Open swallows an error and migrates nothing. The last-hash lookup ends in `.unwrap_or_else(|_|
+    "GENESIS")` (84-90): any error, not only 'no rows', restarts the chain from GENESIS while
+    next_seq continues from MAX(seq) (79-83), so a later verify() fails at the join with no hint of
+    the cause. The schema is CREATE TABLE IF NOT EXISTS plus a unique index (55-73) with no schema
+    version (the file has no PRAGMA). The error text says 'migrate' (74) but no migration exists; an
+    older table of the same name with other columns would open and fail at the first INSERT.
+
+H19 S2  OPEN      HYPOTHESIS
+    Where: sqlite_sink.rs:1-8,36-42,79-96,286-324,375,419,445,498.
+    Two sinks on one file, and a crash in mid-write, are untested. Each TelemetrySink caches
+    next_seq and prev_hash (36-42, 79-96, 298-299, 323-324), and the idempotency lookup and the
+    insert are separate statements, not one transaction (286-322). A second writer on the same path
+    would meet a primary-key error or fork the chain (reasoned from the code; not run). The header
+    says 'crash-durable' (line 5); the tests end by calling close() (375, 419, 445, 498), and none
+    kills a process in mid-write, so the claim has no test.
+
+H20 S1  OPEN      READ
+    Where: gate.rs:1-8,41-58; engine.rs:1-7; tests/build_345.rs:277-290; recursive.rs:111;
+           lib.rs:68.
+    The research gate is not on the execution path. gate.rs says 'the engine refuses execution when
+    the log shows no research' and 'the engine checks the log' (gate.rs:3-8). engine.rs imports
+    neither gate nor session (engine.rs:1-7). research_gate is called only from tests
+    (tests/build_345.rs:277, 281, 290), mentioned in a comment (recursive.rs:111) and re-exported
+    (lib.rs:68). Where it is called, it checks only that the log holds any ContextInject event
+    (gate.rs:51-58); the research records are a separate slice passed in by the caller (58), not
+    read from the log, and the first record with the packet's id decides. 'Plan before execution' is
+    therefore a function a caller may call, not a property of run_sequential_n3 or run_parallel_n3.
+
+H21 S3  OPEN      DERIVED
+    Where: gate.rs:26,30,64-75; probe_h21.
+    research_gate's refusal always begins with a coverage line, even when coverage is fine. Probe:
+    coverage 0.95, theta 0.80, one missing term gave ['coverage 0.95 < theta 0.80', 'missing term:
+    alpha'] (the first reason is built at gate.rs:71-74 before the depth and term checks). A NaN
+    coverage fails closed because the comparison is false (by reading only).
+
+H22 S2  OPEN      READ
+    Where: mode.rs:67-91,93-105,107-148; lib.rs:77; tests/implementation.rs:121-131.
+    Tactical levels are not enforced anywhere. authorize, allowed_commands and raise_level
+    (mode.rs:107-148) are pure functions. Outside the re-export (lib.rs:77) only
+    tests/implementation.rs:124-129 calls them (grep over src, tests and benches), and nothing
+    stores a current level, so 'levels never drop mid-problem' (mode.rs:145) is a property of one
+    function and not of the system. `/level` (SetLevel) and `/run` are T0 (mode.rs:69-73), so the
+    command that changes the level needs no level. TacticalLevel::from_str returns Err(()) (93-105),
+    which names nothing about the bad input.
+
+H23 S2  OPEN      READ
+    Where: session.rs:26-35,132-156.
+    fork and resume do less than their comments say. The comment on fork says 'The fork event
+    records parent + seq' (148-149); the code copies the events with seq <= at_seq and appends
+    nothing (150-156). A fork therefore holds no record of its parent, and its copied events keep
+    the parent's session_id while its new events carry the fork's. SessionEventKind::Fork and
+    ::Resume (33-34) are appended by no code in the directory (grep: no match). resume_seq returns
+    the seq after the last Checkpoint (134-141) and replay_from returns a slice (144-146); nothing
+    re-executes anything, so 'replays deterministically' (header, lines 6-7) is a statement about
+    hashes (H14 to H16) and not about behaviour.
+
+H24 S2  OPEN      DERIVED
+    Where: receipt.rs:86-100,105; main.rs:79-83.
+    A receipt file written by resume cannot be resumed. The parser requires a non-empty `judges=`
+    (receipt.rs:92-96) but builds its receipt with judge_ids = [] (105), and the CLI prints
+    `judges=<joined ids>` (main.rs:79-83), so the file written after a resume has an empty
+    `judges=`. Run: the second resume read 9 lines, accepted 0, escalated packet-geometry-01 and
+    exited 1 (evidence/intake/harness/probes/h1_resume_forged_prior.txt, second part). The PASS
+    recorded by the first resume is lost on the next.
+
+H25 S2  OPEN      READ
+    Where: receipt.rs:5-8,28,44; sqlite_sink.rs:20-33,197-206; engine.rs:10-16,246,334,416,439,553;
+           runbook.rs:5-13.
+    Ids and outcomes are strings. packet_id, outcome ('PASS' / 'FAIL' / 'SKIP' / 'ESCALATE',
+    receipt.rs:7) and judge_ids (receipt.rs:5-8); the sink's kind, tool, packet_id, outcome and
+    judges (sqlite_sink.rs:20-33); the EngineReport lists (engine.rs:10-16). Outcomes are written as
+    literals (engine.rs:246, 334, 416, 439, 553) and compared with == "PASS" (receipt.rs:28, 44), so
+    a typo is a silent non-match, and no code produces the 'SKIP' of the comment. verify() treats an
+    unknown kind as a verdict (sqlite_sink.rs:206). PacketStatus (runbook.rs:5-13) is a real enum
+    and shows the shape wanted; its `Ready` is never assigned (grep: no match). Gate G-BND-1
+    (ONE_MIND.md:663) forbids String-typed ids and ops in om-ir, where §3.3 puts the receipt types,
+    and P5-04 asks for fixed-size digests as ids.
+
+H26 S3  OPEN      READ
+    Where: session.rs:21; sqlite_sink.rs:24; runbook.rs:18; mcp_client.rs:58-65; Cargo.toml:15-24.
+    Strings named JSON carry opaque text through the receipt layer. SessionEvent.payload_json
+    (session.rs:21), SinkEvent.args_json ('opaque text, never parsed', sqlite_sink.rs:24) and
+    ToolCall.args_json (runbook.rs:18) are free text, and the executor request splices args_json
+    into the JSON-RPC frame verbatim (mcp_client.rs:58-65, slice d). Cargo.toml has no serde_json
+    and no other serialization crate (15-24), so the serde derives on Receipt, ReceiptLog,
+    SessionEvent and SessionLog (receipt.rs:3, 15; session.rs:14, 60) have nothing to drive them in
+    this crate and their wire form is undefined. §3.2 allows MCP JSON at the edge only; slice (a)
+    should hold typed forms and the edge should encode them.
+
+H27 S3  OPEN      READ
+    Where: receipt.rs:10; gate.rs:26,30,48.
+    Scores and energy are f64: energy_joules, commented 'surrogate' (receipt.rs:10), and
+    rag_coverage and coverage_theta (gate.rs:26, 30, 48). §3.2 asks for Q32.31 fixed point for
+    runtime-side scores and confidence. The harness is not on §3.2's 'inside' list, but receipts are
+    om-ir types and gate decisions must replay (H12).
+
+H28 S2  OPEN      READ
+    Where: tests/implementation.rs:17-119,133-215; tests/engine_n3.rs:210-233,247,373-382,391,466;
+           mission.rs:221-251; tests/a14_run01.rs:134-138.
+    What the green tests show and do not show. Among the 68 passing tests are two that check the
+    fail-closed claim for run_sequential and run_parallel (tests/implementation.rs:17-56, 58-119)
+    and a fixture test for resume (mission.rs:221-251; its receipt says 'fixture-only', line 229).
+    No executed test makes the engine mint a PASS. The three that do (tests/engine_n3.rs:247, 391,
+    466) are ignored unless the live-n3 feature is on and an external hypermind-mcp binary is named,
+    so engine.rs:412-428 and 548-565 ran in no test here. Nothing tests the resume exit code (H1), a
+    diamond (H8), a failure with dependents (H9), a retry (H10) or a gate call from the engine
+    (H20). tests/engine_n3.rs:378-382 asserts `n >= 10` for sink events, and the comment above it
+    (373-375) says the seed's two ingests collapse onto one key, which engine.rs:95 (the call index
+    in the key) no longer does. tests/implementation.rs:133-215 holds tests of other slices (temple,
+    register, hear, cordis, rsi). The gate-denial test uses /usr/bin/true as a stand-in child
+    (tests/engine_n3.rs:214); the rebuild needs a reference executor registered by name (ONE_MIND.md
+    §0.4 item 4). One test in the directory fails on the copy: a14_run01_determinism_50k, section 2
+    (it is assigned to slice e).
+
+H29 S3  OPEN      READ
+    Where: engine.rs:18-21,299-347,497-575.
+    run_parallel and run_parallel_n3 are sequential. They walk the ready packets in
+    `chunks(max_parallel)` and run each in a plain for loop on one thread (engine.rs:318-343,
+    518-572); max_parallel (a pub usize, line 20) only sets the chunk size. A value of 0 would panic
+    in slice::chunks (standard-library behaviour, not run here). The name suggests concurrency the
+    code does not have.
+
+H30 S3  OPEN      READ
+    Where: lib.rs:1; README.md:25.
+    Lints are switched off crate-wide while the README asks for clippy with -D warnings.
+    src/lib.rs:1 is `#![allow(clippy::all)]`, and README.md:25 lists `cargo clippy --all-targets --
+    -D warnings` as a verification step. Clippy and rustfmt were not run in this packet.
+
+H31 S3  ACCEPTED  READ
+    Where: engine.rs:213-295,299-347; tests/implementation.rs:17-119.
+    The two local orchestrators cannot mint PASS. run_sequential builds one kind of receipt, outcome
+    'ESCALATE' with status Escalated (engine.rs:242-252), and run_parallel one kind, 'FAIL' with
+    status Failed (330-340); neither has an executor, a judge call or a path to Passed.
+    tests/implementation.rs:17-56 and 58-119 check this with computed outcomes. Reason for ACCEPTED:
+    the README claim (README.md:10-12) holds as stated for these two functions. It does not cover H1
+    (CLI resume), H2 (direct construction) or the _n3 paths.
+
+H32 S3  ACCEPTED  READ
+    Where: sqlite_sink.rs:338-555.
+    The sink's six tests check computed outcomes and not canned ones: chain length and order
+    (381-420), continuation across a reopen with the link between old and new rows (423-446), a
+    same-key rewrite (449-485), tamper detected at the exact seq for a changed column and for a
+    deleted row (488-528), replay equal and free of side effects (531-554), and databases created
+    under the OS temp dir and asserted not to be in the working directory (361-378). Reason for
+    ACCEPTED: these are real checks. Their blind spots are H15 to H17.
+
+H33 S3  ACCEPTED  READ
+    Where: engine.rs:212; Cargo.toml:9-13; main.rs:2-3,134-141; tests/longtask_bench.rs:1;
+           lib.rs:3,85.
+    Nothing in slice (a) is behind `synthetic-scaffold` or built on a mock. grep -i for mock,
+    synthetic and scaffold over the six source files and two test files finds one comment,
+    engine.rs:212 ('synthetic success evidence'). The feature is declared at Cargo.toml:13 and used
+    at main.rs:2-3 and 134-141 (the bench command) and at tests/longtask_bench.rs:1 (the whole file;
+    its one test is also #[ignore]). NOT CROSSING, for slice (e) to list in full: src/bench.rs (182
+    lines) is compiled in every build (lib.rs:3, no cfg), `rag::MockMap` is exported (lib.rs:85),
+    and benches/smoke.rs runs under --all-targets and prints two timing lines that are not evidence.
+    With the feature on, the test run is unchanged except that longtask_40_packet_head_to_head
+    appears as one ignored test (source_tests.txt section 5). The energy figures in receipts are a
+    surrogate by the source's own label (receipt.rs:10, energy.rs:1) and are not measurements.
+    Reason for ACCEPTED: no scaffold code crosses through these files.
+
+--------------------------------------------------------------------------------------------------
+5  I3  STRUCTURE AND SYSTEMS AUDIT, SLICE (a)
+--------------------------------------------------------------------------------------------------
+Contract of the engine as built. Inputs: a Plan (runbook.rs:55-60) of Packets (runbook.rs:35-53: id,
+depends_on, tool_calls, judges as ids, retry_policy {max_rounds, material_change_required}, status,
+attempts, judge_joined); an Engine holding registered Judges by id (engine.rs:18-21); a ReceiptLog
+and an EnergyBudget; for the N3 forms also a McpChild, a TelemetrySink, a CapabilityGate and a swarm
+id string (engine.rs:363-372). Outputs: the mutated Plan (status, attempts), an EngineReport of four
+Vec<String> (engine.rs:10-16), receipts appended to the ReceiptLog, rows in the sink, charges on the
+budget. execute_packet_n3 returns an untyped 7-tuple (engine.rs:69-77).
+
+States and transitions. PacketStatus has seven values (runbook.rs:5-13); `Ready` is never assigned.
+Transitions as coded:
+    run_sequential (engine.rs:213-295): Pending -> Running (229) -> Escalated (242); each direct
+        dependent Pending -> Skipped (261-266).
+    run_parallel (299-347): Pending -> Running (322) -> Failed (330); dependents untouched (H9).
+    run_sequential_n3 (363-492): Pending -> Running (381) -> Passed (413) | Pending again for a
+        retry (434) | Escalated (435); direct dependents -> Skipped (460-465).
+    run_parallel_n3 (497-575): Pending -> Running (521) -> Passed (549) | Failed (567); no retry, no
+        skip, no receipt on Failed.
+    Running is set and replaced inside one call on one thread, so no other code can observe it.
+
+Who may mint which receipt (outcome, by the code that constructs it):
+    PASS: run_sequential_n3 (engine.rs:414-428), run_parallel_n3 (550-564),
+        receipt::parse_prior_receipt_text (receipt.rs:101-110), and any caller through public fields
+        (H2).
+    ESCALATE: run_sequential (243-252), run_sequential_n3 (437-452).
+    FAIL: run_parallel (331-340). run_parallel_n3 writes none.
+    SKIP: named in the comment at receipt.rs:7; no code makes it.
+
+What the _n3 forms require before they write PASS (all must hold): for every map.* call, the
+capability gate admits it (engine.rs:96); the executor reply has a status other than error, denied,
+fail-explained or refused and carries a 64-hex receipt_sha256 (mcp_client.rs:83-96); the sink write
+of the call succeeds (127-130); every judge named by the packet is registered and passes, per call
+or on the joined output (136-143, 185-192); at least one map.* output exists (171-179); the budget
+can afford the cost (396-400, 534-538); the verdict row is written to the sink (401-409, 539-547).
+Retry and escalation follow the flags in H10. The judges see text only: no exit code (H5), no
+structured result.
+
+Invariants that hold as built (READ, and checked by a green test where one exists): the local
+orchestrators never produce PASS (H31); attempts rise by one per execution (230, 382, 522); among
+ready packets the plan order decides, so the order is deterministic; a sink write with a key already
+present adds no row (H17); the sink sequence is gapless from 0 for a single writer and continues
+across a reopen (sqlite_sink.rs:423-446). Invariants the comments claim and the code does not give:
+plan before execution (H20), identical retry forbidden (H10), levels monotone in the system (H22),
+replay deterministic (H12, H14, H16, H23), crash-durable sink (H19).
+
+Failure modes: executor transport error: sequential escalates the packet at once, parallel marks it
+Failed; gate denial: retried once identically, then escalated (sequential) or Failed (parallel);
+budget not affordable: FAIL verdict, nothing charged; sink write failure on a call or verdict: the
+packet cannot PASS; executor silence: the engine thread blocks (H11); no admitted output: fails as
+'n3-not-invoked' (replaced in the note by 'missing-receipt', H13). Nothing in slice (a) panics on
+input except through unwrap on a position lookup of an id taken from the same plan (engine.rs:228,
+321, 380, 520) and slice::chunks(0) (H29).
+
+Concurrency model: none. Everything is single threaded and takes &mut (Plan, ReceiptLog,
+EnergyBudget, McpChild, TelemetrySink); the 'parallel' functions are loops (H29). No async, no locks
+and no atomics in the six source files (the only atomic is the test counter at
+sqlite_sink.rs:341-343).
+
+Persistence and crash behaviour. ReceiptLog and SessionLog are in memory; the CLI writes receipts as
+plain text lines without evidence_hash or timestamp (main.rs:77-86), and that text is what `resume`
+reads (H1, H24). The Plan, with statuses and attempts, is never written. The only durable store is
+the SQLite file written by TelemetrySink, and nothing in the directory reads it to resume a run. A
+crash loses the ReceiptLog and the plan state and leaves the sink rows (their durability across a
+crash is untested, H19).
+
+On-disk schema of the sqlite sink (sqlite_sink.rs:55-73, the only schema: one table, one unique
+index, no PRAGMA, no version, no foreign key):
+    table events (
+      seq INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,                       -- 'tool_call' or 'verdict' (not constrained)
+      tool TEXT NOT NULL DEFAULT '',
+      args_json TEXT NOT NULL DEFAULT '',       -- opaque text
+      packet_id TEXT NOT NULL DEFAULT '',
+      outcome TEXT NOT NULL DEFAULT '',
+      judges TEXT NOT NULL DEFAULT '',          -- judge ids joined with ','
+      dt_ns INTEGER NOT NULL DEFAULT 0,
+      ok INTEGER NOT NULL DEFAULT 0,
+      receipt_sha256 TEXT,                      -- holds 'present' or NULL (H4)
+      idempotency_key TEXT NOT NULL DEFAULT '',
+      prev_hash TEXT NOT NULL,                  -- 'GENESIS' for seq 0
+      event_hash TEXT NOT NULL )                -- hex SHA-256
+    CREATE UNIQUE INDEX idx_events_idem ON events(idempotency_key)
+event_hash = SHA-256( seq as 8 bytes little endian || kind || payload || prev_hash )
+(sqlite_sink.rs:329-336). payload is tool|args_json|dt_ns|ok|receipt_sha256 for a tool_call and
+packet_id|outcome|judges for a verdict (111-118, 143); the other columns are not hashed (H15). The
+in-memory session chain is the same idea with a different field order and no separators (H14). Two
+hash constructions for one purpose is a coupling cost of its own.
+
+Determinism, summarized: the order of work is deterministic; the verdict (budget test), the energy
+figure and the sink hashes depend on wall time (H12); receipt timestamps are a constant; the
+iteration order of hash containers reaches no output. A run therefore cannot be replayed bit for bit
+as built, and G-HAR-2 (ONE_MIND.md:717) does not hold.
+
+Coupling to the rest of the directory. Slice (a) depends on: runbook.rs (b) for Plan, Packet,
+PacketStatus, ready_packets, packet_mut; capability.rs (c) for CapabilityGate::admit and
+dag.deny_unknown (engine.rs:96-97); mcp_client.rs (d) for McpChild::call and its has_receipt_sha256
+test; judge.rs (e) for Judge::run and JudgeOutcome; energy.rs (e) for EnergyBudget. Depending on
+slice (a): mission.rs (b) calls Engine::run_sequential and builds a ReceiptLog (mission.rs:123-129);
+main.rs (e) calls parse_prior_receipt_text (main.rs:199); recursive.rs (e) appends to SessionLog
+(recursive.rs:101-107) and calls gate::dynamic_iteration_directive (137); superposition.rs (e)
+imports gate::dynamic_iteration_directive (25); tests/build_345.rs, tests/pressure.rs and
+tests/longtask_bench.rs (e) exercise session, gate, receipt and engine. session.rs and gate.rs
+depend only on each other (gate.rs:10); receipt.rs, mode.rs and sqlite_sink.rs import nothing from
+the crate. Order for the next slices: (b) first, because H6, H8 and H9 turn on runbook.rs; then (d)
+and (c), because 'executed' (H4, H11) and 'admitted' are defined there.
+
+Fit with ONE_MIND.md section 3.6: 'plan before execution' is not wired (H20); 'receipts as evidence'
+needs a hash-bound receipt and has a text field (H3); 'fail-closed executor' holds for two functions
+and fails at the CLI (H1, H31); 'replay is first class' fails on the first run (H12). The P5-05
+gates would fail on this source: G-HAR-1 (no PASS receipt without a live executor) by H1 and H2,
+G-HAR-2 by H12.
+
+--------------------------------------------------------------------------------------------------
+6  I4  LANGUAGE DECISION, SLICE (a)
+--------------------------------------------------------------------------------------------------
+Section 3.2 of ONE_MIND.md fixes the frame: typed structs in process, FlatBuffers for anything
+persisted or streamed, no Python and no serde_json inside the boundary, JSON only at the edge (HTTP
+and MCP in om-server). Nothing in slice (a) touches a GPU buffer, a kernel or a device API, so none
+of the languages that exist for that (C++, Metal Shading Language, CUDA) has a reason to be here,
+and TypeScript is reserved for the front end (section 3.3). Decision per part:
+
+receipt.rs: Rust. The receipt becomes a typed struct in om_ir::harness (packet P5-04), with an enum
+    for the outcome, fixed-size digests for ids (G-BND-1, ONE_MIND.md:663), a hash over canonical
+    fixed-width bytes, and no public constructor for PASS (H1 to H3, H25). Alternative: describe it
+    only in a FlatBuffers schema and let the engine fill a generated type; that is still Rust at the
+    call site and is what P5-04 plans for the persisted form, so the two are used together. Cost of
+    the other language (C++): an FFI hop in front of every receipt for no gain, because no C++ code
+    reads receipts.
+
+engine.rs: Rust. It is a state machine over typed packets with I/O only through a typed executor
+    trait; concurrency, when added, comes from the Tokio rule R11. The judge result must carry the
+    failure text, and the exit code must be an explicit field of the executor result, not a constant
+    (H5, H13). Alternative: write the engine in the language of its executor; the only executor
+    named here is an MCP child process behind a pipe, so the language of the child does not
+    constrain the engine.
+
+gate.rs, mode.rs: Rust. Pure functions on typed values; the gate takes the log and the records as
+    one typed input and is called by the engine, not beside it (H20, H22).
+
+session.rs: Rust. The log is a typed event list persisted as FlatBuffers frames (section 3.2), with
+    every hashed field length-prefixed and the timestamp inside the hash (H14, H16); payload_json
+    becomes a typed payload. Cost of keeping String payloads: the chain would commit to text whose
+    meaning no code checks.
+
+sqlite_sink.rs: Rust for the writer and the reader; the storage format is NOT decided here. Section
+    3.2 says persisted data is FlatBuffers; the receipt store is a named om-store member (section
+    3.3); section 4.1 names the .atoma_map plus write-ahead-log persistence of atoma-rust-runtime as
+    a PORT. SQLite (a bundled C library) gives the unique index and ordered scans cheaply, and
+    section 3.2 has no rule against it, but its TEXT columns carry JSON-named strings (H26) and the
+    crash and two-writer behaviour of this sink is untested (H19). Keeping it costs the typed-column
+    rewrite; replacing it with the write-ahead log costs owning torn-write recovery. That choice is
+    for I6, after a crash test exists; it is recorded as open, not made.
+
+tests: Rust (cargo tests), as in the source. The /usr/bin/true stand-in child
+    (tests/engine_n3.rs:214) is replaced by a reference executor registered by name, which is the
+    oracle form section 0.4 item 4 allows; the live-n3 tests stay a separate gate on the tier that
+    has the executor.
+
+MCP framing: Not in slice (a); it is slice (d) (mcp_client.rs), where section 3.2 allows JSON as the
+    edge. Slice (a) should not see JSON text, so ToolCall.args_json and the executor reply become
+    typed values before they reach the engine (H26).
+
+No part of slice (a) stays in a source language other than Rust. The cost of the Rust choice itself
+is a rewrite of the six files (1,698 lines) and their two test files (747 lines), which a port would
+not avoid, since most of it must change for H1 to H17 anyway.
+
+--------------------------------------------------------------------------------------------------
+7  TOTALS, PROPOSED PLAN TEXT, OPEN POINTS
+--------------------------------------------------------------------------------------------------
+Findings by severity, disposition and label (from the same list as section 4; one row per id):
+
+  id   sev  disposition  label
+  H1   S1   OPEN         DERIVED
+  H2   S1   OPEN         READ
+  H3   S1   OPEN         READ
+  H4   S1   OPEN         READ
+  H5   S1   OPEN         READ
+  H6   S1   OPEN         READ
+  H7   S2   OPEN         READ
+  H8   S1   OPEN         DERIVED
+  H9   S1   OPEN         DERIVED
+  H10  S2   OPEN         DERIVED
+  H11  S2   OPEN         DERIVED
+  H12  S2   OPEN         DERIVED
+  H13  S2   OPEN         READ
+  H14  S2   OPEN         DERIVED
+  H15  S1   OPEN         DERIVED
+  H16  S2   OPEN         DERIVED
+  H17  S2   OPEN         DERIVED
+  H18  S2   OPEN         READ
+  H19  S2   OPEN         HYPOTHESIS
+  H20  S1   OPEN         READ
+  H21  S3   OPEN         DERIVED
+  H22  S2   OPEN         READ
+  H23  S2   OPEN         READ
+  H24  S2   OPEN         DERIVED
+  H25  S2   OPEN         READ
+  H26  S3   OPEN         READ
+  H27  S3   OPEN         READ
+  H28  S2   OPEN         READ
+  H29  S3   OPEN         READ
+  H30  S3   OPEN         READ
+  H31  S3   ACCEPTED     READ
+  H32  S3   ACCEPTED     READ
+  H33  S3   ACCEPTED     READ
+
+TOTALS: 33 findings. S1 10, S2 15, S3 8. OPEN 30, ACCEPTED 3, FIXED 0. READ 20, DERIVED 12,
+HYPOTHESIS 1.
+
+Proposed row for ONE_MIND.md section 4.6 (text only; the reviewer writes the plan rows after
+certifying):
+
+  | IR-C-HAR-01 | Research-grade harness, `research-grade-harness/` (69 files, 10,433 lines of
+  Rust), MetaHackathon @ `3a2ceca9f1`. Slice (a) of five: `engine.rs`, `receipt.rs`, `gate.rs`,
+  `mode.rs`, `session.rs`, `sqlite_sink.rs`, tests `engine_n3.rs` and `implementation.rs` (2,445
+  lines) | C-HAR | 2026-12-13, `sandbox/harness/MANIFEST.sha256` (whole directory, 69 files) |
+  2026-12-13, `evidence/intake/harness/AUDIT.txt`, slice (a) only: 33 findings (S1 10, S2 15, S3 8),
+  10 of them shown by probes or runs on the unchanged source (`evidence/intake/harness/probes/`).
+  The source's tests are RED on the sandbox copy: 68 passed, 1 failed, 3 ignored (the failure reads
+  a file outside the directory and passes in place in the source repository; the 3 ignored are the
+  only tests that mint PASS through the engine and need an external binary). Slices (b) to (e) not
+  audited. Unreviewed (R15) | 2026-12-13, same file section 5, slice (a) only. Unreviewed (R15) |
+  2026-12-13, same file section 6, slice (a) only: Rust throughout; sink storage format left open
+  for I6. Unreviewed (R15) | - | - | - | - | - | Open: slices (b) to (e), R15 review, the a14_run01
+  dependency, the storage format question |
+
+Proposed update of the MetaHackathon cell in the table of section 4.2, column 'Inherited state' (it
+replaces the sentence 'Default orchestration is fail-closed and cannot mint PASS.'; the rest of the
+cell stays):
+
+  Slice (a) audit 2026-12-13 (IR-C-HAR-01): true of `Engine::run_sequential` and `run_parallel` (two
+  tests); not true of the CLI, where `rgah resume --prior` on a hand-typed text file reported both
+  packets passed with exit 0 (H1); receipts carry free text and no hash (H3); the research gate is
+  not called by the engine (H20); retry, skip and replay behave differently from the comments (H8 to
+  H12). Source tests on the copy: 68 passed, 1 failed (reads a file outside the directory), 3
+  ignored (live gate). Disposition unchanged until I6.
+
+Open points for the owner or the reviewer. (1) a14_run01_determinism_50k: add a second sandbox copy
+of CapabilityTreeSitter/capability-tree-manifest.json (a root file of the source repository) or
+accept the red with the reason above. (2) The sandbox directory cannot be built in place; the parity
+phase (I8) will need a harness crate with its own [workspace] under sandbox/harness/, as the other
+intakes have. (3) The storage format of the receipt store (section 6, sqlite_sink.rs). (4) Slices
+(b) to (e).
+
+Files of this record: sandbox/harness/MANIFEST.sha256 and sandbox/harness/research-grade-harness/
+(69 files); evidence/intake/harness/AUDIT.txt, source_tests.txt, probes/audit_probes_a.rs,
+probes/audit_probes_a_output.txt, probes/h1_resume_forged_prior.txt.
