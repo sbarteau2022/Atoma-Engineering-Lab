@@ -1,0 +1,186 @@
+API notes: the Metal 4.1 tensor API questions behind the int4 Split-KV audit (packet P2-26)
+Companion to evidence/intake/metal4-splitkv/AUDIT.txt. Documentation check only; no code, nothing
+compiled or run. Checked 2026-12-13 in a cloud sandbox (Linux x86_64) by reading.
+
+Sources read, all Apple primary:
+  [S1] Metal Shading Language Specification, version 4.1, 2026-06-04, sections 2.21, 2.22 and
+       chapter 7. https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf
+  [S2] Metal Performance Primitives (MPP) Programming Guide, version 1, 2026-03-16.
+       https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf
+  [S3] WWDC26 session 330, "Optimize custom machine learning operations with Metal tensors"
+       (transcript and sample code). https://developer.apple.com/videos/play/wwdc2026/330
+Not read: the header MPPTensorOpsMatMul2d.h. It ships in the SDK, and the specification defers to
+it for detail (S1 p.364: "For more detailed information, see the MPPTensorOpsMatMul2d.h header").
+Where an answer could still be narrowed by that header, this file says so instead of guessing.
+Secondary sources are labelled SECONDARY and license nothing on their own.
+
+The kernel in question (AUDIT.txt): decode attention, Hq=16, Hkv=2, G=8, D=256, tile fixed at
+16 rows with 8 real rows, so half of every QK and PV product is padding (F1). Both products are
+bfloat x int4 with an E8M0 scale plane, float destination. Four questions were asked.
+
+--------------------------------------------------------------------------------------------------
+Q1  Which tile sizes does matmul2d accept for int4 block-scaled operands? Is an 8-row tile allowed?
+--------------------------------------------------------------------------------------------------
+Short answer: no documented rule forbids an 8-row tile. The specification states no constraint on
+the descriptor's M, N or K at all; the constraints that exist bind the operand tensors, and an
+8-row M does not collide with them. Whether the header accepts it, and whether the hardware does
+the work at half width or pads internally, the documentation does not say.
+
+What the documents state:
+- The descriptor is matmul2d_descriptor(M, N, K, transpose_left, transpose_right,
+  relaxed_precision, matmul_mode). Table 7.4 describes M, N, K only as "tensor dimensions where
+  M x K tensor A, K x N tensor B, and M x N tensor C". No minimum, no multiple, no maximum, and no
+  per-element-type tile table appears anywhere in chapter 7 (S1 pp.353-354, section 7.2.1).
+- Every worked example in the specification uses a 64 x 32 tile (S1 pp.356-364). The programming
+  guide gives performance guidance, not limits: on M5, SM == SN == 32 is "a good starting point
+  for 16-bit floating-point operands, increasing SM and SN as needed. Smaller data types may
+  require larger tile sizes to reach peak performance" (S2 section 2.3.2); BK == 128 is the
+  starting point along K (S2 section 2.3.4). An 8-row tile is far below that guidance, which is a
+  statement about speed, not legality.
+- The hard constraints are on the operand tensor, not the tile. A tensor whose element type is a
+  format type (int4b_format among them) must have extent0 a multiple of Fblock, which Table 2.24
+  sets at 32 elements for every format type, int4b included (S1 pp.86-87, section 2.22.2). A
+  tensor with a scale plane must have a value type of at most 8 bits (same section). For this
+  kernel the int4 operand's extent0 is the contraction dimension (K = D = 256 for QK, K = 64 for
+  PV), both multiples of 32; the 8 rows live in extent1, where no multiple is required. So the
+  one documented shape rule does not touch the proposed fix.
+- Destination types for int4 operands (Table 7.3, S1 pp.351-352): int4b_format appears only as
+  the right operand. Rows: half x int4b -> half or float; bfloat x int4b -> bfloat or float;
+  char x int4b -> int (uint4b mirrors these), all "Metal 4 and OS 26.4". There is no int4 x int4
+  row. This kernel's bfloat x int4b -> float is a listed row. The E8M0 scale plane on top of it
+  is what requires Metal 4.1 (Q4 below); int4 alone does not.
+- SECONDARY, unverified: one production user reports an MPP op limit of "a K tile of at most 256"
+  enforced in the header (pytorch/helion commit notes, 2026). If true, this kernel's K values
+  (256 and 64) are inside it. It is not in S1 or S2.
+
+What the documents do not state:
+- Whether MPPTensorOpsMatMul2d.h static_asserts a minimum or a multiple for M, N or K. This is
+  the one place an 8-row descriptor could still be refused, and it is settled by compiling one
+  descriptor on the M1, not by reading further.
+- Whether an accepted 8-row tile executes at 8 rows of work or is padded to 16 (or 32) inside
+  the implementation. The specification documents the interface and is silent on internal
+  padding, so F1's predicted gain from shrinking the tile stays a measurement (P2-27), not a
+  consequence of the API.
+
+--------------------------------------------------------------------------------------------------
+Q2  Must the destination be cleared before each run?
+--------------------------------------------------------------------------------------------------
+Short answer: it depends on the descriptor mode, and the documents contradict themselves once.
+In multiply mode (the default) the destination is overwritten and needs no clearing. In
+multiply_accumulate mode the destination's prior contents are an input, so it must be zeroed (or
+loaded with the value to add, e.g. a bias) before the first accumulation. Whether a freshly
+created cooperative tensor starts at zero is nowhere stated; do not rely on it.
+
+What the documents state:
+- Section 7.2.1: matmul2d performs "a generalized matrix multiplication of two tensors
+  (C = A*B) or matrix multiplication accumulated into a tensor (C = A*B + C)" (S1 p.350).
+  Table 7.4: matmul_mode "specifies whether to perform a multiply or multiply_accumulate. The
+  default is multiply" (S1 p.353).
+- The accumulate example loads a bias into the destination cooperative tensor, then runs:
+  cTc.load(tBias); matmulOp.run(a, b, cTc); cTc.store(c) (S1 p.357). That is the documented way
+  to seed an accumulation with something other than zero.
+- The programming guide's accumulation loop splits K into BK tiles and runs
+  multiply_accumulate into a destination cooperative tensor rD across the loop (S2 section
+  2.3.4) -- and never zeroes rD first.
+
+The contradiction, stated plainly:
+- Table 7.2 defines matmul2d as "C = A*B + C" with no mode qualification (S1 p.349).
+- The first worked example uses the default multiply mode and comments "Execute the operation
+  assuming C is initialized to zero" before run (S1 p.356). If multiply overwrites, that
+  assumption is unnecessary; the comment reads as if run always accumulates.
+- The guide's accumulate example (above) omits the zeroing that C = A*B + C requires, unless
+  get_destination_cooperative_tensor zero-initializes -- which no document states.
+Two independent implementations resolve this by zeroing explicitly before an accumulate loop
+(SECONDARY: Metal.jl's TensorOpsMatmul2D documentation, "set mode =
+matmul2d_multiply_accumulate and zero the destination before the loop",
+https://metal.juliagpu.org/dev/api/kernel/ ; a public M5 GEMM write-up zeroes the accumulator
+elementwise before its K loop and notes the default multiply mode needs no initialization,
+https://lenguyen.vercel.app/note/metal-gemm-2).
+
+Consequence for the audit's F2 fix (accumulate across key blocks inside the threadgroup): clear
+the destination cooperative tensor once at the start of a split, then accumulate; or run the
+first block in multiply mode and the rest in multiply_accumulate, which needs two descriptors.
+Either is legal API shape. Reusing one destination across splits without clearing is the one
+thing the semantics forbid. The explicit zero is over the tensor's capacity, once per split, and
+is not the per-block traffic F2 is about.
+
+--------------------------------------------------------------------------------------------------
+Q3  What are the execution modes, and what do they change?
+--------------------------------------------------------------------------------------------------
+The specification calls them execution scopes (S1 section 7.1, Table 7.1, p.348). There are
+three spellings and only two legal sizes of cooperation:
+- execution_thread: the scope of cooperation is a single thread.
+- execution_simdgroup: one SIMD-group cooperates. This is execution_simdgroups<1>.
+- execution_simdgroups<N>: N SIMD-groups cooperate, where N may only be 1 or
+  simdgroups_per_threadgroup. There is no legal in-between: an operation is either one
+  SIMD-group's or the whole threadgroup's.
+
+What the choice changes:
+- Tile ownership. At simdgroup scope each SIMD-group runs an independent tile in parallel; at
+  threadgroup scope the whole threadgroup computes one tile cooperatively (S2 section 2.1; S3's
+  FlashAttention walkthrough picks execution_simdgroup precisely so each SIMD-group owns complete
+  rows of the intermediate and softmax needs no cross-SIMD-group exchange).
+- Participation. Every thread in the scope must call run, or the result is undefined. Different
+  SIMD-groups may diverge from each other only when the scope is a single SIMD-group (S1
+  section 7.2, p.349).
+- Barriers. The operation may itself barrier at the scope level, so code around a threadgroup-
+  scoped op must be correct if a barrier occurs inside it. After run, a destination in device or
+  threadgroup memory needs a barrier at the matching scope before it is read; a cooperative
+  tensor or thread-memory destination needs none (S1 section 7.2).
+- Which follow-on operations exist. Row and column reductions of a cooperative tensor, and using
+  a cooperative tensor as the left input of the next matmul, are only valid at
+  execution_simdgroup scope (S1 Table 7.5 and section 7.2.1, pp.354-361). The right-input form
+  carries no such restriction in the text.
+- Cooperative tensor layout. The destination's elements are divided across the threads in the
+  scope by the implementation (S1 section 2.22.3, S2 section 3.1), so scope changes how many
+  elements each thread holds and which coordinates they are; capacity and validity are queried
+  per element (get_capacity, is_valid_element), never assumed.
+
+Two descriptor axes sit beside the scope and are easy to confuse with it: matmul_mode (Q2) and
+relaxed_precision, which "allows the operation to truncate the mantissa before the multiplication"
+for float inputs, default false (Table 7.4). Neither is an execution scope; relaxed_precision
+does not apply to this kernel's bfloat x int4 products as documented.
+
+--------------------------------------------------------------------------------------------------
+Q4  Which block sizes does the scale plane allow?
+--------------------------------------------------------------------------------------------------
+Short answer: exactly one. 32 along the first dimension, 1 along every other. There is no
+16-element block, no 64, and no 32 x 2.
+
+What the documents state (S1 section 2.22.2.2, Table 2.28, pp.88-89):
+- PlaneTag: "Only tensor_plane_scales is supported."
+- ElementType: "Only metal_fp8_ue8m0_format is supported." The scale format is E8M0 or nothing;
+  there is no E4M3 scale plane (so no NVFP4-style layout through this API).
+- BlockSizes: "The first dimension must be 32. All other dimensions must be 1."
+- tensor_blockwise itself is Metal 4.1 and later. The host side mirrors it: an
+  MTLTensorAuxiliaryPlaneDescriptor with dataType MTLTensorDataTypeMetalFloat8UE8M0 and
+  blockFactors {32, 1}, registered under MTLTensorPlaneTypeScales (S3, multi-plane tensors
+  chapter). Slicing a multi-plane tensor slices data and scale planes together according to the
+  block size (S3), so tiling code does not handle the scale plane separately.
+
+Consequence: this kernel's block_k = 32 is not a choice to revisit; it is the only shape the API
+accepts, and scale granularity cannot be traded against anything. It also fixes the alignment
+story in Q1: the multiple-of-32 extent0 rule and the 32-wide scale block are the same 32.
+
+--------------------------------------------------------------------------------------------------
+Bottom line for the audit
+--------------------------------------------------------------------------------------------------
+- The half-empty tile's cheapest fix, an 8-row descriptor for L=1 decode, is not forbidden by
+  any documented constraint. The documented shape rules bind the int4 operand's contraction
+  dimension (multiple of 32), which this kernel already satisfies, and say nothing about M.
+  Two things remain open and both are M1 items, not reading items: whether the header accepts
+  the descriptor (compile one), and whether the hardware executes it at half width or pads it
+  internally (measure it; P2-27's bare-product measurement at 16 x 64 x 256 gains an 8-row arm).
+- Destination clearing is settled enough to code against: multiply overwrites;
+  multiply_accumulate adds into prior contents, so zero once per split before accumulating
+  across key blocks. The one documentation contradiction (Table 7.2 and the p.356 comment
+  against section 7.2.1 and Table 7.4) is avoided entirely by the explicit zero.
+- Execution scope is a binary choice with real consequences: simdgroup scope is required for
+  row reductions and for feeding a cooperative tensor into the next matmul as its left input,
+  which is the shape a fused QK -> softmax -> PV kernel wants; threadgroup scope is one tile
+  computed by all SIMD-groups together. No intermediate N exists.
+- The scale plane allows 32 x 1 E8M0 and nothing else. No design freedom there, and none
+  needed: the kernel already uses it.
+
+Nothing here is a performance claim. Every statement above is what Apple's documents say the API
+accepts; what the M1's GPU does with it is P2-24 b and P2-27.
