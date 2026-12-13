@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 const USAGE: &str = "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N]
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
-                       [--max-running N]]
+                       [--max-running N] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800)
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
@@ -106,6 +106,7 @@ fn parse_intel(
     let mut device_budget_bytes = None;
     let mut working_reserve_bytes = None;
     let mut max_running = None;
+    let mut hash_weights = false;
     let mut any = false;
     while let Some(a) = args.next() {
         any = true;
@@ -139,6 +140,9 @@ fn parse_intel(
                     _ => return Err(format!("--max-running {v}: need a count >= 1")),
                 });
             }
+            "--hash-weights" => {
+                hash_weights = true;
+            }
             other => return Err(format!("intel: unknown argument {other}")),
         }
     }
@@ -154,6 +158,7 @@ fn parse_intel(
             device_budget_bytes,
             working_reserve_bytes,
             max_running,
+            hash_weights,
         })),
     }
 }
@@ -338,6 +343,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                hash_weights: false,
             })))
         );
         assert_eq!(
@@ -363,6 +369,7 @@ mod tests {
                 device_budget_bytes: Some(5 << 30),
                 working_reserve_bytes: Some(512 << 20),
                 max_running: Some(2),
+                hash_weights: false,
             })))
         );
         assert_eq!(
