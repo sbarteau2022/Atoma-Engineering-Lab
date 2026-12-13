@@ -7,7 +7,7 @@
 // rope_dims, no KV sharing) and GATED_DELTA; feed-forward kinds MOE (source
 // code) and DENSE (new code in this repository). Anything else is
 // RT_UNSUPPORTED at construction, naming the layer. Activations are bfloat16;
-// the page pool and the snapshot pool must be bfloat16. Sequences in a plan
+// the page pool must be bfloat16 and the snapshot pool float32. Sequences in a plan
 // run one at a time in plan order. Past K/V is read from, and new K/V written
 // to, the pages in KvLayout order; recurrent state lives in the snapshot as,
 // per gated-delta layer in layer order,

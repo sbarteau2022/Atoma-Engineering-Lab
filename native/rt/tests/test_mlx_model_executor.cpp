@@ -1,0 +1,267 @@
+// Origin: written in Atoma-Engineering-Lab for intake IR-A-MLX-01, stage I7 (ONE_MIND.md 4.6).
+// No source counterpart.
+//
+// One test per refusal the real-weight MLX executor makes before it runs a
+// step: its settings, the weights descriptor, the layer and feed-forward kinds
+// it does not implement, and what it finds in a shard. Every refusal is
+// produced by the executor's own code on a real refused input, and each must
+// carry the status, name what was wrong, and have the one shape rt::Diag
+// defines. The shards here hold one small tensor each: they exist to be
+// refused, and no forward pass runs on them. The forward pass is proven only
+// against the reference (PR-MLX-1), never here.
+#include "rt_abi.h"
+#include "rt_internal.h"
+#include "rt_mlx_model_executor.h"
+#include "rt_step_driver.h"
+#include "tests/rt_test.h"
+
+#include <mlx/mlx.h>
+
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <unistd.h>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+namespace mx = mlx::core;
+using namespace rt_drive;
+
+// "<site>: <what> (<k>=<v>, ...)", one line.
+bool diag_shaped(const std::string& s) {
+    const size_t colon = s.find(": ");
+    if (colon == std::string::npos || colon == 0) return false;
+    if (s.find('\n') != std::string::npos) return false;
+    const size_t open = s.rfind(" (");
+    if (open != std::string::npos && s.find('=', open) != std::string::npos && s.back() != ')') return false;
+    return true;
+}
+
+// Runs `fn`, which must throw rt::Failure with `status` and a Diag-shaped message containing every needle.
+void refuses(const char* file, int line, const std::function<void()>& fn, int status,
+             std::initializer_list<const char*> needles) {
+    try {
+        fn();
+    } catch (const rt::Failure& e) {
+        const std::string text = e.what();
+        bool ok = e.status == status && diag_shaped(text);
+        for (const char* n : needles) ok = ok && text.find(n) != std::string::npos;
+        if (!ok) {
+            std::fprintf(stderr, "  %s:%d: status %d (want %d), message: %s\n", file, line, e.status, status,
+                         text.c_str());
+            ++rt_test::failures();
+        }
+        return;
+    }
+    std::fprintf(stderr, "  %s:%d: nothing was refused\n", file, line);
+    ++rt_test::failures();
+}
+#define REFUSES(fn, status, ...) refuses(__FILE__, __LINE__, fn, status, {__VA_ARGS__})
+
+// One attention layer of the shape the executor implements, with a dense feed-forward.
+Model small_model() {
+    Model m;
+    m.name = "one-attention-dense";
+    m.layers = {with_half_split(attn(4, 2, 16), false)};
+    m.hidden = 64;
+    m.vocab = 128;
+    return m;
+}
+
+struct Weights {
+    std::vector<std::string> shard_text;
+    std::vector<const char*> shards;
+    rt_weights_desc w{};
+
+    explicit Weights(std::vector<std::string> paths) : shard_text(std::move(paths)) {
+        for (const std::string& s : shard_text) shards.push_back(s.c_str());
+        w.abi_version = RT_ABI_VERSION;
+        w.tensor_naming = RT_TENSORS_SAFETENSORS_V1;
+        w.shard_count = uint32_t(shards.size());
+        w.shards = shards.data();
+        w.prefix = "language_model.";
+        w.quant_group_size = 64;
+        w.quant_bits = 8;
+        w.norm_eps = 1e-6f;
+        w.tie_embeddings = 1;
+    }
+};
+
+rt_model_desc with_manifest(const Model& m) {
+    rt_model_desc d = m.desc();
+    d.dtype = RT_DTYPE_BF16;
+    d.weights_manifest = "the checkpoint directory";
+    return d;
+}
+
+// A shard file holding one tensor of the given name.
+std::string shard_with(const char* tensor) {
+    char path[] = "/tmp/rt-mlx-refusal-XXXXXX";
+    const int fd = mkstemp(path);
+    if (fd < 0) rt::fail(RT_INTERNAL, "test: mkstemp failed");
+    close(fd);
+    std::string file = std::string(path) + ".safetensors";
+    std::rename(path, file.c_str());
+    std::unordered_map<std::string, mx::array> t;
+    t.emplace(tensor, mx::zeros({2, 2}, mx::float32));
+    mx::save_safetensors(file, t);
+    return file;
+}
+
+// ---- settings -------------------------------------------------------------------------------------------------
+
+RT_TEST(settings_default_is_valid) {
+    const rt_mlx_settings st = rt::default_mlx_settings();
+    rt::validate_mlx_settings(st);
+    CHECK(st.attn_read == RT_MLX_ATTN_PAGED_DECODE);
+    CHECK(st.moe_path == RT_MLX_MOE_DECODE_FAST);
+    CHECK(st.profile == 0 && st.ignored_prefix_count == 0 && st.reserved == 0);
+}
+
+RT_TEST(settings_refusals) {
+    auto with = [](const std::function<void(rt_mlx_settings&)>& change) {
+        return [change] {
+            rt_mlx_settings st = rt::default_mlx_settings();
+            change(st);
+            rt::validate_mlx_settings(st);
+        };
+    };
+    REFUSES(with([](rt_mlx_settings& s) { s.abi_version = RT_ABI_VERSION + 1; }), RT_INVALID_ARGUMENT, "abi_version",
+            "got=");
+    REFUSES(with([](rt_mlx_settings& s) { s.attn_read = 0; }), RT_INVALID_ARGUMENT, "attn_read", "got=0");
+    REFUSES(with([](rt_mlx_settings& s) { s.attn_read = 3; }), RT_INVALID_ARGUMENT, "attn_read", "got=3");
+    REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 0; }), RT_INVALID_ARGUMENT, "moe_path", "got=0");
+    REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 9; }), RT_INVALID_ARGUMENT, "moe_path", "got=9");
+    REFUSES(with([](rt_mlx_settings& s) { s.profile = 2; }), RT_INVALID_ARGUMENT, "profile", "got=2");
+    REFUSES(with([](rt_mlx_settings& s) { s.reserved = 1; }), RT_INVALID_ARGUMENT, "reserved", "got=1");
+    REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
+            "NULL");
+    static const char* const empty[] = {""};
+    REFUSES(with([](rt_mlx_settings& s) {
+                s.ignored_prefix_count = 1;
+                s.ignored_prefixes = empty;
+            }),
+            RT_INVALID_ARGUMENT, "ignored_prefixes", "empty", "index=0");
+    static const char* const null_entry[] = {nullptr};
+    REFUSES(with([](rt_mlx_settings& s) {
+                s.ignored_prefix_count = 1;
+                s.ignored_prefixes = null_entry;
+            }),
+            RT_INVALID_ARGUMENT, "ignored_prefixes", "index=0");
+}
+
+// ---- the weights descriptor -----------------------------------------------------------------------------------
+
+RT_TEST(weights_descriptor_refusals) {
+    const Model model = small_model();
+    const rt_model_desc m = with_manifest(model);
+    auto with = [&m](const std::function<void(rt_weights_desc&)>& change) {
+        return [&m, change] {
+            Weights w({"a.safetensors"});
+            change(w.w);
+            rt::validate_weights(m, w.w);
+        };
+    };
+    rt::validate_weights(m, Weights({"a.safetensors"}).w);  // the unchanged descriptor is accepted
+    REFUSES(with([](rt_weights_desc& w) { w.abi_version = 0; }), RT_INVALID_ARGUMENT, "abi_version");
+    REFUSES(with([](rt_weights_desc& w) { w.tensor_naming = 7; }), RT_UNSUPPORTED, "tensor_naming");
+    REFUSES(with([](rt_weights_desc& w) { w.shard_count = 0; }), RT_INVALID_ARGUMENT, "shards");
+    REFUSES(with([](rt_weights_desc& w) { w.prefix = nullptr; }), RT_INVALID_ARGUMENT, "prefix");
+    REFUSES(with([](rt_weights_desc& w) { w.quant_bits = 7; }), RT_INVALID_ARGUMENT, "quantization");
+    REFUSES(with([](rt_weights_desc& w) { w.quant_rule_count = 1; }), RT_INVALID_ARGUMENT, "quant_rules");
+    REFUSES(with([](rt_weights_desc& w) { w.norm_eps = 0.0f; }), RT_INVALID_ARGUMENT, "norm_eps");
+    REFUSES(with([](rt_weights_desc& w) { w.tie_embeddings = 2; }), RT_INVALID_ARGUMENT, "flag", "got=2");
+    static const char* const empty_shard[] = {""};
+    REFUSES(with([](rt_weights_desc& w) { w.shards = empty_shard; }), RT_INVALID_ARGUMENT, "shards", "index=0");
+    REFUSES(([&model] {
+                rt_model_desc no_manifest = model.desc();
+                no_manifest.dtype = RT_DTYPE_BF16;
+                rt::validate_weights(no_manifest, Weights({"a.safetensors"}).w);
+            }),
+            RT_INVALID_ARGUMENT, "weights_manifest");
+}
+
+// ---- model shapes the executor does not implement: refused by name --------------------------------------------
+
+RT_TEST(unimplemented_shapes_are_refused_by_name) {
+    auto with = [](const std::function<void(Model&)>& change) {
+        return [change] {
+            Model model = small_model();
+            change(model);
+            const rt_model_desc m = with_manifest(model);
+            rt::validate_weights(m, Weights({"a.safetensors"}).w);
+        };
+    };
+    REFUSES(with([](Model& m) { m.layers[0] = with_half_split(attn(4, 2, 16, 8), false); }), RT_UNSUPPORTED,
+            "layer kind", "layer=0");
+    REFUSES(with([](Model& m) { m.layers[0] = state(64, RT_LAYER_MAMBA2); }), RT_UNSUPPORTED, "layer kind", "layer=0");
+    REFUSES(with([](Model& m) { m.layers[0] = mlp_only(RT_MLP_DENSE); }), RT_UNSUPPORTED, "layer kind", "layer=0");
+    REFUSES(with([](Model& m) { m.layers[0].mlp_kind = RT_MLP_NONE; }), RT_UNSUPPORTED, "feed-forward kind",
+            "layer=0");
+    REFUSES(with([](Model& m) { m.layers[0] = with_rope_interleaved(attn(4, 2, 16), 16); }), RT_UNSUPPORTED, "RoPE",
+            "layer=0");
+    REFUSES(with([](Model& m) {
+                m.layers.push_back(with_half_split(attn(4, 2, 16, 0, RT_MLP_DENSE, 0), false));
+            }),
+            RT_UNSUPPORTED, "K/V sharing", "layer=1");
+    // MoE layers with no MoE geometry in the weights descriptor.
+    REFUSES(with([](Model& m) { m.layers[0].mlp_kind = RT_MLP_MOE; }), RT_INVALID_ARGUMENT, "MoE geometry");
+}
+
+// ---- construction: what is found in the shards ----------------------------------------------------------------
+
+std::function<void()> construct(const std::string& shard, const rt_mlx_settings& st, uint32_t page_tokens = 16) {
+    return [shard, st, page_tokens] {
+        const Model model = small_model();
+        const rt_model_desc m = with_manifest(model);
+        Weights w({shard});
+        (void)rt::make_mlx_model_executor(m, w.w, st, page_tokens);
+    };
+}
+
+RT_TEST(construction_refusals) {
+    rt_mlx_settings gather = rt::default_mlx_settings();
+    gather.attn_read = RT_MLX_ATTN_GATHER_SDPA;
+
+    REFUSES(construct("/nonexistent/rt-mlx-refusal.safetensors", gather), RT_INVALID_ARGUMENT, "shard",
+            "path=/nonexistent/rt-mlx-refusal.safetensors");
+    REFUSES(construct("/nonexistent/x.safetensors", gather, 0), RT_INVALID_ARGUMENT, "page_tokens");
+
+    // S8: a tensor outside the text prefix that no declared prefix covers.
+    const std::string other = shard_with("vision_tower.patch_embed");
+    REFUSES(construct(other, gather), RT_INVALID_ARGUMENT, "outside the text prefix",
+            "tensor=vision_tower.patch_embed");
+
+    // The same shard with the prefix declared: the load passes it by, and the first tensor the forward reads is
+    // then missing, by name.
+    static const char* const ignored[] = {"vision_tower."};
+    rt_mlx_settings declared = gather;
+    declared.ignored_prefix_count = 1;
+    declared.ignored_prefixes = ignored;
+    REFUSES(construct(other, declared), RT_INVALID_ARGUMENT, "lacks a tensor the forward reads", "tensor=language_model.");
+
+    // A tensor under the text prefix with the wrong shape for what the forward reads there.
+    const std::string wrong = shard_with("language_model.model.norm.weight");
+    REFUSES(construct(wrong, gather), RT_INVALID_ARGUMENT, "tensor=language_model.");
+
+    // S5 at construction: PAGED_DECODE and a layer geometry the paged kernel does not have.
+    REFUSES(([] {
+                Model model = small_model();
+                model.layers = {with_half_split(attn(3, 3, 6), false)};
+                model.hidden = 18;
+                const rt_model_desc m = with_manifest(model);
+                Weights w({"/nonexistent/x.safetensors"});
+                (void)rt::make_mlx_model_executor(m, w.w, rt::default_mlx_settings(), 16);
+            }),
+            RT_UNSUPPORTED, "PAGED_DECODE has no kernel", "layer=0");
+
+    std::remove(other.c_str());
+    std::remove(wrong.c_str());
+}
+
+}  // namespace
+
+int main() { return rt_test::run_all(); }

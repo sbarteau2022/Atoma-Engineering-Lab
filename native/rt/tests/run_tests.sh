@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Builds and runs every native/rt test under ASan + UBSan. PROPOSED.
 # Usage: native/rt/tests/run_tests.sh [test_name ...]   (CXX overrides the compiler)
+#
+# The MLX suites (test_mlx_executor, test_paged_decode, test_mlx_model_executor) need MLX's C++ library. They run
+# when OM_MLX_ROOT names a directory holding include/mlx/mlx.h and lib/libmlx.dylib. With OM_MLX_ROOT unset they
+# are reported as not run and the portable suites decide the result; with OM_MLX_ROOT set to a directory that
+# does not hold the library the script fails before building anything.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
@@ -12,8 +17,33 @@ FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-saniti
 
 ALL_TESTS=(test_plan_validator test_pools test_sha256 test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate)
 
+MLX_TESTS=(test_mlx_executor test_paged_decode test_mlx_model_executor)
+MLX_NOTE=""
+if [ -n "${OM_MLX_ROOT:-}" ]; then
+    for part in include/mlx/mlx.h lib/libmlx.dylib; do
+        if [ ! -f "$OM_MLX_ROOT/$part" ]; then
+            echo "OM_MLX_ROOT does not hold MLX's C++ library (missing=$OM_MLX_ROOT/$part)" >&2
+            exit 1
+        fi
+    done
+    ALL_TESTS+=("${MLX_TESTS[@]}")
+    MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
+    MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
+else
+    MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
+fi
+
+is_mlx_test() {
+    case "$1" in test_mlx_executor | test_paged_decode | test_mlx_model_executor) return 0 ;; *) return 1 ;; esac
+}
+
 sources_for() {
     case "$1" in
+        test_mlx_executor)
+            echo "rt_mlx_executor.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp" ;;
+        test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
+        test_mlx_model_executor)
+            echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp" ;;
         test_plan_validator) echo "rt_plan_validator.cpp" ;;
         test_pools) echo "rt_page_pool.cpp rt_snapshot_store.cpp" ;;
         test_sha256) echo "rt_sha256.cpp" ;;
@@ -52,17 +82,33 @@ for t in "${TESTS[@]}"; do
         files+=("native/rt/rt_accel_metal.mm")
         extra=(-fobjc-arc -framework Metal -framework Foundation)
     fi
+    args=()
+    flags=("${FLAGS[@]}")
+    if is_mlx_test "$t"; then
+        if [ -z "${OM_MLX_ROOT:-}" ]; then
+            echo "needs OM_MLX_ROOT (unset)"
+            failed+=("$t (OM_MLX_ROOT unset)")
+            continue
+        fi
+        extra=("${MLX_LINK[@]}")
+        flags+=("${MLX_FLAGS[@]}")
+        # The paged-decode comparison is the source's own build: optimized, no sanitizers, its quick shape set.
+        if [ "$t" = test_paged_decode ]; then
+            flags=(-std=c++20 -O2 -g -Wall -Wextra -Werror -Inative/rt -isystem "$OM_MLX_ROOT/include")
+            args=(--quick)
+        fi
+    fi
     for f in "${files[@]}"; do [ -f "$f" ] || missing+=("$f"); done
     if [ "${#missing[@]}" -gt 0 ]; then
         echo "missing: ${missing[*]}"
         failed+=("$t (missing files)")
         continue
     fi
-    if ! "$CXX" "${FLAGS[@]}" "${files[@]}" "${extra[@]+"${extra[@]}"}" -o "$OUT_DIR/$t"; then
+    if ! "$CXX" "${flags[@]}" "${files[@]}" "${extra[@]+"${extra[@]}"}" -o "$OUT_DIR/$t"; then
         failed+=("$t (build)")
         continue
     fi
-    if "$OUT_DIR/$t"; then
+    if "$OUT_DIR/$t" "${args[@]+"${args[@]}"}"; then
         passed+=("$t")
     else
         failed+=("$t (run)")
@@ -73,4 +119,5 @@ echo
 echo "=== summary: ${#passed[@]} passed, ${#failed[@]} failed"
 for t in "${passed[@]+"${passed[@]}"}"; do echo "  PASS $t"; done
 for t in "${failed[@]+"${failed[@]}"}"; do echo "  FAIL $t"; done
+[ -z "$MLX_NOTE" ] || echo "  $MLX_NOTE"
 [ "${#failed[@]}" -eq 0 ]

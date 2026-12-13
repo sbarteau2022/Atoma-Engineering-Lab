@@ -309,6 +309,8 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
                                       .kv("known", "1=DECODE_FAST,2=GENERAL"));
     if (st.profile > 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
+    if (st.reserved != 0)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.reserved is not 0").kv("got", st.reserved));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.ignored_prefixes is NULL")
                                       .kv("ignored_prefix_count", st.ignored_prefix_count));

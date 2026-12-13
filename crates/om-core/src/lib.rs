@@ -133,6 +133,8 @@ pub mod digest;
 pub mod identity;
 pub mod log;
 pub mod metric;
+#[cfg(feature = "mlx")]
+pub mod mlx;
 pub mod receipt;
 pub mod reference;
 pub mod replay;
