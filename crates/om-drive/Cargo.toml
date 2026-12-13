@@ -1,0 +1,21 @@
+[package]
+name = "om-drive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The scheduler driver: the planning core, the CPU reference engine, the persistent core's log and the regulator in shadow mode, run as one loop that writes one set of receipts."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-engine-sys = { path = "../om-engine-sys" }
+om-core = { path = "../om-core" }
+om-sched = { path = "../om-sched" }
+om-regulator = { path = "../om-regulator" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+om-discover = { path = "../om-discover" }

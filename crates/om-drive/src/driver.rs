@@ -1,0 +1,522 @@
+//! The synchronous, single-owner driver loop.
+//!
+//! [`Driver`] owns one scheduler core, one engine, one core log and one
+//! regulator (through its [`Pipeline`]). There is no runtime and no thread:
+//! the caller submits, cancels and ticks, and calls [`Driver::step`] (or
+//! [`Driver::run_until_idle`]) to run the engine. Time enters only as the
+//! `now` of [`Driver::tick`], recorded as an input like every other.
+//!
+//! # Failure isolation (audit F1, F3)
+//!
+//! No error of one request ends another. A request the scheduler refuses at
+//! submit is the call's `Err`; the driver is untouched. An engine that
+//! refuses a whole plan ends that plan's sequences with
+//! `FinishReason::StepFailed(status)`; every other request goes on. A
+//! sequence the engine refuses alone would end that sequence alone (the
+//! mapping keeps each status per sequence), but no plan the scheduler builds
+//! can make this engine refuse one sequence and not another: the scheduler
+//! validates every sequence the way the engine does, so that path is covered
+//! by a test of the mapping on a constructed report and by no run of the
+//! engine.
+//!
+//! What does stop the driver is a fault the driver cannot attribute to a
+//! request: the scheduler latching an internal invariant, a policy answer
+//! outside the options, a report that contradicts its plan, an engine that
+//! does not answer in time, a log that cannot be written. Then every request
+//! that has not ended gets exactly one [`Outcome::DriverStopped`], and every
+//! later call returns [`DriveError::Stopped`].
+
+use crate::config::{DriveConfig, EngineSpec};
+use crate::pipeline::{build_engine, Pipeline, Ran};
+use crate::policy::{refuse, RegSide};
+use crate::record::MAX_REQUEST_ID;
+use crate::run::{write_run, RunRecord};
+use om_core::Identity;
+use om_engine_sys::engine::Engine;
+use om_ir::OmError;
+use om_regulator::RegulatorLog;
+use om_sched::record::{InputEvent, NoPlanReason};
+use om_sched::types::Request;
+use om_sched::{Completion, DecisionLog, InputLog, Output, Refusal, SchedulerCore};
+use std::collections::{BTreeSet, VecDeque};
+use std::fmt;
+use std::path::Path;
+
+/// Why a call of the driver did not do what it was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DriveError {
+    /// The scheduler refused the input. The driver is as it was.
+    Refused(Refusal),
+    /// The request id is at or above 2^48 and cannot be a core-log id.
+    IdTooLarge { id: u64 },
+    /// The driver has stopped (a fault, or a shutdown) and applies nothing.
+    Stopped { why: String },
+    /// This call found a fault and stopped the driver.
+    Fault { why: String },
+}
+
+impl fmt::Display for DriveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DriveError::Refused(r) => write!(f, "{r}"),
+            DriveError::IdTooLarge { id } => write!(
+                f,
+                "drive.submit: the request id is not below 2^48 (id={id}, max={MAX_REQUEST_ID})"
+            ),
+            DriveError::Stopped { why } => {
+                write!(f, "drive.stopped: the driver is stopped (why=\"{why}\")")
+            }
+            DriveError::Fault { why } => {
+                write!(
+                    f,
+                    "drive.fault: the driver stopped on a fault (why=\"{why}\")"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for DriveError {}
+
+/// How a request ended, as its caller sees it. Exactly one per request that
+/// the scheduler accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The scheduler finished it. The completion's reason says how: length,
+    /// stop token, the engine's status for the sequence, a failed step,
+    /// cancelled, deadline, or the pool.
+    Completed(Completion),
+    /// The driver stopped before the request ended.
+    DriverStopped { why: String },
+}
+
+/// A request and how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    pub request: u64,
+    pub outcome: Outcome,
+}
+
+/// What one [`Driver::step`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    /// A plan ran and the scheduler applied its result.
+    Ran,
+    /// A plan was refused by the engine as a whole; its sequences ended.
+    Failed { status: i32 },
+    /// No plan: nothing to do, or nothing could be planned.
+    NoPlan(NoPlanReason),
+}
+
+/// One step of the loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepReport {
+    pub kind: StepKind,
+    pub plan_id: Option<u64>,
+    pub sequences: u32,
+    pub tokens_in: u32,
+    pub tokens_out: u32,
+    /// Requests that ended during this step.
+    pub ended: u32,
+}
+
+/// Totals of a run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DriveStats {
+    pub steps: u64,
+    pub steps_failed: u64,
+    pub tokens_in: u64,
+    pub tokens_out: u64,
+    pub submitted: u64,
+    pub refused: u64,
+    pub ended: u64,
+}
+
+/// How a shutdown treats requests that are still live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownMode {
+    /// Run every live request to its end.
+    Drain,
+    /// Cancel every live request (each cancel is an input), then run until
+    /// idle.
+    Cancel,
+}
+
+pub struct Driver {
+    pipe: Pipeline,
+    cfg: DriveConfig,
+    live: BTreeSet<u64>,
+    ended: VecDeque<Ended>,
+    produced: Vec<(u64, u32)>,
+    stats: DriveStats,
+    closed: bool,
+}
+
+impl Driver {
+    /// Opens a driver: builds the reference engine for `spec` under
+    /// `identity`, allocates its pools, opens the scheduler on them with the
+    /// regulated default policy, and starts the four logs.
+    pub fn open(
+        cfg: DriveConfig,
+        spec: &EngineSpec,
+        identity: Identity,
+    ) -> Result<Driver, OmError> {
+        let engine = build_engine(&cfg, spec, &identity)?;
+        Driver::open_with(cfg, engine, identity)
+    }
+
+    /// As [`Driver::open`] with an engine the caller built (it must have
+    /// been built as [`Driver::open`] would, and not have allocated pages).
+    pub fn open_with(
+        cfg: DriveConfig,
+        engine: Engine,
+        identity: Identity,
+    ) -> Result<Driver, OmError> {
+        let reg = RegSide::live(cfg.regulator);
+        let pipe = Pipeline::open(&cfg, engine, identity, reg)?;
+        Ok(Driver {
+            pipe,
+            cfg,
+            live: BTreeSet::new(),
+            ended: VecDeque::new(),
+            produced: Vec::new(),
+            stats: DriveStats::default(),
+            closed: false,
+        })
+    }
+
+    fn alive(&self) -> Result<(), DriveError> {
+        if let Some(why) = self.pipe.is_dead() {
+            return Err(DriveError::Stopped {
+                why: why.to_string(),
+            });
+        }
+        if self.closed {
+            return Err(DriveError::Stopped {
+                why: "shut down".to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Stops the driver on a fault and ends every live request once.
+    fn die(&mut self, e: &OmError) -> DriveError {
+        let why = e.to_string();
+        self.pipe.kill(&why);
+        self.drain_stopped(&why);
+        DriveError::Fault { why }
+    }
+
+    fn drain_stopped(&mut self, why: &str) {
+        for id in std::mem::take(&mut self.live) {
+            self.stats.ended += 1;
+            self.ended.push_back(Ended {
+                request: id,
+                outcome: Outcome::DriverStopped {
+                    why: why.to_string(),
+                },
+            });
+        }
+    }
+
+    /// Takes the completions the pipeline produced and files them.
+    fn flush(&mut self) -> Result<u32, OmError> {
+        let mut n = 0;
+        for c in std::mem::take(&mut self.pipe.completions) {
+            if !self.live.remove(&c.id) {
+                return Err(refuse(
+                    "drive.complete",
+                    "the scheduler completed a request the driver does not hold live",
+                    format!("request={}", c.id),
+                ));
+            }
+            self.stats.ended += 1;
+            n += 1;
+            self.ended.push_back(Ended {
+                request: c.id,
+                outcome: Outcome::Completed(c),
+            });
+        }
+        Ok(n)
+    }
+
+    fn apply(&mut self, event: InputEvent) -> Result<Output, DriveError> {
+        let out = match self.pipe.apply(event) {
+            Ok(o) => o,
+            Err(e) => return Err(self.die(&e)),
+        };
+        if let Err(e) = self.flush() {
+            return Err(self.die(&e));
+        }
+        Ok(out)
+    }
+
+    /// Submits a request. The scheduler's refusal (queue full, a bad prompt,
+    /// a duplicate id, a deadline in the past, a request that cannot fit the
+    /// pool) is the `Err`; the request does not exist and no outcome follows.
+    pub fn submit(&mut self, req: Request) -> Result<(), DriveError> {
+        self.alive()?;
+        if req.id > MAX_REQUEST_ID {
+            return Err(DriveError::IdTooLarge { id: req.id });
+        }
+        let id = req.id;
+        match self.apply(InputEvent::Submit(req))? {
+            Output::Queued => {
+                self.live.insert(id);
+                self.stats.submitted += 1;
+                Ok(())
+            }
+            Output::Refused(r) => {
+                self.stats.refused += 1;
+                Err(DriveError::Refused(r))
+            }
+            other => Err(self.die(&refuse(
+                "drive.submit",
+                "the scheduler answered a submit with another output",
+                format!("output={other:?}"),
+            ))),
+        }
+    }
+
+    /// Cancels a request. It ends between steps, with
+    /// `FinishReason::Cancelled`, and its pages go back to the pool at once.
+    pub fn cancel(&mut self, id: u64) -> Result<(), DriveError> {
+        self.alive()?;
+        match self.apply(InputEvent::Cancel { request: id })? {
+            Output::Cancelled { .. } => Ok(()),
+            Output::Refused(r) => Err(DriveError::Refused(r)),
+            other => Err(self.die(&refuse(
+                "drive.cancel",
+                "the scheduler answered a cancel with another output",
+                format!("output={other:?}"),
+            ))),
+        }
+    }
+
+    /// Advances the scheduler's logical clock to `now`; requests whose
+    /// deadline is not after it end with `FinishReason::Deadline`.
+    pub fn tick(&mut self, now: u64) -> Result<(), DriveError> {
+        self.alive()?;
+        match self.apply(InputEvent::Tick { now })? {
+            Output::Ticked { .. } => Ok(()),
+            Output::Refused(r) => Err(DriveError::Refused(r)),
+            other => Err(self.die(&refuse(
+                "drive.tick",
+                "the scheduler answered a tick with another output",
+                format!("output={other:?}"),
+            ))),
+        }
+    }
+
+    /// One turn of the loop: asks the scheduler for a plan, runs it on the
+    /// engine, records it, and applies the result (or the failure).
+    pub fn step(&mut self) -> Result<StepReport, DriveError> {
+        self.alive()?;
+        let ended_before = self.stats.ended;
+        let out = self.apply(InputEvent::RequestStep)?;
+        let plan = match out {
+            Output::Plan { plan, .. } => plan,
+            Output::NoPlan { reason, .. } => {
+                return Ok(StepReport {
+                    kind: StepKind::NoPlan(reason),
+                    plan_id: None,
+                    sequences: 0,
+                    tokens_in: 0,
+                    tokens_out: 0,
+                    ended: (self.stats.ended - ended_before) as u32,
+                })
+            }
+            Output::Refused(r) => {
+                return Err(self.die(&refuse(
+                    "drive.step",
+                    "the scheduler refused a step request",
+                    format!("refusal=\"{r}\""),
+                )))
+            }
+            other => {
+                return Err(self.die(&refuse(
+                    "drive.step",
+                    "the scheduler answered a step request with another output",
+                    format!("output={other:?}"),
+                )))
+            }
+        };
+        let plan_id = plan.plan_id();
+        let sequences = plan.seqs().len() as u32;
+        let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
+        let executed = match self.pipe.execute(&plan) {
+            Ok(x) => x,
+            Err(e) => return Err(self.die(&e)),
+        };
+        let ran = match self.pipe.conclude(&plan, executed) {
+            Ok(r) => r,
+            Err(e) => return Err(self.die(&e)),
+        };
+        self.stats.steps += 1;
+        match ran {
+            Ran::Result { result, produced } => {
+                let tokens_out = produced.len() as u32;
+                self.produced.extend(produced);
+                match self.apply(InputEvent::StepResult(result))? {
+                    Output::Stepped { .. } => {}
+                    other => {
+                        return Err(self.die(&refuse(
+                            "drive.step",
+                            "the scheduler did not take the engine's result",
+                            format!("plan_id={plan_id}, output={other:?}"),
+                        )))
+                    }
+                }
+                self.stats.tokens_in += u64::from(tokens_in);
+                self.stats.tokens_out += u64::from(tokens_out);
+                Ok(StepReport {
+                    kind: StepKind::Ran,
+                    plan_id: Some(plan_id),
+                    sequences,
+                    tokens_in,
+                    tokens_out,
+                    ended: (self.stats.ended - ended_before) as u32,
+                })
+            }
+            Ran::Failed { status } => {
+                match self.apply(InputEvent::StepFailed { plan_id, status })? {
+                    Output::StepFailed { .. } => {}
+                    other => {
+                        return Err(self.die(&refuse(
+                            "drive.step",
+                            "the scheduler did not take the engine's failure",
+                            format!("plan_id={plan_id}, output={other:?}"),
+                        )))
+                    }
+                }
+                self.stats.steps_failed += 1;
+                Ok(StepReport {
+                    kind: StepKind::Failed { status },
+                    plan_id: Some(plan_id),
+                    sequences,
+                    tokens_in,
+                    tokens_out: 0,
+                    ended: (self.stats.ended - ended_before) as u32,
+                })
+            }
+        }
+    }
+
+    /// Steps until nothing is waiting or running. A step that plans nothing
+    /// although work exists is a fault: the loop would not end.
+    pub fn run_until_idle(&mut self) -> Result<DriveStats, DriveError> {
+        loop {
+            if self.pipe.core.is_idle() {
+                return Ok(self.stats);
+            }
+            let r = self.step()?;
+            if let StepKind::NoPlan(reason) = r.kind {
+                if reason == NoPlanReason::Idle {
+                    return Ok(self.stats);
+                }
+                return Err(self.die(&refuse(
+                    "drive.run",
+                    "work exists and the scheduler planned nothing",
+                    format!(
+                        "reason={reason:?}, waiting={}, running={}",
+                        self.pipe.core.waiting_ids().len(),
+                        self.pipe.core.running_ids().len()
+                    ),
+                )));
+            }
+        }
+    }
+
+    /// Takes the outcomes of the requests that ended since the last call, in
+    /// the order they ended.
+    pub fn take_ended(&mut self) -> Vec<Ended> {
+        self.ended.drain(..).collect()
+    }
+
+    /// Takes the tokens steps produced since the last call, in order, as
+    /// `(request, token)`.
+    pub fn take_produced(&mut self) -> Vec<(u64, u32)> {
+        std::mem::take(&mut self.produced)
+    }
+
+    /// Requests the scheduler accepted that have not ended.
+    pub fn live(&self) -> &BTreeSet<u64> {
+        &self.live
+    }
+
+    pub fn stats(&self) -> DriveStats {
+        self.stats
+    }
+
+    /// The scheduler core, read only (counters, pool accounting,
+    /// `check_conservation`).
+    pub fn core(&self) -> &SchedulerCore {
+        &self.pipe.core
+    }
+
+    /// The core's page and snapshot accounting. After every step of a correct
+    /// driver this is `Ok`.
+    pub fn check_conservation(&self) -> Result<(), OmError> {
+        self.pipe.conserved()
+    }
+
+    /// The engine. A test uses this to break the engine's state behind the
+    /// scheduler's back; nothing in the driver does.
+    pub fn engine_mut(&mut self) -> &mut Engine {
+        &mut self.pipe.engine
+    }
+
+    /// The scheduler's input log so far.
+    pub fn input_log(&self) -> &InputLog {
+        &self.pipe.inputs
+    }
+
+    /// The scheduler's decision log so far.
+    pub fn decision_log(&self) -> &DecisionLog {
+        &self.pipe.decisions
+    }
+
+    /// The persistent core's log so far.
+    pub fn core_log(&self) -> &om_core::CoreLog {
+        self.pipe.core_log()
+    }
+
+    /// The text of the last whole-step failure, if any.
+    pub fn last_failure(&self) -> Option<&str> {
+        self.pipe.last_failure.as_deref()
+    }
+
+    /// Entries live in the regulator.
+    pub fn regulator_live(&self) -> usize {
+        self.pipe.regulator_live()
+    }
+
+    /// Stops accepting requests and settles the live ones: [`ShutdownMode::Drain`]
+    /// runs them to their end, [`ShutdownMode::Cancel`] cancels each (an input
+    /// each) and runs until idle. Afterwards every request has ended.
+    pub fn shutdown(&mut self, mode: ShutdownMode) -> Result<(), DriveError> {
+        self.alive()?;
+        if mode == ShutdownMode::Cancel {
+            let ids: Vec<u64> = self.live.iter().copied().collect();
+            for id in ids {
+                self.cancel(id)?;
+            }
+        }
+        self.run_until_idle()?;
+        self.closed = true;
+        Ok(())
+    }
+
+    /// Writes the run: the four logs and the manifest, into a new directory
+    /// `dir`. Requires an idle, unfaulted driver.
+    pub fn finish(self, dir: &Path) -> Result<RunRecord, OmError> {
+        let ms = self.cfg.ms_per_tick;
+        let logs = self.pipe.into_logs()?;
+        write_run(logs, ms, dir)
+    }
+
+    /// The regulator's log so far, for a test that reads it mid-run.
+    pub fn regulator_log(&self) -> Option<RegulatorLog> {
+        self.pipe.regulator_log()
+    }
+}
