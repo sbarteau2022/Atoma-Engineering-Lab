@@ -1008,6 +1008,82 @@ Source. The sandbox copies at the pin `e2ef7dc5245bcd00abdec78bacff4f7a006b8f55`
 **What is not the result.** A wall-clock millisecond from arm (b) reported as a GPU time. A GB/s whose bytes were chosen after the run. Any context other than the three. Any run that overlaps a baseline server. Any use of the battery override. A rewrite of the kernel.
 <!-- PREREG:PR-M4-1:END -->
 
+### PR-MLX-1 — Does the refactored MLX executor compute Qwen3.5-0.8B's forward pass?
+
+<!-- PREREG:PR-MLX-1:BEGIN -->
+
+Frozen 2026-12-13, stage I8 of IR-A-MLX-01. No run of ours exists: the executor is not yet in `native/rt`. The author of the executor wrote the criterion below and ran the reference only (`submit/mlx-executor` at `888e0ac` for the criterion and `reference.py`, `6b8bc1f` for the reference's output). The reviewer read the reference's output and froze the additions that follow it. Both were fixed before any number of ours.
+
+**The author's criterion, verbatim** (`evidence/intake/mlx-executor/parity/CRITERION.txt` at `888e0ac`, SHA-256 `7d2540e1ec5f0fe937912ff83115711f7f0550d1fc9bf1ef1edee2327a66bff1`):
+
+```text
+Forward-pass parity of the MLX model executor with mlx-lm, for Qwen3.5-0.8B
+Record IR-A-MLX-01, stage I8. Written 2026-12-13, before the executor is refactored and before any
+run of ours. Nothing below has been run on our side.
+
+What is compared
+  Ours: the refactored executor in native/rt, reached through the engine (rt_engine_create_weighted,
+  executor RT_EXECUTOR_MLX), real weights, one sequence, greedy sampling, deterministic mode.
+  Reference: mlx-lm 0.32.2 (mlx 0.32.5) on this M1, the same checkpoint folder, loaded by
+  mlx_lm.load. Python is the reference only; it is outside the model boundary.
+  Checkpoints: Qwen3.5-0.8B-8bit and Qwen3.5-0.8B-4bit, identified by the weights digests of
+  evidence/weights/m1/ (8bit 7c337305..., 4bit b4e3f20b...).
+
+Cases (token ids, fixed in sandbox/mlx-executor/parity/reference.py; the ids come from the committed
+tokenizer evidence, so no tokenizer of ours is inside the comparison)
+  chat-b02    the 13 ids of conversation b02 of the template parity set (user "Hello", generation prompt)
+  chat-b04    the ids of conversation b04 of that set
+  p1-64       the first 64 ids of baseline prompt p1
+  p1-256      the first 256 ids of baseline prompt p1
+  p1-1024     the first 1,024 ids of baseline prompt p1
+  one         one id, 248045
+For each case and each checkpoint the reference records: the logits of the last position (float32,
+all 248,320), their argmax, the 64 largest with ids, a SHA-256 of the float32 bytes, and the 32
+ids that greedy decoding gives after the case.
+
+Tolerance, fixed by a procedure, not by looking at our numbers
+  The reference computes the last-position logits twice: once in one pass over the whole case, and
+  once token by token through its own cache. N is the largest absolute difference between the two
+  over every logit of every case of a checkpoint. T = 4 x N for that checkpoint. reference.py
+  writes N and T into reference.txt; they are committed before the first run of ours. If N is 0,
+  T is 0 and the comparison is exact.
+
+Pass, per checkpoint, every case
+  1. the argmax equals the reference's;
+  2. the largest absolute logit difference over all 248,320 logits is at most T;
+  3. the 32 greedy ids equal the reference's, where the reference's own two computations agree on
+     them (a case where the reference disagrees with itself is listed and not counted);
+  4. the same plan run twice on ours gives bit-identical logits (deterministic mode).
+A failing case stays in the set. No case is added or dropped after a run of ours.
+
+What a pass shows, and what it does not
+  It shows that this executor computes this model's forward pass. It is not a throughput result,
+  it says nothing about drafts, batches over one sequence, or context past 1,024 tokens, and it
+  does not register a kernel (H-KERNEL-01 stays open).
+
+Known differences, expected to stay inside T
+  mlx-lm builds its graph through Python modules; ours builds it in C++. Operation order inside
+  MLX primitives is the same library; the order of our own sums may differ.
+```
+
+**What the reference showed about itself** (`6b8bc1f`, EXTERNAL, mlx-lm 0.32.2 and mlx 0.32.5 on the M1). Its logits are bf16: near the top of the distribution they move in steps of 0.125. Its two computations of the same logits differ by up to N = 0.375 for the 8-bit checkpoint and N = 0.345703125 for the 4-bit one, so T is 1.5 and 1.3828125. Its argmax agrees with itself on all six cases of both checkpoints. Its own 32 greedy ids do not: chat-b02 and chat-b04 differ for 8-bit, chat-b02 for 4-bit. A gate of T alone is therefore loose: it would pass a small systematic error. The additions below are what makes the criterion able to fail.
+
+**Additions, frozen with the criterion.** Gates 1 to 4 stand as written, with one reading fixed for gate 1. The reference script is extended and re-run for the new figures; no run of ours comes before the extended reference output is committed.
+
+- *Gate 1, near ties.* Where the gap between the reference's largest and second largest logit at a position is at most twice that position's own self-difference, the position is listed as a near tie and gate 1 there reads: our argmax is one of the reference's two largest. Everywhere else gate 1 is equality.
+- *Gate 5, mean difference.* For each compared position, the mean absolute difference over all 248,320 logits is at most 4 × M, where M is the largest mean absolute self-difference of the reference over the compared positions of that checkpoint (the same construction as N, with the mean in place of the maximum).
+- *Gate 6, the top ten.* At least 9 of the reference's 10 largest ids are among our 10 largest. A position where the reference's two computations fail this against each other is listed and not counted.
+- *Gate 7, the decode path, token by token.* After each case, the reference's stepwise greedy ids are fed to ours one at a time; ours chooses nothing. At each of those 32 positions gates 1, 2, 5, 6 and 8 hold against the reference's stepwise logits at that position. The reference also computes those 32 positions in one pass over the case followed by the same ids, which gives each position its self-difference; N and M are taken over every compared position (the six last positions and the 192 fed ones). This is the gate for the path every generated token takes: appending to the K/V pages, positions, and the carried state of the gated-delta layers. Gate 3 is kept, but it cannot fail a divergence at a near tie and cannot see past one.
+- *Gate 8, error against float32.* The reference is run a third time with every floating-point parameter cast to float32 and the same ids, one pass (R32). For each compared position let E_ref be the larger of the two mean absolute differences between the reference's bf16 computations and R32, and E_ours the mean absolute difference between ours and R32. The gate is E_ours ≤ 2 × E_ref. This asks that our bf16 arithmetic sits as close to the float32 values as mlx-lm's own bf16 arithmetic does, which a systematic error (a wrong epsilon, a missing bias, a wrong rotation fraction) does not survive. Ours is not asked to compute in float32.
+- *Gate 9, two sequences in one plan.* Cases p1-64 and chat-b02 are stepped together in the same plans. Each one's last-position logits must be bit-identical to its run alone. This gate does not decide I8. It decides how wide the server may run: if it fails, the largest absolute difference is recorded and `om-server` serves this executor with one running sequence until a wider criterion is written and passed.
+
+**Kill rule.** A pass is gates 1 to 8 on every case and both checkpoints. Then I8 closes for what was run and nothing else: the layer kinds of this model (gated delta, full attention, dense feed-forward), one sequence, at most 1,056 tokens of context, greedy. Any failure: the executor is not linked into `om-server`, the raw figures of the failing run are committed, and a fix is followed by a full re-run under these same bytes. Every run of ours is committed in order, failed ones included. No tolerance, case or gate is changed after the first run of ours; a change is a new preregistration and this one is then not run.
+
+**What is not the result.** A time. Any figure for throughput, memory or energy. A statement about batches, drafts, speculative decode, or context past what was run. A registered kernel: `H-KERNEL-01` stays open, and the kernel registry gains no entry from this block.
+
+**Labels.** The reference's figures are EXTERNAL. Ours will be MEASURED on the M1 at a named commit that contains this block. Python is the reference only and is outside the model boundary.
+<!-- PREREG:PR-MLX-1:END -->
+
 ---
 
 ## 7. Benchmark battery against the frontier
@@ -1343,6 +1419,7 @@ What changed and why, kept for the preprint.
 | 2026-12-13 | Main at `a561366` run on the M1 after the test helper fix: format and lint clean, 909 tests pass, none fail, 19 ignored (910 on Linux; one test exists only there). The MCP client suite is 124 of 124. | The 103 failures seen earlier the same day on the M1 came from a test helper that read the build profile from a fixed directory depth; cargo 1.100.1 lays test executables out deeper. Lesson: a test must not infer cargo's layout from a path depth. The M1 side also opened 15 more citations in the Metal 4.1 and paged attention audits: all correct, one loosely worded (F13's "line 681" is the definition of `elapsed_ms`). |
 | 2026-12-13 | A second fix for the same test helper arrived on `submit/mcp-example-profile` (`d57c40d`, another agent on the Mac). Not merged: main's fix was already in and proven on the M1, the branch would have rewritten the README test counts with an older figure, and it finds the profile by the directory names `debug` and `release` where main reads cargo's own markers. Its one good idea, tests of the layouts, was taken up: the helper's rule is now a named function with four tests over real directories (older depth, cargo 1.100 depth, a custom profile under a target triple, no marker). | 914 tests pass on Linux. Two agents fixed one defect because the defect report went to both; a defect found by a gate run is fixed by the thread that certifies, and the Mac side reports it without starting a fix. |
 | 2026-12-13 | The MLX executor is taken into the engine by the engine thread itself, on the M1 (stage I7 of IR-A-MLX-01, branch `submit/mlx-executor`), with the cloud side as the independent reviewer. I6 is recorded as **refactor** now and **pursue** later: the executor comes in with MLX as a named backend and its per-step graph build unchanged, and the persistent step program stays a candidate to be measured against it. | Owner, verbatim: "use opus for the harder integrations" and "sonnet isnt going to cut it.  and its probably faster to do it yourself". The order of P2-35 before code was written when the kernel work belonged to another agent; the measurement that decides the graph question (K-E3) needs an executor that accepts the baseline model, and I6's own rule makes the refactored source the control arm of any **pursue** path. Nothing about speed is claimed by this stage: the pass criterion is parity with mlx-lm, written down before the run. |
+| 2026-12-13 | PR-MLX-1 frozen in §6: the parity criterion of the MLX executor against mlx-lm, the author's text verbatim plus five gates added by the reviewer (mean difference, top ten, the decode path token by token, error against a float32 reference, two sequences in one plan) and a near-tie reading of the argmax gate. | The reference run showed mlx-lm's bf16 logits differ from themselves by up to 0.375, which makes the author's tolerance 1.5: loose enough to pass a small systematic error. The author raised this before any run of ours. The gate against a float32 reference is the one that can fail on such an error without asking our executor for a float32 mode it may not have. |
 
 ---
 
