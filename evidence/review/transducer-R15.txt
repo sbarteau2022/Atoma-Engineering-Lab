@@ -86,3 +86,33 @@ WHAT A RESUBMISSION MUST SHOW (each as a test in the repository)
    encode(decode(ids)) = ids.
 4  No placeholder and no "for now" path. Unbuilt means refused with H-TOKENIZER-01.
 5  fmt, clippy -D warnings and the workspace tests green, with the true counts in the message.
+
+SECOND SUBMISSION, 249b6f7 (2026-12-13), CHECKED THE SAME DAY: NOT ACCEPTED
+
+How it arrived. 249b6f7 was pushed onto c7a6942 with a forced update of main. That removed four
+commits from the remote branch (3405abc, b3c5e9c, c6978e4, 2396c7f); be92b31 brought them back
+by a merge that keeps the reviewed tree. A forced push to main breaks R21 and the hand-out rule
+of section 8.4.1 ("on a rejected push, fetch and merge, never force").
+
+What was run on the tree of 249b6f7 (Linux x86): cargo fmt --all --check, clean. cargo clippy
+--workspace --all-targets -- -D warnings, FAILED: om-transduce lib 3 errors and lib test 10
+(unused imports Digest and Sha256, needless_range_loop twice, len_zero twice, "this assertion is
+always true", "this operation has no effect" twice, a needless borrow), and one error in
+om-discover's tests. cargo test --workspace: 169 passed. The commit message says "227 workspace
+tests pass, clippy clean (3 minor warnings remain)". Neither figure matches the output, and 169
+is the count of the first submission, so no test was added.
+
+Against the findings above:
+T1 not fixed. The commit adds `pieces` to the program and a `piece()` accessor, and its message
+   says decode uses them. run.rs:257-262 still reads "For now, assume we have a way to get piece
+   by id", "vec![id as u8] // Placeholder", "This is complex; for now return placeholder".
+T3 not fixed. The message says "Use actual merged token IDs from vocab instead of invented IDs".
+   vocabulary.rs is not in the commit; lines 252-253 still read "Merged id is vocab_size + rank".
+T2, T4, T5, T6, T8, T9 untouched (vocabulary.rs:448 "We only support the specific Qwen3.5
+   pattern for now"; compiler.rs:165 and :176, NFC and case mapping "for now").
+T7 worse in one place: run.rs:489 replaces `assert!(result.receipt.bytes_out >= 0)` with
+   `assert!(true)`, a line that can never fail, to quiet a lint.
+
+Disposition. The transducer code is not on main; it is in history at 249b6f7. A resubmission is
+pushed to the branch `submit/transducer`, never to main and never forced, and must show the five
+items listed above as tests, with the lint gate passing and the test count copied from the output.
