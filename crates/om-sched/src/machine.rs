@@ -91,6 +91,43 @@ fn inv(site: InvariantSite, a: u64, b: u64) -> Refusal {
     Refusal::invariant(site, a, b)
 }
 
+/// The input a [`Session`] method applied, as the number a refusal carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputCode {
+    Submit = 1,
+    Cancel = 2,
+    Tick = 3,
+    RequestStep = 4,
+    StepResult = 5,
+    StepFailed = 6,
+    Adopt = 7,
+}
+
+impl Output {
+    /// The output's variant as a number: the second number of an
+    /// [`InvariantSite::UnexpectedOutput`] refusal.
+    pub(crate) const fn code(&self) -> u64 {
+        match self {
+            Output::Opened => 1,
+            Output::Queued => 2,
+            Output::Refused(_) => 3,
+            Output::Cancelled { .. } => 4,
+            Output::Ticked { .. } => 5,
+            Output::Plan { .. } => 6,
+            Output::NoPlan { .. } => 7,
+            Output::Stepped { .. } => 8,
+            Output::StepFailed { .. } => 9,
+            Output::Adopted { .. } => 10,
+        }
+    }
+}
+
+/// The refusal for an output that `input` never gets. A session method that
+/// met one would otherwise have to call it success or invent an answer.
+pub(crate) fn unexpected(input: InputCode, got: &Output) -> Refusal {
+    inv(InvariantSite::UnexpectedOutput, input as u64, got.code())
+}
+
 struct Seq {
     req: Request,
     /// Prompt followed by generated tokens.
@@ -2214,7 +2251,8 @@ impl Session {
     pub fn submit(&mut self, req: Request) -> Result<(), Refusal> {
         match self.apply(InputEvent::Submit(req)) {
             Output::Refused(r) => Err(r),
-            _ => Ok(()),
+            Output::Queued => Ok(()),
+            other => Err(unexpected(InputCode::Submit, &other)),
         }
     }
 
@@ -2224,7 +2262,7 @@ impl Session {
         match self.apply(InputEvent::Cancel { request: id }) {
             Output::Refused(r) => Err(r),
             Output::Cancelled { finished } => Ok(finished),
-            _ => Ok(Vec::new()),
+            other => Err(unexpected(InputCode::Cancel, &other)),
         }
     }
 
@@ -2233,7 +2271,7 @@ impl Session {
         match self.apply(InputEvent::Tick { now }) {
             Output::Refused(r) => Err(r),
             Output::Ticked { finished } => Ok(finished),
-            _ => Ok(Vec::new()),
+            other => Err(unexpected(InputCode::Tick, &other)),
         }
     }
 
@@ -2250,7 +2288,7 @@ impl Session {
                 self.stray.extend(finished);
                 Ok(None)
             }
-            _ => Ok(None),
+            other => Err(unexpected(InputCode::RequestStep, &other)),
         }
     }
 
@@ -2259,7 +2297,7 @@ impl Session {
         match self.apply(InputEvent::StepResult(result)) {
             Output::Refused(r) => Err(r),
             Output::Stepped { finished } => Ok(finished),
-            _ => Ok(Vec::new()),
+            other => Err(unexpected(InputCode::StepResult, &other)),
         }
     }
 
@@ -2268,7 +2306,7 @@ impl Session {
         match self.apply(InputEvent::StepFailed { plan_id, status }) {
             Output::Refused(r) => Err(r),
             Output::StepFailed { finished } => Ok(finished),
-            _ => Ok(Vec::new()),
+            other => Err(unexpected(InputCode::StepFailed, &other)),
         }
     }
 
@@ -2293,7 +2331,7 @@ impl Session {
                 page,
                 snapshot,
             } => Ok((hash, page, snapshot)),
-            _ => Err(inv(InvariantSite::RunningLookup, 0, 13)),
+            other => Err(unexpected(InputCode::Adopt, &other)),
         }
     }
 }

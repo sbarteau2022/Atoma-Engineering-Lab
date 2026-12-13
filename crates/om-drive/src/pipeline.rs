@@ -25,8 +25,23 @@ use om_sched::record::InputEvent;
 use om_sched::types::Request;
 use om_sched::{Completion, Decision, DecisionLog, InputLog, Output, SchedulerCore};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
+
+/// How many whole-step failures the pipeline remembers the text of. More
+/// would grow with the run; the ones that fall out are counted
+/// ([`Pipeline::failures_lost`]), never silently forgotten.
+pub const MAX_FAILURES_KEPT: usize = 64;
+
+/// One plan the engine refused as a whole: which plan, the engine's status,
+/// and the engine's own text for it. The status is also in the scheduler's
+/// logs; the text is in no log, so it is kept here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepFailure {
+    pub plan_id: u64,
+    pub status: i32,
+    pub text: String,
+}
 
 /// What running one plan produced.
 pub(crate) enum Executed {
@@ -63,8 +78,11 @@ pub(crate) struct Pipeline {
     pub completions: Vec<Completion>,
     key: ProposerKey,
     regulated: BTreeSet<u64>,
-    /// The text of the last failure of a whole step.
-    pub last_failure: Option<String>,
+    /// The most recent whole-step failures, oldest first, at most
+    /// [`MAX_FAILURES_KEPT`].
+    pub failures: VecDeque<StepFailure>,
+    /// Failures that fell out of `failures`.
+    pub failures_lost: u64,
     dead: Option<String>,
 }
 
@@ -151,6 +169,13 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
             "ms_per_tick=0",
         ));
     }
+    if cfg.sched.persist {
+        return Err(refuse(
+            "drive.open",
+            "the driver has no store, so the persistence work the scheduler would ask for has nowhere to go",
+            "persist=true",
+        ));
+    }
     if cfg.regulator.max_entries() < cfg.sched.max_running {
         return Err(refuse(
             "drive.open",
@@ -209,7 +234,8 @@ impl Pipeline {
             completions: Vec::new(),
             key: pooled_key(),
             regulated: BTreeSet::new(),
-            last_failure: None,
+            failures: VecDeque::new(),
+            failures_lost: 0,
             dead: None,
         };
         p.keep(&applied)?;
@@ -271,6 +297,15 @@ impl Pipeline {
         self.keep(&applied)?;
         if let Some(fault) = self.shared.borrow_mut().fault.take() {
             return Err(fault);
+        }
+        if !applied.io.is_empty() {
+            // `check_config` refuses `persist`, so the core asks for none. If
+            // it did, work would be dropped without a word: stop instead.
+            return Err(refuse(
+                "drive.apply",
+                "the scheduler asked for persistence work and the driver has no store",
+                format!("actions={}", applied.io.len()),
+            ));
         }
         if let Some(f) = self.core.fault() {
             return Err(refuse(
@@ -401,7 +436,15 @@ impl Pipeline {
         let key = self.key;
         match executed {
             Executed::Failed { status, text } => {
-                self.last_failure = Some(text);
+                if self.failures.len() == MAX_FAILURES_KEPT {
+                    self.failures.pop_front();
+                    self.failures_lost += 1;
+                }
+                self.failures.push_back(StepFailure {
+                    plan_id: plan.plan_id(),
+                    status,
+                    text,
+                });
                 for s in plan.seqs() {
                     self.shared
                         .borrow_mut()

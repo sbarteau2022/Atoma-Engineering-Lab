@@ -406,3 +406,99 @@ fn backpressure_is_typed_at_the_ingress_and_at_the_queue() {
         "the scheduler's queue bound refused at least once"
     );
 }
+
+// Audit F18: a cancel by ticket used to be sent and forgotten, so a ticket
+// that was not live was refused in the decision log and nowhere the caller
+// could see. The handle now waits for the scheduler's answer.
+#[test]
+fn a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal() {
+    let f = Fixture::new(false);
+    within_a_minute("cancel-answer", move || {
+        let svc = service(&f, big(), 4);
+        let h = svc.handle();
+        let live = h.submit(spec(1, 10, 120)).unwrap();
+        let ticket = live.ticket();
+        assert_eq!(h.cancel(ticket), Ok(()));
+        let (_, outcome) = live.collect();
+        let Outcome::Completed(c) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(c.reason, FinishReason::Cancelled);
+        // The request has ended: the same ticket, and one never issued, are the
+        // scheduler's typed refusal.
+        for gone in [ticket, 9_999] {
+            match h.cancel(gone) {
+                Err(SubmitError::Rejected(DriveError::Refused(r))) => {
+                    assert_eq!(r.kind, RefusalKind::UnknownRequest);
+                    assert_eq!(r.request, gone);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        let dir = Dir::new("thr-cancel-answer");
+        let end = svc
+            .shutdown(ShutdownMode::Drain, Some(&dir.file("run")))
+            .unwrap();
+        // Both refusals are records as well.
+        let l = read_logs(end.record.as_ref().unwrap());
+        let refused = l
+            .decisions
+            .receipts()
+            .iter()
+            .filter(|r| {
+                matches!(&r.body().decision, Decision::Refused { refusal }
+                    if refusal.kind == RefusalKind::UnknownRequest)
+            })
+            .count();
+        assert_eq!(refused, 2);
+        assert_eq!(h.cancel(ticket), Err(SubmitError::Closed));
+    });
+}
+
+// Audit F6: "no deadline or timeout anywhere". Through the thread front a
+// request's deadline is a tick the client passes in on the ordered ingress; a
+// request past it ends typed, one that is already past it is refused.
+#[test]
+fn a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed() {
+    let f = Fixture::new(false);
+    within_a_minute("deadline", move || {
+        let svc = service(&f, big(), 4);
+        let h = svc.handle();
+        let mut slow = spec(2, 10, 120);
+        slow.deadline = Some(10);
+        let stream = h.submit(slow).unwrap();
+        let mut unbounded = spec(3, 10, 4);
+        unbounded.deadline = None;
+        let other = h.submit(unbounded).unwrap();
+        h.tick(9).unwrap();
+        h.tick(10).unwrap();
+        let (_, outcome) = stream.collect();
+        let Outcome::Completed(c) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(c.reason, FinishReason::Deadline);
+        assert!(c.tokens.len() < 120, "it ended early");
+        // A request with no deadline is not touched by the clock.
+        let (_, outcome) = other.collect();
+        let Outcome::Completed(c) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert_eq!(c.reason, FinishReason::Length);
+        // Time does not run backwards, and a deadline at or before now is refused.
+        match h.tick(3) {
+            Err(SubmitError::Rejected(DriveError::Refused(r))) => {
+                assert_eq!(r.kind, RefusalKind::TickRegressed)
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut late = spec(4, 6, 2);
+        late.deadline = Some(10);
+        match h.submit(late).err() {
+            Some(SubmitError::Rejected(DriveError::Refused(r))) => {
+                assert_eq!(r.kind, RefusalKind::DeadlinePassed)
+            }
+            other => panic!("{other:?}"),
+        }
+        svc.shutdown(ShutdownMode::Drain, None).unwrap();
+    });
+}
