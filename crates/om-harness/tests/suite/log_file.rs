@@ -31,7 +31,8 @@ fn a_log_written_to_a_file_reads_back_equal_against_the_head_write_returned() {
     assert_eq!(ReceiptLog::read_verified(&path, head).unwrap(), log);
     // The head the caller must hold is not a property of the file alone.
     let text = refusal(ReceiptLog::read_verified(&path, Digest32([1; 32])).unwrap_err());
-    assert!(text.contains("receipts=3"), "{text}");
+    // Three receipts and the three attempt records written before them.
+    assert!(text.contains("entries=6"), "{text}");
 }
 
 #[test]
@@ -83,7 +84,7 @@ fn a_log_with_no_receipt_has_the_zero_head_and_is_refused_against_any_other() {
         text,
         format!(
             "harness.log: the log's head is not the head the caller holds \
-             (receipts=0, found_head={}, expected_head={EMPTY_SHA})",
+             (entries=0, found_head={}, expected_head={EMPTY_SHA})",
             Digest32::ZERO
         )
     );
@@ -115,11 +116,18 @@ fn another_kind_and_an_unknown_version_are_refused_at_their_offsets() {
         "{text}"
     );
     let mut other_version = bytes.clone();
-    other_version[14] = 2;
+    other_version[14] = 3;
     let text = refusal(ReceiptLog::decode_verified(&other_version, head).unwrap_err());
     assert_eq!(
         text,
-        "harness.log: unknown log version (offset=14, version=2, supported=1)"
+        "harness.log: unknown log version (offset=14, version=3, supported=2)"
+    );
+    // A version 1 log (receipts only) is refused naming version 1.
+    other_version[14] = 1;
+    let text = refusal(ReceiptLog::decode_verified(&other_version, head).unwrap_err());
+    assert_eq!(
+        text,
+        "harness.log: unknown log version (offset=14, version=1, supported=2)"
     );
 }
 
@@ -132,7 +140,7 @@ fn a_frame_longer_than_the_limit_is_refused_before_anything_is_allocated_for_it(
         text,
         format!(
             "harness.log: a receipt body is longer than the limit \
-             (offset=16, receipt=0, len=4294967295, max={MAX_BODY_BYTES})"
+             (offset=16, entry=0, len=4294967295, max={MAX_BODY_BYTES})"
         )
     );
 }
@@ -142,14 +150,16 @@ fn truncating_inside_a_frame_is_refused_at_the_field_it_ends_inside() {
     let dir = TempDir::new("log-cut");
     let log = real_log(&dir);
     let bytes = log.encode();
-    let second = &frames(&bytes)[1];
+    // The chain is attempt 0, receipt 0, attempt 1, receipt 1, ...: receipt 1
+    // is entry 3.
+    let second = &frames(&bytes)[3];
     // Cut in the middle of receipt 1's body.
     let cut = second.body_at + 10;
     let text = refusal(ReceiptLog::decode_verified(&bytes[..cut], log.head()).unwrap_err());
     assert_eq!(
         text,
         format!(
-            "harness.log: input ends inside a frame (offset={}, receipt=1, field=body, \
+            "harness.log: input ends inside a frame (offset={}, entry=3, field=body, \
              needed={}, available=10)",
             second.body_at, second.body_len
         )
@@ -159,7 +169,7 @@ fn truncating_inside_a_frame_is_refused_at_the_field_it_ends_inside() {
         refusal(ReceiptLog::decode_verified(&bytes[..second.start + 2], log.head()).unwrap_err());
     assert!(
         text.contains(&format!(
-            "offset={}, receipt=1, field=body length",
+            "offset={}, entry=3, field=body length",
             second.start
         )),
         "{text}"
@@ -170,7 +180,7 @@ fn truncating_inside_a_frame_is_refused_at_the_field_it_ends_inside() {
     let text = refusal(ReceiptLog::decode_verified(&longer, log.head()).unwrap_err());
     assert!(
         text.contains(&format!(
-            "offset={}, receipt=3, field=body length",
+            "offset={}, entry=6, field=body length",
             bytes.len()
         )),
         "{text}"
@@ -185,14 +195,14 @@ fn a_digest_that_matches_its_body_but_a_body_that_is_malformed_is_refused_with_t
     body[60] = 0; // the outcome tag
     let digest = sha(&body);
     let mut bytes = b"om-harness-log".to_vec();
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
     bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
     bytes.extend_from_slice(&body);
     bytes.extend_from_slice(&digest.0);
     let text = refusal(ReceiptLog::decode_verified(&bytes, digest).unwrap_err());
     assert_eq!(
         text,
-        "harness.log: a receipt body is malformed (receipt=0, cause=\"harness.decode: \
+        "harness.log: a receipt body is malformed (entry=0, cause=\"harness.decode: \
          unknown outcome tag (offset=80, tag=0x00)\")"
     );
 }
@@ -201,13 +211,17 @@ fn a_digest_that_matches_its_body_but_a_body_that_is_malformed_is_refused_with_t
 fn a_receipt_that_does_not_link_to_the_one_before_it_is_refused_even_with_right_digests() {
     let dir = TempDir::new("log-link");
     let log = real_log(&dir);
-    // Receipt 1 with the right sequence number and a correct digest, but a
-    // `prev` that is not receipt 0's digest.
-    let first = log.receipts()[0].body().clone();
+    // A second entry with the right sequence number and a correct digest, but
+    // a `prev` that is not the first entry's digest. Both are real receipt
+    // bodies of the run, renumbered to stand at positions 0 and 1.
+    let mut first = log.receipts()[0].body().clone();
+    first.seq = 0;
+    first.prev = Digest32::ZERO;
     let mut second = log.receipts()[1].body().clone();
+    second.seq = 1;
     second.prev = Digest32([0xee; 32]);
     let mut bytes = b"om-harness-log".to_vec();
-    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
     for body in [&first, &second] {
         let encoded = body.encode();
         bytes.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
@@ -219,10 +233,10 @@ fn a_receipt_that_does_not_link_to_the_one_before_it_is_refused_even_with_right_
     assert_eq!(
         text,
         format!(
-            "harness.log: a receipt does not link to the one before it \
-             (receipt=1, prev={}, expected_prev={})",
+            "harness.log: an entry does not link to the one before it \
+             (entry=1, prev={}, expected_prev={})",
             Digest32([0xee; 32]),
-            log.receipts()[0].digest()
+            sha(&first.encode())
         )
     );
 }

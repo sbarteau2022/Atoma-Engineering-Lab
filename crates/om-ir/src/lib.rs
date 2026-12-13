@@ -8,6 +8,7 @@ pub mod core;
 pub mod error;
 pub mod harness;
 pub mod model;
+pub mod regulator;
 pub mod substrate;
 pub mod text;
 

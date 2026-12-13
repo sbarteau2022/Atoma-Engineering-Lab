@@ -9,8 +9,10 @@
 //!   runs it with none and mints Escalate receipts only (gate G-HAR-1);
 //! - [`ReceiptLog`] chains receipts and verifies a log against a head digest
 //!   the caller holds;
-//! - [`ProcessExecutor`] is the one real executor: it spawns the packet's
+//! - [`ProcessExecutor`] runs a process packet: it spawns the packet's
 //!   program, enforces the wall budget by killing it, and reads stdout;
+//!   [`ToolExecutor`] makes tool calls over a [`ToolTransport`] an edge crate
+//!   supplies, behind the capability gate in [`Engine`];
 //! - [`DirStore`] keeps output bytes under their SHA-256;
 //! - [`replay`] and [`re_execute`] check a log against the plan and the store
 //!   (gate G-HAR-2).
@@ -34,22 +36,37 @@
 //!   plan's judges accept now.
 //! - **Judges decide only what they are given:** exit code and stdout bytes.
 //!   stderr is discarded by [`ProcessExecutor`].
-//! - **One command per packet.** A packet's tool-call budget is part of the
-//!   plan digest and is checked to be at least 1; the receipt records
-//!   `tool_calls_used`, which is exactly one call per packet that reached an
-//!   executor (zero when no executor ran), so a larger budget has no further
-//!   effect.
+//! - **One action per packet.** A packet's tool-call budget is part of the
+//!   plan digest and is checked to be at least 1; a packet is one process
+//!   command or one tool call, and its receipt records `tool_calls_used`
+//!   (exactly one for a packet that reached an executor, zero otherwise).
+//! - **Capabilities bound tool calls, not process commands.** A process
+//!   packet's command is pinned by the plan's bytes and needs no grant; a tool
+//!   packet needs a grant in the plan's capability set, whose bounds (calls,
+//!   wall time, output bytes) are enforced and counted from the chain's
+//!   attempt records. The gate refuses with a receipt (kind recorded as a tag,
+//!   the text is in the run report, not in the chain).
+//! - **A write-ahead record proves an attempt, not its result.** With an
+//!   [`AuditFile`] the attempt record is on disk (synced) before the call is
+//!   made; without one it is in memory only. An attempt with no receipt after
+//!   it is evidence of a crash or kill (`ReplayReport::interrupted`), not of
+//!   what the other side did.
+//! - **Tool results are bytes the transport received.** The engine hashes and
+//!   judges them. A transport that returns canned bytes satisfies a judge that
+//!   looks for those bytes; see [`tool`].
 //! - **A killed command's grandchildren are not killed** (no process-group
 //!   control; see [`executor`]).
-//! - **Receipts live in memory until written.** A log is written whole with
-//!   [`ReceiptLog::write_new`] after a run; a crash mid-run loses that run's
-//!   receipts. A failure of the store aborts the run with an error and does
-//!   not return the receipts minted so far. The log writer syncs the file but
+//! - **Receipts live in memory until written**, unless the run is audited
+//!   ([`Engine::run_audited`]), which appends every attempt and receipt to an
+//!   [`AuditFile`] as it goes. A failure of the store or of the audit file
+//!   aborts the run with an error and does not return the entries minted so
+//!   far (an audit file keeps them). The log writer syncs the file but
 //!   not its directory, and nothing here claims crash durability.
 //! - **Unix only.** Programs and arguments are raw bytes handed to
 //!   `std::process::Command`.
-//! - **Not built:** lanes, missions, the capability registry, an MCP client,
-//!   self-improvement, the agent loop, any model call, and a command line.
+//! - **Not built:** lanes, missions, a capability registry beyond the plan's
+//!   own set, self-improvement, the agent loop, any model call, and a command
+//!   line. The MCP stdio transport is the edge crate `om-harness-mcp`.
 //!
 //! # Stated decision: no FlatBuffers yet
 //!
@@ -82,6 +99,7 @@ pub mod judge;
 pub mod receipt;
 pub mod replay;
 pub mod store;
+pub mod tool;
 
 pub(crate) mod sealed {
     /// Keeps [`crate::Executor`] and [`crate::DeliverableStore`] to the
@@ -92,11 +110,19 @@ pub(crate) mod sealed {
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};
 pub use executor::{
-    Execution, Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+    CallLimits, Execution, Executor, ExecutorKind, ProcessConfig, ProcessExecutor,
+    MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
 };
 pub use judge::{evaluate, outcome_of};
-pub use receipt::{Receipt, ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES};
+pub use receipt::{
+    Attempt, AuditFile, Entry, Receipt, ReceiptLog, LOG_MAGIC, LOG_VERSION, MAX_BODY_BYTES,
+};
 pub use replay::{
-    re_execute, replay, Difference, Mismatch, ReExecution, ReExecutionReport, ReplayReport,
+    re_execute, replay, ChainDifference, ChainMismatch, Difference, Mismatch, ReExecution,
+    ReExecutionReport, ReplayReport,
 };
 pub use store::{DeliverableStore, DirStore};
+pub use tool::{
+    args_digest, tool_id, ToolExecutor, ToolTransport, TransportReply, TOOL_EXECUTOR_SCHEME,
+    TOOL_NAME_SCHEME, TOOL_SCHEMA_SCHEME,
+};

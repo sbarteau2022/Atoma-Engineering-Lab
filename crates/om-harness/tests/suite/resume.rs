@@ -5,7 +5,7 @@ use crate::common::*;
 use om_harness::{
     replay, DeliverableStore, DirStore, Engine, Escalation, NotCarried, PacketReport, ReceiptLog,
 };
-use om_ir::harness::{Digest32, Outcome, Plan, Verdict};
+use om_ir::harness::{Action, Digest32, Outcome, Plan, Verdict};
 use om_ir::{HoleId, OmError};
 use std::fs;
 use std::path::Path;
@@ -169,7 +169,9 @@ fn a_deleted_deliverable_makes_its_packet_and_the_packets_under_it_run_again() {
         .map(|r| (r.body().packet, r.body().attempt))
         .collect();
     assert_eq!(attempts, vec![(1, 2), (2, 2)]);
-    assert_eq!(log.receipts()[3].body().prev, prior.head());
+    // The first new entry is the attempt record, linked to the prior head.
+    assert_eq!(log.attempts()[3].body().prev, prior.head());
+    assert_eq!(log.receipts()[3].body().prev, log.attempts()[3].digest());
     let again = ReceiptLog::decode_verified(&log.encode(), log.head()).unwrap();
     assert_eq!(&again, log);
     assert!(replay(&plan, log, &s).identical());
@@ -183,7 +185,7 @@ fn a_prior_log_for_a_different_plan_digest_is_refused() {
     let prior = first_run(&dir, &mut s, &plan_a);
 
     let mut packets = plan_a.packets().to_vec();
-    packets[2].command = sh("echo p2 >> runs.txt; echo out2; echo extra");
+    packets[2].action = Action::Process(sh("echo p2 >> runs.txt; echo out2; echo extra"));
     let plan_b = plan(packets);
     let engine = Engine::with_executor(executor(dir.path()));
     let text = refusal(engine.resume(&plan_b, &prior, &mut s).unwrap_err());
@@ -235,9 +237,14 @@ fn a_hand_forged_pass_with_no_stored_output_is_not_taken_on_trust_the_packet_run
         (
             0,
             NotCarried::ReceiptDoesNotCheck {
-                differences: vec![om_harness::Difference::OutputMissing {
-                    digest: sha(b"out0\n")
-                }]
+                // The forger wrote no attempt record before the receipt, which
+                // the engine now also requires.
+                differences: vec![
+                    om_harness::Difference::OutputMissing {
+                        digest: sha(b"out0\n")
+                    },
+                    om_harness::Difference::AttemptMissing
+                ]
             }
         )
     );
@@ -265,11 +272,14 @@ fn a_hand_forged_pass_whose_stored_output_fails_the_judges_is_run_again() {
         (
             0,
             NotCarried::ReceiptDoesNotCheck {
-                differences: vec![om_harness::Difference::VerdictDiffers {
-                    judge: 1,
-                    recorded: Verdict::Pass,
-                    rejudged: Verdict::Fail
-                }]
+                differences: vec![
+                    om_harness::Difference::VerdictDiffers {
+                        judge: 1,
+                        recorded: Verdict::Pass,
+                        rejudged: Verdict::Fail
+                    },
+                    om_harness::Difference::AttemptMissing
+                ]
             }
         )
     );

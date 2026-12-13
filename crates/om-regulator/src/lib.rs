@@ -1,0 +1,68 @@
+//! The regulator (ONE_MIND.md §3.6, gates G-REG-1 to G-REG-5): the conviction
+//! law carried unchanged from the source, typed events with sealed, chained
+//! receipts, a log that replays to a bit-identical state, a typed free-energy
+//! verdict over enumerated plan options, and the three modes Off, Shadow and
+//! Acting.
+//!
+//! The data and its canonical encoding are in `om_ir::regulator`. This crate
+//! computes and hashes:
+//!
+//! - [`law`], [`fixed`], [`observe`], [`cordic`]: the law, its Q32.31
+//!   control projection and the decode adapter, with the source's arithmetic
+//!   (per-function provenance in each file);
+//! - [`operator`]: per-(sequence, key) state and the caps;
+//! - [`free_energy`], [`drift`]: F, the choice, and the two directions of the
+//!   admissible set;
+//! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
+//! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
+//!   caller holds, and the rebuild.
+//!
+//! Provenance: the law, projection and adapter are
+//! `sandbox/regulator/src/rt/predict/{law,fixed,observe,operator}.rs` at
+//! `e2ef7dc524`, audited in `evidence/intake/regulator/AUDIT.txt`. The
+//! receipts, the verdict, F, the modes, replay and the drift types are ours:
+//! the source had none of them (audit F1, V1, V2, Q1, E1 to E3).
+//!
+//! # Stated limits
+//!
+//! - **No measurement is claimed.** Every number the tests produce comes from
+//!   generated streams or from Elle's synthetic fixture (audit O1). Nothing
+//!   here says how kappa behaves on a real proposer.
+//! - **The weights of F and rho are uncalibrated** and labelled so in their
+//!   type ([`om_ir::regulator::Calibration`]); the costs of an option are the
+//!   caller's measurements and cannot be checked here. Rho is recorded and
+//!   never read by the law; there is no rho estimator (PR-REG-1).
+//! - **The drift estimator is not built** (`H-REGULATOR-01`, [`drift`]).
+//!   Decision receipts record a widening of zero.
+//! - **A verifier verdict becomes one trial** (Pass is one
+//!   accepted of one drafted, Fail none accepted of one) through the same adapter. That mapping is this crate's choice,
+//!   uncalibrated.
+//! - **The chain is a hash chain, not a signature.** It detects an edit, a
+//!   removal, a swap, a repeat or a truncation against a head the caller
+//!   holds; whoever can rewrite both can forge a log. See [`receipt`].
+//! - **The log has no torn-tail recovery** (audit E5): a log with a partial
+//!   last frame is refused whole.
+//! - **Cost is argued and tested for allocation, not timed against a bound**
+//!   (G-REG-3): the tests count heap allocations and check the shape of the
+//!   cost, they do not assert a number of nanoseconds.
+//! - **Control reads the integer path only.** Control decisions read the Q32.31 path;
+//!   f64 kappa is report-only. `tests/operator_tests.rs` (`p_c5_l9_*`) and
+//!   `tests/pins.rs` check the caps and the status at points where the two
+//!   paths round differently.
+//! - **The Q32.31 arithmetic is a copied subset** of the source's `cordic.rs`
+//!   until intake P1-01 supplies the shared crate.
+
+#![forbid(unsafe_code)]
+
+pub mod cordic;
+pub mod drift;
+pub mod fixed;
+pub mod free_energy;
+pub mod law;
+pub mod observe;
+pub mod operator;
+pub mod receipt;
+pub mod regulator;
+
+pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
+pub use regulator::{replay, Decided, Regulator};

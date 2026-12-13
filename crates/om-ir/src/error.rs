@@ -25,6 +25,9 @@ pub enum HoleId {
     Calib01,
     /// No executor is attached to the harness engine, so no packet can run.
     Harness01,
+    /// The drift estimator of Amendment A1.5 (the only widening of the
+    /// regulator's admissible set) has no formula in any available text.
+    Regulator01,
 }
 
 impl HoleId {
@@ -37,6 +40,7 @@ impl HoleId {
         HoleId::Accel01,
         HoleId::Calib01,
         HoleId::Harness01,
+        HoleId::Regulator01,
     ];
 
     /// Registry id, as written in ONE_MIND.md §8.6.
@@ -49,6 +53,7 @@ impl HoleId {
             HoleId::Accel01 => "H-ACCEL-01",
             HoleId::Calib01 => "H-CALIB-01",
             HoleId::Harness01 => "H-HARNESS-01",
+            HoleId::Regulator01 => "H-REGULATOR-01",
         }
     }
 
@@ -58,7 +63,7 @@ impl HoleId {
             HoleId::Engine01 => "3.4",
             HoleId::Tokenizer01 => "3.4.2",
             HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
-            HoleId::Harness01 => "3.6",
+            HoleId::Harness01 | HoleId::Regulator01 => "3.6",
         }
     }
 }
@@ -137,6 +142,13 @@ mod tests {
             OmError::hole(HoleId::Harness01).to_string(),
             "hole H-HARNESS-01: specified in ONE_MIND.md section 3.6, not built"
         );
+    }
+
+    #[test]
+    fn the_regulator_hole_is_registered_under_section_3_6() {
+        assert!(HoleId::ALL.contains(&HoleId::Regulator01));
+        assert_eq!(HoleId::Regulator01.code(), "H-REGULATOR-01");
+        assert_eq!(HoleId::Regulator01.section(), "3.6");
     }
 
     #[test]

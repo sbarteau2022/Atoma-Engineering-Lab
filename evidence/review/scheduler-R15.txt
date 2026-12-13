@@ -1,0 +1,44 @@
+REVIEW (R15): the scheduler's planning core, crates/om-sched
+Reviewer: the engine thread. Author: a separate builder agent (branch sched-build, commit
+659a259). The reviewer did not edit the reviewed code.
+
+PART 1  2026-12-13  The planning core as a deterministic state machine: ACCEPTED
+
+What it is: a pure core (no task, no clock, no engine call) that takes typed input events (open,
+submit, cancel, tick, request a step, step result, step failed, adopt) and returns typed plans,
+completions and decision records. Plans and results mirror ABI v3 field for field. Inputs and
+decisions are two sealed hash chains; replay of the input log reproduces the decision log byte
+for byte. Four decision points (admission, eviction, how much each sequence takes, preemption)
+sit behind a typed policy interface with one implementation, the source's rules ("fcfs-lazy-lru"
+version 1), whose digest is in every receipt. 10,245 lines including tests. Dependencies: om-ir
+and sha2. The depth-2 loop is not built (PR-SCHED-1); the B4 and M6 flags of the source are not
+carried.
+
+Gate, run by the reviewer on the tree merged with main (Linux x86-64):
+  cargo fmt --all --check: clean.  cargo clippy --workspace --all-targets -- -D warnings: clean.
+  cargo test --workspace: 706 passed, 0 failed, 15 ignored.
+Scan of the source for unsafe, todo!, unimplemented!, serde, clock reads and hash-ordered
+containers: none.
+Reviewer's own mutants (applied, run, restored): the pool bound at submit loosened by one page is
+caught by f2_the_bound_is_exact_and_a_request_at_the_bound_completes; the queue bound loosened by
+one is caught by f6_a_full_queue_refuses_with_typed_backpressure.
+Not re-run by the reviewer: the builder's 23 mutants and the ten-run loop. No reviewer probe
+program was written for this crate; the checks above and the builder's randomized interleaving
+test inside the gate are what the acceptance rests on.
+
+Findings of the intake audit, as closed in the core: F2 (a request that cannot fit the pool is
+refused at submit), F3 and F4 (results are validated whole, then applied; one sequence's status
+ends only that sequence), F5 (cancel for waiting, running and in-flight requests), F6 (a bounded
+queue and deadlines in caller ticks), F7, F9 and F10 (arrival order and every decision are
+records), F12, F17. Belonging to the driver, not yet built: the single task that died on any
+error (F1), the mapping of engine errors, the ingress channel, cancel on a dropped stream.
+Not addressed and stated: the per-step copy of the block table (F20, the S7 candidate), the
+thrash guard (F14, counted only), the typed context trie (F8, not carried).
+Source tests: 28 of 47 scheduler tests ported with their assertions, 19 dropped because they
+exercise flags that do not cross or are printouts; the 5 determinism tests ported with reference
+values computed independently. The scripted step results in the tests are inputs to a pure state
+machine and are not engine evidence.
+One real defect found and fixed by the builder during the work: the decision decoder read 44
+bytes per eviction victim where the encoder writes 43.
+Owed: the driver (the engine binding now exists in om-engine-sys), then the regulator attached
+to the four decision points in shadow mode.
