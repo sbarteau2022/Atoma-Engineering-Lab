@@ -1,0 +1,67 @@
+P2-20 — Intake stages I1 to I4: row-sharing quantized matmul, and K-E2
+
+Record: IR-A-QMV-01.
+Component: `native/rt/rt_qmv_rows.cpp`, `rt_qmv_rows.h`, `tests/probe_row_invariance.cpp`, `scripts/bench/row_invariance.sh`.
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55.
+Copies: `sandbox/qmv-rows/`, hashes in `MANIFEST.sha256`, each byte-equal to that commit.
+MLX read for K-E2: tag v0.32.5, commit cfc675e9e59cb6ee29a647cf8fe87ef844eff879, file `mlx/backend/metal/kernels/quantized.h` and `mlx/backend/metal/quantized.cpp`. The installed mlx 0.32.5 header (`baselines/mlx-lm`) and the tag file are the same bytes, SHA-256 3bcdd29bb52f35d1a3cbc6caebda990ba3033e5448e3e7ccb5e25c028ba4cbea.
+Audited 2026-12-13 by reading. Nothing in this packet was compiled as a kernel, and nothing was timed. The device name below is one Metal query, not a matmul.
+
+Labels: READ is the line. DERIVED follows from those lines without a run. HYPOTHESIS is not established here.
+
+## 0. What this is
+
+A straight-line copy of MLX `qmv_fast` for bits 4 and group 64, with MR rows sharing one weight, scale and bias load per K-block of 512. Each row keeps its own accumulators. The header says each row is bitwise equal to the M=1 `mx::quantized_matmul` result, and that the kernel is not wired into the engine (`rt_qmv_rows.h` lines 3–7). That equality is the probe's gate. The probe was not run.
+
+## 1. Structure
+
+Shapes and types, READ (`rt_qmv_rows.cpp` 137–145): x is `[M,K]` bf16, w is `[N,K/8]` uint32, scales and biases are `[N,K/64]` bf16. The function throws `invalid_argument` naming the constraint when M is outside 1..32, K is not a multiple of 512, N is not a multiple of 8, or a dtype disagrees. That is a refusal, not a fallback.
+
+The inner step, READ (line 84): `res@@[r] += s[r] * accum + sum * b[r]`. That is form (a) of §3.4.5: scale times the integer dot, plus bias times the sum of x, per group. The `x_thread` divisions by 16, 256 and 4096 (lines 71–73) are the nibble unpack written out for bits 4. They are the MLX packing, not a second algorithm.
+
+Reduction, READ (lines 95–97): `simd_sum` then one lane stores bf16. Rows do not share an accumulator.
+
+Launch, READ (lines 146–154): `RT_QMV_MR` is read with `getenv` on every call, `atoi`, clamped to 1..32, default cap 4. `mr` is the largest power of two at most `min(M, cap)`. Grid is `{64, N/8, tiles}` with `tiles = ceil(M / mr)`.
+
+## 2. Findings
+
+F1. The row cap is an environment variable, not a function of (band, request), and it is not written into a receipt. READ line 147. A process that changes `RT_QMV_MR` between calls changes the kernel that runs. K-R3. [READ]
+
+F2. The first use of an `mr` compiles the Metal string into a function-local static map (lines 122–130). The map is process-global, not per device, and nothing clears it. A new `mr` compiles during the call that first needs it. K-R4. [READ]
+
+F3. Bad shapes throw, with the constraint in the message (lines 137–145). The file is not wired (header line 7). The missing registry entry is K-R6 at the system level. It is not a silent path inside this file. [READ]
+
+The probe `probe_row_invariance.cpp` also calls `paged_sdpa_rows`. It is copied only here, because P2-20 names the tests. P2-33 cites this path and does not take a second copy. `row_invariance.sh` is a measurement: it takes a GPU lock and writes a results file. It was not run. Running it is K-E4, which is P2-36, after this intake is certified. The source tree's own claim that the probe passed is INHERITED and is not a result of this audit.
+
+## 3. K-E2 — is the affine scale already factored?
+
+Form (a) is `x·w = scale * (x·q) + bias * sum(x)` per group of 64.
+
+This machine, read from the default Metal device on 2026-12-13: `device=Apple M1`, `architecture=applegpu_g13g`. MLX parses the generation from that string (`device.cpp` 691–697): the tens digit is `arch_[size-3]` and the ones digit is `arch_[size-2]`. For `applegpu_g13g` those characters are `1` and `3`, so the generation is 13. The last character is `g`. [READ of the device, and READ of the parser]
+
+Where form (a) is the return, READ of `quantized.h`:
+- `qdot` returns `scale * accum + sum * bias` (line 333).
+- `qdot_safe` returns the same expression (line 449).
+- The same two returns are in `quantized_nax.h` at lines 336 and 452. `qmv` and `qmv_fast` call `qdot`.
+
+Where it is not, READ:
+- `qouter` applies the scale to the weight per element: `x * (scale * w[i] + bias)` (line 550). `qvm` uses `qouter`.
+- `qmv_wide` dequantizes the group and then dots: `dequantize` at line 1179, `acc += x * w_dq[i]` at line 1186.
+- `affine_qmv_mma` applies the scale to the unpacked weight before the matrix instruction: `fma(float(v.x), sc[t], bs[t])` into the A fragment, then `Frag::mma` (lines 2078–2083). Sum(x) is not factored out.
+
+Which path this machine takes, READ of `quantized.cpp`:
+- `use_qmv_wide` is false for mode `affine` unless the generation is at least 15 (lines 545–546). Generation 13 does not take `qmv_wide` for affine.
+- `qmv_fast` is selected when `K % qmv_fast_k_alignment(bits) == 0` (line 487). For bits 4, `get_pack_factor(4, 32)` is `32/4 = 8` (`quantized.h` 17–19), and the alignment is `8 * 2 * 32 = 512` (`quantized.cpp` 149–152).
+- `dispatch_qmm_t` sends M up to 16 to `qmv_mma` only when `use_qmv_mma` is true (lines 2226–2229). For affine, not NAX, not an Ultra, generation below 15, the minimum rows is 3 (lines 651–654). So M=1 and M=2 stay on `dispatch_qmv`, and on this machine that is `qmv_fast` when K is a multiple of 512, which is form (a).
+- `use_qmv_mma` also requires `K % 128 == 0`, N and K at least 512, `N % 16 == 0`, and `N*K >= 2^21` on a generation below 15 (lines 658 and 684–686). A 1024 by 1024 product is `2^20` and misses that gate, so it stays on `qmv_fast` even for M at least 3. A layer that passes the gate takes `affine_qmv_mma` and is not form (a).
+- When M reaches `get_qmv_batch_limit`, the path is `qmm` or `qmm_splitk` (lines 2241–2254). On generation at least 13, last character not `d`, both dimensions at most 2048, that limit is 14 (lines 108–120). Whether `qmm` factors the scale was not read. The one-row answer does not depend on it.
+
+`quantized_matmul` defaults `transpose` to true and `mode` to `"affine"` (`ops.h` 1609–1617). Those defaults are what the dispatch above assumes. The call sites inside mlx-lm were not read. [READ of the default; the call sites are not a finding]
+
+`qmv_rows` copies the factored `qmv_fast` body and keeps it up to M=32 (`rt_qmv_rows.cpp` line 84). That is the path that stays on form (a) past the row where MLX would switch to `affine_qmv_mma`.
+
+## 4. Language
+
+The kernel body stays Metal. It uses `simd_sum` and a threadgroup layout that has to match `qmv_fast` if the bitwise comparison is to mean anything. The host launcher stays C++20 next to MLX. The choice of MR belongs in the typed registry (P2-34), as a function of the band, so it stops being an environment variable. Rewriting the matmul in Rust would drop the reduction order the probe treats as the reference.
+
+I5 to I9 are open. No kernel was registered. No timing was taken.
