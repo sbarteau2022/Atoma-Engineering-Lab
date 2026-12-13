@@ -1,0 +1,46 @@
+R15 CHECK OF THE HARNESS INTAKE (record IR-C-HAR-01), BY THE CERTIFIER, NOT THE AUTHOR OF THE AUDITS
+The certifier wrote none of the audited text and does not edit it. Parts are added as slices arrive.
+
+PART 1  2026-12-13  P5-01 slice (b) and P5-02: ACCEPTED
+Files: evidence/intake/harness/AUDIT-lanes-missions.txt (430 lines, 28 findings, 4 clean checks, the
+probe program in its Appendix A), evidence/intake/harness/ELLE_SURVEY.txt (542 lines).
+
+What was checked.
+1  Sources pinned: research-grade-harness at 3a2ceca9f1, Elle at 7cd7236caa; both clones are at those
+   commits on the reviewing host.
+2  Twelve citations chosen across both files, each read against the source at the cited line; twelve
+   of twelve say what the audit says they say:
+   receipt.rs:63 (parse_prior_receipt_text) and :104 (outcome "PASS" built by the parser);
+   mission.rs:113-134 (a prior entry sets PacketStatus::Passed before the engine runs, and the id is
+   pushed into report.passed afterwards); engine.rs:246 ("ESCALATE"), :334 ("FAIL"), :417-424 ("PASS"
+   with evidence_hash a formatted sentence); engine.rs:45-58 (all_pass starts true, so zero judges
+   pass); lanes.rs:46 and :66 (both lanes are declared placeholders by their own comments);
+   Elle harness-dhng kappa.rs:160-176 (kappa_of returns 0.0, validated_kappa returns Ok(1.0));
+   harness-core checkpoint.rs:327 (unsafe fcntl) and :395-398 (resume builds a new state machine);
+   harness-tools registry.rs:275 (grammar built from HashMap key order); harness-server lib.rs:1.
+3  The audit separates what was read, what was derived and what was executed, and it reports the
+   source's own test run as it was: 68 passed, 1 failed, 3 ignored, the failure being an input that
+   lies outside the copied directory. Nothing in the sandbox was edited to make it pass.
+4  No workspace code, no ONE_MIND edit, no file named after a packet or a session. The words the
+   submission checklist searches for occur only inside quotations of the source, with file and line.
+5  Gate on the builder's branch and again on main after the merge: fmt clean, clippy -D warnings
+   clean, 122 workspace tests.
+
+Not checked: the probe runs P0 to P8 were not executed again by the certifier; the citations they
+rest on were read and are consistent with the stated outcomes. The Seatbelt paths of harness-tools
+need macOS.
+
+What the two files settle for the rebuild (the certifier's reading, to be carried into P5-04, P5-05):
+- G-HAR-1 is NOT met by the source. Its fail-closed property holds on the two local entry points
+  only. A prior-receipt file with hand-written PASS lines is accepted with no authentication, and
+  the receipt's outcome is a String any caller can build. The rebuild needs an outcome type whose
+  PASS can be constructed only by the executor path, and a resume that verifies a chained,
+  digest-bound receipt, never a token.
+- G-HAR-2 is NOT met. A receipt holds no output digest, no plan digest and no judge definitions,
+  the receipt log is not chained, and no function re-executes and compares.
+- From Elle: nothing is ported as code. The budget and validated-checkpoint designs of harness-core
+  and the path jail of harness-tools are the parts worth rebuilding; harness-dhng goes to the
+  geometry intake, harness-crypto and harness-server are left.
+
+Dependency: both files cite sandbox/harness/, which reaches main with slice (a). Until then the
+citations resolve against the source commit.

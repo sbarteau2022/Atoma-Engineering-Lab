@@ -46,5 +46,6 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | Tokenizer | [tokenizer-R15.txt](evidence/review/tokenizer-R15.txt) | Not accepted; kept in the sandbox as a parity reference. The design that replaces it is plan section 3.4.6. |
 | Typed vocabulary and transducer (first submission) | [transducer-R15.txt](evidence/review/transducer-R15.txt) | Not accepted and reverted: placeholder code, wrong ids, the real tokenizer file refused. The file lists what a resubmission must show. |
 | M1 measurements (bandwidth, Metal 4.1 probe, discovery parity, weights digests) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | The protocol was reviewed before the run; the run and its evidence were checked afterwards: sound. |
+| Harness intake (research-grade harness, Elle survey) | [harness-intake-R15.txt](evidence/review/harness-intake-R15.txt) | Lanes and missions audit and the Elle survey accepted. The source meets neither G-HAR-1 nor G-HAR-2, so the engine and receipts are rebuilt, not ported. Other slices still to come. |
 
 Where each kind of file goes is in section 3.3 of the plan.
