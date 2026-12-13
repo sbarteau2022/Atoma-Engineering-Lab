@@ -58,3 +58,9 @@ WHAT THE REVIEW ADDS FOR THE NEXT STAGE
   kernel selection moves to Rust first with MLX kept as a named backend; the audit recommends it and
   section 3.4.5 (K-R1, K-R3) already requires it.
 - I5 (deepdive) is already covered by FRONTIER.md A-KERN and A-ATTN; I6 (novelty decision) is next.
+
+ADDENDUM, 2026-12-13
+C1 to C7 were applied to AUDIT.md by the reviewer on the owner's instruction ("just take care of the
+7 corrections to the mlx executor audit"), each checked against the sandboxed source; AUDIT.md section
+12 lists them. This sets aside, for those passages only, the rule that the reviewer does not edit the
+reviewed text: the corrected passages have no independent review.

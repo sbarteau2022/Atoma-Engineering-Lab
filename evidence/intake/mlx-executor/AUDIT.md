@@ -12,8 +12,9 @@ This is the component that would close `H-KERNEL-01` (§8.6) for dense and
 MoE models and is the file that unlocks our own throughput number.
 
 Audited 2026-12-13 in a cloud session (reading only; no compile, no run, no
-measurement). The component requires macOS 13+ / MLX 0.32.5 and cannot be
-built on the cloud host. The author of this audit is the same agent that writes
+measurement). The component needs MLX and Metal and cannot be
+built on the cloud host (the sandboxed files state no minimum macOS version;
+the MLX version question is in §8). The author of this audit is the same agent that writes
 the eventual refactor, so R15 independent review is owed for every line
 below (packet P2-17 style).
 
@@ -82,25 +83,27 @@ failure hard to act on; **S3** hygiene. Disposition: **OPEN** (carried to the
 refactor), **FIXED** (in this audit, none — audit only), **ACCEPTED** (with
 reason).
 
+Each finding carries its label from §0 at the start of its text.
+
 | # | Sev | Disp | Finding |
 |---|---|---|---|
-| F1 | S1 | OPEN | `MlxModelExecutor` has no tests at all. Only `MlxExecutor` (hashed toy) is covered by `test_mlx_executor.cpp` (`run_mlx_tests.sh`). The real loader, shape-dependent branches, writeback paths and the 3 custom kernels have no parity receipt against the reference executor or against mlx-lm. Blocks `H-KERNEL-01` closure. |
-| F2 | S1 | OPEN | A full MLX lazy graph is rebuilt on **every** `run_seq` call and evaluated once (`mx::eval(outs)`, line 958), even though the weights and the compiled subgraphs are already resident. Violates K-R4 by construction ("zero graph builds in a 1,000-step replay"). `profile_` + `rt_count_graph_nodes` (lines 36-61, 942-957) exists only to count this, which is itself an admission of the cost. |
-| F3 | S1 | OPEN | Kernel choice is a function of transient shape and environment, not of (band, request). See §5 table (`foscar_layer`, `s1_layer`, `s1v_layer`, `paged_dec`, `moe_decode`, host-writeback gate). Violates K-R3. None of these choices is written into a step receipt as a kernel id; the only record is a profile line on stderr (line 1211). |
-| F4 | S1 | OPEN | No refusal for an unsupported band. When `paged_sdpa_select` returns `kUnsupported`, the code silently calls `paged_sdpa_grouped` (line 713); when foscar is unavailable it falls to S1/gather; when host writeback is ineligible it falls to the graph `slice_update` path. Violates K-R6. |
-| F5 | S1 | OPEN | `execute()` catches `Failure` and `std::exception` (lines 1544-1554) and stores only `so.status`, discarding `e.status`'s message and the std::exception text. A step that dies inside the real-weight executor surfaces as a bare status, as in engine-core F1 before it was fixed. |
-| F6 | S2 | OPEN | Silent tensor skipping in `load()` (lines 335-339): names not starting with `prefix_` (vision tower), names containing `"mtp."` and (by construction) any non-prefixed tower are dropped with no log. For a loader that claims "Fail closed: every tensor the forward reads exists" (line 414), the inverse — tensors present but ignored — is invisible. |
-| F7 | S2 | OPEN | HF layout is detected by scanning for a `conv1d.weight` whose last dim != 1 (lines 343-345) and that tensor is rewritten in place via `mx::swapaxes` (line 350), with `+1` added to five "shifted" norm families (lines 356-361). The detection is a heuristic on one tensor's shape; a checkpoint whose conv weight is already `[cd, K, 1]` is silently treated as the non-HF layout, flipping norm semantics. |
-| F8 | S2 | OPEN | FOSCAR decode is an opt-in mode gated by an env string (`RT_MLX_KV_MODE=foscar_qdot`, line 1519) and requires `D <= 256 && (D % 8) == 0` (line 858). FOSCAR slots are resized lazily against `pages.page_count()` on the first run where `foscar_kv_.size() != layout_.slots.size()` (lines 796-811), and `foscar_ready_` is set `(ctx == 0)` (line 810). On a continuing (ctx > 0) first request foscar is disabled until a zero-ctx prefill primes it — ordering-dependent, undocumented readiness, no error. |
-| F9 | S2 | OPEN | `use_paged_verify_` defaults to false (line 1515); S1V is reachable only with `RT_MLX_PAGED_VERIFY=1` **and** `RT_MLX_PAGED_METAL=1` (amendment A2). A request with L in [5, 16] that would benefit is, by default, routed to the gather path. The default is a tuning knob reachable only by env, not a registered band. |
-| F10 | S2 | OPEN | Host writeback is disabled by an env flag with no observable consequence stamp except `host_wb_flags` printed only when `profile_` (line 1211) and `RT_MLX_PROFILE=1`. A call with `RT_HOST_WRITEBACK_OFF` set produces a different GPU graph with no entry in the step receipt; replay of the same request with/without the flag is not bit-identical at the graph level. |
-| F11 | S2 | OPEN | `profile_` is read once in a member initialiser (line 1505) from `getenv`; `RT_MLX_PROFILE` set after construction is ignored. Inconsistent with FFD/other knobs that are also init-time; harmless but undocumented. |
-| F12 | S3 | OPEN | `moe()` mixes a fast path (`moe_decode`, line 608, 924) with a general path that sorts when `L * k >= 64` (line 617). The sort threshold is a transient-shape choice that changes the reduction order and the number of MLX primitives; both paths are asserted value-identical but only by comment (line 578). No test named in the source. |
-| F13 | S3 | OPEN | `c_moe_comb_` is compiled with `mx::compile(..., false)` (line 1271) while every other subgraph passes `true`; the reason is not stated and the compile-caching behaviour differs. |
-| F14 | S3 | OPEN | Topology facts are re-derived per request: `arch_` (line 1507), `gd_rms_eps_`, and the `index_consts_` cache key includes every dimension (lines 556-575), so a new shape allocates and `mx::eval`s a new constant array at line 571. |
-| F15 | S3 | OPEN | Custom Metal kernels (`c_kv_pack_int4_`, `c_foscar_qdot_splitk_`, `c_foscar_reduce_`) are built in `init_compiled()` with inlined MSL source strings (lines 1288-1496) and are compiled by MLX on first use, not at construction; plus they depend on a fixed `D / 8` word width (line 1319, 1326) which assumes 4-bit packing and `D` divisible by 8. |
+| F1 | S1 | OPEN | **[READ (sandbox) and INHERITED (source gates)]** `MlxModelExecutor` has no unit test and no test in this sandbox: nothing under `native/rt/tests` names it, and only `MlxExecutor` (hashed toy) is covered by `test_mlx_executor.cpp` (`run_mlx_tests.sh`). The source does drive it end to end through the Rust gate programs `rt_s1_gates.rs`, `rt_b1_gates.rs`, `rt_moe_gates.rs` and `rt_v3_gates.rs`, with admitted gates under `evidence/rt-s1-opt` and `evidence/rt-b2` (the comment at line 1516 cites U-BIT, E-ID and H-S1b as passed). Those gates are INHERITED: not sandboxed, not reproduced here. They are the parity reference for I8. Until they are reproduced, the loader, the shape-dependent branches, the writeback paths and the 3 custom kernels have no parity receipt in this repository. Blocks `H-KERNEL-01` closure. |
+| F2 | S1 | OPEN | **[READ]** A full MLX lazy graph is rebuilt on **every** `run_seq` call and evaluated once (`mx::eval(outs)`, line 958), even though the weights and the compiled subgraphs are already resident. Violates K-R4 by construction ("zero graph builds in a 1,000-step replay"). `profile_` + `rt_count_graph_nodes` (lines 36-61, 942-957) exists only to count this, which is itself an admission of the cost. |
+| F3 | S1 | OPEN | **[READ]** Kernel choice is a function of transient shape and environment, not of (band, request). See §5 table (`foscar_layer`, `s1_layer`, `s1v_layer`, `paged_dec`, `moe_decode`, host-writeback gate). Violates K-R3. None of these choices is written into a step receipt as a kernel id; the only record is a profile line on stderr (line 1211). |
+| F4 | S1 | OPEN | **[READ]** No refusal for an unsupported band. When `paged_sdpa_select` returns `kUnsupported`, the code silently calls `paged_sdpa_grouped` (line 713); when foscar is unavailable it falls to S1/gather; when host writeback is ineligible it falls to the graph `slice_update` path. Violates K-R6. |
+| F5 | S1 | OPEN | **[READ]** `execute()` catches `Failure` and `std::exception` (lines 1544-1554) and stores only `so.status`, discarding `e.status`'s message and the std::exception text. A step that dies inside the real-weight executor surfaces as a bare status, as in engine-core F1 before it was fixed. |
+| F6 | S2 | OPEN | **[READ]** Silent tensor skipping in `load()` (lines 335-339): names not starting with `prefix_` (vision tower), names containing `"mtp."` and (by construction) any non-prefixed tower are dropped with no log. For a loader that claims "Fail closed: every tensor the forward reads exists" (line 414), the inverse — tensors present but ignored — is invisible. |
+| F7 | S2 | OPEN | **[READ; the consequence in the last sentence is DERIVED]** HF layout is detected by scanning for a `conv1d.weight` whose last dim != 1 (lines 343-345) and that tensor is rewritten in place via `mx::swapaxes` (line 350), with `+1` added to five "shifted" norm families (lines 356-361). The detection is a heuristic on one tensor's shape; a checkpoint whose conv weight is already `[cd, K, 1]` is silently treated as the non-HF layout, flipping norm semantics. |
+| F8 | S2 | OPEN | **[READ; the readiness consequence in the last sentence is DERIVED]** FOSCAR decode is an opt-in mode gated by an env string (`RT_MLX_KV_MODE=foscar_qdot`, line 1519) and requires `D <= 256 && (D % 8) == 0` (line 858). FOSCAR slots are resized lazily against `pages.page_count()` on the first run where `foscar_kv_.size() != layout_.slots.size()` (lines 796-811), and `foscar_ready_` is set `(ctx == 0)` (line 810). On a continuing (ctx > 0) first request foscar is disabled until a zero-ctx prefill primes it — ordering-dependent, undocumented readiness, no error. |
+| F9 | S2 | OPEN | **[READ]** `use_paged_verify_` defaults to false (line 1515); S1V is reachable only with `RT_MLX_PAGED_VERIFY=1` **and** `RT_MLX_PAGED_METAL=1` (amendment A2). A request with L in [5, 16] that would benefit is, by default, routed to the gather path. The default is a tuning knob reachable only by env, not a registered band. |
+| F10 | S2 | OPEN | **[READ]** Host writeback is disabled by an env flag with no observable consequence stamp except `host_wb_flags` printed only when `profile_` (line 1211) and `RT_MLX_PROFILE=1`. A call with `RT_HOST_WRITEBACK_OFF` set produces a different GPU graph with no entry in the step receipt; replay of the same request with/without the flag is not bit-identical at the graph level. |
+| F11 | S2 | OPEN | **[READ]** `profile_` is read once in a member initialiser (line 1505) from `getenv`; `RT_MLX_PROFILE` set after construction is ignored. Inconsistent with FFD/other knobs that are also init-time; harmless but undocumented. |
+| F12 | S3 | `RT_MLX_KV_MODE=foscar_qdot` set, and a layer fails `D <= 256 && D % 8 == 0` or FOSCAR is not ready | FOSCAR int4 split-K (the opt-in) | S1 paged / gather path | 1519, 812, 858, 681 | **No** |
+| F13 | S3 | OPEN | **[READ]** `c_moe_comb_` is compiled with `mx::compile(..., false)` (line 1271) while every other subgraph passes `true`; the reason is not stated and the compile-caching behaviour differs. |
+| F14 | S3 | OPEN | **[READ]** Topology facts are re-derived per request: `arch_` (line 1507), `gd_rms_eps_`, and the `index_consts_` cache key includes every dimension (lines 556-575), so a new shape allocates and `mx::eval`s a new constant array at line 571. |
+| F15 | S3 | OPEN | **[READ]** Custom Metal kernels (`c_kv_pack_int4_`, `c_foscar_qdot_splitk_`, `c_foscar_reduce_`) are built in `init_compiled()` with inlined MSL source strings (lines 1288-1496) and are compiled by MLX on first use, not at construction; plus they depend on a fixed `D / 8` word width (line 1319, 1326) which assumes 4-bit packing and `D` divisible by 8. |
 
-Code audit totals: 15 findings, 14 OPEN, 0 FIXED, 1 ACCEPTED-with-reason
+Code audit totals: 15 findings, 15 OPEN, 0 FIXED, 0 ACCEPTED
 (F6/F7 may be accepted as intentional vision-tower/MTP scoping at I6, but that
 decision is not in this audit). No source code was changed.
 
@@ -211,7 +214,7 @@ unless marked (small) = `rt_mlx_executor.cpp`.
 
 | Site | Line | What it does |
 |---|---|---|
-| `mx::load_safetensors` per shard | 329 | Eager file load into `t_`; CPU stream. |
+| `mx::load_safetensors` per shard | 330 | Eager file load into `t_`; CPU stream. |
 | `mx::eval(pending)` weight batches | 368, 372 | Evaluates converted weights in batches of 256 during `load()`. Size of weight set is input-dependent; not a per-step cost, but it is a build before serving. |
 | `mx::swapaxes`, `mx::astype`, `mx::add(..., 1.0f)` | 350-361 | Layout/quant fixes materialised only via the evals above. |
 | `index_const` cache miss | 571 (`mx::eval(a)`) | New constant array allocated and evaluated when a shape is first seen; shape string is the cache key (lines 558-560). |
@@ -235,7 +238,7 @@ unless marked (small) = `rt_mlx_executor.cpp`.
 
 ### 5.3 Per-step dispatch amplifiers (not graph builds, but `mx::eval` triggers)
 
-- Every op in `run_seq` is an MLX lazy op on stream `*s_`; the count reported by `rt_count_graph_nodes` (47) is an upper bound on GPU dispatches for the step. The audit counts 8 `mx::compile` subgraphs that fuse some elementwise ops, but linear attention, MoE gather-qmm and SDPA are **not** fused into the compiled subgraphs (lines 524-526 call `mx::quantized_matmul`/`mx::fast::rms_norm` directly).
+- Every op in `run_seq` is an MLX lazy op on stream `*s_`; the count reported by `rt_count_graph_nodes` (printed only under `profile_`, line 947; no value was recorded for this audit, which ran nothing) is an upper bound on GPU dispatches for the step. The audit counts 8 `mx::compile` subgraphs that fuse some elementwise ops, but linear attention, MoE gather-qmm and SDPA are **not** fused into the compiled subgraphs (lines 524-526 call `mx::quantized_matmul`/`mx::fast::rms_norm` directly).
 - `c_moe_comb_` and `c_moe_tail_` are the only reductions folded into compiled closures; `gated_delta_update` (758) and `paged_sdpa` (712, 713) are black-box kernels.
 
 ### 5.4 Conclusion on lazy builds
@@ -254,12 +257,16 @@ K-R4 ("zero compiles and zero graph builds in a 1,000-step replay") is **unmet**
 | S6 | `use_paged_verify_ == false` (default) | S1V verify path (L 5-16) | gather or S1 vector path | 863-865 | **No** — env opt-in |
 | S7 | `RT_MOE_GENERAL` set | `moe_decode` fast path (L==1) | general `moe` with optional sort | 608, 924 | **No** |
 | S8 | tensor name not prefixed by `prefix_` or contains `mtp.` in `load()` | checked at `check_tensors` | silent skip | 336-337 | **No** |
-| S9 | `cfg_.moe_shared_intermediate == 0` | shared expert branch skipped | routed-only MoE | 593-601, 633-637 | design-gated; not a fallback per se |
-| S10 | `cfg_.attn_output_gate`, `attn_qk_norm` | optional branches | different graph shape | 656-669 | design-gated |
 | S11 | `kv_mode_foscar_qdot_ && foscar_kv_.size() != layout_.slots.size()` | reuse slots | reallocate + `mx::zeros` | 796-811 | **No** |
 | S12 | `ffd_delta_ > 0` (`RT_MLX_FFD_DELTA`) | full score loop | skips sub-threshold splits (line 1421 `continue`) | 1421 | **No** — heuristic with no refusal; a regulated trim, per §3.4.5 item 4 |
 | S13 | `host_wb_kv` type gate: requires `o.k.dtype()==bfloat16 && o.v.dtype()==bfloat16` (line 1017) | host writeback | graph writeback | 1016-1017 | **No** |
 | S14 | bf16 pool assumption in host writeback: `rt_scatter_kv_rows` copy path for `uint16_t` vs `float` (lines 88-97) | bit copy if `sd==1` | elementwise convert | 88-97 | **No** |
+
+Twelve silent fallbacks: S1 to S8 and S11 to S14. The numbers S9 and S10 are
+not used in the table. They named two design switches, which are not
+fallbacks: `cfg_.moe_shared_intermediate == 0` skips the shared-expert branch
+(lines 593-601, 633-637), and `cfg_.attn_output_gate` / `attn_qk_norm` select
+optional branches (lines 656-669).
 
 Also worth noting: `moe_decode` is chosen automatically whenever `x.shape(1) == 1` (line 608), and the MoE sort is chosen when `L * k >= 64` (line 617) — both are silent, shape-driven dataflow changes with no profile bit (only `attn_*` counters are printed, line 1212-1214).
 
@@ -312,10 +319,10 @@ appear under `RT_MLX_PROFILE=1`. **K-R3 is unmet.**
 
 ## 9. §4.6 record row (proposed text)
 
-Add one row to the §4.6 table once I1-I4 are reviewed. Suggested text:
+The row is filed in ONE_MIND.md §4.6; the plan's copy is the one that counts. As filed:
 
 ```
-| IR-A-MLX-01 | MLX model executor (real-weight): rt_mlx_model_executor.cpp/.h, rt_mlx_executor.cpp/.h, rt_paged_sdpa.* (shared with S1 intake), custom MSL kernels; Rust-TS-Tokio-Inference-Engine @ e2ef7dc524. A-MLX, A-ATTN, A-KERN | 2026-12-13, sandbox/mlx-executor/MANIFEST.sha256 | 2026-12-13, evidence/intake/mlx-executor/p2-21.md (F1-F15) | 2026-12-13, same file §3 (contract, residency, determinism, coupling) | 2026-12-13, same file §4 (C++20 + MLX + MSL; registry/bands in Rust) | (I5 cloud) | (I6 pending) | - | - | open: R15; K-E2 unresolved (P2-20); K-E3/E4/E5/E6 not run |
+| IR-A-MLX-01 | MLX model executor (real-weight): rt_mlx_model_executor.cpp/.h, rt_mlx_executor.cpp/.h (4 files; rt_paged_sdpa.* is not in this sandbox); Rust-TS-Tokio-Inference-Engine @ e2ef7dc524. A-MLX, A-ATTN, A-KERN | 2026-12-13, sandbox/mlx-executor/MANIFEST.sha256 | 2026-12-13, evidence/intake/mlx-executor/AUDIT.md (F1-F15) | 2026-12-13, same file §3 (contract, residency, determinism, coupling) | 2026-12-13, same file §4 (C++20 + MLX + MSL; registry/bands in Rust) | (I5 cloud) | (I6 pending) | - | - | open: K-E2 unresolved (P2-20); K-E3/E4/E5/E6 not run |
 ```
 
 Stages I5-I9 are not in scope for P2-21; I5 needs the cloud deepdive, I6 the
@@ -355,3 +362,21 @@ I8 parity, I9 certification. Nothing here closes a gate.
 *Audit read by an agent session, 2026-12-13, from the pinned commit; no
 compilation, no execution, no measurement performed. R15 independent review
 owed.*
+
+## 12. Corrections applied after review
+
+2026-12-13. The seven corrections of `evidence/review/mlx-executor-R15.txt`
+(C1 to C7) were applied to this file by the reviewer, on the owner's
+instruction, each checked against the sandboxed source first. So the
+corrected passages are the reviewer's text and are not independently reviewed.
+
+- C1: the figure 47 for `rt_count_graph_nodes` removed (§5.3); it had no source.
+- C2: F1 reworded: no unit test and none in the sandbox; the source's
+  end-to-end gate programs exist and are INHERITED.
+- C3: totals now 15 OPEN, matching the table.
+- C4: every finding carries a label; F7 and F8 mark their DERIVED part.
+- C5: row S3 put the right way round with its lines (the cited "701-699" was
+  not a range); S9 and S10 moved out of the table; twelve silent fallbacks.
+- C6: "macOS 13+" removed (uncited); the safetensors load is line 330.
+- C7: the §9 row lists the four sandboxed files and this file's path.
+
