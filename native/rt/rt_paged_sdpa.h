@@ -1,11 +1,18 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_paged_sdpa.h.
+// Intake IR-A-PAGED-01 (ONE_MIND.md 4.6).
+//
 // S1 paged decode attention: MLX's vector SDPA kernels (MLX 0.32.5,
 // kernels/sdpa_vector.h: sdpa_vector, sdpa_vector_2pass_1, sdpa_vector_2pass_2)
 // ported as mx::fast::metal_kernel custom kernels whose only change is the
 // K/V address function: keys [0, ctx) come from the paged pool through the
-// block table, keys [ctx, ctx+L) from this step's new K/V.
+// block table, keys [ctx, ctx + n_new) from this step's new K/V.
 //
-// Design: docs/RT_S1_PAGED_DECODE_DESIGN.md. Gates: docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md.
-// Evidence label: PROPOSED until U-BIT passes.
+// Refactored under IR-A-PAGED-01:
+//   - Zero environment variable reads; ablation branch stripped from the Metal shader.
+//   - Block count and row-sharing parameters are typed arguments.
+//   - Every unsupported shape, dtype (including new_v, audit F1), zero page_tokens
+//     (audit S1), or arch block-count transition (audit F2) is refused by name.
+//   - Lossless only (Q12): no grouped verify path, no int4 K/V, no trim path.
 #pragma once
 
 #include <cstdint>
@@ -17,51 +24,60 @@ namespace rt {
 
 struct PagedSdpaSelect {
     enum Kind { kVector1Pass, kVector2Pass, kUnsupported } kind = kUnsupported;
-    int blocks = 0;  // 2-pass only
+    int blocks = 0;       // 2-pass only (positive multiple of 32)
+    std::string refusal;  // non-empty when kind == kUnsupported
 };
 
-// Mirrors MLX eval_gpu kernel and `blocks` selection for the vector path
-// (q_len <= 8 and q_len * gqa <= 32, no mask, no sinks, no window). `arch` is
-// mx::metal::device_info()["architecture"]. The `_gqa` 2-pass variant is
-// reported as unsupported (its HPT selection is not visible in the header);
-// callers fall back to the gather path.
+// Mirrors MLX eval_gpu kernel and default `blocks` selection for the vector path
+// (1 <= L <= 8 and L * gqa <= 32, D in {64, 96, 128, 256}, no mask, no sinks,
+// no window). `arch` is mx::metal::device_info()["architecture"].
+// Reads no environment variables. On any unsupported shape, returns
+// kind == kUnsupported with `refusal` naming the offending constraint.
 PagedSdpaSelect paged_sdpa_select(const std::string& arch, int N, int Hq, int Hkv, int L, int D);
 
+// Same shape validation as paged_sdpa_select, with an explicit typed `blocks`
+// count for the 2-pass vector kernel.
+// Requires `blocks > 0 && blocks % 32 == 0` (no silent rounding) and a shape
+// eligible for the 2-pass vector kernel. Refuses by name in `refusal` otherwise.
+PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int N, int Hq, int Hkv,
+                                              int L, int D, int blocks);
+
 struct PagedKvView {
-    const mlx::core::array* pool;         // [pages, page_floats] bf16
-    const mlx::core::array* block_table;  // [num_blocks] uint32
-    uint32_t ctx;                         // cached tokens in pages
-    uint32_t page_tokens;                 // P
-    uint32_t page_floats;                 // elements per page row
-    uint32_t slot_base;                   // element offset of this layer's slot in a page
+    const mlx::core::array* pool = nullptr;         // [pages, page_floats] bf16
+    const mlx::core::array* block_table = nullptr;  // [num_blocks] uint32
+    uint32_t ctx = 0;                               // cached tokens in pages
+    uint32_t page_tokens = 0;                       // P (> 0)
+    uint32_t page_floats = 0;                       // elements per page row
+    uint32_t slot_base = 0;                         // element offset of this layer's slot in a page
 };
 
 // q: [Hq, L, D] bf16; new_k/new_v: [Hkv, n_new, D] bf16 with n_new >= L (the query rows are the
 // last L of the n_new new tokens; for S1 n_new == L). Returns [Hq, L, D] bf16.
 // Causal over the L new rows when L > 1 (MLX's vector rule). Throws
-// std::invalid_argument when sel.kind == kUnsupported or shapes disagree.
+// std::invalid_argument naming the offending field when sel.kind == kUnsupported
+// or inputs disagree.
 mlx::core::array paged_sdpa(const mlx::core::array& q, const mlx::core::array& new_k,
                             const mlx::core::array& new_v, const PagedKvView& kv, float scale,
                             const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
 
-// S1V (design §7): rows per causal group so each group is a vector-kernel shape
-// (min(8, 32 / gqa)); 0 if the head counts are invalid.
-int paged_sdpa_group_rows(int Hq, int Hkv);
+// Typed configuration for paged_sdpa_rows. No environment variables are read.
+struct PagedSdpaRowsConfig {
+    int rows_per_simdgroup = 1;    // power of two in [1, 32]
+    int tile_k = 4;                // keys prefetched per inner loop step, in [1, 8]
+    int blocks = 0;                // 0 = use paged_sdpa_select default; else positive multiple of 32
+    int max_simdgroups_per_tg = 8; // threadgroup cap in simdgroups, in [1, 32] (must be >= gqa)
+};
 
-// S1V: q [Hq, L, D] with new_k/new_v [Hkv, L, D] (the L new tokens), any L >= 1. Rows are split
-// into consecutive causal groups of paged_sdpa_group_rows rows; group [r0, r1) attends to keys
-// [0, ctx + r1) through paged_sdpa with its own MLX-mirrored selection. Returns [Hq, L, D] bf16.
-mlx::core::array paged_sdpa_grouped(const mlx::core::array& q, const mlx::core::array& new_k,
-                                    const mlx::core::array& new_v, const PagedKvView& kv, float scale,
-                                    const std::string& arch, mlx::core::StreamOrDevice s = {});
-
-// M1 row-sharing: q [Hq, M, D], new_k/new_v [Hkv, M, D] (the M new tokens), 1 <= M <= 32. One kernel pass over the
-// paged K/V serves all M rows; row r attends keys [0, ctx + r] and is bitwise equal to the M = 1 paged_sdpa call
-// (ctx + r cached tokens + 1 new token) because `blocks` is chosen from ctx alone (select at N = ctx + 1, L = 1) and
-// every row accumulates over the same split sequence. Requires that selection to be the 2-pass vector kernel
-// (throws std::invalid_argument otherwise). Not wired into the engine. Returns [Hq, M, D] bf16.
+// Row-invariant verify attention: q [Hq, M, D], new_k/new_v [Hkv, M, D] (the M new tokens),
+// 1 <= M <= 32. One kernel pass over the paged K/V serves all M rows; row r attends keys
+// [0, ctx + r] and is bitwise equal to the M = 1 paged_sdpa call (ctx + r cached tokens + 1
+// new token) with the same `blocks`.
+// When cfg.blocks == 0, verifies that paged_sdpa_select gives the same 2-pass `blocks` at
+// N = ctx + 1 and N = ctx + M (audit F2); refuses by name if an architecture's default block
+// count changes across [ctx + 1, ctx + M]. Returns [Hq, M, D] bf16.
 mlx::core::array paged_sdpa_rows(const mlx::core::array& q, const mlx::core::array& new_k,
                                  const mlx::core::array& new_v, const PagedKvView& kv, float scale,
-                                 const std::string& arch, mlx::core::StreamOrDevice s = {});
+                                 const std::string& arch, const PagedSdpaRowsConfig& cfg = {},
+                                 mlx::core::StreamOrDevice s = {});
 
 }  // namespace rt

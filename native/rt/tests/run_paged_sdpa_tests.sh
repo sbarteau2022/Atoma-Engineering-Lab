@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Builds and runs native/rt/tests/test_paged_sdpa.cpp on Apple Silicon against
+# local MLX 0.32.5 and real Qwen3.5-0.8B-8bit weights (no env vars inside kernel).
+#
+# Usage: native/rt/tests/run_paged_sdpa_tests.sh [MLX_ROOT] [MODEL_SAFETENSORS]
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+
+# Gate: zero std::getenv or MLX_SDPA_BLOCKS/RT_ROWS_* reads in rt_paged_sdpa.{h,cpp}
+if grep -nE "getenv|MLX_SDPA_BLOCKS|RT_ROWS_R|RT_ROWS_TK|RT_ROWS_ABL" native/rt/rt_paged_sdpa.h native/rt/rt_paged_sdpa.cpp; then
+    echo "FAIL: forbidden environment read found in native/rt/rt_paged_sdpa.{h,cpp}" >&2
+    exit 1
+fi
+
+MLX_ROOT="${1:-$HOME/baselines/mlx-lm/lib/python3.12/site-packages/mlx}"
+MODEL_FILE="${2:-$HOME/models/Qwen3.5-0.8B-8bit/model.safetensors}"
+OUT_DIR="${OUT_DIR:-${TMPDIR:-/tmp}/rt-tests}"
+mkdir -p "$OUT_DIR"
+
+if [ ! -f "$MLX_ROOT/include/mlx/mlx.h" ] || [ ! -f "$MLX_ROOT/lib/libmlx.dylib" ]; then
+    echo "FAIL: MLX headers/lib not found under $MLX_ROOT" >&2
+    exit 1
+fi
+if [ ! -f "$MODEL_FILE" ]; then
+    echo "FAIL: real safetensors checkpoint not found at $MODEL_FILE" >&2
+    exit 1
+fi
+
+clang++ -std=c++20 -O2 -Wall -Wextra -Werror \
+    -Inative/rt -isystem "$MLX_ROOT/include" \
+    native/rt/tests/test_paged_sdpa.cpp \
+    native/rt/rt_paged_sdpa.cpp \
+    native/rt/rt_attention_reference.cpp \
+    native/rt/rt_page_pool.cpp \
+    native/rt/rt_plan_validator.cpp \
+    -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" \
+    -o "$OUT_DIR/test_paged_sdpa"
+
+"$OUT_DIR/test_paged_sdpa" "$MODEL_FILE"
