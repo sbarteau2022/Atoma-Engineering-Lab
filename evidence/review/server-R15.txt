@@ -1,0 +1,46 @@
+REVIEW (R15): the server's generation route through the scheduler driver, crates/om-server
+Reviewer: the engine thread. Author: a separate builder agent (branch batch-serve, commits 8688fc7,
+b675f42, 99b72b4, 6792b9b). The reviewer did not edit the reviewed code.
+
+PART 1  2026-12-13  The opt-in reference engine backend: ACCEPTED after one round
+
+What it is: `om-server --engine reference` runs generation requests through om-drive. A request
+on the token route (and on the text routes when a tokenizer is attached) is transduced where it is
+text, submitted to the driver's service, scheduled, stepped on the engine and streamed back. On
+SIGTERM the service drains and writes one run record (four logs and a manifest) to --run-dir and
+prints the manifest digest; `om-server verify-run` checks a record with om_drive::verify_run.
+The regulator is Shadow by default, Off by flag, and Acting is refused by name.
+
+The engine behind this flag is the CPU reference executor. It loads no weights and its tokens
+are not a model's output. The backend says so on every response (header x-om-engine, an engine
+object in every body and error body, the first frame of every stream), in the startup line and in
+the shutdown line. Without the flag the server answers hole H-ENGINE-01 with the same bytes as
+before; a test asserts the bytes.
+
+Checked by the reviewer (linux x86_64, branch merged with main):
+- cargo fmt clean, clippy --workspace --all-targets -D warnings clean, 905 passed and 19 ignored
+  on the first submission, 910 and 19 after the fix (882 and 17 before the branch).
+- Reviewer mutant (the refusal of "--regulator acting" removed): caught.
+- Finding F1 (sent back, fixed in 6792b9b): the backend discarded the driver's answer to a cancel
+  and the join result of the request pump, so a refused cancel or a panic left no trace. Now an
+  expected answer (the request had already ended; the driver had stopped) is silent by a named
+  rule, and anything else is written to stderr in the house shape and counted; the counts
+  (cancel_refusals, pump_faults, lost_faults) are in GET /v1/engine. A client still connected
+  when a pump fails gets exactly one typed 503.
+- The author's 36 mutants over two rounds were read. Five survive and are accepted as stated:
+  a submit for a client that already left (the cancel removes it), a queue not closed at stop,
+  the two single lines that hand results to the functions that are tested, and a stderr line.
+
+Stated limits, to be read with any use of this route:
+- NO REAL MODEL CAN BE SERVED. The reference executor refuses a vocabulary above 4,096 ids, and
+  Qwen3.5-0.8B has 248,320. A test shows the real files are refused. The text and chat routes
+  were exercised only over a cut-down 289-id vocabulary (256 byte pieces plus the 33 real added
+  tokens, with the real chat template) and a hand-built template; these are protocol fixtures and
+  are labelled so. Hole H-ENGINE-01 stays open for every real checkpoint.
+- The driver's text for refused steps is not reachable through the service, so /v1/engine does
+  not report it; the shutdown line prints steps_failed only. Open item for om-drive.
+- Run ids in the record are driver tickets, not the request id header. Logs are in memory until
+  shutdown. Each live request holds one blocking thread, bounded at 256. No deadline field, so
+  ticks never advance. A full ingress cannot be produced deterministically over HTTP; its
+  mapping is unit-tested.
+- Not run on macOS, not in a release build.
