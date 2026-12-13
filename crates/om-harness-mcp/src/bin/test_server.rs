@@ -10,7 +10,7 @@
 //! `KEY=VALUE` per line, sorted), `cwd` (its working directory), `args` (its
 //! command line, one argument per line).
 //!
-//! Options: `--tee PATH` appends every byte written to stdout to PATH, so a
+//! Options: `--mode-file PATH` reads the mode from a file instead; `--tee PATH` appends every byte written to stdout to PATH, so a
 //! test can learn the exact offsets of what the client read; `--pidfile PATH`
 //! writes the process id at startup; `--server-version V` sets the version in
 //! `serverInfo`; `--oversize N` sets the size of the `oversized` and `big`
@@ -18,7 +18,8 @@
 //!
 //! Modes, at handshake: `bad-version`, `old-version` (honest, chooses
 //! 2025-06-18), `no-tools-capability`, `no-server-info`, `init-garbage`,
-//! `init-wrong-id`, `init-error`, `slow-start`, `extra-tool`, `schema-v2`,
+//! `init-wrong-id`, `init-error`, `slow-start`, `other-name` and `other-version` (honest, say
+//! otherwise who they are), `extra-tool`, `schema-v2`,
 //! `list-error`, `dup-tools`, `paged`, `bad-tool-name`, `no-input-schema`,
 //! `page-cycle`.
 //!
@@ -164,9 +165,20 @@ fn handle_initialize(out: &mut Out, id: i64, s: &Settings) {
     let info = if s.mode == "no-server-info" {
         String::new()
     } else {
+        let name = if s.mode == "other-name" {
+            "om-mcp-test-server-b"
+        } else {
+            "om-mcp-test-server"
+        };
+        let version = if s.mode == "other-version" {
+            "2.0.0"
+        } else {
+            &s.version
+        };
         format!(
-            ",\"serverInfo\":{{\"name\":\"om-mcp-test-server\",\"version\":{}}}",
-            quoted(&s.version)
+            ",\"serverInfo\":{{\"name\":{},\"version\":{}}}",
+            quoted(name),
+            quoted(version)
         )
     };
     out.line(&format!(
@@ -404,6 +416,15 @@ fn main() {
             "--pidfile" => {
                 let path = args.next().expect("--pidfile needs a path");
                 std::fs::write(path, std::process::id().to_string()).expect("write pid file");
+            }
+            "--mode-file" => {
+                // The mode comes from a file, so two runs can differ in what
+                // the server says without differing in its command line.
+                let path = args.next().expect("--mode-file needs a path");
+                mode = std::fs::read_to_string(path)
+                    .expect("read the mode file")
+                    .trim()
+                    .to_string();
             }
             "--server-version" => version = args.next().expect("--server-version needs a value"),
             "--oversize" => {

@@ -237,10 +237,39 @@ fn the_identity_is_the_same_for_the_same_pins_and_changes_with_each_one() {
         &|c| c.args.extend(["--server-version".into(), "2.0.0".into()]),
         "honest",
     );
-    check("the protocol revision", &|_| {}, "old-version");
-    check("the tool list (an extra tool)", &|_| {}, "extra-tool");
-    check("a tool's schema", &|_| {}, "schema-v2");
-    check("paging of the list", &|_| {}, "paged");
+}
+
+#[test]
+fn the_identity_covers_what_the_server_says_about_itself_and_nothing_in_the_command_line() {
+    // The mode is read from a file the command line only names, so every
+    // run below has the same program, arguments, environment and directory.
+    // Only what the server says differs.
+    let rig = Rig::new("says");
+    let mode_file = rig.dir.path().join("mode");
+    let started = |mode: &str| {
+        std::fs::write(&mode_file, mode).unwrap();
+        let mut config = rig.config("honest");
+        config.args = vec!["--mode-file".to_string(), mode_file.display().to_string()];
+        McpStdio::start(config).unwrap()
+    };
+    let base = started("honest");
+    assert_eq!(started("honest").identity(), base.identity());
+    let mut seen = vec![base.identity()];
+    for (what, mode) in [
+        ("the server's name", "other-name"),
+        ("the server's version", "other-version"),
+        ("the protocol revision", "old-version"),
+        ("the tool list (an extra tool)", "extra-tool"),
+        ("a tool's input schema", "schema-v2"),
+        ("the paging of the list", "paged"),
+    ] {
+        let identity = started(mode).identity();
+        assert!(
+            !seen.contains(&identity),
+            "{what} did not change the identity"
+        );
+        seen.push(identity);
+    }
 }
 
 #[test]
