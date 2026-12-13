@@ -274,7 +274,10 @@ struct rt_engine {
           layout(),
           executor(build_executor(model.desc, pool_desc, weights, settings)),
           pages(p.page_count, p.host_page_count, executor->page_floats(), weights != nullptr),
-          snapshots(p.snapshot_count, executor->snapshot_floats(), weights != nullptr),
+          // Snapshots are float32 for every executor: the recurrent state is computed in float32 and
+          // rt_model_desc.recurrent_state_bytes counts four bytes an element. K/V pages are bfloat16
+          // with real weights.
+          snapshots(p.snapshot_count, executor->snapshot_floats(), false),
           embeds(0, 0, model.desc.hidden_size),
           on_complete(cb),
           ctx(c) {

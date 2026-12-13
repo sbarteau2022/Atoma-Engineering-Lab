@@ -18,7 +18,11 @@
 //  - S1, S13: K/V and recurrent state are written into the pool rows on the
 //    host, always. The graph writeback is not carried; an array the host copy
 //    cannot take is RT_INTERNAL.
-//  - S4, S14: the pools must be bfloat16. A float pool is refused.
+//  - S4, S14: the K/V pool must be bfloat16 and the snapshot pool float32; any
+//    other is refused, and nothing is converted behind the caller.
+//  - Changed against the source after PR-MLX-1 runs 04 and 05: the gated-delta
+//    gates and state are float32 inside the recurrence and across steps, as
+//    the reference's are. The source held both in bfloat16.
 //  - S7: the MoE path is settings.moe_path.
 //  - S8: a tensor outside the text prefix must match a prefix the caller
 //    declared as ignored; a tensor under the prefix that the forward does not
@@ -127,32 +131,28 @@ void rt_parallel_for(size_t n, F&& f) {
 }
 
 // Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
-// f32 -> bf16, round to nearest even (the rule mx::astype applies when casting to bfloat16).
-inline uint16_t rt_f32_to_bf16_rne(float f) {
-    uint32_t u;
-    std::memcpy(&u, &f, sizeof u);
-    if (f != f) return uint16_t(0x7FC0);
-    u += 0x7FFFu + ((u >> 16) & 1u);
-    return uint16_t(u >> 16);
+inline float rt_to_f32(float v) { return v; }
+inline float rt_to_f32(uint16_t b) {  // bfloat16 bits: the high half of a float32
+    const uint32_t u = uint32_t(b) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof f);
+    return f;
 }
-inline uint16_t rt_to_bf16(uint16_t v) { return v; }
-inline uint16_t rt_to_bf16(float v) { return rt_f32_to_bf16_rne(v); }
 
-// Row-major copy of an evaluated array (any shape/strides) of element type S (bfloat16 bits or float32) into a
-// contiguous bfloat16 destination. float32 is rounded to nearest even: the snapshot pool is bfloat16 by contract,
-// and the gated-delta state is computed in float32.
+// Row-major copy of an evaluated array (any shape/strides) of element type S (float32 or bfloat16 bits) into a
+// contiguous float32 destination. bfloat16 widens exactly.
 template <class S>
-void rt_copy_flat_as(const mx::array& a, uint16_t* dst) {
+void rt_copy_flat_f32_as(const mx::array& a, float* dst) {
     const S* p = a.data<S>();
     const int nd = int(a.ndim());
     if (a.flags().row_contiguous) {
         const size_t n = a.size();
-        if constexpr (std::is_same_v<S, uint16_t>) std::memcpy(dst, p, n * sizeof(uint16_t));
-        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_bf16(p[i]);
+        if constexpr (std::is_same_v<S, float>) std::memcpy(dst, p, n * sizeof(float));
+        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_f32(p[i]);
         return;
     }
     if (nd == 0) {
-        dst[0] = rt_to_bf16(p[0]);
+        dst[0] = rt_to_f32(p[0]);
         return;
     }
     const auto& sh = a.shape();
@@ -164,7 +164,7 @@ void rt_copy_flat_as(const mx::array& a, uint16_t* dst) {
     for (int64_t out = 0; out < total; out += inner) {
         int64_t off = 0;
         for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
-        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_bf16(p[off + j * sti]);
+        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_f32(p[off + j * sti]);
         for (int k = nd - 2; k >= 0; --k) {
             if (++idx[size_t(k)] < sh[size_t(k)]) break;
             idx[size_t(k)] = 0;
@@ -172,10 +172,10 @@ void rt_copy_flat_as(const mx::array& a, uint16_t* dst) {
     }
 }
 
-// The caller has checked that `a` is bfloat16 or float32.
-void rt_copy_flat(const mx::array& a, uint16_t* dst) {
-    if (a.dtype() == mx::bfloat16) rt_copy_flat_as<uint16_t>(a, dst);
-    else rt_copy_flat_as<float>(a, dst);
+// The caller has checked that `a` is float32 or bfloat16.
+void rt_copy_flat_f32(const mx::array& a, float* dst) {
+    if (a.dtype() == mx::float32) rt_copy_flat_f32_as<float>(a, dst);
+    else rt_copy_flat_f32_as<uint16_t>(a, dst);
 }
 
 bool ends_with(const std::string& s, const std::string& suffix) {
@@ -962,13 +962,13 @@ private:
         uint32_t attn_paged = 0, attn_gather = 0;  // per-step attention read counts
         uint64_t bytes_in = 0, bytes_out = 0;
 
-        // S4, S14: the pools are bfloat16. A float pool is refused; nothing is converted on the way.
+        // S4, S14: the K/V pool is bfloat16 and the snapshot pool float32. Any other is refused.
         if (!pages.is_bf16())
             fail(RT_UNSUPPORTED, Diag("mlx executor: the K/V page pool is not bfloat16")
                                      .kv("page_dtype", pages.dtype())
                                      .kv("need", RT_DTYPE_BF16));
-        if (recurrent && !snapshots.is_bf16())
-            fail(RT_UNSUPPORTED, Diag("mlx executor: the snapshot pool is not bfloat16").kv("need", RT_DTYPE_BF16));
+        if (recurrent && snapshots.is_bf16())
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the snapshot pool is not float32").kv("need", RT_DTYPE_F32));
         // S2: the read of past K/V is the setting's rule and nothing else decides it.
         const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
         std::optional<mx::array> idx_arr;
@@ -1052,19 +1052,21 @@ private:
                 const mx::array& snap_pool = snapshots.device_array();
                 // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
                 // its gates are float32): with bfloat16 gates a decay near 1 has 8 bits and the error grows with
-                // the prompt (PR-MLX-1 run 04, p1-1024). The snapshot row stays bfloat16; it is widened here and
-                // rounded to nearest even when written back.
+                // the prompt (PR-MLX-1 run 04, p1-1024). The snapshot row is float32 too, so the state crosses
+                // steps unrounded (run 05: rounding it to bfloat16 between steps moved the reference itself out of
+                // gate 6). The convolution tail is bfloat16 in the graph and is held in the row widened, exactly.
                 mx::array state = has_snap_in
-                    ? mx::astype(
-                          mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
-                                                {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
-                                      {1, Hv, Dv, Dk}, *s_),
-                          mx::float32, *s_)
+                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
+                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
+                                  {1, Hv, Dv, Dk}, *s_)
                     : mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_);
                 mx::array conv = has_snap_in
-                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
-                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)}, *s_),
-                                  {1, K - 1, cd}, *s_)
+                    ? mx::astype(
+                          mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
+                                                {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)},
+                                                *s_),
+                                      {1, K - 1, cd}, *s_),
+                          mx::bfloat16, *s_)
                     : mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_);
                 state_ms += ms(ts, clk::now());
                 std::optional<GdnReplay> rep;
@@ -1208,7 +1210,7 @@ private:
             }
             const int s_idx = int(s.snapshot_out.index);
             // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
-            // The row is bfloat16; float32 state is rounded to nearest even on the way in, any other type is refused.
+            // The row is float32; bfloat16 values widen into it exactly, any other type is refused.
             for (size_t ci = 0; ci < commits.size(); ++ci)
                 for (const mx::array* c : {&commits[ci].first, &commits[ci].second})
                     if (c->dtype() != mx::bfloat16 && c->dtype() != mx::float32)
@@ -1226,12 +1228,12 @@ private:
                 mx::eval(pend);
                 mx::synchronize(*s_);
             }
-            uint16_t* row = static_cast<uint16_t*>(snapshots.host_row(uint32_t(s_idx)));
+            float* row = static_cast<float*>(snapshots.host_row(uint32_t(s_idx)));
             rt_parallel_for(st_out.size(), [&](size_t ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
                 const uint64_t st_n = commits[ci].first.size();
-                rt_copy_flat(commits[ci].first, row + off);
-                rt_copy_flat(commits[ci].second, row + off + st_n);
+                rt_copy_flat_f32(commits[ci].first, row + off);
+                rt_copy_flat_f32(commits[ci].second, row + off + st_n);
             });
         }
         const auto t_written = clk::now();
