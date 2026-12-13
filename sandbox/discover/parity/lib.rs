@@ -7,8 +7,12 @@
 //! what each answered as the same rows of text, so that equal answers are
 //! equal lines. `tests/parity.rs` compares them and holds the list of
 //! declared differences.
+// `rustfmt::skip`: a formatter run in this crate must never rewrite the
+// unchanged source copies.
+#[rustfmt::skip]
 #[path = "../src/rt/abi.rs"]
 pub mod abi;
+#[rustfmt::skip]
 #[path = "../src/rt/discover.rs"]
 pub mod discover;
 

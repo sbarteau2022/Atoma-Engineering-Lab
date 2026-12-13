@@ -179,8 +179,32 @@ fn weight_file(pad: usize) -> Vec<u8> {
     out
 }
 
+/// Fails unless every sandbox copy is byte for byte the file the intake
+/// manifest names. The comparison means nothing against an edited source.
+fn check_source_copies() {
+    use sha2::{Digest, Sha256};
+    let sandbox = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let manifest = fs::read_to_string(sandbox.join("MANIFEST.sha256")).unwrap();
+    let mut checked = 0;
+    for line in manifest
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+    {
+        let (want, file) = line.split_once("  ").expect("`<sha256>  <path>`");
+        let bytes = fs::read(sandbox.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let got: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(got, want, "{file} is not the manifest's file");
+        checked += 1;
+    }
+    assert_eq!(checked, 8, "the manifest lists 8 files");
+}
+
 #[test]
 fn the_refactor_answers_as_the_source_does_except_where_declared() {
+    check_source_copies();
     let mut results: Vec<(String, Answer, Answer)> = Vec::new();
     for c in config_cases() {
         results.push((
