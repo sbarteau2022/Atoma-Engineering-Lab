@@ -1619,6 +1619,16 @@ fn check_reply(p: &ModelReply) -> Result<(), Broken> {
                     ),
                 ));
             }
+            for (name, value) in values {
+                let long_value =
+                    matches!(value, ArgValue::Str(s) if s.len() > MAX_CALL_ARGUMENT_BYTES);
+                if name.len() > MAX_CALL_ID_BYTES || long_value {
+                    return Err(broken(
+                        "an argument name or string value is longer than the limit",
+                        format!("call={at}, name_len={}", name.len()),
+                    ));
+                }
+            }
             for pair in values.windows(2) {
                 if pair[1].0 <= pair[0].0 {
                     return Err(broken(
