@@ -229,3 +229,59 @@ fn page_ids_pack_the_generation_above_the_index() {
         "a reused slot has another generation"
     );
 }
+
+#[test]
+fn run_detailed_keeps_every_status_and_run_is_built_on_it() {
+    use om_engine_sys::engine::RunFailure;
+    // The same plan on two engines: `run` and `run_detailed` agree on every
+    // value that both return.
+    let mut a = engine(true);
+    let (plan_a, _) = prefill(&mut a, Sample::Greedy);
+    let outcome = a.run(&plan_a).unwrap();
+    let mut b = engine(true);
+    let (plan_b, _) = prefill(&mut b, Sample::Greedy);
+    let report = b.run_detailed(&plan_b).unwrap();
+    assert_eq!(report.status, 0);
+    assert_eq!(report.failure, "");
+    assert_eq!(report.plan_id, outcome.plan_id);
+    assert_eq!(report.receipt_sha256, outcome.receipt_sha256);
+    assert_eq!(report.logits, outcome.logits);
+    assert_eq!(report.seqs.len(), 1);
+    assert_eq!(report.seqs[0].status, 0);
+    assert_eq!(report.seqs[0].tokens, outcome.seqs[0].tokens);
+    assert_eq!(report.seqs[0].snapshot_out, outcome.seqs[0].snapshot_out);
+    assert_eq!(
+        report.seqs[0].accepted_drafts, 0,
+        "no draft can be planned, so none is accepted"
+    );
+
+    // A plan the engine's validator refuses is an engine refusal with its
+    // status code, not a text to parse.
+    let mut e = engine(true);
+    let (mut plan, _) = prefill(&mut e, Sample::Greedy);
+    plan.seqs[0].pages.pop();
+    match e.run_detailed(&plan).unwrap_err() {
+        RunFailure::Engine(r) => {
+            assert_eq!(r.site, "submit");
+            assert_eq!(r.status, 1, "RT_INVALID_ARGUMENT");
+            assert!(!r.message.is_empty());
+        }
+        other => panic!("expected an engine refusal, got {other}"),
+    }
+
+    // A page freed behind the plan's back is a stale reference.
+    let mut e = engine(true);
+    let (plan, pages) = prefill(&mut e, Sample::Greedy);
+    e.free_pages(&pages[1..]).unwrap();
+    match e.run_detailed(&plan).unwrap_err() {
+        RunFailure::Engine(r) => {
+            assert_eq!(r.site, "submit");
+            assert_eq!(r.status, 2, "RT_STALE_REF");
+            assert!(r.message.contains("stale page"), "{}", r.message);
+        }
+        other => panic!("expected an engine refusal, got {other}"),
+    }
+    // `run` reports the same refusal as text.
+    let m = e.run(&plan).unwrap_err().to_string();
+    assert!(m.contains("status=2 (STALE_REF)"), "{m}");
+}
