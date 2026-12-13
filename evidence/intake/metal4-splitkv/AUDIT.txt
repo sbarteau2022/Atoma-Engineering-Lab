@@ -1,0 +1,135 @@
+Read audit: the Metal 4.1 int4 + E8M0 Split-KV decode attention kernel, and why it measured slower
+Source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+Audited 2026-12-13 in a cloud sandbox (Linux x86_64) by reading. Requested by the owner the same day:
+"audit my metal kernel, cause i built the int4 metal 4.1 kernel and it was slower than the s1".
+
+What this is and is not. It is a read of the source and of the source's own admitted measurement.
+Nothing was compiled or run: the kernel needs macOS 27 and a Metal 4.1 device, and the admitted run
+was made on an Apple M5 Pro 48 GB that this project does not have. Every statement carries one of
+three labels. READ: in the code at the line given. DERIVED: arithmetic on the admitted result's own
+numbers. HYPOTHESIS: a cause this audit proposes and has not measured. No fix here is claimed to
+work. This is not the intake of the file (no sandbox copy, no I1 record); it is input to that intake.
+The author of this audit would also write any rebuild, so R15 (independent review) is owed.
+
+Files read (sha256)
+  43ebf892fb3c4d7259a103305bef5ed0dc6ef49a75c7b57195d4976775754523  native/rt/rt_metal4_tensorops.mm
+  cfad0279c1b490c1ad335835f547427ae26f7c14725353486f83c079a6475796  native/rt/rt_metal4_tensorops.h
+  20a158dd8a1009a4b669db887ea53db7343b8c19c82324911380bd26befaa0fc  docs/RT_METAL4_SPLITKV_THROUGHPUT_PREREGISTRATION.md
+  8432811a272f52f32cf2b4496ffce64126116d9acacdc77ef9f20b9706ee60d8  evidence/rt-m4-splitkv-throughput/RESULT-20261129T212719Z.md
+  (the preregistration's hash is the one the admitted receipt records, 20a158dd...)
+Kernels: rt_m4_splitkv_int4_stage1 (.mm lines 152-263), rt_m4_splitkv_reduce (265-295); host side
+make_splitkv_buffers (737-753), encode_splitkv (757-784), the resident session (1095-1280).
+
+--------------------------------------------------------------------------------------------------
+THE MEASUREMENT BEING EXPLAINED (the source's admitted run 20261129T212719Z, INHERITED)
+--------------------------------------------------------------------------------------------------
+Shape: Hq=16 query heads, Hkv=2 K/V heads (group G=8), D=256, one new token, batch 1.
+chain32 median, microseconds per call:
+    ctx      B0 (bf16 MLX SDPA, resident K/V)   M4 (this kernel)   M4 GPU time
+    8192     111.96                             178.67             139.71
+    32768    427.63                             889.21             881.06
+    131072   2301.68                            2177.73            2171.18
+The source's reading: M4 reads 3.76x fewer K/V bytes at about a fifth of B0's bandwidth (20-33 GB/s
+against 117-157), "occupancy, not the format", with a rescue gate of <= 0.50x B0 at 32k and a stated
+bound of 0.26x B0 (113 us).
+
+--------------------------------------------------------------------------------------------------
+FINDINGS
+--------------------------------------------------------------------------------------------------
+F1  Half of all matrix work is padding, and that alone accounts for the 32k result.     [READ + DERIVED]
+    READ: the tile is fixed at 16 rows (kTileM = 16, line 164) and each K/V head is dispatched on
+    its own with M_gqa = G = 8 rows (line 773, session line 1232). K differs per head, so the two
+    heads cannot share a tile. Eight of the sixteen rows of every QK and every PV product are
+    padding. The source's preregistration lists this as a known limit.
+    DERIVED: useful multiply-accumulates per call are Hq * ctx * D for QK and the same for PV:
+    268 M at 32k. B0 does 268 M in 427.63 us = 0.63 G per ms. M4 does twice that (537 M, padded) in
+    881.06 us of GPU time = 0.61 G per ms. Per multiply-accumulate the kernel runs at the same rate
+    as MLX's SDPA at 32k; it is 2.06x slower because it does 2.0x the work. So at 32k the kernel is
+    not "at a fifth of its roofline" in the sense of being badly written arithmetic: neither arm is
+    bandwidth bound there, both are doing arithmetic, and one of them does half of it on zeros.
+    Consequence for the rescue gate: filling the tile predicts about parity with B0 at 32k (about
+    440 us), not 0.26x. The 0.26x bound assumed the kernel is limited by K/V bytes read; at 8k and
+    32k on that machine it is not.
+
+F2  The split is one 64-key block, so the kernel writes as many bytes of partials as it reads of
+    K/V, and the "3.76x fewer bytes" advantage is really about 1.6x.                    [READ + DERIVED]
+    READ: num_splits = ceil(ctx / 64) (session line 1111); each threadgroup handles exactly one
+    split (kSplitN = 64, line 165; grid (num_splits, 1), line 773) and stores its own partial output
+    PartO as float32 for all 16 tile rows by D columns (cO.store, line 261; buffer sized
+    4 * D * num_splits * M_pad bytes, line 747).
+    DERIVED: per split the kernel reads 64 * 256 / 2 = 8,192 bytes of K and the same of V (16,384
+    bytes, plus scales) and writes 16 * 256 * 4 = 16,384 bytes of PartO. One byte written for each
+    byte read. At 32k, both heads: K/V read 17.8 MB, partials written 16.8 MB, partials read back by
+    the reduce 8.4 MB (it reads the 8 real rows): 43 MB of traffic against B0's 67 MB. The
+    preregistration's "effective GB/s" counts K/V bytes only, so it overstates how idle the memory
+    is by 2.4x and its bound of 113 us is not the bound of this design.
+    Split-KV as published accumulates across many key blocks inside one split with a running
+    (max, sum, output) and emits one partial per split; here no accumulation happens inside the
+    kernel at all, and the whole online-softmax merge is left to stage 2.
+
+F3  Stage 2 recomputes two exponentials per split for every one of the D output columns.  [READ]
+    The reduce runs G threadgroups of D = 256 threads (line 783); each thread walks all num_splits
+    serially and evaluates exp(m - mn) and exp(ms - mn) per split (lines 281-293). Those weights
+    depend on (row, split) only, never on the column, so 255 of every 256 evaluations repeat the
+    first: at 32k, 2 heads * 8 rows * 256 * 512 * 2 = 4.2 M exponentials where 16.4 k are distinct.
+    Each thread's loop is also a dependent chain 512 long (2,048 at 128k), so the stage's latency
+    is set by the chain, not by the device's width: only 8 threadgroups run per head.
+    A two-pass form removes both: first the per-row maximum over splits and one weight per split,
+    then a plain weighted sum over splits per column with no exponential in it.
+
+F4  Padding rows are computed, exponentiated and written.                                 [READ]
+    The mask loop (201-208) and the exp loop (225-233) run over the whole cooperative tensor, and
+    cO.store (261) writes all 16 rows; only the PartM/PartL writes are guarded by row (246).
+    Subsumed by F1 once the tile is full; listed because a smaller tile would not remove it by
+    itself.
+
+F5  The three context lengths do not fit one explanation, and the run cannot say which stage
+    costs what.                                                                           [DERIVED]
+    M4's rate in padded multiply-accumulates per ms of GPU time is 0.96 G at 8k, 0.61 G at 32k and
+    0.99 G at 128k. A dip in the middle is not what F1 to F3 predict by themselves (partials and the
+    stage 2 chain both grow with context). Candidates, all HYPOTHESIS: the GPU's performance state
+    during a sub-millisecond burst; where the 16.8 MB of partials sits relative to the cache at
+    32k; the stage 2 chain. The session reports one GPU span for both stages (lines 1258-1260), so
+    the admitted data cannot separate them. Per-stage timing is the first thing to add.
+
+F6  At 128k the kernel wins because B0 has become bandwidth bound, which is the regime that
+    matters on the M1.                                                                    [DERIVED + HYPOTHESIS]
+    DERIVED: at 128k B0 reads 268 MB per call at 117 GB/s and its rate per multiply-accumulate
+    halves (0.47 G per ms); M4, still doing twice the arithmetic, is 5% ahead.
+    HYPOTHESIS: the crossover is set by the machine's memory bandwidth. On the M5 Pro, bf16 K/V is
+    not the limit below about 128k, so int4 K/V buys capacity there (3.76x more context per GB) and
+    not speed. On the owner's M1 (8 GB, a fraction of that bandwidth; this project's own baseline
+    R-009 reads weights at about 60 GB/s) the bf16 path should become bandwidth bound at far
+    shorter context, and the same kernel could win where it lost on the M5 Pro. Unmeasured, and it
+    first needs rt_metal4_probe run on the M1 to learn whether its GPU supports the tensor ops at
+    all.
+
+F7  What the comparison leaves out, as the source itself states.                           [READ]
+    No quantize-on-write kernel exists, so the cost of producing int4 K/V each step is not in any
+    number. Probabilities are narrowed to bfloat before the PV product (cP, line 231) and the
+    sanity gate is agreement within 0.24-0.77% of B0, so this path is lossy and cannot meet the
+    verify-equals-decode bitwise rule against a bf16 path; it would need its own accuracy gate
+    (the source's R2), which has not been run.
+
+--------------------------------------------------------------------------------------------------
+WHAT WOULD HAVE TO BE TRUE FOR A RESCUE, IN ORDER (none built, none measured)
+--------------------------------------------------------------------------------------------------
+1. Per-stage GPU timing and a recorded GPU performance state, on the existing kernel. Decides F5 and
+   says how much F2 and F3 are worth before anything is rewritten.
+2. Fill the tile (F1). Two ways. A 16-row tile holds exactly two decode rows of a G=8 head, so a
+   two-row verify step (L=2) fills it with no padding: this is the owner's "matrix kernels in the
+   speculative decode" (ONE_MIND.md section 3.4.5, Q11) and the source's own finding that reading
+   K/V once for all rows is worth about 8x on the attention op. Or an 8-row tile for plain L=1
+   decode, if MetalPerformancePrimitives accepts that descriptor (to be read in its headers, not
+   assumed). Predicted from F1: about parity with B0 at 32k on the M5 Pro.
+3. Accumulate across key blocks inside the threadgroup (F2), emitting one partial per split of some
+   thousands of keys. Partial traffic falls by that factor and stage 2 shrinks with it.
+4. Two-pass reduce (F3).
+5. Only then the question the source's gate asks. With 2 to 4 done the design's traffic approaches
+   the K/V bytes alone and the 0.26x bound becomes meaningful, but only where the bf16 path is
+   bandwidth bound (F6). The honest target on the M5 Pro at 32k is parity in time with a 3.76x
+   smaller K/V; a speed win is to be looked for at long context and on the M1.
+6. The costs left out (F7) measured before any end-to-end claim: quantize-on-write, and accuracy.
+
+Not audited here: the block-scaled int4 matmul, MoE postfix and GDN chunkwise kernels in the same
+file; the parity cases; bench_m4_splitkv_vs_sdpa.cpp. They belong to the file's intake.
