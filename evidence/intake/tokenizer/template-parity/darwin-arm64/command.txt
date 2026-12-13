@@ -1,0 +1,55 @@
+Commands (run from the repository root; <fixtures> is the folder of the fixtures worktree)
+  HF_HUB_OFFLINE=1 /Users/alexbutkovich/baselines/mlx-lm/bin/python -I sandbox/tokenizer/template-parity/reference.py <fixtures>/tokenizer/qwen3.5-0.8b evidence/intake/tokenizer/template-parity/conversations.txt evidence/intake/tokenizer/template-parity/darwin-arm64/reference.txt
+  HF_HUB_OFFLINE=1 /Users/alexbutkovich/baselines/mlx-lm/bin/python -I sandbox/tokenizer/template-parity/whitespace.py evidence/intake/tokenizer/template-parity/darwin-arm64/python-strip-ranges.txt
+  HF_HUB_OFFLINE=1 /Users/alexbutkovich/baselines/mlx-lm/bin/python -I sandbox/tokenizer/template-parity/identity.py <fixtures>/tokenizer/qwen3.5-0.8b evidence/intake/tokenizer/template-parity/darwin-arm64/reference.txt evidence/intake/tokenizer/template-parity/darwin-arm64/identities.txt
+Fixtures: branch fixtures/qwen35-tokenizer at 70c7e63; chat_template.jinja sha256 273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80
+Machine: Apple M1, 8 GB, macOS 27.2.1; python Python 3.12.13
+Reference run: 142 cases, reference.py reported problems=0 (every case behaved as its expect line says): 132 rendered, 10 raised
+sha256 of the outputs:
+  89c636e679092eb6b7a5097acc120913fc348684f6b50eaaf6aa460c62293cc2  reference.txt
+  5771cfd4e0c681df1e51e5534525dde24f7f7d302e6ce7a179bd994745101df0  python-strip-ranges.txt
+  b3bfc58d33e43c7fc5ee0ef260a018e3b473f3da01b755bc7d81dc79d35d7e4e  identities.txt
+Environment (pip list of the mlx-lm environment):
+  Package           Version
+  ----------------- ----------
+  annotated-doc     0.0.7
+  annotated-types   0.8.0
+  anyio             4.16.0
+  click             8.5.1
+  filelock          4.5.2
+  fsspec            2026.9.0
+  h11               0.16.0
+  hf-xet            1.8.2
+  httpcore2         2.18.1
+  httpx2            2.18.1
+  huggingface_hub   2.7.0
+  idna              3.22
+  Jinja2            3.1.6
+  kernels           0.19.1
+  markdown-it-py    4.3.0
+  MarkupSafe        3.0.4
+  mdurl             0.1.2
+  mlx               0.32.5
+  mlx-lm            0.32.2
+  mlx-metal         0.32.5
+  numpy             2.5.5
+  packaging         26.4
+  pip               26.3.1
+  protobuf          7.37.0
+  pydantic          2.14.4
+  pydantic_core     2.50.5
+  Pygments          2.21.0
+  PyYAML            6.0.4
+  regex             2026.12.10
+  rich              15.0.0
+  safetensors       0.8.0
+  sentencepiece     0.2.3
+  shellingham       1.5.4
+  tokenizers        0.23.3
+  tomlkit           0.15.3
+  tqdm              4.70.1
+  transformers      5.27.1
+  truststore        0.10.5
+  typer             0.29.3
+  typing_extensions 4.16.0
+  typing-inspection 0.4.5
