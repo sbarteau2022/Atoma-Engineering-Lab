@@ -78,6 +78,11 @@ pub const RT_SAMPLE_SEEDED: u32 = 1;
 /// Tensor naming: standard safetensors hybrid-MoE layout (`rt_abi.h`).
 pub const RT_TENSORS_SAFETENSORS_V1: u32 = 1;
 
+pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
+pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
+pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
+pub const RT_MLX_MOE_GENERAL: u32 = 2;
+
 /// Per-layer geometry; the rules are written above the struct in `rt_abi.h`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,6 +183,19 @@ pub struct rt_weights_desc {
     pub gd_value_dim: u32,
     pub gd_conv_kernel: u32,
     pub tie_embeddings: u32,
+}
+
+/// `rt_mlx_settings`: the MLX executor's switches (additive to ABI v3).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_mlx_settings {
+    pub abi_version: u32,
+    pub attn_read: u32,
+    pub moe_path: u32,
+    pub profile: u32,
+    pub ignored_prefix_count: u32,
+    pub reserved: u32,
+    pub ignored_prefixes: *const *const c_char,
 }
 
 /// `rt_error`: a status and a NUL-terminated message.
@@ -364,6 +382,7 @@ const _: () = {
     assert!(size_of::<rt_model_desc>() == 104);
     assert!(size_of::<rt_quant_rule>() == 16);
     assert!(size_of::<rt_weights_desc>() == 104);
+    assert!(size_of::<rt_mlx_settings>() == 32);
     assert!(size_of::<rt_error>() == 260);
     assert!(size_of::<rt_pool_desc>() == 24);
     assert!(size_of::<rt_engine_caps>() == 72);
@@ -411,6 +430,10 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         quant_group_size, quant_bits, norm_eps, attn_output_gate, attn_qk_norm, moe_experts,
         moe_top_k, moe_intermediate, moe_shared_intermediate, moe_norm_topk_prob, gd_key_heads,
         gd_value_heads, gd_key_dim, gd_value_dim, gd_conv_kernel, tie_embeddings,
+    }
+    rt_mlx_settings {
+        abi_version, attn_read, moe_path, profile, ignored_prefix_count, reserved,
+        ignored_prefixes,
     }
     rt_error { status, message }
     rt_pool_desc { page_tokens, page_count, host_page_count, snapshot_count, max_in_flight, executor }
@@ -489,7 +512,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 200, "177 fields and 23 struct sizes");
+        assert_eq!(header.len(), 208, "184 fields and 24 struct sizes");
     }
 
     #[test]
@@ -507,7 +530,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=200, header=199)"
+             (rust=208, header=207)"
         );
     }
 }

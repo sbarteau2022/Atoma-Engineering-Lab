@@ -2,11 +2,55 @@
 //! (machine and accelerator), a report of how the compiler laid out the
 //! descriptors of `rt_abi.h` (which the Rust mirror is checked against), and
 //! the engine shell with the CPU reference executor (`crate::engine`; packet
-//! P2-37). The portable C++ only: the MLX executor sits behind
-//! `RT_HAVE_MLX_EXECUTOR`, which is not defined here, and `RT_TESTING` is not
-//! defined either.
+//! P2-37). By default the portable C++ only. With the `mlx` feature the MLX
+//! executor is compiled in (`RT_HAVE_MLX_EXECUTOR`) and MLX's C++ library is
+//! linked from `OM_MLX_ROOT`; a missing or wrong `OM_MLX_ROOT` stops the build
+//! with the path it looked at. `RT_TESTING` is never defined.
+
+use std::path::PathBuf;
 
 use std::path::Path;
+
+/// The MLX executor's files (`mlx` feature only).
+const MLX: &[&str] = &[
+    "rt_mlx_executor.cpp",
+    "rt_mlx_model_executor.cpp",
+    "rt_paged_sdpa.cpp",
+];
+const MLX_HEADERS: &[&str] = &[
+    "rt_mlx_executor.h",
+    "rt_mlx_model_executor.h",
+    "rt_paged_sdpa.h",
+    "rt_sampling.h",
+];
+
+/// Where MLX's headers and library are, when the `mlx` feature is on.
+fn mlx_root() -> Option<PathBuf> {
+    println!("cargo:rerun-if-env-changed=OM_MLX_ROOT");
+    std::env::var_os("CARGO_FEATURE_MLX")?;
+    let Some(root) = std::env::var_os("OM_MLX_ROOT") else {
+        panic!(
+            "om-engine-sys build: the `mlx` feature needs OM_MLX_ROOT, a directory holding \
+             include/mlx/mlx.h and lib/libmlx.dylib (OM_MLX_ROOT=unset)"
+        );
+    };
+    let root = PathBuf::from(root);
+    for part in ["include/mlx/mlx.h", "lib/libmlx.dylib"] {
+        let p = root.join(part);
+        assert!(
+            p.is_file(),
+            "om-engine-sys build: OM_MLX_ROOT does not hold MLX's C++ library (missing={})",
+            p.display()
+        );
+    }
+    assert!(
+        root.to_str().is_some(),
+        "om-engine-sys build: OM_MLX_ROOT is not UTF-8 and cannot be passed to the compiler \
+         (OM_MLX_ROOT={})",
+        root.display()
+    );
+    Some(root)
+}
 
 fn main() {
     let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/rt");
@@ -60,10 +104,30 @@ fn main() {
     native()
         .file(rt.join("rt_substrate.cpp"))
         .compile("om_rt_substrate");
+    let mlx = mlx_root();
     let mut engine = native();
     engine.flag("-pthread");
     for f in ENGINE {
         engine.file(rt.join(f));
+    }
+    if let Some(root) = &mlx {
+        // The pools and the engine change shape with this define, so every
+        // engine file is compiled with it, not only the executor's.
+        engine.define("RT_HAVE_MLX_EXECUTOR", None);
+        engine.flag("-isystem");
+        engine.flag(root.join("include").to_str().expect("checked in mlx_root"));
+        for f in MLX {
+            println!("cargo:rerun-if-changed={}", rt.join(f).display());
+            engine.file(rt.join(f));
+        }
+        for h in MLX_HEADERS {
+            println!("cargo:rerun-if-changed={}", rt.join(h).display());
+        }
+        let lib = root.join("lib");
+        println!("cargo:rustc-link-search=native={}", lib.display());
+        println!("cargo:rustc-link-lib=dylib=mlx");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
+        println!("cargo:mlx_lib={}", lib.display());
     }
     engine.compile("om_rt_engine");
     let layout = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/abi_layout.cpp");

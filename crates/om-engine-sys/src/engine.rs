@@ -38,8 +38,11 @@
 
 use crate::abi;
 use crate::raw::RawModel;
+use crate::weights::WeightsDesc;
 use om_ir::model::{Dtype, ModelDescription};
 use om_ir::OmError;
+use std::ffi::{c_char, CString};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// How long [`Engine::run`] waits for a step before it refuses. The reference
@@ -193,6 +196,66 @@ fn dtype_of(code: u32) -> Result<Dtype, OmError> {
             format!("code={other}"),
         )),
     }
+}
+
+/// How the MLX executor reads past K/V (`RT_MLX_ATTN_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttnRead {
+    /// Gather the pages and run MLX's own attention. Every step shape.
+    GatherSdpa,
+    /// Single-token steps with context read the pages through the paged
+    /// kernel; multi-token steps gather. A single-token shape the kernel does
+    /// not have is refused by name.
+    PagedDecode,
+}
+
+impl AttnRead {
+    pub const fn code(self) -> u32 {
+        match self {
+            AttnRead::GatherSdpa => abi::RT_MLX_ATTN_GATHER_SDPA,
+            AttnRead::PagedDecode => abi::RT_MLX_ATTN_PAGED_DECODE,
+        }
+    }
+
+    /// The name a run of record is filed under.
+    pub const fn name(self) -> &'static str {
+        match self {
+            AttnRead::GatherSdpa => "gather-sdpa",
+            AttnRead::PagedDecode => "paged-decode",
+        }
+    }
+}
+
+/// Which path MoE layers take in the MLX executor (`RT_MLX_MOE_*`). Read only
+/// when the model has MoE layers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MoePath {
+    /// Single-token steps take the view-free path.
+    DecodeFast,
+    /// Every step takes the general path.
+    General,
+}
+
+impl MoePath {
+    pub const fn code(self) -> u32 {
+        match self {
+            MoePath::DecodeFast => abi::RT_MLX_MOE_DECODE_FAST,
+            MoePath::General => abi::RT_MLX_MOE_GENERAL,
+        }
+    }
+}
+
+/// The typed form of `rt_mlx_settings`: every switch the MLX executor has.
+/// There is no default: a caller states each one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MlxSettings {
+    pub attn_read: AttnRead,
+    pub moe_path: MoePath,
+    /// One timing line per sequence step on stderr. Not a measurement.
+    pub profile: bool,
+    /// Tensor-name prefixes of towers the executor does not run. A tensor
+    /// outside the weights' prefix and under none of these is refused.
+    pub ignored_prefixes: Vec<String>,
 }
 
 /// How a sequence's last row becomes a token.
@@ -534,6 +597,15 @@ mod sys {
             ctx: *mut c_void,
             err: *mut abi::rt_error,
         ) -> *mut RtEngine;
+        fn rt_engine_create_mlx(
+            model: *const abi::rt_model_desc,
+            weights: *const abi::rt_weights_desc,
+            settings: *const abi::rt_mlx_settings,
+            pool: *const abi::rt_pool_desc,
+            on_complete: Option<CompleteFn>,
+            ctx: *mut c_void,
+            err: *mut abi::rt_error,
+        ) -> *mut RtEngine;
         fn rt_engine_destroy(engine: *mut RtEngine);
         fn rt_engine_describe(
             engine: *const RtEngine,
@@ -626,6 +698,35 @@ mod sys {
         // needs). No callback and a null context: the engine accepts a NULL
         // `on_complete` (`rt_engine.cpp`, `if (on_complete)`).
         let p = unsafe { rt_engine_create(model, pool, None, std::ptr::null_mut(), err) };
+        NonNull::new(p).map(Handle)
+    }
+
+    /// Creates a real-weight engine on the MLX executor, with no completion
+    /// callback.
+    pub fn create_mlx(
+        model: &abi::rt_model_desc,
+        weights: &abi::rt_weights_desc,
+        settings: &abi::rt_mlx_settings,
+        pool: &abi::rt_pool_desc,
+        err: &mut abi::rt_error,
+    ) -> Option<Handle> {
+        // SAFETY: every argument is a reference, so valid and aligned for the
+        // call. The pointer fields of `model`, `weights` and `settings` point
+        // into a `RawModel`, a `RawWeights` and a vector of C strings that
+        // the caller holds across the call; the header states that the engine
+        // reads them during this call only and copies what it keeps. No
+        // callback and a null context, as in `create`.
+        let p = unsafe {
+            rt_engine_create_mlx(
+                model,
+                weights,
+                settings,
+                pool,
+                None,
+                std::ptr::null_mut(),
+                err,
+            )
+        };
         NonNull::new(p).map(Handle)
     }
 
@@ -816,6 +917,96 @@ impl Engine {
         let mut err = blank_error();
         let handle = sys::create(raw.raw(), &pool_desc, &mut err)
             .ok_or_else(|| engine_error("create", err.status, &err))?;
+        Engine::opened(handle, raw, model.vocab_size)
+    }
+
+    /// Creates an engine that runs `model` with real weights on the MLX
+    /// executor (`rt_engine_create_mlx`).
+    ///
+    /// `checkpoint` is the directory the shards of `weights` were found in;
+    /// `fingerprint` goes into `rt_model_desc.weights_sha256` and so into
+    /// every engine receipt. This call does not prove the fingerprint is that
+    /// of the files: `om_core::mlx_engine` is the entry that checks an
+    /// attached identity against them first.
+    ///
+    /// Refuses, naming the cause: a weights descriptor that breaks the
+    /// header's rules for this model; a settings text with a NUL byte; and
+    /// whatever the engine refuses, with its message. An engine built without
+    /// the `mlx` feature refuses with `UNSUPPORTED`.
+    pub fn mlx(
+        model: &ModelDescription,
+        weights: &WeightsDesc,
+        settings: &MlxSettings,
+        checkpoint: &Path,
+        fingerprint: [u8; 32],
+        pool: PoolConfig,
+    ) -> Result<Engine, OmError> {
+        crate::abi::verify_layout()?;
+        weights.check_against(model)?;
+        // The MLX executor keeps K/V and state in bfloat16 pools and refuses
+        // any other.
+        let raw = RawModel::new(model, Dtype::Bf16, Some(checkpoint), fingerprint)?;
+        let raw_weights = weights.to_raw()?;
+        let mut prefixes = Vec::with_capacity(settings.ignored_prefixes.len());
+        for (i, text) in settings.ignored_prefixes.iter().enumerate() {
+            if text.is_empty() {
+                return Err(refuse(
+                    "mlx",
+                    "an ignored tensor prefix is empty, which would ignore every tensor",
+                    format!("index={i}"),
+                ));
+            }
+            prefixes.push(CString::new(text.as_bytes()).map_err(|e| {
+                refuse(
+                    "mlx",
+                    "an ignored tensor prefix contains a NUL byte, which would end it early in C",
+                    format!("index={i}, nul_at_byte={}", e.nul_position()),
+                )
+            })?);
+        }
+        let pointers: Vec<*const c_char> = prefixes.iter().map(|c| c.as_ptr()).collect();
+        let raw_settings = abi::rt_mlx_settings {
+            abi_version: abi::RT_ABI_VERSION,
+            attn_read: settings.attn_read.code(),
+            moe_path: settings.moe_path.code(),
+            profile: u32::from(settings.profile),
+            ignored_prefix_count: u32::try_from(pointers.len()).map_err(|_| {
+                refuse(
+                    "mlx",
+                    "the ignored prefixes do not fit the header's 32-bit count",
+                    format!("count={}", pointers.len()),
+                )
+            })?,
+            reserved: 0,
+            ignored_prefixes: if pointers.is_empty() {
+                std::ptr::null()
+            } else {
+                pointers.as_ptr()
+            },
+        };
+        let pool_desc = abi::rt_pool_desc {
+            page_tokens: pool.page_tokens,
+            page_count: pool.page_count,
+            host_page_count: 0,
+            snapshot_count: pool.snapshot_count,
+            max_in_flight: pool.max_in_flight,
+            executor: abi::RT_EXECUTOR_MLX,
+        };
+        let mut err = blank_error();
+        let handle = sys::create_mlx(
+            raw.raw(),
+            raw_weights.raw(),
+            &raw_settings,
+            &pool_desc,
+            &mut err,
+        )
+        .ok_or_else(|| engine_error("create_mlx", err.status, &err))?;
+        Engine::opened(handle, raw, model.vocab_size)
+    }
+
+    /// Reads the capabilities of a new engine and wraps it.
+    fn opened(handle: sys::Handle, raw: RawModel, vocab: u32) -> Result<Engine, OmError> {
+        let mut err = blank_error();
         let mut caps = abi::rt_engine_caps {
             abi_version: 0,
             layer_count: 0,
@@ -863,7 +1054,7 @@ impl Engine {
         };
         Ok(Engine {
             handle,
-            vocab: model.vocab_size,
+            vocab,
             _model: raw,
             caps,
         })
