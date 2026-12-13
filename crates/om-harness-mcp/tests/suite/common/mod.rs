@@ -53,13 +53,33 @@ pub fn server_path() -> PathBuf {
     PATH.get_or_init(build_server).clone()
 }
 
+/// Directory cargo is building into for this test.
+///
+/// A host build is `target/<profile>/deps/<test>`, or, with cargo 1.100,
+/// `target/<profile>/build/<package>/<hash>/out/<test>`. A cross build is
+/// `target/<triple>/<profile>/deps/<test>`. `debug` and `release` are found by
+/// walking up. Any other profile keeps the older two-directory step, which is
+/// the profile for both `<root>/<profile>/deps/<test>` and
+/// `<root>/<triple>/<profile>/deps/<test>`.
+fn profile_dir(exe: &Path) -> &Path {
+    let mut cursor = exe.parent();
+    while let Some(dir) = cursor {
+        if matches!(
+            dir.file_name().and_then(|n| n.to_str()),
+            Some("debug" | "release")
+        ) {
+            return dir;
+        }
+        cursor = dir.parent();
+    }
+    exe.parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()))
+}
+
 fn build_server() -> PathBuf {
     let exe = std::env::current_exe().expect("test server: the test's own path is unknown");
-    // <target>/<profile>/deps/<this test> -> <target>/<profile>
-    let profile_dir = exe
-        .parent()
-        .and_then(Path::parent)
-        .unwrap_or_else(|| panic!("test server: no profile directory above {}", exe.display()));
+    let profile_dir = profile_dir(&exe);
     let profile = profile_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -413,4 +433,44 @@ pub fn process_executor(dir: &Path) -> ProcessExecutor {
 pub fn run(engine: &Engine, plan: &Plan, dir: &Path, name: &str) -> RunReport {
     let mut store = store(dir, name);
     engine.run(plan, &mut store).unwrap()
+}
+
+#[cfg(test)]
+mod profile_dir_tests {
+    use super::profile_dir;
+    use std::path::Path;
+
+    #[test]
+    fn a_cargo_1_100_host_binary_is_the_debug_profile() {
+        let exe =
+            Path::new("/repo/target/debug/build/om-harness-mcp/ed22d8bd799efaf7/out/suite-hash");
+        assert_eq!(profile_dir(exe), Path::new("/repo/target/debug"));
+    }
+
+    #[test]
+    fn a_classic_deps_binary_is_the_debug_profile() {
+        let exe = Path::new("/repo/target/debug/deps/suite-hash");
+        assert_eq!(profile_dir(exe), Path::new("/repo/target/debug"));
+    }
+
+    #[test]
+    fn a_release_binary_under_the_build_tree_is_the_release_profile() {
+        let exe = Path::new("/repo/target/release/build/om-harness-mcp/abc/out/suite-hash");
+        assert_eq!(profile_dir(exe), Path::new("/repo/target/release"));
+    }
+
+    #[test]
+    fn a_cross_build_is_the_profile_under_the_triple() {
+        let exe = Path::new("/repo/target/aarch64-apple-darwin/debug/deps/suite-hash");
+        assert_eq!(
+            profile_dir(exe),
+            Path::new("/repo/target/aarch64-apple-darwin/debug")
+        );
+    }
+
+    #[test]
+    fn a_custom_profile_keeps_the_two_directory_step() {
+        let exe = Path::new("/repo/target/ci/deps/suite-hash");
+        assert_eq!(profile_dir(exe), Path::new("/repo/target/ci"));
+    }
 }
