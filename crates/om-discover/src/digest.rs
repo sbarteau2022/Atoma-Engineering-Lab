@@ -33,7 +33,7 @@
 
 use crate::cfg::refuse;
 use crate::checkpoint::Checkpoint;
-use crate::safetensors::Tensor;
+use crate::safetensors::{parse_header, Tensor};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -57,9 +57,10 @@ impl Checkpoint {
     /// The digest of this checkpoint's weights under `om-weights-digest-v1`.
     /// Reads every byte of tensor data, so nothing calls it unasked.
     ///
-    /// Refuses a checkpoint with no weight file, a tensor name that occurs in
-    /// two files, and a weight file that is not the file whose header
-    /// discovery read.
+    /// Refuses a checkpoint with no tensor to identify, a tensor name that
+    /// occurs in two files, and a weight file whose size or header is not
+    /// what discovery read. A same-length edit of the header is a different
+    /// file: size and header length alone do not make it the same one.
     pub fn weights_digest(&self) -> Result<[u8; 32], OmError> {
         if self.shards.is_empty() {
             return Err(refuse(
@@ -75,6 +76,17 @@ impl Checkpoint {
             .flat_map(|(at, shard)| shard.header.tensors.iter().map(move |t| (at, t)))
             .collect();
         order.sort_by(|a, b| a.1.name.as_bytes().cmp(b.1.name.as_bytes()));
+        if order.is_empty() {
+            return Err(refuse(
+                "weights_digest",
+                "the checkpoint's weight files hold no tensor, so there are no weights to identify",
+                format!(
+                    "dir={}, weight_files={}",
+                    self.dir.display(),
+                    self.shards.len()
+                ),
+            ));
+        }
         if let Some(pair) = order.windows(2).find(|w| w[0].1.name == w[1].1.name) {
             return Err(refuse(
                 "weights_digest",
@@ -111,6 +123,23 @@ impl Checkpoint {
                         "path={shown}, file_bytes={file_bytes}, discovered_file_bytes={}, \
                          header_bytes={header_bytes}, discovered_header_bytes={}",
                         shard.file_bytes, shard.header.header_bytes
+                    ),
+                ));
+            }
+            let mut header = vec![0u8; header_bytes as usize];
+            file.read_exact(&mut header)
+                .map_err(|e| io("read the header of", e))?;
+            // The same checks discovery used. A header that still parses, but
+            // is not the one discovery stored, would otherwise be hashed
+            // under the old names.
+            let parsed = parse_header(&shown, file_bytes, &header)?;
+            if parsed != shard.header {
+                return Err(refuse(
+                    "weights_digest",
+                    "a weight file is not the file whose header discovery read",
+                    format!(
+                        "path={shown}, file_bytes={file_bytes}, header_bytes={header_bytes}, \
+                         header_matches=false"
                     ),
                 ));
             }

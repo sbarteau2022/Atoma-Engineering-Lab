@@ -167,3 +167,109 @@ fn a_weight_file_replaced_after_discovery_is_refused() {
         "{e}"
     );
 }
+
+#[test]
+fn a_header_edited_in_place_is_refused_and_a_changed_byte_is_not() {
+    // F16 and F32 are the same length, so the file size and the header
+    // length do not move. The digest must not keep the old element type.
+    let dir = Dir::new("retype");
+    let original = safetensors(&[A, B]);
+    dir.write("model.safetensors", &original);
+    let ck = discover(&dir.0).unwrap();
+    let before = ck.weights_digest().unwrap();
+
+    let mut edited = original.clone();
+    let header_len = u64::from_le_bytes(edited[..8].try_into().unwrap()) as usize;
+    let header = &mut edited[8..8 + header_len];
+    let at = header
+        .windows(3)
+        .position(|w| w == b"F16")
+        .expect("the header names F16");
+    header[at..at + 3].copy_from_slice(b"F32");
+    dir.write("model.safetensors", &edited);
+    let e = ck.weights_digest().unwrap_err().to_string();
+    assert!(
+        e.contains("is not the file whose header discovery read"),
+        "{e}"
+    );
+    assert!(e.contains("header_matches=false"), "{e}");
+
+    // The same header with one data byte changed is a different set of
+    // weights, and the digest follows the bytes now in the file.
+    let mut data = original;
+    *data.last_mut().unwrap() ^= 0xff;
+    dir.write("model.safetensors", &data);
+    let changed = ck.weights_digest().unwrap();
+    assert_ne!(changed, before);
+}
+
+#[test]
+fn a_weight_file_with_no_tensor_is_refused() {
+    let dir = Dir::new("metadata-only");
+    let header = r#"{"__metadata__":{"format":"pt"}}"#;
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header.as_bytes());
+    dir.write("model.safetensors", &bytes);
+    let e = dir.digest().unwrap_err();
+    assert!(
+        e.contains("hold no tensor, so there are no weights to identify"),
+        "{e}"
+    );
+
+    // An extra file that holds no tensor does not change the digest of the
+    // weights that are there, and it does not count as an identity of nothing.
+    let with = Dir::new("metadata-beside");
+    with.write("model-00001-of-00002.safetensors", &safetensors(&[A, B]));
+    with.write("model-00002-of-00002.safetensors", &bytes);
+    assert_eq!(
+        with.digest().unwrap(),
+        one("metadata-beside-whole", &[A, B]).unwrap()
+    );
+}
+
+#[test]
+fn the_checkpoint_dir_format_cases_move_the_digest_and_not_the_manifest() {
+    // The two shards in `tests/checkpoint_dir.rs` (`first_shard`, `second_shard`):
+    // embed U32 of 24 bytes, scales BF16 of 4, norm BF16 of 8.
+    const EMBED: &str = "language_model.model.embed_tokens.weight";
+    const SCALES: &str = "language_model.model.embed_tokens.scales";
+    const NORM: &str = "language_model.model.layers.0.input_layernorm.weight";
+    let shard = |fill: u8| {
+        (
+            safetensors(&[
+                (EMBED, "U32", &[2, 3], &[fill; 24]),
+                (SCALES, "BF16", &[2, 1], &[fill; 4]),
+            ]),
+            safetensors(&[(NORM, "BF16", &[4], &[fill; 8])]),
+        )
+    };
+    let (a, b) = shard(0);
+    let split = Dir::new("format-split");
+    split.write("model-00001-of-00002.safetensors", &a);
+    split.write("model-00002-of-00002.safetensors", &b);
+    let ck = discover(&split.0).unwrap();
+    let digest = split.digest().unwrap();
+    let fingerprint = ck.manifest_fingerprint;
+
+    // One file, the same bytes laid out in a different order. Same digest.
+    let whole = Dir::new("format-whole");
+    whole.write(
+        "model.safetensors",
+        &safetensors(&[
+            (NORM, "BF16", &[4], &[0; 8]),
+            (SCALES, "BF16", &[2, 1], &[0; 4]),
+            (EMBED, "U32", &[2, 3], &[0; 24]),
+        ]),
+    );
+    assert_eq!(whole.digest().unwrap(), digest);
+
+    // The same sizes filled with another byte: D13 says the manifest
+    // fingerprint does not move, and the weights digest must.
+    let (a2, b2) = shard(0xA5);
+    let filled = Dir::new("format-filled");
+    filled.write("model-00001-of-00002.safetensors", &a2);
+    filled.write("model-00002-of-00002.safetensors", &b2);
+    let ck2 = discover(&filled.0).unwrap();
+    assert_eq!(ck2.manifest_fingerprint, fingerprint);
+    assert_ne!(filled.digest().unwrap(), digest);
+}

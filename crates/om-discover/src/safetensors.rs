@@ -89,7 +89,7 @@ fn unsigned(field: &str, v: &Value) -> Result<u64, OmError> {
 
 /// Read and check the header of the safetensors file at `path`.
 pub fn read_header(path: &Path) -> Result<Header, OmError> {
-    let shown = path.display();
+    let shown = path.display().to_string();
     let io = |what: &str, e: std::io::Error| {
         refuse(
             "safetensors",
@@ -121,6 +121,25 @@ pub fn read_header(path: &Path) -> Result<Header, OmError> {
     let mut header = vec![0u8; header_bytes as usize];
     file.read_exact(&mut header)
         .map_err(|e| io("read the header of", e))?;
+    parse_header(&shown, file_bytes, &header)
+}
+
+/// Check header bytes already read from a file of `file_bytes` bytes.
+///
+/// `read_header` uses this, and so does the weights digest, so the digest
+/// refuses a file whose header is no longer the one discovery stored.
+pub(crate) fn parse_header(shown: &str, file_bytes: u64, header: &[u8]) -> Result<Header, OmError> {
+    let header_bytes = header.len() as u64;
+    if header_bytes > MAX_HEADER_BYTES || header_bytes > file_bytes.saturating_sub(8) {
+        return Err(refuse(
+            "safetensors.header",
+            "the stated header length is above the format's limit or runs past the end of the file",
+            format!(
+                "path={shown}, header_bytes={header_bytes}, limit={MAX_HEADER_BYTES}, \
+                 file_bytes={file_bytes}"
+            ),
+        ));
+    }
     if header.first() != Some(&b'{') {
         return Err(refuse(
             "safetensors.header",
@@ -133,7 +152,7 @@ pub fn read_header(path: &Path) -> Result<Header, OmError> {
             ),
         ));
     }
-    let Entries(entries) = serde_json::from_slice(&header).map_err(|e| {
+    let Entries(entries) = serde_json::from_slice(header).map_err(|e| {
         refuse(
             "safetensors.header",
             "not a JSON object",

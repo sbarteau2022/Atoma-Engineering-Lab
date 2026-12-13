@@ -52,3 +52,60 @@ STILL OPEN
 - A tensor's byte length is still not checked against its shape and element type (safetensors.rs
   says why). The digest binds all three, so a mismatch is identified, not detected.
 - D13 is closed only when a store uses this digest as its key; nothing does yet.
+
+PART 2. R15 OF THE REWRITE
+Reviewed 2026-12-13 against main at 43969fe, before the fixes in this part. The reviewer did not
+write the rewrite. The scheme text above is unchanged by the fixes: an unchanged checkpoint keeps
+the digest the rewrite defined. The known answer was recomputed outside the crate and matches
+c88f622f6cfb789bb8d95ccbfed6513ffbe095b4b16305b2dba0238a5b05789c.
+
+VERDICT
+Not accepted as it stood. The scheme is the one the rewrite describes, the flag stays off unless
+asked, and there is one public entry. Two defects remained. Both are fixed in the same change,
+with tests. That fix has no second reviewer.
+
+CHECKED AND FOUND RIGHT
+- The preimage is what digest.rs states: tag, a zero byte, the tensor count, then each tensor in
+  byte order of name, length-prefixed name and element type, rank, dimensions, byte length, data.
+- File split, header entry order and data order do not change the value. A changed byte, name,
+  element type, shape or boundary does.
+- No weight file is refused. A name in two files is refused. A file whose size or header length
+  differs from discovery is refused.
+- `--hash-weights` is off unless passed, and the report prints no digest line without it.
+- Scope of the rewrite: digest.rs, its tests, the flag, the `offset` field discovery's header
+  needed, the one exported constant, this file, and the packet's own rows. Nothing else.
+
+FINDINGS
+F1  [S1] A file whose size and header length still match discovery was treated as the same file.
+    Changing F16 to F32 in the header leaves both numbers alone and leaves a valid file. The
+    digest then bound the element type discovery had read to the bytes now on disk.
+    Repro: crates/om-discover/tests/digest.rs,
+    a_header_edited_in_place_is_refused_and_a_changed_byte_is_not.
+    Fix: the header is re-read from the same open file and parsed with the checks in
+    safetensors::read_header. A parsed header that is not the one discovery stored is refused.
+    A data byte changed under the same header is still digested, and the value changes.
+
+F2  [S1] A weight file that holds no tensor (a header of only __metadata__, which read_header
+    allows) produced a digest of a tagged empty set: a valid-looking identity for no weights,
+    which is the defect the rewrite was written to close.
+    Repro: crates/om-discover/tests/digest.rs, a_weight_file_with_no_tensor_is_refused.
+    Fix: refuse when the checkpoint has no tensor, not only when it has no weight file. An extra
+    file that holds no tensor does not change the digest of the tensors that are there.
+
+F3  [S3] The done-when names the format cases in tests/checkpoint_dir.rs, and the digest tests
+    never ran them. The report's parenthetical omitted the byte length the scheme binds.
+    Fix: the two shards of that file (embed, scales, norm) are digested, a fill-byte change moves
+    the digest and not the manifest fingerprint, and the report names the length.
+
+NOT TAKEN
+- Checking a tensor's byte length against its shape and element type. safetensors.rs states why,
+  and LIT-A-ADAPT-02 records no element-size table. A mismatch stays bound into the digest, not
+  detected.
+- The M1 run on Qwen3.5-0.8B. That is packet P2-24.
+- A store that keys on this digest. Nothing in this packet builds one. D13 stays open until it does.
+
+STILL OPEN AFTER THE FIX
+- P2-24 (c), the digest of Qwen3.5-0.8B on the M1 under this scheme. The two values computed on
+  the M1 under the rejected scheme stay void.
+- Element size against byte length, until a cited table exists.
+- D13, until a store uses this digest as its key.

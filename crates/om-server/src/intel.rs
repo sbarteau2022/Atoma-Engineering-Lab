@@ -315,7 +315,7 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
         let digest = checkpoint.weights_digest()?;
         let _ = writeln!(
             out,
-            "  weights_digest={} ({}: every tensor's name, element type, shape and data; read because --hash-weights)",
+            "  weights_digest={} ({}: every tensor's name, element type, shape, length and data; read because --hash-weights)",
             hex(&digest),
             om_discover::WEIGHTS_DIGEST_SCHEME
         );
