@@ -235,3 +235,10 @@ layer-kinds field stays owed under P2-34's text; the per-tensor format fact is o
 om-discover (plan, section 11).
 Limits unchanged: two registry rows, both the oracle; nothing wired into om-drive; no band in
 om-core receipts; lanes above 0 withheld; nothing run on the M1; nothing measured.
+
+Addendum, 2026-12-13: the owed test arrived (f49326a, tests only, fast-forward on main). The
+registry has two variants, so the chain is built as the pair that closes on itself, in both
+orders; accepted, with the three-link case owed when a third variant is registered. The engine
+thread re-planted its surviving fault: it is now caught by that test. om-intel's tests pass; the
+workspace count becomes 1134 (1150 with the tokenizer files) by adding this one test to the
+last full run, not by a new full run.
