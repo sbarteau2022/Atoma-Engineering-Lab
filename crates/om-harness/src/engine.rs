@@ -224,14 +224,14 @@ impl Engine {
         Ok(self)
     }
 
-    fn process_executor(&self) -> Option<&dyn Executor> {
+    pub(crate) fn process_executor(&self) -> Option<&dyn Executor> {
         self.executors
             .iter()
             .find(|e| e.kind() == ExecutorKind::Process)
             .map(|e| e.as_ref())
     }
 
-    fn tool_executor(&self, identity: Digest32) -> Option<&dyn Executor> {
+    pub(crate) fn tool_executor(&self, identity: Digest32) -> Option<&dyn Executor> {
         self.executors
             .iter()
             .find(|e| e.kind() == ExecutorKind::Tools && e.identity() == identity)

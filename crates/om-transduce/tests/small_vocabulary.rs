@@ -8,7 +8,7 @@ use om_ir::text::{
     VocabularyParts,
 };
 use om_ir::OmError;
-use om_transduce::{compile, Egress, TransducerProgram};
+use om_transduce::{compile, Egress, EgressState, TransducerProgram};
 
 fn parts() -> VocabularyParts {
     let mut piece_bytes: Vec<u8> = (0..=255u8).collect();
@@ -192,6 +192,65 @@ fn ids_that_end_inside_a_character_are_refused_at_the_end() {
     assert_eq!(
         refusal(e.finish()),
         "transduce.egress: the ids end inside a character (offset=1, bytes_held=1)"
+    );
+}
+
+#[test]
+fn a_refused_id_changes_nothing_and_the_egress_goes_on_from_where_it_was() {
+    let p = program();
+    let mut e = EgressState::new();
+    assert_eq!(e.push(&p, u32::from(b'a')).unwrap(), "a");
+    // The first byte of U+20AC (E2 82 AC) is held.
+    assert_eq!(e.push(&p, 0xE2).unwrap(), "");
+    let before = e.clone();
+    // 'A' cannot follow that byte, and 260 is no id of this vocabulary.
+    assert_eq!(
+        refusal(e.push(&p, u32::from(b'A'))),
+        "transduce.egress: the ids do not spell UTF-8 (offset=1, id=65, index=2)"
+    );
+    assert_eq!(e, before);
+    assert_eq!(
+        refusal(e.push(&p, 260)),
+        "transduce.egress: an id is outside the vocabulary (id=260, index=2, ids=260)"
+    );
+    assert_eq!(e, before);
+    // The held byte is still there: the character can still be finished.
+    assert_eq!(e.push(&p, 0x82).unwrap(), "");
+    assert_eq!(e.push(&p, 0xAC).unwrap(), "\u{20ac}");
+    let receipt = e.finish().unwrap();
+    assert_eq!(
+        (receipt.ids_in, receipt.bytes_out, receipt.bytes_held),
+        (4, 4, 0)
+    );
+}
+
+#[test]
+fn an_id_that_ends_with_the_first_byte_of_a_character_gives_what_is_whole_at_once() {
+    // A vocabulary with a piece "a" + C3: a merge that cuts inside "é"
+    // (C3 A9), as byte-pair vocabularies learned from text do.
+    let mut parts = parts();
+    parts.piece_bytes.extend_from_slice(b"a\xC3");
+    parts.piece_ends.push(parts.piece_bytes.len() as u32);
+    parts.merges.push(Merge {
+        first: u32::from(b'a'),
+        second: 0xC3,
+        merged: 259,
+    });
+    parts.added[0].id = 260;
+    parts.eos = Some(260);
+    let p = program_of(parts).unwrap();
+    let mut e = EgressState::new();
+    assert_eq!(e.push(&p, 259).unwrap(), "a");
+    assert_eq!(e.receipt().bytes_held, 1);
+    assert_eq!(e.push(&p, 0xA9).unwrap(), "\u{e9}");
+    // Ended there, the "a" is out and one byte is left over.
+    let mut cut = EgressState::new();
+    assert_eq!(cut.push(&p, 256).unwrap(), "ab");
+    assert_eq!(cut.push(&p, 259).unwrap(), "a");
+    let receipt = cut.receipt();
+    assert_eq!(
+        (receipt.ids_in, receipt.bytes_out, receipt.bytes_held),
+        (2, 3, 1)
     );
 }
 

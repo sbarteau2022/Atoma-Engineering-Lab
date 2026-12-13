@@ -45,7 +45,7 @@ pub mod span;
 pub mod split;
 
 pub use chat::{jinja_trim, render_text, Cut, RenderedText, Transduced};
-pub use egress::{Egress, EgressReceipt};
+pub use egress::{Egress, EgressReceipt, EgressState};
 pub use ingress::{AddedMatch, Ingress, IngressReceipt};
 pub use program::{compile, TransducerProgram, COMPILER_VERSION, PROGRAM_DIGEST_SCHEME};
 pub use span::{span_identities, span_identity, SPAN_IDENTITY_TAG};

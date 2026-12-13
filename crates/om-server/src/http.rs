@@ -7,22 +7,25 @@
 //! | `GET /healthz` | 200 `ok` while the listener is up |
 //! | `GET /v1/engine` | whether an engine is linked, and the limits in force |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
-//! | `POST /v1/completions`, `POST /v1/chat/completions` | text in, ids out (see [`crate::text`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
+//! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
+//! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
 //!
 //! Status codes: 400 invalid input, 404 unknown path, 405 wrong method,
-//! 413 body too large, 429 engine queue full (with `retry-after`),
-//! 501 hole, 503 engine stopped.
+//! 413 body too large, 422 a feature that is not built, 429 engine queue full
+//! (with `retry-after`), 500 the engine's ids could not be written as text,
+//! 501 hole, 503 engine stopped or faulted.
 //!
 //! When the engine is the reference executor ([`crate::reference`]) every
 //! response carries the header `x-om-engine: reference-executor;
-//! loads-no-weights`, every JSON body and event stream of the generation
+//! loads-no-weights`, and every JSON body and event stream of the generation
 //! routes carries an `engine` object that says the same in words, and the
-//! text routes answer ids only (no text is made of a reference executor's
-//! tokens).
+//! text routes answer ids only, whole or streamed as `/v1/generate` does: no
+//! text is made of a reference executor's tokens.
 
 use crate::engine::{reference_label_json, EngineHandle, Event, GenerateRequest, REFERENCE_HEADER};
+use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
-use crate::text::{reply_not_built, TextEdge, TextRoute};
+use crate::text::{Prepared, TextEdge, TextRoute};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -192,6 +195,10 @@ async fn route(state: Arc<State>, req: Request<Incoming>) -> Result<Response<Bod
             Method::POST => text_route(&state, req, TextRoute::ChatCompletions).await,
             _ => method_not_allowed("POST"),
         },
+        "/v1/models" => match *method {
+            Method::GET => models(&state),
+            _ => method_not_allowed("GET"),
+        },
         _ => json(
             StatusCode::NOT_FOUND,
             r#"{"error":{"code":"not_found","message":"no such route"}}"#.into(),
@@ -281,9 +288,29 @@ async fn read_body(req: Request<Incoming>, limit: usize) -> Result<Bytes, Respon
     }
 }
 
+/// `GET /v1/models`: the model the text routes serve, by the name a request
+/// may ask for. A server with no tokenizer loaded serves no model by name and
+/// answers an empty list. Only what is known is said: no context window is
+/// reported, because this edge is not told one.
+fn models(state: &State) -> Response<Body> {
+    let data: Vec<serde_json::Value> = state
+        .cfg
+        .text
+        .as_ref()
+        .and_then(|edge| edge.model_name())
+        .map(|name| serde_json::json!({"id": name, "object": "model", "owned_by": "om-server"}))
+        .into_iter()
+        .collect();
+    let mut body = serde_json::json!({"object": "list", "data": data});
+    if state.engine.is_reference() {
+        body["engine"] = reference_label_json();
+    }
+    json(StatusCode::OK, body.to_string())
+}
+
 /// `POST /v1/completions` and `POST /v1/chat/completions`: the body becomes ids
-/// and spans, then goes toward the engine. See [`crate::text`] for what stops
-/// it on the way.
+/// and spans ([`crate::text`]), the ids go to the engine, and what comes back
+/// is written out as text ([`crate::reply`]).
 async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> Response<Body> {
     let cfg = &state.cfg;
     let bytes = match read_body(req, cfg.max_body_bytes).await {
@@ -293,29 +320,116 @@ async fn text_route(state: &State, req: Request<Incoming>, route: TextRoute) -> 
     let Some(edge) = cfg.text.as_ref() else {
         return error_response(&OmError::hole(HoleId::Tokenizer01));
     };
-    let request = match edge.prepare(route, &bytes, cfg.max_prompt_tokens, cfg.max_new_tokens) {
-        Ok(r) => r,
+    let prepared = match edge.prepare(route, &bytes, cfg.max_prompt_tokens, cfg.max_new_tokens) {
+        Ok(p) => p,
         Err(e) => return fail(state, &e),
     };
     if state.engine.is_reference() {
         // The reference executor's tokens are answered as ids, with the
         // prompt's length and the statement that no text is made of them.
-        let prompt_tokens = request.prompt_tokens.len();
+        let prompt_tokens = prepared.request.prompt_tokens.len();
         let extra = serde_json::json!({
             "prompt_tokens": prompt_tokens,
-            "text_reply": format!(
-                "not built (hole={}, feature=text_reply): the reply is ids only",
-                HoleId::Tokenizer01.code()
-            ),
+            "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, request, false, Some(extra)).await;
+        return run(state, prepared.request, prepared.stream, Some(extra)).await;
     }
-    if state.engine.is_linked() {
-        return error_response(&reply_not_built());
+    run_text(state, edge.clone(), prepared).await
+}
+
+/// What a text route of a reference-executor server says in place of text.
+pub const REFERENCE_TEXT_REPLY: &str =
+    "not made: the reference executor's ids are not a model's output; the reply is ids only";
+
+/// Seconds since 1970 on this machine's clock, for the `created` field of a
+/// text reply and nothing else. A clock set before 1970 gives 0.
+fn unix_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Sends a text request's ids to the engine and answers with text: one JSON
+/// reply, or a stream of chunks.
+async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Response<Body> {
+    let cfg = &state.cfg;
+    let Prepared {
+        route,
+        request,
+        stream,
+        model,
+    } = prepared;
+    let prompt_tokens = request.prompt_tokens.len();
+    let writer = Writer::new(
+        edge.clone(),
+        request.stop_tokens.clone(),
+        request.max_new_tokens,
+    );
+    let (id, mut events) = match state.engine.try_submit(request, cfg.event_buffer) {
+        Ok(x) => x,
+        Err(e) => return fail(state, &e),
+    };
+    // As in `run`: the status line waits for the engine's first answer, so a
+    // refused request gets its real status.
+    let first = events
+        .recv()
+        .await
+        .unwrap_or(Event::Error(OmError::EngineGone));
+    if let Some(f) = Failure::of_event(&first) {
+        return with_request_id(f.response(false), id);
     }
-    match state.engine.try_submit(request, cfg.event_buffer) {
-        Err(e) => error_response(&e),
-        Ok(_) => error_response(&reply_not_built()),
+    let shape = Shape {
+        route,
+        id,
+        created: unix_seconds(),
+        model: edge
+            .model_name()
+            .map(str::to_string)
+            .or(model)
+            .unwrap_or_default(),
+        prompt_tokens,
+    };
+    if stream {
+        let mut resp = Response::new(TextSse::new(shape, writer, first, events).boxed());
+        let h = resp.headers_mut();
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+        h.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return with_request_id(resp, id);
+    }
+    let mut writer = writer;
+    let mut text = String::new();
+    let mut next = Some(first);
+    loop {
+        let ev = match next.take() {
+            Some(ev) => ev,
+            None => events
+                .recv()
+                .await
+                .unwrap_or(Event::Error(OmError::EngineGone)),
+        };
+        let failure = match ev {
+            Event::Token(t) => match writer.token(t) {
+                Ok(s) => {
+                    text.push_str(&s);
+                    continue;
+                }
+                // Dropping `events` on return is the cancel: the engine stops
+                // spending work on a reply that cannot be written.
+                Err(fault) => fault.failure(),
+            },
+            Event::Done {
+                reason,
+                prefix_hit_tokens,
+            } => match writer.end(reason, prefix_hit_tokens) {
+                Ok(end) => {
+                    let body = shape.collected(&text, &end);
+                    return with_request_id(json(StatusCode::OK, body.to_string()), id);
+                }
+                Err(fault) => fault.failure(),
+            },
+            failure => Failure::of_event(&failure).expect("Token and Done are handled above"),
+        };
+        return with_request_id(failure.response(false), id);
     }
 }
 
@@ -502,6 +616,16 @@ impl Failure {
         }
     }
 
+    /// The engine's ids could not be written as text: the transducer's
+    /// refusal, as a failure of this server and not of the request.
+    pub(crate) fn egress_refused(e: &OmError) -> Failure {
+        Failure {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            error: serde_json::json!({"code": "egress_refused", "message": e.to_string()}),
+            retry_after: false,
+        }
+    }
+
     /// The JSON body, shared by error responses and SSE `error` events.
     pub(crate) fn json(&self, labelled: bool) -> String {
         let mut v = serde_json::json!({"error": self.error});
@@ -511,7 +635,7 @@ impl Failure {
         v.to_string()
     }
 
-    fn response(&self, labelled: bool) -> Response<Body> {
+    pub(crate) fn response(&self, labelled: bool) -> Response<Body> {
         let mut resp = json(self.status, self.json(labelled));
         if self.retry_after {
             resp.headers_mut()
