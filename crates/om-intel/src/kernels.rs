@@ -46,11 +46,10 @@
 //! hole `H-CALIB-01` and the unmeasured entries: a variant is kept only
 //! where it is measured to win, and an unmeasured one is not assumed to.
 //!
-//! Equal cost (rule DESIGNED, not measured): when two fits have the same
-//! time and the same bytes per row, the one with the lower variant id is
-//! chosen. Neither is measured to win, both are shown correct, and the
-//! receipt needs one answer that does not depend on the order of the
-//! registry; the lower id is the variant that was registered first.
+//! Equal cost: a tie on both measured time and bytes per row is not a win.
+//! Neither is measured to beat the other, so [`select`] refuses with
+//! [`NoVariant`] naming hole `H-CALIB-01` and the tied variants (ordered by
+//! variant id so the refusal does not depend on registry order).
 //!
 //! # Precondition: a checked registry
 //!
@@ -370,6 +369,10 @@ pub struct NoVariant {
     /// two fit, and these have no cost measured on this substrate class in
     /// this band's phase.
     pub unranked: Vec<KernelVariant>,
+    /// Entries that fit and tied on the lowest measured cost (time and bytes
+    /// per row), by variant id: a tie is not a win, so selection refuses with
+    /// `H-CALIB-01`.
+    pub tied: Vec<KernelVariant>,
     /// The substrate class the ask was made for.
     pub class: SubstrateClass,
 }
@@ -377,12 +380,13 @@ pub struct NoVariant {
 impl NoVariant {
     /// The hole to close for this ask to be answered.
     ///
-    /// `H-CALIB-01` when entries fit and could not be ranked. `H-DISCOVER-01`
-    /// when entries are registered for the operation and the only thing
-    /// each lacks is a stated format for the weights it reads. Else
-    /// `H-KERNEL-01`: no registered variant does this here.
+    /// `H-CALIB-01` when entries fit and could not be ranked or tied on
+    /// measured cost. `H-DISCOVER-01` when entries are registered for the
+    /// operation and the only thing each lacks is a stated format for the
+    /// weights it reads. Else `H-KERNEL-01`: no registered variant does this
+    /// here.
     pub fn hole(&self) -> HoleId {
-        if !self.unranked.is_empty() {
+        if !self.unranked.is_empty() || !self.tied.is_empty() {
             HoleId::Calib01
         } else if !self.set_aside.is_empty()
             && self
@@ -411,6 +415,24 @@ impl fmt::Display for NoVariant {
                 self.class
             )?;
             for (i, v) in self.unranked.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(", ")?;
+                }
+                write!(f, "{v}")?;
+            }
+            return f.write_str(")");
+        }
+        if !self.tied.is_empty() {
+            write!(
+                f,
+                "intel.kernel: several {class} variants fit {} in band [{}] and tied on measured \
+                 cost (hole={}, class={}, tied: ",
+                self.operation,
+                self.band,
+                self.hole(),
+                self.class
+            )?;
+            for (i, v) in self.tied.iter().enumerate() {
                 if i > 0 {
                     f.write_str(", ")?;
                 }
@@ -467,8 +489,8 @@ impl<'r> Registry<'r> {
 ///
 /// Precondition, held by the type: `registry` passed [`check`].
 ///
-/// Equal cost (DESIGNED): of two fits with the same measured time and bytes
-/// per row, the one with the lower variant id is returned.
+/// Equal cost: a tie on both measured time and bytes per row is not a win and
+/// is refused with `H-CALIB-01`, listing the tied variants by variant id.
 pub fn select<'r>(
     registry: &Registry<'r>,
     machine: &Machine<'_>,
@@ -488,16 +510,17 @@ pub fn select<'r>(
         }
     }
     set_aside.sort_by_key(|(v, why)| (v.id(), *why));
-    let none = |set_aside, unranked| NoVariant {
+    let none = |set_aside, unranked, tied| NoVariant {
         operation: ask.operation,
         band: ask.band,
         purpose: ask.purpose,
         set_aside,
         unranked,
+        tied,
         class,
     };
     match fits.len() {
-        0 => Err(none(set_aside, Vec::new())),
+        0 => Err(none(set_aside, Vec::new(), Vec::new())),
         1 => Ok(fits[0]),
         _ => {
             let mut unranked: Vec<KernelVariant> = fits
@@ -509,15 +532,25 @@ pub fn select<'r>(
                 // No variant is listed twice: two entries of one variant that
                 // both fit one ask overlap, and `check` refused that.
                 unranked.sort_by_key(|v| v.id());
-                return Err(none(set_aside, unranked));
+                return Err(none(set_aside, unranked, Vec::new()));
             }
-            // Every fit has a cost here (checked just above), so the key's
-            // first part is `Some` for all and orders by time, then bytes.
-            // The id breaks an equal cost: the module's DESIGNED rule.
-            fits.sort_by_key(|e| {
-                let c = e.cost(class, ask.band);
-                (c.map(|c| (c.ns_per_row, c.bytes_per_row)), e.variant.id())
-            });
+            // Every fit has a cost here (checked just above). Order by
+            // measured (time, bytes); a tie on both is not a win.
+            let cost_key = |e: &Entry| {
+                let c = e.cost(class, ask.band).expect("checked above");
+                (c.ns_per_row, c.bytes_per_row)
+            };
+            fits.sort_by_key(|e| (cost_key(e), e.variant.id()));
+            let best = cost_key(fits[0]);
+            if cost_key(fits[1]) == best {
+                let mut tied: Vec<KernelVariant> = fits
+                    .iter()
+                    .take_while(|e| cost_key(e) == best)
+                    .map(|e| e.variant)
+                    .collect();
+                tied.sort_by_key(|v| v.id());
+                return Err(none(set_aside, Vec::new(), tied));
+            }
             Ok(fits[0])
         }
     }
@@ -1268,23 +1301,32 @@ mod tests {
     }
 
     #[test]
-    fn equal_cost_is_decided_by_the_lower_variant_id_the_designed_rule() {
-        // The module's DESIGNED rule: neither is measured to win, and the
-        // lower id is returned, in either order of the registry.
+    fn equal_cost_tie_is_refused_with_calibration_hole_in_any_order() {
+        // A tie on both measured time and bytes per row is not a win: both
+        // registry orders refuse with H-CALIB-01 and name the tied variants.
         let s = linux();
         let a = ask(Operation::AttentionPaged, Phase::Decode, 8, 100);
         static WIDE: [Cost; 1] = [cost(Phase::Decode, RowSpan::ANY, 900, 10)];
         static SAME: [Cost; 1] = [cost(Phase::Decode, SMALL, 900, 10)];
         let [attention, position] = two(&WIDE, &SAME);
         assert!(attention.variant.id() < position.variant.id());
-        for reg in [[attention, position], [position, attention]] {
-            assert_eq!(
-                chosen(&reg, &s, &a),
-                Ok(KernelVariant::ReferenceAttention),
-                "{:?}",
-                reg.map(|e| e.variant)
-            );
-        }
+        let first = chosen(&[attention, position], &s, &a).unwrap_err();
+        let second = chosen(&[position, attention], &s, &a).unwrap_err();
+        assert_eq!(first, second);
+        assert_eq!(first.hole(), HoleId::Calib01);
+        assert_eq!(
+            first.tied,
+            vec![
+                KernelVariant::ReferenceAttention,
+                KernelVariant::ReferencePosition
+            ]
+        );
+        assert_eq!(
+            first.to_string(),
+            "intel.kernel: several oracle variants fit attention_paged in band [decode rows=8 \
+             context=65..=128 id=0x6207] and tied on measured cost (hole=H-CALIB-01, \
+             class=linux/x86_64, tied: reference-attention, reference-position)"
+        );
     }
 
     #[test]
@@ -1320,6 +1362,40 @@ mod tests {
             Phase::Decode,
             "the cost row carries its phase"
         );
+    }
+
+    #[test]
+    fn a_cost_ranks_only_the_rows_and_contexts_its_spans_hold() {
+        let s = linux();
+        static WIDE: [Cost; 1] = [cost(Phase::Decode, RowSpan::ANY, 900, 10)];
+        // Cost covers rows 1..=4 only; asking at 8 rows must treat it as unranked.
+        static TINY_ROWS: [Cost; 1] = [cost(Phase::Decode, RowSpan { min: 1, max: 4 }, 100, 1)];
+        let e = chosen(
+            &two(&WIDE, &TINY_ROWS),
+            &s,
+            &ask(Operation::AttentionPaged, Phase::Decode, 8, 100),
+        )
+        .unwrap_err();
+        assert_eq!(e.hole(), HoleId::Calib01);
+        assert_eq!(e.unranked, vec![KernelVariant::ReferencePosition]);
+        // Cost covers context 0..=1024 only; asking at 5000 tokens must treat it as unranked.
+        static SHORT_CTX: [Cost; 1] = [Cost {
+            class: LINUX_X86_64,
+            phase: Phase::Decode,
+            rows: SMALL,
+            context: ContextSpan { min: 0, max: 1024 },
+            ns_per_row: 100,
+            bytes_per_row: 1,
+            ledger: "NO BUILD SHIPS: test stand-in short-context cost",
+        }];
+        let e = chosen(
+            &two(&WIDE, &SHORT_CTX),
+            &s,
+            &ask(Operation::AttentionPaged, Phase::Decode, 8, 5000),
+        )
+        .unwrap_err();
+        assert_eq!(e.hole(), HoleId::Calib01);
+        assert_eq!(e.unranked, vec![KernelVariant::ReferencePosition]);
     }
 
     #[test]
