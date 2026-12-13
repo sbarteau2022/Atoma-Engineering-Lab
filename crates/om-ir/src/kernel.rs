@@ -1,0 +1,732 @@
+//! The vocabulary of the kernel network (ONE_MIND.md §3.4.5, rules K-R1,
+//! K-R2, K-R3; packet P2-34).
+//!
+//! A kernel network is the set of kernel variants registered for a machine
+//! plus the rule that picks one per operation per step. This module holds
+//! what both sides of that rule speak: the closed set of operations a model
+//! can need, the band a step falls in, and the facts a registry entry states
+//! about itself. The entries and the rule are in `om-intel`
+//! (`om_intel::kernels`), which may read the machine; nothing here does.
+//!
+//! Provenance: ours, written against §3.4.5. No source file had a registry
+//! or a band: the source chose kernels from transient shapes and environment
+//! variables (`evidence/intake/paged-attention/AUDIT.txt` F2, F3).
+//!
+//! # The band (K-R3)
+//!
+//! A kernel is chosen for a band, never for a shape. [`Band::of`] is a pure
+//! function of three integers a step plan states (phase, rows of the pass,
+//! context tokens) and of nothing else: not the registry, not the machine,
+//! not the clock. Its id ([`Band::id`]) therefore means the same thing in
+//! every receipt of every build that writes [`BAND_VERSION`].
+//!
+//! ```text
+//! band id (u16) = phase:2 bits (1 prefill, 2 decode, 3 verify)
+//!                 rows:6 bits   (RowBand code)
+//!                 context:6 bits (ContextOctave)
+//! rows code     = the row count itself for 1..=32 (K-R2 speaks of rows up
+//!                 to 32, and a tile fills at an exact count, so these are
+//!                 not merged);
+//!                 32 + k for 2^(4+k) < rows <= 2^(5+k), k = 1..=27
+//! context       = 0 for 0 or 1 tokens; else ceil(log2(tokens)), 1..=32
+//! ```
+//!
+//! The cuts are DESIGNED: exact rows where the row-invariance rule lives,
+//! octaves everywhere else, so that no threshold in this file was tuned to a
+//! machine. A registry entry states the rows and context it serves as
+//! inclusive spans, and serves a band only when its spans hold the band's
+//! whole range ([`RowSpan::holds`], [`ContextSpan::holds`]); so two requests
+//! in one band can never be given two variants.
+
+use crate::core::{BandId, OperationId, Phase, VariantId};
+use crate::model::{Dtype, WeightFormat};
+use crate::substrate::AcceleratorKind;
+use crate::OmError;
+use std::fmt;
+
+/// The version of the band layout above. A change to a cut is a new version
+/// and a new set of ids, never a reuse.
+pub const BAND_VERSION: u16 = 1;
+
+/// The largest row count for which a decode or verify pass must come from
+/// one row-invariant family (K-R2; the source's R3 decision).
+pub const ROW_INVARIANT_MAX_ROWS: u32 = 32;
+
+fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
+    OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+// ------------------------------------------------------------- operations
+
+/// What a model can ask a kernel to do, at the grain the registry speaks
+/// (K-R7: mixers, feed-forward, embedding, norms, output head).
+///
+/// The set is closed over what [`crate::model::ModelFacts`] can express. A
+/// layer kind the facts cannot state (looped depth, a hyperbolic layer,
+/// latent attention, attention sinks) has no operation here: it enters with
+/// the field that states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Operation {
+    /// Token ids to rows of the embedding table.
+    Embed,
+    /// A normalisation of the residual stream.
+    Norm,
+    /// A weight matrix applied to rows (one row: GEMV; many: GEMM), dense or
+    /// quantized as the checkpoint stores it. Projections of every mixer and
+    /// the dense feed-forward part.
+    Linear,
+    /// The position scheme applied to query and key head vectors.
+    Position,
+    /// Causal softmax attention over K/V pages, all earlier positions.
+    /// Multi-head, grouped-query and multi-query are one operation: they
+    /// differ in head counts, which the kernel is handed.
+    AttentionPaged,
+    /// As `AttentionPaged`, over a window of the most recent positions.
+    AttentionSliding,
+    /// The gated-delta recurrent state update.
+    GatedDeltaUpdate,
+    /// The Mamba2 selective state update.
+    Mamba2Update,
+    /// The router of a sparse mixture of experts: scores and the chosen set.
+    MoeRoute,
+    /// The chosen experts' weights gathered and applied.
+    MoeExperts,
+    /// The output head: the residual stream to vocabulary logits.
+    Head,
+}
+
+impl Operation {
+    pub const ALL: &'static [Operation] = &[
+        Operation::Embed,
+        Operation::Norm,
+        Operation::Linear,
+        Operation::Position,
+        Operation::AttentionPaged,
+        Operation::AttentionSliding,
+        Operation::GatedDeltaUpdate,
+        Operation::Mamba2Update,
+        Operation::MoeRoute,
+        Operation::MoeExperts,
+        Operation::Head,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Operation::Embed => "embed",
+            Operation::Norm => "norm",
+            Operation::Linear => "linear",
+            Operation::Position => "position",
+            Operation::AttentionPaged => "attention_paged",
+            Operation::AttentionSliding => "attention_sliding",
+            Operation::GatedDeltaUpdate => "gated_delta_update",
+            Operation::Mamba2Update => "mamba2_update",
+            Operation::MoeRoute => "moe_route",
+            Operation::MoeExperts => "moe_experts",
+            Operation::Head => "head",
+        }
+    }
+
+    /// The id a step receipt's launch carries. Never 0, never reused.
+    pub const fn id(self) -> OperationId {
+        OperationId(match self {
+            Operation::Embed => 1,
+            Operation::Norm => 2,
+            Operation::Linear => 3,
+            Operation::Position => 4,
+            Operation::AttentionPaged => 5,
+            Operation::AttentionSliding => 6,
+            Operation::GatedDeltaUpdate => 7,
+            Operation::Mamba2Update => 8,
+            Operation::MoeRoute => 9,
+            Operation::MoeExperts => 10,
+            Operation::Head => 11,
+        })
+    }
+
+    pub fn from_id(id: OperationId) -> Option<Operation> {
+        Operation::ALL.iter().copied().find(|o| o.id() == id)
+    }
+
+    /// Whether the operation reads the checkpoint's weight matrices, so that
+    /// the weight format decides which variant can do it.
+    pub const fn reads_weights(self) -> bool {
+        matches!(
+            self,
+            Operation::Embed
+                | Operation::Norm
+                | Operation::Linear
+                | Operation::MoeRoute
+                | Operation::MoeExperts
+                | Operation::Head
+        )
+    }
+}
+
+impl fmt::Display for Operation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Every kernel variant in this source tree. One variant per kernel that is
+/// in `native/` and holds a parity receipt; the registry row that describes
+/// it is in `om_intel::kernels`. A kernel that exists only in a source
+/// repository or under `sandbox/` has no variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum KernelVariant {
+    /// `native/rt/rt_attention_reference.cpp`: paged causal attention and
+    /// the K/V write, scalar, float32, on the CPU.
+    ReferenceAttention,
+    /// `native/rt/rt_position.cpp`: rotary and toroidal-phase position
+    /// transforms, angles in double, on the CPU.
+    ReferencePosition,
+}
+
+impl KernelVariant {
+    pub const ALL: &'static [KernelVariant] = &[
+        KernelVariant::ReferenceAttention,
+        KernelVariant::ReferencePosition,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            KernelVariant::ReferenceAttention => "reference-attention",
+            KernelVariant::ReferencePosition => "reference-position",
+        }
+    }
+
+    /// The id a step receipt's launch carries. Never 0, never reused.
+    pub const fn id(self) -> VariantId {
+        VariantId(match self {
+            KernelVariant::ReferenceAttention => 1,
+            KernelVariant::ReferencePosition => 2,
+        })
+    }
+
+    pub fn from_id(id: VariantId) -> Option<KernelVariant> {
+        KernelVariant::ALL.iter().copied().find(|v| v.id() == id)
+    }
+}
+
+impl fmt::Display for KernelVariant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+// ------------------------------------------------------------------ bands
+
+const fn phase_tag(phase: Phase) -> u16 {
+    match phase {
+        Phase::PrefillChunk => 1,
+        Phase::Decode => 2,
+        Phase::Verify => 3,
+    }
+}
+
+const fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::PrefillChunk => "prefill",
+        Phase::Decode => "decode",
+        Phase::Verify => "verify",
+    }
+}
+
+/// `ceil(log2(v))` for `v >= 2`.
+const fn ceil_log2(v: u32) -> u8 {
+    (32 - (v - 1).leading_zeros()) as u8
+}
+
+/// The rows of one pass over the weights, banded: exact up to
+/// [`ROW_INVARIANT_MAX_ROWS`], octaves above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowBand(u8);
+
+impl RowBand {
+    /// Refuses zero rows: a pass with no row is not a pass.
+    pub fn of(rows: u32) -> Result<RowBand, OmError> {
+        match rows {
+            0 => Err(refuse("kernel.band", "a pass has no rows", "rows=0")),
+            1..=ROW_INVARIANT_MAX_ROWS => Ok(RowBand(rows as u8)),
+            _ => Ok(RowBand(32 + ceil_log2(rows) - 5)),
+        }
+    }
+
+    /// The band's code, 1..=59.
+    pub const fn code(self) -> u8 {
+        self.0
+    }
+
+    /// The fewest and the most rows of the band, inclusive.
+    pub const fn range(self) -> (u32, u32) {
+        if self.0 <= 32 {
+            (self.0 as u32, self.0 as u32)
+        } else {
+            let k = (self.0 - 32) as u32;
+            let hi = if k == 27 { u32::MAX } else { 1u32 << (5 + k) };
+            ((1u32 << (4 + k)) + 1, hi)
+        }
+    }
+
+    fn from_code(code: u8) -> Option<RowBand> {
+        (1..=59).contains(&code).then_some(RowBand(code))
+    }
+}
+
+/// The context of a sequence after the step, banded by octave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContextOctave(u8);
+
+impl ContextOctave {
+    pub const fn of(context_tokens: u32) -> ContextOctave {
+        if context_tokens <= 1 {
+            ContextOctave(0)
+        } else {
+            ContextOctave(ceil_log2(context_tokens))
+        }
+    }
+
+    /// The octave, 0..=32.
+    pub const fn code(self) -> u8 {
+        self.0
+    }
+
+    /// The fewest and the most tokens of the octave, inclusive.
+    pub const fn range(self) -> (u32, u32) {
+        match self.0 {
+            0 => (0, 1),
+            32 => ((1u32 << 31) + 1, u32::MAX),
+            k => ((1u32 << (k - 1)) + 1, 1u32 << k),
+        }
+    }
+
+    fn from_code(code: u8) -> Option<ContextOctave> {
+        (code <= 32).then_some(ContextOctave(code))
+    }
+}
+
+/// Where a step falls (K-R3). Built only by [`Band::of`] and [`Band::from_id`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Band {
+    phase: Phase,
+    rows: RowBand,
+    context: ContextOctave,
+}
+
+impl Band {
+    /// The band of a pass.
+    ///
+    /// `rows` is every row the pass carries over the weights: the query rows
+    /// of all sequences in the plan, drafted rows included. `context_tokens`
+    /// is the longest context any sequence of the pass has once the step is
+    /// done (its context plus its query rows), which is what attention reads.
+    pub fn of(phase: Phase, rows: u32, context_tokens: u32) -> Result<Band, OmError> {
+        Ok(Band {
+            phase,
+            rows: RowBand::of(rows)?,
+            context: ContextOctave::of(context_tokens),
+        })
+    }
+
+    pub const fn phase(self) -> Phase {
+        self.phase
+    }
+    pub const fn rows(self) -> RowBand {
+        self.rows
+    }
+    pub const fn context(self) -> ContextOctave {
+        self.context
+    }
+
+    /// The id written into a step receipt. Never 0.
+    pub const fn id(self) -> BandId {
+        BandId((phase_tag(self.phase) << 12) | ((self.rows.0 as u16) << 6) | self.context.0 as u16)
+    }
+
+    /// The band an id names, or a refusal naming the part that is not one.
+    pub fn from_id(id: BandId) -> Result<Band, OmError> {
+        let bad = |what: &str| refuse("kernel.band", what, format!("id={:#06x}", id.0));
+        if id.0 >> 14 != 0 {
+            return Err(bad("the id has bits above the layout"));
+        }
+        let phase = match id.0 >> 12 {
+            1 => Phase::PrefillChunk,
+            2 => Phase::Decode,
+            3 => Phase::Verify,
+            _ => return Err(bad("the id names no phase")),
+        };
+        let rows = RowBand::from_code(((id.0 >> 6) & 0x3f) as u8)
+            .ok_or_else(|| bad("the id names no row band"))?;
+        let context = ContextOctave::from_code((id.0 & 0x3f) as u8)
+            .ok_or_else(|| bad("the id names no context octave"))?;
+        Ok(Band {
+            phase,
+            rows,
+            context,
+        })
+    }
+
+    /// Whether K-R2 binds this band: a decode or verify pass of at most
+    /// [`ROW_INVARIANT_MAX_ROWS`] rows.
+    pub const fn needs_row_invariance(self) -> bool {
+        matches!(self.phase, Phase::Decode | Phase::Verify)
+            && self.rows.range().1 <= ROW_INVARIANT_MAX_ROWS
+    }
+}
+
+impl fmt::Display for Band {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (r0, r1) = self.rows.range();
+        let (c0, c1) = self.context.range();
+        write!(f, "{} rows=", phase_name(self.phase))?;
+        if r0 == r1 {
+            write!(f, "{r0}")?;
+        } else {
+            write!(f, "{r0}..={r1}")?;
+        }
+        write!(f, " context={c0}..={c1} id={:#06x}", self.id().0)
+    }
+}
+
+// ------------------------------------------------- what an entry states
+
+/// The rows of a pass an entry serves, inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RowSpan {
+    pub min: u32,
+    pub max: u32,
+}
+
+impl RowSpan {
+    pub const ANY: RowSpan = RowSpan {
+        min: 1,
+        max: u32::MAX,
+    };
+
+    /// Whether every row count of `band` is inside the span.
+    pub const fn holds(self, band: RowBand) -> bool {
+        let (lo, hi) = band.range();
+        self.min <= lo && hi <= self.max
+    }
+}
+
+/// The context an entry serves, in tokens, inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContextSpan {
+    pub min: u32,
+    pub max: u32,
+}
+
+impl ContextSpan {
+    pub const ANY: ContextSpan = ContextSpan {
+        min: 0,
+        max: u32::MAX,
+    };
+
+    /// Whether every context length of `octave` is inside the span.
+    pub const fn holds(self, octave: ContextOctave) -> bool {
+        let (lo, hi) = octave.range();
+        self.min <= lo && hi <= self.max
+    }
+}
+
+/// Which stored weights an entry can read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WeightAccept {
+    /// The kernel reads no weight matrix (attention, a position transform).
+    ReadsNone,
+    /// Unquantized weights in one of these element types.
+    Dense(&'static [Dtype]),
+    /// Affine-quantized weights of exactly these bits and this group size,
+    /// with no per-module overrides.
+    Affine { bits: u8, group_size: u32 },
+}
+
+impl WeightAccept {
+    /// Whether the entry can read weights stored as `format`. An entry that
+    /// reads none accepts every format: the format is not its input.
+    pub fn accepts(&self, format: &WeightFormat) -> bool {
+        match (self, format) {
+            (WeightAccept::ReadsNone, _) => true,
+            (WeightAccept::Dense(types), WeightFormat::Dense(t)) => types.contains(t),
+            (
+                WeightAccept::Affine { bits, group_size },
+                WeightFormat::Affine {
+                    bits: b,
+                    group_size: g,
+                    ..
+                },
+            ) => bits == b && group_size == g,
+            _ => false,
+        }
+    }
+}
+
+/// Where an entry's kernel runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Device {
+    Cpu,
+    /// The accelerator of this kind, which the hardware record must hold.
+    Accelerator(AcceleratorKind),
+}
+
+impl Device {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "cpu",
+            Device::Accelerator(AcceleratorKind::Metal) => "metal",
+        }
+    }
+}
+
+/// Whether row `r` of an `M`-row call equals that row computed alone, bit
+/// for bit (K-R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RowInvariance {
+    /// Shown by tests in this repository, which `evidence` names.
+    Proven { evidence: &'static str },
+    /// Not shown. Such an entry serves no decode or verify band of at most
+    /// [`ROW_INVARIANT_MAX_ROWS`] rows.
+    NotShown,
+}
+
+impl RowInvariance {
+    pub const fn is_proven(&self) -> bool {
+        matches!(self, RowInvariance::Proven { .. })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PHASES: [Phase; 3] = [Phase::PrefillChunk, Phase::Decode, Phase::Verify];
+
+    /// Row counts at and beside every cut of the layout.
+    fn row_probes() -> Vec<u32> {
+        let mut v: Vec<u32> = (1..=40).collect();
+        for k in 5..32u32 {
+            let p = 1u32 << k;
+            v.extend([p - 1, p, p + 1]);
+        }
+        v.extend([u32::MAX - 1, u32::MAX]);
+        v
+    }
+
+    fn context_probes() -> Vec<u32> {
+        let mut v: Vec<u32> = (0..=20).collect();
+        for k in 4..32u32 {
+            let p = 1u32 << k;
+            v.extend([p - 1, p, p + 1]);
+        }
+        v.extend([u32::MAX - 1, u32::MAX]);
+        v
+    }
+
+    #[test]
+    fn every_row_count_is_inside_the_range_of_its_band_and_ranges_tile_the_integers() {
+        for rows in row_probes() {
+            let b = RowBand::of(rows).unwrap();
+            let (lo, hi) = b.range();
+            assert!(lo <= rows && rows <= hi, "rows={rows} band={b:?}");
+        }
+        // Codes 1..=59 in order cover 1..=u32::MAX with no gap and no overlap.
+        let mut next = 1u64;
+        for code in 1..=59u8 {
+            let (lo, hi) = RowBand::from_code(code).unwrap().range();
+            assert_eq!(u64::from(lo), next, "code={code}");
+            assert!(hi >= lo);
+            next = u64::from(hi) + 1;
+        }
+        assert_eq!(next, u64::from(u32::MAX) + 1);
+        assert!(RowBand::from_code(0).is_none());
+        assert!(RowBand::from_code(60).is_none());
+    }
+
+    #[test]
+    fn rows_up_to_32_are_each_a_band_of_their_own_and_octaves_start_at_33() {
+        for rows in 1..=32u32 {
+            assert_eq!(RowBand::of(rows).unwrap().range(), (rows, rows));
+        }
+        assert_eq!(RowBand::of(33).unwrap().range(), (33, 64));
+        assert_eq!(RowBand::of(64).unwrap(), RowBand::of(33).unwrap());
+        assert_eq!(RowBand::of(65).unwrap().range(), (65, 128));
+        assert_eq!(RowBand::of(512).unwrap().range(), (257, 512));
+    }
+
+    #[test]
+    fn every_context_is_inside_its_octave_and_octaves_tile_the_integers() {
+        for c in context_probes() {
+            let (lo, hi) = ContextOctave::of(c).range();
+            assert!(lo <= c && c <= hi, "context={c}");
+        }
+        let mut next = 0u64;
+        for code in 0..=32u8 {
+            let (lo, hi) = ContextOctave::from_code(code).unwrap().range();
+            assert_eq!(u64::from(lo), next, "code={code}");
+            next = u64::from(hi) + 1;
+        }
+        assert_eq!(next, u64::from(u32::MAX) + 1);
+        assert!(ContextOctave::from_code(33).is_none());
+        assert_eq!(ContextOctave::of(8192).range(), (4097, 8192));
+        assert_eq!(ContextOctave::of(32768).range(), (16385, 32768));
+    }
+
+    #[test]
+    fn zero_rows_is_refused_by_name() {
+        assert_eq!(
+            Band::of(Phase::Decode, 0, 10).unwrap_err().to_string(),
+            "kernel.band: a pass has no rows (rows=0)"
+        );
+    }
+
+    #[test]
+    fn a_band_id_round_trips_is_never_zero_and_no_two_bands_share_one() {
+        let mut seen = std::collections::BTreeMap::new();
+        for phase in PHASES {
+            for rows in row_probes() {
+                for c in context_probes() {
+                    let b = Band::of(phase, rows, c).unwrap();
+                    let id = b.id();
+                    assert_ne!(id.0, 0);
+                    assert_eq!(Band::from_id(id).unwrap(), b);
+                    if let Some(other) = seen.insert(id, b) {
+                        assert_eq!(other, b, "two bands share id {:#06x}", id.0);
+                    }
+                }
+            }
+        }
+        // 3 phases x 59 row bands x 33 octaves, all reached by the probes.
+        assert_eq!(seen.len(), 3 * 59 * 33);
+    }
+
+    #[test]
+    fn an_id_that_names_no_band_is_refused_with_the_part_that_is_wrong() {
+        let cases: [(u16, &str); 5] = [
+            (0x0000, "the id names no phase"),
+            (
+                0x4000 | 0x1000 | (1 << 6),
+                "the id has bits above the layout",
+            ),
+            (0x1000, "the id names no row band"),
+            (0x1000 | (60 << 6), "the id names no row band"),
+            (0x1000 | (1 << 6) | 33, "the id names no context octave"),
+        ];
+        for (id, what) in cases {
+            assert_eq!(
+                Band::from_id(BandId(id)).unwrap_err().to_string(),
+                format!("kernel.band: {what} (id={id:#06x})")
+            );
+        }
+    }
+
+    #[test]
+    fn the_row_invariance_rule_binds_decode_and_verify_up_to_32_rows_and_nothing_else() {
+        for rows in row_probes() {
+            let small = rows <= ROW_INVARIANT_MAX_ROWS;
+            assert_eq!(
+                Band::of(Phase::Decode, rows, 100)
+                    .unwrap()
+                    .needs_row_invariance(),
+                small
+            );
+            assert_eq!(
+                Band::of(Phase::Verify, rows, 100)
+                    .unwrap()
+                    .needs_row_invariance(),
+                small
+            );
+            assert!(!Band::of(Phase::PrefillChunk, rows, 100)
+                .unwrap()
+                .needs_row_invariance());
+        }
+    }
+
+    #[test]
+    fn a_band_prints_its_phase_its_ranges_and_its_id() {
+        assert_eq!(
+            Band::of(Phase::Decode, 1, 8192).unwrap().to_string(),
+            "decode rows=1 context=4097..=8192 id=0x204d"
+        );
+        assert_eq!(
+            Band::of(Phase::PrefillChunk, 512, 600).unwrap().to_string(),
+            "prefill rows=257..=512 context=513..=1024 id=0x190a"
+        );
+    }
+
+    #[test]
+    fn a_span_holds_a_band_only_when_it_holds_the_whole_range() {
+        let octave = RowBand::of(40).unwrap(); // 33..=64
+        assert!(RowSpan { min: 33, max: 64 }.holds(octave));
+        assert!(RowSpan::ANY.holds(octave));
+        // Serving 33..=48 is not serving the band: 49..=64 are in it too.
+        assert!(!RowSpan { min: 33, max: 48 }.holds(octave));
+        assert!(!RowSpan { min: 34, max: 64 }.holds(octave));
+        let ctx = ContextOctave::of(5000); // 4097..=8192
+        assert!(ContextSpan { min: 0, max: 8192 }.holds(ctx));
+        assert!(!ContextSpan { min: 0, max: 8191 }.holds(ctx));
+        assert!(!ContextSpan {
+            min: 4098,
+            max: u32::MAX
+        }
+        .holds(ctx));
+    }
+
+    #[test]
+    fn operation_and_variant_ids_are_distinct_nonzero_and_round_trip() {
+        let mut ids = std::collections::BTreeSet::new();
+        for o in Operation::ALL {
+            assert_ne!(o.id().0, 0);
+            assert!(ids.insert(o.id()), "{o}");
+            assert_eq!(Operation::from_id(o.id()), Some(*o));
+        }
+        assert_eq!(Operation::from_id(OperationId(0)), None);
+        assert_eq!(Operation::from_id(OperationId(12)), None);
+        let mut ids = std::collections::BTreeSet::new();
+        for v in KernelVariant::ALL {
+            assert_ne!(v.id().0, 0);
+            assert!(ids.insert(v.id()), "{v}");
+            assert_eq!(KernelVariant::from_id(v.id()), Some(*v));
+        }
+        assert_eq!(KernelVariant::from_id(VariantId(0)), None);
+    }
+
+    #[test]
+    fn weight_acceptance_matches_the_stored_format_exactly() {
+        let q8 = WeightFormat::Affine {
+            bits: 8,
+            group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
+        };
+        let q4 = WeightFormat::Affine {
+            bits: 4,
+            group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
+        };
+        let overridden = WeightFormat::AffineOverridden {
+            bits: 8,
+            group_size: 64,
+            scale: Dtype::F16,
+            bias: Dtype::F16,
+            overrides: [7; 32],
+        };
+        let dense = WeightFormat::Dense(Dtype::Bf16);
+        let affine8 = WeightAccept::Affine {
+            bits: 8,
+            group_size: 64,
+        };
+        assert!(affine8.accepts(&q8));
+        assert!(!affine8.accepts(&q4));
+        // Per-module overrides are another format: some matrices are not 8-bit.
+        assert!(!affine8.accepts(&overridden));
+        assert!(!affine8.accepts(&dense));
+        assert!(WeightAccept::Dense(&[Dtype::Bf16, Dtype::F16]).accepts(&dense));
+        assert!(!WeightAccept::Dense(&[Dtype::F32]).accepts(&dense));
+        assert!(!WeightAccept::Dense(&[Dtype::Bf16]).accepts(&q8));
+        for f in [q8, q4, overridden, dense] {
+            assert!(WeightAccept::ReadsNone.accepts(&f));
+        }
+    }
+}
