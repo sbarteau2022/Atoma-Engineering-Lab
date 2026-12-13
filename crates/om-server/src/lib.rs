@@ -12,13 +12,22 @@
 //! generation request fails with `H-ENGINE-01`; the text routes tokenize and
 //! render first and then fail the same way, or with `H-TOKENIZER-01` when the
 //! process has no tokenizer loaded (see [`text`]).
+//!
+//! The one engine that exists is the CPU reference executor, which loads no
+//! weights. It is reachable only when the process is started with
+//! `--engine reference`, through the scheduler driver, and every reply it
+//! produces says what it is (see [`reference`]).
 
 pub mod engine;
 pub mod http;
 pub mod intel;
+pub mod reference;
 mod sse;
 pub mod text;
 
-pub use engine::{EngineHandle, Event, FinishReason, GenerateRequest, Submission};
+pub use engine::{
+    EngineHandle, Event, FinishReason, GenerateRequest, ReferenceInfo, Submission,
+    REFERENCE_HEADER, REFERENCE_LABEL,
+};
 pub use http::{serve, ServerConfig};
 pub use text::{TextEdge, TextRoute};
