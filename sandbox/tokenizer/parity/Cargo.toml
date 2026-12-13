@@ -1,0 +1,17 @@
+# Runs the boundary transducer beside the reference tokenizer on a fixed corpus
+# (ONE_MIND.md §3.4.6, gates G-TX-1 and G-TX-2). Its own workspace: the
+# repository's workspace never builds it or the reference's third-party crates.
+[workspace]
+
+[package]
+name = "sandbox-tokenizer-parity"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-ir = { path = "../../../crates/om-ir" }
+om-discover = { path = "../../../crates/om-discover" }
+om-transduce = { path = "../../../crates/om-transduce" }
+om-tokenizer = { path = "../reference" }
+sha2 = "0.10.9"
