@@ -55,3 +55,35 @@ Known difference of the two sides that the corpus may expose
   ours come from unicode-general-category 1.1.0 and unicode-normalization 0.1.26. A code point
   assigned after the older copy can be classed differently. Any such case found is reported by
   code point.
+
+AMENDMENT 1, 2026-12-13, written before any run of the two groups it adds
+Why: the first review (cloud side, at commit 5d323fb) ran its own check over every Unicode scalar
+and found 188 code points, all combining marks assigned after Unicode 9.0, where ours and the
+reference give different ids. Cause: the reference normalizes with unicode-normalization-alignments
+0.1.12, whose tables are Unicode 9.0.0 (its UNICODE_VERSION); ours used unicode-normalization
+0.1.26 (newer tables), which gives those marks a non-zero combining class and reorders them. The
+corpus above did not contain such a code point, so the first run passed. A checkpoint's ids are
+defined by the tokenizer it ships with, so the transducer must normalize with the same data.
+
+Change to the refactor: NFC, the quick check and the combining class come from
+unicode-normalization-alignments, pinned to exactly 0.1.12 (Unicode 9.0.0), the version the
+reference resolves. The split rule's letter, mark and number classes still come from
+unicode-general-category 1.1.0, and the reference's from Oniguruma; that difference stays possible
+and the groups below are what looks for it.
+
+Two groups are added to the corpus. Their per-case lines are not written to trace.txt (the first
+alone would be over a million lines); the receipt carries, for each, the case count, the number
+passed, and one SHA-256 over all the reference ids in order. Every failing case is listed in the
+receipt by its code point or its index.
+  every-scalar  for each of the 1,112,064 Unicode scalar values c, the string
+                "a" c "b " c "1" c "'" c " " U+0301 c U+0323
+                (the review's string). All comparisons of the criterion apply.
+  random        60,000 strings from the fixed generator of cases.rs (its own seed), each 1 to 16
+                items, an item being one of: a uniformly drawn Unicode scalar; a white-space
+                character (any of the 25 with the White_Space property); a character with a case
+                folding to one of s, t, r, e, v, m, l, d, or one of those letters, after an
+                apostrophe; an added token; a proper prefix or suffix of an added token; a short
+                ASCII word.
+
+Pass, as amended: every case of all six groups passes. A code point that still differs is listed
+in the receipt and the run stays failed; it is not removed.
