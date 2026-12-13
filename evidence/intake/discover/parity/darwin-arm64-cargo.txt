@@ -1,0 +1,35 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running unittests lib.rs (target/debug/build/sandbox-discover-parity/7f3e71bb479a4d99/out/sandbox_discover_parity-7f3e71bb479a4d99)
+
+running 15 tests
+test discover::tests::encoder_is_rejected ... ok
+test discover::tests::identity_bytes_round_trip_and_rejects ... ok
+test discover::tests::interval_fallback_and_mlp_only_layers ... ok
+test discover::tests::dense_defaults ... ok
+test discover::tests::mrope_sections_checked ... ok
+test discover::tests::muse_glimmer_nope_global_layers_and_q_scale ... ok
+test discover::tests::gemma4_per_layer_geometry_kv_sharing_and_proportional_rope ... ok
+test discover::tests::nemotron_h_hybrid_mamba2 ... ok
+test discover::tests::qwen3_6_moe_hybrid ... ok
+test discover::tests::to_raw_points_into_owned_storage ... ok
+test discover::tests::qwq_dense_qwen2_disabled_sliding_window ... ok
+test discover::tests::with_tppe_switches_rope_layers_only ... ok
+test discover::tests::refusals_name_the_feature ... ok
+test discover::tests::weights_from_qwen3_6_moe_config ... ok
+test discover::tests::weights_prefix_detection_and_refusals ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/parity.rs (target/debug/build/sandbox-discover-parity/be06bb994bfb2f0d/out/parity-be06bb994bfb2f0d)
+
+running 1 test
+test the_refactor_answers_as_the_source_does_except_where_declared ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests sandbox_discover_parity
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

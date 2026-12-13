@@ -1,0 +1,17 @@
+label after-parity
+utc 2026-12-13T05:08:01Z
+local 2026-12-12T23:08:01-0600
+head 67c0aa878052860fd654dc3ad62147cc6a3a9a938fc6aa0cfa2e5b37b2a90d14
+--- pmset first three lines ---
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+--- loadavg ---
+{ 4.85 4.43 4.13 }
+--- swap ---
+vm.swapusage: total = 2048.00M  used = 1159.44M  free = 888.56M  (encrypted)
+--- five busiest ---
+ 99.4 /System/Library/PrivateFrameworks/MediaAnalysis.framework/Versions/A/mediaanalysisd
+ 36.6 /System/Library/PrivateFrameworks/FileProvider.framework/Support/fileproviderd
+ 32.7 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds_stores
+ 28.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 15.8 /Applications/Zed.app/Contents/MacOS/zed

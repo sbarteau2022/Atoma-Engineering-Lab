@@ -1,0 +1,2 @@
+run: OMP_NUM_THREADS=8 /tmp/om-p224-stream.HS0hq3/stream
+exit 0

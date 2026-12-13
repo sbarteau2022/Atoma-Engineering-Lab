@@ -1,0 +1,6 @@
+attempt 1 utc 2026-12-13T05:07:53Z
+ac_power yes
+loadavg1 2.66
+top_process_cpu 25.2
+Now drawing from 'AC Power'
+gate PASS on attempt 1

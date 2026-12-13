@@ -79,3 +79,106 @@ was being written, `origin/main` gained ledger row R-012, an earlier digest of t
 checkpoints with no raw output file. The disclosure paragraph is kept and extended to name R-012.
 The row is not edited. This protocol's digest is a new debug run, and the new ledger row says
 whether its hex equals R-012. It is not repeated in `--release`.
+
+--------------------------------------------------------------------------------------------------
+PART 2. The sitting, reviewed after the run and before the ledger rows.
+Reviewer: an agent that did not write the protocol and did not run the sitting.
+The reviewer did not run STREAM, the probe binary, cargo test, or --hash-weights.
+--------------------------------------------------------------------------------------------------
+
+1. Verdict: accepted. The sitting follows PR-M1-1 and Amendment 1. It can be entered in the
+ledger. Do not rerun any arm. Do not edit the PR-M1-1 block.
+
+2. Findings
+
+No defect. The block between the markers equals a8f1df8 (11,967 bytes, working tree and HEAD).
+HEAD is 67c0aa878052860fd654dc3ad62147cc6a3a9a938fc6aa0cfa2e5b37b2a90d14, the merge of a8f1df8
+and 860ec9d. Amendment 1 is in that commit. The source clone is clean at
+e2ef7dc5245bcd00abdec78bacff4f7a006b8f55, and the .mm and .h hashes still match the pin.
+receipt.txt is byte-identical to HEAD.
+
+get_state does not treat supported=1 as "every kernel compiled." After the matmul pipeline is
+non-nil it sets the flags and returns only if matmul failed. compile_fn writes caps.error and
+fprintfs stderr on a library or PSO failure. The split-kv failure path prints stderr and does
+not write error. So supported=1 alone means the device, MTLTensor, MTL4 queue and allocator, and
+the block-scaled matmul pipeline. Empty error alone does not prove split-kv. Empty error and
+empty stderr together mean those later failure paths did not run, so the MoE, both split-kv, and
+GDN pipelines were created too. rt_metal4_probe only returns get_state().caps. Nothing was
+dispatched. The instrument was not wrong for this decision. Do not change the block.
+
+Attacks that did not become findings:
+
+- The advice sentence is present and is not the test. The test line is "(= 6177 clock ticks)".
+  6177 is at least 20. The validation line begins "Solution Validates:". Number of Threads
+  counted is 8. The four rates are the bandwidth.
+- Dividing by 1024, or calling 46233.1/1000 = 46.2331 the bandwidth. The protocol allows only
+  that division, labelled DERIVED, and says it is not a substitute.
+- Swap was already 1159.44M and the same after every arm. The protocol says swap is recorded
+  and is not a gate. It did not move during STREAM.
+- The 5- and 15-minute averages were above 3 at the gate. The gate is the 1-minute average.
+  gate.txt says ac_power yes, loadavg1 2.66, top_process_cpu 25.2, gate PASS on attempt 1.
+- The trace hash equals R-007. The protocol says equality is not required. The trace ends
+  "total 55 cases: 33 same, 22 different as declared, 0 failed". Exit status is 0. The 0.10s
+  line is a fresh run of unchanged sources with OM_PARITY_OUT set, not the disclosed smoke test.
+- Both printed digests equal R-012. R-012 is not to be edited, and the digests are not to be
+  rerun with --release. stderr shows target/debug/om-server and the dev profile.
+- supported=1 is not a timing. probe_main.cc calls rt_metal4_probe once and prints four fields.
+  P2-27 does not start.
+- receipt.txt was not overwritten.
+- The weight-read sentence remains an upper bound. A lower STREAM figure does not falsify
+  "at most."
+- curl --max-time 60 is not named. The fetched file's SHA-256 is the one the protocol names,
+  so the compiled bytes are the named source. No OMP, KMP, or GOMP variable was set. No TUNED,
+  STREAM_TYPE, NTIMES, or OFFSET. Array size 20000000, offset 0, executed once.
+
+3. Ledger text that would be false
+
+- The four rates are not the bandwidth because the advice sentence was printed.
+- Any figure produced by dividing a printed rate by 1024.
+- The bandwidth is 46.2331 GB/s. That number is only the printed Triad rate divided by 1000,
+  and only if labelled DERIVED.
+- The run is invalid because swap was already 1.1 GB, or because the 5-minute load was above 3.
+- The parity trace had to match the Linux trace of R-007. It did match. That was not the pass
+  rule. Pass is exit status 0.
+- Any edit of R-012, or a claim that these debug digests replace R-012's release times.
+- A --release rerun of the digests.
+- supported=1 means a timing was taken, or P2-27 has started.
+- supported=1 means every kernel compiled. Empty error alone also does not mean that, because
+  split-kv failure does not set error.
+- The file hash was confirmed against a full hash stored in R-008. R-008 stores only the
+  abbreviations. The prefix, suffix, size, and sole-file checks passed.
+- Overwriting receipt.txt with this Darwin run.
+- The at-most-58 and at-most-63 weight-read upper bound is contradicted.
+
+4. Ledger rows
+
+Four rows, not one. The two digests stay together. All four use commit
+67c0aa878052860fd654dc3ad62147cc6a3a9a938fc6aa0cfa2e5b37b2a90d14.
+
+- R-013, bandwidth. Copy 57296.8, Scale 46762.5, Add 47371.0, Triad 46233.1 MB/s. The three
+  conditions hold. If a comparison is mentioned, it is DERIVED Triad/1000 = 46.2331 and is not
+  the bandwidth. Evidence: evidence/bandwidth/m1/.
+- R-014, probe, not a timing. supported=1, has_mtl_tensor=1, compiled_4_1=1, error empty, stderr
+  empty. Yes solely by supported=1. The empty error and empty stderr mean the later failure
+  paths did not run. No kernel was timed. This is the yes P2-27 names. It does not start P2-27.
+- R-015, discovery parity on this M1. cargo test --offline exit 0. 15 source tests passed, 1
+  parity test passed. Trace SHA-256 fe88adb2db301d816a239a6a776df80394bf40ab34c8a44acb03cf4713286bde,
+  the same bytes as R-007, which was not required. Not receipt.txt.
+- R-016, both digests, dev profile. Both hex values equal R-012. Each file is the one R-008
+  names. 847 tensors each. Do not edit R-012.
+
+5. Section 3.4.5
+
+Only the "not yet measured" clause may change, and only to point at R-013. Leave the at-most-58
+and at-most-63 arithmetic as written. Replace "which is not yet measured here (experiment K-E1)"
+with: "which is measured in R-013 (experiment K-E1) as the four printed STREAM Best Rate MB/s
+figures. Those rates are the bandwidth. They do not replace the at-most-58 and at-most-63
+weight-read figures in the previous sentence, which remain an upper bound."
+
+--------------------------------------------------------------------------------------------------
+CHECK OF PART 2, written by the author of the sitting after the review and before the ledger commit
+--------------------------------------------------------------------------------------------------
+The review accepted the sitting. There was no finding to apply to the run. Nothing was rerun.
+The PR-M1-1 block was not edited. R-012 was not edited. Rows R-013 to R-016 are the four rows
+this review names. The one clause in section 3.4.5 is replaced with the sentence above. The
+at-most-58 and at-most-63 arithmetic is unchanged. P2-27 was not started.

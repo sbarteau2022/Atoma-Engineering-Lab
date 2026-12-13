@@ -1,0 +1,17 @@
+label after-8bit
+utc 2026-12-13T05:08:53Z
+local 2026-12-12T23:08:53-0600
+head 67c0aa878052860fd654dc3ad62147cc6a3a9a938fc6aa0cfa2e5b37b2a90d14
+--- pmset first three lines ---
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+--- loadavg ---
+{ 5.30 4.72 4.27 }
+--- swap ---
+vm.swapusage: total = 2048.00M  used = 1159.44M  free = 888.56M  (encrypted)
+--- five busiest ---
+ 57.1 /System/Library/PrivateFrameworks/FileProvider.framework/Support/fileproviderd
+ 41.5 /Applications/Zed.app/Contents/MacOS/zed
+ 31.0 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  4.6 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+  2.8 /System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager

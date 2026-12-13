@@ -1,0 +1,30 @@
+machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+
+model, as discovery read it from the checkpoint
+  dir=/Users/alexbutkovich/models/Qwen3.5-0.8B-8bit
+  model_type="qwen3_5_text" family=listed
+  family facts read from: the source lists no description-side convention for these types and runs their real weights from the configuration alone (mlx-lm 0.32.3 qwen3_next and qwen3_5 tensor naming)
+  layers=24 hidden_size=1024 vocab_size=248320 element_type=bf16
+  6 x full_attention with dense feed-forward
+  18 x gated_delta with dense feed-forward (recurrent state: 5050368 elements per sequence in all)
+  attention layers that own K/V pages: 6
+
+not stated by the checkpoint, taken from the reference
+  nothing
+
+weight files
+  model.safetensors  file_bytes=1001176958 tensors=847 tensor_bytes=1001071296
+  tensor_bytes=1001071296 (all files)
+  BF16: tensors=642 bytes=249175616
+  F32: tensors=18 bytes=1152
+  U32: tensors=187 bytes=751894528
+  manifest_fingerprint=553dba35e489c8e91c79c73ab6949d0cdb058c6ce83192f11dcfd675b37e442a (config bytes, file names and sizes; not a hash of the weights)
+  weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 (om-weights-digest-v1: every tensor's name, element type, shape, length and data; read because --hash-weights)
+
+weights descriptor, for the engine's loader
+  prefix="language_model." quant_bits=8 quant_group_size=64 quant_rules=0 shards=1
+  the header's rules hold for this model
+
+activation on this machine
+  not resolved: state --purpose verify|serve and --context TOKENS. Nothing is assumed for either.

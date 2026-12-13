@@ -1,0 +1,9 @@
+directory /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit
+--- *.safetensors names ---
+/Users/alexbutkovich/models/Qwen3.5-0.8B-8bit/model.safetensors
+--- model.safetensors byte size ---
+1001176958
+--- shasum -a 256 ---
+9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c  /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit/model.safetensors
+identity_check PASS
+only_model_safetensors True

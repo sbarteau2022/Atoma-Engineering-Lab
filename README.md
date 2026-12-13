@@ -16,7 +16,7 @@ Section 3.4.5 of the plan is a design draft, with nothing built, for the next la
 
 Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary transducer that turns bytes into typed spans of token ids. The model's tokenizer files are read once at the edge into a typed vocabulary, AtomaIntelligence compiles one transducer program per model from it at attach, the transducer inside the boundary never sees JSON, every loss is refused or receipted, and its ids must equal the checkpoint's own tokenizer's.
 
-Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle. None is a model throughput number, and no performance claim about this system exists yet. The protocol for the next M1 sitting (memory bandwidth, the Metal 4.1 tensor-ops probe, the discovery parity re-run, and the weights digest of Qwen3.5-0.8B) is PR-M1-1 in section 6 of the plan. A review of that draft found three problems; they were fixed in the text before it was committed. It has not been run.
+Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle, and the PR-M1-1 sitting on this M1: STREAM bandwidth (R-013), the Metal 4.1 tensor-ops probe (R-014), the discovery parity re-run (R-015), and the weights digests of both Qwen3.5-0.8B checkpoints (R-016). None is a model throughput number, and no performance claim about this system exists yet. PR-M1-1 was written before that sitting and run once. A review of the draft found three problems, fixed in the text before it was committed. A review of the sitting accepted the four rows.
 
 ```sh
 cargo test --workspace                      # 121 tests (server edge, hardware probe, resolver, model discovery)
@@ -41,8 +41,8 @@ Everything here is reviewed by someone who did not write it (plan rule R15). Eac
 | Resolver and its 19 rules | [intel-R15.txt](evidence/review/intel-R15.txt) | No finding. No worked derivation; two items owed. |
 | Engine core | [engine-core-R15.txt](evidence/review/engine-core-R15.txt) | One finding, fixed with a test. The C++ files were not reviewed line by line; two items owed. |
 | MLX executor audit | [mlx-executor-R15.txt](evidence/review/mlx-executor-R15.txt) | Seven corrections, applied. |
-| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite was reviewed, two defects were found and fixed, and the fix was checked by the rewrite's author: accepted. The M1 measurement is P2-24. |
-| M1 measurement protocol (PR-M1-1) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | Not accepted as drafted. Three findings, fixed in the protocol before it was committed. Not yet run. |
+| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite was reviewed, two defects were found and fixed, and the fix was checked by the rewrite's author: accepted. The M1 measurement is R-016. |
+| M1 measurements (PR-M1-1) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | Draft not accepted; three findings fixed in the protocol before the commit. The sitting was reviewed and accepted. |
 | Tokenizer | [tokenizer-R15.txt](evidence/review/tokenizer-R15.txt) | Not accepted; kept in the sandbox as a parity reference. The design that replaces it is plan section 3.4.6. |
 
 Where each kind of file goes is in section 3.3 of the plan.

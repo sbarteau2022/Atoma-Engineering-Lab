@@ -1,0 +1,6 @@
+clang++ -std=c++20 -O2 -Wall -Wextra -fobjc-arc -c /Users/alexbutkovich/Documents/GitHub/Rust-TS-Tokio-Inference-Engine/native/rt/rt_metal4_tensorops.mm -o /tmp/om-p224-probe.VYnPVi/rt_metal4_tensorops.o
+clang++ -std=c++20 -O2 -Wall -Wextra -I/Users/alexbutkovich/Documents/GitHub/Rust-TS-Tokio-Inference-Engine/native/rt -c evidence/metal4/m1/probe_main.cc -o /tmp/om-p224-probe.VYnPVi/probe_main.o
+clang++ /tmp/om-p224-probe.VYnPVi/rt_metal4_tensorops.o /tmp/om-p224-probe.VYnPVi/probe_main.o -o /tmp/om-p224-probe.VYnPVi/rt_metal4_probe -framework Metal -framework Foundation
+mm_exit 0
+driver_exit 0
+link_exit 0

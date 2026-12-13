@@ -1,0 +1,2 @@
+command: cd sandbox/discover/parity && OM_PARITY_OUT=/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/evidence/intake/discover/parity/darwin-arm64 cargo test --offline
+exit 0

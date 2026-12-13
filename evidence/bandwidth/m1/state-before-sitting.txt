@@ -1,0 +1,17 @@
+label before-sitting
+utc 2026-12-13T05:07:52Z
+local 2026-12-12T23:07:52-0600
+head 67c0aa878052860fd654dc3ad62147cc6a3a9a938fc6aa0cfa2e5b37b2a90d14
+--- pmset first three lines ---
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+--- loadavg ---
+{ 2.66 4.00 3.98 }
+--- swap ---
+vm.swapusage: total = 2048.00M  used = 1159.44M  free = 888.56M  (encrypted)
+--- five busiest ---
+ 35.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 17.0 /bin/zsh
+ 16.9 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 16.0 /Applications/Zed.app/Contents/MacOS/zed
+ 13.5 /System/Library/PrivateFrameworks/iCloudDriveCore.framework/Versions/A/Support/bird

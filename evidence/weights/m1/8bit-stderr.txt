@@ -1,0 +1,3 @@
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/Desktop/Atoma-Engineering-Lab/Atoma-Engineering-Lab/crates/om-server)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.91s
+     Running `target/debug/om-server intel --model /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit --hash-weights`

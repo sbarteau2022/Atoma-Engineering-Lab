@@ -1,0 +1,2 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running `target/debug/om-server intel --model /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit --hash-weights`
