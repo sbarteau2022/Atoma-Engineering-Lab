@@ -1,0 +1,124 @@
+//! The deliverable store: output bytes, kept under their SHA-256.
+//!
+//! A receipt names an output by digest; the store is where the bytes are. It
+//! is addressed only by content, so a stored file either is what its name says
+//! or is refused.
+
+use crate::digest::sha256;
+use crate::sealed::Sealed;
+use om_ir::harness::Digest32;
+use om_ir::OmError;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::PathBuf;
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("harness.store: {what} ({detail})"))
+}
+
+/// Content-addressed storage for command output. Sealed: the guarantees the
+/// engine and replay state hold for the implementations in this crate, each
+/// with its own tests.
+pub trait DeliverableStore: Sealed {
+    /// Stores `bytes` and returns their SHA-256. Storing the same bytes again
+    /// is fine; refuses if the store already holds different bytes under that
+    /// digest, and never overwrites them.
+    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError>;
+
+    /// The bytes stored under `digest`, or `None` if nothing is. Hashes what
+    /// it read and refuses, naming the digest, if the bytes are not the ones
+    /// the digest names.
+    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError>;
+}
+
+/// A store in one directory: one file per digest, named by its 64 hex digits.
+#[derive(Debug)]
+pub struct DirStore {
+    dir: PathBuf,
+}
+
+impl DirStore {
+    /// Opens the directory, creating it (and its parents) if it is missing.
+    pub fn open(dir: impl Into<PathBuf>) -> Result<DirStore, OmError> {
+        let dir = dir.into();
+        fs::create_dir_all(&dir).map_err(|e| {
+            refuse(
+                "cannot create the store directory",
+                format!("dir={}, error=\"{e}\"", dir.display()),
+            )
+        })?;
+        Ok(DirStore { dir })
+    }
+
+    fn path_of(&self, digest: &Digest32) -> PathBuf {
+        self.dir.join(digest.to_string())
+    }
+}
+
+impl Sealed for DirStore {}
+
+impl DeliverableStore for DirStore {
+    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+        let digest = sha256(bytes);
+        let path = self.path_of(&digest);
+        match fs::read(&path) {
+            Ok(held) if held == bytes => return Ok(digest),
+            Ok(held) => {
+                return Err(refuse(
+                    "the store holds different bytes under this digest; nothing is overwritten",
+                    format!(
+                        "digest={digest}, stored_len={}, new_len={}",
+                        held.len(),
+                        bytes.len()
+                    ),
+                ))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(refuse(
+                    "cannot read the file the digest names",
+                    format!("digest={digest}, error=\"{e}\""),
+                ))
+            }
+        }
+        // Written beside its final name and renamed into it, so a reader
+        // never sees half a file under a digest.
+        let part = self
+            .dir
+            .join(format!("{digest}.part-{}", std::process::id()));
+        let io =
+            |what: &str, e: std::io::Error| refuse(what, format!("digest={digest}, error=\"{e}\""));
+        let mut file: File = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&part)
+            .map_err(|e| io("cannot create the file for the bytes", e))?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| io("cannot write the bytes", e))?;
+        fs::rename(&part, &path).map_err(|e| io("cannot move the bytes into place", e))?;
+        Ok(digest)
+    }
+
+    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
+        let bytes = match fs::read(self.path_of(digest)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(refuse(
+                    "cannot read the file the digest names",
+                    format!("digest={digest}, error=\"{e}\""),
+                ))
+            }
+        };
+        let found = sha256(&bytes);
+        if found != *digest {
+            return Err(refuse(
+                "the stored bytes do not hash to the digest they are named by",
+                format!("digest={digest}, found={found}, len={}", bytes.len()),
+            ));
+        }
+        Ok(Some(bytes))
+    }
+}

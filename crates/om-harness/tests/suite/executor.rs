@@ -1,0 +1,369 @@
+//! The process executor, against real programs.
+
+use crate::common::*;
+use om_harness::{
+    Executor, ProcessConfig, ProcessExecutor, MAX_OUTPUT_LIMIT, PROCESS_EXECUTOR_SCHEME,
+};
+use om_ir::harness::{Budget, Command, Digest32, Ended, MAX_WALL_MILLIS};
+use om_ir::OmError;
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+
+const BUDGET: Budget = Budget {
+    tool_calls: 1,
+    wall_millis: 10_000,
+};
+
+fn run(exec: &ProcessExecutor, command: &Command) -> (Ended, Vec<u8>) {
+    let done = exec.execute(command, &BUDGET).unwrap();
+    (done.ended, done.output)
+}
+
+fn refusal(e: OmError) -> String {
+    match e {
+        OmError::Refused(text) => text,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn echo_runs_and_its_stdout_and_exit_code_come_back() {
+    let dir = TempDir::new("echo");
+    let exec = executor(dir.path());
+    assert_eq!(
+        run(&exec, &program("/bin/echo", &["hello"])),
+        (Ended::Exited(0), b"hello\n".to_vec())
+    );
+}
+
+#[test]
+fn exit_codes_are_reported_as_they_are() {
+    let dir = TempDir::new("codes");
+    let exec = executor(dir.path());
+    assert_eq!(run(&exec, &sh("exit 3")), (Ended::Exited(3), Vec::new()));
+    assert_eq!(run(&exec, &sh("exit 0")), (Ended::Exited(0), Vec::new()));
+    assert_eq!(
+        run(&exec, &sh("echo out; exit 255")),
+        (Ended::Exited(255), b"out\n".to_vec())
+    );
+}
+
+#[test]
+fn a_process_ended_by_a_signal_is_signaled_not_exited() {
+    let dir = TempDir::new("signal");
+    let exec = executor(dir.path());
+    let (ended, _) = run(&exec, &sh("kill -9 $$"));
+    assert_eq!(ended, Ended::Signaled);
+}
+
+#[test]
+fn arguments_reach_the_program_one_by_one_and_no_shell_expands_them() {
+    let dir = TempDir::new("args");
+    let exec = executor(dir.path());
+    // Passed straight to /bin/echo: the dollar sign, the semicolon and the
+    // space are ordinary bytes of one argument each.
+    let (ended, output) = run(&exec, &program("/bin/echo", &["$HOME;", "a  b", "*"]));
+    assert_eq!(ended, Ended::Exited(0));
+    assert_eq!(output, b"$HOME; a  b *\n".to_vec());
+}
+
+#[test]
+fn only_the_configured_environment_reaches_the_command() {
+    let dir = TempDir::new("env");
+    let mut cfg = config(dir.path());
+    cfg.env = vec![(b"OM_TEST_FOO".to_vec(), b"bar".to_vec())];
+    let exec = ProcessExecutor::new(cfg).unwrap();
+    let command = sh("echo \"[$OM_TEST_FOO][$HOME][$USER]\"");
+    assert_eq!(
+        run(&exec, &command),
+        (Ended::Exited(0), b"[bar][][]\n".to_vec())
+    );
+}
+
+#[test]
+fn the_command_runs_in_the_configured_working_directory() {
+    let dir = TempDir::new("cwd");
+    let exec = executor(dir.path());
+    let (ended, output) = run(&exec, &sh("pwd -P"));
+    assert_eq!(ended, Ended::Exited(0));
+    let real = std::fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(
+        String::from_utf8(output).unwrap(),
+        format!("{}\n", real.display())
+    );
+}
+
+#[test]
+fn stdin_is_closed_so_a_reader_sees_end_of_input_at_once() {
+    let dir = TempDir::new("stdin");
+    let exec = executor(dir.path());
+    let started = Instant::now();
+    assert_eq!(
+        run(&exec, &program("/bin/cat", &[])),
+        (Ended::Exited(0), Vec::new())
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn stderr_is_discarded_and_stdout_alone_is_the_output() {
+    let dir = TempDir::new("stderr");
+    let exec = executor(dir.path());
+    assert_eq!(
+        run(&exec, &sh("echo to-stderr >&2; echo to-stdout")),
+        (Ended::Exited(0), b"to-stdout\n".to_vec())
+    );
+}
+
+#[test]
+fn a_program_that_cannot_be_started_is_refused_naming_the_program() {
+    let dir = TempDir::new("cannot-start");
+    let exec = executor(dir.path());
+    let text = refusal(
+        exec.execute(&program("/nonexistent/om-harness-nothing", &["x"]), &BUDGET)
+            .unwrap_err(),
+    );
+    assert!(
+        text.starts_with(
+            "harness.exec: the program cannot be started (program=\"/nonexistent/om-harness-nothing\""
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_relative_program_path_is_refused_not_searched_for() {
+    let dir = TempDir::new("relative");
+    let exec = executor(dir.path());
+    let text = refusal(exec.execute(&program("echo", &["x"]), &BUDGET).unwrap_err());
+    assert_eq!(
+        text,
+        "harness.exec: the program path is not absolute (program=\"echo\")"
+    );
+}
+
+#[test]
+fn output_beyond_the_limit_kills_the_process_and_keeps_exactly_the_limit() {
+    let dir = TempDir::new("limit");
+    let mut cfg = config(dir.path());
+    cfg.max_output_bytes = 10;
+    let exec = ProcessExecutor::new(cfg).unwrap();
+    let started = Instant::now();
+    let (ended, output) = run(&exec, &sh("while :; do echo aaaaaaaaaaaaaaaa; done"));
+    assert_eq!(ended, Ended::OutputLimit);
+    assert_eq!(output, b"aaaaaaaaaa".to_vec());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn output_exactly_at_the_limit_is_not_an_overflow() {
+    let dir = TempDir::new("exact-limit");
+    let mut cfg = config(dir.path());
+    cfg.max_output_bytes = 6;
+    let exec = ProcessExecutor::new(cfg).unwrap();
+    assert_eq!(
+        run(&exec, &sh("printf abcdef")),
+        (Ended::Exited(0), b"abcdef".to_vec())
+    );
+}
+
+#[test]
+fn a_wall_budget_kills_a_sleeping_process_in_bounded_time() {
+    let dir = TempDir::new("wall");
+    let exec = executor(dir.path());
+    let budget = Budget {
+        tool_calls: 1,
+        wall_millis: 200,
+    };
+    let started = Instant::now();
+    let done = exec.execute(&sh("sleep 10"), &budget).unwrap();
+    let took = started.elapsed();
+    assert_eq!(done.ended, Ended::TimedOut);
+    assert!(done.output.is_empty());
+    assert!(took >= Duration::from_millis(200), "{took:?}");
+    assert!(
+        took < Duration::from_secs(8),
+        "the 10 s sleep was waited for: {took:?}"
+    );
+}
+
+#[test]
+fn a_command_that_finishes_inside_its_budget_is_not_timed_out() {
+    let dir = TempDir::new("inside");
+    let exec = executor(dir.path());
+    let budget = Budget {
+        tool_calls: 1,
+        wall_millis: 5_000,
+    };
+    let done = exec.execute(&sh("echo quick"), &budget).unwrap();
+    assert_eq!(done.ended, Ended::Exited(0));
+    assert_eq!(done.output, b"quick\n".to_vec());
+}
+
+#[test]
+fn a_wall_budget_outside_one_millisecond_to_24_hours_is_refused_before_anything_runs() {
+    let dir = TempDir::new("wall-range");
+    let exec = executor(dir.path());
+    let with = |wall_millis| Budget {
+        tool_calls: 1,
+        wall_millis,
+    };
+    for bad in [0, MAX_WALL_MILLIS + 1, u64::MAX] {
+        let text = refusal(
+            exec.execute(&sh("echo x >> ran.txt"), &with(bad))
+                .unwrap_err(),
+        );
+        assert_eq!(
+            text,
+            format!(
+                "harness.exec: the wall budget is outside its range \
+                 (wall_millis={bad}, allowed=1..={MAX_WALL_MILLIS})"
+            )
+        );
+    }
+    assert!(
+        !dir.path().join("ran.txt").exists(),
+        "a refused budget ran the command"
+    );
+    // The two ends are accepted. One millisecond may be gone before the
+    // process has started, so it may time out; it is not refused.
+    let done = exec
+        .execute(&program("/bin/echo", &["ok"]), &with(1))
+        .unwrap();
+    assert!(
+        matches!(done.ended, Ended::Exited(0) | Ended::TimedOut),
+        "{:?}",
+        done.ended
+    );
+    let done = exec
+        .execute(&program("/bin/echo", &["ok"]), &with(MAX_WALL_MILLIS))
+        .unwrap();
+    assert_eq!(
+        (done.ended, done.output),
+        (Ended::Exited(0), b"ok\n".to_vec())
+    );
+}
+
+#[test]
+fn the_identity_is_the_documented_hash_of_the_configuration() {
+    let dir = TempDir::new("identity");
+    let mut cfg = config(dir.path());
+    cfg.env = vec![(b"A".to_vec(), b"1".to_vec()), (b"BB".to_vec(), Vec::new())];
+    cfg.max_output_bytes = 4096;
+    let exec = ProcessExecutor::new(cfg).unwrap();
+
+    // Written out from the scheme text in `executor.rs`.
+    let mut hasher = Sha256::new();
+    hasher.update(PROCESS_EXECUTOR_SCHEME.as_bytes());
+    hasher.update([0u8]);
+    let wd = dir.path().to_str().unwrap().as_bytes();
+    hasher.update((wd.len() as u32).to_le_bytes());
+    hasher.update(wd);
+    hasher.update(2u32.to_le_bytes());
+    for (k, v) in [(&b"A"[..], &b"1"[..]), (&b"BB"[..], &b""[..])] {
+        hasher.update((k.len() as u32).to_le_bytes());
+        hasher.update(k);
+        hasher.update((v.len() as u32).to_le_bytes());
+        hasher.update(v);
+    }
+    hasher.update(4096u64.to_le_bytes());
+    let expected = Digest32(hasher.finalize().into());
+    assert_eq!(exec.identity(), expected);
+    assert_eq!(PROCESS_EXECUTOR_SCHEME, "om-harness-process-executor-v1");
+}
+
+#[test]
+fn the_identity_changes_with_each_part_of_the_configuration_and_only_with_those() {
+    let a = TempDir::new("identity-a");
+    let b = TempDir::new("identity-b");
+    let base = config(a.path());
+    let id = |cfg: ProcessConfig| ProcessExecutor::new(cfg).unwrap().identity();
+
+    assert_eq!(id(base.clone()), id(base.clone()));
+    assert_ne!(id(base.clone()), Digest32::ZERO);
+
+    let mut other_dir = base.clone();
+    other_dir.working_dir = b.path().to_path_buf();
+    let mut other_limit = base.clone();
+    other_limit.max_output_bytes += 1;
+    let mut with_env = base.clone();
+    with_env.env = vec![(b"K".to_vec(), b"v".to_vec())];
+    let mut other_value = base.clone();
+    other_value.env = vec![(b"K".to_vec(), b"w".to_vec())];
+    let mut moved_byte_a = base.clone();
+    moved_byte_a.env = vec![(b"KA".to_vec(), b"v".to_vec())];
+    let mut moved_byte_b = base.clone();
+    moved_byte_b.env = vec![(b"K".to_vec(), b"Av".to_vec())];
+
+    let ids = [
+        id(base.clone()),
+        id(other_dir),
+        id(other_limit),
+        id(with_env),
+        id(other_value),
+        id(moved_byte_a),
+        id(moved_byte_b),
+    ];
+    for (i, x) in ids.iter().enumerate() {
+        for y in &ids[i + 1..] {
+            assert_ne!(x, y);
+        }
+    }
+}
+
+#[test]
+fn a_bad_configuration_is_refused_with_the_reason() {
+    let dir = TempDir::new("bad-config");
+    let ok = config(dir.path());
+    let new = |cfg: ProcessConfig| refusal(ProcessExecutor::new(cfg).unwrap_err());
+
+    let mut relative = ok.clone();
+    relative.working_dir = "relative/dir".into();
+    assert_eq!(
+        new(relative),
+        "harness.exec: the working directory is not absolute (dir=relative/dir)"
+    );
+
+    let mut missing = ok.clone();
+    missing.working_dir = dir.path().join("does-not-exist");
+    assert!(new(missing).starts_with("harness.exec: the working directory is not a directory"));
+
+    let mut zero = ok.clone();
+    zero.max_output_bytes = 0;
+    assert_eq!(
+        new(zero),
+        format!(
+            "harness.exec: the output limit is outside its range \
+             (max_output_bytes=0, allowed=1..={MAX_OUTPUT_LIMIT})"
+        )
+    );
+    let mut huge = ok.clone();
+    huge.max_output_bytes = MAX_OUTPUT_LIMIT + 1;
+    assert!(new(huge).contains("max_output_bytes=1073741825"));
+    let mut at_limit = ok.clone();
+    at_limit.max_output_bytes = MAX_OUTPUT_LIMIT;
+    assert!(ProcessExecutor::new(at_limit).is_ok());
+
+    for (entry, why) in [
+        ((&b""[..], &b"v"[..]), "the key is empty"),
+        ((&b"A=B"[..], &b"v"[..]), "the key holds '=' or NUL"),
+        ((&b"A\0B"[..], &b"v"[..]), "the key holds '=' or NUL"),
+        ((&b"A"[..], &b"v\0"[..]), "the value holds NUL"),
+    ] {
+        let mut cfg = ok.clone();
+        cfg.env = vec![(entry.0.to_vec(), entry.1.to_vec())];
+        let text = new(cfg);
+        assert!(
+            text.starts_with("harness.exec: an environment entry is not usable (entry=0,")
+                && text.ends_with(&format!("why={why})")),
+            "{text}"
+        );
+    }
+    let mut twice = ok.clone();
+    twice.env = vec![
+        (b"A".to_vec(), b"1".to_vec()),
+        (b"B".to_vec(), b"2".to_vec()),
+        (b"A".to_vec(), b"3".to_vec()),
+    ];
+    assert!(new(twice).contains("entry=2, key=\"A\", why=the key occurs twice"));
+}

@@ -23,6 +23,8 @@ pub enum HoleId {
     Accel01,
     /// Measured calibration at attach (working memory, step costs).
     Calib01,
+    /// No executor is attached to the harness engine, so no packet can run.
+    Harness01,
 }
 
 impl HoleId {
@@ -34,6 +36,7 @@ impl HoleId {
         HoleId::Kernel01,
         HoleId::Accel01,
         HoleId::Calib01,
+        HoleId::Harness01,
     ];
 
     /// Registry id, as written in ONE_MIND.md §8.6.
@@ -45,6 +48,7 @@ impl HoleId {
             HoleId::Kernel01 => "H-KERNEL-01",
             HoleId::Accel01 => "H-ACCEL-01",
             HoleId::Calib01 => "H-CALIB-01",
+            HoleId::Harness01 => "H-HARNESS-01",
         }
     }
 
@@ -54,6 +58,7 @@ impl HoleId {
             HoleId::Engine01 => "3.4",
             HoleId::Tokenizer01 => "3.4.2",
             HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
+            HoleId::Harness01 => "3.6",
         }
     }
 }
@@ -121,6 +126,17 @@ mod tests {
             assert!(h.code().starts_with("H-"));
             assert!(!h.section().is_empty());
         }
+    }
+
+    #[test]
+    fn the_harness_hole_is_registered_under_section_3_6() {
+        assert!(HoleId::ALL.contains(&HoleId::Harness01));
+        assert_eq!(HoleId::Harness01.code(), "H-HARNESS-01");
+        assert_eq!(HoleId::Harness01.section(), "3.6");
+        assert_eq!(
+            OmError::hole(HoleId::Harness01).to_string(),
+            "hole H-HARNESS-01: specified in ONE_MIND.md section 3.6, not built"
+        );
     }
 
     #[test]
