@@ -7,9 +7,13 @@
 #include "rt_abi.h"
 #include "rt_step_driver.h"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
+#include <string>
+#include <unistd.h>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
@@ -26,6 +30,8 @@ struct Hook {
     bool parked = false;
     bool released = false;
     std::vector<uint64_t> order; // tickets in the order their callbacks were entered
+    uint32_t active = 0;         // callbacks entered and not yet returned
+    uint32_t max_active = 0;     // most callbacks ever running at once: 1 if they are one at a time
 
     void release() {
         {
@@ -42,6 +48,10 @@ struct Hook {
         std::lock_guard<std::mutex> lk(m);
         return order;
     }
+    uint32_t most_at_once() {
+        std::lock_guard<std::mutex> lk(m);
+        return max_active;
+    }
 };
 
 inline void hooked(void* ctx, uint64_t ticket) {
@@ -49,6 +59,7 @@ inline void hooked(void* ctx, uint64_t ticket) {
     {
         std::unique_lock<std::mutex> lk(h->m);
         h->order.push_back(ticket);
+        h->max_active = std::max(h->max_active, ++h->active);
         if (ticket == h->park_on) {
             h->parked = true;
             h->cv.notify_all();
@@ -56,6 +67,10 @@ inline void hooked(void* ctx, uint64_t ticket) {
         }
     }
     rt_drive::on_complete(&h->w, ticket);
+    {
+        std::lock_guard<std::mutex> lk(h->m);
+        --h->active;
+    }
     if (ticket == h->throw_on) throw std::runtime_error("test callback broke its contract");
 }
 
@@ -64,6 +79,43 @@ inline void hooked(void* ctx, uint64_t ticket) {
 struct ReleaseOnExit {
     Hook& h;
     ~ReleaseOnExit() { h.release(); }
+};
+
+// Everything the process writes to stderr while this object lives, for the
+// tests that check a message is not dropped. Not thread-safe against another
+// capture; the engine's own threads writing to stderr are exactly what it is for.
+class StderrCapture {
+public:
+    StderrCapture() {
+        std::fflush(stderr);
+        file_ = std::tmpfile();
+        saved_ = dup(STDERR_FILENO);
+        if (file_ && saved_ >= 0) dup2(fileno(file_), STDERR_FILENO);
+    }
+    // Restores stderr and returns what was written.
+    std::string finish() {
+        if (!file_) return text_;
+        std::fflush(stderr);
+        if (saved_ >= 0) {
+            dup2(saved_, STDERR_FILENO);
+            close(saved_);
+        }
+        std::rewind(file_);
+        char buf[512];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof(buf), file_)) > 0) text_.append(buf, n);
+        std::fclose(file_);
+        file_ = nullptr;
+        return text_;
+    }
+    ~StderrCapture() { finish(); }
+    StderrCapture(const StderrCapture&) = delete;
+    StderrCapture& operator=(const StderrCapture&) = delete;
+
+private:
+    std::FILE* file_ = nullptr;
+    int saved_ = -1;
+    std::string text_;
 };
 
 // Polls `pred` until it holds; false after 60 s. For state that no callback

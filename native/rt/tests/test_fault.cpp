@@ -13,17 +13,39 @@
 // parked. That parks the execution thread itself, so ticket 2 is queued and
 // provably not started when the hook breaks it.
 #include "rt_abi.h"
+#include "rt_page_pool.h"
 #include "rt_step_driver.h"
 #include "rt_test_callback.h"
 #include "rt_testing.h"
 #include "tests/rt_test.h"
 
+#include <cstdlib>
+#include <new>
 #include <string>
 #include <vector>
 
 #ifndef RT_TESTING
 #error "test_fault.cpp needs -DRT_TESTING (run_tests.sh sets it)"
 #endif
+
+// Allocation failure on demand, for the one test that needs the real
+// std::bad_alloc. Off unless a test arms it, and then only on the arming
+// thread: the engine's own threads allocate as always.
+namespace {
+thread_local int g_fail_nth_alloc = 0;  // N > 0: the Nth allocation of this thread from now on throws
+}
+// (noinline: the compiler must not see free() meet a pointer it knows came from new.)
+__attribute__((noinline)) static void release(void* p) noexcept { std::free(p); }
+void* operator new(std::size_t n) {
+    if (g_fail_nth_alloc > 0 && --g_fail_nth_alloc == 0) throw std::bad_alloc();
+    if (void* p = std::malloc(n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t n) { return operator new(n); }
+void operator delete(void* p) noexcept { release(p); }
+void operator delete(void* p, std::size_t) noexcept { release(p); }
+void operator delete[](void* p) noexcept { release(p); }
+void operator delete[](void* p, std::size_t) noexcept { release(p); }
 
 namespace {
 
@@ -159,6 +181,106 @@ RT_TEST(a_vanished_ticket_latches_the_fault) {
     CHECK(st.in_flight == 1 && st.completed == 1 && st.pages_pinned >= 1);
     // No step ran for the vanished ticket, so no callback fired for it.
     CHECK(hook.entered() == (std::vector<uint64_t>{1}));
+}
+
+// Review P2-32. The first fault is the one the engine reports, and a step
+// whose own unpin fails reports its own cause. Ticket 1's callback throws
+// (fault A, "completion: ..."); ticket 2, queued behind it with a lost pin, then
+// fails its unpin (cause B). B used to be replaced by A on the step and was
+// written nowhere else: a message dropped. Now the step carries B, A stays the
+// engine fault, and B is also written to stderr as a fault that was not latched.
+RT_TEST(a_second_fault_is_not_dropped_and_a_step_reports_its_own_cause) {
+    const Model model = model_set()[0];
+    Hook hook;
+    hook.park_on = 1;
+    hook.throw_on = 1;
+    Driver d(model, 4, 64, 16, 2, hooked, &hook);
+    ReleaseOnExit guard{hook};
+    std::vector<Seq> a = {greedy_seq(1, 6, model.vocab)};
+    std::vector<Seq> c = {greedy_seq(2, 6, model.vocab)};
+    StepBuf ba, bc;
+    d.build(ba, a, 100, 0);
+    d.build(bc, c, 101, 0);
+    uint64_t t1 = 0, t2 = 0, broken = 0;
+    rt_error err{};
+    CHECK(rt_submit(d.engine(), &ba.plan, &t1, &err) == RT_OK);
+    CHECK(hook.wait_parked());
+    CHECK(rt_submit(d.engine(), &bc.plan, &t2, &err) == RT_OK);
+    CHECK(rt_testing_break(d.engine(), RT_TESTING_BREAK_LOSE_PAGE_PIN, &broken, &err) == RT_OK);
+    CHECK(broken == t2);
+
+    StderrCapture capture;
+    hook.release();  // callback 1 returns by throwing: fault A, then the worker takes ticket 2
+    CHECK(wait_done(hook.w, t2));
+    const std::string written = capture.finish();
+
+    rt_error fault{};
+    CHECK(rt_engine_fault_get(d.engine(), &fault) == RT_OK);
+    CHECK(has(fault.message, "completion: rt_complete_fn threw") && has(fault.message, "ticket=1"));  // A stands
+
+    rt_step_detail d2{};
+    CHECK(rt_collect_detail(d.engine(), t2, &bc.result, &d2, &err) == RT_OK);
+    CHECK(bc.result.status == RT_INTERNAL && d2.failure.status == RT_INTERNAL);
+    CHECK(has(d2.failure.message, "worker: unpin failed after the step; pins may be leaked"));  // its own cause
+    CHECK(has(d2.failure.message, "ticket=2") && has(d2.failure.message, "has 0 pins"));
+    CHECK(!has(d2.failure.message, "completion: rt_complete_fn threw"));
+    // And B was written down, with the reason it is not the engine fault.
+    CHECK(has(written.c_str(), "rt_engine: a later fault was not latched; the first fault stands: "));
+    CHECK(has(written.c_str(), "worker: unpin failed after the step") && has(written.c_str(), "ticket=2"));
+    CHECK(rt_collect(d.engine(), t1, &ba.result, &err) == RT_OK && ba.result.status == RT_OK);
+}
+
+// Review P2-32. pin() and unpin() keep their per-call count in the page slots.
+// A refusal leaves nothing behind (test_diag.cpp), but a refusal is not the
+// only way out of the loop that counts: building the text of a refusal can
+// itself run out of memory, and std::bad_alloc is not a Failure. The first
+// allocation of the call is made while the text of the third ref's refusal is
+// built, after the first two refs were counted; they must be forgotten.
+RT_TEST(pin_and_unpin_forget_their_counts_when_the_refusal_text_runs_out_of_memory) {
+    rt::PagePool pool(4, 0, 16, false);
+    const std::vector<rt_page_ref> pg = pool.alloc(2);
+    const rt_page_ref a = pg[0], c = pg[1];
+    rt_page_ref stale = c;
+    stale.generation += 1;
+    const std::vector<rt_page_ref> refs = {a, a, stale};
+    const std::vector<rt_page_ref> one = {a};
+
+    g_fail_nth_alloc = 1;
+    bool oom = false;
+    try {
+        pool.pin(refs);
+    } catch (const std::bad_alloc&) {
+        oom = true;
+    } catch (const rt::Failure&) {
+    }
+    g_fail_nth_alloc = 0;
+    CHECK(oom);
+    CHECK(pool.pinned_count() == 0);
+    pool.pin(one);    // adds 3 if the two counts of the failed call were left in the slot
+    pool.unpin(one);
+    CHECK(pool.pinned_count() == 0);  // and then a page stays pinned for good
+    pool.free(&a, 1);                 // RT_BUSY while it does
+
+    const std::vector<rt_page_ref> pg2 = pool.alloc(1);
+    const rt_page_ref e = pg2[0];
+    rt_page_ref stale2 = c;
+    stale2.generation += 1;
+    const std::vector<rt_page_ref> refs2 = {e, e, stale2};
+    const std::vector<rt_page_ref> one_e = {e};
+    pool.pin(one_e);
+    g_fail_nth_alloc = 1;
+    oom = false;
+    try {
+        pool.unpin(refs2);
+    } catch (const std::bad_alloc&) {
+        oom = true;
+    } catch (const rt::Failure&) {
+    }
+    g_fail_nth_alloc = 0;
+    CHECK(oom);
+    CHECK(pool.pinned_count() == 1);
+    pool.unpin(one_e);  // "has 1 pins, unpinning 3" if the count had stayed
+    CHECK(pool.pinned_count() == 0);
 }
 
 int main() { return rt_test::run_all(); }

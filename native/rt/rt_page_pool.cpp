@@ -271,6 +271,11 @@ void PagePool::pin(const std::vector<rt_page_ref>& pages) {
         } catch (const Failure& f) {
             clear_tally(pages, i);
             fail(f.status, "pin " + at(i) + f.what());
+        } catch (...) {
+            // Not a refusal: building the refusal's text failed (out of host
+            // memory). The counts of the refs before this one must still go.
+            clear_tally(pages, i);
+            throw;
         }
         ++slots_[pages[i].index].tally;
     }
@@ -296,6 +301,9 @@ void PagePool::unpin(const std::vector<rt_page_ref>& pages) {
         } catch (const Failure& f) {
             clear_tally(pages, i);
             fail(f.status, "unpin " + at(i) + f.what());
+        } catch (...) {
+            clear_tally(pages, i);
+            throw;
         }
         ++slots_[pages[i].index].tally;
     }

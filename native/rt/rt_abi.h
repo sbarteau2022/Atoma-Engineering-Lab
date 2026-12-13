@@ -518,10 +518,16 @@ int32_t rt_submit_with_embeds(rt_engine* engine, const rt_step_plan* plan,
  * prev_callback_ns is the share of that gap the execution thread spent inside
  * rt_complete_fn. In RT_COMPLETION_INLINE that is the previous ticket's
  * callback. In RT_COMPLETION_DETACHED the execution thread never runs a
- * callback, so the field is 0 by construction there, and callback time is
- * read from rt_engine_completion_get (and rt_engine_timing.callback_ns).
- * gap_ns is 0 when prev_ticket is 0 (first ticket) or when this ticket was
- * already queued before the previous one finished (no idle time). */
+ * callback, so the field is 0 by construction there (the one exception is a
+ * callback the execution thread delivers itself after the engine faulted on
+ * the hand-over, see below), and callback time is read from
+ * rt_engine_completion_get (and rt_engine_timing.callback_ns).
+ * gap_ns is 0 when prev_ticket is 0 (first ticket). For every later ticket it
+ * is start_ns minus the previous done_ns, also when this ticket was already
+ * queued before the previous one finished: then the execution thread was not
+ * waiting for work, and the gap is the engine's own turnaround between two
+ * steps (in RT_COMPLETION_INLINE, chiefly the previous callback, so
+ * prev_callback_ns <= gap_ns always holds). */
 #define RT_EXT_STEP_DETAIL 1u
 #define RT_EXT_ENGINE_TIMING 2u
 #define RT_EXT_FAULT 4u
@@ -585,7 +591,10 @@ int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_
  * that vanished, an unpin that failed) is not survivable: the engine records
  * the first one, every later rt_submit fails RT_INTERNAL with that text, and
  * this call returns it. out->status is RT_OK with an empty message on a
- * healthy engine. Collect still works so in-flight tickets can be drained. */
+ * healthy engine. Collect still works so in-flight tickets can be drained.
+ * A later fault does not replace the first; its text is written to stderr
+ * ("rt_engine: a later fault was not latched ..."), and a step whose own
+ * unpin failed carries its own text in the failure of that step. */
 int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out);
 
 /* Completion mode: which thread calls rt_complete_fn.
@@ -601,6 +610,12 @@ int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out);
  * one at a time, in the order the steps finished, and a ticket is still
  * marked done before its callback fires. The engine then runs two threads,
  * and a caller that plans its thread budget must count both.
+ *
+ * If the execution thread cannot allocate the hand-over (out of host memory),
+ * the callback is still owed: the engine latches the sticky fault
+ * ("worker: could not queue the completion callback ...") and that thread
+ * delivers the callback itself, after the completion thread has finished every
+ * callback it already holds, so callbacks stay one at a time and in order.
  *
  * The mode can be set only before the first plan is submitted (RT_BUSY
  * afterwards), and DETACHED needs an engine created with a callback
