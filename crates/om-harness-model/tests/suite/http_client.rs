@@ -225,35 +225,91 @@ fn finish_reasons_are_mapped_and_a_length_stop_is_truncated() {
 #[test]
 fn a_window_is_read_only_from_the_entry_of_the_model_asked_for() {
     // Hand-built /v1/models bodies, in the documented shape.
+    use om_harness_model::NoWindow;
     let window = om_harness_model::window_from_models;
+    let not_listed = |listed: &[&str], count: usize| {
+        Err(NoWindow::NotListed {
+            listed: listed.iter().map(|s| s.to_string()).collect(),
+            count,
+        })
+    };
     // The entry of the model, among others.
     let two = br#"{"data":[{"id":"a","max_model_len":1},{"id":"b","context_length":4096}]}"#;
-    assert_eq!(window(two, "b"), Some(4096));
-    assert_eq!(window(two, "a"), Some(1));
-    assert_eq!(window(two, "c"), None);
+    assert_eq!(window(two, "b"), Ok(4096));
+    assert_eq!(window(two, "a"), Ok(1));
+    assert_eq!(window(two, "c"), not_listed(&["a", "b"], 2));
     // A server that lists one model, and it is another: its window is not
-    // this model's.
+    // this model's, and the answer names what is listed.
     let one = br#"{"data":[{"id":"other","max_model_len":8192}]}"#;
-    assert_eq!(window(one, "mine"), None);
-    assert_eq!(window(one, "other"), Some(8192));
+    assert_eq!(window(one, "mine"), not_listed(&["other"], 1));
+    assert_eq!(window(one, "other"), Ok(8192));
     // Under `meta` (llama.cpp), and the entry's own member first.
     let meta = br#"{"data":[{"id":"m","meta":{"n_ctx":2048}}]}"#;
-    assert_eq!(window(meta, "m"), Some(2048));
+    assert_eq!(window(meta, "m"), Ok(2048));
     let both = br#"{"data":[{"id":"m","context_window":512,"meta":{"n_ctx":2048}}]}"#;
-    assert_eq!(window(both, "m"), Some(512));
-    // Zero, a negative, a fraction, a string and a number past u32 are none.
+    assert_eq!(window(both, "m"), Ok(512));
+    // Listed, and no member a window is read from.
+    assert_eq!(
+        window(br#"{"data":[{"id":"m","owned_by":"x"}]}"#, "m"),
+        Err(NoWindow::NoMember)
+    );
+    // Zero, a negative, a fraction, a string and a number past u32 are said
+    // to be what they are.
     for bad in ["0", "-4", "4096.5", "\"4096\"", "4294967296"] {
         let body = format!("{{\"data\":[{{\"id\":\"m\",\"max_model_len\":{bad}}}]}}");
-        assert_eq!(window(body.as_bytes(), "m"), None, "{bad}");
+        assert_eq!(
+            window(body.as_bytes(), "m"),
+            Err(NoWindow::BadValue {
+                key: "max_model_len",
+                value: bad.to_string()
+            }),
+            "{bad}"
+        );
     }
+    // The first member present decides: a bad one is not passed over for a
+    // good one further on.
+    let mixed = br#"{"data":[{"id":"m","context_window":0,"meta":{"n_ctx":2048}}]}"#;
+    assert_eq!(
+        window(mixed, "m"),
+        Err(NoWindow::BadValue {
+            key: "context_window",
+            value: "0".to_string()
+        })
+    );
     assert_eq!(
         window(br#"{"data":[{"id":"m","max_model_len":4294967295}]}"#, "m"),
-        Some(u32::MAX)
+        Ok(u32::MAX)
     );
     // Not the shape at all.
-    assert_eq!(window(b"[]", "m"), None);
-    assert_eq!(window(br#"{"data":{}}"#, "m"), None);
-    assert_eq!(window(b"not json", "m"), None);
+    assert_eq!(window(b"[]", "m"), Err(NoWindow::NoList));
+    assert_eq!(window(br#"{"data":{}}"#, "m"), Err(NoWindow::NoList));
+    assert!(
+        matches!(window(b"not json", "m"), Err(NoWindow::NotJson(_))),
+        "{:?}",
+        window(b"not json", "m")
+    );
+    // The words an operator reads say which case it is and what to do.
+    let said = |body: &[u8]| window(body, "mine").unwrap_err().to_string();
+    assert_eq!(
+        said(one),
+        "the model is not listed (listed=[\"other\"], count=1); ask for a listed id, or state the context window"
+    );
+    assert!(said(b"not json").starts_with("the answer is not JSON ("));
+    assert_eq!(
+        said(br#"{"data":[{"id":"mine"}]}"#),
+        "the model's entry names no context window (members read: max_model_len, context_length, context_window, max_context_length, n_ctx, also under `meta`); state the context window"
+    );
+    assert_eq!(
+        said(br#"{"data":[{"id":"mine","n_ctx":-1}]}"#),
+        "the model's entry gives a context window that is not a whole number from 1 to 4294967295 (n_ctx=-1)"
+    );
+    // A long list is cut to its first eight ids, with the count.
+    let many: Vec<String> = (0..20).map(|i| format!("{{\"id\":\"m{i}\"}}")).collect();
+    let body = format!("{{\"data\":[{}]}}", many.join(","));
+    assert_eq!(
+        window(body.as_bytes(), "mine"),
+        not_listed(&["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"], 20)
+    );
 }
 
 #[test]
@@ -276,7 +332,10 @@ fn the_context_window_is_asked_of_the_endpoint_or_stated_by_the_operator() {
     let peer = Peer::start(&["models-none"]);
     let (port, note) = HttpModelPort::connect(HttpConfig::new(&peer.base(), "peer-model")).unwrap();
     assert_eq!(port.context_window(), None);
-    assert!(note.contains("names no context window"), "{note}");
+    assert!(
+        note.contains("gives no context window for peer-model: "),
+        "{note}"
+    );
 
     // The endpoint fails: unreported, with the reason.
     let peer = Peer::start(&["http\t500"]);

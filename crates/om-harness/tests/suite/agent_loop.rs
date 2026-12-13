@@ -5,7 +5,9 @@
 
 use super::agent_kit::*;
 use super::common::sha;
-use om_harness::{run_loop, Engine, EnginePort, FaultSite, LoopFault, LoopRun, ModelError};
+use om_harness::{
+    replay_loop, run_loop, Engine, EnginePort, FaultSite, LoopFault, LoopRun, ModelError, ModelPort,
+};
 use om_ir::harness::{Capability, CapabilitySet, Digest32, Dispatch, Ended, RefusalKind, ToolId};
 use om_ir::harness_loop::{
     ArgFault, ArgValue, CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, Message,
@@ -977,6 +979,154 @@ fn an_answer_past_the_tools_output_bound_is_an_executor_failure() {
     assert_eq!(run.tool_calls, 1, "the call was dispatched and counted");
     assert_eq!(run.faults.len(), 1, "{:?}", run.faults);
     assert_eq!(run.faults[0].site, FaultSite::ToolCall { call: 0 });
+}
+
+#[test]
+fn the_output_bound_is_inclusive_and_a_failed_call_is_named_by_its_place_in_the_reply() {
+    // Two calls in one reply against the tool's bound of 4096 bytes: the
+    // first writes exactly 4096 and stands, the second writes one more.
+    let mut rig = Rig::new("bound-edge");
+    let plan = plan(parts());
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![
+            shell("c1", "head -c 4096 /dev/zero | tr '\\0' a"),
+            shell("c2", "head -c 4097 /dev/zero | tr '\\0' a"),
+        ]),
+        finish_reply(),
+    ]);
+    let run = rig.run(&plan, &mut model, &mut Clock::ticking(10));
+    let calls = &turns(&run)[0].calls;
+    let Disposition::Ran { output_len, .. } = calls[0].disposition else {
+        panic!("a result of exactly the bound was not kept: {:?}", calls[0]);
+    };
+    assert_eq!(output_len, 4096);
+    assert!(matches!(
+        calls[1].disposition,
+        Disposition::ExecutorFailed { .. }
+    ));
+    // The fault names the second call of the reply, not the first.
+    assert_eq!(run.faults.len(), 1, "{:?}", run.faults);
+    assert_eq!(
+        (run.faults[0].turn, run.faults[0].site),
+        (1, FaultSite::ToolCall { call: 1 })
+    );
+    assert!(
+        run.faults[0]
+            .text
+            .contains("len=4097, max_output_bytes=4096"),
+        "{}",
+        run.faults[0].text
+    );
+    // Replay meets a fault at the same turn and call, with its own words.
+    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    assert_eq!(again.log.head(), run.log.head());
+    assert_eq!(again.faults.len(), 1);
+    assert_eq!(
+        (again.faults[0].turn, again.faults[0].site),
+        (1, FaultSite::ToolCall { call: 1 })
+    );
+}
+
+/// A hand-built protocol case that also takes the run's store away while it
+/// answers its `at`-th call: the store's directory is replaced by a file, so
+/// the real `DirStore` fails its next write with the real error. It exists to
+/// reach the loop's error path after a run has begun.
+struct StoreGoes {
+    inner: HandBuilt,
+    dir: std::path::PathBuf,
+    at: usize,
+    calls: usize,
+}
+
+impl ModelPort for StoreGoes {
+    fn identity(&self) -> Digest32 {
+        self.inner.identity()
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        self.inner.context_window()
+    }
+
+    fn complete(
+        &mut self,
+        request: &om_ir::harness_loop::ModelRequest,
+        wall_millis: u64,
+    ) -> Result<om_ir::harness_loop::ModelReply, ModelError> {
+        self.calls += 1;
+        if self.calls == self.at {
+            std::fs::remove_dir_all(&self.dir).unwrap();
+            std::fs::write(&self.dir, b"not a directory").unwrap();
+        }
+        self.inner.complete(request, wall_millis)
+    }
+}
+
+#[test]
+fn a_run_that_ends_in_an_error_hands_back_the_entries_and_faults_it_had() {
+    let mut rig = Rig::new("abort");
+    let plan = plan(parts());
+    let mut model = StoreGoes {
+        inner: HandBuilt::new(vec![
+            failure(ModelFailureKind::RateLimited),
+            Ok(calling(vec![echo("c1", "one")])),
+            failure(ModelFailureKind::ServerError),
+            // The store is gone when this reply is to be stored.
+            Ok(finish_reply()),
+        ]),
+        dir: rig.dir.path().join("store-loop"),
+        at: 4,
+        calls: 0,
+    };
+    let mut tools = EnginePort::new(&rig.engine);
+    let abort = run_loop(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(10),
+        &mut rig.store,
+    )
+    .unwrap_err();
+    // Put the directory back so the rig can clean up after itself.
+    std::fs::remove_file(rig.dir.path().join("store-loop")).unwrap();
+
+    let error = abort.error.to_string();
+    assert!(
+        error.starts_with("harness.store:") && error.contains("Not a directory"),
+        "the error is the store's own: {error}"
+    );
+    // Turn 1 has its receipt; turn 2 was under way. No `Close` was minted.
+    assert_eq!(abort.turns, 1);
+    assert_eq!(abort.log.closed(), None);
+    let kinds: Vec<&EntryKind> = abort.log.entries().iter().map(|e| &e.body().kind).collect();
+    assert!(matches!(kinds[0], EntryKind::Open { .. }));
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| matches!(k, EntryKind::Turn(_)))
+            .count(),
+        1
+    );
+    // The words of both failed tries are still here, each with its turn.
+    assert_eq!(
+        abort.faults,
+        [1u32, 2].map(|turn| LoopFault {
+            turn,
+            site: FaultSite::ModelCall { attempt: 1 },
+            text: "hand-built failure".to_string(),
+        })
+    );
+    // An unfinished log is not replayed.
+    let mut other = super::common::store(rig.dir.path(), "replay");
+    let refused = replay_loop(&plan, &abort.log, &mut other)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("harness.loop"), "{refused}");
+    // The words a caller prints.
+    let shown = abort.to_string();
+    assert!(
+        shown.ends_with(&format!("(entries={}, turns=1, faults=2)", abort.log.len())),
+        "{shown}"
+    );
 }
 
 #[test]

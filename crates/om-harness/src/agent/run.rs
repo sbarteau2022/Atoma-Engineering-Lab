@@ -69,7 +69,8 @@
 //!   `Intent` entry is minted before its call is made, which fixes the order
 //!   in the chain; it is not on disk before the call, so a process that dies
 //!   mid-run leaves no log. Writing each entry out as it is minted is the
-//!   caller's to add and is not built.
+//!   caller's to add and is not built. A run that ends in an error (not a
+//!   dead process) does hand back what it had: see [`LoopAbort`].
 //! - The words of a failure (a model port's detail, an executor's error) are
 //!   in [`LoopRun::faults`], beside the chain and not in it.
 
@@ -117,6 +118,52 @@ pub struct LoopRun {
     /// the run. See [`LoopFault`].
     pub faults: Vec<LoopFault>,
 }
+
+/// A run that could not be finished: the error, and what the run had made
+/// before it.
+///
+/// Nothing a run made is dropped with its error. The entries minted before
+/// the error and the words of the failures before it are here, so a caller
+/// can write them down beside the error. The log has no `Close` entry (and no
+/// entry at all when the run never opened): it is not a finished log, and
+/// [`super::replay_loop`] refuses it.
+#[derive(Clone, Debug)]
+pub struct LoopAbort {
+    /// What the loop could not continue from.
+    pub error: OmError,
+    /// The entries minted before the error, in chain order.
+    pub log: LoopLog,
+    /// Turns that have a receipt in `log`.
+    pub turns: u32,
+    /// As [`LoopRun::faults`], up to the error.
+    pub faults: Vec<LoopFault>,
+}
+
+impl LoopAbort {
+    fn unopened(error: OmError) -> Box<LoopAbort> {
+        Box::new(LoopAbort {
+            error,
+            log: LoopLog::empty(),
+            turns: 0,
+            faults: Vec::new(),
+        })
+    }
+}
+
+impl std::fmt::Display for LoopAbort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} (entries={}, turns={}, faults={})",
+            self.error,
+            self.log.len(),
+            self.turns,
+            self.faults.len()
+        )
+    }
+}
+
+impl std::error::Error for LoopAbort {}
 
 /// The words of one failure the chain records only by kind.
 ///
@@ -194,30 +241,48 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
 
 /// Runs the plan to its one outcome.
 ///
-/// `Err` is for what the loop cannot continue from and cannot record: the
-/// model reports no context window, the store or an encoding fails. Every
-/// other stop is an outcome, in the chain.
+/// `Err` is for what the loop cannot continue from and cannot record as an
+/// outcome: the model port names no identity or no context window (the run
+/// does not open), the store refuses a write, or a state the plan's checks
+/// rule out is met (a finish summary or a process argument of a type its
+/// declaration does not have). A request that has no encoding is not one of
+/// them: that turn is recorded as `Unrenderable` with a [`FaultSite::Request`]
+/// fault. Every other stop is an outcome, in the chain.
+///
+/// The error is a [`LoopAbort`]: it carries the entries minted and the faults
+/// recorded before it, so they are not lost with the run.
 pub fn run_loop<S: DeliverableStore + ?Sized>(
     plan: &LoopPlan,
     model: &mut dyn ModelPort,
     tools: &mut dyn ToolPort,
     control: &mut dyn RunControl,
     store: &mut S,
-) -> Result<LoopRun, OmError> {
+) -> Result<LoopRun, Box<LoopAbort>> {
+    open(plan, model, tools, control, store)?.run()
+}
+
+/// Checks what a run needs before it opens and mints the `Open` entry.
+fn open<'a, S: DeliverableStore + ?Sized>(
+    plan: &'a LoopPlan,
+    model: &'a mut dyn ModelPort,
+    tools: &'a mut dyn ToolPort,
+    control: &'a mut dyn RunControl,
+    store: &'a mut S,
+) -> Result<Machine<'a, S>, Box<LoopAbort>> {
     let identity = model.identity();
     if identity == Digest32::ZERO {
-        return Err(refuse(
+        return Err(LoopAbort::unopened(refuse(
             "the model port names an all-zero identity",
             "identity=0000000000000000",
-        ));
+        )));
     }
     let window = match model.context_window() {
         Some(w) if w >= 1 => w,
         other => {
-            return Err(refuse(
+            return Err(LoopAbort::unopened(refuse(
                 "the model reports no context window, so the run does not open (C103 a)",
                 format!("window={other:?}"),
-            ))
+            )))
         }
     };
     let parts = plan.parts();
@@ -227,7 +292,7 @@ pub fn run_loop<S: DeliverableStore + ?Sized>(
         model: identity,
         window,
     });
-    let machine = Machine {
+    Ok(Machine {
         plan,
         model,
         tools,
@@ -256,12 +321,33 @@ pub fn run_loop<S: DeliverableStore + ?Sized>(
         last_text: Vec::new(),
         summary: None,
         faults: Vec::new(),
-    };
-    machine.run()
+    })
 }
 
 impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
-    fn run(mut self) -> Result<LoopRun, OmError> {
+    fn run(mut self) -> Result<LoopRun, Box<LoopAbort>> {
+        match self.drive() {
+            Ok(outcome) => Ok(LoopRun {
+                log: self.log,
+                outcome,
+                turns: self.completed,
+                tool_calls: self.tool_calls,
+                tokens: self.tokens,
+                summary: self.summary,
+                faults: self.faults,
+            }),
+            // What was minted and recorded before the error goes out with it.
+            Err(error) => Err(Box::new(LoopAbort {
+                error,
+                log: self.log,
+                turns: self.completed,
+                faults: self.faults,
+            })),
+        }
+    }
+
+    /// Turns until one stops the run, then the `Close` entry.
+    fn drive(&mut self) -> Result<LoopOutcome, OmError> {
         let outcome = loop {
             match self.step()? {
                 After::Continue => {}
@@ -276,15 +362,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             tokens: self.tokens,
             summary,
         });
-        Ok(LoopRun {
-            log: self.log,
-            outcome,
-            turns: self.completed,
-            tool_calls: self.tool_calls,
-            tokens: self.tokens,
-            summary: self.summary,
-            faults: self.faults,
-        })
+        Ok(outcome)
     }
 
     /// Keeps the words of a failure the chain records by kind.
@@ -1181,4 +1259,178 @@ fn argv_digest(argv: &[Vec<u8>]) -> Digest32 {
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    //! One state of the machine that a run reaches only after tens of
+    //! thousands of turns is set by hand here, so that the turn it leads to
+    //! is tested: the history is the hand-built part, the machine is the real
+    //! one. Everything else about the loop is tested from outside, in
+    //! `tests/suite`.
+
+    use super::*;
+    use crate::store::DirStore;
+    use om_ir::harness::{Budget, Capability, CapabilitySet, Command, RefusalKind, ToolCall};
+    use om_ir::harness_loop::{
+        LoopBudget, LoopPlanParts, LoopTexts, ParamDecl, RetryPolicy, Sampling, ToolOffer,
+        MAX_MESSAGES,
+    };
+
+    /// A model port that must not be asked.
+    struct NeverAsked;
+
+    impl ModelPort for NeverAsked {
+        fn identity(&self) -> Digest32 {
+            sha256(b"a model port that must not be asked")
+        }
+
+        fn context_window(&self) -> Option<u32> {
+            Some(4096)
+        }
+
+        fn complete(
+            &mut self,
+            _: &ModelRequest,
+            _: u64,
+        ) -> Result<ModelReply, super::super::ports::ModelError> {
+            panic!("the model was asked with a request that has no encoding")
+        }
+    }
+
+    /// A tool port that must not be reached.
+    struct NoTools;
+
+    impl ToolPort for NoTools {
+        fn resolve_tool(&mut self, _: &Capability) -> Result<Digest32, RefusalKind> {
+            Err(RefusalKind::ExecutorNotAttached)
+        }
+
+        fn resolve_process(&mut self) -> Result<Digest32, RefusalKind> {
+            Err(RefusalKind::ExecutorNotAttached)
+        }
+
+        fn call_tool(&mut self, _: Digest32, _: &ToolCall, _: &CallLimits) -> Dispatched {
+            panic!("no call is made in this test")
+        }
+
+        fn call_process(&mut self, _: &Command, _: &Budget) -> Dispatched {
+            panic!("no call is made in this test")
+        }
+    }
+
+    struct Ticks(u64);
+
+    impl RunControl for Ticks {
+        fn read(&mut self) -> super::super::ports::Reading {
+            self.0 += 1;
+            super::super::ports::Reading {
+                elapsed_millis: self.0,
+                cancelled: false,
+            }
+        }
+
+        fn pause(&mut self, _: u64) {}
+    }
+
+    fn plan() -> LoopPlan {
+        LoopPlan::new(LoopPlanParts {
+            system: b"system".to_vec(),
+            task: b"task".to_vec(),
+            tools: vec![ToolDecl {
+                offer: ToolOffer {
+                    name: b"finish".to_vec(),
+                    description: b"ends the run".to_vec(),
+                    params: vec![ParamDecl {
+                        name: b"summary".to_vec(),
+                        ty: ParamType::Str { max_bytes: 100 },
+                        description: b"what was done".to_vec(),
+                        required: false,
+                    }],
+                },
+                target: ToolTarget::Finish,
+            }],
+            sampling: Sampling {
+                temperature_milli: 0,
+                top_p_milli: 1000,
+                max_output_tokens: 16,
+                seed: None,
+            },
+            budget: LoopBudget {
+                max_turns: 4,
+                max_tool_calls: 4,
+                tokens: TokenCeiling::Unlimited,
+                wall_millis: 60_000,
+                warn_remaining_millis: 1_000,
+                summary_max_tokens: 16,
+                idle_turn_limit: 2,
+                repeat_limit: 2,
+                model_call_wall_millis: 1_000,
+                window_stop_permille: 900,
+            },
+            retry: RetryPolicy {
+                max_attempts: 1,
+                first_wait_millis: 1,
+                max_wait_millis: 1,
+            },
+            texts: LoopTexts {
+                time_warning: b"w".to_vec(),
+                time_up: b"u".to_vec(),
+                idle_continue: b"i".to_vec(),
+                repeat_warning: b"r".to_vec(),
+                truncated: b"t".to_vec(),
+            },
+            notices: Vec::new(),
+            result_clip_bytes: 4096,
+            capabilities: CapabilitySet::empty(),
+        })
+        .expect("the plan of this test is valid")
+    }
+
+    #[test]
+    fn a_history_past_the_message_limit_is_an_unrenderable_turn_with_a_request_fault() {
+        let dir = std::env::temp_dir().join(format!(
+            "om-harness-unit-{}-unrenderable",
+            std::process::id()
+        ));
+        let mut store = DirStore::open(&dir).unwrap();
+        let plan = plan();
+        let (mut model, mut tools, mut control) = (NeverAsked, NoTools, Ticks(0));
+        let mut machine = open(&plan, &mut model, &mut tools, &mut control, &mut store).unwrap();
+        // HAND-SET STATE: one message more than a request can carry.
+        while machine.messages.len() <= MAX_MESSAGES {
+            machine.messages.push(Message::User(b"x".to_vec()));
+        }
+        let run = machine.run().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert_eq!(
+            run.outcome,
+            LoopOutcome::ModelFailed(ModelFailureKind::Unrenderable)
+        );
+        assert_eq!(run.turns, 1);
+        assert_eq!(run.faults.len(), 1, "{:?}", run.faults);
+        let fault = &run.faults[0];
+        assert_eq!((fault.turn, fault.site), (1, FaultSite::Request));
+        assert!(
+            fault.text.starts_with("the request has no encoding: ")
+                && fault.text.contains(&format!("count={}", MAX_MESSAGES + 1)),
+            "{}",
+            fault.text
+        );
+        // The turn's receipt says the same by kind: no request was stored.
+        let turn = run
+            .log
+            .entries()
+            .iter()
+            .find_map(|e| match &e.body().kind {
+                EntryKind::Turn(t) => Some(t),
+                _ => None,
+            })
+            .expect("the turn has a receipt");
+        assert_eq!((turn.request, turn.request_len), (Digest32::ZERO, 0));
+        assert_eq!(turn.failures, [ModelFailureKind::Unrenderable]);
+        assert_eq!(turn.reply, None);
+        assert_eq!(run.log.closed(), Some(run.outcome));
+    }
 }

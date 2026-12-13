@@ -364,6 +364,16 @@ pub enum Confinement {
 /// parameters, with no shell in between. Because the arguments are
 /// positional, every parameter of a process tool is required: a plan that
 /// declares an optional one is refused.
+///
+/// Two limits follow, and a plan's author has to know both. The parameters of
+/// a tool are in ascending order of their names, so the order of the
+/// arguments on the command line is the alphabetical order of the parameter
+/// names: a program that wants its arguments in another order needs names
+/// that sort that way. And a process tool has no optional and no named
+/// options (`--flag value`): every call passes the same count of arguments.
+/// A program that needs either is reached through a native tool of an
+/// attached tool server, or through a fixed wrapper program that takes
+/// positional arguments and builds the command line itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcessTool {
     /// An absolute path.
@@ -621,7 +631,11 @@ impl LoopPlan {
             wording.push(text);
         }
         let mut wording = wording.into_iter();
-        let mut next = || wording.next().unwrap_or_default();
+        let mut next = || {
+            wording
+                .next()
+                .expect("five wordings were read just above, and five are taken")
+        };
         let texts = LoopTexts {
             time_warning: next(),
             time_up: next(),
@@ -2017,7 +2031,10 @@ pub struct TurnBody {
     pub shape: TurnShape,
     /// A notice appended before the request.
     pub lead_notice: Option<NoticeRole>,
-    /// SHA-256 of [`ModelRequest::encode`], and its length.
+    /// SHA-256 of [`ModelRequest::encode`], and its length. All zero with a
+    /// length of 0 when the request had no encoding: the model was not asked,
+    /// `failures` is `[Unrenderable]`, and nothing is stored under the zero
+    /// digest.
     pub request: Digest32,
     pub request_len: u64,
     /// The failed attempts before the reply (or before the run gave up).
@@ -3293,6 +3310,32 @@ mod tests {
         bad[at..at + 2].copy_from_slice(&0u16.to_le_bytes());
         let e = message(LoopPlan::decode(&bad).unwrap_err());
         assert!(e.contains("window_stop_permille"), "{e}");
+
+        // A process tool's parameter, required in the built plan, made
+        // optional in the bytes: the `required` byte follows the parameter's
+        // description.
+        let mut p = parts();
+        p.tools[2]
+            .offer
+            .params
+            .push(param("onlyone", ParamType::Bool, true));
+        let bytes = LoopPlan::new(p).unwrap().encode();
+        assert!(LoopPlan::decode(&bytes).is_ok());
+        let name = bytes.windows(7).position(|w| w == b"onlyone").unwrap();
+        let described = name
+            + bytes[name..]
+                .windows(11)
+                .position(|w| w == b"a parameter")
+                .unwrap();
+        let required = described + 11;
+        assert_eq!(bytes[required], 1);
+        let mut bad = bytes.clone();
+        bad[required] = 0;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a process tool has an optional parameter") && e.contains("onlyone"),
+            "{e}"
+        );
     }
 
     // ---------------------------------------------------------- the request

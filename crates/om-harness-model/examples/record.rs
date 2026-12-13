@@ -44,9 +44,28 @@
 //! must succeed or the recorder exits non-zero. The loop's outcome (even a
 //! budget stop or a model failure) is a recorded result, not a failure of the
 //! recorder.
+//!
+//! # A run that could not finish
+//!
+//! When the loop ends in an error and not in an outcome (the store refused a
+//! write, the endpoint named no context window), the recorder exits non-zero
+//! and leaves what the run had made: `plan.bin`, the transcript and
+//! `transcript.sha256`, `store/`, and a `run.txt` that says `outcome: none`,
+//! the error, and the words of each failure before it. The entries minted
+//! before the error are in `loop.partial.log` with their head in
+//! `loop.partial.head`; that chain has no closing entry and replay refuses
+//! it. `loop.log` and `loop.head` are written only for a finished run.
+//!
+//! # What these files can hold
+//!
+//! `run.txt` and `transcript/` hold the endpoint's own words, exactly as
+//! sent: an error body is copied whole. A server that repeats part of a
+//! credential in an error puts it into these files. The bearer token this
+//! recorder sends is never written by the recorder itself; read the files
+//! before sharing them.
 
 use om_harness::{
-    replay_loop, run_loop, sha256, DirStore, Engine, EnginePort, LoopLog, ProcessConfig,
+    replay_loop, run_loop, sha256, DirStore, Engine, EnginePort, LoopFault, LoopLog, ProcessConfig,
     ProcessExecutor,
 };
 use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WallClock};
@@ -249,6 +268,18 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// The words of each failure the chain records by kind only.
+fn fault_lines(faults: &[LoopFault]) -> String {
+    let mut text = format!("faults: {}\n", faults.len());
+    for fault in faults {
+        text.push_str(&format!(
+            "fault: turn={} site={:?} text={}\n",
+            fault.turn, fault.site, fault.text
+        ));
+    }
+    text
+}
+
 fn run(args: Args) -> Result<(), String> {
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
@@ -258,10 +289,28 @@ fn run(args: Args) -> Result<(), String> {
     fs::create_dir_all(&args.out)
         .map_err(|e| format!("cannot create {}: {e}", args.out.display()))?;
     let out = fs::canonicalize(&args.out).map_err(|e| e.to_string())?;
-    for existing in ["loop.log", "loop.head", "run.txt", "plan.bin"] {
+    for existing in [
+        "loop.log",
+        "loop.head",
+        "loop.partial.log",
+        "loop.partial.head",
+        "run.txt",
+        "plan.bin",
+        "transcript.sha256",
+    ] {
         if out.join(existing).exists() {
             return Err(format!(
                 "{} already holds {existing}; use an empty directory",
+                out.display()
+            ));
+        }
+    }
+    // A transcript left by an earlier attempt would be mixed with this one's
+    // files, and its higher-numbered files would be in no checksum list.
+    if let Ok(mut entries) = fs::read_dir(out.join("transcript")) {
+        if entries.next().is_some() {
+            return Err(format!(
+                "{} already holds transcript files; use an empty directory",
                 out.display()
             ));
         }
@@ -326,7 +375,37 @@ fn run(args: Args) -> Result<(), String> {
         sums.push_str(&format!("{}  {meta_name}\n", sha256(meta.as_bytes())));
     }
     write(&out.join("transcript.sha256"), sums.as_bytes())?;
-    let run = ran.map_err(|e| format!("the loop could not run: {e}"))?;
+    let run = match ran {
+        Ok(run) => run,
+        Err(abort) => {
+            // What the run had made goes to disk before the recorder fails.
+            let mut text = String::new();
+            text.push_str("outcome: none (the loop ended in an error, not in an outcome)\n");
+            text.push_str(&format!("error: {}\n", abort.error));
+            text.push_str(&format!("turns_with_a_receipt: {}\n", abort.turns));
+            text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
+            text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
+            text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
+            if !abort.log.is_empty() {
+                let head = abort
+                    .log
+                    .write_new(&out.join("loop.partial.log"))
+                    .map_err(|e| e.to_string())?;
+                write(
+                    &out.join("loop.partial.head"),
+                    format!("{head}\n").as_bytes(),
+                )?;
+                text.push_str(&format!(
+                    "partial_log_head: {head} (no closing entry; replay refuses it)\n"
+                ));
+            }
+            text.push_str(&fault_lines(&abort.faults));
+            write(&out.join("run.txt"), text.as_bytes())?;
+            print!("{text}");
+            println!("written under {}", out.display());
+            return Err(format!("the loop could not finish: {}", abort.error));
+        }
+    };
 
     let head = run
         .log
@@ -369,14 +448,7 @@ fn run(args: Args) -> Result<(), String> {
         })
         .sum();
     text.push_str(&format!("failed_attempts: {failures}\n"));
-    // The words of each failure the chain records by kind only.
-    text.push_str(&format!("faults: {}\n", run.faults.len()));
-    for fault in &run.faults {
-        text.push_str(&format!(
-            "fault: turn={} site={:?} text={}\n",
-            fault.turn, fault.site, fault.text
-        ));
-    }
+    text.push_str(&fault_lines(&run.faults));
     write(&out.join("run.txt"), text.as_bytes())?;
     print!("{text}");
     println!("written under {}", out.display());

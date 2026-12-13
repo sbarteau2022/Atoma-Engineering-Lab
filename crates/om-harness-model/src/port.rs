@@ -125,26 +125,96 @@ const WINDOW_KEYS: [&str; 5] = [
     "n_ctx",
 ];
 
-/// The window an `/v1/models` body reports for `model`, if it does.
-pub fn window_from_models(body: &[u8], model: &str) -> Option<u32> {
-    let root = json::parse(body).ok()?;
-    let data = root.get("data")?.value.as_array()?;
+/// Why an `/v1/models` body gives no context window for a model. Each case
+/// is a different thing for the operator to do, so each has its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoWindow {
+    /// The body is not strict JSON; the parser's words and where.
+    NotJson(String),
+    /// The body has no `data` array.
+    NoList,
+    /// The model is not among the ids listed (at most the first eight ids,
+    /// and how many there are).
+    NotListed { listed: Vec<String>, count: usize },
+    /// The model is listed and its entry carries none of the members a
+    /// window is read from.
+    NoMember,
+    /// The model is listed, and the first window member its entry carries is
+    /// not a whole number from 1 to 4294967295. No other member is tried.
+    BadValue { key: &'static str, value: String },
+}
+
+impl std::fmt::Display for NoWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoWindow::NotJson(why) => write!(f, "the answer is not JSON ({why})"),
+            NoWindow::NoList => write!(f, "the answer has no `data` list"),
+            NoWindow::NotListed { listed, count } => write!(
+                f,
+                "the model is not listed (listed={listed:?}, count={count}); ask for a listed id, or state the context window"
+            ),
+            NoWindow::NoMember => write!(
+                f,
+                "the model's entry names no context window (members read: {}, also under `meta`); state the context window",
+                WINDOW_KEYS.join(", ")
+            ),
+            NoWindow::BadValue { key, value } => write!(
+                f,
+                "the model's entry gives a context window that is not a whole number from 1 to 4294967295 ({key}={value})"
+            ),
+        }
+    }
+}
+
+/// The window an `/v1/models` body reports for `model`, or why it gives none.
+///
+/// Only the entry whose `id` is `model` is read. Its own members are tried in
+/// the order of the known names, then those under `meta`; the first one
+/// present decides, and a value that cannot be a window is an answer too
+/// (`BadValue`), not a reason to try the next.
+pub fn window_from_models(body: &[u8], model: &str) -> Result<u32, NoWindow> {
+    let root = json::parse(body)
+        .map_err(|e| NoWindow::NotJson(format!("{e}, seen={}", json::excerpt(body, e.offset))))?;
+    let data = root
+        .get("data")
+        .and_then(|m| m.value.as_array())
+        .ok_or(NoWindow::NoList)?;
     // Only the entry of this model: the window of another model the server
     // also lists (or lists alone) says nothing about this one.
-    let entry = data.iter().find(|e| {
+    let id_of = |e: &json::Node| {
         e.get("id")
-            .and_then(|m| m.value.as_str())
-            .is_some_and(|id| id == model)
-    })?;
-    let find = |node: &json::Node| {
-        WINDOW_KEYS.iter().find_map(|key| {
-            node.get(key)
-                .and_then(|m| m.value.as_i64())
-                .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| *n >= 1)
-        })
+            .and_then(|m| m.value.as_str().map(str::to_string))
     };
-    find(entry).or_else(|| entry.get("meta").and_then(|m| find(&m.value)))
+    let Some(entry) = data.iter().find(|e| id_of(e).is_some_and(|id| id == model)) else {
+        return Err(NoWindow::NotListed {
+            listed: data
+                .iter()
+                .filter_map(id_of)
+                .take(8)
+                .map(|id| id.chars().take(120).collect())
+                .collect(),
+            count: data.len(),
+        });
+    };
+    fn first(node: &json::Node) -> Option<(&'static str, &json::Node)> {
+        WINDOW_KEYS
+            .iter()
+            .find_map(|key| node.get(key).map(|m| (*key, &m.value)))
+    }
+    let (key, value) = first(entry)
+        .or_else(|| entry.get("meta").and_then(|m| first(&m.value)))
+        .ok_or(NoWindow::NoMember)?;
+    value
+        .as_i64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n >= 1)
+        .ok_or_else(|| NoWindow::BadValue {
+            key,
+            value: String::from_utf8_lossy(value.bytes(body))
+                .chars()
+                .take(40)
+                .collect(),
+        })
 }
 
 impl HttpModelPort {
@@ -193,16 +263,16 @@ impl HttpModelPort {
                 ) {
                     Ok(r) if (200..300).contains(&r.status) => {
                         match window_from_models(&r.body, &config.model) {
-                            Some(w) => (
+                            Ok(w) => (
                                 Some(w),
                                 Some(WindowSource::Endpoint),
                                 format!("context window {w} reported by {models}"),
                             ),
-                            None => (
+                            Err(why) => (
                                 None,
                                 None,
                                 format!(
-                                    "{models} answered but names no context window for {}",
+                                    "{models} answered but gives no context window for {}: {why}",
                                     config.model
                                 ),
                             ),

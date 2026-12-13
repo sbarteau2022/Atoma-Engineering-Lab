@@ -17,8 +17,9 @@ use om_ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCal
 use om_ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_ir::OmError;
 
-/// A failed model call: the closed kind the chain records, and text for the
-/// run report (the text is not in the chain).
+/// A failed model call: the closed kind the chain records, and the port's
+/// words for it, which the loop keeps in `LoopRun::faults` (the text is not
+/// in the chain).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelError {
     pub kind: ModelFailureKind,

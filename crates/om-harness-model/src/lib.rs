@@ -45,6 +45,6 @@ pub mod wire;
 
 pub use clock::WallClock;
 pub use port::{
-    window_from_models, Exchange, ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource,
-    HTTP_MODEL_SCHEME, MAX_REPLY_BODY,
+    window_from_models, Exchange, ExchangeOutcome, HttpConfig, HttpModelPort, NoWindow,
+    WindowSource, HTTP_MODEL_SCHEME, MAX_REPLY_BODY,
 };

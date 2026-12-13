@@ -328,7 +328,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         fault: None,
     };
     let mut tools = RecordedTools { steps, fault: None };
-    let run = run_loop(plan, &mut model_port, &mut tools, &mut control, store)?;
+    let run = run_loop(plan, &mut model_port, &mut tools, &mut control, store)
+        .map_err(|abort| abort.error)?;
     if let Some(fault) = [&model_port.fault, &control.fault, &tools.fault]
         .into_iter()
         .flatten()

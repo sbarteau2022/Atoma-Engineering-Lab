@@ -113,8 +113,8 @@ pub(crate) mod sealed {
 }
 
 pub use agent::{
-    replay_loop, run_loop, Dispatched, EnginePort, FaultSite, LoopFault, LoopLog, LoopReceipt,
-    LoopRun, ModelError, ModelPort, Reading, RunControl, ToolPort,
+    replay_loop, run_loop, Dispatched, EnginePort, FaultSite, LoopAbort, LoopFault, LoopLog,
+    LoopReceipt, LoopRun, ModelError, ModelPort, Reading, RunControl, ToolPort,
 };
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};

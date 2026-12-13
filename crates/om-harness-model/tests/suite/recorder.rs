@@ -137,6 +137,73 @@ fn a_run_that_stops_for_a_reason_is_a_recorded_result_not_a_failure_of_the_recor
 }
 
 #[test]
+fn a_run_that_ends_in_an_error_leaves_its_transcript_its_faults_and_its_partial_log() {
+    // The loop's error path, reached for real: the protocol peer's second
+    // fixture has the shell tool replace the run's own store directory with a
+    // file, so the real store fails the next write. Before that, one model
+    // call fails with a 503 and is retried.
+    let peer = Peer::start(&[
+        "http\t503",
+        "call\tc1\tshell\t{\"script\":\"rm -rf ../store && : > ../store\"}",
+        "finish-call",
+    ]);
+    let dir = TempDir::new("recorder-abort");
+    let out = dir.path().join("run");
+    let task = task_file(&dir);
+    let args = ["--context-window", "8192", "--tokens-unlimited"];
+    let result = record(&peer, &out, &task, &args);
+    let stderr = String::from_utf8_lossy(&result.stderr).to_string();
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the loop could not finish: harness.store:"),
+        "{stderr}"
+    );
+
+    // The exchanges that happened are on disk with their checksums.
+    let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
+    assert_eq!(sums.lines().count(), 6, "{sums}");
+    for line in sums.lines() {
+        let (digest, name) = line.split_once("  ").unwrap();
+        let bytes = std::fs::read(out.join("transcript").join(name)).unwrap();
+        assert_eq!(sha(&bytes), hex(digest), "{name}");
+    }
+    assert_eq!(
+        std::fs::read(out.join("transcript").join("002-request.json")).unwrap(),
+        peer.request_body(2)
+    );
+
+    // run.txt says there is no outcome, why, and what failed before it.
+    let run_txt = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(run_txt.starts_with("outcome: none "), "{run_txt}");
+    assert!(run_txt.contains("\nerror: harness.store:"), "{run_txt}");
+    assert!(run_txt.contains("\nhttp_exchanges: 2\n"), "{run_txt}");
+    assert!(run_txt.contains("\nfaults: 1\n"), "{run_txt}");
+    assert!(
+        run_txt.contains("fault: turn=1 site=ModelCall { attempt: 1 } text=")
+            && run_txt.contains("503"),
+        "{run_txt}"
+    );
+
+    // The entries minted before the error are kept as an unfinished chain.
+    assert!(!out.join("loop.log").exists() && !out.join("loop.head").exists());
+    let head = hex(std::fs::read_to_string(out.join("loop.partial.head"))
+        .unwrap()
+        .trim());
+    let partial = LoopLog::read_verified(&out.join("loop.partial.log"), head).unwrap();
+    assert_eq!(partial.closed(), None);
+    assert!(run_txt.contains(&format!("entries_minted: {}\n", partial.len())));
+
+    // The directory is not written over by a second attempt.
+    let again = record(&peer, &out, &task, &args);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("already holds"));
+    assert_eq!(
+        std::fs::read_to_string(out.join("run.txt")).unwrap(),
+        run_txt
+    );
+}
+
+#[test]
 fn the_recorder_refuses_what_it_was_not_told_and_what_it_would_overwrite() {
     let peer = Peer::start(&["finish-call", "finish-call", "finish-call"]);
     let dir = TempDir::new("recorder-refuse");
@@ -175,6 +242,25 @@ fn the_recorder_refuses_what_it_was_not_told_and_what_it_would_overwrite() {
     assert_eq!(r.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&r.stderr).contains("already holds"));
     assert_eq!(std::fs::read(out.join("loop.log")).unwrap(), b"earlier");
+
+    // Nor is one that holds only a transcript, which an attempt that could
+    // not finish leaves behind.
+    let leftover = dir.path().join("leftover");
+    std::fs::create_dir_all(leftover.join("transcript")).unwrap();
+    std::fs::write(leftover.join("transcript").join("009-request.json"), b"old").unwrap();
+    let r = record(
+        &peer,
+        &leftover,
+        &task,
+        &["--context-window", "8192", "--tokens-unlimited"],
+    );
+    assert_eq!(r.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&r.stderr).contains("already holds transcript files"),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert!(!leftover.join("plan.bin").exists());
 
     // A task file that is not text.
     let bad = dir.path().join("bad.txt");
