@@ -1,0 +1,19 @@
+parity: engine.snapshot_alloc: the engine refused (status=3 (OUT_OF_PAGES), message="rt_snapshot_alloc: snapshot alloc: count 2 > free snapshots 0")
+        6.77 real         3.84 user         0.72 sys
+           303955968  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               62117  page reclaims
+                 459  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 906  voluntary context switches
+               21036  involuntary context switches
+         43375735029  instructions retired
+         14046485961  cycles elapsed
+          1157170568  peak memory footprint

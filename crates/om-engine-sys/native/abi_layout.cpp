@@ -101,6 +101,15 @@ const uint32_t kLayout[] = {
     O(rt_weights_desc, tie_embeddings),
     S(rt_weights_desc),
 
+    O(rt_mlx_settings, abi_version),
+    O(rt_mlx_settings, attn_read),
+    O(rt_mlx_settings, moe_path),
+    O(rt_mlx_settings, profile),
+    O(rt_mlx_settings, ignored_prefix_count),
+    O(rt_mlx_settings, reserved),
+    O(rt_mlx_settings, ignored_prefixes),
+    S(rt_mlx_settings),
+
     O(rt_error, status),
     O(rt_error, message),
     S(rt_error),

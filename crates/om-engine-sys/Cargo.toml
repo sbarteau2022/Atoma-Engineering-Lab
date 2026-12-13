@@ -6,12 +6,22 @@ license.workspace = true
 publish.workspace = true
 description = "C ABI bindings to native/rt: the hardware probe, the model and weights descriptors, and the engine shell with the CPU reference executor."
 build = "build.rs"
+# Dependents read where MLX's library is (DEP_OM_RT_MLX_LIB) to set their own
+# run path when the `mlx` feature is on.
+links = "om_rt"
 
 # This is the one crate that crosses into C, so it cannot inherit the
 # workspace's `unsafe_code = "forbid"`. Unsafe is denied crate-wide and
 # allowed only inside the `ffi` module.
 [lints.rust]
 unsafe_code = "deny"
+
+[features]
+# Compiles the MLX executor into the engine (RT_HAVE_MLX_EXECUTOR) and links
+# MLX's C++ library. Off by default: without it nothing here needs MLX, and
+# rt_engine_create_mlx answers RT_UNSUPPORTED. With it the build needs
+# OM_MLX_ROOT, a directory holding include/mlx/mlx.h and lib/libmlx.dylib.
+mlx = []
 
 [dependencies]
 om-ir = { path = "../om-ir" }

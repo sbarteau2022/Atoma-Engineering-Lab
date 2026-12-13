@@ -1,0 +1,316 @@
+//! The checked MLX constructor on the real Qwen3.5-0.8B checkpoints (`mlx`
+//! feature).
+//!
+//! Each test reads a model folder named by a variable: `OM_MLX_MODEL_8BIT`
+//! and `OM_MLX_MODEL_4BIT` (the mlx-community 8-bit and 4-bit conversions,
+//! each holding `config.json`, the weight shards, `tokenizer.json`,
+//! `tokenizer_config.json` and `chat_template.jinja`). With a variable unset
+//! its tests print `not run` and the reason, and check nothing. With it set
+//! to a folder that is not such a checkpoint they fail, with discovery's own
+//! refusal.
+//!
+//! What these prove: the constructor accepts the checkpoint an identity was
+//! attached from and refuses another, each refusal naming what differs; the
+//! engine it returns runs a step and returns one row of logits whose largest
+//! entry is the token it chose; and the same step on a new sequence gives the
+//! same bits. They do not prove the logits are right: that is PR-MLX-1
+//! (ONE_MIND.md §6), run by `sandbox/mlx-executor/parity`.
+
+use om_core::mlx::{mlx_engine, MlxCheckpoint};
+use om_core::{Attach, GeometryExtras, Identity, ModelSource};
+use om_discover::{discover, discover_weights, Checkpoint};
+use om_engine_sys::engine::{
+    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Sample, SeqPlan, StepPlan,
+};
+use om_engine_sys::weights::WeightsDesc;
+use om_ir::core::{
+    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+};
+use om_ir::model::Dtype;
+use std::path::PathBuf;
+
+const PROFILE: NumericProfile = NumericProfile {
+    kernel_family: KernelFamily::MlxGeneric,
+    math_class: MathClass::MlxLazyGraph,
+};
+
+const KERNELS: KernelTypes = KernelTypes {
+    store: Dtype::Bf16,
+    activation: Dtype::Bf16,
+    accumulation: Dtype::F32,
+};
+
+const POOL: PoolConfig = PoolConfig {
+    page_tokens: 16,
+    page_count: 4,
+    snapshot_count: 4,
+    max_in_flight: 1,
+};
+
+/// The towers of these checkpoints the text executor does not run.
+fn settings(attn_read: AttnRead) -> MlxSettings {
+    MlxSettings {
+        attn_read,
+        moe_path: MoePath::DecodeFast,
+        profile: false,
+        ignored_prefixes: vec!["vision_tower.".to_string()],
+    }
+}
+
+struct Real {
+    ck: Checkpoint,
+    weights: WeightsDesc,
+    digest: [u8; 32],
+    identity: Identity,
+}
+
+/// The folder a variable names, read and attached; `None` when it is unset.
+fn real(variable: &str) -> Option<Real> {
+    let Some(dir) = std::env::var_os(variable).map(PathBuf::from) else {
+        println!("not run ({variable} unset)");
+        return None;
+    };
+    let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
+        panic!(
+            "{variable}={} is not a usable checkpoint: {what}: {e}",
+            dir.display()
+        )
+    };
+    let ck = discover(&dir).unwrap_or_else(|e| fail("discovery", &e));
+    let weights = discover_weights(&dir).unwrap_or_else(|e| fail("the weights descriptor", &e));
+    let digest = ck
+        .weights_digest()
+        .unwrap_or_else(|e| fail("the weights digest", &e));
+    let vocabulary = om_discover::vocabulary(&dir).unwrap_or_else(|e| fail("the vocabulary", &e));
+    let template = om_discover::template(&dir).unwrap_or_else(|e| fail("the template", &e));
+    let facts = ck.description.facts();
+    let identity = Identity::attach(Attach {
+        weights_digest: digest,
+        vocabulary: &vocabulary,
+        template: &template,
+        model: ModelSource::Description(&ck.description),
+        extras: GeometryExtras::UNKNOWN,
+        elements: ElementTypes::for_model(&facts, KERNELS),
+        profile: PROFILE,
+        adapter: AdapterDigest::NONE,
+    })
+    .unwrap_or_else(|e| fail("the identity", &e));
+    Some(Real {
+        ck,
+        weights,
+        digest,
+        identity,
+    })
+}
+
+impl Real {
+    fn checkpoint(&self) -> MlxCheckpoint<'_> {
+        MlxCheckpoint {
+            dir: &self.ck.dir,
+            description: &self.ck.description,
+            weights: &self.weights,
+            weights_digest: self.digest,
+        }
+    }
+}
+
+fn refusal(r: Result<Engine, om_ir::OmError>) -> String {
+    match r {
+        Ok(_) => panic!("accepted"),
+        Err(e) => e.to_string(),
+    }
+}
+
+/// One step of `tokens` on a new sequence: the logits and the chosen token.
+fn step(engine: &mut Engine, seq_id: u64, tokens: &[u32]) -> (Vec<f32>, u32) {
+    let pages = engine.alloc_pages(1).unwrap_or_else(|e| panic!("{e}"));
+    let snaps = engine.alloc_snapshots(1).unwrap_or_else(|e| panic!("{e}"));
+    let plan = StepPlan {
+        plan_id: seq_id,
+        seqs: vec![SeqPlan {
+            seq_id,
+            context_len: 0,
+            tokens: tokens.to_vec(),
+            pages: pages.clone(),
+            snapshot_in: None,
+            snapshot_out: Some(snaps[0]),
+            sample: Sample::Greedy,
+            emit_logits: true,
+        }],
+    };
+    let out = engine.run(&plan).unwrap_or_else(|e| panic!("{e}"));
+    engine.free_pages(&pages).unwrap_or_else(|e| panic!("{e}"));
+    engine
+        .free_snapshots(&snaps)
+        .unwrap_or_else(|e| panic!("{e}"));
+    (out.logits, out.seqs[0].tokens[0])
+}
+
+fn runs_a_step(variable: &str) {
+    let Some(real) = real(variable) else { return };
+    let vocab = real.ck.description.vocab_size as usize;
+    for attn_read in [AttnRead::GatherSdpa, AttnRead::PagedDecode] {
+        let mut engine = mlx_engine(
+            &real.identity,
+            real.checkpoint(),
+            &settings(attn_read),
+            POOL,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        // The ids of "<|im_start|>user\n" in these checkpoints' vocabulary.
+        let (logits, chose) = step(&mut engine, 1, &[248_045, 846, 198]);
+        assert_eq!(logits.len(), vocab);
+        assert!(logits.iter().all(|v| v.is_finite()));
+        let mut best = 0usize;
+        for (i, v) in logits.iter().enumerate() {
+            if *v > logits[best] {
+                best = i;
+            }
+        }
+        assert_eq!(chose as usize, best, "{}", attn_read.name());
+        let (again, chose_again) = step(&mut engine, 2, &[248_045, 846, 198]);
+        assert_eq!(chose_again, chose);
+        assert!(
+            logits
+                .iter()
+                .zip(&again)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "the same step on a new sequence gave other bits ({})",
+            attn_read.name()
+        );
+    }
+}
+
+#[test]
+fn the_8bit_checkpoint_runs_a_step_under_both_attention_reads() {
+    runs_a_step("OM_MLX_MODEL_8BIT");
+}
+
+#[test]
+fn the_4bit_checkpoint_runs_a_step_under_both_attention_reads() {
+    runs_a_step("OM_MLX_MODEL_4BIT");
+}
+
+#[test]
+fn another_weights_digest_is_refused_with_both_values() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut other = real.checkpoint();
+    other.weights_digest[0] ^= 1;
+    let text = refusal(mlx_engine(
+        &real.identity,
+        other,
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    ));
+    assert!(
+        text.starts_with(
+            "core.mlx: the checkpoint's weights are not the ones the identity was attached from"
+        ) && text.contains("attached=")
+            && text.contains("found="),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_other_checkpoint_is_refused_for_this_identity() {
+    let (Some(eight), Some(four)) = (real("OM_MLX_MODEL_8BIT"), real("OM_MLX_MODEL_4BIT")) else {
+        return;
+    };
+    let text = refusal(mlx_engine(
+        &eight.identity,
+        four.checkpoint(),
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    ));
+    assert!(
+        text.starts_with("core.mlx: the checkpoint's weights are not"),
+        "{text}"
+    );
+}
+
+#[test]
+fn another_geometry_is_refused_naming_what_differs() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut shorter = real.ck.description.clone();
+    shorter.layers.pop();
+    let mut checkpoint = real.checkpoint();
+    checkpoint.description = &shorter;
+    let text = refusal(mlx_engine(
+        &real.identity,
+        checkpoint,
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    ));
+    assert!(
+        text.contains("layer count") && text.contains("attached=24") && text.contains("found=23"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_tower_no_prefix_declares_is_refused_by_tensor_name() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut undeclared = settings(AttnRead::GatherSdpa);
+    undeclared.ignored_prefixes.clear();
+    let text = refusal(mlx_engine(
+        &real.identity,
+        real.checkpoint(),
+        &undeclared,
+        POOL,
+    ));
+    assert!(
+        text.contains("outside the text prefix") && text.contains("tensor=vision_tower."),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    // One more shard: a safetensors file holding a single 4-byte tensor under
+    // the text prefix, of a name no layer has.
+    let header = r#"{"language_model.model.not_a_part_of_the_forward":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+    let mut file = (header.len() as u64).to_le_bytes().to_vec();
+    file.extend_from_slice(header.as_bytes());
+    file.extend_from_slice(&[0u8; 4]);
+    let path =
+        std::env::temp_dir().join(format!("om-mlx-unread-{}.safetensors", std::process::id()));
+    std::fs::write(&path, file).unwrap();
+    let mut weights = real.weights.clone();
+    weights.shards.push(path.clone());
+    let mut checkpoint = real.checkpoint();
+    checkpoint.weights = &weights;
+    let text = refusal(mlx_engine(
+        &real.identity,
+        checkpoint,
+        &settings(AttnRead::GatherSdpa),
+        POOL,
+    ));
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        text.contains("does not read") && text.contains("not_a_part_of_the_forward"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_empty_ignored_prefix_is_refused_before_the_engine() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut empty = settings(AttnRead::GatherSdpa);
+    empty.ignored_prefixes.push(String::new());
+    let text = refusal(mlx_engine(&real.identity, real.checkpoint(), &empty, POOL));
+    assert!(
+        text.starts_with("engine.mlx: an ignored tensor prefix is empty"),
+        "{text}"
+    );
+}

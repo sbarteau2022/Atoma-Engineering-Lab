@@ -64,3 +64,101 @@ C1 to C7 were applied to AUDIT.md by the reviewer on the owner's instruction ("j
 7 corrections to the mlx executor audit"), each checked against the sandboxed source; AUDIT.md section
 12 lists them. This sets aside, for those passages only, the rule that the reviewer does not edit the
 reviewed text: the corrected passages have no independent review.
+
+PART 2, 2026-12-13: stages I7 and I8, the refactored executor and its parity run
+Subject: branch submit/mlx-executor at 5e1b8b1. Author: the engine thread's M1 side, which wrote and
+ran the code. Reviewer: the cloud side, which wrote none of it and changed none of it. The reviewer
+wrote the five added gates of PR-MLX-1 before any run existed.
+
+VERDICT
+PR-MLX-1: FAIL, on both checkpoints and both attention reads, as its author reports. The kill rule
+applies as written: the executor is not linked into om-server and the raw figures are committed. No
+gate, case or tolerance is changed by this record; a different criterion is a new preregistration.
+The code is merged to main as an unlinked backend: cargo feature `mlx` in om-engine-sys and om-core,
+off by default, absent from om-server. Without the feature rt_engine_create_mlx answers
+RT_UNSUPPORTED. Hole H-KERNEL-01 stays open. Nothing here is a throughput figure.
+Not accepted as an engine a server may start. Findings F1 and F2 below must be closed, on the M1,
+before any successor criterion is run.
+
+WHAT THE REVIEWER DID
+Read in full: rt_mlx_model_executor.cpp (1,420 lines) and .h, the changes to rt_abi.h and
+rt_engine.cpp, crates/om-engine-sys (feature, layout mirror, Engine::mlx), the parity runner's gate
+logic, RUNS.txt, the reports of runs 06, 07 and 11 to 14, residuals-runs-06-to-09.txt and the frozen
+text of PR-MLX-1. Read in part: rt_paged_sdpa.cpp (selection and the two environment sites),
+crates/om-core/src/mlx.rs.
+Ran, on Linux, on the tree of main f3938c6 merged with 5e1b8b1, default features: cargo fmt check
+clean; clippy --workspace --all-targets -D warnings clean; cargo test --workspace 1,134 passed, 0
+failed, 22 ignored (the figure of main: the branch adds no default test); native/rt/tests
+run_tests.sh 12 of 12, the three MLX suites not run.
+Did not run: anything with MLX. The executor needs dispatch and Metal headers and builds on macOS
+only; the cloud has no such build and no weights. Every figure of the parity runs, the M1 workspace
+run (1,044 passed, 28 failed, all in om-harness-model and since fixed on main in f3938c6, unproven
+on the M1), the 14 of 15 native suites with MLX, the refusal tests (5 of 5) and the real-model
+constructor tests (8 of 8) is the author's and was not repeated.
+
+CHECKED AND FOUND RIGHT
+- The runner's reading of the gates matches the frozen text: the near-tie rule of gate 1, gate 6 as
+  at least 9 of the reference's top ten with the self-check exclusion, gate 9 against the solo run.
+- Run 11 is byte-identical to run 06, 12 to 07, 13 to 08 and 14 to 09; the handed-in tree is the
+  tree the figures come from. Paged and gather reads give bit-identical logits in every case.
+- The failing checks, both checkpoints: 8-bit gate 6 fails 1 of 198 (chat-b02 position 20, 8 of 10)
+  and gate 3 fails 1 of 4 (case `one`: the bfloat16 reference holds an exact tie between ids 440 and
+  579; the float32 reference and ours take 579). 4-bit gate 6 fails 2 of 197 (chat-b02 position 12,
+  p1-256 position 27) and gate 3 fails 1 of 5 (chat-b04: reference gap 0.25, ours takes 1919, the
+  float32 reference 4199). Gates 1, 2, 4, 5 and 8 hold in every case; gate 9 passes.
+- The reviewer's reading of the failures: every one sits at a position where the bfloat16
+  reference's own candidates are within one bfloat16 step of each other, and at the three gate 6
+  positions ours holds 10 of the float32 reference's top ten where the bfloat16 reference holds 8.
+  This is evidence that gates 3 and 6 were written without a near-tie rule (the reviewer's fault:
+  those two gates are the reviewer's own), not evidence that the forward pass is right. It does not turn the FAIL into a
+  pass. Gate 8, the error against float32, is the one that carries weight and it holds.
+- Token ids are range-checked before the executor sees them (rt_plan_validator.cpp 162 to 171).
+- The settings struct starts with its ABI version, is validated field by field with named refusals
+  (rt_mlx_model_executor.cpp 300 to 310), and the v3 structs are untouched. The Rust layout mirror
+  covers the new struct.
+- Default builds: the third argument of the snapshot pool was false before the change for every
+  executor a default build has, so float32 snapshots change nothing there; the 12 native suites and
+  the workspace agree.
+
+FINDINGS
+F1  [S2, contradiction] rt_abi.h 482 and rt_mlx_model_executor.h 16 state that the executor reads no
+    environment. rt_paged_sdpa.cpp does: MLX_SDPA_BLOCKS inside paged_sdpa_select (line 65) and
+    RT_ROWS_R, RT_ROWS_TK, RT_ROWS_ABL through env_int (698 to 743). The first is reached by
+    attn_read PAGED_DECODE; GATHER_SDPA never calls it. The block count and the row settings belong
+    in rt_mlx_settings as typed fields, or the paged read is refused until they are. Until then a
+    receipt of a paged run does not bind everything that chose its kernel.
+F2  [S2, unproven and reachable] The parity runs are greedy, with no drafts, no embed spans and a
+    model without MoE layers. The executor still accepts draft and verify rows with their replay of
+    the gated-delta state (900 to 925, 1074), embed spans (1000 to 1003), sampled selection and both
+    MoE paths (760 to 800). None has a run of ours behind it, and the grouped-verify kernel aborts
+    on the M1 (thread group 1,024 against a device limit of 704, test_paged_decode second half).
+    Each must be refused by name at plan or construction time until a preregistered run covers it.
+    Q12 (lossless first) already says the same of the lossy paths that were left out.
+F3  [S3, guess] The weight layout is inferred at load: `hf` from the shape of conv1d.weight (480 to
+    487), then one is added to one-dimensional norm weights (492 to 495), and float32 or float16
+    weights are cast to bfloat16 without a word (500). The plan's rule is that nothing is guessed:
+    the layout and the stored dtypes are facts om-discover states and the constructor should take
+    them, or refuse.
+F4  [S3, native rule] The catch (...) at 409 drops the message. Record it or let it end the process
+    with a name.
+F5  [S3] Slice bounds and offsets are narrowed to int unchecked (for example 598, 761, 789). The
+    model's figures are validated at 231 to 274 but not against INT_MAX; one checked conversion at
+    construction closes it.
+F6  [S3, scope] Float32 snapshots are now engine-wide (rt_engine.cpp, snapshot pool built with the
+    executor's own answer). Right for parity, and the cause of the pass on gate 8 after run 05. It
+    doubles the snapshot bytes of any future bfloat16 executor; state it in the header.
+F7  [S3] rt_engine_create_weighted keeps implicit settings for the MLX executor (rt_engine.cpp 164),
+    and the implicit attention read is PAGED_DECODE, the path of F1. No Rust caller uses it for MLX.
+    Refuse MLX there and leave rt_engine_create_mlx as the only door.
+
+NOT REVIEWED
+rt_paged_sdpa.cpp line by line (it is an unmodified source copy with its own intake, P2-33, and
+belongs to that record), the embedded Metal kernels, rt_mlx_executor.cpp, the three MLX test files,
+and the two Python scripts beyond their purpose. No mutant was planted: nothing here can be built
+in the cloud. The first review on the M1 owes one.
+
+WHAT COMES NEXT
+- The owner decides whether a successor criterion is written (card posted 2026-12-13). If so it is
+  PR-MLX-2, written by the reviewer, frozen before its first run, with a near-tie reading of gates 3
+  and 6 fixed from the reference alone; PR-MLX-1 stays in the plan as a FAIL.
+- F1, F2 and F7 are fixed on the M1 before that run, F3 to F6 with them or recorded as owed.

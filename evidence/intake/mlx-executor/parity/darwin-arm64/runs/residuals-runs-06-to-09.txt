@@ -1,0 +1,30 @@
+run 06 8bit gather-sdpa
+  gate 6 chat-b02 pos 20: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [13.5625, 13.5, 13.5, 13.4375]
+  gate 3 one: first differing id at 11: ours 579 reference 440; prompt ids 1
+    at that step (same fed prefix): S top-2 [440, 579] gap 0.0000; R32 argmax 579; ours argmax 579
+run 07 4bit gather-sdpa
+  gate 6 chat-b02 pos 12: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [15.625, 15.5625, 15.5, 15.5]
+  gate 3 chat-b04: first differing id at 15: ours 1919 reference 4199; prompt ids 24
+    at that step (same fed prefix): S top-2 [4199, 1919] gap 0.2500; R32 argmax 4199; ours argmax 1919
+  gate 6 p1-256 pos 27: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [15.0625, 15.0625, 15.0625, 15.0]
+run 08 8bit paged-decode
+  gate 6 chat-b02 pos 20: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [13.5625, 13.5, 13.5, 13.4375]
+  gate 3 one: first differing id at 11: ours 579 reference 440; prompt ids 1
+    at that step (same fed prefix): S top-2 [440, 579] gap 0.0000; R32 argmax 579; ours argmax 579
+run 09 4bit paged-decode
+  gate 6 chat-b02 pos 12: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [15.625, 15.5625, 15.5, 15.5]
+  gate 3 chat-b04: first differing id at 15: ours 1919 reference 4199; prompt ids 24
+    at that step (same fed prefix): S top-2 [4199, 1919] gap 0.2500; R32 argmax 4199; ours argmax 1919
+  gate 6 p1-256 pos 27: ours&S 8  ours&R32 10  S&R32 8  S values at ranks 9-12 [15.0625, 15.0625, 15.0625, 15.0]
+gather vs paged 8bit chat-b02: bit_identical yes max_abs 0.000000
+gather vs paged 8bit chat-b04: bit_identical yes max_abs 0.000000
+gather vs paged 8bit p1-64: bit_identical yes max_abs 0.000000
+gather vs paged 8bit p1-256: bit_identical yes max_abs 0.000000
+gather vs paged 8bit p1-1024: bit_identical yes max_abs 0.000000
+gather vs paged 8bit one: bit_identical yes max_abs 0.000000
+gather vs paged 4bit chat-b02: bit_identical yes max_abs 0.000000
+gather vs paged 4bit chat-b04: bit_identical yes max_abs 0.000000
+gather vs paged 4bit p1-64: bit_identical yes max_abs 0.000000
+gather vs paged 4bit p1-256: bit_identical yes max_abs 0.000000
+gather vs paged 4bit p1-1024: bit_identical yes max_abs 0.000000
+gather vs paged 4bit one: bit_identical yes max_abs 0.000000

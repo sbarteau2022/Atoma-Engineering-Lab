@@ -478,6 +478,37 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
                                      const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
                                      rt_error* err);
 
+/* ---- MLX executor settings (additive to ABI v3; intake IR-A-MLX-01) -----
+ * What the source of the MLX executor switched by environment variable. The
+ * executor reads no environment; these fields are the only switches. Every
+ * pointer is read during rt_engine_create_mlx only (strings are copied). */
+#define RT_MLX_ATTN_GATHER_SDPA 1u  /* gather the pages, MLX's own attention; every step shape */
+#define RT_MLX_ATTN_PAGED_DECODE 2u /* single-token steps with context read the pages through the paged
+                                     * kernel; multi-token steps gather. A single-token shape the kernel
+                                     * does not have is RT_UNSUPPORTED naming it. */
+#define RT_MLX_MOE_DECODE_FAST 1u   /* MoE layers: single-token steps take the view-free path */
+#define RT_MLX_MOE_GENERAL 2u       /* MoE layers: every step takes the general path */
+
+typedef struct rt_mlx_settings {
+    uint32_t abi_version;          /* RT_ABI_VERSION */
+    uint32_t attn_read;            /* RT_MLX_ATTN_* */
+    uint32_t moe_path;             /* RT_MLX_MOE_*; read only when the model has MoE layers */
+    uint32_t profile;              /* 0/1: one timing line per sequence step on stderr */
+    uint32_t ignored_prefix_count;
+    uint32_t reserved;             /* 0 */
+    /* Tensor-name prefixes of towers this executor does not run (a vision
+     * tower, for example). A tensor outside weights.prefix and under none of
+     * these is RT_INVALID_ARGUMENT naming it. */
+    const char* const* ignored_prefixes;
+} rt_mlx_settings; /* 32 bytes */
+
+/* Like rt_engine_create_weighted, with the executor's settings stated.
+ * rt_engine_create_weighted is this call with attn_read = PAGED_DECODE,
+ * moe_path = DECODE_FAST, profile = 0 and no ignored prefix. */
+rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
+                                const rt_mlx_settings* settings, const rt_pool_desc* pool,
+                                rt_complete_fn on_complete, void* ctx, rt_error* err);
+
 /* ---- GPU-resident embedding pool (additive; VisionFeatureCache) --------
  * rt_embed_ref follows the same pinning and stale-reference rules as
  * rt_page_ref. Each slot holds up to [max_rows, model.hidden_size] float32
@@ -733,6 +764,7 @@ RT_STATIC_ASSERT(sizeof(rt_step_result) == 120, "rt_step_result layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
+RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 376, "rt_step_detail layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");

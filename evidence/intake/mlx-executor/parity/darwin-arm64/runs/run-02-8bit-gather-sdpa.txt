@@ -1,0 +1,30 @@
+PR-MLX-1, our side. setting attn_read=gather-sdpa moe_path=decode-fast
+checkpoint_label 8bit
+weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+ignored_prefixes vision_tower.
+page_tokens 64
+T 6.1953125 M4 0.982050896
+case chat-b02
+REFUSED engine.run: the engine failed the step (plan_id=1, status=7 (INTERNAL), message="ticket 1 plan 1 seq[0] seq_id=1: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+case chat-b04
+REFUSED engine.run: the engine failed the step (plan_id=2, status=7 (INTERNAL), message="ticket 2 plan 2 seq[0] seq_id=2: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+case p1-64
+REFUSED engine.run: the engine failed the step (plan_id=3, status=7 (INTERNAL), message="ticket 3 plan 3 seq[0] seq_id=3: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+case p1-256
+REFUSED engine.run: the engine failed the step (plan_id=4, status=7 (INTERNAL), message="ticket 4 plan 4 seq[0] seq_id=4: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+case p1-1024
+REFUSED engine.run: the engine failed the step (plan_id=5, status=7 (INTERNAL), message="ticket 5 plan 5 seq[0] seq_id=5: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+case one
+REFUSED engine.run: the engine failed the step (plan_id=6, status=7 (INTERNAL), message="ticket 6 plan 6 seq[0] seq_id=6: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+gate9 REFUSED engine.run: the engine failed the step (plan_id=7, status=7 (INTERNAL), message="ticket 7 plan 7 seq[0] seq_id=7: mlx executor: recurrent state is not bfloat16 and the host row write cannot take it (layer=0)")
+gate 1 counted 0 failed 0
+gate 2 counted 0 failed 0
+gate 3 counted 0 failed 0
+gate 4 counted 0 failed 0
+gate 5 counted 0 failed 0
+gate 6 counted 0 failed 0
+gate 8 counted 0 failed 0
+gate 7 is gates 1, 2, 5, 6 and 8 at positions 1 to 32, counted above
+gate 9 FAIL (does not decide the result)
+refused_cases 6
+RESULT FAIL

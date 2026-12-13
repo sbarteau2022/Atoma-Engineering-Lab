@@ -1,0 +1,1420 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b,
+// native/rt/rt_mlx_model_executor.cpp (unchanged copy: sandbox/mlx-executor).
+// Intake IR-A-MLX-01, stage I7 (ONE_MIND.md 4.6). PROPOSED until PR-MLX-1 passes.
+//
+// Real-weight MLX executor. The forward follows mlx-lm 0.32.2 models/qwen3_5.py
+// and qwen3_next.py operation for operation, in bfloat16. The graph is built
+// lazily on every step, as in the source: this is the control arm of 3.4.5,
+// not a persistent step program.
+//
+// What changed from the source (audit evidence/intake/mlx-executor/AUDIT.md):
+//  - No environment variable is read. What the source switched by environment
+//    is an rt_mlx_settings field or is gone (S1 to S14 of the audit, below).
+//  - S2: attention read is settings.attn_read. GATHER_SDPA gathers the pages
+//    and runs MLX's attention. PAGED_DECODE reads single-token steps with
+//    context through the paged kernel and gathers multi-token steps by rule.
+//  - S5: a single-token shape the paged kernel does not have is refused by
+//    name. The source dropped to another kernel.
+//  - S1, S13: K/V and recurrent state are written into the pool rows on the
+//    host, always. The graph writeback is not carried; an array the host copy
+//    cannot take is RT_INTERNAL.
+//  - S4, S14: the K/V pool must be bfloat16 and the snapshot pool float32; any
+//    other is refused, and nothing is converted behind the caller.
+//  - Changed against the source after PR-MLX-1 runs 04 and 05: the gated-delta
+//    gates and state are float32 inside the recurrence and across steps, as
+//    the reference's are. The source held both in bfloat16.
+//  - S7: the MoE path is settings.moe_path.
+//  - S8: a tensor outside the text prefix must match a prefix the caller
+//    declared as ignored; a tensor under the prefix that the forward does not
+//    read is refused by name. The source skipped both silently.
+//  - S3, S6, S11, S12: the FOSCAR int4 K/V store, the grouped verify path and
+//    the FFD trim are not carried. They stay in the sandbox copy.
+//  - F5: a sequence that fails carries its message out in SeqOutput::error.
+//  - The compiled functions are built at construction, on a stream that is
+//    not tied to the constructing thread, and run once there.
+//  - Every refusal is in the engine's message shape (rt::Diag).
+//
+// NEW CODE, not from the source: the dense feed-forward (RT_MLP_DENSE):
+// dense(), its tensors in check_tensors() and resolve_weights(), and its
+// branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
+// else.
+#include "rt_mlx_model_executor.h"
+#include "rt_paged_sdpa.h"
+#include "rt_sampling.h"
+
+#include <mlx/mlx.h>
+#include <mlx/primitives.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dispatch/dispatch.h>
+#include <type_traits>
+#include <unordered_set>
+#include <time.h>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace rt {
+namespace {
+namespace mx = mlx::core;
+
+// Profile only: number of unevaluated primitive nodes reachable from `outs`
+// (an upper bound on GPU dispatches for the step; fused/no-op primitives inflate it).
+static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs, std::unordered_map<std::string, size_t>* hist = nullptr) {
+    std::unordered_set<std::uintptr_t> seen;
+    std::vector<mx::array> stack(outs.begin(), outs.end());
+    size_t n = 0;
+    while (!stack.empty()) {
+        mx::array a = stack.back();
+        stack.pop_back();
+        if (!seen.insert(a.id()).second) continue;
+        if (a.is_available() || !a.has_primitive()) continue;
+        ++n;
+        if (hist) {
+            std::string nm = a.primitive().name();
+            if (nm == "AsType" || nm == "Slice" || nm == "Reshape" || nm == "Sigmoid") {
+                std::string d = "[";
+                if (!a.inputs().empty()) {
+                    for (int v : a.inputs()[0].shape()) d += std::to_string(v) + "x";
+                    d += "," + std::to_string(int(a.inputs()[0].dtype().val())) + ">" + std::to_string(int(a.dtype().val()));
+                }
+                nm += d + "]";
+            }
+            ++(*hist)[nm];
+        }
+        for (const auto& in : a.inputs()) stack.push_back(in);
+    }
+    return n;
+}
+
+// Host row write helpers. Sources are evaluated arrays in unified memory (any strides); destinations are the
+// persistent pool rows owned by PagePool / SnapshotStore. bf16 -> bf16 is a bit copy.
+// dst[(i * Hkv + h) * D + d] = src[0][h][t0 + i][d] for i in [0, count); src is [1, Hkv, L, D] with any strides.
+void rt_scatter_kv_rows(const mx::array& src, uint32_t Hkv, uint32_t D, uint32_t t0, uint32_t count, uint16_t* dst) {
+    const uint16_t* base = src.data<uint16_t>();
+    const auto& st = src.strides();
+    const int64_t sh = st[1], sl = st[2], sd = st[3];
+    for (uint32_t i = 0; i < count; ++i) {
+        for (uint32_t h = 0; h < Hkv; ++h) {
+            const uint16_t* p = base + int64_t(h) * sh + int64_t(t0 + i) * sl;
+            uint16_t* q = dst + (uint64_t(i) * Hkv + h) * D;
+            if (sd == 1) {
+                std::memcpy(q, p, size_t(D) * sizeof(uint16_t));
+                continue;
+            }
+            for (uint32_t d = 0; d < D; ++d) q[d] = p[int64_t(d) * sd];
+        }
+    }
+}
+
+// Fork-join over [0, n) on GCD's global queue. Bodies must not throw (callers validate first).
+template <class F>
+void rt_parallel_for(size_t n, F&& f) {
+    if (n <= 1) {
+        for (size_t i = 0; i < n; ++i) f(i);
+        return;
+    }
+    struct Ctx {
+        F* f;
+    } ctx{&f};
+    dispatch_apply_f(n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx,
+                     [](void* c, size_t i) { (*static_cast<Ctx*>(c)->f)(i); });
+}
+
+// Row-major bit copy of an evaluated bfloat16 array (any shape/strides) into a contiguous destination.
+inline float rt_to_f32(float v) { return v; }
+inline float rt_to_f32(uint16_t b) {  // bfloat16 bits: the high half of a float32
+    const uint32_t u = uint32_t(b) << 16;
+    float f;
+    std::memcpy(&f, &u, sizeof f);
+    return f;
+}
+
+// Row-major copy of an evaluated array (any shape/strides) of element type S (float32 or bfloat16 bits) into a
+// contiguous float32 destination. bfloat16 widens exactly.
+template <class S>
+void rt_copy_flat_f32_as(const mx::array& a, float* dst) {
+    const S* p = a.data<S>();
+    const int nd = int(a.ndim());
+    if (a.flags().row_contiguous) {
+        const size_t n = a.size();
+        if constexpr (std::is_same_v<S, float>) std::memcpy(dst, p, n * sizeof(float));
+        else for (size_t i = 0; i < n; ++i) dst[i] = rt_to_f32(p[i]);
+        return;
+    }
+    if (nd == 0) {
+        dst[0] = rt_to_f32(p[0]);
+        return;
+    }
+    const auto& sh = a.shape();
+    const auto& st = a.strides();
+    const int64_t inner = sh[size_t(nd - 1)], sti = st[size_t(nd - 1)];
+    const int64_t total = int64_t(a.size());
+    if (total == 0) return;
+    std::vector<int64_t> idx(size_t(nd), 0);
+    for (int64_t out = 0; out < total; out += inner) {
+        int64_t off = 0;
+        for (int k = 0; k < nd - 1; ++k) off += idx[size_t(k)] * st[size_t(k)];
+        for (int64_t j = 0; j < inner; ++j) dst[out + j] = rt_to_f32(p[off + j * sti]);
+        for (int k = nd - 2; k >= 0; --k) {
+            if (++idx[size_t(k)] < sh[size_t(k)]) break;
+            idx[size_t(k)] = 0;
+        }
+    }
+}
+
+// The caller has checked that `a` is float32 or bfloat16.
+void rt_copy_flat_f32(const mx::array& a, float* dst) {
+    if (a.dtype() == mx::float32) rt_copy_flat_f32_as<float>(a, dst);
+    else rt_copy_flat_f32_as<uint16_t>(a, dst);
+}
+
+bool ends_with(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool valid_quant(uint32_t group, uint32_t bits) {
+    const bool g = group == 32 || group == 64 || group == 128;
+    const bool b = bits == 2 || bits == 3 || bits == 4 || bits == 5 || bits == 6 || bits == 8;
+    return g && b;
+}
+
+std::string shape_str(const mx::Shape& s) {
+    std::string out = "[";
+    for (size_t i = 0; i < s.size(); ++i) out += (i ? "," : "") + std::to_string(s[i]);
+    return out + "]";
+}
+
+}  // namespace
+
+void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
+    if (w.abi_version != RT_ABI_VERSION)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights.abi_version is not this engine's")
+                                      .kv("got", w.abi_version)
+                                      .kv("need", RT_ABI_VERSION));
+    if (w.tensor_naming != RT_TENSORS_SAFETENSORS_V1)
+        fail(RT_UNSUPPORTED, Diag("mlx executor: weights.tensor_naming is not implemented")
+                                 .kv("got", w.tensor_naming)
+                                 .kv("implemented", "1=SAFETENSORS_V1"));
+    if (w.shard_count == 0 || !w.shards)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights.shards names no file").kv("shard_count", w.shard_count));
+    for (uint32_t i = 0; i < w.shard_count; ++i)
+        if (!w.shards[i] || !*w.shards[i])
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a weights.shards entry is empty").kv("index", i));
+    if (w.quant_rule_count && !w.quant_rules)
+        fail(RT_INVALID_ARGUMENT,
+             Diag("mlx executor: weights.quant_rules is NULL").kv("quant_rule_count", w.quant_rule_count));
+    if (!w.prefix) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights.prefix is NULL"));
+    if (!valid_quant(w.quant_group_size, w.quant_bits))
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights default quantization is not one the engine reads")
+                                      .kv("group_size", w.quant_group_size)
+                                      .kv("bits", w.quant_bits));
+    for (uint32_t i = 0; i < w.quant_rule_count; ++i) {
+        const rt_quant_rule& r = w.quant_rules[i];
+        if (!r.module || !*r.module || !valid_quant(r.group_size, r.bits))
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a weights.quant_rules entry is invalid")
+                                          .kv("index", i)
+                                          .kv("group_size", r.group_size)
+                                          .kv("bits", r.bits));
+    }
+    if (!(std::isfinite(w.norm_eps) && w.norm_eps > 0.0f))
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights.norm_eps is not a positive finite number"));
+    for (uint32_t flag : {w.attn_output_gate, w.attn_qk_norm, w.moe_norm_topk_prob, w.tie_embeddings})
+        if (flag > 1) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a 0/1 weights flag is out of range").kv("got", flag));
+    if (!m.weights_manifest)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: model.weights_manifest is NULL and real weights need it"));
+    bool gd = false, moe = false;
+    for (uint32_t i = 0; i < m.layer_count; ++i) {
+        const rt_layer_desc& L = m.layers[i];
+        if (L.kind == RT_LAYER_FULL_ATTENTION) {
+            if (L.kv_source >= 0)
+                fail(RT_UNSUPPORTED, Diag("mlx executor: K/V sharing between layers is not implemented")
+                                         .kv("layer", i)
+                                         .kv("kv_source", L.kv_source));
+            if (L.position_scheme != RT_POS_ROPE || L.rope_layout != RT_ROPE_HALF_SPLIT ||
+                L.rope_split != L.rope_dims / 2 || L.rope_freq_dims != L.rope_dims)
+                fail(RT_UNSUPPORTED,
+                     Diag("mlx executor: only half-split RoPE with split = dims/2 and freq_dims = dims is implemented")
+                         .kv("layer", i)
+                         .kv("position_scheme", L.position_scheme)
+                         .kv("rope_layout", L.rope_layout)
+                         .kv("rope_dims", L.rope_dims)
+                         .kv("rope_split", L.rope_split)
+                         .kv("rope_freq_dims", L.rope_freq_dims));
+        } else if (L.kind == RT_LAYER_GATED_DELTA) {
+            gd = true;
+        } else {
+            fail(RT_UNSUPPORTED, Diag("mlx executor: layer kind is not implemented")
+                                     .kv("layer", i)
+                                     .kv("kind", L.kind)
+                                     .kv("implemented", "1=FULL_ATTENTION,3=GATED_DELTA"));
+        }
+        if (L.mlp_kind == RT_MLP_MOE) {
+            moe = true;
+        } else if (L.mlp_kind != RT_MLP_DENSE) {
+            fail(RT_UNSUPPORTED, Diag("mlx executor: feed-forward kind is not implemented")
+                                     .kv("layer", i)
+                                     .kv("mlp_kind", L.mlp_kind)
+                                     .kv("implemented", "1=DENSE,2=MOE"));
+        }
+    }
+    if (moe && (w.moe_experts == 0 || w.moe_top_k == 0 || w.moe_top_k > w.moe_experts || w.moe_intermediate == 0))
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the model has MoE layers and the weights MoE geometry is not usable")
+                                      .kv("moe_experts", w.moe_experts)
+                                      .kv("moe_top_k", w.moe_top_k)
+                                      .kv("moe_intermediate", w.moe_intermediate));
+    if (gd) {
+        if (!w.gd_key_heads || !w.gd_value_heads || !w.gd_key_dim || !w.gd_value_dim || w.gd_conv_kernel < 2 ||
+            w.gd_value_heads % w.gd_key_heads)
+            fail(RT_INVALID_ARGUMENT,
+                 Diag("mlx executor: the model has gated-delta layers and the weights geometry is not usable")
+                     .kv("gd_key_heads", w.gd_key_heads)
+                     .kv("gd_value_heads", w.gd_value_heads)
+                     .kv("gd_key_dim", w.gd_key_dim)
+                     .kv("gd_value_dim", w.gd_value_dim)
+                     .kv("gd_conv_kernel", w.gd_conv_kernel));
+        const uint64_t floats = uint64_t(w.gd_value_heads) * w.gd_value_dim * w.gd_key_dim +
+                                uint64_t(w.gd_conv_kernel - 1) *
+                                    (2ull * w.gd_key_heads * w.gd_key_dim + uint64_t(w.gd_value_heads) * w.gd_value_dim);
+        for (uint32_t i = 0; i < m.layer_count; ++i)
+            if (m.layers[i].kind == RT_LAYER_GATED_DELTA && m.layers[i].state_bytes != floats * 4)
+                fail(RT_INVALID_ARGUMENT, Diag("mlx executor: layer state_bytes disagrees with the gated-delta geometry")
+                                              .kv("layer", i)
+                                              .kv("state_bytes", m.layers[i].state_bytes)
+                                              .kv("geometry_bytes", floats * 4));
+    }
+}
+
+void validate_mlx_settings(const rt_mlx_settings& st) {
+    if (st.abi_version != RT_ABI_VERSION)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.abi_version is not this engine's")
+                                      .kv("got", st.abi_version)
+                                      .kv("need", RT_ABI_VERSION));
+    if (st.attn_read != RT_MLX_ATTN_GATHER_SDPA && st.attn_read != RT_MLX_ATTN_PAGED_DECODE)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.attn_read is not a known value")
+                                      .kv("got", st.attn_read)
+                                      .kv("known", "1=GATHER_SDPA,2=PAGED_DECODE"));
+    if (st.moe_path != RT_MLX_MOE_DECODE_FAST && st.moe_path != RT_MLX_MOE_GENERAL)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.moe_path is not a known value")
+                                      .kv("got", st.moe_path)
+                                      .kv("known", "1=DECODE_FAST,2=GENERAL"));
+    if (st.profile > 1)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
+    if (st.reserved != 0)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.reserved is not 0").kv("got", st.reserved));
+    if (st.ignored_prefix_count && !st.ignored_prefixes)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.ignored_prefixes is NULL")
+                                      .kv("ignored_prefix_count", st.ignored_prefix_count));
+    for (uint32_t i = 0; i < st.ignored_prefix_count; ++i)
+        if (!st.ignored_prefixes[i] || !*st.ignored_prefixes[i])
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a settings.ignored_prefixes entry is empty").kv("index", i));
+}
+
+rt_mlx_settings default_mlx_settings() {
+    rt_mlx_settings st{};
+    st.abi_version = RT_ABI_VERSION;
+    st.attn_read = RT_MLX_ATTN_PAGED_DECODE;
+    st.moe_path = RT_MLX_MOE_DECODE_FAST;
+    st.profile = 0;
+    st.ignored_prefix_count = 0;
+    st.ignored_prefixes = nullptr;
+    return st;
+}
+
+namespace {
+
+class MlxModelExecutor final : public Executor {
+public:
+    MlxModelExecutor(const rt_model_desc& m, const rt_weights_desc& w, const rt_mlx_settings& st, uint32_t page_tokens)
+        : cfg_(w) {
+        validate_model(m);
+        validate_weights(m, w);
+        validate_mlx_settings(st);
+        attn_read_ = st.attn_read;
+        moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
+        profile_ = st.profile != 0;
+        for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
+        if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
+        layers_.assign(m.layers, m.layers + m.layer_count);
+        if (m.injection_count > 0 && m.injections) {
+            injections_.assign(m.injections, m.injections + m.injection_count);
+        }
+        feature_levels_ = m.feature_levels;
+        hidden_ = int(m.hidden_size);
+        vocab_ = m.vocab_size;
+        layout_ = kv_layout(m, page_tokens);
+        snapshot_floats_ = m.recurrent_state_bytes / 4;
+        uint64_t off = 0;
+        for (const rt_layer_desc& L : layers_) {
+            state_off_.push_back(off);
+            off += L.state_bytes / 4;
+        }
+        prefix_ = w.prefix;
+        for (uint32_t i = 0; i < w.quant_rule_count; ++i)
+            quant_[w.quant_rules[i].module] = {int(w.quant_rules[i].group_size), int(w.quant_rules[i].bits)};
+        cfg_.shards = nullptr;  // pointers are only valid during construction
+        cfg_.quant_rules = nullptr;
+        cfg_.prefix = nullptr;
+        if (attn_read_ == RT_MLX_ATTN_PAGED_DECODE) {
+            // The paged kernel exists for a fixed set of head geometries on a known GPU family. A layer outside
+            // it is refused here, by name, not at the first step.
+            for (uint32_t i = 0; i < layers_.size(); ++i) {
+                const rt_layer_desc& L = layers_[i];
+                if (L.kind != RT_LAYER_FULL_ATTENTION) continue;
+                if (rt::paged_sdpa_select(arch_, 2, int(L.q_heads), int(L.kv_heads), 1, int(L.head_dim)).kind ==
+                    rt::PagedSdpaSelect::kUnsupported)
+                    fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this layer")
+                                             .kv("layer", i)
+                                             .kv("q_heads", L.q_heads)
+                                             .kv("kv_heads", L.kv_heads)
+                                             .kv("head_dim", L.head_dim)
+                                             .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+            }
+        }
+        load(w);
+        check_tensors();
+        refuse_unread_tensors();
+        resolve_weights();
+        t_.clear();
+        read_.clear();
+        // A stream that is not tied to this thread: the engine constructs here and runs execute() on its one
+        // worker thread, never both at once.
+        s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));
+        init_compiled();
+        if (cfg_.gd_key_dim > 0) {
+            const double inv_d = 1.0 / std::sqrt(double(cfg_.gd_key_dim));
+            gd_inv_scale_.emplace(mx::array(float(inv_d), mx::bfloat16));
+            gd_q_scale_.emplace(mx::array(float(inv_d * inv_d), mx::bfloat16));
+            gd_rms_eps_ = float(1e-6 * inv_d * inv_d);
+        }
+        warm_compiled();
+    }
+
+    // Weights are the bulk of memory: hand MLX's buffer cache back on teardown
+    // so a following engine (e.g. the G3 fresh-engine run) starts clean.
+    ~MlxModelExecutor() override {
+        w_.reset();
+        t_.clear();
+        try {
+            mx::clear_cache();
+        } catch (...) {
+        }
+    }
+
+    uint32_t determinism_modes() const override { return RT_MODE_DETERMINISTIC | RT_MODE_FAST; }
+    uint64_t page_floats() const override { return layout_.page_floats(); }
+    uint64_t snapshot_floats() const override { return snapshot_floats_; }
+    void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots, const EmbedPool& embeds,
+                 ExecOutput& out) override;
+
+private:
+    struct QLinear {
+        mx::array weight, scales, biases;
+        int group, bits;
+    };
+
+    struct LayerWeights {
+        LayerWeights(mx::array in_norm, mx::array post_norm)
+            : input_norm(std::move(in_norm)), post_attn_norm(std::move(post_norm)) {}
+        mx::array input_norm, post_attn_norm;
+        // Full attention
+        std::optional<QLinear> q_proj, k_proj, v_proj, o_proj;
+        std::optional<mx::array> q_norm, k_norm;
+        // Gated delta
+        std::optional<QLinear> in_proj_qkv, in_proj_z, in_proj_a, in_proj_b, out_proj;
+        std::optional<mx::array> conv1d_w, dt_bias, A_log, gd_norm;
+        // MoE (RT_MLP_MOE)
+        std::optional<QLinear> gate, switch_gate_proj, switch_up_proj, switch_down_proj;
+        std::optional<QLinear> shared_gate_proj, shared_up_proj, shared_down_proj, shared_expert_gate;
+        // Dense feed-forward (RT_MLP_DENSE). New code, not from the source.
+        std::optional<QLinear> ff_gate_proj, ff_up_proj, ff_down_proj;
+    };
+
+    struct ResolvedWeights {
+        QLinear embed_tokens;
+        std::optional<QLinear> lm_head;
+        mx::array final_norm;
+        std::vector<LayerWeights> layers;
+    };
+
+    // ---- loading --------------------------------------------------------
+    void load(const rt_weights_desc& w) {
+        const mx::Stream cpu = mx::default_stream(mx::Device(mx::Device::cpu));
+        for (uint32_t i = 0; i < w.shard_count; ++i) {
+            const std::string path = w.shards[i];
+            mx::SafetensorsLoad loaded = [&] {
+                try {
+                    return mx::load_safetensors(path, cpu);
+                } catch (const std::exception& e) {
+                    fail(RT_INVALID_ARGUMENT,
+                         Diag("mlx executor: a weights shard cannot be loaded").kv("path", path).kv("mlx", e.what()));
+                }
+            }();
+            for (auto& [name, arr] : loaded.first) {
+                // S8: a tensor is skipped only under a prefix the caller declared; nothing is skipped silently.
+                bool ignored = false;
+                for (const std::string& ip : ignored_)
+                    if (name.rfind(ip, 0) == 0) ignored = true;
+                if (ignored) continue;
+                if (name.rfind(prefix_, 0) != 0)
+                    fail(RT_INVALID_ARGUMENT,
+                         Diag("mlx executor: a tensor is outside the text prefix and under no declared ignored prefix")
+                             .kv("tensor", name)
+                             .kv("prefix", prefix_)
+                             .kv("ignored_prefixes", uint32_t(ignored_.size())));
+                if (!t_.emplace(name, arr).second)
+                    fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a tensor appears twice in the shards").kv("tensor", name));
+            }
+        }
+        // Raw HF layout is recognised by a conv1d weight whose last dim != 1;
+        // then conv moves axis 2 to 1 and shifted norm families get +1.
+        bool hf = false;
+        for (const auto& [name, arr] : t_)
+            if (ends_with(name, "conv1d.weight") && arr.shape(-1) != 1) hf = true;
+        static const char* kShifted[] = {".input_layernorm.weight", ".post_attention_layernorm.weight",
+                                         "model.norm.weight", ".q_norm.weight", ".k_norm.weight"};
+        std::vector<mx::array> pending;
+        for (auto& [name, arr] : t_) {
+            if (hf && ends_with(name, "conv1d.weight") && arr.shape(-1) != 1) arr = mx::swapaxes(arr, 1, 2, cpu);
+            const bool keep_f32 = ends_with(name, ".A_log") || ends_with(name, ".dt_bias");
+            if (keep_f32) {
+                if (arr.dtype() == mx::bfloat16 || arr.dtype() == mx::float16) arr = mx::astype(arr, mx::float32, cpu);
+            } else {
+                if (hf && arr.ndim() == 1) {
+                    for (const char* sfx : kShifted) {
+                        if (ends_with(name, sfx)) {
+                            arr = mx::add(mx::astype(arr, mx::float32, cpu), mx::array(1.0f), cpu);
+                            break;
+                        }
+                    }
+                }
+                if (arr.dtype() == mx::float32 || arr.dtype() == mx::float16) arr = mx::astype(arr, mx::bfloat16, cpu);
+            }
+            arr = mx::contiguous(arr, false, cpu);
+            pending.push_back(arr);
+            if (pending.size() >= 256) {
+                mx::eval(pending);
+                pending.clear();
+            }
+        }
+        mx::eval(pending);
+        weights_hf_layout_ = hf;
+    }
+
+    std::pair<int, int> quant(const std::string& module) const {
+        auto it = quant_.find(module);
+        return it == quant_.end() ? std::pair<int, int>{int(cfg_.quant_group_size), int(cfg_.quant_bits)} : it->second;
+    }
+
+    const mx::array& T(const std::string& name) const {
+        auto it = t_.find(name);
+        if (it == t_.end()) fail(RT_INTERNAL, Diag("mlx executor: a checked tensor is gone").kv("tensor", name));
+        return it->second;
+    }
+
+    QLinear take_qlinear(const std::string& module) const {
+        auto [g, b] = quant(module);
+        return QLinear{T(module + ".weight"), T(module + ".scales"), T(module + ".biases"), g, b};
+    }
+
+    void expect(const std::string& name, mx::Dtype dt, const mx::Shape& shape) const {
+        auto it = t_.find(name);
+        if (it == t_.end())
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the checkpoint lacks a tensor the forward reads").kv("tensor", name));
+        if (it->second.dtype() != dt || it->second.shape() != shape)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a tensor has another shape or element type than the forward reads")
+                                          .kv("tensor", name)
+                                          .kv("shape", shape_str(it->second.shape()))
+                                          .kv("need", shape_str(shape)));
+        read_.insert(name);
+    }
+
+    // S8: every tensor under the text prefix is one the forward reads.
+    void refuse_unread_tensors() const {
+        std::string first;
+        size_t unread = 0;
+        for (const auto& [name, arr] : t_) {
+            if (read_.count(name)) continue;
+            ++unread;
+            if (first.empty() || name < first) first = name;
+        }
+        if (unread)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the checkpoint holds tensors under the text prefix that the forward does not read")
+                                          .kv("count", uint64_t(unread))
+                                          .kv("first", first));
+    }
+
+    // Width of a dense feed-forward, read from the checkpoint (the layer descriptor does not carry it).
+    int dense_width(const std::string& module) const {
+        auto it = t_.find(module + ".scales");
+        if (it == t_.end())
+            fail(RT_INVALID_ARGUMENT,
+                 Diag("mlx executor: the checkpoint lacks a tensor the forward reads").kv("tensor", module + ".scales"));
+        if (it->second.ndim() != 2 || it->second.shape(0) <= 0)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a dense feed-forward tensor is not [out, groups]")
+                                          .kv("tensor", module + ".scales")
+                                          .kv("shape", shape_str(it->second.shape())));
+        return it->second.shape(0);
+    }
+
+    // Affine-quantized linear: weight [.., out, in*bits/32] u32, scales/biases [.., out, in/group] bf16.
+    void expect_qlinear(const std::string& module, int out, int in, int experts = 0) const {
+        auto [g, b] = quant(module);
+        if (in % g != 0 || (int64_t(in) * b) % 32 != 0)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a module's input width does not pack at its quantization")
+                                          .kv("module", module)
+                                          .kv("in", in)
+                                          .kv("group_size", g)
+                                          .kv("bits", b));
+        mx::Shape lead = experts ? mx::Shape{experts} : mx::Shape{};
+        auto with = [&](int a, int c) { mx::Shape s = lead; s.push_back(a); s.push_back(c); return s; };
+        expect(module + ".weight", mx::uint32, with(out, int(int64_t(in) * b / 32)));
+        expect(module + ".scales", mx::bfloat16, with(out, in / g));
+        expect(module + ".biases", mx::bfloat16, with(out, in / g));
+    }
+
+    std::string layer(uint32_t i) const { return prefix_ + "model.layers." + std::to_string(i) + "."; }
+
+    // Fail closed: every tensor the forward reads exists with the right shape.
+    void check_tensors() const {
+        const int H = hidden_;
+        {
+            const std::string e = prefix_ + "model.embed_tokens";
+            expect_qlinear(e, int(vocab_), H);
+        }
+        expect(prefix_ + "model.norm.weight", mx::bfloat16, {H});
+        if (!cfg_.tie_embeddings) expect_qlinear(prefix_ + "lm_head", int(vocab_), H);
+        const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                  Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+        const int E = int(cfg_.moe_experts), I = int(cfg_.moe_intermediate), S = int(cfg_.moe_shared_intermediate);
+        for (uint32_t i = 0; i < layers_.size(); ++i) {
+            const rt_layer_desc& L = layers_[i];
+            const std::string p = layer(i);
+            expect(p + "input_layernorm.weight", mx::bfloat16, {H});
+            expect(p + "post_attention_layernorm.weight", mx::bfloat16, {H});
+            if (L.kind == RT_LAYER_FULL_ATTENTION) {
+                const int Hq = int(L.q_heads), Hkv = int(L.kv_heads), D = int(L.head_dim);
+                expect_qlinear(p + "self_attn.q_proj", Hq * D * (cfg_.attn_output_gate ? 2 : 1), H);
+                expect_qlinear(p + "self_attn.k_proj", Hkv * D, H);
+                expect_qlinear(p + "self_attn.v_proj", Hkv * D, H);
+                expect_qlinear(p + "self_attn.o_proj", H, Hq * D);
+                if (cfg_.attn_qk_norm) {
+                    expect(p + "self_attn.q_norm.weight", mx::bfloat16, {D});
+                    expect(p + "self_attn.k_norm.weight", mx::bfloat16, {D});
+                }
+            } else {
+                const int cd = 2 * Hk * Dk + Hv * Dv;
+                expect_qlinear(p + "linear_attn.in_proj_qkv", cd, H);
+                expect_qlinear(p + "linear_attn.in_proj_z", Hv * Dv, H);
+                expect_qlinear(p + "linear_attn.in_proj_a", Hv, H);
+                expect_qlinear(p + "linear_attn.in_proj_b", Hv, H);
+                expect_qlinear(p + "linear_attn.out_proj", H, Hv * Dv);
+                expect(p + "linear_attn.conv1d.weight", mx::bfloat16, {cd, K, 1});
+                expect(p + "linear_attn.dt_bias", mx::float32, {Hv});
+                expect(p + "linear_attn.A_log", mx::float32, {Hv});
+                expect(p + "linear_attn.norm.weight", mx::bfloat16, {Dv});
+            }
+            if (L.mlp_kind == RT_MLP_DENSE) {
+                // New code, not from the source: the dense feed-forward's three matrices.
+                const int W = dense_width(p + "mlp.gate_proj");
+                expect_qlinear(p + "mlp.gate_proj", W, H);
+                expect_qlinear(p + "mlp.up_proj", W, H);
+                expect_qlinear(p + "mlp.down_proj", H, W);
+                continue;
+            }
+            expect_qlinear(p + "mlp.gate", E, H);
+            expect_qlinear(p + "mlp.switch_mlp.gate_proj", I, H, E);
+            expect_qlinear(p + "mlp.switch_mlp.up_proj", I, H, E);
+            expect_qlinear(p + "mlp.switch_mlp.down_proj", H, I, E);
+            if (S > 0) {
+                expect_qlinear(p + "mlp.shared_expert.gate_proj", S, H);
+                expect_qlinear(p + "mlp.shared_expert.up_proj", S, H);
+                expect_qlinear(p + "mlp.shared_expert.down_proj", H, S);
+                expect_qlinear(p + "mlp.shared_expert_gate", 1, H);
+            }
+        }
+    }
+
+    void resolve_weights() {
+        std::vector<LayerWeights> lw;
+        lw.reserve(layers_.size());
+        for (uint32_t i = 0; i < layers_.size(); ++i) {
+            const rt_layer_desc& L = layers_[i];
+            const std::string p = layer(i);
+            LayerWeights item(T(p + "input_layernorm.weight"), T(p + "post_attention_layernorm.weight"));
+            if (L.mlp_kind == RT_MLP_DENSE) {
+                // New code, not from the source.
+                item.ff_gate_proj.emplace(take_qlinear(p + "mlp.gate_proj"));
+                item.ff_up_proj.emplace(take_qlinear(p + "mlp.up_proj"));
+                item.ff_down_proj.emplace(take_qlinear(p + "mlp.down_proj"));
+            } else {
+                item.gate.emplace(take_qlinear(p + "mlp.gate"));
+                item.switch_gate_proj.emplace(take_qlinear(p + "mlp.switch_mlp.gate_proj"));
+                item.switch_up_proj.emplace(take_qlinear(p + "mlp.switch_mlp.up_proj"));
+                item.switch_down_proj.emplace(take_qlinear(p + "mlp.switch_mlp.down_proj"));
+            }
+            if (L.kind == RT_LAYER_FULL_ATTENTION) {
+                item.q_proj.emplace(take_qlinear(p + "self_attn.q_proj"));
+                item.k_proj.emplace(take_qlinear(p + "self_attn.k_proj"));
+                item.v_proj.emplace(take_qlinear(p + "self_attn.v_proj"));
+                item.o_proj.emplace(take_qlinear(p + "self_attn.o_proj"));
+                if (cfg_.attn_qk_norm) {
+                    item.q_norm.emplace(T(p + "self_attn.q_norm.weight"));
+                    item.k_norm.emplace(T(p + "self_attn.k_norm.weight"));
+                }
+            } else {
+                item.in_proj_qkv.emplace(take_qlinear(p + "linear_attn.in_proj_qkv"));
+                item.in_proj_z.emplace(take_qlinear(p + "linear_attn.in_proj_z"));
+                item.in_proj_a.emplace(take_qlinear(p + "linear_attn.in_proj_a"));
+                item.in_proj_b.emplace(take_qlinear(p + "linear_attn.in_proj_b"));
+                item.out_proj.emplace(take_qlinear(p + "linear_attn.out_proj"));
+                item.conv1d_w.emplace(T(p + "linear_attn.conv1d.weight"));
+                item.dt_bias.emplace(T(p + "linear_attn.dt_bias"));
+                item.A_log.emplace(T(p + "linear_attn.A_log"));
+                item.gd_norm.emplace(T(p + "linear_attn.norm.weight"));
+            }
+            if (L.mlp_kind == RT_MLP_MOE && cfg_.moe_shared_intermediate > 0) {
+                item.shared_gate_proj.emplace(take_qlinear(p + "mlp.shared_expert.gate_proj"));
+                item.shared_up_proj.emplace(take_qlinear(p + "mlp.shared_expert.up_proj"));
+                item.shared_down_proj.emplace(take_qlinear(p + "mlp.shared_expert.down_proj"));
+                item.shared_expert_gate.emplace(take_qlinear(p + "mlp.shared_expert_gate"));
+            }
+            lw.push_back(std::move(item));
+        }
+        std::optional<QLinear> lm_head;
+        if (!cfg_.tie_embeddings) lm_head.emplace(take_qlinear(prefix_ + "lm_head"));
+        w_ = std::make_unique<ResolvedWeights>(ResolvedWeights{
+            take_qlinear(prefix_ + "model.embed_tokens"),
+            std::move(lm_head),
+            T(prefix_ + "model.norm.weight"),
+            std::move(lw),
+        });
+    }
+
+    // ---- forward building blocks (stream s_, native bfloat16) -------------
+    mx::array linear(const mx::array& x, const QLinear& q) const {
+        return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
+    }
+
+    mx::array rms(const mx::array& x, const mx::array& weight) const {
+        return mx::fast::rms_norm(x, weight, cfg_.norm_eps, *s_);
+    }
+
+    mx::array silu(const mx::array& x) const { return c_silu_({x})[0]; }
+    mx::array swiglu(const mx::array& gate, const mx::array& up) const { return c_swiglu_({gate, up})[0]; }
+    mx::array sig_mul(const mx::array& x, const mx::array& gate) const { return c_sig_mul_({x, gate})[0]; }
+
+    // x [1, L, H] bf16
+    mx::array embed(const std::vector<uint32_t>& tokens) const {
+        const QLinear& e = w_->embed_tokens;
+        mx::array ids(tokens.begin(), mx::Shape{int(tokens.size())}, mx::uint32);
+        auto rows = mx::take(e.weight, ids, 0, *s_);
+        auto sc = mx::take(e.scales, ids, 0, *s_);
+        auto bi = mx::take(e.biases, ids, 0, *s_);
+        auto x = mx::dequantize(rows, sc, bi, e.group, e.bits, "affine", {}, mx::bfloat16, *s_);
+        return mx::reshape(x, {1, int(tokens.size()), hidden_}, *s_);
+    }
+
+    // gather_qmm over experts; idx [..., k] selects rows of the stacked weights.
+    // `lhs` (optional) are explicit lhs indices; passing them replaces the Arange + Broadcast nodes MLX adds to every
+    // gather_qmm call when they are omitted.
+    mx::array switch_linear(const mx::array& x, const mx::array& idx, const QLinear& q, bool sorted,
+                            const std::optional<mx::array>& lhs = std::nullopt) const {
+        return mx::gather_qmm(x, q.weight, q.scales, q.biases, lhs, idx, true, q.group, q.bits, "affine", {}, sorted,
+                              *s_);
+    }
+
+    // Cached evaluated constants: zeros(shape) or iota over the last axis broadcast to `shape` (uint32).
+    const mx::array& index_const(const mx::Shape& shape, bool iota) const {
+        std::string key = iota ? "i" : "z";
+        for (int d : shape) key += ":" + std::to_string(d);
+        auto it = index_consts_.find(key);
+        if (it == index_consts_.end()) {
+            std::vector<uint32_t> v;
+            size_t n = 1;
+            for (int d : shape) n *= size_t(d);
+            v.assign(n, 0);
+            if (iota) {
+                const size_t last = size_t(shape.back());
+                for (size_t i = 0; i < n; ++i) v[i] = uint32_t(i % last);
+            }
+            mx::array a(v.data(), shape, mx::uint32);
+            mx::eval(a);
+            it = index_consts_.emplace(key, std::move(a)).first;
+        }
+        return it->second;
+    }
+    mutable std::unordered_map<std::string, mx::array> index_consts_;
+
+    // L == 1 MoE + SwitchGLU on x [1, 1, H] with no flatten/expand/squeeze view nodes (value-identical to the general
+    // path below: same kernels, same operand order, same reduction axis).
+    mx::array moe_decode(const mx::array& x, const LayerWeights& lw, const mx::array* resid = nullptr) const {
+        const int H = hidden_, E = int(cfg_.moe_experts), k = int(cfg_.moe_top_k);
+        auto gates = mx::softmax(linear(x, *lw.gate), -1, true, *s_);                         // [1,1,E]
+        auto inds = mx::slice(mx::argpartition(gates, E - k, -1, *s_), {0, 0, E - k}, {1, 1, E}, *s_);  // [1,1,k]
+        auto scores = mx::take_along_axis(gates, inds, -1, *s_);                              // [1,1,k]
+        if (cfg_.moe_norm_topk_prob) scores = c_div_({scores, mx::sum(scores, -1, true, *s_)})[0];
+        const std::optional<mx::array> lhs_x = index_const(inds.shape(), false);
+        const std::optional<mx::array> lhs_a = index_const(inds.shape(), true);
+        auto up = switch_linear(x, inds, *lw.switch_up_proj, false, lhs_x);                    // [1,1,k,1,I]
+        auto gate = switch_linear(x, inds, *lw.switch_gate_proj, false, lhs_x);
+        auto y = switch_linear(swiglu(gate, up), inds, *lw.switch_down_proj, false, lhs_a);    // [1,1,k,1,H]
+        y = c_moe_comb_({y, scores})[0];
+        y = mx::sum(y, std::vector<int>{2, 3}, false, *s_);                                   // [1,1,H]
+        if (lw.shared_gate_proj) {
+            auto sh = linear(swiglu(linear(x, *lw.shared_gate_proj), linear(x, *lw.shared_up_proj)),
+                             *lw.shared_down_proj);
+            auto g = linear(x, *lw.shared_expert_gate);
+            // residual + (routed + sigmoid(g) * shared) as one fused elementwise op; every intermediate stays in
+            // bf16 exactly as in the three separate ops (sig_mul, add, residual add).
+            if (resid) return c_moe_tail_({sh, g, y, *resid})[0];
+            return mx::add(y, sig_mul(sh, g), *s_);
+        }
+        (void)H;
+        return resid ? mx::add(*resid, y, *s_) : y;
+    }
+
+    // Model-agnostic MoE + SwitchGLU (sort when >= 64 selections). x [1, L, H].
+    mx::array moe(const mx::array& x, const LayerWeights& lw) const {
+        if (x.shape(1) == 1 && !moe_general_) return moe_decode(x, lw);
+        const int L = x.shape(1), H = hidden_, E = int(cfg_.moe_experts), k = int(cfg_.moe_top_k);
+        auto flat = mx::reshape(x, {L, H}, *s_);
+        auto gates = mx::softmax(linear(flat, *lw.gate), -1, true, *s_);
+        auto inds = mx::slice(mx::argpartition(gates, E - k, -1, *s_), {0, E - k}, {L, E}, *s_);
+        auto scores = mx::take_along_axis(gates, inds, -1, *s_);
+        if (cfg_.moe_norm_topk_prob) scores = mx::divide(scores, mx::sum(scores, -1, true, *s_), *s_);
+
+        auto xe = mx::expand_dims(flat, {-2, -3}, *s_);  // [L, 1, 1, H]
+        const bool sort = L * k >= 64;
+        mx::array idx = inds;
+        std::optional<mx::array> inv;
+        if (sort) {
+            auto f = mx::reshape(inds, {L * k}, *s_);
+            auto order = mx::argsort(f, 0, *s_);
+            inv = mx::argsort(order, 0, *s_);
+            xe = mx::take(mx::reshape(xe, {L, 1, H}, *s_), mx::floor_divide(order, mx::array(uint32_t(k)), *s_), 0, *s_);
+            idx = mx::take(f, order, 0, *s_);
+        }
+        auto up = switch_linear(xe, idx, *lw.switch_up_proj, sort);
+        auto gate = switch_linear(xe, idx, *lw.switch_gate_proj, sort);
+        auto y = switch_linear(swiglu(gate, up), idx, *lw.switch_down_proj, sort);
+        if (sort) y = mx::reshape(mx::take(y, *inv, 0, *s_), {L, k, 1, H}, *s_);
+        y = mx::squeeze(y, -2, *s_);                                                            // [L, k, H]
+        y = mx::sum(mx::multiply(y, mx::expand_dims(scores, -1, *s_), *s_), -2, false, *s_);    // [L, H]
+        if (lw.shared_gate_proj) {
+            auto sh = linear(swiglu(linear(flat, *lw.shared_gate_proj), linear(flat, *lw.shared_up_proj)),
+                             *lw.shared_down_proj);
+            sh = sig_mul(sh, linear(flat, *lw.shared_expert_gate));
+            y = mx::add(y, sh, *s_);
+        }
+        return mx::reshape(y, {1, L, H}, *s_);
+    }
+
+    // NEW CODE, not from the source. Dense SwiGLU feed-forward on x [1, L, H]:
+    // down_proj(silu(gate_proj(x)) * up_proj(x)), the form of Qwen3NextMLP in mlx-lm 0.32.2 qwen3_next.py.
+    // Same kernels as the shared expert of the MoE path above (linear, swiglu, linear).
+    mx::array dense(const mx::array& x, const LayerWeights& lw) const {
+        return linear(swiglu(linear(x, *lw.ff_gate_proj), linear(x, *lw.ff_up_proj)), *lw.ff_down_proj);
+    }
+
+    // Full attention. x [1, L, H]. Context is either past_k/past_v [1, Hkv, C, D] (gathered), or kv_pool with
+    // block_table_u32 (paged kernel, single-token steps only).
+    mx::array attention(const mx::array& x, uint32_t li, uint32_t ctx, const std::optional<mx::array>& past_k,
+                        const std::optional<mx::array>& past_v, const mx::array* kv_pool,
+                        const mx::array* block_table_u32, uint64_t kv_base,
+                        mx::array& new_k, mx::array& new_v) const {
+        const rt_layer_desc& Ld = layers_[li];
+        const LayerWeights& lw = w_->layers[li];
+        const int L = x.shape(1), Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+        auto qp = linear(x, *lw.q_proj);
+        mx::array q = qp, gate = qp;
+        if (cfg_.attn_output_gate) {
+            auto parts = mx::split(mx::reshape(qp, {1, L, Hq, 2 * D}, *s_), 2, -1, *s_);
+            q = parts[0];
+            gate = mx::reshape(parts[1], {1, L, Hq * D}, *s_);
+        } else {
+            q = mx::reshape(qp, {1, L, Hq, D}, *s_);
+        }
+        auto k = mx::reshape(linear(x, *lw.k_proj), {1, L, Hkv, D}, *s_);
+        auto v = mx::reshape(linear(x, *lw.v_proj), {1, L, Hkv, D}, *s_);
+        if (cfg_.attn_qk_norm) {
+            q = rms(q, *lw.q_norm);
+            k = rms(k, *lw.k_norm);
+        }
+        // Paged single-token decode: with L == 1 the head-major view [Hq, 1, D] is a plain reshape of [1, 1, Hq, D]
+        // (same element order as transpose + reshape), so q goes to rope and the paged kernel without extra views.
+        const bool paged_dec = kv_pool && block_table_u32;
+        if (paged_dec && L != 1)
+            fail(RT_INTERNAL, Diag("mlx executor: the paged kernel was routed a multi-token step").kv("layer", li).kv("rows", L));
+        q = paged_dec ? mx::reshape(q, {Hq, 1, D}, *s_) : mx::transpose(q, {0, 2, 1, 3}, *s_);
+        k = mx::transpose(k, {0, 2, 1, 3}, *s_);
+        v = mx::transpose(v, {0, 2, 1, 3}, *s_);
+        q = mx::fast::rope(q, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, int(ctx), std::nullopt, *s_);
+        k = mx::fast::rope(k, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, int(ctx), std::nullopt, *s_);
+        new_k = k;
+        new_v = v;
+        mx::array y = q;
+        if (paged_dec) {
+            // The paged kernel (rt_paged_sdpa.h): MLX's vector attention kernels reading the page pool through the
+            // block table. S5: a shape it does not have is refused; nothing else is run in its place.
+            const auto sel = rt::paged_sdpa_select(arch_, int(ctx) + L, Hq, Hkv, L, D);
+            if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
+                fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
+                                         .kv("layer", li)
+                                         .kv("keys", ctx + 1)
+                                         .kv("q_heads", Hq)
+                                         .kv("kv_heads", Hkv)
+                                         .kv("head_dim", D)
+                                         .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+            const rt::PagedKvView view{kv_pool, block_table_u32, ctx, layout_.page_tokens,
+                                       uint32_t(layout_.page_floats()), uint32_t(kv_base)};
+            auto kr = mx::reshape(k, {Hkv, L, D}, *s_);
+            auto vr = mx::reshape(v, {Hkv, L, D}, *s_);
+            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_);
+            y = mx::reshape(o, {1, 1, Hq * D}, *s_);
+        } else {
+            auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
+            auto vals = past_v ? mx::concatenate({*past_v, v}, 2, *s_) : v;
+#if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
+            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, -1, L > 1 ? "causal" : "",
+                                                        std::nullopt, std::nullopt, false, *s_);
+#else
+            y = mx::fast::scaled_dot_product_attention(q, keys, vals, Ld.attn_scale, L > 1 ? "causal" : "",
+                                                        std::nullopt, std::nullopt, false, *s_);
+#endif
+            y = mx::reshape(mx::transpose(y, {0, 2, 1, 3}, *s_), {1, L, Hq * D}, *s_);
+        }
+        if (cfg_.attn_output_gate) y = sig_mul(y, gate);
+        return linear(y, *lw.o_proj);
+    }
+
+    struct GdnReplay {
+        mx::array conv_in, state_in, q, k, v, g, beta;
+    };
+
+    // Gated Delta Net. conv [1, K-1, cd], state [1, Hv, Dv, Dk] in; updated out.
+    mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state,
+                          GdnReplay* replay = nullptr) const {
+        const LayerWeights& lw = w_->layers[li];
+        const int L = x.shape(1), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
+                  Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+        const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
+        auto qkv = linear(x, *lw.in_proj_qkv);
+        auto z = linear(x, *lw.in_proj_z);  // [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
+        auto b = linear(x, *lw.in_proj_b);
+        auto a = linear(x, *lw.in_proj_a);
+        auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
+        conv = mx::slice(conv_in, {0, L, 0}, {1, L + K - 1, cd}, *s_);
+        auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
+        auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
+        auto q = mx::reshape(parts[0], {1, L, Hk, Dk}, *s_);
+        auto k = mx::reshape(parts[1], {1, L, Hk, Dk}, *s_);
+        auto v = mx::reshape(parts[2], {1, L, Hv, Dv}, *s_);
+        q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
+        k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
+        auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
+        if (replay) *replay = GdnReplay{conv_in, state, q, k, v, gb[0], gb[1]};
+        auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
+        state = res[1];
+        auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
+        return linear(o, *lw.out_proj);
+    }
+
+    // ---- one sequence ----------------------------------------------------
+    void run_seq(const OwnedPlan& plan, size_t i, PagePool& pages, SnapshotStore& snapshots,
+                 const EmbedPool& embeds, SeqOutput& so) const {
+        const rt_seq_plan& s = plan.seqs[i];
+        const uint32_t b0 = plan.cu_seqlens[i], e0 = plan.cu_seqlens[i + 1];
+        if (e0 < b0 || e0 > plan.tokens.size() || e0 - b0 != s.query_len || s.query_len == 0)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the token range does not match query_len")
+                                          .kv("begin", b0).kv("end", e0).kv("query_len", s.query_len));
+        const uint32_t D_draft = s.draft_count, Q_len = s.query_len;
+        if (uint64_t(s.draft_offset) + D_draft > plan.draft_tokens.size())
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the draft range is outside draft_tokens")
+                                          .kv("draft_offset", s.draft_offset).kv("draft_count", D_draft));
+        std::vector<uint32_t> tokens(plan.tokens.begin() + b0, plan.tokens.begin() + e0);
+        if (D_draft > 0) {
+            tokens.insert(tokens.end(), plan.draft_tokens.begin() + s.draft_offset,
+                          plan.draft_tokens.begin() + s.draft_offset + D_draft);
+        }
+        const uint32_t ctx = s.context_len, L = uint32_t(tokens.size()), P = layout_.page_tokens;
+        if (uint64_t(s.block_offset) + s.block_count > plan.block_table.size() ||
+            uint64_t(s.block_count) * P < uint64_t(ctx) + L)
+            fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the sequence has fewer pages than its tokens need")
+                                          .kv("block_count", s.block_count).kv("page_tokens", P).kv("tokens", uint64_t(ctx) + L));
+        const rt_page_ref* blocks = plan.block_table.data() + s.block_offset;
+        const bool recurrent = snapshot_floats_ > 0;
+        const bool has_snap_in = (recurrent && s.snapshot_in.generation);
+
+        using clk = std::chrono::steady_clock;
+        auto ms = [](clk::time_point a, clk::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+        const auto t_start = clk::now();
+        timespec cpu0{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu0);
+        double gather_ms = 0.0, state_ms = 0.0;
+        uint32_t attn_paged = 0, attn_gather = 0;  // per-step attention read counts
+        uint64_t bytes_in = 0, bytes_out = 0;
+
+        // S4, S14: the K/V pool is bfloat16 and the snapshot pool float32. Any other is refused.
+        if (!pages.is_bf16())
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the K/V page pool is not bfloat16")
+                                     .kv("page_dtype", pages.dtype())
+                                     .kv("need", RT_DTYPE_BF16));
+        if (recurrent && snapshots.is_bf16())
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the snapshot pool is not float32").kv("need", RT_DTYPE_F32));
+        // S2: the read of past K/V is the setting's rule and nothing else decides it.
+        const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
+        std::optional<mx::array> idx_arr;
+        std::optional<mx::array> block_table_u32;
+        if (ctx > 0) {
+            const uint32_t num_blocks = (ctx + P - 1) / P;
+            if (paged_step) {
+                std::vector<uint32_t> b_idx(num_blocks);
+                for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = blocks[b].index;
+                block_table_u32.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::uint32);
+            } else {
+                std::vector<int32_t> b_idx(num_blocks);
+                for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
+                idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
+            }
+        }
+
+        struct KvOut { uint32_t layer; mx::array k, v; };
+        struct StOut { uint32_t layer; mx::array conv, state; std::optional<GdnReplay> replay; };
+        std::vector<KvOut> kv_out;
+        std::vector<StOut> st_out;
+
+        mx::array x = embed(tokens);
+        if (s.embed_count > 0) {
+            const mx::array& epool = embeds.device_array();
+            for (uint32_t e = 0; e < s.embed_count; ++e) {
+                const rt_embed_span& sp = plan.embed_spans[s.embed_offset + e];
+                const int off = int(uint64_t(sp.embed_row) * uint64_t(hidden_));
+                const int len = int(uint64_t(sp.rows) * uint64_t(hidden_));
+                mx::array span_arr = mx::astype(
+                    mx::slice(epool, {int(sp.embed.index), off}, {int(sp.embed.index) + 1, off + len}, *s_),
+                    mx::bfloat16, *s_);
+                span_arr = mx::reshape(span_arr, {1, int(sp.rows), hidden_}, *s_);
+                x = mx::slice_update(x, span_arr, {0, int(sp.query_offset), 0},
+                                     {1, int(sp.query_offset + sp.rows), hidden_}, *s_);
+            }
+        }
+        for (uint32_t li = 0; li < layers_.size(); ++li) {
+            const rt_layer_desc& Ld = layers_[li];
+            const LayerWeights& lw = w_->layers[li];
+            auto h = rms(x, lw.input_norm);
+            mx::array r = h;
+            if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
+                const uint32_t slot = uint32_t(layout_.layer_slot[li]);
+                const KvSlot& kv_s = layout_.slots[slot];
+                const int Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+                const bool paged_layer = paged_step;
+                std::optional<mx::array> pk, pv;
+                if (ctx > 0 && !paged_layer) {
+                    const auto tg = clk::now();
+                    const mx::array& pool = pages.device_array();
+                    const uint32_t num_blocks = (ctx + P - 1) / P;
+                    if (!idx_arr) {
+                        std::vector<int32_t> b_idx(num_blocks);
+                        for (uint32_t b = 0; b < num_blocks; ++b) b_idx[b] = int32_t(blocks[b].index);
+                        idx_arr.emplace(b_idx.data(), mx::Shape{int(num_blocks)}, mx::int32);
+                    }
+                    mx::array slot_slice = mx::slice(pool, {0, int(kv_s.base)},
+                                                     {int(pages.page_count()), int(kv_s.base + 2ull * P * Hkv * D)}, *s_);
+                    slot_slice = mx::reshape(slot_slice, {int(pages.page_count()), 2, int(P), Hkv, D}, *s_);
+                    mx::array gathered = mx::take(slot_slice, *idx_arr, 0, *s_);
+                    gathered = mx::transpose(gathered, {1, 3, 0, 2, 4}, *s_);
+                    gathered = mx::reshape(gathered, {2, Hkv, int(num_blocks * P), D}, *s_);
+                    pk.emplace(mx::slice(gathered, {0, 0, 0, 0}, {1, Hkv, int(ctx), D}, *s_));
+                    pv.emplace(mx::slice(gathered, {1, 0, 0, 0}, {2, Hkv, int(ctx), D}, *s_));
+                    gather_ms += ms(tg, clk::now());
+                }
+                if (paged_layer) ++attn_paged;
+                else ++attn_gather;
+                mx::array nk = h, nv = h;
+                r = attention(h, li, ctx, pk, pv, paged_layer ? &pages.device_array() : nullptr,
+                              paged_layer ? &(*block_table_u32) : nullptr, kv_s.base, nk, nv);
+                kv_out.push_back({li, nk, nv});
+            } else {
+                const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                          Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+                const int cd = 2 * Hk * Dk + Hv * Dv;
+                const uint64_t st_n = uint64_t(Hv) * Dv * Dk;
+                const uint64_t cv_n = uint64_t(K - 1) * cd;
+                const auto ts = clk::now();
+                const mx::array& snap_pool = snapshots.device_array();
+                // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
+                // its gates are float32): with bfloat16 gates a decay near 1 has 8 bits and the error grows with
+                // the prompt (PR-MLX-1 run 04, p1-1024). The snapshot row is float32 too, so the state crosses
+                // steps unrounded (run 05: rounding it to bfloat16 between steps moved the reference itself out of
+                // gate 6). The convolution tail is bfloat16 in the graph and is held in the row widened, exactly.
+                mx::array state = has_snap_in
+                    ? mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li])},
+                                            {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n)}, *s_),
+                                  {1, Hv, Dv, Dk}, *s_)
+                    : mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_);
+                mx::array conv = has_snap_in
+                    ? mx::astype(
+                          mx::reshape(mx::slice(snap_pool, {int(s.snapshot_in.index), int(state_off_[li] + st_n)},
+                                                {int(s.snapshot_in.index) + 1, int(state_off_[li] + st_n + cv_n)},
+                                                *s_),
+                                      {1, K - 1, cd}, *s_),
+                          mx::bfloat16, *s_)
+                    : mx::zeros({1, K - 1, cd}, mx::bfloat16, *s_);
+                state_ms += ms(ts, clk::now());
+                std::optional<GdnReplay> rep;
+                if (D_draft > 0) rep.emplace(GdnReplay{conv, state, h, h, h, h, h});
+                r = gated_delta(h, li, conv, state, rep ? &(*rep) : nullptr);
+                st_out.push_back({li, conv, state, std::move(rep)});
+            }
+            x = mx::add(x, r, *s_);
+            if (Ld.mlp_kind == RT_MLP_DENSE) x = mx::add(x, dense(rms(x, lw.post_attn_norm), lw), *s_);  // new code
+            else if (L == 1 && !moe_general_) x = moe_decode(rms(x, lw.post_attn_norm), lw, &x);
+            else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
+        }
+        const int verify_rows = int(1 + D_draft);
+        auto last = mx::slice(rms(x, w_->final_norm), {0, int(Q_len) - 1, 0}, {1, int(L), hidden_}, *s_);
+        mx::array logits = linear(last, w_->lm_head ? *w_->lm_head : w_->embed_tokens);
+        const bool gpu_greedy = (!s.emit_logits && s.sample.kind == RT_SAMPLE_GREEDY);
+        mx::array flat_logits = mx::reshape(logits, {verify_rows, int(vocab_)}, *s_);
+        mx::array head_out = gpu_greedy
+            ? mx::argmax(flat_logits, -1, false, *s_)
+            : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_);
+
+        std::vector<mx::array> outs{head_out};
+        for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
+        for (auto& o : st_out) {
+            outs.push_back(o.conv);
+            outs.push_back(o.state);
+        }
+        const auto t_built = clk::now();
+        timespec cnt0{}, cnt1{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt0);
+        const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs) : 0;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt1);
+        const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
+        mx::eval(outs);
+        mx::synchronize(*s_);
+        const auto t_evaled = clk::now();
+        timespec cpu1{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
+        const double host_cpu_ms = (cpu1.tv_sec - cpu0.tv_sec) * 1e3 + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e6 - count_cpu_ms;
+
+        uint32_t accepted = 0;
+        if (D_draft == 0) {
+            if (gpu_greedy) {
+                const uint32_t tok = head_out.item<uint32_t>();
+                bytes_out += sizeof(uint32_t);
+                so.tokens.assign(1, tok);
+            } else {
+                std::vector<float> lg(head_out.data<float>(), head_out.data<float>() + vocab_);
+                bytes_out += 4ull * vocab_;
+                so.tokens.assign(1, sample_token(lg, s.sample, s.seq_id, ctx + Q_len - 1));
+                if (s.emit_logits) so.logits = std::move(lg);
+            }
+        } else {
+            so.tokens.clear();
+            if (gpu_greedy) {
+                const uint32_t* preds = head_out.data<uint32_t>();
+                bytes_out += sizeof(uint32_t) * uint64_t(verify_rows);
+                for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
+                    const uint32_t tok = preds[j];
+                    so.tokens.push_back(tok);
+                    if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
+                        ++accepted;
+                    } else {
+                        break;
+                    }
+                }
+            } else {
+                const float* all_lg = head_out.data<float>();
+                bytes_out += 4ull * vocab_ * uint64_t(verify_rows);
+                for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
+                    std::vector<float> row_lg(all_lg + uint64_t(j) * vocab_, all_lg + uint64_t(j + 1) * vocab_);
+                    const uint32_t tok = sample_token(row_lg, s.sample, s.seq_id, ctx + Q_len - 1 + j);
+                    so.tokens.push_back(tok);
+                    if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
+                        ++accepted;
+                    } else {
+                        if (s.emit_logits) so.logits = std::move(row_lg);
+                        break;
+                    }
+                }
+            }
+        }
+        so.accepted_drafts = accepted;
+        const uint32_t commit_len = Q_len + accepted;
+
+        // S1, S13: committed K/V rows go straight into the persistent PagePool rows on the host (the pool array is
+        // never taken, re-formed or re-evaluated). Addressing is per page: one block-table entry, slot = t % P; no
+        // contiguity between entries is assumed. There is no other writeback.
+        if (!kv_out.empty()) {
+            for (const KvOut& o : kv_out)
+                if (o.k.dtype() != mx::bfloat16 || o.v.dtype() != mx::bfloat16)
+                    fail(RT_INTERNAL, Diag("mlx executor: new K/V is not bfloat16 and the host row write cannot take it")
+                                          .kv("layer", o.layer));
+            const uint32_t first_b = ctx / P, last_b = (ctx + commit_len - 1) / P;
+            if (last_b >= s.block_count)
+                fail(RT_INVALID_ARGUMENT, Diag("mlx executor: committed K/V would pass the sequence's pages")
+                                              .kv("last_block", last_b)
+                                              .kv("block_count", s.block_count));
+            for (uint32_t b = first_b; b <= last_b; ++b) (void)pages.host_row(blocks[b].index);  // validate (workers must not throw)
+            rt_parallel_for(kv_out.size(), [&](size_t oi) {
+                const KvOut& o = kv_out[oi];
+                const rt_layer_desc& Ld = layers_[o.layer];
+                const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[o.layer])];
+                const uint32_t Hkv = Ld.kv_heads, D = Ld.head_dim;
+                for (uint32_t b = first_b; b <= last_b; ++b) {
+                    const uint32_t t0 = std::max(ctx, b * P);
+                    const uint32_t t1 = std::min(ctx + commit_len, (b + 1) * P);
+                    const uint32_t count = t1 - t0;
+                    const uint32_t local_start = t0 - ctx;
+                    const uint32_t slot_start = t0 % P;
+                    uint16_t* r = static_cast<uint16_t*>(pages.host_row(blocks[b].index));
+                    const uint64_t k_off = kv_s.base + uint64_t(slot_start) * Hkv * D;
+                    const uint64_t v_off = kv_s.base + uint64_t(P + slot_start) * Hkv * D;
+                    rt_scatter_kv_rows(o.k, Hkv, D, local_start, count, r + k_off);
+                    rt_scatter_kv_rows(o.v, Hkv, D, local_start, count, r + v_off);
+                }
+            });
+        }
+        if (!st_out.empty()) {
+            const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                      Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+            const int cd = 2 * Hk * Dk + Hv * Dv;
+            // Committed state per layer (a draft-reject replay recomputes it through the graph).
+            std::vector<std::pair<mx::array, mx::array>> commits;  // {state, conv}
+            commits.reserve(st_out.size());
+            for (const StOut& o : st_out) {
+                mx::array st_commit = o.state;
+                mx::array cv_commit = o.conv;
+                if (D_draft > 0 && accepted < D_draft && o.replay) {
+                    const GdnReplay& rp = *o.replay;
+                    cv_commit = mx::slice(rp.conv_in, {0, int(commit_len), 0}, {1, int(commit_len) + K - 1, cd}, *s_);
+                    auto q_c = mx::slice(rp.q, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
+                    auto k_c = mx::slice(rp.k, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
+                    auto v_c = mx::slice(rp.v, {0, 0, 0, 0}, {1, int(commit_len), Hv, Dv}, *s_);
+                    auto g_c = mx::slice(rp.g, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
+                    auto b_c = mx::slice(rp.beta, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
+                    auto res = mx::fast::gated_delta_update(q_c, k_c, v_c, g_c, b_c, rp.state_in, std::nullopt, *s_);
+                    st_commit = res[1];
+                }
+                commits.emplace_back(std::move(st_commit), std::move(cv_commit));
+            }
+            const int s_idx = int(s.snapshot_out.index);
+            // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
+            // The row is float32; bfloat16 values widen into it exactly, any other type is refused.
+            for (size_t ci = 0; ci < commits.size(); ++ci)
+                for (const mx::array* c : {&commits[ci].first, &commits[ci].second})
+                    if (c->dtype() != mx::bfloat16 && c->dtype() != mx::float32)
+                        fail(RT_INTERNAL,
+                             Diag("mlx executor: recurrent state is neither bfloat16 nor float32 and the host row "
+                                  "write cannot take it")
+                                 .kv("layer", st_out[ci].layer)
+                                 .kv("dtype_bytes", size_t(c->itemsize())));
+            std::vector<mx::array> pend;
+            for (const auto& c : commits) {
+                if (!c.first.is_available()) pend.push_back(c.first);
+                if (!c.second.is_available()) pend.push_back(c.second);
+            }
+            if (!pend.empty()) {
+                mx::eval(pend);
+                mx::synchronize(*s_);
+            }
+            float* row = static_cast<float*>(snapshots.host_row(uint32_t(s_idx)));
+            rt_parallel_for(st_out.size(), [&](size_t ci) {
+                const uint64_t off = state_off_[st_out[ci].layer];
+                const uint64_t st_n = commits[ci].first.size();
+                rt_copy_flat_f32(commits[ci].first, row + off);
+                rt_copy_flat_f32(commits[ci].second, row + off + st_n);
+            });
+        }
+        const auto t_written = clk::now();
+        so.status = RT_OK;
+        if (profile_) {
+            const auto t_end = clk::now();
+            std::fprintf(stderr,
+                         "RT_PROFILE seq=%llu ctx=%u L=%u gather_kv_ms=%.3f read_state_ms=%.3f build_ms=%.3f "
+                         "eval_ms=%.3f writeback_ms=%.3f sample_ms=%.3f host_bytes_in=%llu host_bytes_out=%llu "
+                         "attn_paged=%u attn_gather=%u host_cpu_ms=%.3f graph_nodes=%zu\n",
+                         (unsigned long long)s.seq_id, ctx, L, gather_ms, state_ms,
+                         ms(t_start, t_built) - gather_ms - state_ms, ms(t_built, t_evaled), ms(t_evaled, t_written),
+                         ms(t_written, t_end), (unsigned long long)bytes_in, (unsigned long long)bytes_out, attn_paged,
+                         attn_gather, host_cpu_ms, graph_nodes);
+        }
+    }
+
+    rt_weights_desc cfg_;  // scalars only; pointers cleared after load
+    std::vector<rt_layer_desc> layers_;
+    std::vector<rt_injection> injections_;
+    uint32_t feature_levels_ = 0;
+    int hidden_ = 0;
+    uint32_t vocab_ = 0;
+    KvLayout layout_;
+    uint64_t snapshot_floats_ = 0;
+    std::vector<uint64_t> state_off_;
+    std::string prefix_;
+    std::unordered_map<std::string, std::pair<int, int>> quant_;
+    std::unordered_map<std::string, mx::array> t_;
+    std::unique_ptr<ResolvedWeights> w_;
+    mx::array zero_f32_ = mx::array(0.0f);
+    std::optional<mx::array> gd_inv_scale_, gd_q_scale_;
+    float gd_rms_eps_ = 0.0f;
+    void init_compiled() {
+        const mx::Stream s = *s_;
+        const mx::array zero = zero_f32_;
+        c_silu_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[0], mx::sigmoid(in[0], s), s)};
+            },
+            true);
+        c_swiglu_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(mx::multiply(in[0], mx::sigmoid(in[0], s), s), in[1], s)};
+            },
+            true);
+        c_sig_mul_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[0], mx::sigmoid(in[1], s), s)};
+            },
+            true);
+        c_moe_tail_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                auto t = mx::multiply(in[0], mx::sigmoid(in[1], s), s);
+                return {mx::add(in[3], mx::add(in[2], t, s), s)};
+            },
+            true);
+        c_div_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::divide(in[0], in[1], s)};
+            },
+            true);
+        c_moe_comb_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[0], mx::expand_dims(in[1], std::vector<int>{-1, -2}, s), s)};
+            },
+            false);
+        c_scale_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                return {mx::multiply(in[1], in[0], s)};
+            },
+            true);
+        c_gd_gates_ = mx::compile(
+            [s, zero](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                // in: [a (bf16), b (bf16), dt_bias (f32), A_log (f32)]
+                auto beta = mx::sigmoid(in[1], s);
+                auto a_f32 = mx::astype(in[0], mx::float32, s);
+                auto softplus = mx::logaddexp(mx::add(a_f32, in[2], s), zero, s);
+                // g stays float32 (see the state read in run_seq).
+                auto g = mx::exp(mx::negative(mx::multiply(mx::exp(in[3], s), softplus, s), s), s);
+                return {g, beta};
+            },
+            true);
+    }
+
+    // Runs each compiled function the model's layer kinds use once, on single-token shapes, so that its trace and
+    // its fused kernel exist before the first step. MLX's own primitives (quantized matmul, attention, RoPE,
+    // the gated-delta update) still build their kernels at first use: 3.4.5 K-R4 is not met by this.
+    void warm_compiled() {
+        auto x = mx::zeros({1, 1, hidden_}, mx::bfloat16, *s_);
+        std::vector<mx::array> outs{c_silu_({x})[0], c_swiglu_({x, x})[0], c_sig_mul_({x, x})[0]};
+        if (cfg_.gd_key_dim > 0) {
+            const int Hv = int(cfg_.gd_value_heads);
+            outs.push_back(c_scale_({x, *gd_inv_scale_})[0]);
+            auto a = mx::zeros({1, 1, Hv}, mx::bfloat16, *s_);
+            auto f = mx::zeros({Hv}, mx::float32, *s_);
+            auto gb = c_gd_gates_({a, a, f, f});
+            outs.push_back(gb[0]);
+            outs.push_back(gb[1]);
+        }
+        mx::eval(outs);
+        mx::synchronize(*s_);
+    }
+
+    using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
+    CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
+    bool weights_hf_layout_ = false;
+    // Settings (rt_mlx_settings), fixed at construction.
+    uint32_t attn_read_ = 0;
+    bool moe_general_ = false;
+    bool profile_ = false;
+    std::vector<std::string> ignored_;
+    mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
+    // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing).
+    std::string arch_ = [] {
+        const auto& info = mx::device_info(mx::Device::gpu);
+        auto it = info.find("architecture");
+        if (it == info.end()) return std::string();
+        if (const auto* a = std::get_if<std::string>(&it->second)) return *a;
+        return std::string();
+    }();
+    std::optional<mx::Stream> s_;  // GPU stream, made at construction, not tied to a thread
+};
+
+void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
+                               const EmbedPool& embeds, ExecOutput& out) {
+    const size_t n = plan.seqs.size();
+    if (plan.cu_seqlens.size() != n + 1)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: cu_seqlens does not have seq_count + 1 entries")
+                                      .kv("cu_seqlens", uint64_t(plan.cu_seqlens.size()))
+                                      .kv("seq_count", uint64_t(n)));
+    const bool recurrent = snapshot_floats_ > 0;
+    if (recurrent && snapshots.floats_per_snapshot() != snapshot_floats_)
+        fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the snapshot store's size is not the model's recurrent state")
+                                      .kv("store_floats", snapshots.floats_per_snapshot())
+                                      .kv("model_floats", snapshot_floats_));
+    out.gpu_ns = 0;  // this executor reads no GPU timestamps
+    out.seqs.assign(n, SeqOutput{});
+    for (size_t i = 0; i < n; ++i) {
+        const rt_seq_plan& s = plan.seqs[i];
+        SeqOutput& so = out.seqs[i];
+        so.seq_id = s.seq_id;
+        so.snapshot_out = s.snapshot_out;
+        // F5: a sequence that fails says why. The message leaves with the status.
+        auto refuse = [&](int32_t status, std::string why) {
+            so.status = status;
+            so.error = std::move(why);
+            so.tokens.clear();
+            so.logits.clear();
+        };
+        if (recurrent && s.snapshot_out.generation == 0) {
+            refuse(RT_INVALID_ARGUMENT,
+                   Diag("mlx executor: the model has recurrent layers and the sequence names no snapshot_out")
+                       .kv("seq_id", s.seq_id));
+            continue;
+        }
+        if (const int32_t st = check_sample_spec(s.sample); st != RT_OK) {
+            refuse(st, Diag("mlx executor: the sampling spec is malformed")
+                           .kv("seq_id", s.seq_id)
+                           .kv("kind", s.sample.kind));
+            continue;
+        }
+        try {
+            run_seq(plan, i, pages, snapshots, embeds, so);
+        } catch (const Failure& e) {
+            refuse(e.status, e.what());
+        } catch (const std::exception& e) {
+            refuse(RT_INTERNAL, Diag("mlx executor: MLX raised while running a sequence")
+                                    .kv("seq_id", s.seq_id)
+                                    .kv("mlx", e.what()));
+        }
+    }
+}
+
+}  // namespace
+
+std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, const rt_weights_desc& weights,
+                                                  const rt_mlx_settings& settings, uint32_t page_tokens) {
+    return std::make_unique<MlxModelExecutor>(model, weights, settings, page_tokens);
+}
+
+}  // namespace rt

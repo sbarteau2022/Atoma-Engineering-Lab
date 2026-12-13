@@ -9,6 +9,11 @@ description = "The persistent model core's records: identity attached from bytes
 [lints]
 workspace = true
 
+[features]
+# The checked constructor of an engine on the MLX executor (om_core::mlx).
+# Off by default; turns on om-engine-sys's `mlx`, which needs OM_MLX_ROOT.
+mlx = ["om-engine-sys/mlx"]
+
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
@@ -17,3 +22,7 @@ sha2 = "0.10.9"
 [dev-dependencies]
 om-discover = { path = "../om-discover" }
 serde_json = "1"
+
+[[test]]
+name = "mlx_real_model"
+required-features = ["mlx"]

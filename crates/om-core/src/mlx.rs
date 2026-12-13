@@ -1,0 +1,119 @@
+//! The checked way to an engine that runs real weights on the MLX executor
+//! (`mlx` feature).
+//!
+//! [`om_engine_sys::engine::Engine::mlx`] takes whatever descriptors it is
+//! handed. This entry is the one a caller with an attached [`Identity`] uses:
+//! it refuses unless the checkpoint about to be loaded is the one the
+//! identity was attached from, by the weights digest computed from the files
+//! now and by the geometry the description gives, and then passes the
+//! identity's weights digest to the engine as the fingerprint every receipt
+//! carries.
+//!
+//! Nothing here reads a file: `om-discover` reads the folder and the caller
+//! hands over what it read (`Checkpoint::description`,
+//! `Checkpoint::weights_digest`, `discover_weights`).
+//!
+//! Proven by PR-MLX-1 (ONE_MIND.md §6) or not at all: until a run of record
+//! passes for a setting, an engine built here is not linked into `om-server`.
+
+use crate::Identity;
+use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
+use om_engine_sys::weights::WeightsDesc;
+use om_ir::core::Geometry;
+use om_ir::model::ModelDescription;
+use om_ir::OmError;
+use std::fmt::Write as _;
+use std::path::Path;
+
+fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("core.mlx: {what} ({detail})"))
+}
+
+fn hex(bytes: &[u8; 32]) -> String {
+    bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
+}
+
+/// What `om-discover` read from the checkpoint folder, as it is now.
+#[derive(Clone, Copy, Debug)]
+pub struct MlxCheckpoint<'a> {
+    /// The folder the shards of `weights` are in.
+    pub dir: &'a Path,
+    pub description: &'a ModelDescription,
+    pub weights: &'a WeightsDesc,
+    /// `om-weights-digest-v1` of the files (`Checkpoint::weights_digest`).
+    pub weights_digest: [u8; 32],
+}
+
+/// Creates the engine for `identity` over `checkpoint`.
+///
+/// Refuses, naming the cause and both values: a weights digest that is not
+/// the identity's; a layer list, vocabulary size or hidden size that is not
+/// the identity's; and whatever [`Engine::mlx`] refuses.
+pub fn mlx_engine(
+    identity: &Identity,
+    checkpoint: MlxCheckpoint<'_>,
+    settings: &MlxSettings,
+    pool: PoolConfig,
+) -> Result<Engine, OmError> {
+    let parts = identity.record().parts();
+    if parts.weights.0 != checkpoint.weights_digest {
+        return Err(refuse(
+            "the checkpoint's weights are not the ones the identity was attached from",
+            format!(
+                "attached={}, found={}",
+                hex(&parts.weights.0),
+                hex(&checkpoint.weights_digest)
+            ),
+        ));
+    }
+    let found = Geometry::from_description(checkpoint.description)?;
+    let attached = &parts.geometry;
+    if found.layers.len() != attached.layers.len() {
+        return Err(refuse(
+            "the checkpoint's layer count is not the identity's",
+            format!(
+                "attached={}, found={}",
+                attached.layers.len(),
+                found.layers.len()
+            ),
+        ));
+    }
+    if let Some(layer) = (0..found.layers.len()).find(|&i| found.layers[i] != attached.layers[i]) {
+        return Err(refuse(
+            "a layer of the checkpoint is not the identity's",
+            format!(
+                "layer={layer}, attached={:?}, found={:?}",
+                attached.layers[layer], found.layers[layer]
+            ),
+        ));
+    }
+    if found.vocab_size != attached.vocab_size {
+        return Err(refuse(
+            "the checkpoint's vocabulary size is not the identity's",
+            format!(
+                "attached={}, found={}",
+                attached.vocab_size, found.vocab_size
+            ),
+        ));
+    }
+    if found.hidden_size != attached.hidden_size {
+        return Err(refuse(
+            "the checkpoint's hidden size is not the identity's",
+            format!(
+                "attached={:?}, found={:?}",
+                attached.hidden_size, found.hidden_size
+            ),
+        ));
+    }
+    Engine::mlx(
+        checkpoint.description,
+        checkpoint.weights,
+        settings,
+        checkpoint.dir,
+        parts.weights.0,
+        pool,
+    )
+}

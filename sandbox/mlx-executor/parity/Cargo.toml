@@ -1,0 +1,17 @@
+# Runs the MLX executor beside the reference's recorded logits (ONE_MIND.md §6,
+# PR-MLX-1). Its own workspace: the repository's workspace never builds it, so
+# nothing there needs MLX.
+[workspace]
+
+[package]
+name = "sandbox-mlx-executor-parity"
+version = "0.0.0"
+edition = "2021"
+publish = false
+build = "build.rs"
+
+[dependencies]
+om-ir = { path = "../../../crates/om-ir" }
+om-discover = { path = "../../../crates/om-discover" }
+om-engine-sys = { path = "../../../crates/om-engine-sys", features = ["mlx"] }
+sha2 = "0.10.9"
