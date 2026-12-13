@@ -1,0 +1,491 @@
+//! The reply half of the text routes: the engine's ids become text, and the
+//! text goes out in the shape OpenAI clients read (ONE_MIND.md section 3.4.6).
+//!
+//! # What a reply is made of
+//!
+//! - **Text** is the egress of the generated ids through the checkpoint's
+//!   compiled transducer program ([`om_transduce::EgressState`]), in order.
+//!   An id of the request's stop set ends the reply and is not written out.
+//!   Every other id is written with its bytes, special added tokens included:
+//!   nothing is filtered, and the count of special ids is reported.
+//! - **A character is never split.** Bytes of an unfinished character are held
+//!   until the id that completes it. If the reply ends by length inside a
+//!   character, the text stops before it and `om.egress.bytes_held` says how
+//!   many bytes were left over. A reply that ends by a stop id inside a
+//!   character is refused (see below): the model said it was finished, and
+//!   what it wrote is not text.
+//! - **`finish_reason`** is `stop` (a stop id was generated) or `length`
+//!   (`max_tokens` ids were generated), as the engine reported it and as this
+//!   module counted it.
+//! - **`usage`** counts ids: the prompt's, and every id the engine generated,
+//!   the stop id included.
+//! - **`om`** is this server's own account, beside the standard fields:
+//!   `decoding` (always `greedy`), the egress receipt, and the engine's
+//!   `prefix_hit_tokens`.
+//!
+//! A streamed reply (`"stream": true`) is a server-sent-event stream of
+//! unnamed `data:` events, each one JSON object, closed by `data: [DONE]`.
+//! The chat route opens with a chunk that carries the role. The last chunk
+//! before `[DONE]` carries `finish_reason`, `usage` and `om`.
+//!
+//! # What ends a reply early
+//!
+//! Nothing is replaced or guessed. Ids that do not spell UTF-8, an id outside
+//! the vocabulary, or a stop id met while a character is unfinished, end the
+//! reply with a typed failure that names the id and its index or the bytes
+//! held (HTTP 500 `egress_refused`; in a stream, one `data:` event holding the
+//! same error object, and no `[DONE]`).
+//!
+//! An engine whose events contradict each other or the request ends the reply
+//! the same way with HTTP 503 `engine_fault`. The cases checked are: `stop`
+//! without a stop id; `length` after a stop id; a token after a stop id; more
+//! ids than `max_tokens` (refused at the id that crosses it, so a faulty
+//! engine cannot make this edge hold more text than the request allowed); and
+//! `length` with fewer ids than `max_tokens`. The engine seam has two ends,
+//! `stop` and `length`; an engine that can end for another cause, such as a
+//! full context, has to bring a third end with it before it is linked.
+//!
+//! # Stated limits
+//!
+//! - Reasoning is not split from the answer. With a template that opens a
+//!   thinking block, `content` holds the thinking, its closing marker and the
+//!   answer, as generated.
+//! - No tool calls are read out of the text, no `logprobs`, one choice.
+//! - `created` is this machine's clock in seconds at the time of the reply. It
+//!   is in no record and no digest.
+//! - `usage` rides on the last chunk of a stream, always. `stream_options` is
+//!   not a field this server reads, so a body that carries it is refused with
+//!   400 like every other unread field ([`crate::text`] lists the common
+//!   ones).
+//! - Differences from the OpenAI shape that a strict client would see:
+//!   `usage` is on the closing chunk and not on a chunk of its own with empty
+//!   `choices`; completion chunks carry no `logprobs` member; a `model` that
+//!   is not the one served answers 400 `invalid`, not 404; `id` is the route's
+//!   prefix and this process's request number, which starts again at 1 with
+//!   every start; an entry of `GET /v1/models` has no `created`.
+//! - No text is made of the reference executor's ids: they are not a model's
+//!   output, and a byte-level vocabulary read at arbitrary ids rarely spells
+//!   UTF-8. On that engine the text routes keep answering ids (see
+//!   `text_route` in [`crate::http`]), so nothing here carries its label.
+
+use crate::engine::{Event, FinishReason};
+use crate::http::Failure;
+use crate::text::{TextEdge, TextRoute};
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
+use om_ir::OmError;
+use om_transduce::{EgressReceipt, EgressState};
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use tokio::sync::mpsc;
+
+/// Most tokens written into one chunk when several are ready.
+const MAX_TOKENS_PER_CHUNK: usize = 64;
+
+/// What every part of one reply has in common.
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    pub route: TextRoute,
+    /// The edge's sequence number of the request.
+    pub id: u64,
+    /// Seconds since 1970 on this machine's clock.
+    pub created: u64,
+    /// The served name; the request's `model` when the server has none; empty
+    /// when neither names one.
+    pub model: String,
+    pub prompt_tokens: usize,
+}
+
+impl Shape {
+    fn base(&self, object: &str) -> Value {
+        let prefix = match self.route {
+            TextRoute::Completions => "cmpl",
+            TextRoute::ChatCompletions => "chatcmpl",
+        };
+        json!({
+            "id": format!("{prefix}-{}", self.id),
+            "object": object,
+            "created": self.created,
+            "model": self.model,
+        })
+    }
+
+    /// The whole reply of a request that did not ask for a stream.
+    pub(crate) fn collected(&self, text: &str, end: &End) -> Value {
+        let (object, choice) = match self.route {
+            TextRoute::Completions => (
+                "text_completion",
+                json!({"index": 0, "text": text, "finish_reason": end.reason.as_str(), "logprobs": null}),
+            ),
+            TextRoute::ChatCompletions => (
+                "chat.completion",
+                json!({
+                    "index": 0,
+                    "message": {"role": "assistant", "content": text},
+                    "finish_reason": end.reason.as_str(),
+                    "logprobs": null,
+                }),
+            ),
+        };
+        let mut v = self.base(object);
+        v["choices"] = json!([choice]);
+        v["usage"] = self.usage(end);
+        v["om"] = self.account(end);
+        v
+    }
+
+    fn stream_object(&self) -> &'static str {
+        match self.route {
+            TextRoute::Completions => "text_completion",
+            TextRoute::ChatCompletions => "chat.completion.chunk",
+        }
+    }
+
+    /// The chunk a chat stream opens with. The completion route has none.
+    fn opening(&self) -> Option<Value> {
+        match self.route {
+            TextRoute::Completions => None,
+            TextRoute::ChatCompletions => {
+                let mut v = self.base(self.stream_object());
+                v["choices"] = json!([{
+                    "index": 0,
+                    "delta": {"role": "assistant", "content": ""},
+                    "finish_reason": null,
+                }]);
+                Some(v)
+            }
+        }
+    }
+
+    fn chunk(&self, text: &str) -> Value {
+        let mut v = self.base(self.stream_object());
+        v["choices"] = match self.route {
+            TextRoute::Completions => json!([{"index": 0, "text": text, "finish_reason": null}]),
+            TextRoute::ChatCompletions => {
+                json!([{"index": 0, "delta": {"content": text}, "finish_reason": null}])
+            }
+        };
+        v
+    }
+
+    fn closing(&self, end: &End) -> Value {
+        let mut v = self.base(self.stream_object());
+        v["choices"] = match self.route {
+            TextRoute::Completions => {
+                json!([{"index": 0, "text": "", "finish_reason": end.reason.as_str()}])
+            }
+            TextRoute::ChatCompletions => {
+                json!([{"index": 0, "delta": {}, "finish_reason": end.reason.as_str()}])
+            }
+        };
+        v["usage"] = self.usage(end);
+        v["om"] = self.account(end);
+        v
+    }
+
+    fn usage(&self, end: &End) -> Value {
+        let prompt = self.prompt_tokens as u64;
+        json!({
+            "prompt_tokens": prompt,
+            "completion_tokens": end.completion_tokens,
+            "total_tokens": prompt + end.completion_tokens,
+        })
+    }
+
+    fn account(&self, end: &End) -> Value {
+        json!({
+            "decoding": "greedy",
+            "egress": {
+                "ids": end.egress.ids_in,
+                "bytes": end.egress.bytes_out,
+                "special_ids": end.egress.special_ids,
+                "bytes_held": end.egress.bytes_held,
+            },
+            "prefix_hit_tokens": end.prefix_hit_tokens,
+        })
+    }
+}
+
+/// How a reply ended, with its counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct End {
+    pub reason: FinishReason,
+    /// Every id the engine generated, the stop id included.
+    pub completion_tokens: u64,
+    pub egress: EgressReceipt,
+    pub prefix_hit_tokens: u32,
+}
+
+/// Why a reply could not be finished.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The transducer refused the ids.
+    Egress(OmError),
+    /// The engine's events contradict each other.
+    Engine(String),
+}
+
+impl Fault {
+    pub(crate) fn failure(&self) -> Failure {
+        match self {
+            Fault::Egress(e) => Failure::egress_refused(e),
+            Fault::Engine(message) => Failure::of_event(&Event::EngineFault(message.clone()))
+                .expect("an engine fault is a failure"),
+        }
+    }
+}
+
+/// Turns one request's ids into text as they arrive, and checks the engine's
+/// end against what it sent.
+pub(crate) struct Writer {
+    edge: Arc<TextEdge>,
+    stop: Vec<u32>,
+    /// The request's `max_tokens`: the most ids the engine may send.
+    max_tokens: u32,
+    state: EgressState,
+    completion_tokens: u64,
+    stopped_on: Option<u32>,
+}
+
+impl Writer {
+    pub(crate) fn new(edge: Arc<TextEdge>, stop: Vec<u32>, max_tokens: u32) -> Self {
+        Self {
+            edge,
+            stop,
+            max_tokens,
+            state: EgressState::new(),
+            completion_tokens: 0,
+            stopped_on: None,
+        }
+    }
+
+    /// One id from the engine. Returns the text that is now complete, which
+    /// is empty for a stop id and while a character is unfinished.
+    pub(crate) fn token(&mut self, id: u32) -> Result<String, Fault> {
+        if let Some(stop) = self.stopped_on {
+            return Err(Fault::Engine(format!(
+                "text.reply: the engine sent a token after a stop id (stop={stop}, token={id}, index={})",
+                self.completion_tokens
+            )));
+        }
+        if self.completion_tokens >= u64::from(self.max_tokens) {
+            return Err(Fault::Engine(format!(
+                "text.reply: the engine sent more tokens than the request allowed (max_tokens={}, token={id}, index={})",
+                self.max_tokens, self.completion_tokens
+            )));
+        }
+        self.completion_tokens += 1;
+        if self.stop.contains(&id) {
+            self.stopped_on = Some(id);
+            return Ok(String::new());
+        }
+        self.state
+            .push(self.edge.program(), id)
+            .map_err(Fault::Egress)
+    }
+
+    /// The end the engine reported, checked against the ids it sent.
+    pub(crate) fn end(&self, reason: FinishReason, prefix_hit_tokens: u32) -> Result<End, Fault> {
+        match (reason, self.stopped_on) {
+            (FinishReason::Stop, None) => Err(Fault::Engine(format!(
+                "text.reply: the engine ended by stop without a stop id (tokens={})",
+                self.completion_tokens
+            ))),
+            (FinishReason::Length, Some(stop)) => Err(Fault::Engine(format!(
+                "text.reply: the engine ended by length after a stop id (stop={stop}, tokens={})",
+                self.completion_tokens
+            ))),
+            (FinishReason::Length, None)
+                if self.completion_tokens < u64::from(self.max_tokens) =>
+            {
+                Err(Fault::Engine(format!(
+                    "text.reply: the engine ended by length before the request's limit (tokens={}, max_tokens={})",
+                    self.completion_tokens, self.max_tokens
+                )))
+            }
+            // The model said it was finished and left a character open. A
+            // length end may stop inside a character; a stop may not.
+            (FinishReason::Stop, Some(_)) => {
+                let egress = self.state.clone().finish().map_err(Fault::Egress)?;
+                Ok(self.ended(reason, egress, prefix_hit_tokens))
+            }
+            (FinishReason::Length, None) => {
+                Ok(self.ended(reason, self.state.receipt(), prefix_hit_tokens))
+            }
+        }
+    }
+
+    fn ended(&self, reason: FinishReason, egress: EgressReceipt, prefix_hit_tokens: u32) -> End {
+        End {
+            reason,
+            completion_tokens: self.completion_tokens,
+            egress,
+            prefix_hit_tokens,
+        }
+    }
+}
+
+fn data(v: &Value) -> Bytes {
+    Bytes::from(format!("data: {v}\n\n"))
+}
+
+/// The event stream of a streamed text reply. Dropping it closes the event
+/// channel, which is the engine's cancellation signal.
+pub(crate) struct TextSse {
+    shape: Shape,
+    writer: Writer,
+    first: Option<Event>,
+    rx: mpsc::Receiver<Event>,
+    /// An event met while gathering tokens for one chunk; handled next.
+    held: Option<Event>,
+    /// Frames ready to go out, in order.
+    out: VecDeque<Bytes>,
+    /// True once the frame that ends the stream is in `out`.
+    closing: bool,
+    finished: bool,
+}
+
+impl TextSse {
+    pub(crate) fn new(
+        shape: Shape,
+        writer: Writer,
+        first: Event,
+        rx: mpsc::Receiver<Event>,
+    ) -> Self {
+        let out = shape.opening().iter().map(data).collect();
+        Self {
+            shape,
+            writer,
+            first: Some(first),
+            rx,
+            held: None,
+            out,
+            closing: false,
+            finished: false,
+        }
+    }
+
+    fn fail(&mut self, failure: &Failure) {
+        self.out
+            .push_back(Bytes::from(format!("data: {}\n\n", failure.json(false))));
+        self.closing = true;
+    }
+
+    /// Takes one event and queues what it makes. Returns false when the event
+    /// made nothing to send and the stream is still open.
+    fn take(&mut self, ev: Event) -> bool {
+        match ev {
+            Event::Token(first) => {
+                let mut text = String::new();
+                let mut next = Some(first);
+                let mut gathered = 0;
+                while let Some(id) = next.take() {
+                    match self.writer.token(id) {
+                        Ok(s) => text.push_str(&s),
+                        Err(fault) => {
+                            if !text.is_empty() {
+                                self.out.push_back(data(&self.shape.chunk(&text)));
+                            }
+                            self.fail(&fault.failure());
+                            return true;
+                        }
+                    }
+                    gathered += 1;
+                    if gathered < MAX_TOKENS_PER_CHUNK {
+                        match self.rx.try_recv() {
+                            Ok(Event::Token(id)) => next = Some(id),
+                            Ok(other) => self.held = Some(other),
+                            Err(_) => {}
+                        }
+                    }
+                }
+                if text.is_empty() {
+                    return false;
+                }
+                self.out.push_back(data(&self.shape.chunk(&text)));
+                true
+            }
+            Event::Done {
+                reason,
+                prefix_hit_tokens,
+            } => {
+                match self.writer.end(reason, prefix_hit_tokens) {
+                    Ok(end) => {
+                        self.out.push_back(data(&self.shape.closing(&end)));
+                        self.out.push_back(Bytes::from_static(b"data: [DONE]\n\n"));
+                        self.closing = true;
+                    }
+                    Err(fault) => self.fail(&fault.failure()),
+                }
+                true
+            }
+            failure => {
+                let failure = Failure::of_event(&failure)
+                    .expect("every event but Token and Done is a failure");
+                self.fail(&failure);
+                true
+            }
+        }
+    }
+}
+
+impl Body for TextSse {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        let this = &mut *self;
+        loop {
+            if let Some(bytes) = this.out.pop_front() {
+                if this.out.is_empty() && this.closing {
+                    this.finished = true;
+                }
+                return Poll::Ready(Some(Ok(Frame::data(bytes))));
+            }
+            if this.finished || this.closing {
+                this.finished = true;
+                return Poll::Ready(None);
+            }
+            let ev = match this.held.take().or_else(|| this.first.take()) {
+                Some(ev) => ev,
+                None => match this.rx.poll_recv(cx) {
+                    Poll::Pending => return Poll::Pending,
+                    Poll::Ready(Some(ev)) => ev,
+                    // Sender dropped with no terminal event.
+                    Poll::Ready(None) => Event::Error(OmError::EngineGone),
+                },
+            };
+            this.take(ev);
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.finished
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_keeps_its_kind_in_the_status_it_becomes() {
+        let egress = Fault::Egress(OmError::Refused("transduce.egress: x (id=1)".into()));
+        assert_eq!(
+            egress.failure().json(false),
+            r#"{"error":{"code":"egress_refused","message":"transduce.egress: x (id=1)"}}"#
+        );
+        let engine = Fault::Engine("text.reply: y (tokens=2)".into());
+        assert_eq!(
+            engine.failure().json(false),
+            r#"{"error":{"code":"engine_fault","message":"text.reply: y (tokens=2)"}}"#
+        );
+    }
+}

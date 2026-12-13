@@ -1,0 +1,36 @@
+//! The agent loop of the harness (ONE_MIND.md section 3.6, "The agent loop";
+//! contract `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`; hole
+//! H-HARNESS-01, the half that says no executor was attached to the engine).
+//!
+//! - [`run_loop`] is the state machine ([`run`]); [`replay_loop`] is the same
+//!   machine over recorded ports ([`replay`]).
+//! - [`ModelPort`], [`ToolPort`] and [`RunControl`] are what the loop is handed
+//!   ([`ports`]); the loop does no I/O and reads no clock. The one real model
+//!   port is the edge crate `om-harness-model`.
+//! - [`LoopReceipt`] and [`LoopLog`] are the chain the loop writes ([`log`]).
+//!   The typed records and their canonical encodings are in
+//!   `om_ir::harness_loop`.
+//!
+//! The wording the model is shown for each refusal is in [`shown`]; the
+//! rules of the loop and what it deliberately does not do are on [`run`] and
+//! [`replay`].
+//!
+//! # Not built here
+//!
+//! The context archive and recall (C60 to C70) need the store of Pillar B and
+//! are not built: the loop stops at a share of the window instead of eliding
+//! history (outcome `ContextWindow`). The verifier call after `finish` (C19,
+//! C41) is not built: `Finished` is a claim and nothing here verifies it. The
+//! outer loop, stages and brigade (C85 to C99) and skills (C105) are not
+//! built. Nothing in this module edits code (owner decision Q16).
+
+pub mod log;
+pub mod ports;
+pub mod replay;
+pub mod run;
+pub(crate) mod shown;
+
+pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
+pub use ports::{Dispatched, EnginePort, ModelError, ModelPort, Reading, RunControl, ToolPort};
+pub use replay::replay_loop;
+pub use run::{run_loop, FaultSite, LoopAbort, LoopFault, LoopRun};

@@ -1,0 +1,3978 @@
+//! Typed records of the agent loop (ONE_MIND.md section 3.6, "The agent loop:
+//! rulings on the open choices of the loop contract"; contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`).
+//!
+//! Plain data and its canonical byte encodings. Nothing here hashes (`om-ir`
+//! has no SHA-256), runs a model or touches a clock, and nothing here is
+//! JSON: a tool call arrives already decoded by an edge crate into the typed
+//! form below, and the argument bytes a tool server is sent travel as opaque
+//! bytes the edge produced. A message is a typed span (the closed set of
+//! kinds of section 3.4.6, [`SpanKind`]); a loop-owned notice is a span of
+//! kind `span` and its role is its salt (ruling of section 3.6).
+//!
+//! Provenance: ours, written against the 110 rules of the loop contract and
+//! the house pattern of [`crate::harness`] (hand-written canonical encoding,
+//! magic and version first, no tag 0, refusals of the shape
+//! `site: what (key=value, ...)` that name an offset). No code was carried
+//! over from the Python loop.
+//!
+//! # The records
+//!
+//! - [`LoopPlan`]: everything the run is allowed to be, fixed before it
+//!   starts (C85 a, C98 a): the system text and the task, the declared tools
+//!   ([`ToolDecl`]), the capability grants tool calls are dispatched under,
+//!   the sampling, the one [`LoopBudget`], the retry policy, the scheduled
+//!   notices and every wording the loop itself adds (as data, C12 b). Its
+//!   digest is in the first entry of the log.
+//! - [`ModelRequest`]: messages as typed spans, the tools offered and the
+//!   sampling, for one model call. Its encoding is what is hashed and stored.
+//! - [`ModelReply`]: the text, the native typed tool calls, the stop reason,
+//!   the truncated flag, the token counts as the endpoint reported them and
+//!   the raw reply bytes verbatim (C9 b, C59).
+//! - [`LoopEntryBody`]: the chain. One kind of body, five kinds of entry:
+//!   `Open`, `Input` (a recorded clock and cancel reading), `Intent` (written
+//!   before a call that has a side effect), `Turn` (the turn receipt) and
+//!   `Close` (the one typed outcome).
+//!
+//! # What each constructor checks
+//!
+//! [`LoopPlan::new`] and [`LoopPlan::decode`] apply the same rules, so a plan
+//! that broke one cannot exist: tool names are unique and made of
+//! `[A-Za-z0-9_-]`; there is exactly one `finish` tool and it takes at most an
+//! optional string `summary`; parameter names are strictly ascending (one plan,
+//! one byte string); text is UTF-8; every number is inside its stated range;
+//! the capability set obeys the rules of [`CapabilitySet`] and is ascending.
+//! [`ModelRequest::encode`] and [`ModelReply::encode`] check their own rules
+//! and refuse, so the loop never hashes a record its decoder would refuse.
+//!
+//! # The canonical encodings
+//!
+//! Integers are fixed width little-endian. `bytes` is a `u32` length and the
+//! bytes. A list is a `u32` count and its elements. A `digest` is 32 raw bytes.
+//! A `bool` is one byte, 0x00 or 0x01. Every enum is one tag byte and tag 0 is
+//! never used. All of this is the encoding of [`crate::harness`]; the kinds
+//! below add their own magic.
+//!
+//! ```text
+//! plan      = "om-loop-plan" (12 bytes)  version:u16 (=1)
+//!             system:bytes (<= 1 MiB)  task:bytes (<= 1 MiB)
+//!             tool_count:u32 (1 ..= 64)  tool*
+//!             sampling  budget  retry
+//!             time_warning:bytes  time_up:bytes  idle_continue:bytes
+//!             repeat_warning:bytes  truncated:bytes      (each 1 ..= 4096, UTF-8)
+//!             notice_count:u32 (<= 16)  (when text:bytes)*
+//!             result_clip_bytes:u32 (256 ..= 4 MiB)
+//!             capability_count:u32 (<= 256)  capability*  (strictly ascending by tool)
+//! tool      = name:bytes (1 ..= 64)  description:bytes (<= 1024, UTF-8)
+//!             param_count:u32 (<= 32)  param*  (strictly ascending by name)  target
+//! param     = name:bytes (1 ..= 64)  type  description:bytes (<= 512, UTF-8)  required:bool
+//!             (required is true for every param of a process tool)
+//! type      = 0x01 string max_bytes:u32 (1 ..= 1 MiB)
+//!           | 0x02 integer lo:i64 hi:i64 (lo <= hi)  | 0x03 boolean
+//! target    = 0x01 finish
+//!           | 0x02 tool:(name:digest schema:digest)
+//!           | 0x03 process program:bytes (absolute, 1 ..= 4096)
+//!             fixed_count:u32 (<= 64) fixed:bytes (<= 4096)*  confinement
+//!             max_calls:u32 (1 ..= 1_000_000)  wall_millis:u64 (1 ..= 86_400_000)
+//!             max_output_bytes:u64 (1 ..= 1 GiB)
+//! confinement = 0x01 unconfined | 0x02 deny count:u32 (1 ..= 32) needle:bytes (1 ..= 256)*
+//! when      = 0x01 turns_remaining:u32 (>= 1) | 0x02 turns_used_permille:u16 (1 ..= 1000)
+//! sampling  = temperature_milli:u16 (<= 2000)  top_p_milli:u16 (1 ..= 1000)
+//!             max_output_tokens:u32 (1 ..= 1_048_576)  seed:(0x01 none | 0x02 u64)
+//! budget    = max_turns:u32 (1 ..= 100_000)  max_tool_calls:u32 (1 ..= 1_000_000)
+//!             tokens:(0x01 unlimited | 0x02 limit:u64 (>= 1))
+//!             wall_millis:u64 (1 ..= 86_400_000)  warn_remaining_millis:u64 (< wall)
+//!             summary_max_tokens:u32 (1 ..= 1_048_576)
+//!             idle_turn_limit:u32 (1 ..= 1000)  repeat_limit:u32 (2 ..= 1000)
+//!             model_call_wall_millis:u64 (1 ..= 86_400_000)
+//!             window_stop_permille:u16 (1 ..= 1000)
+//! retry     = max_attempts:u32 (1 ..= 16)  first_wait_millis:u64  max_wait_millis:u64 (>= first)
+//!
+//! request   = "om-loop-request" (15 bytes)  version:u16 (=1)
+//!             sampling  offer_count:u32 (<= 64)  offer*  message_count:u32 (1 ..= 65536)  message*
+//! offer     = name:bytes  description:bytes  param_count:u32  param*
+//! message   = 0x01 system text:bytes | 0x02 user text:bytes
+//!           | 0x03 notice role text:bytes
+//!           | 0x04 assistant text:bytes call_count:u32 (<= 128) (id:bytes name:bytes arguments:bytes)*
+//!           | 0x05 tool_result id:bytes text:bytes
+//! role      = 0x01 time_warning | 0x02 time_up | 0x03 schedule index:u32
+//!           | 0x04 idle_continue | 0x05 repeat_warning | 0x06 truncated
+//!
+//! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1)
+//!             text:bytes (<= 8 MiB)  call_count:u32 (<= 32)  call*
+//!             stop:u8  truncated:bool  prompt_tokens:u32  completion_tokens:u32
+//!             raw:bytes (<= 32 MiB)
+//! call      = id:bytes (<= 256)  name:bytes (<= 256)  arguments:bytes (<= 1 MiB)  args
+//! args      = 0x01 parsed count:u32 (<= 64) (name:bytes value)* (strictly ascending)  forward:bytes
+//!           | 0x02 malformed fault:u8
+//! value     = 0x01 string bytes | 0x02 integer i64 | 0x03 boolean bool | 0x04 null
+//!           | 0x05 other kind:u8
+//! stop      = 0x01 stop | 0x02 tool_calls | 0x03 length | 0x04 filtered | 0x05 other
+//!
+//! entry     = "om-loop-entry" (13 bytes)  version:u16 (=1)
+//!             prev:digest  seq:u64  kind:u8  payload
+//! ```
+//!
+//! The payloads of the five kinds are stated on [`EntryKind`]. `decode(encode(x))
+//! == x` and `encode(decode(b)) == b` for every accepted `b`.
+//!
+//! Time never enters a decision except through an [`EntryKind::Input`] entry:
+//! the loop reads no clock, it is handed readings and each one is recorded
+//! (ONE_MIND.md section 3.6, ruling on clocks; contract C36).
+
+use crate::harness::{
+    put_bytes, put_dispatch, put_tool, put_u32, read_dispatch, read_tool, refuse, Capability,
+    CapabilitySet, Digest32, Dispatch, Ended, GrantUse, Reader, RefusalKind, ToolId,
+    MAX_CAPABILITIES, MAX_WALL_MILLIS,
+};
+use crate::text::SpanKind;
+use crate::OmError;
+use std::fmt;
+
+/// First bytes of a loop plan encoding.
+pub const LOOP_PLAN_MAGIC: &[u8; 12] = b"om-loop-plan";
+/// The loop plan encoding version this build writes and reads.
+pub const LOOP_PLAN_VERSION: u16 = 1;
+/// First bytes of a model request encoding.
+pub const REQUEST_MAGIC: &[u8; 15] = b"om-loop-request";
+/// The request encoding version this build writes and reads.
+pub const REQUEST_VERSION: u16 = 1;
+/// First bytes of a model reply encoding.
+pub const REPLY_MAGIC: &[u8; 13] = b"om-loop-reply";
+/// The reply encoding version this build writes and reads.
+pub const REPLY_VERSION: u16 = 1;
+/// First bytes of a loop entry encoding.
+pub const ENTRY_MAGIC: &[u8; 13] = b"om-loop-entry";
+/// The entry encoding version this build writes and reads.
+pub const ENTRY_VERSION: u16 = 1;
+
+/// Most tools one plan declares.
+pub const MAX_TOOLS: usize = 64;
+/// Longest tool or parameter name, in bytes.
+pub const MAX_NAME_BYTES: usize = 64;
+/// Longest tool description, in bytes.
+pub const MAX_TOOL_DESCRIPTION_BYTES: usize = 1024;
+/// Longest parameter description, in bytes.
+pub const MAX_PARAM_DESCRIPTION_BYTES: usize = 512;
+/// Most parameters of one tool.
+pub const MAX_PARAMS: usize = 32;
+/// Longest system text or task, in bytes.
+pub const MAX_PLAN_TEXT_BYTES: usize = 1 << 20;
+/// Longest loop-owned wording, in bytes.
+pub const MAX_WORDING_BYTES: usize = 4096;
+/// Most scheduled notices in one plan.
+pub const MAX_NOTICES: usize = 16;
+/// Smallest and largest result clip, in bytes.
+pub const MIN_RESULT_CLIP_BYTES: u32 = 256;
+pub const MAX_RESULT_CLIP_BYTES: u32 = 4 << 20;
+/// Longest argument of a process tool or a fixed argument, in bytes.
+pub const MAX_PROCESS_FIELD_BYTES: usize = 4096;
+/// Most fixed arguments of a process tool.
+pub const MAX_FIXED_ARGS: usize = 64;
+/// Most deny entries of a confinement, and the longest entry.
+pub const MAX_DENY_ENTRIES: usize = 32;
+pub const MAX_DENY_BYTES: usize = 256;
+/// Most output tokens one call may be allowed to produce.
+pub const MAX_OUTPUT_TOKENS: u32 = 1 << 20;
+/// Most turns, and most tool calls, a budget may allow.
+pub const MAX_TURNS: u32 = 100_000;
+pub const MAX_TOOL_CALLS: u32 = 1_000_000;
+/// Most attempts of one model call.
+pub const MAX_ATTEMPTS: u32 = 16;
+
+/// Most messages in one request.
+pub const MAX_MESSAGES: usize = 65_536;
+/// Longest message text, in bytes.
+pub const MAX_MESSAGE_BYTES: usize = 8 << 20;
+/// Most calls a reply may carry.
+pub const MAX_REPLY_CALLS: usize = 32;
+/// Most calls an assistant message in a request may carry.
+pub const MAX_MESSAGE_CALLS: usize = 128;
+/// Longest call id or call name, in bytes.
+pub const MAX_CALL_ID_BYTES: usize = 256;
+/// Longest raw argument text of one call, in bytes.
+pub const MAX_CALL_ARGUMENT_BYTES: usize = 1 << 20;
+/// Most parsed arguments of one call.
+pub const MAX_ARGUMENTS: usize = 64;
+/// Longest raw reply, in bytes.
+pub const MAX_RAW_REPLY_BYTES: usize = 32 << 20;
+
+/// Most failed model attempts one turn receipt records.
+pub const MAX_RECORDED_FAILURES: usize = 16;
+/// Most call records one turn receipt holds.
+pub const MAX_TURN_CALLS: usize = MAX_REPLY_CALLS;
+
+// ------------------------------------------------------------------ helpers
+
+fn site_refuse(what: &str, detail: impl fmt::Display) -> OmError {
+    refuse("harness.loop", what, detail)
+}
+
+fn valid_name(name: &[u8]) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && name
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+fn shown(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
+}
+
+fn is_utf8(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok()
+}
+
+fn put_u8(out: &mut Vec<u8>, byte: u8) {
+    out.push(byte);
+}
+
+fn put_bool(out: &mut Vec<u8>, flag: bool) {
+    out.push(u8::from(flag));
+}
+
+fn put_digest(out: &mut Vec<u8>, digest: &Digest32) {
+    out.extend_from_slice(&digest.0);
+}
+
+trait ReaderExt {
+    fn i64_(&mut self, field: &str) -> Result<i64, OmError>;
+    fn bool_(&mut self, field: &str) -> Result<bool, OmError>;
+    fn count(&mut self, field: &str, max: usize) -> Result<usize, OmError>;
+    fn text(&mut self, field: &'static str, min: usize, max: usize) -> Result<Vec<u8>, OmError>;
+    fn tag(&mut self, field: &str) -> Result<(usize, u8), OmError>;
+}
+
+impl ReaderExt for Reader<'_> {
+    fn i64_(&mut self, field: &str) -> Result<i64, OmError> {
+        let b = self.take(8, field)?;
+        let mut a = [0u8; 8];
+        a.copy_from_slice(b);
+        Ok(i64::from_le_bytes(a))
+    }
+
+    fn bool_(&mut self, field: &str) -> Result<bool, OmError> {
+        let at = self.at();
+        match self.u8(field)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => Err(self.refuse_at(
+                at,
+                &format!("a {field} flag is neither 0 nor 1"),
+                format!("byte={other:#04x}"),
+            )),
+        }
+    }
+
+    /// A list count of at most `max`, checked before anything is read.
+    fn count(&mut self, field: &str, max: usize) -> Result<usize, OmError> {
+        let at = self.at();
+        let n = self.u32(field)? as usize;
+        if n > max {
+            return Err(self.refuse_at(
+                at,
+                &format!("more {field} than the limit"),
+                format!("count={n}, max={max}"),
+            ));
+        }
+        Ok(n)
+    }
+
+    /// A `bytes` field of `min ..= max` bytes.
+    fn text(&mut self, field: &'static str, min: usize, max: usize) -> Result<Vec<u8>, OmError> {
+        let at = self.at();
+        let len = self.u32(field)? as usize;
+        if len > max || len < min {
+            return Err(self.refuse_at(
+                at,
+                &format!("a {field} field is outside its length range"),
+                format!("len={len}, min={min}, max={max}"),
+            ));
+        }
+        Ok(self.take(len, field)?.to_vec())
+    }
+
+    fn tag(&mut self, field: &str) -> Result<(usize, u8), OmError> {
+        let at = self.at();
+        Ok((at, self.u8(field)?))
+    }
+}
+
+fn need_utf8(r: &Reader<'_>, at: usize, field: &str, bytes: &[u8]) -> Result<(), OmError> {
+    match std::str::from_utf8(bytes) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(r.refuse_at(
+            at,
+            &format!("a {field} field is not UTF-8"),
+            format!("valid_up_to={}", e.valid_up_to()),
+        )),
+    }
+}
+
+// ----------------------------------------------------- tools and parameters
+
+/// The type of one tool parameter. A closed, flat set: an edge that meets a
+/// schema it cannot state in these terms refuses the tool by name instead of
+/// widening what the loop accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamType {
+    /// A string of at most `max_bytes` bytes.
+    Str {
+        max_bytes: u32,
+    },
+    /// An integer in `lo ..= hi`.
+    Int {
+        lo: i64,
+        hi: i64,
+    },
+    Bool,
+}
+
+/// One declared parameter of a tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParamDecl {
+    pub name: Vec<u8>,
+    pub ty: ParamType,
+    pub description: Vec<u8>,
+    pub required: bool,
+}
+
+/// What the model is told about a tool: its name, what it does and its
+/// parameters, strictly ascending by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolOffer {
+    pub name: Vec<u8>,
+    pub description: Vec<u8>,
+    pub params: Vec<ParamDecl>,
+}
+
+/// What a process tool refuses to be given. A deny list is a byte-substring
+/// check on each argument, not a sandbox (contract C102 a; the stated limit is
+/// in `om-harness`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Confinement {
+    /// Declared unconfined: the receipt chain says so, because the plan is in
+    /// its first entry.
+    Unconfined,
+    /// A call is refused if any argument contains any of these byte strings.
+    DenyArguments(Vec<Vec<u8>>),
+}
+
+/// A tool that runs one fixed program. The model supplies typed parameters;
+/// each becomes one argument after the fixed ones, in the order of the
+/// parameters, with no shell in between. Because the arguments are
+/// positional, every parameter of a process tool is required: a plan that
+/// declares an optional one is refused.
+///
+/// Two limits follow, and a plan's author has to know both. The parameters of
+/// a tool are in ascending order of their names, so the order of the
+/// arguments on the command line is the alphabetical order of the parameter
+/// names: a program that wants its arguments in another order needs names
+/// that sort that way. And a process tool has no optional and no named
+/// options (`--flag value`): every call passes the same count of arguments.
+/// A program that needs either is reached through a native tool of an
+/// attached tool server, or through a fixed wrapper program that takes
+/// positional arguments and builds the command line itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessTool {
+    /// An absolute path.
+    pub program: Vec<u8>,
+    pub fixed_args: Vec<Vec<u8>>,
+    pub confinement: Confinement,
+    /// Most calls of this tool in one run.
+    pub max_calls: u32,
+    /// Wall budget of one call, in milliseconds.
+    pub wall_millis: u64,
+    /// Most stdout bytes of one call the loop keeps.
+    pub max_output_bytes: u64,
+}
+
+/// What a call of a tool does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolTarget {
+    /// The one tool that ends a run with a claim (C37). It takes an optional
+    /// string `summary` and nothing else.
+    Finish,
+    /// A tool call through an executor named by a capability of the plan.
+    Tool(ToolId),
+    /// A process the plan names.
+    Process(ProcessTool),
+}
+
+/// A tool as the plan declares it: the offer and what a call does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolDecl {
+    pub offer: ToolOffer,
+    pub target: ToolTarget,
+}
+
+// ------------------------------------------------------------- the plan
+
+/// Sampling, as integers (nothing in the boundary is a float).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sampling {
+    /// Temperature in thousandths, 0 ..= 2000.
+    pub temperature_milli: u16,
+    /// Nucleus mass in thousandths, 1 ..= 1000.
+    pub top_p_milli: u16,
+    /// Most tokens one reply may have (C49), 1 ..= [`MAX_OUTPUT_TOKENS`].
+    pub max_output_tokens: u32,
+    pub seed: Option<u64>,
+}
+
+/// The cumulative token ceiling of a run (C50 b): a hard number, or unlimited
+/// stated out loud. It counts the tokens the endpoint reports, prompt and
+/// completion of every call (C59).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenCeiling {
+    Unlimited,
+    Limit(u64),
+}
+
+/// The one budget object (C98 a), enforced inside the loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopBudget {
+    /// Most turns (C48).
+    pub max_turns: u32,
+    /// Most tool calls dispatched in the whole run.
+    pub max_tool_calls: u32,
+    pub tokens: TokenCeiling,
+    /// The wall budget of the run, in milliseconds (C44 b). The loop reads no
+    /// clock: it is handed readings.
+    pub wall_millis: u64,
+    /// The one warning comes when this much or less is left.
+    pub warn_remaining_millis: u64,
+    /// The bounded summary turn after the budget is spent may produce this
+    /// many tokens.
+    pub summary_max_tokens: u32,
+    /// Consecutive turns without a call before the run stops (C42).
+    pub idle_turn_limit: u32,
+    /// Equal consecutive call fingerprints before the repeat warning (C56).
+    pub repeat_limit: u32,
+    /// Wall budget of one model call (C53), in milliseconds.
+    pub model_call_wall_millis: u64,
+    /// The run stops before a call that could pass this share of the window
+    /// the model port reports (C103 a), in thousandths.
+    pub window_stop_permille: u16,
+}
+
+/// How a failed model call is retried (C54). Waiting is asked of the run
+/// control, never done by the loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryPolicy {
+    /// Attempts per call, 1 for none.
+    pub max_attempts: u32,
+    /// The wait after the first failure; it doubles up to `max_wait_millis`.
+    pub first_wait_millis: u64,
+    pub max_wait_millis: u64,
+}
+
+/// When a scheduled notice is due (C11, C12 b). Each fires once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeWhen {
+    /// This many turns or fewer remain.
+    TurnsRemaining(u32),
+    /// This share of the turn budget or more is used, in thousandths.
+    TurnsUsedPermille(u16),
+}
+
+/// A scheduled notice: the condition is typed, the wording is data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRule {
+    pub when: NoticeWhen,
+    pub text: Vec<u8>,
+}
+
+/// The wording the loop adds by itself, all of it data (C12 b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopTexts {
+    pub time_warning: Vec<u8>,
+    pub time_up: Vec<u8>,
+    pub idle_continue: Vec<u8>,
+    pub repeat_warning: Vec<u8>,
+    pub truncated: Vec<u8>,
+}
+
+/// The fields of a plan, before they are checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopPlanParts {
+    /// Message 0 (C3).
+    pub system: Vec<u8>,
+    /// Message 1 (C3).
+    pub task: Vec<u8>,
+    pub tools: Vec<ToolDecl>,
+    pub sampling: Sampling,
+    pub budget: LoopBudget,
+    pub retry: RetryPolicy,
+    pub texts: LoopTexts,
+    pub notices: Vec<NoticeRule>,
+    /// A tool result longer than this many bytes is shown to the model as its
+    /// head and tail (C34); the whole result is in the store.
+    pub result_clip_bytes: u32,
+    pub capabilities: CapabilitySet,
+}
+
+/// A plan that has passed every rule in the module documentation. Private
+/// fields: an unchecked plan cannot exist.
+///
+/// ```compile_fail,E0451
+/// use om_ir::harness_loop::{LoopPlan, LoopPlanParts};
+/// fn unchecked(parts: LoopPlanParts) -> LoopPlan {
+///     LoopPlan { parts }
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopPlan {
+    parts: LoopPlanParts,
+}
+
+impl LoopPlan {
+    /// Checks every rule and builds the plan. Refuses, naming the field.
+    pub fn new(parts: LoopPlanParts) -> Result<LoopPlan, OmError> {
+        check_parts(&parts).map_err(|(what, detail)| site_refuse(&what, detail))?;
+        Ok(LoopPlan { parts })
+    }
+
+    pub fn parts(&self) -> &LoopPlanParts {
+        &self.parts
+    }
+
+    /// The declared tool called `name`.
+    pub fn tool(&self, name: &[u8]) -> Option<(usize, &ToolDecl)> {
+        self.parts
+            .tools
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.offer.name == name)
+    }
+
+    /// The canonical encoding (the `plan` production in the module docs).
+    pub fn encode(&self) -> Vec<u8> {
+        let p = &self.parts;
+        let mut out = Vec::new();
+        out.extend_from_slice(LOOP_PLAN_MAGIC);
+        out.extend_from_slice(&LOOP_PLAN_VERSION.to_le_bytes());
+        put_bytes(&mut out, &p.system);
+        put_bytes(&mut out, &p.task);
+        put_u32(&mut out, p.tools.len());
+        for tool in &p.tools {
+            put_tool_decl(&mut out, tool);
+        }
+        put_sampling(&mut out, &p.sampling);
+        put_budget(&mut out, &p.budget);
+        put_u32(&mut out, p.retry.max_attempts as usize);
+        out.extend_from_slice(&p.retry.first_wait_millis.to_le_bytes());
+        out.extend_from_slice(&p.retry.max_wait_millis.to_le_bytes());
+        for text in [
+            &p.texts.time_warning,
+            &p.texts.time_up,
+            &p.texts.idle_continue,
+            &p.texts.repeat_warning,
+            &p.texts.truncated,
+        ] {
+            put_bytes(&mut out, text);
+        }
+        put_u32(&mut out, p.notices.len());
+        for rule in &p.notices {
+            match rule.when {
+                NoticeWhen::TurnsRemaining(n) => {
+                    put_u8(&mut out, 0x01);
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                NoticeWhen::TurnsUsedPermille(m) => {
+                    put_u8(&mut out, 0x02);
+                    out.extend_from_slice(&m.to_le_bytes());
+                }
+            }
+            put_bytes(&mut out, &rule.text);
+        }
+        out.extend_from_slice(&p.result_clip_bytes.to_le_bytes());
+        put_u32(&mut out, p.capabilities.grants().len());
+        for grant in p.capabilities.grants() {
+            out.extend_from_slice(&grant.encode());
+        }
+        out
+    }
+
+    /// Reads a plan back and applies every rule of [`LoopPlan::new`]. Refuses,
+    /// with the byte offset, anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<LoopPlan, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+        r.header(LOOP_PLAN_MAGIC, LOOP_PLAN_VERSION, "loop plan")?;
+        let system = r.text("system", 0, MAX_PLAN_TEXT_BYTES)?;
+        let task = r.text("task", 0, MAX_PLAN_TEXT_BYTES)?;
+        let tool_count = r.count("tools", MAX_TOOLS)?;
+        let mut tools = Vec::with_capacity(tool_count);
+        for _ in 0..tool_count {
+            tools.push(read_tool_decl(&mut r)?);
+        }
+        let sampling = read_sampling(&mut r)?;
+        let budget = read_budget(&mut r)?;
+        let max_attempts = r.u32("retry attempts")?;
+        let first_wait_millis = r.u64("retry first wait")?;
+        let max_wait_millis = r.u64("retry max wait")?;
+        let retry = RetryPolicy {
+            max_attempts,
+            first_wait_millis,
+            max_wait_millis,
+        };
+        let mut wording = Vec::new();
+        for field in [
+            "time warning",
+            "time up",
+            "idle continue",
+            "repeat warning",
+            "truncated",
+        ] {
+            let at = r.at();
+            let text = r.text("wording", 0, MAX_WORDING_BYTES)?;
+            need_utf8(&r, at, field, &text)?;
+            wording.push(text);
+        }
+        let mut wording = wording.into_iter();
+        let mut next = || {
+            wording
+                .next()
+                .expect("five wordings were read just above, and five are taken")
+        };
+        let texts = LoopTexts {
+            time_warning: next(),
+            time_up: next(),
+            idle_continue: next(),
+            repeat_warning: next(),
+            truncated: next(),
+        };
+        let notice_count = r.count("notices", MAX_NOTICES)?;
+        let mut notices = Vec::with_capacity(notice_count);
+        for _ in 0..notice_count {
+            let (at, tag) = r.tag("notice condition")?;
+            let when = match tag {
+                0x01 => NoticeWhen::TurnsRemaining(r.u32("turns remaining")?),
+                0x02 => NoticeWhen::TurnsUsedPermille(r.u16("turns used permille")?),
+                other => return Err(r.unknown_tag("notice condition", at, other)),
+            };
+            let at = r.at();
+            let text = r.text("notice text", 0, MAX_WORDING_BYTES)?;
+            need_utf8(&r, at, "notice text", &text)?;
+            notices.push(NoticeRule { when, text });
+        }
+        let result_clip_bytes = r.u32("result clip")?;
+        let grants_at = r.at();
+        let grant_count = r.count("capabilities", MAX_CAPABILITIES)?;
+        let mut grants: Vec<Capability> = Vec::with_capacity(grant_count);
+        for _ in 0..grant_count {
+            let at = r.at();
+            let grant = crate::harness::read_capability(&mut r)?;
+            if let Some(previous) = grants.last() {
+                if grant.tool <= previous.tool {
+                    return Err(r.refuse_at(
+                        at,
+                        "capabilities are not strictly ascending by tool, or a tool is granted twice",
+                        format!("capability={}", grants.len()),
+                    ));
+                }
+            }
+            grants.push(grant);
+        }
+        let capabilities = CapabilitySet::new(grants).map_err(|cause| {
+            r.refuse_at(
+                grants_at,
+                "the capabilities of the plan are not usable",
+                format!("cause=\"{cause}\""),
+            )
+        })?;
+        let parts = LoopPlanParts {
+            system,
+            task,
+            tools,
+            sampling,
+            budget,
+            retry,
+            texts,
+            notices,
+            result_clip_bytes,
+            capabilities,
+        };
+        // Offsets cannot be kept for rules over a whole plan; the first one
+        // broken is named at the start of the plan body.
+        check_parts(&parts)
+            .map_err(|(what, detail)| r.refuse_at(LOOP_PLAN_MAGIC.len() + 2, &what, detail))?;
+        r.finish("loop plan")?;
+        Ok(LoopPlan { parts })
+    }
+}
+
+type Broken = (String, String);
+
+fn broken(what: &str, detail: impl fmt::Display) -> Broken {
+    (what.to_string(), detail.to_string())
+}
+
+fn check_params(tool: usize, params: &[ParamDecl]) -> Result<(), Broken> {
+    if params.len() > MAX_PARAMS {
+        return Err(broken(
+            "more parameters than the limit",
+            format!("tool={tool}, count={}, max={MAX_PARAMS}", params.len()),
+        ));
+    }
+    let mut previous: Option<&[u8]> = None;
+    for (at, p) in params.iter().enumerate() {
+        if !valid_name(&p.name) {
+            return Err(broken(
+                "a parameter name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                format!("tool={tool}, param={at}, name={}", shown(&p.name)),
+            ));
+        }
+        if let Some(prev) = previous {
+            if p.name.as_slice() <= prev {
+                return Err(broken(
+                    "parameters are not strictly ascending by name",
+                    format!("tool={tool}, param={at}, name={}", shown(&p.name)),
+                ));
+            }
+        }
+        previous = Some(&p.name);
+        if p.description.len() > MAX_PARAM_DESCRIPTION_BYTES || !is_utf8(&p.description) {
+            return Err(broken(
+                "a parameter description is too long or not UTF-8",
+                format!(
+                    "tool={tool}, param={at}, len={}, max={MAX_PARAM_DESCRIPTION_BYTES}",
+                    p.description.len()
+                ),
+            ));
+        }
+        match p.ty {
+            ParamType::Str { max_bytes } if max_bytes == 0 || max_bytes > (1 << 20) => {
+                return Err(broken(
+                    "a string parameter's byte limit is outside 1 ..= 1048576",
+                    format!("tool={tool}, param={at}, max_bytes={max_bytes}"),
+                ));
+            }
+            ParamType::Int { lo, hi } if lo > hi => {
+                return Err(broken(
+                    "an integer parameter's lower bound is above its upper bound",
+                    format!("tool={tool}, param={at}, lo={lo}, hi={hi}"),
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The rules of the module documentation, in encoding order.
+pub fn check_offer(index: usize, offer: &ToolOffer) -> Result<(), (String, String)> {
+    if !valid_name(&offer.name) {
+        return Err(broken(
+            "a tool name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+            format!("tool={index}, name={}", shown(&offer.name)),
+        ));
+    }
+    if offer.description.len() > MAX_TOOL_DESCRIPTION_BYTES || !is_utf8(&offer.description) {
+        return Err(broken(
+            "a tool description is too long or not UTF-8",
+            format!(
+                "tool={index}, len={}, max={MAX_TOOL_DESCRIPTION_BYTES}",
+                offer.description.len()
+            ),
+        ));
+    }
+    check_params(index, &offer.params)
+}
+
+fn check_tool(index: usize, tool: &ToolDecl) -> Result<(), Broken> {
+    check_offer(index, &tool.offer)?;
+    match &tool.target {
+        ToolTarget::Finish => {
+            let ok = match tool.offer.params.as_slice() {
+                [] => true,
+                [p] => p.name == b"summary" && matches!(p.ty, ParamType::Str { .. }) && !p.required,
+                _ => false,
+            };
+            if !ok {
+                return Err(broken(
+                    "the finish tool takes at most an optional string parameter named summary",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
+        ToolTarget::Tool(_) => {}
+        ToolTarget::Process(p) => {
+            // Arguments are positional: the n-th parameter is the n-th
+            // argument after the fixed ones. An optional parameter left out
+            // would move every later one, so there is none.
+            if let Some((at, optional)) = tool
+                .offer
+                .params
+                .iter()
+                .enumerate()
+                .find(|(_, param)| !param.required)
+            {
+                return Err(broken(
+                    "a process tool has an optional parameter (its arguments are positional, so every parameter is required)",
+                    format!("tool={index}, param={at}, name={}", shown(&optional.name)),
+                ));
+            }
+            if p.program.first() != Some(&b'/') || p.program.len() > MAX_PROCESS_FIELD_BYTES {
+                return Err(broken(
+                    "a process tool's program is not an absolute path of at most 4096 bytes",
+                    format!("tool={index}, program={}", shown(&p.program)),
+                ));
+            }
+            if p.fixed_args.len() > MAX_FIXED_ARGS
+                || p.fixed_args
+                    .iter()
+                    .any(|a| a.len() > MAX_PROCESS_FIELD_BYTES)
+            {
+                return Err(broken(
+                    "a process tool's fixed arguments are too many or too long",
+                    format!("tool={index}, count={}", p.fixed_args.len()),
+                ));
+            }
+            if let Confinement::DenyArguments(list) = &p.confinement {
+                if list.is_empty()
+                    || list.len() > MAX_DENY_ENTRIES
+                    || list
+                        .iter()
+                        .any(|d| d.is_empty() || d.len() > MAX_DENY_BYTES)
+                {
+                    return Err(broken(
+                        "a deny list is empty, too long, or holds an empty or too long entry",
+                        format!("tool={index}, count={}", list.len()),
+                    ));
+                }
+            }
+            if p.max_calls == 0 || p.max_calls > MAX_TOOL_CALLS {
+                return Err(broken(
+                    "a process tool's max_calls is outside 1 ..= 1000000",
+                    format!("tool={index}, max_calls={}", p.max_calls),
+                ));
+            }
+            if p.wall_millis == 0 || p.wall_millis > MAX_WALL_MILLIS {
+                return Err(broken(
+                    "a process tool's wall budget is outside 1 ..= 86400000 ms",
+                    format!("tool={index}, wall_millis={}", p.wall_millis),
+                ));
+            }
+            if p.max_output_bytes == 0 || p.max_output_bytes > (1 << 30) {
+                return Err(broken(
+                    "a process tool's output bound is outside 1 ..= 1073741824",
+                    format!("tool={index}, max_output_bytes={}", p.max_output_bytes),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
+    for (what, text) in [("system", &p.system), ("task", &p.task)] {
+        if text.len() > MAX_PLAN_TEXT_BYTES || !is_utf8(text) {
+            return Err(broken(
+                "a plan text is too long or not UTF-8",
+                format!(
+                    "field={what}, len={}, max={MAX_PLAN_TEXT_BYTES}",
+                    text.len()
+                ),
+            ));
+        }
+    }
+    if p.tools.is_empty() || p.tools.len() > MAX_TOOLS {
+        return Err(broken(
+            "the number of tools is outside 1 ..= 64",
+            format!("count={}", p.tools.len()),
+        ));
+    }
+    let mut finish = 0usize;
+    for (at, tool) in p.tools.iter().enumerate() {
+        check_tool(at, tool)?;
+        if p.tools[..at]
+            .iter()
+            .any(|t| t.offer.name == tool.offer.name)
+        {
+            return Err(broken(
+                "two tools have one name",
+                format!("tool={at}, name={}", shown(&tool.offer.name)),
+            ));
+        }
+        if matches!(tool.target, ToolTarget::Finish) {
+            finish += 1;
+        }
+    }
+    if finish != 1 {
+        return Err(broken(
+            "a plan needs exactly one finish tool",
+            format!("finish_tools={finish}"),
+        ));
+    }
+    let s = &p.sampling;
+    if s.temperature_milli > 2000
+        || s.top_p_milli == 0
+        || s.top_p_milli > 1000
+        || s.max_output_tokens == 0
+        || s.max_output_tokens > MAX_OUTPUT_TOKENS
+    {
+        return Err(broken(
+            "sampling is outside its ranges",
+            format!(
+                "temperature_milli={}, top_p_milli={}, max_output_tokens={}",
+                s.temperature_milli, s.top_p_milli, s.max_output_tokens
+            ),
+        ));
+    }
+    let b = &p.budget;
+    let bad = |what: &str, v: u64| Err(broken(what, format!("value={v}")));
+    if b.max_turns == 0 || b.max_turns > MAX_TURNS {
+        return bad("max_turns is outside 1 ..= 100000", u64::from(b.max_turns));
+    }
+    if b.max_tool_calls == 0 || b.max_tool_calls > MAX_TOOL_CALLS {
+        return bad(
+            "max_tool_calls is outside 1 ..= 1000000",
+            u64::from(b.max_tool_calls),
+        );
+    }
+    if let TokenCeiling::Limit(0) = b.tokens {
+        return bad(
+            "a token ceiling of 0 allows nothing; use Unlimited to say none",
+            0,
+        );
+    }
+    if b.wall_millis == 0 || b.wall_millis > MAX_WALL_MILLIS {
+        return bad("wall_millis is outside 1 ..= 86400000", b.wall_millis);
+    }
+    if b.warn_remaining_millis >= b.wall_millis {
+        return bad(
+            "the warning point is not inside the wall budget",
+            b.warn_remaining_millis,
+        );
+    }
+    if b.summary_max_tokens == 0 || b.summary_max_tokens > MAX_OUTPUT_TOKENS {
+        return bad(
+            "summary_max_tokens is outside 1 ..= 1048576",
+            u64::from(b.summary_max_tokens),
+        );
+    }
+    if b.idle_turn_limit == 0 || b.idle_turn_limit > 1000 {
+        return bad(
+            "idle_turn_limit is outside 1 ..= 1000",
+            u64::from(b.idle_turn_limit),
+        );
+    }
+    if b.repeat_limit < 2 || b.repeat_limit > 1000 {
+        return bad(
+            "repeat_limit is outside 2 ..= 1000",
+            u64::from(b.repeat_limit),
+        );
+    }
+    if b.model_call_wall_millis == 0 || b.model_call_wall_millis > MAX_WALL_MILLIS {
+        return bad(
+            "model_call_wall_millis is outside 1 ..= 86400000",
+            b.model_call_wall_millis,
+        );
+    }
+    if b.window_stop_permille == 0 || b.window_stop_permille > 1000 {
+        return bad(
+            "window_stop_permille is outside 1 ..= 1000",
+            u64::from(b.window_stop_permille),
+        );
+    }
+    let r = &p.retry;
+    if r.max_attempts == 0
+        || r.max_attempts > MAX_ATTEMPTS
+        || r.first_wait_millis > MAX_WALL_MILLIS
+        || r.max_wait_millis < r.first_wait_millis
+        || r.max_wait_millis > MAX_WALL_MILLIS
+    {
+        return Err(broken(
+            "the retry policy is outside its ranges",
+            format!(
+                "max_attempts={}, first_wait_millis={}, max_wait_millis={}",
+                r.max_attempts, r.first_wait_millis, r.max_wait_millis
+            ),
+        ));
+    }
+    for (field, text) in [
+        ("time_warning", &p.texts.time_warning),
+        ("time_up", &p.texts.time_up),
+        ("idle_continue", &p.texts.idle_continue),
+        ("repeat_warning", &p.texts.repeat_warning),
+        ("truncated", &p.texts.truncated),
+    ] {
+        if text.is_empty() || text.len() > MAX_WORDING_BYTES || !is_utf8(text) {
+            return Err(broken(
+                "a loop wording is empty, too long or not UTF-8",
+                format!("field={field}, len={}, max={MAX_WORDING_BYTES}", text.len()),
+            ));
+        }
+    }
+    if p.notices.len() > MAX_NOTICES {
+        return Err(broken(
+            "more scheduled notices than the limit",
+            format!("count={}, max={MAX_NOTICES}", p.notices.len()),
+        ));
+    }
+    for (at, rule) in p.notices.iter().enumerate() {
+        let when_ok = match rule.when {
+            NoticeWhen::TurnsRemaining(n) => n >= 1,
+            NoticeWhen::TurnsUsedPermille(m) => (1..=1000).contains(&m),
+        };
+        if !when_ok
+            || rule.text.is_empty()
+            || rule.text.len() > MAX_WORDING_BYTES
+            || !is_utf8(&rule.text)
+        {
+            return Err(broken(
+                "a scheduled notice has an unusable condition or wording",
+                format!("notice={at}"),
+            ));
+        }
+    }
+    if p.result_clip_bytes < MIN_RESULT_CLIP_BYTES || p.result_clip_bytes > MAX_RESULT_CLIP_BYTES {
+        return Err(broken(
+            "the result clip is outside 256 ..= 4194304 bytes",
+            format!("result_clip_bytes={}", p.result_clip_bytes),
+        ));
+    }
+    Ok(())
+}
+
+fn put_param(out: &mut Vec<u8>, p: &ParamDecl) {
+    put_bytes(out, &p.name);
+    match p.ty {
+        ParamType::Str { max_bytes } => {
+            put_u8(out, 0x01);
+            out.extend_from_slice(&max_bytes.to_le_bytes());
+        }
+        ParamType::Int { lo, hi } => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&lo.to_le_bytes());
+            out.extend_from_slice(&hi.to_le_bytes());
+        }
+        ParamType::Bool => put_u8(out, 0x03),
+    }
+    put_bytes(out, &p.description);
+    put_bool(out, p.required);
+}
+
+fn put_offer(out: &mut Vec<u8>, offer: &ToolOffer) {
+    put_bytes(out, &offer.name);
+    put_bytes(out, &offer.description);
+    put_u32(out, offer.params.len());
+    for p in &offer.params {
+        put_param(out, p);
+    }
+}
+
+fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
+    put_offer(out, &tool.offer);
+    match &tool.target {
+        ToolTarget::Finish => put_u8(out, 0x01),
+        ToolTarget::Tool(id) => {
+            put_u8(out, 0x02);
+            put_tool(out, id);
+        }
+        ToolTarget::Process(p) => {
+            put_u8(out, 0x03);
+            put_bytes(out, &p.program);
+            put_u32(out, p.fixed_args.len());
+            for a in &p.fixed_args {
+                put_bytes(out, a);
+            }
+            match &p.confinement {
+                Confinement::Unconfined => put_u8(out, 0x01),
+                Confinement::DenyArguments(list) => {
+                    put_u8(out, 0x02);
+                    put_u32(out, list.len());
+                    for d in list {
+                        put_bytes(out, d);
+                    }
+                }
+            }
+            out.extend_from_slice(&p.max_calls.to_le_bytes());
+            out.extend_from_slice(&p.wall_millis.to_le_bytes());
+            out.extend_from_slice(&p.max_output_bytes.to_le_bytes());
+        }
+    }
+}
+
+fn put_sampling(out: &mut Vec<u8>, s: &Sampling) {
+    out.extend_from_slice(&s.temperature_milli.to_le_bytes());
+    out.extend_from_slice(&s.top_p_milli.to_le_bytes());
+    out.extend_from_slice(&s.max_output_tokens.to_le_bytes());
+    match s.seed {
+        None => put_u8(out, 0x01),
+        Some(seed) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&seed.to_le_bytes());
+        }
+    }
+}
+
+fn put_budget(out: &mut Vec<u8>, b: &LoopBudget) {
+    out.extend_from_slice(&b.max_turns.to_le_bytes());
+    out.extend_from_slice(&b.max_tool_calls.to_le_bytes());
+    match b.tokens {
+        TokenCeiling::Unlimited => put_u8(out, 0x01),
+        TokenCeiling::Limit(n) => {
+            put_u8(out, 0x02);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&b.wall_millis.to_le_bytes());
+    out.extend_from_slice(&b.warn_remaining_millis.to_le_bytes());
+    out.extend_from_slice(&b.summary_max_tokens.to_le_bytes());
+    out.extend_from_slice(&b.idle_turn_limit.to_le_bytes());
+    out.extend_from_slice(&b.repeat_limit.to_le_bytes());
+    out.extend_from_slice(&b.model_call_wall_millis.to_le_bytes());
+    out.extend_from_slice(&b.window_stop_permille.to_le_bytes());
+}
+
+fn read_param(r: &mut Reader<'_>) -> Result<ParamDecl, OmError> {
+    let name = r.text("parameter name", 0, MAX_NAME_BYTES)?;
+    let (at, tag) = r.tag("parameter type")?;
+    let ty = match tag {
+        0x01 => ParamType::Str {
+            max_bytes: r.u32("string limit")?,
+        },
+        0x02 => {
+            let lo = r.i64_("integer lower bound")?;
+            let hi = r.i64_("integer upper bound")?;
+            ParamType::Int { lo, hi }
+        }
+        0x03 => ParamType::Bool,
+        other => return Err(r.unknown_tag("parameter type", at, other)),
+    };
+    let at = r.at();
+    let description = r.text("parameter description", 0, MAX_PARAM_DESCRIPTION_BYTES)?;
+    need_utf8(r, at, "parameter description", &description)?;
+    let required = r.bool_("required")?;
+    Ok(ParamDecl {
+        name,
+        ty,
+        description,
+        required,
+    })
+}
+
+fn read_offer(r: &mut Reader<'_>) -> Result<ToolOffer, OmError> {
+    let name = r.text("tool name", 0, MAX_NAME_BYTES)?;
+    let at = r.at();
+    let description = r.text("tool description", 0, MAX_TOOL_DESCRIPTION_BYTES)?;
+    need_utf8(r, at, "tool description", &description)?;
+    let count = r.count("parameters", MAX_PARAMS)?;
+    let mut params = Vec::with_capacity(count);
+    for _ in 0..count {
+        params.push(read_param(r)?);
+    }
+    Ok(ToolOffer {
+        name,
+        description,
+        params,
+    })
+}
+
+fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
+    let offer = read_offer(r)?;
+    let (at, tag) = r.tag("tool target")?;
+    let target = match tag {
+        0x01 => ToolTarget::Finish,
+        0x02 => ToolTarget::Tool(read_tool(r)?),
+        0x03 => {
+            let program = r.text("program", 0, MAX_PROCESS_FIELD_BYTES)?;
+            let n = r.count("fixed arguments", MAX_FIXED_ARGS)?;
+            let mut fixed_args = Vec::with_capacity(n);
+            for _ in 0..n {
+                fixed_args.push(r.text("fixed argument", 0, MAX_PROCESS_FIELD_BYTES)?);
+            }
+            let (cat, ctag) = r.tag("confinement")?;
+            let confinement = match ctag {
+                0x01 => Confinement::Unconfined,
+                0x02 => {
+                    let n = r.count("deny entries", MAX_DENY_ENTRIES)?;
+                    let mut list = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        list.push(r.text("deny entry", 0, MAX_DENY_BYTES)?);
+                    }
+                    Confinement::DenyArguments(list)
+                }
+                other => return Err(r.unknown_tag("confinement", cat, other)),
+            };
+            ToolTarget::Process(ProcessTool {
+                program,
+                fixed_args,
+                confinement,
+                max_calls: r.u32("process max calls")?,
+                wall_millis: r.u64("process wall milliseconds")?,
+                max_output_bytes: r.u64("process max output bytes")?,
+            })
+        }
+        other => return Err(r.unknown_tag("tool target", at, other)),
+    };
+    Ok(ToolDecl { offer, target })
+}
+
+fn read_sampling(r: &mut Reader<'_>) -> Result<Sampling, OmError> {
+    let temperature_milli = r.u16("temperature")?;
+    let top_p_milli = r.u16("top p")?;
+    let max_output_tokens = r.u32("max output tokens")?;
+    let (at, tag) = r.tag("seed")?;
+    let seed = match tag {
+        0x01 => None,
+        0x02 => Some(r.u64("seed")?),
+        other => return Err(r.unknown_tag("seed", at, other)),
+    };
+    Ok(Sampling {
+        temperature_milli,
+        top_p_milli,
+        max_output_tokens,
+        seed,
+    })
+}
+
+fn read_budget(r: &mut Reader<'_>) -> Result<LoopBudget, OmError> {
+    let max_turns = r.u32("max turns")?;
+    let max_tool_calls = r.u32("max tool calls")?;
+    let (at, tag) = r.tag("token ceiling")?;
+    let tokens = match tag {
+        0x01 => TokenCeiling::Unlimited,
+        0x02 => TokenCeiling::Limit(r.u64("token ceiling")?),
+        other => return Err(r.unknown_tag("token ceiling", at, other)),
+    };
+    Ok(LoopBudget {
+        max_turns,
+        max_tool_calls,
+        tokens,
+        wall_millis: r.u64("wall milliseconds")?,
+        warn_remaining_millis: r.u64("warning point")?,
+        summary_max_tokens: r.u32("summary tokens")?,
+        idle_turn_limit: r.u32("idle turn limit")?,
+        repeat_limit: r.u32("repeat limit")?,
+        model_call_wall_millis: r.u64("model call wall milliseconds")?,
+        window_stop_permille: r.u16("window stop")?,
+    })
+}
+
+// ------------------------------------------------------------- messages
+
+/// The role a loop-owned notice plays. It is the notice's salt: the same
+/// words under another role are another span (section 3.6 ruling).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeRole {
+    /// The one warning that the wall budget is nearly spent (C44 b).
+    TimeWarning,
+    /// The budget is spent; the next reply is the bounded summary.
+    TimeUp,
+    /// A scheduled notice, by its index in the plan (C12 b).
+    Schedule(u32),
+    /// No call last turn (C42).
+    IdleContinue,
+    /// The same action three times (C56).
+    RepeatWarning,
+    /// The last reply was cut by the output limit (C23 a, D14).
+    Truncated,
+}
+
+/// A call as it appears in the history: what the endpoint produced, verbatim
+/// (C7: the arguments stay the raw bytes whether they parse or not).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallRef {
+    pub id: Vec<u8>,
+    pub name: Vec<u8>,
+    pub raw_arguments: Vec<u8>,
+}
+
+/// One message of the conversation: a typed span.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    System(Vec<u8>),
+    User(Vec<u8>),
+    /// Loop-owned text, shown to the model as a user message.
+    Notice {
+        role: NoticeRole,
+        text: Vec<u8>,
+    },
+    Assistant {
+        text: Vec<u8>,
+        calls: Vec<CallRef>,
+    },
+    /// The result of the call whose id this is.
+    ToolResult {
+        call_id: Vec<u8>,
+        text: Vec<u8>,
+    },
+}
+
+impl Message {
+    /// The span kind of this message (section 3.4.6). A loop-owned notice is
+    /// of kind `span`.
+    pub fn kind(&self) -> SpanKind {
+        match self {
+            Message::System(_) => SpanKind::System,
+            Message::User(_) => SpanKind::UserTurn,
+            Message::Notice { .. } => SpanKind::Span,
+            Message::Assistant { .. } => SpanKind::AssistantTurn,
+            Message::ToolResult { .. } => SpanKind::ToolResult,
+        }
+    }
+}
+
+/// One model call: everything the endpoint is sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelRequest {
+    pub messages: Vec<Message>,
+    /// The tools offered. Empty on the summary turn.
+    pub tools: Vec<ToolOffer>,
+    pub sampling: Sampling,
+}
+
+fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
+    match role {
+        NoticeRole::TimeWarning => put_u8(out, 0x01),
+        NoticeRole::TimeUp => put_u8(out, 0x02),
+        NoticeRole::Schedule(i) => {
+            put_u8(out, 0x03);
+            out.extend_from_slice(&i.to_le_bytes());
+        }
+        NoticeRole::IdleContinue => put_u8(out, 0x04),
+        NoticeRole::RepeatWarning => put_u8(out, 0x05),
+        NoticeRole::Truncated => put_u8(out, 0x06),
+    }
+}
+
+fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
+    let (at, tag) = r.tag("notice role")?;
+    Ok(match tag {
+        0x01 => NoticeRole::TimeWarning,
+        0x02 => NoticeRole::TimeUp,
+        0x03 => NoticeRole::Schedule(r.u32("schedule index")?),
+        0x04 => NoticeRole::IdleContinue,
+        0x05 => NoticeRole::RepeatWarning,
+        0x06 => NoticeRole::Truncated,
+        other => return Err(r.unknown_tag("notice role", at, other)),
+    })
+}
+
+fn check_call_ref(c: &CallRef) -> Result<(), Broken> {
+    if c.id.len() > MAX_CALL_ID_BYTES
+        || c.name.len() > MAX_CALL_ID_BYTES
+        || c.raw_arguments.len() > MAX_CALL_ARGUMENT_BYTES
+    {
+        return Err(broken(
+            "a call id, name or argument text is longer than the limit",
+            format!(
+                "id_len={}, name_len={}, arguments_len={}",
+                c.id.len(),
+                c.name.len(),
+                c.raw_arguments.len()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn put_call_ref(out: &mut Vec<u8>, c: &CallRef) {
+    put_bytes(out, &c.id);
+    put_bytes(out, &c.name);
+    put_bytes(out, &c.raw_arguments);
+}
+
+fn read_call_ref(r: &mut Reader<'_>) -> Result<CallRef, OmError> {
+    Ok(CallRef {
+        id: r.text("call id", 0, MAX_CALL_ID_BYTES)?,
+        name: r.text("call name", 0, MAX_CALL_ID_BYTES)?,
+        raw_arguments: r.text("call arguments", 0, MAX_CALL_ARGUMENT_BYTES)?,
+    })
+}
+
+fn check_request(q: &ModelRequest) -> Result<(), Broken> {
+    if q.messages.is_empty() || q.messages.len() > MAX_MESSAGES {
+        return Err(broken(
+            "the number of messages is outside 1 ..= 65536",
+            format!("count={}", q.messages.len()),
+        ));
+    }
+    if q.tools.len() > MAX_TOOLS {
+        return Err(broken(
+            "more tools offered than the limit",
+            format!("count={}, max={MAX_TOOLS}", q.tools.len()),
+        ));
+    }
+    for (at, offer) in q.tools.iter().enumerate() {
+        check_offer(at, offer)?;
+    }
+    for (at, m) in q.messages.iter().enumerate() {
+        let (texts, calls): (Vec<&Vec<u8>>, &[CallRef]) = match m {
+            Message::System(t) | Message::User(t) => (vec![t], &[]),
+            Message::Notice { text, .. } => (vec![text], &[]),
+            Message::Assistant { text, calls } => (vec![text], calls),
+            Message::ToolResult { call_id, text } => (vec![call_id, text], &[]),
+        };
+        if texts.iter().any(|t| t.len() > MAX_MESSAGE_BYTES) {
+            return Err(broken(
+                "a message text is longer than the limit",
+                format!("message={at}, max={MAX_MESSAGE_BYTES}"),
+            ));
+        }
+        if calls.len() > MAX_MESSAGE_CALLS {
+            return Err(broken(
+                "an assistant message carries more calls than the limit",
+                format!(
+                    "message={at}, count={}, max={MAX_MESSAGE_CALLS}",
+                    calls.len()
+                ),
+            ));
+        }
+        for c in calls {
+            check_call_ref(c)?;
+        }
+    }
+    Ok(())
+}
+
+impl ModelRequest {
+    /// The canonical encoding. Checks the request first and refuses what the
+    /// decoder would refuse.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        check_request(self).map_err(|(what, detail)| site_refuse(&what, detail))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(REQUEST_MAGIC);
+        out.extend_from_slice(&REQUEST_VERSION.to_le_bytes());
+        put_sampling(&mut out, &self.sampling);
+        put_u32(&mut out, self.tools.len());
+        for offer in &self.tools {
+            put_offer(&mut out, offer);
+        }
+        put_u32(&mut out, self.messages.len());
+        for m in &self.messages {
+            match m {
+                Message::System(t) => {
+                    put_u8(&mut out, 0x01);
+                    put_bytes(&mut out, t);
+                }
+                Message::User(t) => {
+                    put_u8(&mut out, 0x02);
+                    put_bytes(&mut out, t);
+                }
+                Message::Notice { role, text } => {
+                    put_u8(&mut out, 0x03);
+                    put_role(&mut out, *role);
+                    put_bytes(&mut out, text);
+                }
+                Message::Assistant { text, calls } => {
+                    put_u8(&mut out, 0x04);
+                    put_bytes(&mut out, text);
+                    put_u32(&mut out, calls.len());
+                    for c in calls {
+                        put_call_ref(&mut out, c);
+                    }
+                }
+                Message::ToolResult { call_id, text } => {
+                    put_u8(&mut out, 0x05);
+                    put_bytes(&mut out, call_id);
+                    put_bytes(&mut out, text);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads a request back. Refuses, with the byte offset, anything
+    /// malformed.
+    pub fn decode(bytes: &[u8]) -> Result<ModelRequest, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+        r.header(REQUEST_MAGIC, REQUEST_VERSION, "model request")?;
+        let sampling = read_sampling(&mut r)?;
+        let tool_count = r.count("tools", MAX_TOOLS)?;
+        let mut tools = Vec::with_capacity(tool_count);
+        for _ in 0..tool_count {
+            tools.push(read_offer(&mut r)?);
+        }
+        let n = r.count("messages", MAX_MESSAGES)?;
+        let mut messages = Vec::with_capacity(n.min(1024));
+        for _ in 0..n {
+            let (at, tag) = r.tag("message")?;
+            messages.push(match tag {
+                0x01 => Message::System(r.text("system text", 0, MAX_MESSAGE_BYTES)?),
+                0x02 => Message::User(r.text("user text", 0, MAX_MESSAGE_BYTES)?),
+                0x03 => {
+                    let role = read_role(&mut r)?;
+                    Message::Notice {
+                        role,
+                        text: r.text("notice text", 0, MAX_MESSAGE_BYTES)?,
+                    }
+                }
+                0x04 => {
+                    let text = r.text("assistant text", 0, MAX_MESSAGE_BYTES)?;
+                    let k = r.count("assistant calls", MAX_MESSAGE_CALLS)?;
+                    let mut calls = Vec::with_capacity(k);
+                    for _ in 0..k {
+                        calls.push(read_call_ref(&mut r)?);
+                    }
+                    Message::Assistant { text, calls }
+                }
+                0x05 => Message::ToolResult {
+                    call_id: r.text("call id", 0, MAX_CALL_ID_BYTES)?,
+                    text: r.text("tool result text", 0, MAX_MESSAGE_BYTES)?,
+                },
+                other => return Err(r.unknown_tag("message", at, other)),
+            });
+        }
+        r.finish("model request")?;
+        let request = ModelRequest {
+            messages,
+            tools,
+            sampling,
+        };
+        check_request(&request).map_err(|(what, detail)| r.refuse_at(0, &what, detail))?;
+        Ok(request)
+    }
+}
+
+// --------------------------------------------------------------- the reply
+
+/// Why the endpoint ended the reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    Stop,
+    ToolCalls,
+    /// The output limit cut the reply: the text, and any call's arguments,
+    /// may be incomplete.
+    Length,
+    Filtered,
+    /// Any other finish reason the endpoint named. Never a switch to another
+    /// protocol (C22 a).
+    Other,
+}
+
+/// Token counts exactly as the endpoint reported them (C59). The loop never
+/// estimates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
+/// Why the edge could not read a call's arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArgFault {
+    /// Not one strict JSON document (C23 a: nothing is repaired).
+    NotJson,
+    /// JSON, but not an object.
+    NotObject,
+    /// A member name appears twice.
+    DuplicateName,
+}
+
+/// A value the edge could not state as a scalar. It is carried so a schema
+/// refusal can name the field and the kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtherKind {
+    /// A number that is not an integer in `i64`.
+    Number,
+    Array,
+    Object,
+}
+
+/// One argument value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArgValue {
+    Str(Vec<u8>),
+    Int(i64),
+    Bool(bool),
+    Null,
+    Other(OtherKind),
+}
+
+/// A call's arguments as the edge decoded them (C24 b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallArgs {
+    /// A strict JSON object. `values` are its members, strictly ascending by
+    /// name; `forward` is the one canonical compact JSON text of the object
+    /// that a tool server is sent and the receipt hashes. That the two agree
+    /// is the edge's to guarantee (stated limit of the loop).
+    Parsed {
+        values: Vec<(Vec<u8>, ArgValue)>,
+        forward: Vec<u8>,
+    },
+    Malformed(ArgFault),
+}
+
+/// A native tool call of a reply: the history form and the decoded arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeCall {
+    pub call: CallRef,
+    pub args: CallArgs,
+}
+
+/// One reply of the model port.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelReply {
+    pub text: Vec<u8>,
+    pub calls: Vec<NativeCall>,
+    pub stop: StopReason,
+    /// True exactly when `stop` is [`StopReason::Length`].
+    pub truncated: bool,
+    pub usage: Usage,
+    /// The reply as the endpoint sent it, verbatim (C9 b). May be empty for a
+    /// hand-built case that has no wire form.
+    pub raw: Vec<u8>,
+}
+
+fn check_reply(p: &ModelReply) -> Result<(), Broken> {
+    if p.text.len() > MAX_MESSAGE_BYTES || p.raw.len() > MAX_RAW_REPLY_BYTES {
+        return Err(broken(
+            "a reply text or raw reply is longer than the limit",
+            format!("text_len={}, raw_len={}", p.text.len(), p.raw.len()),
+        ));
+    }
+    if p.calls.len() > MAX_REPLY_CALLS {
+        return Err(broken(
+            "a reply carries more calls than the limit",
+            format!("count={}, max={MAX_REPLY_CALLS}", p.calls.len()),
+        ));
+    }
+    if p.truncated != (p.stop == StopReason::Length) {
+        return Err(broken(
+            "the truncated flag disagrees with the stop reason",
+            format!("truncated={}, stop={:?}", p.truncated, p.stop),
+        ));
+    }
+    for (at, c) in p.calls.iter().enumerate() {
+        check_call_ref(&c.call)?;
+        if let CallArgs::Parsed { values, forward } = &c.args {
+            if values.len() > MAX_ARGUMENTS || forward.len() > MAX_CALL_ARGUMENT_BYTES {
+                return Err(broken(
+                    "a call has more arguments than the limit, or its forward bytes are too long",
+                    format!(
+                        "call={at}, count={}, forward_len={}",
+                        values.len(),
+                        forward.len()
+                    ),
+                ));
+            }
+            for (name, value) in values {
+                let long_value =
+                    matches!(value, ArgValue::Str(s) if s.len() > MAX_CALL_ARGUMENT_BYTES);
+                if name.len() > MAX_CALL_ID_BYTES || long_value {
+                    return Err(broken(
+                        "an argument name or string value is longer than the limit",
+                        format!("call={at}, name_len={}", name.len()),
+                    ));
+                }
+            }
+            for pair in values.windows(2) {
+                if pair[1].0 <= pair[0].0 {
+                    return Err(broken(
+                        "a call's arguments are not strictly ascending by name",
+                        format!("call={at}, name={}", shown(&pair[1].0)),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stop_tag(s: StopReason) -> u8 {
+    match s {
+        StopReason::Stop => 0x01,
+        StopReason::ToolCalls => 0x02,
+        StopReason::Length => 0x03,
+        StopReason::Filtered => 0x04,
+        StopReason::Other => 0x05,
+    }
+}
+
+impl ModelReply {
+    /// The canonical encoding. Checks the reply first.
+    pub fn encode(&self) -> Result<Vec<u8>, OmError> {
+        check_reply(self).map_err(|(what, detail)| site_refuse(&what, detail))?;
+        let mut out = Vec::new();
+        out.extend_from_slice(REPLY_MAGIC);
+        out.extend_from_slice(&REPLY_VERSION.to_le_bytes());
+        put_bytes(&mut out, &self.text);
+        put_u32(&mut out, self.calls.len());
+        for c in &self.calls {
+            put_call_ref(&mut out, &c.call);
+            match &c.args {
+                CallArgs::Parsed { values, forward } => {
+                    put_u8(&mut out, 0x01);
+                    put_u32(&mut out, values.len());
+                    for (name, value) in values {
+                        put_bytes(&mut out, name);
+                        match value {
+                            ArgValue::Str(s) => {
+                                put_u8(&mut out, 0x01);
+                                put_bytes(&mut out, s);
+                            }
+                            ArgValue::Int(n) => {
+                                put_u8(&mut out, 0x02);
+                                out.extend_from_slice(&n.to_le_bytes());
+                            }
+                            ArgValue::Bool(b) => {
+                                put_u8(&mut out, 0x03);
+                                put_bool(&mut out, *b);
+                            }
+                            ArgValue::Null => put_u8(&mut out, 0x04),
+                            ArgValue::Other(k) => {
+                                put_u8(&mut out, 0x05);
+                                put_u8(
+                                    &mut out,
+                                    match k {
+                                        OtherKind::Number => 0x01,
+                                        OtherKind::Array => 0x02,
+                                        OtherKind::Object => 0x03,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    put_bytes(&mut out, forward);
+                }
+                CallArgs::Malformed(f) => {
+                    put_u8(&mut out, 0x02);
+                    put_u8(
+                        &mut out,
+                        match f {
+                            ArgFault::NotJson => 0x01,
+                            ArgFault::NotObject => 0x02,
+                            ArgFault::DuplicateName => 0x03,
+                        },
+                    );
+                }
+            }
+        }
+        put_u8(&mut out, stop_tag(self.stop));
+        put_bool(&mut out, self.truncated);
+        out.extend_from_slice(&self.usage.prompt_tokens.to_le_bytes());
+        out.extend_from_slice(&self.usage.completion_tokens.to_le_bytes());
+        put_bytes(&mut out, &self.raw);
+        Ok(out)
+    }
+
+    /// Reads a reply back. Refuses, with the byte offset, anything malformed.
+    pub fn decode(bytes: &[u8]) -> Result<ModelReply, OmError> {
+        let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+        r.header(REPLY_MAGIC, REPLY_VERSION, "model reply")?;
+        let text = r.text("reply text", 0, MAX_MESSAGE_BYTES)?;
+        let n = r.count("calls", MAX_REPLY_CALLS)?;
+        let mut calls = Vec::with_capacity(n);
+        for _ in 0..n {
+            let call = read_call_ref(&mut r)?;
+            let (at, tag) = r.tag("arguments form")?;
+            let args = match tag {
+                0x01 => {
+                    let k = r.count("arguments", MAX_ARGUMENTS)?;
+                    let mut values = Vec::with_capacity(k);
+                    for _ in 0..k {
+                        let name = r.text("argument name", 0, MAX_CALL_ID_BYTES)?;
+                        let (vat, vtag) = r.tag("argument value")?;
+                        let value = match vtag {
+                            0x01 => ArgValue::Str(r.text(
+                                "argument string",
+                                0,
+                                MAX_CALL_ARGUMENT_BYTES,
+                            )?),
+                            0x02 => ArgValue::Int(r.i64_("argument integer")?),
+                            0x03 => ArgValue::Bool(r.bool_("argument boolean")?),
+                            0x04 => ArgValue::Null,
+                            0x05 => {
+                                let (kat, kind) = r.tag("other kind")?;
+                                ArgValue::Other(match kind {
+                                    0x01 => OtherKind::Number,
+                                    0x02 => OtherKind::Array,
+                                    0x03 => OtherKind::Object,
+                                    other => return Err(r.unknown_tag("other kind", kat, other)),
+                                })
+                            }
+                            other => return Err(r.unknown_tag("argument value", vat, other)),
+                        };
+                        values.push((name, value));
+                    }
+                    let forward = r.text("forward bytes", 0, MAX_CALL_ARGUMENT_BYTES)?;
+                    CallArgs::Parsed { values, forward }
+                }
+                0x02 => {
+                    let (fat, fault) = r.tag("argument fault")?;
+                    CallArgs::Malformed(match fault {
+                        0x01 => ArgFault::NotJson,
+                        0x02 => ArgFault::NotObject,
+                        0x03 => ArgFault::DuplicateName,
+                        other => return Err(r.unknown_tag("argument fault", fat, other)),
+                    })
+                }
+                other => return Err(r.unknown_tag("arguments form", at, other)),
+            };
+            calls.push(NativeCall { call, args });
+        }
+        let (at, tag) = r.tag("stop reason")?;
+        let stop = match tag {
+            0x01 => StopReason::Stop,
+            0x02 => StopReason::ToolCalls,
+            0x03 => StopReason::Length,
+            0x04 => StopReason::Filtered,
+            0x05 => StopReason::Other,
+            other => return Err(r.unknown_tag("stop reason", at, other)),
+        };
+        let truncated = r.bool_("truncated")?;
+        let usage = Usage {
+            prompt_tokens: r.u32("prompt tokens")?,
+            completion_tokens: r.u32("completion tokens")?,
+        };
+        let raw = r.text("raw reply", 0, MAX_RAW_REPLY_BYTES)?;
+        r.finish("model reply")?;
+        let reply = ModelReply {
+            text,
+            calls,
+            stop,
+            truncated,
+            usage,
+            raw,
+        };
+        check_reply(&reply).map_err(|(what, detail)| r.refuse_at(0, &what, detail))?;
+        Ok(reply)
+    }
+}
+
+// -------------------------------------------------------------- the chain
+
+/// Why a model call failed, as a closed set (C71): never decided by a pattern
+/// over message text. The edge classifies from typed facts (an HTTP status, a
+/// socket error, a protocol breach).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelFailureKind {
+    /// HTTP 429.
+    RateLimited,
+    /// HTTP 5xx.
+    ServerError,
+    /// The connection could not be made or broke (including a body cut short).
+    Connection,
+    /// The call's wall budget passed.
+    TimedOut,
+    /// The endpoint does not do what was asked (404, 405, 415, 422): never a
+    /// switch to a text protocol (C22 a).
+    Unsupported,
+    /// HTTP 400 and any other 4xx not named here.
+    BadRequest,
+    /// HTTP 401 or 403.
+    Auth,
+    /// The endpoint said the prompt is past its context window.
+    ContextLength,
+    /// The reply broke the protocol: wrong content type, not strict JSON, a
+    /// field missing or of the wrong type, no usage counts.
+    Malformed,
+    /// The request could not be written (a message that is not UTF-8 text).
+    Unrenderable,
+}
+
+impl ModelFailureKind {
+    /// True for the four kinds C54 retries.
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
+            ModelFailureKind::RateLimited
+                | ModelFailureKind::ServerError
+                | ModelFailureKind::Connection
+                | ModelFailureKind::TimedOut
+        )
+    }
+
+    pub const ALL: [ModelFailureKind; 10] = [
+        ModelFailureKind::RateLimited,
+        ModelFailureKind::ServerError,
+        ModelFailureKind::Connection,
+        ModelFailureKind::TimedOut,
+        ModelFailureKind::Unsupported,
+        ModelFailureKind::BadRequest,
+        ModelFailureKind::Auth,
+        ModelFailureKind::ContextLength,
+        ModelFailureKind::Malformed,
+        ModelFailureKind::Unrenderable,
+    ];
+
+    fn tag(self) -> u8 {
+        Self::ALL.iter().position(|k| *k == self).unwrap_or(0) as u8 + 1
+    }
+
+    fn from_tag(tag: u8) -> Option<ModelFailureKind> {
+        (tag as usize)
+            .checked_sub(1)
+            .and_then(|i| Self::ALL.get(i))
+            .copied()
+    }
+}
+
+/// Why a call of a turn was not made, before any side effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkipCause {
+    /// The wall budget was spent (C44 b).
+    TimeUp,
+    /// A cooperative cancel was read (C74).
+    Cancelled,
+    /// The token ceiling was reached by this reply (C50 b).
+    TokenCeiling,
+}
+
+/// Why a field of a call broke the declared schema (C24 b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaWhy {
+    /// The parameter is required and absent.
+    Missing,
+    /// The argument names no declared parameter.
+    Unknown,
+    /// The value is of another type, null, array, object or a non-integer
+    /// number included.
+    WrongType,
+    /// An integer outside its range.
+    OutOfRange,
+    /// A string longer than its limit.
+    TooLong,
+    /// A string that is not UTF-8 (it cannot reach a process as text).
+    NotText,
+}
+
+/// Why a call was refused before any executor was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallRefusal {
+    /// The name is not a tool offered in this run (C26 b).
+    UnknownTool,
+    /// The arguments are not one strict JSON object (C25).
+    ArgsMalformed(ArgFault),
+    /// An argument breaks the declared schema; `field` is the SHA-256 of the
+    /// parameter's name (the name itself is in the text the model was shown).
+    Schema {
+        field: Digest32,
+        why: SchemaWhy,
+    },
+    /// A `finish` beside another call: the whole turn is refused and no call
+    /// ran (C39 b, G-HAR-3).
+    FinishBesideOthers,
+    /// The reply was cut by the output limit, so no call in it is trusted.
+    ReplyTruncated,
+    /// The run's tool-call budget is spent.
+    CallBudget,
+    /// This tool's own `max_calls` is spent.
+    ToolBudget,
+    /// An argument matched the tool's deny list; `argument` is its index.
+    Denied {
+        argument: u32,
+    },
+    Skipped(SkipCause),
+}
+
+/// What became of one call of a turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    /// Refused by the loop; nothing else happened.
+    Refused(CallRefusal),
+    /// Refused at the capability gate or because no executor could take it
+    /// (the same four refusals as [`RefusalKind`], never `ExecutorFailed`).
+    Gated {
+        kind: RefusalKind,
+        dispatch: Dispatch,
+    },
+    /// An executor was asked and the call ended this way. `output` is the
+    /// digest of the bytes the executor returned.
+    Ran {
+        dispatch: Dispatch,
+        executor: Digest32,
+        ended: Ended,
+        output: Digest32,
+        output_len: u64,
+    },
+    /// An executor was asked and could not do it.
+    ExecutorFailed {
+        dispatch: Dispatch,
+        executor: Digest32,
+    },
+    /// The accepted `finish`: a claim, never a verdict (C41 b).
+    Finished { summary: Digest32 },
+}
+
+/// One call of a turn, by digest. `shown` is the digest of the text the model
+/// was shown as the call's result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallRecord {
+    /// SHA-256 of the call id as the endpoint gave it.
+    pub id: Digest32,
+    /// SHA-256 of the name as the endpoint gave it.
+    pub name: Digest32,
+    /// SHA-256 of the forward bytes of a tool call, of the argument vector of
+    /// a process call, of the raw argument text otherwise.
+    pub args: Digest32,
+    pub disposition: Disposition,
+    pub shown: Digest32,
+}
+
+/// The decision about the wall budget a turn was made under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnShape {
+    Normal,
+    /// The one bounded turn after the wall budget: no tools offered.
+    Summary,
+}
+
+/// The reply of a turn, by digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplyRecord {
+    /// SHA-256 of [`ModelReply::encode`].
+    pub digest: Digest32,
+    pub len: u64,
+    pub usage: Usage,
+    pub stop: StopReason,
+}
+
+/// A turn receipt: everything decided in one turn, by digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnBody {
+    /// 1 for the first turn.
+    pub turn: u32,
+    pub shape: TurnShape,
+    /// A notice appended before the request.
+    pub lead_notice: Option<NoticeRole>,
+    /// SHA-256 of [`ModelRequest::encode`], and its length. All zero with a
+    /// length of 0 when the request had no encoding: the model was not asked,
+    /// `failures` is `[Unrenderable]`, and nothing is stored under the zero
+    /// digest.
+    pub request: Digest32,
+    pub request_len: u64,
+    /// The failed attempts before the reply (or before the run gave up).
+    pub failures: Vec<ModelFailureKind>,
+    pub reply: Option<ReplyRecord>,
+    /// A notice appended after the turn.
+    pub tail_notice: Option<NoticeRole>,
+    pub calls: Vec<CallRecord>,
+    /// Totals after this turn.
+    pub tokens_total: u64,
+    pub tool_calls_total: u32,
+    pub idle_turns: u32,
+}
+
+/// The one typed outcome of a run (C46). Each is a recorded reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopOutcome {
+    /// A `finish` was accepted: a claim by the model, not a verdict (C41 b,
+    /// C95 a).
+    Finished,
+    /// Turns without a call reached the limit (C42).
+    IdleLimit,
+    /// The turn budget is spent (C45, C48).
+    TurnLimit,
+    /// The token ceiling was reached (C50 b).
+    TokenCeiling,
+    /// The wall budget was spent and the bounded summary turn was made (C44 b).
+    TimeBudget,
+    /// The tool-call budget is spent.
+    ToolCallLimit,
+    /// The next call could pass the share of the window the plan allows (C103 a).
+    ContextWindow,
+    /// A cooperative cancel (C74).
+    Cancelled,
+    /// The model could not be reached or read (C47, C71).
+    ModelFailed(ModelFailureKind),
+}
+
+/// What the summary of a close is (C75 b: labelled, never passed off as a
+/// verdict).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SummaryLabel {
+    /// The `summary` of the accepted `finish`.
+    FinishClaim,
+    /// The last assistant text, kept beside a stop that is not a finish.
+    PartialLastText,
+    /// The text of the bounded summary turn.
+    TimeSummary,
+}
+
+/// The summary a close points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SummaryRecord {
+    pub label: SummaryLabel,
+    pub digest: Digest32,
+}
+
+/// Where in a turn a clock reading was taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputPoint {
+    TurnStart,
+    /// Before call `index` of the turn is made.
+    BeforeCall(u32),
+    /// After the wait before retry number `attempt` (1 for the first retry).
+    AfterWait(u32),
+}
+
+/// The five kinds of entry of the chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    /// First entry. `plan` is SHA-256 of the plan's encoding; `model` the
+    /// identity the model port gave; `window` the context window it reported
+    /// (C103 a: a run cannot open without one).
+    ///
+    /// ```text
+    /// 0x01 plan:digest model:digest window:u32 (>= 1)
+    /// ```
+    Open {
+        plan: Digest32,
+        model: Digest32,
+        window: u32,
+    },
+    /// A recorded input: the clock reading and the cancel flag the loop acted
+    /// on.
+    ///
+    /// ```text
+    /// 0x02 turn:u32 (>= 1) point elapsed_millis:u64 cancelled:bool
+    /// point = 0x01 turn_start | 0x02 before_call index:u32 | 0x03 after_wait attempt:u32
+    /// ```
+    Input {
+        turn: u32,
+        point: InputPoint,
+        elapsed_millis: u64,
+        cancelled: bool,
+    },
+    /// Minted before a call that has a side effect is made, so the chain
+    /// holds that the call was about to be made ahead of what it gave back.
+    /// A crash leaves that evidence only where the holder of the log writes
+    /// each entry out as it is minted. `args` is as in [`CallRecord`].
+    ///
+    /// ```text
+    /// 0x03 turn:u32 call:u32 executor:digest (not zero) dispatch args:digest
+    /// ```
+    Intent {
+        turn: u32,
+        call: u32,
+        executor: Digest32,
+        dispatch: Dispatch,
+        args: Digest32,
+    },
+    /// The turn receipt.
+    ///
+    /// ```text
+    /// 0x04 turn:u32 shape lead:opt-role request:digest request_len:u64
+    ///      failure_count:u32 (<= 16) failure:u8*  reply:opt-reply  tail:opt-role
+    ///      call_count:u32 (<= 32) call*  tokens_total:u64 tool_calls_total:u32 idle_turns:u32
+    /// shape = 0x01 normal | 0x02 summary     opt-role = 0x01 | 0x02 role
+    /// opt-reply = 0x01 | 0x02 digest len:u64 prompt:u32 completion:u32 stop:u8
+    /// call = id:digest name:digest args:digest disposition shown:digest
+    /// disposition = 0x01 refused reason
+    ///             | 0x02 gated kind:u8 dispatch
+    ///             | 0x03 ran dispatch executor:digest ended output:digest output_len:u64
+    ///             | 0x04 executor_failed dispatch executor:digest
+    ///             | 0x05 finished summary:digest
+    /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
+    ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
+    ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
+    /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
+    ///       | 0x05 tool_returned | 0x06 tool_failed
+    /// ```
+    Turn(TurnBody),
+    /// The one typed outcome, last in the chain.
+    ///
+    /// ```text
+    /// 0x05 outcome turns:u32 tool_calls:u32 tokens:u64 summary:(0x01 | 0x02 label:u8 digest)
+    /// outcome = 0x01 finished | 0x02 idle_limit | 0x03 turn_limit | 0x04 token_ceiling
+    ///         | 0x05 time_budget | 0x06 tool_call_limit | 0x07 context_window
+    ///         | 0x08 cancelled | 0x09 model_failed kind:u8
+    /// label = 0x01 finish_claim | 0x02 partial_last_text | 0x03 time_summary
+    /// ```
+    Close {
+        outcome: LoopOutcome,
+        turns: u32,
+        tool_calls: u32,
+        tokens: u64,
+        summary: Option<SummaryRecord>,
+    },
+}
+
+/// One entry of the chain, before it is sealed. `prev` and `seq` are filled
+/// in by the log, never by a caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopEntryBody {
+    pub prev: Digest32,
+    pub seq: u64,
+    pub kind: EntryKind,
+}
+
+fn put_opt_role(out: &mut Vec<u8>, role: &Option<NoticeRole>) {
+    match role {
+        None => put_u8(out, 0x01),
+        Some(r) => {
+            put_u8(out, 0x02);
+            put_role(out, *r);
+        }
+    }
+}
+
+fn read_opt_role(r: &mut Reader<'_>) -> Result<Option<NoticeRole>, OmError> {
+    let (at, tag) = r.tag("optional role")?;
+    match tag {
+        0x01 => Ok(None),
+        0x02 => Ok(Some(read_role(r)?)),
+        other => Err(r.unknown_tag("optional role", at, other)),
+    }
+}
+
+fn put_ended(out: &mut Vec<u8>, ended: Ended) {
+    match ended {
+        Ended::Exited(code) => {
+            put_u8(out, 0x01);
+            out.extend_from_slice(&code.to_le_bytes());
+        }
+        Ended::Signaled => put_u8(out, 0x02),
+        Ended::TimedOut => put_u8(out, 0x03),
+        Ended::OutputLimit => put_u8(out, 0x04),
+        Ended::ToolReturned => put_u8(out, 0x05),
+        Ended::ToolFailed => put_u8(out, 0x06),
+    }
+}
+
+fn read_ended(r: &mut Reader<'_>) -> Result<Ended, OmError> {
+    let (at, tag) = r.tag("ended")?;
+    Ok(match tag {
+        0x01 => Ended::Exited(r.i32("exit code")?),
+        0x02 => Ended::Signaled,
+        0x03 => Ended::TimedOut,
+        0x04 => Ended::OutputLimit,
+        0x05 => Ended::ToolReturned,
+        0x06 => Ended::ToolFailed,
+        other => return Err(r.unknown_tag("ended", at, other)),
+    })
+}
+
+fn put_gate_kind(out: &mut Vec<u8>, kind: RefusalKind) {
+    put_u8(
+        out,
+        match kind {
+            RefusalKind::NoGrant => 0x01,
+            RefusalKind::GrantExhausted => 0x02,
+            RefusalKind::ExecutorNotAttached => 0x03,
+            RefusalKind::ToolNotOffered => 0x04,
+            RefusalKind::ExecutorFailed => 0x05,
+        },
+    );
+}
+
+fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
+    match reason {
+        CallRefusal::UnknownTool => put_u8(out, 0x01),
+        CallRefusal::ArgsMalformed(f) => {
+            put_u8(out, 0x02);
+            put_u8(
+                out,
+                match f {
+                    ArgFault::NotJson => 0x01,
+                    ArgFault::NotObject => 0x02,
+                    ArgFault::DuplicateName => 0x03,
+                },
+            );
+        }
+        CallRefusal::Schema { field, why } => {
+            put_u8(out, 0x03);
+            put_digest(out, field);
+            put_u8(
+                out,
+                match why {
+                    SchemaWhy::Missing => 0x01,
+                    SchemaWhy::Unknown => 0x02,
+                    SchemaWhy::WrongType => 0x03,
+                    SchemaWhy::OutOfRange => 0x04,
+                    SchemaWhy::TooLong => 0x05,
+                    SchemaWhy::NotText => 0x06,
+                },
+            );
+        }
+        CallRefusal::FinishBesideOthers => put_u8(out, 0x04),
+        CallRefusal::ReplyTruncated => put_u8(out, 0x05),
+        CallRefusal::CallBudget => put_u8(out, 0x06),
+        CallRefusal::ToolBudget => put_u8(out, 0x07),
+        CallRefusal::Denied { argument } => {
+            put_u8(out, 0x08);
+            out.extend_from_slice(&argument.to_le_bytes());
+        }
+        CallRefusal::Skipped(cause) => {
+            put_u8(out, 0x09);
+            put_u8(
+                out,
+                match cause {
+                    SkipCause::TimeUp => 0x01,
+                    SkipCause::Cancelled => 0x02,
+                    SkipCause::TokenCeiling => 0x03,
+                },
+            );
+        }
+    }
+}
+
+fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
+    let (at, tag) = r.tag("call refusal")?;
+    Ok(match tag {
+        0x01 => CallRefusal::UnknownTool,
+        0x02 => {
+            let (fat, f) = r.tag("argument fault")?;
+            CallRefusal::ArgsMalformed(match f {
+                0x01 => ArgFault::NotJson,
+                0x02 => ArgFault::NotObject,
+                0x03 => ArgFault::DuplicateName,
+                other => return Err(r.unknown_tag("argument fault", fat, other)),
+            })
+        }
+        0x03 => {
+            let field = r.digest("schema field")?;
+            let (wat, w) = r.tag("schema reason")?;
+            CallRefusal::Schema {
+                field,
+                why: match w {
+                    0x01 => SchemaWhy::Missing,
+                    0x02 => SchemaWhy::Unknown,
+                    0x03 => SchemaWhy::WrongType,
+                    0x04 => SchemaWhy::OutOfRange,
+                    0x05 => SchemaWhy::TooLong,
+                    0x06 => SchemaWhy::NotText,
+                    other => return Err(r.unknown_tag("schema reason", wat, other)),
+                },
+            }
+        }
+        0x04 => CallRefusal::FinishBesideOthers,
+        0x05 => CallRefusal::ReplyTruncated,
+        0x06 => CallRefusal::CallBudget,
+        0x07 => CallRefusal::ToolBudget,
+        0x08 => CallRefusal::Denied {
+            argument: r.u32("denied argument")?,
+        },
+        0x09 => {
+            let (cat, c) = r.tag("skip cause")?;
+            CallRefusal::Skipped(match c {
+                0x01 => SkipCause::TimeUp,
+                0x02 => SkipCause::Cancelled,
+                0x03 => SkipCause::TokenCeiling,
+                other => return Err(r.unknown_tag("skip cause", cat, other)),
+            })
+        }
+        other => return Err(r.unknown_tag("call refusal", at, other)),
+    })
+}
+
+fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
+    match d {
+        Disposition::Refused(reason) => {
+            put_u8(out, 0x01);
+            put_reason(out, reason);
+        }
+        Disposition::Gated { kind, dispatch } => {
+            put_u8(out, 0x02);
+            put_gate_kind(out, *kind);
+            put_dispatch(out, dispatch);
+        }
+        Disposition::Ran {
+            dispatch,
+            executor,
+            ended,
+            output,
+            output_len,
+        } => {
+            put_u8(out, 0x03);
+            put_dispatch(out, dispatch);
+            put_digest(out, executor);
+            put_ended(out, *ended);
+            put_digest(out, output);
+            out.extend_from_slice(&output_len.to_le_bytes());
+        }
+        Disposition::ExecutorFailed { dispatch, executor } => {
+            put_u8(out, 0x04);
+            put_dispatch(out, dispatch);
+            put_digest(out, executor);
+        }
+        Disposition::Finished { summary } => {
+            put_u8(out, 0x05);
+            put_digest(out, summary);
+        }
+    }
+}
+
+fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
+    let (at, tag) = r.tag("disposition")?;
+    Ok(match tag {
+        0x01 => Disposition::Refused(read_reason(r)?),
+        0x02 => {
+            let (kat, k) = r.tag("gate refusal")?;
+            let kind = match k {
+                0x01 => RefusalKind::NoGrant,
+                0x02 => RefusalKind::GrantExhausted,
+                0x03 => RefusalKind::ExecutorNotAttached,
+                0x04 => RefusalKind::ToolNotOffered,
+                other => return Err(r.unknown_tag("gate refusal", kat, other)),
+            };
+            Disposition::Gated {
+                kind,
+                dispatch: read_dispatch(r)?,
+            }
+        }
+        0x03 => {
+            let dispatch = read_dispatch(r)?;
+            let eat = r.at();
+            let executor = r.digest("executor identity")?;
+            if executor == Digest32::ZERO {
+                return Err(r.refuse_at(
+                    eat,
+                    "a call that reached an executor names none",
+                    "executor=0000000000000000",
+                ));
+            }
+            Disposition::Ran {
+                dispatch,
+                executor,
+                ended: read_ended(r)?,
+                output: r.digest("output digest")?,
+                output_len: r.u64("output length")?,
+            }
+        }
+        0x04 => {
+            let dispatch = read_dispatch(r)?;
+            let eat = r.at();
+            let executor = r.digest("executor identity")?;
+            if executor == Digest32::ZERO {
+                return Err(r.refuse_at(
+                    eat,
+                    "a call that reached an executor names none",
+                    "executor=0000000000000000",
+                ));
+            }
+            Disposition::ExecutorFailed { dispatch, executor }
+        }
+        0x05 => Disposition::Finished {
+            summary: r.digest("summary digest")?,
+        },
+        other => return Err(r.unknown_tag("disposition", at, other)),
+    })
+}
+
+fn put_summary(out: &mut Vec<u8>, s: &Option<SummaryRecord>) {
+    match s {
+        None => put_u8(out, 0x01),
+        Some(rec) => {
+            put_u8(out, 0x02);
+            put_u8(
+                out,
+                match rec.label {
+                    SummaryLabel::FinishClaim => 0x01,
+                    SummaryLabel::PartialLastText => 0x02,
+                    SummaryLabel::TimeSummary => 0x03,
+                },
+            );
+            put_digest(out, &rec.digest);
+        }
+    }
+}
+
+impl LoopEntryBody {
+    /// The canonical encoding (the `entry` production in the module docs).
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(ENTRY_MAGIC);
+        out.extend_from_slice(&ENTRY_VERSION.to_le_bytes());
+        put_digest(&mut out, &self.prev);
+        out.extend_from_slice(&self.seq.to_le_bytes());
+        match &self.kind {
+            EntryKind::Open {
+                plan,
+                model,
+                window,
+            } => {
+                put_u8(&mut out, 0x01);
+                put_digest(&mut out, plan);
+                put_digest(&mut out, model);
+                out.extend_from_slice(&window.to_le_bytes());
+            }
+            EntryKind::Input {
+                turn,
+                point,
+                elapsed_millis,
+                cancelled,
+            } => {
+                put_u8(&mut out, 0x02);
+                out.extend_from_slice(&turn.to_le_bytes());
+                match point {
+                    InputPoint::TurnStart => put_u8(&mut out, 0x01),
+                    InputPoint::BeforeCall(i) => {
+                        put_u8(&mut out, 0x02);
+                        out.extend_from_slice(&i.to_le_bytes());
+                    }
+                    InputPoint::AfterWait(a) => {
+                        put_u8(&mut out, 0x03);
+                        out.extend_from_slice(&a.to_le_bytes());
+                    }
+                }
+                out.extend_from_slice(&elapsed_millis.to_le_bytes());
+                put_bool(&mut out, *cancelled);
+            }
+            EntryKind::Intent {
+                turn,
+                call,
+                executor,
+                dispatch,
+                args,
+            } => {
+                put_u8(&mut out, 0x03);
+                out.extend_from_slice(&turn.to_le_bytes());
+                out.extend_from_slice(&call.to_le_bytes());
+                put_digest(&mut out, executor);
+                put_dispatch(&mut out, dispatch);
+                put_digest(&mut out, args);
+            }
+            EntryKind::Turn(t) => {
+                put_u8(&mut out, 0x04);
+                out.extend_from_slice(&t.turn.to_le_bytes());
+                put_u8(
+                    &mut out,
+                    match t.shape {
+                        TurnShape::Normal => 0x01,
+                        TurnShape::Summary => 0x02,
+                    },
+                );
+                put_opt_role(&mut out, &t.lead_notice);
+                put_digest(&mut out, &t.request);
+                out.extend_from_slice(&t.request_len.to_le_bytes());
+                put_u32(&mut out, t.failures.len());
+                for f in &t.failures {
+                    put_u8(&mut out, f.tag());
+                }
+                match &t.reply {
+                    None => put_u8(&mut out, 0x01),
+                    Some(rep) => {
+                        put_u8(&mut out, 0x02);
+                        put_digest(&mut out, &rep.digest);
+                        out.extend_from_slice(&rep.len.to_le_bytes());
+                        out.extend_from_slice(&rep.usage.prompt_tokens.to_le_bytes());
+                        out.extend_from_slice(&rep.usage.completion_tokens.to_le_bytes());
+                        put_u8(&mut out, stop_tag(rep.stop));
+                    }
+                }
+                put_opt_role(&mut out, &t.tail_notice);
+                put_u32(&mut out, t.calls.len());
+                for c in &t.calls {
+                    put_digest(&mut out, &c.id);
+                    put_digest(&mut out, &c.name);
+                    put_digest(&mut out, &c.args);
+                    put_disposition(&mut out, &c.disposition);
+                    put_digest(&mut out, &c.shown);
+                }
+                out.extend_from_slice(&t.tokens_total.to_le_bytes());
+                out.extend_from_slice(&t.tool_calls_total.to_le_bytes());
+                out.extend_from_slice(&t.idle_turns.to_le_bytes());
+            }
+            EntryKind::Close {
+                outcome,
+                turns,
+                tool_calls,
+                tokens,
+                summary,
+            } => {
+                put_u8(&mut out, 0x05);
+                match outcome {
+                    LoopOutcome::Finished => put_u8(&mut out, 0x01),
+                    LoopOutcome::IdleLimit => put_u8(&mut out, 0x02),
+                    LoopOutcome::TurnLimit => put_u8(&mut out, 0x03),
+                    LoopOutcome::TokenCeiling => put_u8(&mut out, 0x04),
+                    LoopOutcome::TimeBudget => put_u8(&mut out, 0x05),
+                    LoopOutcome::ToolCallLimit => put_u8(&mut out, 0x06),
+                    LoopOutcome::ContextWindow => put_u8(&mut out, 0x07),
+                    LoopOutcome::Cancelled => put_u8(&mut out, 0x08),
+                    LoopOutcome::ModelFailed(kind) => {
+                        put_u8(&mut out, 0x09);
+                        put_u8(&mut out, kind.tag());
+                    }
+                }
+                out.extend_from_slice(&turns.to_le_bytes());
+                out.extend_from_slice(&tool_calls.to_le_bytes());
+                out.extend_from_slice(&tokens.to_le_bytes());
+                put_summary(&mut out, summary);
+            }
+        }
+        out
+    }
+
+    /// Reads an entry back. `base` is the offset of `bytes[0]` in the stream
+    /// that holds it, added to every offset a refusal reports.
+    pub fn decode(bytes: &[u8], base: usize) -> Result<LoopEntryBody, OmError> {
+        let mut r = Reader::for_site(bytes, base, "harness.loop.decode");
+        r.header(ENTRY_MAGIC, ENTRY_VERSION, "loop entry")?;
+        let prev = r.digest("previous entry digest")?;
+        let seq = r.u64("sequence number")?;
+        let (kat, kind_tag) = r.tag("entry kind")?;
+        let kind = match kind_tag {
+            0x01 => {
+                let plan = r.digest("plan digest")?;
+                let model = r.digest("model identity")?;
+                let wat = r.at();
+                let window = r.u32("context window")?;
+                if window == 0 {
+                    return Err(r.refuse_at(wat, "the context window is 0", "window=0"));
+                }
+                EntryKind::Open {
+                    plan,
+                    model,
+                    window,
+                }
+            }
+            0x02 => {
+                let tat = r.at();
+                let turn = r.u32("turn")?;
+                if turn == 0 {
+                    return Err(r.refuse_at(tat, "an input names turn 0", "turn=0"));
+                }
+                let (pat, ptag) = r.tag("input point")?;
+                let point = match ptag {
+                    0x01 => InputPoint::TurnStart,
+                    0x02 => InputPoint::BeforeCall(r.u32("call index")?),
+                    0x03 => InputPoint::AfterWait(r.u32("retry attempt")?),
+                    other => return Err(r.unknown_tag("input point", pat, other)),
+                };
+                EntryKind::Input {
+                    turn,
+                    point,
+                    elapsed_millis: r.u64("elapsed milliseconds")?,
+                    cancelled: r.bool_("cancelled")?,
+                }
+            }
+            0x03 => {
+                let turn = r.u32("turn")?;
+                let call = r.u32("call")?;
+                let eat = r.at();
+                let executor = r.digest("executor identity")?;
+                if executor == Digest32::ZERO {
+                    return Err(r.refuse_at(
+                        eat,
+                        "an intent names no executor",
+                        "executor=0000000000000000",
+                    ));
+                }
+                EntryKind::Intent {
+                    turn,
+                    call,
+                    executor,
+                    dispatch: read_dispatch(&mut r)?,
+                    args: r.digest("arguments digest")?,
+                }
+            }
+            0x04 => {
+                let tat = r.at();
+                let turn = r.u32("turn")?;
+                if turn == 0 {
+                    return Err(r.refuse_at(tat, "a turn receipt names turn 0", "turn=0"));
+                }
+                let (sat, stag) = r.tag("turn shape")?;
+                let shape = match stag {
+                    0x01 => TurnShape::Normal,
+                    0x02 => TurnShape::Summary,
+                    other => return Err(r.unknown_tag("turn shape", sat, other)),
+                };
+                let lead_notice = read_opt_role(&mut r)?;
+                let request = r.digest("request digest")?;
+                let request_len = r.u64("request length")?;
+                let fc = r.count("failures", MAX_RECORDED_FAILURES)?;
+                let mut failures = Vec::with_capacity(fc);
+                for _ in 0..fc {
+                    let (fat, f) = r.tag("failure kind")?;
+                    failures.push(
+                        ModelFailureKind::from_tag(f)
+                            .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
+                    );
+                }
+                let (rat, rtag) = r.tag("reply record")?;
+                let reply = match rtag {
+                    0x01 => None,
+                    0x02 => {
+                        let digest = r.digest("reply digest")?;
+                        let len = r.u64("reply length")?;
+                        let usage = Usage {
+                            prompt_tokens: r.u32("prompt tokens")?,
+                            completion_tokens: r.u32("completion tokens")?,
+                        };
+                        let (sat, s) = r.tag("stop reason")?;
+                        let stop = match s {
+                            0x01 => StopReason::Stop,
+                            0x02 => StopReason::ToolCalls,
+                            0x03 => StopReason::Length,
+                            0x04 => StopReason::Filtered,
+                            0x05 => StopReason::Other,
+                            other => return Err(r.unknown_tag("stop reason", sat, other)),
+                        };
+                        Some(ReplyRecord {
+                            digest,
+                            len,
+                            usage,
+                            stop,
+                        })
+                    }
+                    other => return Err(r.unknown_tag("reply record", rat, other)),
+                };
+                let tail_notice = read_opt_role(&mut r)?;
+                let cc = r.count("calls", MAX_TURN_CALLS)?;
+                let mut calls = Vec::with_capacity(cc);
+                for _ in 0..cc {
+                    calls.push(CallRecord {
+                        id: r.digest("call id digest")?,
+                        name: r.digest("call name digest")?,
+                        args: r.digest("call arguments digest")?,
+                        disposition: read_disposition(&mut r)?,
+                        shown: r.digest("shown digest")?,
+                    });
+                }
+                EntryKind::Turn(TurnBody {
+                    turn,
+                    shape,
+                    lead_notice,
+                    request,
+                    request_len,
+                    failures,
+                    reply,
+                    tail_notice,
+                    calls,
+                    tokens_total: r.u64("tokens total")?,
+                    tool_calls_total: r.u32("tool calls total")?,
+                    idle_turns: r.u32("idle turns")?,
+                })
+            }
+            0x05 => {
+                let (oat, otag) = r.tag("outcome")?;
+                let outcome = match otag {
+                    0x01 => LoopOutcome::Finished,
+                    0x02 => LoopOutcome::IdleLimit,
+                    0x03 => LoopOutcome::TurnLimit,
+                    0x04 => LoopOutcome::TokenCeiling,
+                    0x05 => LoopOutcome::TimeBudget,
+                    0x06 => LoopOutcome::ToolCallLimit,
+                    0x07 => LoopOutcome::ContextWindow,
+                    0x08 => LoopOutcome::Cancelled,
+                    0x09 => {
+                        let (fat, f) = r.tag("failure kind")?;
+                        LoopOutcome::ModelFailed(
+                            ModelFailureKind::from_tag(f)
+                                .ok_or_else(|| r.unknown_tag("failure kind", fat, f))?,
+                        )
+                    }
+                    other => return Err(r.unknown_tag("outcome", oat, other)),
+                };
+                let turns = r.u32("turns")?;
+                let tool_calls = r.u32("tool calls")?;
+                let tokens = r.u64("tokens")?;
+                let (sat, stag) = r.tag("summary")?;
+                let summary = match stag {
+                    0x01 => None,
+                    0x02 => {
+                        let (lat, l) = r.tag("summary label")?;
+                        let label = match l {
+                            0x01 => SummaryLabel::FinishClaim,
+                            0x02 => SummaryLabel::PartialLastText,
+                            0x03 => SummaryLabel::TimeSummary,
+                            other => return Err(r.unknown_tag("summary label", lat, other)),
+                        };
+                        Some(SummaryRecord {
+                            label,
+                            digest: r.digest("summary digest")?,
+                        })
+                    }
+                    other => return Err(r.unknown_tag("summary", sat, other)),
+                };
+                EntryKind::Close {
+                    outcome,
+                    turns,
+                    tool_calls,
+                    tokens,
+                    summary,
+                }
+            }
+            other => return Err(r.unknown_tag("entry kind", kat, other)),
+        };
+        r.finish("loop entry")?;
+        Ok(LoopEntryBody { prev, seq, kind })
+    }
+}
+
+/// A dispatch of a call the loop hands to an executor, bound by digest. Kept
+/// here so both the loop and its replay build it one way.
+pub fn tool_dispatch(
+    tool: ToolId,
+    args: Digest32,
+    args_len: u64,
+    grant: Option<GrantUse>,
+) -> Dispatch {
+    Dispatch::Tool {
+        tool,
+        args,
+        args_len,
+        grant,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(n: u8) -> Digest32 {
+        Digest32([n; 32])
+    }
+
+    fn message(e: OmError) -> String {
+        match e {
+            OmError::Refused(text) => text,
+            other => panic!("not a refusal: {other}"),
+        }
+    }
+
+    fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
+        ParamDecl {
+            name: name.as_bytes().to_vec(),
+            ty,
+            description: b"a parameter".to_vec(),
+            required,
+        }
+    }
+
+    fn offer(name: &str, params: Vec<ParamDecl>) -> ToolOffer {
+        ToolOffer {
+            name: name.as_bytes().to_vec(),
+            description: b"a tool".to_vec(),
+            params,
+        }
+    }
+
+    fn tool_id() -> ToolId {
+        ToolId {
+            name: d(1),
+            schema: d(2),
+        }
+    }
+
+    fn parts() -> LoopPlanParts {
+        LoopPlanParts {
+            system: b"system".to_vec(),
+            task: b"task".to_vec(),
+            tools: vec![
+                ToolDecl {
+                    offer: offer(
+                        "finish",
+                        vec![param("summary", ParamType::Str { max_bytes: 100 }, false)],
+                    ),
+                    target: ToolTarget::Finish,
+                },
+                ToolDecl {
+                    offer: offer(
+                        "remote",
+                        vec![
+                            param("flag", ParamType::Bool, false),
+                            param("n", ParamType::Int { lo: -5, hi: 5 }, true),
+                            param("q", ParamType::Str { max_bytes: 10 }, true),
+                        ],
+                    ),
+                    target: ToolTarget::Tool(tool_id()),
+                },
+                ToolDecl {
+                    offer: offer("run", vec![]),
+                    target: ToolTarget::Process(ProcessTool {
+                        program: b"/bin/echo".to_vec(),
+                        fixed_args: vec![b"a".to_vec(), b"b".to_vec()],
+                        confinement: Confinement::DenyArguments(vec![
+                            b"x".to_vec(),
+                            b"yy".to_vec(),
+                        ]),
+                        max_calls: 3,
+                        wall_millis: 1000,
+                        max_output_bytes: 4096,
+                    }),
+                },
+                ToolDecl {
+                    offer: offer("plain", vec![]),
+                    target: ToolTarget::Process(ProcessTool {
+                        program: b"/bin/cat".to_vec(),
+                        fixed_args: vec![],
+                        confinement: Confinement::Unconfined,
+                        max_calls: 1,
+                        wall_millis: 1,
+                        max_output_bytes: 1,
+                    }),
+                },
+            ],
+            sampling: Sampling {
+                temperature_milli: 200,
+                top_p_milli: 950,
+                max_output_tokens: 512,
+                seed: Some(7),
+            },
+            budget: LoopBudget {
+                max_turns: 10,
+                max_tool_calls: 20,
+                tokens: TokenCeiling::Limit(1000),
+                wall_millis: 5000,
+                warn_remaining_millis: 1000,
+                summary_max_tokens: 64,
+                idle_turn_limit: 3,
+                repeat_limit: 3,
+                model_call_wall_millis: 2000,
+                window_stop_permille: 900,
+            },
+            retry: RetryPolicy {
+                max_attempts: 3,
+                first_wait_millis: 10,
+                max_wait_millis: 100,
+            },
+            texts: LoopTexts {
+                time_warning: b"w".to_vec(),
+                time_up: b"u".to_vec(),
+                idle_continue: b"i".to_vec(),
+                repeat_warning: b"r".to_vec(),
+                truncated: b"t".to_vec(),
+            },
+            notices: vec![
+                NoticeRule {
+                    when: NoticeWhen::TurnsRemaining(2),
+                    text: b"two left".to_vec(),
+                },
+                NoticeRule {
+                    when: NoticeWhen::TurnsUsedPermille(500),
+                    text: b"half".to_vec(),
+                },
+            ],
+            result_clip_bytes: 1024,
+            capabilities: CapabilitySet::new(vec![Capability {
+                executor: d(3),
+                tool: tool_id(),
+                max_calls: 2,
+                max_wall_millis: 100,
+                max_output_bytes: 100,
+            }])
+            .unwrap(),
+        }
+    }
+
+    /// Every truncation is refused, every flipped bit is refused or decodes to
+    /// a value whose canonical encoding is exactly the flipped bytes (so the
+    /// encoding has one form), and trailing bytes are refused.
+    fn hostile<T: PartialEq + std::fmt::Debug>(
+        bytes: &[u8],
+        decode: impl Fn(&[u8]) -> Result<T, OmError>,
+        encode: impl Fn(&T) -> Vec<u8>,
+    ) {
+        for len in 0..bytes.len() {
+            assert!(decode(&bytes[..len]).is_err(), "cut to {len} accepted");
+        }
+        let mut longer = bytes.to_vec();
+        longer.push(0);
+        assert!(decode(&longer).is_err(), "a trailing byte was accepted");
+        for bit in 0..bytes.len() * 8 {
+            let mut bad = bytes.to_vec();
+            bad[bit / 8] ^= 1 << (bit % 8);
+            if let Ok(value) = decode(&bad) {
+                assert_eq!(
+                    encode(&value),
+                    bad,
+                    "a flip of bit {bit} decoded to a value with another encoding"
+                );
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- the plan
+
+    #[test]
+    fn a_plan_round_trips_and_is_canonical() {
+        let plan = LoopPlan::new(parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[..12], b"om-loop-plan");
+        assert_eq!(&bytes[12..14], &[1, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(plan.tool(b"remote").unwrap().0, 1);
+        assert!(plan.tool(b"missing").is_none());
+    }
+
+    #[test]
+    fn a_plan_that_is_cut_or_flipped_is_refused_or_has_one_form() {
+        let bytes = LoopPlan::new(parts()).unwrap().encode();
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+    }
+
+    #[test]
+    fn a_plan_with_another_magic_or_version_is_refused_with_its_offset() {
+        let mut bytes = LoopPlan::new(parts()).unwrap().encode();
+        bytes[0] = b'X';
+        let e = message(LoopPlan::decode(&bytes).unwrap_err());
+        assert!(
+            e.starts_with("harness.loop.decode:") && e.contains("offset=0"),
+            "{e}"
+        );
+        let mut bytes = LoopPlan::new(parts()).unwrap().encode();
+        bytes[12] = 9;
+        let e = message(LoopPlan::decode(&bytes).unwrap_err());
+        assert!(e.contains("version") && e.contains("offset=12"), "{e}");
+    }
+
+    #[test]
+    fn every_rule_of_a_plan_is_refused_naming_the_field() {
+        type Edit = fn(&mut LoopPlanParts);
+        let cases: Vec<(&str, Edit, &str)> = vec![
+            (
+                "a huge system text",
+                |p| p.system = vec![b'a'; MAX_PLAN_TEXT_BYTES + 1],
+                "a plan text is too long or not UTF-8",
+            ),
+            (
+                "a task that is not UTF-8",
+                |p| p.task = vec![0xff],
+                "field=task",
+            ),
+            (
+                "no tools",
+                |p| p.tools.clear(),
+                "the number of tools is outside 1 ..= 64",
+            ),
+            (
+                "two finishes",
+                |p| {
+                    let mut again = p.tools[0].clone();
+                    again.offer.name = b"finish2".to_vec();
+                    p.tools.push(again);
+                },
+                "exactly one finish tool",
+            ),
+            (
+                "no finish",
+                |p| {
+                    p.tools.remove(0);
+                },
+                "exactly one finish tool",
+            ),
+            (
+                "two tools of one name",
+                |p| p.tools[3].offer.name = b"run".to_vec(),
+                "two tools have one name",
+            ),
+            (
+                "a tool name with a space",
+                |p| p.tools[3].offer.name = b"a b".to_vec(),
+                "a tool name is not 1 to 64 bytes",
+            ),
+            (
+                "an empty tool name",
+                |p| p.tools[3].offer.name = Vec::new(),
+                "a tool name is not 1 to 64 bytes",
+            ),
+            (
+                "a long tool description",
+                |p| p.tools[3].offer.description = vec![b'a'; MAX_TOOL_DESCRIPTION_BYTES + 1],
+                "a tool description is too long or not UTF-8",
+            ),
+            (
+                "parameters not ascending",
+                |p| p.tools[1].offer.params.swap(0, 2),
+                "ascending",
+            ),
+            (
+                "a finish with a second parameter",
+                |p| {
+                    p.tools[0]
+                        .offer
+                        .params
+                        .push(param("zz", ParamType::Bool, false))
+                },
+                "the finish tool takes at most",
+            ),
+            (
+                "a required finish summary",
+                |p| p.tools[0].offer.params[0].required = true,
+                "the finish tool takes at most",
+            ),
+            (
+                "an optional process parameter",
+                |p| {
+                    p.tools[2]
+                        .offer
+                        .params
+                        .push(param("arg", ParamType::Bool, false))
+                },
+                "a process tool has an optional parameter",
+            ),
+            (
+                "a relative program",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.program = b"echo".to_vec()
+                    }
+                },
+                "not an absolute path",
+            ),
+            (
+                "an empty deny list",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.confinement = Confinement::DenyArguments(vec![])
+                    }
+                },
+                "a deny list is empty",
+            ),
+            (
+                "an empty deny entry",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.confinement = Confinement::DenyArguments(vec![vec![]])
+                    }
+                },
+                "a deny list is empty",
+            ),
+            (
+                "zero tool max calls",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.max_calls = 0
+                    }
+                },
+                "max_calls is outside",
+            ),
+            (
+                "zero tool wall",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.wall_millis = 0
+                    }
+                },
+                "wall budget is outside",
+            ),
+            (
+                "zero tool output bound",
+                |p| {
+                    if let ToolTarget::Process(t) = &mut p.tools[2].target {
+                        t.max_output_bytes = 0
+                    }
+                },
+                "output bound is outside",
+            ),
+            (
+                "a temperature of 3",
+                |p| p.sampling.temperature_milli = 3000,
+                "sampling is outside its ranges",
+            ),
+            (
+                "a top_p of 0",
+                |p| p.sampling.top_p_milli = 0,
+                "sampling is outside its ranges",
+            ),
+            (
+                "no output tokens",
+                |p| p.sampling.max_output_tokens = 0,
+                "sampling is outside its ranges",
+            ),
+            (
+                "zero turns",
+                |p| p.budget.max_turns = 0,
+                "max_turns is outside",
+            ),
+            (
+                "zero tool calls",
+                |p| p.budget.max_tool_calls = 0,
+                "max_tool_calls is outside",
+            ),
+            (
+                "a token ceiling of zero",
+                |p| p.budget.tokens = TokenCeiling::Limit(0),
+                "a token ceiling of 0",
+            ),
+            (
+                "zero wall",
+                |p| p.budget.wall_millis = 0,
+                "wall_millis is outside",
+            ),
+            (
+                "a warning outside the wall",
+                |p| p.budget.warn_remaining_millis = 5000,
+                "warning point",
+            ),
+            (
+                "zero summary tokens",
+                |p| p.budget.summary_max_tokens = 0,
+                "summary_max_tokens",
+            ),
+            (
+                "zero idle limit",
+                |p| p.budget.idle_turn_limit = 0,
+                "idle_turn_limit",
+            ),
+            (
+                "a repeat limit of 1",
+                |p| p.budget.repeat_limit = 1,
+                "repeat_limit",
+            ),
+            (
+                "zero model wall",
+                |p| p.budget.model_call_wall_millis = 0,
+                "model_call_wall_millis",
+            ),
+            (
+                "zero window share",
+                |p| p.budget.window_stop_permille = 0,
+                "window_stop_permille",
+            ),
+            (
+                "a window share past 1000",
+                |p| p.budget.window_stop_permille = 1001,
+                "window_stop_permille",
+            ),
+            (
+                "zero attempts",
+                |p| p.retry.max_attempts = 0,
+                "the retry policy",
+            ),
+            (
+                "too many attempts",
+                |p| p.retry.max_attempts = 17,
+                "the retry policy",
+            ),
+            (
+                "a max wait below the first",
+                |p| p.retry.max_wait_millis = 1,
+                "the retry policy",
+            ),
+            (
+                "an empty wording",
+                |p| p.texts.truncated = Vec::new(),
+                "field=truncated",
+            ),
+            (
+                "a wording that is not UTF-8",
+                |p| p.texts.time_up = vec![0xc0],
+                "field=time_up",
+            ),
+            (
+                "too many notices",
+                |p| {
+                    p.notices = (0..17)
+                        .map(|_| NoticeRule {
+                            when: NoticeWhen::TurnsRemaining(1),
+                            text: b"n".to_vec(),
+                        })
+                        .collect()
+                },
+                "more scheduled notices",
+            ),
+            (
+                "a notice due at 0 turns",
+                |p| p.notices[0].when = NoticeWhen::TurnsRemaining(0),
+                "a scheduled notice has an unusable condition",
+            ),
+            (
+                "a notice due at 0 permille",
+                |p| p.notices[1].when = NoticeWhen::TurnsUsedPermille(0),
+                "a scheduled notice has an unusable condition",
+            ),
+            (
+                "a notice with no words",
+                |p| p.notices[1].text = Vec::new(),
+                "a scheduled notice has an unusable condition",
+            ),
+            (
+                "a clip below 256",
+                |p| p.result_clip_bytes = 255,
+                "the result clip",
+            ),
+            (
+                "a clip above 4 MiB",
+                |p| p.result_clip_bytes = MAX_RESULT_CLIP_BYTES + 1,
+                "the result clip",
+            ),
+        ];
+        for (name, edit, expect) in cases {
+            let mut p = parts();
+            edit(&mut p);
+            let e = message(LoopPlan::new(p).expect_err(name));
+            assert!(e.starts_with("harness.loop:"), "{name}: {e}");
+            assert!(e.contains(expect), "{name}: {e}");
+        }
+        // The edges of the allowed ranges are accepted.
+        let mut p = parts();
+        p.result_clip_bytes = MIN_RESULT_CLIP_BYTES;
+        p.budget.window_stop_permille = 1000;
+        p.budget.repeat_limit = 2;
+        p.sampling.top_p_milli = 1;
+        assert!(LoopPlan::new(p).is_ok());
+    }
+
+    #[test]
+    fn a_decoded_plan_obeys_the_rules_of_a_built_one() {
+        // A plan whose bytes break a rule is refused by decode, not only by
+        // `new`: encode an unchecked variant by hand-editing a valid one.
+        let bytes = LoopPlan::new(parts()).unwrap().encode();
+        // The window share is the last u16 of the budget; set it to 0.
+        let mut bad = bytes.clone();
+        let at = bytes
+            .windows(2)
+            .rposition(|w| w == 900u16.to_le_bytes())
+            .unwrap();
+        bad[at..at + 2].copy_from_slice(&0u16.to_le_bytes());
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(e.contains("window_stop_permille"), "{e}");
+
+        // A process tool's parameter, required in the built plan, made
+        // optional in the bytes: the `required` byte follows the parameter's
+        // description.
+        let mut p = parts();
+        p.tools[2]
+            .offer
+            .params
+            .push(param("onlyone", ParamType::Bool, true));
+        let bytes = LoopPlan::new(p).unwrap().encode();
+        assert!(LoopPlan::decode(&bytes).is_ok());
+        let name = bytes.windows(7).position(|w| w == b"onlyone").unwrap();
+        let described = name
+            + bytes[name..]
+                .windows(11)
+                .position(|w| w == b"a parameter")
+                .unwrap();
+        let required = described + 11;
+        assert_eq!(bytes[required], 1);
+        let mut bad = bytes.clone();
+        bad[required] = 0;
+        let e = message(LoopPlan::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("a process tool has an optional parameter") && e.contains("onlyone"),
+            "{e}"
+        );
+    }
+
+    // ---------------------------------------------------------- the request
+
+    fn request() -> ModelRequest {
+        ModelRequest {
+            messages: vec![
+                Message::System(b"sys".to_vec()),
+                Message::User(b"task".to_vec()),
+                Message::Notice {
+                    role: NoticeRole::TimeWarning,
+                    text: b"w".to_vec(),
+                },
+                Message::Notice {
+                    role: NoticeRole::Schedule(7),
+                    text: b"s".to_vec(),
+                },
+                Message::Assistant {
+                    text: b"calling".to_vec(),
+                    calls: vec![CallRef {
+                        id: b"c1".to_vec(),
+                        name: b"remote".to_vec(),
+                        raw_arguments: b"{\"q\":\"x\"}".to_vec(),
+                    }],
+                },
+                Message::ToolResult {
+                    call_id: b"c1".to_vec(),
+                    text: b"result".to_vec(),
+                },
+                Message::Notice {
+                    role: NoticeRole::IdleContinue,
+                    text: b"i".to_vec(),
+                },
+                Message::Notice {
+                    role: NoticeRole::RepeatWarning,
+                    text: b"r".to_vec(),
+                },
+                Message::Notice {
+                    role: NoticeRole::Truncated,
+                    text: b"t".to_vec(),
+                },
+                Message::Notice {
+                    role: NoticeRole::TimeUp,
+                    text: b"u".to_vec(),
+                },
+            ],
+            tools: vec![offer(
+                "remote",
+                vec![param("q", ParamType::Str { max_bytes: 5 }, true)],
+            )],
+            sampling: parts().sampling,
+        }
+    }
+
+    #[test]
+    fn a_request_round_trips_and_is_canonical() {
+        let q = request();
+        let bytes = q.encode().unwrap();
+        assert_eq!(&bytes[..15], b"om-loop-request");
+        assert_eq!(ModelRequest::decode(&bytes).unwrap(), q);
+        assert_eq!(
+            ModelRequest::decode(&bytes).unwrap().encode().unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn a_request_that_is_cut_or_flipped_is_refused_or_has_one_form() {
+        let bytes = request().encode().unwrap();
+        hostile(&bytes, ModelRequest::decode, |q| q.encode().unwrap());
+    }
+
+    #[test]
+    fn a_request_the_decoder_would_refuse_is_refused_by_encode() {
+        let mut q = request();
+        q.messages.clear();
+        let e = message(q.encode().unwrap_err());
+        assert!(
+            e.contains("the number of messages is outside 1 ..= 65536"),
+            "{e}"
+        );
+        let mut q = request();
+        q.messages[0] = Message::System(vec![0; MAX_MESSAGE_BYTES + 1]);
+        assert!(
+            message(q.encode().unwrap_err()).contains("a message text is longer than the limit")
+        );
+        let mut q = request();
+        q.messages[4] = Message::Assistant {
+            text: Vec::new(),
+            calls: vec![
+                CallRef {
+                    id: vec![],
+                    name: vec![],
+                    raw_arguments: vec![]
+                };
+                MAX_MESSAGE_CALLS + 1
+            ],
+        };
+        assert!(message(q.encode().unwrap_err()).contains("more calls than the limit"));
+        let mut q = request();
+        q.tools = vec![offer("bad name", vec![])];
+        assert!(message(q.encode().unwrap_err()).contains("a tool name is not 1 to 64 bytes"));
+    }
+
+    #[test]
+    fn a_notice_is_a_span_of_kind_span_and_each_message_has_its_kind() {
+        let kinds: Vec<SpanKind> = request().messages.iter().map(|m| m.kind()).collect();
+        assert_eq!(kinds[0], SpanKind::System);
+        assert_eq!(kinds[1], SpanKind::UserTurn);
+        assert_eq!(kinds[2], SpanKind::Span);
+        assert_eq!(kinds[4], SpanKind::AssistantTurn);
+        assert_eq!(kinds[5], SpanKind::ToolResult);
+    }
+
+    #[test]
+    fn a_roles_words_under_another_role_are_another_message() {
+        let a = Message::Notice {
+            role: NoticeRole::TimeWarning,
+            text: b"same".to_vec(),
+        };
+        let b = Message::Notice {
+            role: NoticeRole::TimeUp,
+            text: b"same".to_vec(),
+        };
+        assert_ne!(a, b);
+        let one = ModelRequest {
+            messages: vec![a],
+            tools: vec![],
+            sampling: parts().sampling,
+        };
+        let two = ModelRequest {
+            messages: vec![b],
+            tools: vec![],
+            sampling: parts().sampling,
+        };
+        assert_ne!(one.encode().unwrap(), two.encode().unwrap());
+    }
+
+    // ------------------------------------------------------------ the reply
+
+    fn reply() -> ModelReply {
+        ModelReply {
+            text: b"text".to_vec(),
+            calls: vec![
+                NativeCall {
+                    call: CallRef {
+                        id: b"c1".to_vec(),
+                        name: b"remote".to_vec(),
+                        raw_arguments: b"{\"flag\":true,\"n\":3,\"q\":\"x\",\"z\":null}".to_vec(),
+                    },
+                    args: CallArgs::Parsed {
+                        values: vec![
+                            (b"flag".to_vec(), ArgValue::Bool(true)),
+                            (b"n".to_vec(), ArgValue::Int(-3)),
+                            (b"q".to_vec(), ArgValue::Str(b"x".to_vec())),
+                            (b"z".to_vec(), ArgValue::Null),
+                            (b"zz".to_vec(), ArgValue::Other(OtherKind::Number)),
+                            (b"zzz".to_vec(), ArgValue::Other(OtherKind::Array)),
+                            (b"zzzz".to_vec(), ArgValue::Other(OtherKind::Object)),
+                        ],
+                        forward: b"{\"flag\":true}".to_vec(),
+                    },
+                },
+                NativeCall {
+                    call: CallRef {
+                        id: b"c2".to_vec(),
+                        name: b"x".to_vec(),
+                        raw_arguments: b"{{".to_vec(),
+                    },
+                    args: CallArgs::Malformed(ArgFault::NotJson),
+                },
+            ],
+            stop: StopReason::ToolCalls,
+            truncated: false,
+            usage: Usage {
+                prompt_tokens: 100,
+                completion_tokens: 20,
+            },
+            raw: b"{\"choices\":[]}".to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_reply_round_trips_and_is_canonical() {
+        let p = reply();
+        let bytes = p.encode().unwrap();
+        assert_eq!(&bytes[..13], b"om-loop-reply");
+        assert_eq!(ModelReply::decode(&bytes).unwrap(), p);
+        assert_eq!(ModelReply::decode(&bytes).unwrap().encode().unwrap(), bytes);
+        for fault in [
+            ArgFault::NotJson,
+            ArgFault::NotObject,
+            ArgFault::DuplicateName,
+        ] {
+            let mut p = reply();
+            p.calls[1].args = CallArgs::Malformed(fault);
+            assert_eq!(ModelReply::decode(&p.encode().unwrap()).unwrap(), p);
+        }
+        for stop in [
+            StopReason::Stop,
+            StopReason::ToolCalls,
+            StopReason::Length,
+            StopReason::Filtered,
+            StopReason::Other,
+        ] {
+            let mut p = reply();
+            p.stop = stop;
+            p.truncated = stop == StopReason::Length;
+            assert_eq!(ModelReply::decode(&p.encode().unwrap()).unwrap(), p);
+        }
+    }
+
+    #[test]
+    fn a_reply_that_is_cut_or_flipped_is_refused_or_has_one_form() {
+        let bytes = reply().encode().unwrap();
+        hostile(&bytes, ModelReply::decode, |p| p.encode().unwrap());
+    }
+
+    #[test]
+    fn a_reply_that_breaks_a_rule_is_refused_by_encode_and_by_decode() {
+        let mut p = reply();
+        p.truncated = true;
+        let e = message(p.encode().unwrap_err());
+        assert!(
+            e.contains("the truncated flag disagrees with the stop reason"),
+            "{e}"
+        );
+        let mut p = reply();
+        p.stop = StopReason::Length;
+        assert!(message(p.encode().unwrap_err()).contains("truncated flag"));
+
+        let mut p = reply();
+        if let CallArgs::Parsed { values, .. } = &mut p.calls[0].args {
+            values.swap(0, 1);
+        }
+        let e = message(p.encode().unwrap_err());
+        assert!(e.contains("not strictly ascending by name"), "{e}");
+
+        let mut p = reply();
+        if let CallArgs::Parsed { values, .. } = &mut p.calls[0].args {
+            let again = values[0].clone();
+            values.insert(1, again);
+        }
+        assert!(message(p.encode().unwrap_err()).contains("not strictly ascending by name"));
+
+        let mut p = reply();
+        p.calls = (0..MAX_REPLY_CALLS + 1)
+            .map(|_| p.calls[1].clone())
+            .collect();
+        assert!(message(p.encode().unwrap_err()).contains("more calls than the limit"));
+
+        // The decoder refuses what the encoder refuses: flip the truncated
+        // byte of valid bytes.
+        let bytes = reply().encode().unwrap();
+        let mut bad = bytes.clone();
+        let at = bytes.len() - (4 + reply().raw.len()) - 8 - 1;
+        bad[at] = 1;
+        let e = message(ModelReply::decode(&bad).unwrap_err());
+        assert!(
+            e.contains("the truncated flag disagrees with the stop reason"),
+            "{e}"
+        );
+    }
+
+    // ------------------------------------------------------------- entries
+
+    fn calls() -> Vec<CallRecord> {
+        let dispatch = tool_dispatch(
+            tool_id(),
+            d(9),
+            11,
+            Some(GrantUse {
+                capability: 0,
+                ordinal: 2,
+            }),
+        );
+        let record = |disposition| CallRecord {
+            id: d(1),
+            name: d(2),
+            args: d(3),
+            disposition,
+            shown: d(4),
+        };
+        let mut out = vec![
+            record(Disposition::Refused(CallRefusal::UnknownTool)),
+            record(Disposition::Refused(CallRefusal::ArgsMalformed(
+                ArgFault::NotJson,
+            ))),
+            record(Disposition::Refused(CallRefusal::ArgsMalformed(
+                ArgFault::NotObject,
+            ))),
+            record(Disposition::Refused(CallRefusal::ArgsMalformed(
+                ArgFault::DuplicateName,
+            ))),
+            record(Disposition::Refused(CallRefusal::FinishBesideOthers)),
+            record(Disposition::Refused(CallRefusal::ReplyTruncated)),
+            record(Disposition::Refused(CallRefusal::CallBudget)),
+            record(Disposition::Refused(CallRefusal::ToolBudget)),
+            record(Disposition::Refused(CallRefusal::Denied { argument: 4 })),
+            record(Disposition::Gated {
+                kind: RefusalKind::NoGrant,
+                dispatch: Dispatch::Process,
+            }),
+            record(Disposition::Gated {
+                kind: RefusalKind::GrantExhausted,
+                dispatch,
+            }),
+            record(Disposition::Gated {
+                kind: RefusalKind::ExecutorNotAttached,
+                dispatch,
+            }),
+            record(Disposition::Gated {
+                kind: RefusalKind::ToolNotOffered,
+                dispatch,
+            }),
+            record(Disposition::ExecutorFailed {
+                dispatch,
+                executor: d(5),
+            }),
+            record(Disposition::Finished { summary: d(6) }),
+        ];
+        for why in [
+            SchemaWhy::Missing,
+            SchemaWhy::Unknown,
+            SchemaWhy::WrongType,
+            SchemaWhy::OutOfRange,
+            SchemaWhy::TooLong,
+            SchemaWhy::NotText,
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::Schema {
+                field: d(8),
+                why,
+            })));
+        }
+        for cause in [
+            SkipCause::TimeUp,
+            SkipCause::Cancelled,
+            SkipCause::TokenCeiling,
+        ] {
+            out.push(record(Disposition::Refused(CallRefusal::Skipped(cause))));
+        }
+        for ended in [
+            Ended::Exited(-3),
+            Ended::Signaled,
+            Ended::TimedOut,
+            Ended::OutputLimit,
+            Ended::ToolReturned,
+            Ended::ToolFailed,
+        ] {
+            out.push(record(Disposition::Ran {
+                dispatch: Dispatch::Process,
+                executor: d(5),
+                ended,
+                output: d(7),
+                output_len: 12,
+            }));
+        }
+        out
+    }
+
+    fn turn() -> TurnBody {
+        TurnBody {
+            turn: 3,
+            shape: TurnShape::Summary,
+            lead_notice: Some(NoticeRole::Schedule(1)),
+            request: d(1),
+            request_len: 500,
+            failures: ModelFailureKind::ALL.to_vec(),
+            reply: Some(ReplyRecord {
+                digest: d(2),
+                len: 99,
+                usage: Usage {
+                    prompt_tokens: 5,
+                    completion_tokens: 6,
+                },
+                stop: StopReason::Filtered,
+            }),
+            tail_notice: Some(NoticeRole::Truncated),
+            calls: calls(),
+            tokens_total: 1234,
+            tool_calls_total: 5,
+            idle_turns: 1,
+        }
+    }
+
+    fn entry(kind: EntryKind) -> LoopEntryBody {
+        LoopEntryBody {
+            prev: d(0xaa),
+            seq: 41,
+            kind,
+        }
+    }
+
+    fn all_entries() -> Vec<LoopEntryBody> {
+        let mut out = vec![
+            entry(EntryKind::Open {
+                plan: d(1),
+                model: d(2),
+                window: 8192,
+            }),
+            entry(EntryKind::Intent {
+                turn: 2,
+                call: 1,
+                executor: d(5),
+                dispatch: Dispatch::Process,
+                args: d(6),
+            }),
+            entry(EntryKind::Turn(turn())),
+        ];
+        for point in [
+            InputPoint::TurnStart,
+            InputPoint::BeforeCall(3),
+            InputPoint::AfterWait(2),
+        ] {
+            out.push(entry(EntryKind::Input {
+                turn: 1,
+                point,
+                elapsed_millis: 777,
+                cancelled: true,
+            }));
+        }
+        let outcomes = [
+            LoopOutcome::Finished,
+            LoopOutcome::IdleLimit,
+            LoopOutcome::TurnLimit,
+            LoopOutcome::TokenCeiling,
+            LoopOutcome::TimeBudget,
+            LoopOutcome::ToolCallLimit,
+            LoopOutcome::ContextWindow,
+            LoopOutcome::Cancelled,
+        ];
+        for outcome in outcomes
+            .into_iter()
+            .chain(ModelFailureKind::ALL.map(LoopOutcome::ModelFailed))
+        {
+            out.push(entry(EntryKind::Close {
+                outcome,
+                turns: 3,
+                tool_calls: 2,
+                tokens: 99,
+                summary: None,
+            }));
+        }
+        for label in [
+            SummaryLabel::FinishClaim,
+            SummaryLabel::PartialLastText,
+            SummaryLabel::TimeSummary,
+        ] {
+            out.push(entry(EntryKind::Close {
+                outcome: LoopOutcome::Finished,
+                turns: 3,
+                tool_calls: 2,
+                tokens: 99,
+                summary: Some(SummaryRecord {
+                    label,
+                    digest: d(4),
+                }),
+            }));
+        }
+        out
+    }
+
+    #[test]
+    fn every_kind_of_entry_round_trips_and_is_canonical() {
+        for body in all_entries() {
+            let bytes = body.encode();
+            assert_eq!(&bytes[..13], b"om-loop-entry");
+            let back = LoopEntryBody::decode(&bytes, 0).unwrap();
+            assert_eq!(back, body);
+            assert_eq!(back.encode(), bytes);
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_cut_or_flipped_is_refused_or_has_one_form() {
+        for body in all_entries() {
+            let bytes = body.encode();
+            hostile(&bytes, |b| LoopEntryBody::decode(b, 0), |e| e.encode());
+        }
+    }
+
+    #[test]
+    fn an_entry_refusal_carries_the_offset_with_the_frame_base_added() {
+        let bytes = all_entries()[0].encode();
+        let e = message(LoopEntryBody::decode(&bytes[..20], 100).unwrap_err());
+        assert!(e.starts_with("harness.loop.decode:"), "{e}");
+        assert!(e.contains("offset="), "{e}");
+        // The base is added: the first byte of the entry is at offset 100.
+        let mut bad = bytes.clone();
+        bad[0] = 0;
+        let e = message(LoopEntryBody::decode(&bad, 100).unwrap_err());
+        assert!(e.contains("offset=100"), "{e}");
+    }
+
+    #[test]
+    fn an_entry_that_breaks_a_field_rule_is_refused() {
+        let encode_with = |kind: EntryKind| entry(kind).encode();
+        // A window of 0.
+        let e = message(
+            LoopEntryBody::decode(
+                &encode_with(EntryKind::Open {
+                    plan: d(1),
+                    model: d(2),
+                    window: 0,
+                }),
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert!(e.contains("the context window is 0"), "{e}");
+        // An input of turn 0, a receipt of turn 0.
+        let e = message(
+            LoopEntryBody::decode(
+                &encode_with(EntryKind::Input {
+                    turn: 0,
+                    point: InputPoint::TurnStart,
+                    elapsed_millis: 0,
+                    cancelled: false,
+                }),
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert!(e.contains("an input names turn 0"), "{e}");
+        let mut t = turn();
+        t.turn = 0;
+        let e = message(LoopEntryBody::decode(&encode_with(EntryKind::Turn(t)), 0).unwrap_err());
+        assert!(e.contains("a turn receipt names turn 0"), "{e}");
+        // An intent naming no executor.
+        let e = message(
+            LoopEntryBody::decode(
+                &encode_with(EntryKind::Intent {
+                    turn: 1,
+                    call: 0,
+                    executor: Digest32::ZERO,
+                    dispatch: Dispatch::Process,
+                    args: d(1),
+                }),
+                0,
+            )
+            .unwrap_err(),
+        );
+        assert!(e.contains("an intent names no executor"), "{e}");
+        // A call that ran or failed at an executor with no identity.
+        for disposition in [
+            Disposition::Ran {
+                dispatch: Dispatch::Process,
+                executor: Digest32::ZERO,
+                ended: Ended::Signaled,
+                output: d(1),
+                output_len: 0,
+            },
+            Disposition::ExecutorFailed {
+                dispatch: Dispatch::Process,
+                executor: Digest32::ZERO,
+            },
+        ] {
+            let mut t = turn();
+            t.calls = vec![CallRecord {
+                id: d(1),
+                name: d(1),
+                args: d(1),
+                disposition,
+                shown: d(1),
+            }];
+            let e =
+                message(LoopEntryBody::decode(&encode_with(EntryKind::Turn(t)), 0).unwrap_err());
+            assert!(
+                e.contains("a call that reached an executor names none"),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn tag_zero_and_unknown_tags_are_refused_in_every_enum() {
+        // Walk a valid entry and replace each tag byte the encoder wrote by
+        // 0 and by 0xff: whichever position it is, decode must not accept it
+        // as the same value.
+        for body in all_entries() {
+            let bytes = body.encode();
+            for at in 0..bytes.len() {
+                for bad_value in [0u8, 0xff] {
+                    if bytes[at] == bad_value {
+                        continue;
+                    }
+                    let mut bad = bytes.clone();
+                    bad[at] = bad_value;
+                    if let Ok(value) = LoopEntryBody::decode(&bad, 0) {
+                        assert_eq!(value.encode(), bad);
+                        assert_ne!(value, body);
+                    }
+                }
+            }
+        }
+        // And, named: the entry kind tag.
+        let mut bytes = all_entries()[0].encode();
+        let kind_at = 13 + 2 + 32 + 8;
+        bytes[kind_at] = 0;
+        let e = message(LoopEntryBody::decode(&bytes, 0).unwrap_err());
+        assert!(
+            e.contains("entry kind") && e.contains(&format!("offset={kind_at}")),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn failure_kinds_have_the_documented_retry_rule() {
+        let retried: Vec<ModelFailureKind> = ModelFailureKind::ALL
+            .into_iter()
+            .filter(|k| k.retryable())
+            .collect();
+        assert_eq!(
+            retried,
+            [
+                ModelFailureKind::RateLimited,
+                ModelFailureKind::ServerError,
+                ModelFailureKind::Connection,
+                ModelFailureKind::TimedOut
+            ]
+        );
+    }
+
+    #[test]
+    fn a_tool_dispatch_is_the_tool_variant_with_its_fields() {
+        let g = GrantUse {
+            capability: 1,
+            ordinal: 2,
+        };
+        assert_eq!(
+            tool_dispatch(tool_id(), d(1), 5, Some(g)),
+            Dispatch::Tool {
+                tool: tool_id(),
+                args: d(1),
+                args_len: 5,
+                grant: Some(g)
+            }
+        );
+    }
+}

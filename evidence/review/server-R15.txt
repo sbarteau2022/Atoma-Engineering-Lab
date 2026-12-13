@@ -44,3 +44,141 @@ Stated limits, to be read with any use of this route:
   ticks never advance. A full ingress cannot be produced deterministically over HTTP; its
   mapping is unit-tested.
 - Not run on macOS, not in a release build.
+
+
+PART 2  2026-12-13  Text replies and streaming from a linked engine; GET /v1/models: ACCEPTED after one round
+
+Author: the engine thread (branch batch-text, commit b2c62e0). Reviewer: a separate agent that
+did not write the code and did not edit it; its report is below, unchanged. The fixes
+(commit 41b27a9) are the author's.
+
+What it is: the two text routes answer with text when an engine is linked through
+EngineHandle::channel: ids are written back through om_transduce::EgressState, whole characters
+only, as one reply or as server-sent events. Decoding is greedy only. `temperature` must be
+stated and must be 0, `max_tokens` is required, `model` must be the final component of
+--tokenizer-dir. No start of the binary answers text yet: `--engine reference` cannot take a real
+vocabulary and `--engine mlx` is not wired until PR-MLX-1 passes.
+
+Verdict of the review: accept with fixes. Seven findings, all fixed in 41b27a9:
+1. S2. A stop that fell inside a character dropped the held bytes silently. Now refused by name
+   (transduce.egress, offset and bytes held).
+2. S2. max_tokens was never checked against what the engine sent. An id past the limit, and a
+   length end short of the limit, are now refused.
+3. S3. The doc said stream_options was honoured; it is refused. Corrected.
+4. An absent temperature was read as greedy. It is now refused: the interface's default of 1 is
+   a sampled reply, which is not built.
+5. The usage text described a setup that cannot be reached. Corrected.
+6. Differences from the OpenAI shape are now listed in the module doc.
+7. One test claimed more than it showed; a test that sends a character one byte at a time
+   replaces the claim.
+Planted faults by the reviewer: 23 run, 16 killed, 6 survived (M8, M10, M11, M13, M14, M22), 1
+equivalent (M20), 1 not applied (M23). Each survivor now has a test: empty chunks, small
+temperatures (0.5, 1e-9, 2), n=2, a refused id changes nothing, an id ending in the first byte of
+a character, POST /v1/models answers 405. Four further faults planted by the author against the
+new reply rules were all killed. These fixes were not sent back to the reviewer; they are checked
+by the tests named and by the author's faults only.
+
+Still open: the context window is not in /v1/models; the harness's model client sends `tools`,
+which these routes refuse.
+
+The reviewer's report, unchanged:
+
+Review of b2c62e0 ("om-server: text replies and streaming from a linked engine; /v1/models"), against a44d732.
+
+**Verdict: ACCEPT WITH FIXES.** The reply path works. UTF-8 holding, the stop id, usage, SSE framing, the error-without-[DONE] rule, and cancellation on disconnect are all correct and tested. But one case drops bytes silently at a normal stop, two kinds of contradictory engine behaviour go unchecked, one doc sentence is wrong about `stream_options`, and several branches have no test.
+
+**Findings (most severe first)**
+
+1. **S2: an unfinished character before the stop id is dropped silently** (reply.rs:264-281 `Writer::end`; also reply.rs:11-14 and 30-35).
+   - What is wrong: `end()` never checks `state.receipt().bytes_held` when the reason is Stop, and never calls `EgressState::finish()`, which exists to refuse exactly this.
+   - Input that shows it (probe, completions, not streamed): engine sends Token(97 'a'), Token(0xC3), Token(259 stop), Done{Stop}.
+   - Result: HTTP 200, `text:"a"`, `finish_reason:"stop"`, `om.egress.bytes_held:1`.
+   - Streamed, the same input gives chunk "a", then a closing chunk with stop, then `[DONE]`.
+   - At a stop the output is complete and does not spell UTF-8. The module doc says such ids "end the reply with a typed failure… Nothing is replaced or guessed". It allows the held-bytes case only for a `length` end.
+   - A fix must guarantee: a Stop end with held bytes is an `egress_refused` (or engine fault) that names the count of held bytes. Streamed, that is one error event and no `[DONE]`. Not streamed, HTTP 500. Keep the `length` case as documented.
+
+2. **S2: the engine's token count is never checked against `max_tokens`** (reply.rs:225-281; http.rs `run_text`).
+   - `Writer` does not know `max_new_tokens`. The probes showed:
+     - max_tokens 9, engine sends 1 token then Done{Length}: 200, `finish_reason:"length"`.
+     - max_tokens 2, engine sends 5 tokens then Length: 200, text "aaaaa", `completion_tokens:5`. Usage exceeds what the client allowed.
+   - In the non-streamed path, `text` grows with whatever the engine sends, so a faulty engine means unbounded buffering.
+   - The doc lists exactly the three contradictions it checks, so it does not lie, but these are the same kind of contradiction ("events that contradict each other") and they pass silently.
+   - A fix must guarantee: more than max_tokens ids is an `engine_fault` at the id that crosses the limit, and `Length` with fewer than max_tokens ids is an `engine_fault`.
+
+3. **S3: a doc sentence contradicts the code** (reply.rs:45-46).
+   - It says "`usage` rides on the last chunk… (`stream_options` is not read)". That reads as "accepted and ignored".
+   - In fact `deny_unknown_fields` refuses it: `{"…","stream":true,"stream_options":{"include_usage":true}}` returns 400 "unknown field `stream_options`".
+   - Ordinary OpenAI clients often send fields that are also refused with 400 (all verified by probe): `stream_options`, `max_completion_tokens` (the newer chat field), `stop`, `user`, `frequency_penalty`, `"stream": null`, and a `prompt` sent as an array (`["ab"]`). `presence_penalty`, `logprobs` and `response_format` are not accepted fields either; I did not probe them.
+   - text.rs:14 does state that unread fields are refused, so refusing is stated. reply.rs needs to agree with it, and ideally name the common client fields that will be refused.
+
+4. **S3: omitting `temperature` silently gives greedy decoding** (text.rs:175). OpenAI's default temperature is 1, so a client that omits it expects sampling and gets greedy with no refusal. It is surfaced only as `om.decoding:"greedy"`. The docs say "decoding is greedy", so this is a stated limit, but the module doc should say outright that an absent temperature means greedy.
+
+5. **S3: the USAGE text describes a setup the binary cannot run** (main.rs:39-43; lib.rs doc; http.rs table).
+   - "With an engine linked the text routes answer text in the OpenAI shape." But main.rs offers only `EngineHandle::unlinked()` or the reference executor.
+   - No configuration of the binary reaches `run_text`. It is reachable only through the library's `EngineHandle::channel`, with a test acting as the engine.
+   - The tests are honestly labelled: text_routes.rs:1-4 says the test sits in the engine's place, and `MLX_LM_B02_GREEDY` is marked as an EXTERNAL mlx-lm recording.
+   - The USAGE / http.rs wording should say that no non-reference engine exists yet, so text replies are unreachable from the binary today.
+
+6. **S3: small differences from the OpenAI shape.** None of these breaks the openai-python SDK, which does not validate responses.
+   - `/v1/models` entries lack `created`.
+   - Completion stream chunks lack `logprobs`.
+   - Usage rides on the final choice chunk, not a separate chunk with `choices:[]`.
+   - A wrong model name answers 400 `invalid`, not 404 `model_not_found`.
+   - Ids are `cmpl-<seq>`, and the sequence restarts at 1 with every process.
+   - `model` is `""` when neither the server nor the request names one (stated in `Shape`).
+
+7. **S3: weak test claim** (text_routes.rs, streamed chat test, the comment "no chunk ever holds half of é, or the parse above would have failed").
+   - Chunking depends on timing, so a split of é across two SSE events is never forced.
+   - My probe forced it: engine sent 'a' and 0xC3, waited 200 ms, then sent 0xA9 and Length. Events came out as "a", then "é", then the close. Correct, but no committed test pins this.
+
+**Mutants** (24 planned, 23 run; each was restored before the next, in my worktree only)
+
+| # | file / site | change | result |
+|---|---|---|---|
+| M1 | reply.rs:253 | stop id not counted in completion_tokens | KILLED: completion_reply…counts_every_id, streamed_chat…, ids_that_cannot…, real_files_write_mlx… |
+| M2 | reply.rs:256 | stop id's bytes written | KILLED: completion_reply…, streamed_chat…, real_files_write_mlx… |
+| M3 | reply.rs:266 | Stop without stop id accepted | KILLED: ids_that_cannot_be_written… |
+| M4 | reply.rs:247 | token after stop accepted | KILLED: ids_that_cannot_be_written… |
+| M5 | reply.rs:326 | `[DONE]` emitted after an error event | KILLED: streamed_completion…failure_ends_it_without_done |
+| M6 | reply.rs:353 | non-token event met while gathering is dropped | KILLED: streamed_chat…, streamed_completion… |
+| M7 | reply.rs:342 | text gathered before a fault is dropped | KILLED: streamed_completion… |
+| M8 | reply.rs:358 | empty chunks emitted | **SURVIVED** (depends on timing; no test forces a stop id or a partial character into a take of its own) |
+| M9 | reply.rs:176 | total_tokens off by one | KILLED: chat_reply…, completion_reply…, streamed_chat… |
+| M10 | text.rs:181 | `t != 0.0` changed to `t > 0.6` (accepts 0.5) | **SURVIVED** (only 0.7 is tested; no test of a small temperature such as 1e-9 or 0.5) |
+| M11 | text.rs:195 | n=2 accepted | **SURVIVED** (only n=3 and n=0 are tested) |
+| M12 | http.rs egress_refused | 500 changed to 502 | KILLED: ids_that_cannot_be_written… |
+| M13 | egress.rs:59 | `held.truncate(before)` removed | **SURVIVED** (the egress.rs doc says "A refused id changes nothing" and no test checks it; no effect on the server, which stops at the refusal) |
+| M14 | egress.rs:57 | an incomplete tail holds everything (ready=0) | **SURVIVED** (no test has an id that carries a complete character plus a lead byte, e.g. "a\xC3"; real BPE has such ids. With a length end the "a" would be lost) |
+| M15 | reply.rs:270 | Length after a stop id accepted | KILLED: ids_that_cannot_be_written… |
+| M16 | http.rs run_text | request `model` not echoed | KILLED: chat_reply… |
+| M17 | text.rs:189 | top_p=1 refused | KILLED: decoding_is_greedy… |
+| M18 | reply.rs:137 | role chunk without `content:""` | KILLED: streamed_chat… |
+| M19 | reply.rs:311 | no opening role chunk | KILLED: streamed_chat… |
+| M20 | reply.rs:350 | one token per chunk | SURVIVED (equivalent: chunk boundaries are allowed to depend on timing) |
+| M21 | text.rs:168 | served-name check disabled | KILLED: a_model_name_in_the_body_must_be_the_one_served |
+| M22 | http.rs /v1/models | POST also answered | **SURVIVED** (no 405 test on /v1/models) |
+| M23 | egress.rs special_ids | pattern did not match; not run | — |
+| M24 | reply.rs:414 | channel closed treated as Done{Length} | KILLED: streamed_completion… (engine_gone case) |
+
+**Claims without evidence**
+- No configuration of the binary serves text from a real engine (see 5). Every text reply has been tested only with ids a test plays.
+- The streamed-chat test comment's claim that characters are never split across chunks (see 7).
+- "A refused id changes nothing" in egress.rs (M13).
+- `top_p` and `seed` are "checked": `seed` is only parsed as a u64, so `-1` gives 400 and any other value is unchecked.
+
+**Checked and sound**
+- EgressState holding and splitting: the truncate on refusal, error offsets, and surrogate / >U+10FFFF lead bytes refused at once.
+- JSON escaping: all output goes through serde. A probe with `"`, `\`, newline, NUL and ESC gave valid escaped JSON, and no data line contains a raw newline.
+- Exactly one closing chunk; `[DONE]` only after a successful end; one error event and no `[DONE]` on every failure (egress, engine fault, an engine-side error, sender dropped).
+- Typed statuses: 500 `egress_refused`, 503 `engine_fault`, 429 + `retry-after` for backpressure, 422 for temperature 0.5 (probed).
+- Leaving a stream drops the receiver (tested). Leaving a non-streamed request also closed the engine channel within 2 s (my probe over HTTP/1.1).
+- Memory: bounded per chunk (64 tokens) and per frame queue.
+- No panic reachable from request input or engine events: the `expect`s are on invariants that hold, and `bytes_of` indexes only after `get`.
+- The reference path still answers ids, now streamed as named events, and the test was updated.
+
+**Commands and results** (worktree at b2c62e0, `CARGO_TARGET_DIR=/home/claude/.serve-target`)
+- `cargo test -p om-transduce -p om-server`: all passed.
+  - om-server: lib 17, main 3, binary 4 (+2 ignored), reference 13, text_routes 14 (+3 ignored), transport 15.
+  - om-transduce: lib 18, chat_small 7, real_tokenizer 0 (+5 ignored), small_vocabulary 18, template_parity 8 (+3 ignored).
+- `OM_TOKENIZER_DIR=/home/claude/wt-fix/tokenizer/qwen3.5-0.8b cargo test -p om-server -- --include-ignored`: all passed (binary 6, reference 13, text_routes 17, transport 15, lib 17, main 3). I ran om-transduce's ignored tests only under the mutants, not as a baseline.
+- The probes and mutants lived only in /home/claude/wt-review-text and were reverted. That worktree has been removed with `git worktree remove --force`. No other checkout was touched; the other worktrees still listed are not mine.

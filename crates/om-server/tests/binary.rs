@@ -431,7 +431,7 @@ fn the_binary_serves_the_reference_executor_writes_its_record_on_sigterm_and_ver
         addr,
         "POST",
         "/v1/chat/completions",
-        r#"{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"max_tokens":6}"#,
+        r#"{"messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"Hello"}],"temperature":0,"max_tokens":6}"#,
     );
     assert_eq!(status, "HTTP/1.1 200 OK", "{body}");
     let j: serde_json::Value = serde_json::from_str(&body).unwrap();

@@ -7,6 +7,7 @@
 pub mod core;
 pub mod error;
 pub mod harness;
+pub mod harness_loop;
 pub mod kernel;
 pub mod model;
 pub mod regulator;

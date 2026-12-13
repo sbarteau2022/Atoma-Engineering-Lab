@@ -104,3 +104,213 @@ the release build.
 The handshake test that ran /bin/true failed on the M1 (macOS has /usr/bin/true). It now takes
 the first of the two that exists and fails naming both otherwise. Not yet run on the M1.
 Unchanged from part 2: MCP conformance is shown only against our own test server.
+
+
+PART 4  2026-12-13  The agent loop and the model edge (`om_ir::harness_loop`, `om_harness::agent`, `om-harness-model`): ACCEPTED after two rounds
+
+Three hands, kept apart:
+- Author: a separate builder agent (branch batch-loop, commits 5a99349, a75c3f4, d0638ea, 1514380,
+  8dd0b3e). Typed loop records with a canonical encoding, `run_loop` and `replay_loop` over three
+  ports (model, tools, clock), a chained loop log, and the edge crate om-harness-model: an
+  HTTP/1.1 client for an OpenAI-shaped endpoint with a strict hand-written JSON reader, a
+  protocol peer for tests and a recorder example.
+- First reviewer: the engine thread. It read the submission, found four things wrong and, on the
+  owner's standing word that review findings are fixed without asking, fixed them itself
+  (commit 0bf8b28). From that commit on the engine thread is an author of this code.
+- Second reviewer: an independent agent that wrote none of it and edited none of it, reviewing
+  0bf8b28. Its report is below, unchanged. The engine thread fixed what it found (commit 3d63b3c).
+  Those last fixes have not been back to an independent reviewer; they are checked by tests and
+  planted faults only.
+
+Round 1, the engine thread's findings on the submission (fixed in 0bf8b28):
+F1. A process tool's arguments are positional and an optional parameter left out moved every
+    later one. A plan that declares an optional parameter on a process tool is now refused.
+F2. The words of a failure (a model port's detail, an executor's error, an encoding that cannot
+    be written) were dropped and the docs pointed at a report that did not exist. LoopRun now
+    carries faults beside the chain, not in it.
+F3. The finish summary and the argument mapping fell back to an empty value. They no longer do.
+F4. The context window was taken from the only entry of /v1/models when the model asked for was
+    not listed. It is read only from the entry of that model.
+
+Round 2, the independent review of 0bf8b28: accept with fixes, nine findings (fixed in 3d63b3c):
+1. S2. When run_loop returned Err the faults and the partial log were dropped. It now returns
+   LoopAbort: the error, the entries minted, the turns with a receipt, and the faults.
+2. S2. No test for the recorder writing its transcript when the loop fails. Added; the recorder
+   also writes run.txt, loop.partial.log and loop.partial.head, then exits non-zero.
+3. S3. No test had a failing call past the first of a reply. Added (call 1 of 2).
+4. S3. No test for the request fault. Added as a unit test over a hand-set history of 65,537
+   messages; its replay parity holds by reading only.
+5. S3. The endpoint note could not tell apart a body that is not JSON, a model not listed and an
+   entry with no window. It now says which (typed NoWindow).
+6. S3. The recorder's guard on a used directory missed the transcript. It now refuses it.
+7. S3. The process tool's limits (argument order is parameter-name order, no optional or named
+   options) were not stated. Stated in the type's doc.
+8. S3. Stale docs corrected.
+9. S3. run.txt and transcript/ hold the server's own words, which may echo a credential. Said in
+   the recorder's doc; no new exposure.
+
+Planted faults.
+- The independent reviewer: 16, of which 11 killed, 2 equivalent (branches that cannot be
+  reached), 3 survived (M6, M7, M13). After 3d63b3c the engine thread re-ran those three by hand
+  and each is killed by a named test.
+- The engine thread: 22 single-point faults of its own over the loop, the replay, the records
+  and the edge. A first automated run reported two survivors (C08, C18). That run shared a build
+  directory with another run and its readings are discarded. C18 was killed when run by hand.
+  C08 (an output exactly at the bound) was a real gap and has a test now. Run again alone after
+  3d63b3c: 21 of 21 applied are killed; the 22nd (C19) no longer matched the rewritten code and
+  was re-planted by hand, killed.
+
+Limits that stand: the log is in memory until the run ends; a string argument may begin with
+'-'; the endpoint client is shown only against our own protocol peer, no third-party server; no
+model has been driven through it. H-HARNESS-01 stays open for: a run against a real model
+server, the judge registry, lanes and missions, the self-improvement ledger.
+
+The independent reviewer's report, unchanged:
+
+REVIEW OF 0bf8b28 ("Agent loop: certifier's fixes to four audit findings")
+
+Verdict: ACCEPT WITH FIXES. All four fixes are correct where they apply, the receipt chain is unchanged, and replay still matches the live run. Three things are left: (1) when `run_loop` returns `Err`, the new faults and the partial log are dropped, and nothing states this; (2) two of the added behaviours have no test (the transcript written on error, and the call index of a tool fault); (3) the fault site for a request that cannot be encoded has no test.
+
+All file:line references are at 0bf8b28.
+
+FINDINGS (most severe first)
+
+1. S2. crates/om-harness/src/agent/run.rs:264-288 (`Machine::run`, `self.step()?`), run.rs:197-199 (the doc on `Err`), examples/record.rs:329
+   - What is wrong: every `Err` out of the machine drops the whole `Machine`. That loses `faults`, which this commit added, and the partial `LoopLog`.
+   - Event sequence:
+     - turn 1: the model answers 503 twice, so two `ModelCall` faults are pushed;
+     - then `store.put` fails (DirStore with the disk full) at run.rs:433, 562, 890 or 1144, or one of the two new invariant refusals fires;
+     - `run_loop` returns `Err(..)`;
+     - the recorder writes the transcript, then returns at record.rs:329. No run.txt and no loop.log are written, the two fault texts are gone, and the only output is a one-line message on stderr.
+   - F2 exists so that the words of a failure are not lost, and they are still lost on exactly the path where the run did not finish.
+   - The new stated limit (run.rs:68-72) only covers "a process that dies mid-run". The `run_loop` doc says `Err` is for "what the loop ... cannot record". Neither says that faults and entries already minted are dropped.
+   - The recorder's module doc (record.rs:43-46) does not say what is left on disk when the loop errs: transcript and store only.
+   - A fix must guarantee one of these: the error carries the faults and the entries minted so far (the recorder then writes them to run.txt, marked as not closed); or the loss is stated in the `run_loop` docs, in the run.rs stated limits and in the recorder docs.
+
+2. S2 (a test gap on a claimed behaviour). examples/record.rs:298-329
+   - "writes the transcript even when the loop cannot run" has no test.
+   - Mutant M6 (turn the `Err` into an early return before the transcript is written) survives the whole suite.
+   - The one error path a test could reach easily (no context window) fails before any exchange, so it cannot tell the two orders apart.
+   - A fix must guarantee a test in which `run_loop` errs after at least one HTTP exchange and the transcript files exist afterwards. A store that fails on the Nth put is a suitable fixture, labelled as one.
+
+3. S3. run.rs:1104 (`FaultSite::ToolCall { call: index }`)
+   - No test has a failing call at an index other than 0. Mutant M13 (`call: 0` constant) survives.
+   - The site is correct by reading: `index` is the reply-order index, the same one used for `BeforeCall` and `Intent`.
+   - A fix must guarantee a test with a failing executor call at index 1 or later.
+
+4. S3. run.rs:436-441 (the `FaultSite::Request` fault)
+   - It has no test. Mutant M7 (drop it) survives.
+   - It is reachable in principle through `check_request`, for example with more than 65536 messages or a message longer than MAX_MESSAGE_BYTES.
+   - Replay parity holds by reading: the same history fails to encode again, so it produces the same fault at the same turn.
+   - A fix must guarantee a test that builds an unencodable request and checks the fault's turn and site, live and in replay.
+
+5. S3 (operability, F4). crates/om-harness-model/src/port.rs:195-208
+   - When the model is not listed, the note says "`<url>` answered but names no context window for `<model>`". That wording is also used when the model is listed but has no window key, and when the body is not JSON at all (port.rs:130, `json::parse(body).ok()?`). The operator cannot tell "not listed" from "listed without a window" from "not JSON".
+   - This matters more after F4. llama.cpp's server (whose `meta.n_ctx` shape this port supports) lists a single id, often the GGUF path, and accepts any model name in requests. Before this commit that case got a window; it now gets none, with a misleading note.
+   - A fix must guarantee the note names which of the three it was, and lists the ids the server returned, so the operator knows to pass `--model <id>` or `--context-window`.
+
+6. S3. examples/record.rs:261-268 with 300-329
+   - Now that the transcript and `transcript.sha256` are written on the error path but run.txt, loop.log and loop.head are not, a second run into the same `--out` passes the "use an empty directory" guard, which does not check `transcript.sha256` or `transcript/`.
+   - It then overwrites NNN files. Higher-numbered files left from the first attempt stay in place and are not in the new `transcript.sha256`.
+   - A fix must guarantee the guard also refuses a directory that already holds transcript files.
+
+7. S3 (design gap that should be stated, F1). harness_loop.rs:342 and 698-721, with run.rs:906
+   - Process parameters must be "strictly ascending by name", and argv follows declaration order. So the position of a model-supplied argument is fixed by the alphabetical order of the parameter names.
+   - Refusing optional parameters outright is a sound and fail-loud fix for the shift bug. Together with the ordering, though, the surface cannot express optional flags or named options at all, and positional order is coupled to naming.
+   - Neither point is stated as a limit for plan authors.
+   - A fix must guarantee the ProcessTool doc states both: argument order is name order, and there are no optional or named options. It should also name the alternative (a native tool, or a fixed wrapper program).
+
+8. S3 (stale documentation).
+   - ports.rs:20-21: the `ModelError` doc still says the text is "for the run report". The loop has no run report; it is `LoopRun::faults`.
+   - run.rs:197-199: the `run_loop` doc lists "an encoding fails" as an `Err` cause. A request that cannot be encoded is now `Ok`, recorded as `Unrenderable` with a Request fault. The doc does not list the two new invariant refusals.
+   - (lib.rs:50 and harness.rs:351 also say "run report", but those refer to the engine's real `RunReport`, so they are fine.)
+
+9. S3 (secrets). This is not a new exposure; noting it because the question was asked.
+   - Fault text for model failures includes `wire::status_failure`'s `body=<excerpt>` (wire.rs:535-537).
+   - A server that echoes part of an API key in a 401 body would put that into run.txt. The same bytes are already written verbatim to `transcript/NNN-response.body`, so this commit adds no new exposure.
+   - The bearer token itself never reaches fault text: `HttpError` texts carry only the authority, and `Url::parse` refuses userinfo (http.rs:71).
+   - Worth a sentence in the recorder docs: run.txt and transcript/ hold the server's own words.
+
+ANSWERS
+
+4a (F1)
+- `LoopPlan::decode` runs the same `check_parts`, and so the same `check_tool` (harness_loop.rs:685).
+- No test decodes a plan with an optional process parameter. The decode test at harness_loop.rs:3283 covers only `window_stop_permille`, so the decode path for this rule holds by reading only.
+- Duplicate names cannot occur:
+  - plan parameters must be strictly ascending (harness_loop.rs:713);
+  - parsed call arguments must be strictly ascending (harness_loop.rs:1653, enforced in `ModelReply::encode`, so a hand-built reply with duplicates becomes a Malformed failure);
+  - the wire refuses a duplicate member (wire.rs:313).
+- `check_schema` (shown.rs:18-50) refuses unknown names, wrong types and missing required parameters. With every process parameter required, run.rs:917-925 cannot be reached, and argv always has fixed_args plus exactly one argument per parameter.
+- Finish is unaffected: it still requires an optional `summary` (harness_loop.rs:776). Native tools are unaffected: no check is added, and they get `forward` JSON, not argv.
+- The kit change (agent_kit.rs:330, counter `flag` made required) is on a process tool, so it is consistent.
+- Refusing optional parameters is the right fail-loud fix; the gap is stated in finding 7.
+
+4b (F2)
+- The dropped texts are now captured at: request encoding (run.rs:436), reply encoding and port errors (run.rs:465-477), executor `Failed` (run.rs:1106), misfit (run.rs:1123), and over the bound (run.rs:1134).
+- No `Err(_)` or `Failed(_)` remains in the agent module.
+- Turn: `fault` takes `completed + 1` before `mint_turn`, so it equals `body.turn`, including on the summary turn and on the Interrupted path.
+- Attempt: `failures.len()`, and `failures` is fresh each turn, so attempts are numbered from 1 per turn; killed by M2 and M12.
+- Replay parity by kind:
+  - model failure: tested (agent_replay.rs:63-76);
+  - unencodable reply: becomes `Malformed` in `failures`, and replay serves `Err(Malformed)`, giving the same site;
+  - unencodable request: replay rebuilds the same history and fails the same way;
+  - executor failed, misfit, over the bound: all are recorded as `ExecutorFailed`, and replay serves `Failed`, giving a fault at the same `ToolCall { call }`.
+  - Count, turn and site match by reading. Only the model-failure case is tested in replay.
+- Remaining loss: the `Err` path (finding 1).
+- Secrets: finding 9.
+
+4c (F3)
+- Both new `Err(refuse(..))` branches (run.rs:883-888 and 917-925) cannot be reached, given `check_tool` together with `check_schema`.
+- If one were reached, nothing has been minted for that call yet: the `Intent` comes after argv (run.rs:972). The `Err` drops the log, so nothing that looks finished is produced, and the recorder writes no loop.log.
+- The messages name turn, call, param, type and value.
+- Remaining fallbacks: see the list below.
+
+4d (F4)
+- Exact equality on `id` is right: it is the same string the port sends as `model` in requests (port.rs:277, wire.rs:170).
+- When nothing matches: `window_from_models` returns `None`, `connect` returns a note, the window is `None`, and `run_loop` refuses to open, naming C103 a (run.rs:214-222). The recorder prints the note on stdout ("endpoint: ...").
+- The operator is told that no window was found but not why (finding 5).
+- If the model's own entry holds a value that is zero, negative, a fraction or more than u32, that value is skipped silently and the next key is tried (port.rs:140-145). This is tested as "none", but it is not reported.
+
+4e (the recorder)
+- On `Err`, the transcript is written (not tested: M6 survives) and the DirStore blobs stay on disk.
+- The partial log, the faults and run.txt are lost, and loop.head is not written. None of this is stated in the recorder docs (findings 1, 2 and 6).
+
+MUTANTS (16 planted in my worktree, each restored with `git checkout --` before the next; the worktree was clean at the end)
+- M1 run.rs:477, drop the ModelCall fault push: KILLED by agent_loop::retryable_failures_are_retried..., agent_loop::a_reply_that_cannot_be_encoded..., agent_replay::a_run_replays_to_the_same_chain, loop_e2e::a_busy_server..., recorder::a_run_that_stops_for_a_reason...
+- M2 run.rs:477, `attempt: tried - 1`: KILLED by agent_loop::retryable..., agent_loop::a_reply_that_cannot_be_encoded..., loop_e2e::a_busy_server..., recorder::a_run_that_stops...
+- M3 harness_loop.rs:796, accept an optional process parameter: KILLED by harness_loop::tests::every_rule_of_a_plan_is_refused_naming_the_field (applies to `new` only)
+- M4 run.rs:917, the invariant branch returns an empty argument: SURVIVED. Equivalent mutant: the branch cannot be reached.
+- M5 port.rs:134, restore the "only entry" fallback: KILLED by http_client::a_window_is_read_only_from_the_entry_of_the_model_asked_for
+- M6 record.rs:298, return on the loop's `Err` before writing the transcript: SURVIVED (no test)
+- M7 run.rs:437, drop the Request fault: SURVIVED (no test)
+- M8 run.rs:1107, drop the executor-failed fault: KILLED by agent_loop::an_executor_that_fails_is_recorded...
+- M9 run.rs:1124, drop the misfit fault: KILLED by agent_loop::an_answer_that_does_not_fit_the_kind_of_call...
+- M10 run.rs:1135, drop the over-bound fault: KILLED by agent_loop::an_answer_past_the_tools_output_bound..., agent_loop::an_answer_that_does_not_fit...
+- M11 run.rs:883, a finish summary of another type becomes empty: SURVIVED. Equivalent mutant: the branch cannot be reached.
+- M12 run.rs:293, fault turn = `completed` (off by one): KILLED by 4 agent_loop tests, loop_e2e::a_busy_server..., recorder::a_run_that_stops...
+- M13 run.rs:1104, `ToolCall { call: 0 }` constant: SURVIVED (every test fails at call 0)
+- M14 run.rs:477, push an extra fault on retries: KILLED by agent_loop::retryable..., loop_e2e::a_busy_server...
+- M15 run.rs:286, return empty faults: KILLED by 6 agent_loop/agent_replay tests and 2 edge-crate tests
+- M16 replay.rs:71, replay fault text equals the live words: KILLED by agent_replay::a_run_replays_to_the_same_chain
+
+Real survivors: M6, M7, M13. M4 and M11 survive only because their branches cannot be reached.
+
+REMAINING SILENT FALLBACKS OF THE SAME CLASS
+- port.rs:130, `json::parse(body).ok()?`: a parse error in /v1/models is swallowed into "names no context window" (finding 5).
+- port.rs:140-145: an invalid window value in the right entry is skipped silently.
+- run.rs:516 and run.rs:579, `stored.unwrap_or((Digest32::ZERO, 0))`: deliberate. The chain records `Unrenderable` beside a zero digest, and the cause is now in the Request fault. This is acceptable, but the zero sentinel is not documented next to `TurnBody.request`; not verified further.
+- harness_loop.rs:624, `wording.next().unwrap_or_default()` in `LoopPlan::decode`: cannot be reached (exactly 5 values are pushed), but it is the same pattern F3 removed elsewhere.
+- wire.rs:315, `Err(_) => NotJson`: the parser's words for a malformed tool-argument JSON are dropped. The chain and the model get the closed kind only, and the text is not in faults. Minor, since the bytes are in the transcript.
+- http.rs:350, 356, 362 and 401, `unwrap_or("")` / `unwrap_or(0)`: each is guarded by a check right after it; not silent.
+
+COMMANDS RUN
+- `git worktree add --detach /home/claude/wt-review-loop 0bf8b28`
+- Baseline: `cargo test -p om-ir -p om-harness -p om-harness-model` (`CARGO_TARGET_DIR=/home/claude/.loop-target`):
+  - om_harness lib 2 passed; om_harness suite 185 passed;
+  - om_harness_model lib 4 passed; om_harness_model suite 46 passed, 2 ignored;
+  - om_ir lib 133 passed; other om_ir targets 9, 0 and 8 passed;
+  - all ok.
+- Mutants: a script (scratchpad/mut/mut.py) applies one mutant, runs `cargo test --no-fail-fast` on the affected packages, then `git checkout --` that file. Results are as listed above.
+- `git worktree remove --force /home/claude/wt-review-loop`: done. `git status` was clean before removal, and no other checkout was touched.
+
+Not verified by running: the decode-path refusal of an optional process parameter, replay parity for the tool-call and request fault sites, and the loss of faults and log on `Err`. All three were established by reading the code (cited above), not by a test.

@@ -1,0 +1,361 @@
+//! Replay of a loop log (the loop's half of gate G-HAR-2; contract C15 b,
+//! C99 a: the receipt ledger is the only durable state, and resuming is
+//! replaying it).
+//!
+//! [`replay_loop`] runs the same machine as the live loop, with recorded ports
+//! instead of live ones:
+//!
+//! - the model answers with the replies the log's turn receipts name, fetched
+//!   from the store by digest (and each failed attempt the receipt lists comes
+//!   first, as the same typed failure);
+//! - the run control gives back the recorded `Input` readings in order;
+//! - the tools answer with what each call's disposition records: a refused
+//!   gate, or the executor identity, how the call ended and the stored output.
+//!
+//! The machine mints a fresh log. Replay accepts only if that log is, entry by
+//! entry, the log it was given: every digest equal. Anything else is a refusal
+//! that names the first entry that differs, so a changed plan, a swapped
+//! reply, an edited tool result or a different loop rule cannot pass for the
+//! same run.
+//!
+//! # Stated limits
+//!
+//! - Replay reproduces the decisions and the digests of what was recorded. It
+//!   does not run a tool or a model again, so it says nothing about whether a
+//!   live run would answer the same ([`crate::re_execute`] does that for
+//!   packets; nothing re-asks a model).
+//! - It cannot continue a cut-off run live: a log with no `Close` is refused.
+//!   Resuming here means replaying a finished ledger, not extending one.
+//! - The text of a failed model call and of an executor failure are not in the
+//!   chain, so they are not replayed: the live run has them in
+//!   [`LoopRun::faults`]. The run replay returns has a fault at each of the
+//!   same turns and sites, and its text says that it was recorded.
+
+use super::log::LoopLog;
+use super::ports::{Dispatched, ModelError, ModelPort, Reading, RunControl, ToolPort};
+use super::run::{refuse, run_loop, LoopRun};
+use crate::digest::sha256;
+use crate::executor::{CallLimits, Execution};
+use crate::store::DeliverableStore;
+use om_ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
+use om_ir::harness_loop::{Disposition, EntryKind, ModelFailureKind, ModelReply};
+use om_ir::OmError;
+use std::collections::VecDeque;
+
+/// What the model port is asked in replay.
+struct RecordedModel {
+    identity: Digest32,
+    window: u32,
+    answers: VecDeque<Result<ModelReply, ModelFailureKind>>,
+    fault: Option<String>,
+}
+
+impl ModelPort for RecordedModel {
+    fn identity(&self) -> Digest32 {
+        self.identity
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        Some(self.window)
+    }
+
+    fn complete(
+        &mut self,
+        _request: &om_ir::harness_loop::ModelRequest,
+        _wall_millis: u64,
+    ) -> Result<ModelReply, ModelError> {
+        match self.answers.pop_front() {
+            Some(Ok(reply)) => Ok(reply),
+            Some(Err(kind)) => Err(ModelError::new(
+                kind,
+                "recorded failure: the words of the live failure are not in the chain",
+            )),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the model more often than the log records".to_string()
+                });
+                Err(ModelError::new(
+                    ModelFailureKind::Unsupported,
+                    "no recorded reply left",
+                ))
+            }
+        }
+    }
+}
+
+struct RecordedControl {
+    readings: VecDeque<Reading>,
+    fault: Option<String>,
+}
+
+impl RunControl for RecordedControl {
+    fn read(&mut self) -> Reading {
+        match self.readings.pop_front() {
+            Some(r) => r,
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop read the run control more often than the log records".to_string()
+                });
+                Reading {
+                    elapsed_millis: u64::MAX,
+                    cancelled: true,
+                }
+            }
+        }
+    }
+
+    fn pause(&mut self, _millis: u64) {}
+}
+
+enum Step {
+    ResolveTool(Result<Digest32, RefusalKind>),
+    ResolveProcess(Result<Digest32, RefusalKind>),
+    CallTool(Dispatched),
+    CallProcess(Dispatched),
+}
+
+struct RecordedTools {
+    steps: VecDeque<Step>,
+    fault: Option<String>,
+}
+
+impl RecordedTools {
+    fn mismatch(&mut self, asked: &str) {
+        self.fault.get_or_insert_with(|| {
+            format!("the loop asked the tools for {asked} where the log records something else")
+        });
+    }
+}
+
+impl ToolPort for RecordedTools {
+    fn resolve_tool(&mut self, _grant: &Capability) -> Result<Digest32, RefusalKind> {
+        match self.steps.pop_front() {
+            Some(Step::ResolveTool(answer)) => answer,
+            _ => {
+                self.mismatch("a tool resolution");
+                Err(RefusalKind::ExecutorNotAttached)
+            }
+        }
+    }
+
+    fn resolve_process(&mut self) -> Result<Digest32, RefusalKind> {
+        match self.steps.pop_front() {
+            Some(Step::ResolveProcess(answer)) => answer,
+            _ => {
+                self.mismatch("a process resolution");
+                Err(RefusalKind::ExecutorNotAttached)
+            }
+        }
+    }
+
+    fn call_tool(
+        &mut self,
+        _executor: Digest32,
+        _call: &ToolCall,
+        _limits: &CallLimits,
+    ) -> Dispatched {
+        match self.steps.pop_front() {
+            Some(Step::CallTool(done)) => done,
+            _ => {
+                self.mismatch("a tool call");
+                Dispatched::Failed(refuse("no recorded tool call", "replay"))
+            }
+        }
+    }
+
+    fn call_process(&mut self, _command: &Command, _budget: &Budget) -> Dispatched {
+        match self.steps.pop_front() {
+            Some(Step::CallProcess(done)) => done,
+            _ => {
+                self.mismatch("a process call");
+                Dispatched::Failed(refuse("no recorded process call", "replay"))
+            }
+        }
+    }
+}
+
+fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
+    OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
+}
+
+fn load<S: DeliverableStore + ?Sized>(
+    store: &S,
+    digest: &Digest32,
+    what: &str,
+    turn: u32,
+) -> Result<Vec<u8>, OmError> {
+    store.get(digest)?.ok_or_else(|| {
+        refuse_replay(
+            "the store does not hold bytes the log names",
+            format!("what={what}, turn={turn}, digest={digest}"),
+        )
+    })
+}
+
+/// Replays a finished loop log against its plan and its store. Returns the
+/// run the machine reproduces (whose log equals `log`), or refuses, naming
+/// the first difference.
+pub fn replay_loop<S: DeliverableStore + ?Sized>(
+    plan: &om_ir::harness_loop::LoopPlan,
+    log: &LoopLog,
+    store: &mut S,
+) -> Result<LoopRun, OmError> {
+    let entries = log.entries();
+    let Some(first) = entries.first() else {
+        return Err(refuse_replay("the log is empty", "entries=0"));
+    };
+    let EntryKind::Open {
+        plan: recorded_plan,
+        model,
+        window,
+    } = &first.body().kind
+    else {
+        return Err(refuse_replay("the first entry is not an Open", "entry=0"));
+    };
+    let plan_digest = sha256(&plan.encode());
+    if *recorded_plan != plan_digest {
+        return Err(refuse_replay(
+            "the log is of another plan",
+            format!("recorded={recorded_plan}, plan={plan_digest}"),
+        ));
+    }
+    if log.closed().is_none() {
+        return Err(refuse_replay(
+            "the log has no Close entry: the run was cut off and replay cannot end it",
+            format!("entries={}", entries.len()),
+        ));
+    }
+
+    let mut answers = VecDeque::new();
+    let mut readings = VecDeque::new();
+    let mut steps = VecDeque::new();
+    for entry in entries {
+        match &entry.body().kind {
+            EntryKind::Input {
+                elapsed_millis,
+                cancelled,
+                ..
+            } => readings.push_back(Reading {
+                elapsed_millis: *elapsed_millis,
+                cancelled: *cancelled,
+            }),
+            EntryKind::Turn(turn) => {
+                for kind in &turn.failures {
+                    answers.push_back(Err(*kind));
+                }
+                if let Some(record) = &turn.reply {
+                    let bytes = load(store, &record.digest, "reply", turn.turn)?;
+                    answers.push_back(Ok(ModelReply::decode(&bytes)?));
+                }
+                for call in &turn.calls {
+                    match &call.disposition {
+                        Disposition::Gated { kind, dispatch } => {
+                            if matches!(
+                                kind,
+                                RefusalKind::ExecutorNotAttached | RefusalKind::ToolNotOffered
+                            ) {
+                                steps.push_back(match dispatch {
+                                    Dispatch::Process => Step::ResolveProcess(Err(*kind)),
+                                    Dispatch::Tool { .. } => Step::ResolveTool(Err(*kind)),
+                                });
+                            }
+                        }
+                        Disposition::Ran {
+                            dispatch,
+                            executor,
+                            ended,
+                            output,
+                            output_len,
+                        } => {
+                            let bytes = load(store, output, "tool output", turn.turn)?;
+                            if bytes.len() as u64 != *output_len {
+                                return Err(refuse_replay(
+                                    "a stored output is not the length the log records",
+                                    format!(
+                                        "turn={}, digest={output}, stored_len={}, recorded_len={output_len}",
+                                        turn.turn,
+                                        bytes.len()
+                                    ),
+                                ));
+                            }
+                            let done = Dispatched::Done(Execution {
+                                ended: *ended,
+                                output: bytes,
+                            });
+                            match dispatch {
+                                Dispatch::Process => {
+                                    steps.push_back(Step::ResolveProcess(Ok(*executor)));
+                                    steps.push_back(Step::CallProcess(done));
+                                }
+                                Dispatch::Tool { .. } => {
+                                    steps.push_back(Step::ResolveTool(Ok(*executor)));
+                                    steps.push_back(Step::CallTool(done));
+                                }
+                            }
+                        }
+                        Disposition::ExecutorFailed { dispatch, executor } => {
+                            let failed = Dispatched::Failed(refuse(
+                                "the executor failed: the words of the live failure are not in the chain",
+                                "recorded",
+                            ));
+                            match dispatch {
+                                Dispatch::Process => {
+                                    steps.push_back(Step::ResolveProcess(Ok(*executor)));
+                                    steps.push_back(Step::CallProcess(failed));
+                                }
+                                Dispatch::Tool { .. } => {
+                                    steps.push_back(Step::ResolveTool(Ok(*executor)));
+                                    steps.push_back(Step::CallTool(failed));
+                                }
+                            }
+                        }
+                        Disposition::Refused(_) | Disposition::Finished { .. } => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut model_port = RecordedModel {
+        identity: *model,
+        window: *window,
+        answers,
+        fault: None,
+    };
+    let mut control = RecordedControl {
+        readings,
+        fault: None,
+    };
+    let mut tools = RecordedTools { steps, fault: None };
+    let run = run_loop(plan, &mut model_port, &mut tools, &mut control, store)
+        .map_err(|abort| abort.error)?;
+    if let Some(fault) = [&model_port.fault, &control.fault, &tools.fault]
+        .into_iter()
+        .flatten()
+        .next()
+    {
+        return Err(refuse_replay(fault, "the machine left the log"));
+    }
+
+    let replayed = run.log.entries();
+    for (index, (recorded, again)) in entries.iter().zip(replayed).enumerate() {
+        if recorded.digest() != again.digest() {
+            return Err(refuse_replay(
+                "an entry differs",
+                format!(
+                    "entry={index}, recorded={}, replayed={}",
+                    recorded.digest(),
+                    again.digest()
+                ),
+            ));
+        }
+    }
+    if entries.len() != replayed.len() {
+        return Err(refuse_replay(
+            "the replayed log has another length",
+            format!("recorded={}, replayed={}", entries.len(), replayed.len()),
+        ));
+    }
+    Ok(run)
+}
