@@ -1,8 +1,9 @@
 om-server d2 verify
-commit: 40cddea6dfc32606c4691de4d11db57393b1742853c84538b728236ba8a5fc36
+commit: 520ed608b26a13e38b845c88801cc975c3f5205b1e64d0e483f528ead0914448
+vectors: b213f3e65a9fca6af7cc99a9a849bbdbb5278ec8bfc0762e5bc804c71cd4f500
 machine: os=macos arch=arm64 cpu=Apple M1
-[PASS] K1: worst 5.684e-14 over 512 line(s) (bound 1e-9)
-[PASS] CLK: worst 5.551e-16 over 4 line(s) (bound 1e-9)
-[PASS] LED: worst 5.551e-17 over 1 line(s) (bound 1e-9)
-[PASS] HLD: worst 1.110e-16 over 2 line(s) (bound 1e-9)
+[PASS] K1: worst 5.684e-14 over 259 line(s) (bound 1e-9)
+[PASS] CLK: worst 5.551e-16 over 3 line(s) (bound 1e-9)
+[PASS] LED: worst 5.551e-17 over 2 line(s) (bound 1e-9)
+[PASS] HLD: worst 6.836e-10 over 5 line(s) (bound 1e-9)
 ALL GATES PASS
