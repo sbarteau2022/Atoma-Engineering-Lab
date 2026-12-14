@@ -209,12 +209,12 @@ int main(int argc, char** argv) {
         else if (a == "--gates-only") gates_only = true;
         else if (a == "--cell" && i + 1 < argc) only_cell = argv[++i];
     }
-    const bool timed_args_ok = !out_csv.empty() && rounds >= 30 && warmup >= 5 && only_cell.empty();
+    const bool timed_args_ok = !out_csv.empty() && rounds == 30 && warmup == 5 && only_cell.empty();
     const bool gates_args_ok = gates_only && out_csv.empty();
     if (model_path.empty() || ids_path.empty() || !(gates_only ? gates_args_ok : timed_args_ok)) {
         std::fprintf(stderr,
                      "Usage: %s --model <Qwen3.5-0.8B-8bit/model.safetensors> --ids <32784.u32> "
-                     "--csv <raw_samples.csv> [--warmup >=5] [--rounds >=30]\n"
+                     "--csv <raw_samples.csv> [--warmup 5] [--rounds 30] (PR-PAGED-1: exactly these)\n"
                      "       %s --model <...> --ids <32784.u32> --gates-only [--cell NAME]\n",
                      argv[0], argv[0]);
         return 2;
