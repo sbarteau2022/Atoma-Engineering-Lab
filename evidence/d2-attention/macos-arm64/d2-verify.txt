@@ -1,0 +1,8 @@
+om-server d2 verify
+commit: 745afbe1681f09833c250195a5a43859f3a76db098978f5ba3ea38fbb7f24b82
+machine: os=macos arch=arm64 cpu=Apple M1
+[PASS] K1: worst 5.684e-14 over 512 line(s) (bound 1e-9)
+[PASS] CLK: worst 5.551e-16 over 4 line(s) (bound 1e-9)
+[PASS] LED: worst 5.551e-17 over 1 line(s) (bound 1e-9)
+[PASS] HLD: worst 1.110e-16 over 2 line(s) (bound 1e-9)
+ALL GATES PASS
