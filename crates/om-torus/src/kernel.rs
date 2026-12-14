@@ -6,7 +6,7 @@
 //! added. `ρ = 0` is the exact sum the check script computes; it is an
 //! argument, not a default.
 
-use om_fixed::cordic::{cos, from_f64, mul, sin};
+use om_fixed::cordic::{cos, sin};
 use om_ir::regulator::Q32_31;
 
 /// Why a call was refused. The name is the cause.
@@ -22,6 +22,9 @@ pub enum Refuse {
     Input,
     /// No positive weight has been stored, so there is no readout.
     Empty,
+    /// A Q32.31 value, product or sum left the representable range. The
+    /// state is unchanged. Nothing is clamped.
+    Overflow,
 }
 
 /// The kernel parameters. Construct only with [`Kernel::new`].
@@ -121,9 +124,9 @@ impl Running {
         self.w *= keep;
         self.wv *= keep;
         let f = phi(self.n, phase);
-        for i in 0..f.len() {
-            self.z[i] += weight * f[i];
-            self.s[i] += weight * f[i] * value;
+        for ((z, s), fi) in self.z.iter_mut().zip(self.s.iter_mut()).zip(&f) {
+            *z += weight * fi;
+            *s += weight * fi * value;
         }
         self.w += weight;
         self.wv += weight * value;
@@ -144,9 +147,9 @@ impl Running {
         let q = phi(self.n, phase);
         let mut z = kernel.eps * self.w;
         let mut num = kernel.eps * self.wv;
-        for i in 0..q.len() {
-            z += q[i] * self.z[i];
-            num += q[i] * self.s[i];
+        for ((qi, zi), si) in q.iter().zip(&self.z).zip(&self.s) {
+            z += qi * zi;
+            num += qi * si;
         }
         Ok(num / z)
     }
@@ -167,6 +170,8 @@ impl RunningQ {
         self.z.len() + self.s.len() + 2
     }
 
+    /// Leak, then add the key. Every product and sum is checked. On
+    /// [`Refuse::Overflow`] the state is the one before the call.
     pub fn push(
         &mut self,
         kernel: Kernel,
@@ -180,25 +185,23 @@ impl RunningQ {
         if !weight.is_finite() || weight < 0.0 || !phase.is_finite() || !value.is_finite() {
             return Err(Refuse::Input);
         }
-        let keep = from_f64(1.0 - kernel.leak);
-        let wq = from_f64(weight);
-        let vq = from_f64(value);
-        for x in &mut self.z {
-            *x = mul(*x, keep);
+        let keep = q(1.0 - kernel.leak)?;
+        let wq = q(weight)?;
+        let vq = q(value)?;
+        let f = phi_q(self.n, phase)?;
+        let mut z = Vec::with_capacity(self.z.len());
+        let mut s = Vec::with_capacity(self.s.len());
+        for ((zi, si), fi) in self.z.iter().zip(&self.s).zip(&f) {
+            let wf = mul(wq, *fi)?;
+            z.push(add(mul(*zi, keep)?, wf)?);
+            s.push(add(mul(*si, keep)?, mul(wf, vq)?)?);
         }
-        for x in &mut self.s {
-            *x = mul(*x, keep);
-        }
-        self.w = mul(self.w, keep);
-        self.wv = mul(self.wv, keep);
-        let f = phi_q(self.n, phase);
-        for i in 0..f.len() {
-            let wf = mul(wq, f[i]);
-            self.z[i] = add(self.z[i], wf);
-            self.s[i] = add(self.s[i], mul(wf, vq));
-        }
-        self.w = add(self.w, wq);
-        self.wv = add(self.wv, mul(wq, vq));
+        let w = add(mul(self.w, keep)?, wq)?;
+        let wv = add(mul(self.wv, keep)?, mul(wq, vq)?)?;
+        self.z = z;
+        self.s = s;
+        self.w = w;
+        self.wv = wv;
         Ok(())
     }
 
@@ -212,23 +215,40 @@ impl RunningQ {
         if self.w.0 <= 0 {
             return Err(Refuse::Empty);
         }
-        let q = phi_q(self.n, phase);
-        let eps = from_f64(kernel.eps);
-        let mut z = mul(eps, self.w);
-        let mut num = mul(eps, self.wv);
-        for i in 0..q.len() {
-            z = add(z, mul(q[i], self.z[i]));
-            num = add(num, mul(q[i], self.s[i]));
+        let query = phi_q(self.n, phase)?;
+        let eps = q(kernel.eps)?;
+        let mut z = mul(eps, self.w)?;
+        let mut num = mul(eps, self.wv)?;
+        for ((qi, zi), si) in query.iter().zip(&self.z).zip(&self.s) {
+            z = add(z, mul(*qi, *zi)?)?;
+            num = add(num, mul(*qi, *si)?)?;
         }
         if z.0 <= 0 {
             return Err(Refuse::Empty);
         }
+        // The quotient lies inside the hull of the values (K4), which fit.
         Ok(om_fixed::cordic::div(num, z).to_f64())
     }
 }
 
-fn add(a: Q32_31, b: Q32_31) -> Q32_31 {
-    Q32_31(a.0.saturating_add(b.0))
+/// Q32.31 holds magnitudes below `2^32`. Outside that is a refusal, not a clamp.
+fn q(x: f64) -> Result<Q32_31, Refuse> {
+    if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
+        return Err(Refuse::Overflow);
+    }
+    Ok(om_fixed::cordic::from_f64(x))
+}
+
+fn add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+    a.0.checked_add(b.0).map(Q32_31).ok_or(Refuse::Overflow)
+}
+
+/// The product, shifted by 31 bits as [`om_fixed::cordic::mul`] does, checked.
+fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+    let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
+    i64::try_from(wide)
+        .map(Q32_31)
+        .map_err(|_| Refuse::Overflow)
 }
 
 /// `C(n, k)` by the multiplicative formula. Exact for `n ≤ 64`.
@@ -271,31 +291,44 @@ pub fn phi(n: u32, theta: f64) -> Vec<f64> {
     f
 }
 
-fn phi_q(n: u32, theta: f64) -> Vec<Q32_31> {
+fn phi_q(n: u32, theta: f64) -> Result<Vec<Q32_31>, Refuse> {
     let c = coeffs(n);
-    let t = from_f64(theta);
+    let t = q(theta)?;
     let mut f = Vec::with_capacity(2 * n as usize + 1);
-    f.push(from_f64(c[0].sqrt()));
+    f.push(q(c[0].sqrt())?);
     for m in 1..=n {
-        let s = from_f64(c[m as usize].sqrt());
-        let ang = mul(from_f64(f64::from(m)), t);
-        f.push(mul(s, cos(ang)));
-        f.push(mul(s, sin(ang)));
+        let s = q(c[m as usize].sqrt())?;
+        let ang = mul(q(f64::from(m))?, t)?;
+        f.push(mul(s, cos(ang))?);
+        f.push(mul(s, sin(ang))?);
     }
-    f
+    Ok(f)
 }
 
 /// Direct prefix sum, the check script's `Zd` and `Nd` at the last index.
-pub fn direct(n: u32, eps: f64, phases: &[f64], weights: &[f64], values: &[f64]) -> (f64, f64) {
-    let t = phases.len() - 1;
+///
+/// Refuses an empty prefix and slices of different lengths.
+pub fn direct(
+    n: u32,
+    eps: f64,
+    phases: &[f64],
+    weights: &[f64],
+    values: &[f64],
+) -> Result<(f64, f64), Refuse> {
+    let Some(last) = phases.last().copied() else {
+        return Err(Refuse::Empty);
+    };
+    if weights.len() != phases.len() || values.len() != phases.len() {
+        return Err(Refuse::Input);
+    }
     let mut z = 0.0;
     let mut num = 0.0;
-    for j in 0..=t {
-        let a = weights[j] * (eps + kernel_value(n, phases[t] - phases[j]));
+    for ((phase, weight), value) in phases.iter().zip(weights).zip(values) {
+        let a = weight * (eps + kernel_value(n, last - phase));
         z += a;
-        num += a * values[j];
+        num += a * value;
     }
-    (z, num)
+    Ok((z, num))
 }
 
 #[cfg(test)]
@@ -379,7 +412,8 @@ mod tests {
                 for t in 0..t_len {
                     state.push(k, weights[t], phases[t], values[t]).unwrap();
                     let out = state.readout(k, phases[t]).unwrap();
-                    let (zd, nd) = direct(n, eps, &phases[..=t], &weights[..=t], &values[..=t]);
+                    let (zd, nd) =
+                        direct(n, eps, &phases[..=t], &weights[..=t], &values[..=t]).unwrap();
                     let q = phi(n, phases[t]);
                     let z = eps * state.w + dot(&q, &state.z);
                     let num = eps * state.wv + dot(&q, &state.s);
@@ -481,14 +515,15 @@ mod tests {
     fn t5_q32_readout_against_f64() {
         let eps = 1e-3;
         let mut worst = 0.0f64;
-        for n in 1..=4 {
+        for n in 1..=8 {
             let k = Kernel::new(n, eps, 0.0).unwrap();
             let mut f = k.start();
             let mut q = k.start_q();
-            for t in 0..8 {
-                let phase = -1.2 + 0.3 * (t as f64);
-                let weight = 0.5;
-                let value = 0.2 * (t as f64 - 3.0);
+            for t in 0..256 {
+                // Phases sweep the whole circle, so m·θ reaches ±8π at n = 8.
+                let phase = -3.1 + 0.377 * (t as f64) % 6.2;
+                let weight = 0.25 + 0.01 * ((t % 7) as f64);
+                let value = 0.2 * ((t % 11) as f64 - 5.0);
                 f.push(k, weight, phase, value).unwrap();
                 q.push(k, weight, phase, value).unwrap();
                 let a = f.readout(k, phase).unwrap();
@@ -500,6 +535,27 @@ mod tests {
         const BOUND: f64 = 1e-8;
         println!("T5 worst |Q32.31 readout − f64 readout|: {worst:.3e} (bound {BOUND})");
         assert!(worst < BOUND, "worst {worst}");
+    }
+
+    /// Q32.31 holds magnitudes below 2^32. A key or a sum outside that is a
+    /// named refusal and the state is the one before the call. Nothing clamps.
+    #[test]
+    fn q32_overflow_is_refused_and_leaves_the_state() {
+        let k = Kernel::new(2, 1e-3, 0.0).unwrap();
+        let mut q = k.start_q();
+        assert_eq!(q.push(k, 5.0e9, 0.1, 1.0), Err(Refuse::Overflow));
+        assert_eq!(q.push(k, 1.0, 0.1, 5.0e9), Err(Refuse::Overflow));
+        assert_eq!(q.push(k, 1.0, 5.0e9, 1.0), Err(Refuse::Overflow));
+        assert_eq!(q.readout(k, 0.1), Err(Refuse::Empty));
+        // Each key fits. The running sum of weights does not.
+        let big = 1.5e9;
+        q.push(k, big, 0.1, 1.0).unwrap();
+        q.push(k, big, 0.1, 1.0).unwrap();
+        let before = q.clone();
+        assert_eq!(q.push(k, big, 0.1, 1.0), Err(Refuse::Overflow));
+        assert_eq!(q, before);
+        assert!(direct(2, 1e-3, &[], &[], &[]) == Err(Refuse::Empty));
+        assert!(direct(2, 1e-3, &[0.1], &[], &[1.0]) == Err(Refuse::Input));
     }
 
     #[test]

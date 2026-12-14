@@ -56,34 +56,58 @@ pub enum Advance {
         slow_step: f64,
     },
     /// The fast step had magnitude at least π. `position` is where it happened.
+    /// This is the sampling gate (A2, W5). If the lock also moved a turn on
+    /// this step, [`State::lock_slips`] counts it.
     Slipped {
         position: u64,
         fast_step: f64,
         slow_step: f64,
+    },
+    /// The lock slipped (W6): the fast step stayed below π, and `ψ` left the
+    /// turn it was held on for another. `from_turn` and `to_turn` are the
+    /// nearest whole turns of `ψ` before and after the step at `position`.
+    LockSlipped {
+        position: u64,
+        fast_step: f64,
+        slow_step: f64,
+        from_turn: i64,
+        to_turn: i64,
     },
 }
 
 impl Advance {
     pub fn position(self) -> u64 {
         match self {
-            Advance::Held { position, .. } | Advance::Slipped { position, .. } => position,
+            Advance::Held { position, .. }
+            | Advance::Slipped { position, .. }
+            | Advance::LockSlipped { position, .. } => position,
         }
     }
 
     pub fn fast_step(self) -> f64 {
         match self {
-            Advance::Held { fast_step, .. } | Advance::Slipped { fast_step, .. } => fast_step,
+            Advance::Held { fast_step, .. }
+            | Advance::Slipped { fast_step, .. }
+            | Advance::LockSlipped { fast_step, .. } => fast_step,
         }
     }
 
     pub fn slow_step(self) -> f64 {
         match self {
-            Advance::Held { slow_step, .. } | Advance::Slipped { slow_step, .. } => slow_step,
+            Advance::Held { slow_step, .. }
+            | Advance::Slipped { slow_step, .. }
+            | Advance::LockSlipped { slow_step, .. } => slow_step,
         }
     }
 
+    /// The sampling gate: the fast step had magnitude at least π.
     pub fn slipped(self) -> bool {
         matches!(self, Advance::Slipped { .. })
+    }
+
+    /// The lock moved to another turn while the fast step stayed below π.
+    pub fn lock_slipped(self) -> bool {
+        matches!(self, Advance::LockSlipped { .. })
     }
 }
 
@@ -170,6 +194,7 @@ impl Clock {
             slow: Phase::zero(),
             position: 0,
             slips: 0,
+            lock_slips: 0,
         }
     }
 
@@ -191,6 +216,7 @@ impl Clock {
             slow: Phase::zero(),
             position: 0,
             slips: 0,
+            lock_slips: 0,
         })
     }
 
@@ -201,6 +227,7 @@ impl Clock {
             slow: PhaseQ::zero(),
             position: 0,
             slips: 0,
+            lock_slips: 0,
         }
     }
 
@@ -220,6 +247,7 @@ impl Clock {
             slow: PhaseQ::zero(),
             position: 0,
             slips: 0,
+            lock_slips: 0,
         })
     }
 }
@@ -283,6 +311,7 @@ pub struct State {
     slow: Phase,
     position: u64,
     slips: u64,
+    lock_slips: u64,
 }
 
 impl State {
@@ -294,6 +323,20 @@ impl State {
     /// Slips reported so far. Each slipped step increments this once.
     pub fn slips(&self) -> u64 {
         self.slips
+    }
+
+    /// Times the lock moved to another whole turn of `ψ` (W6).
+    pub fn lock_slips(&self) -> u64 {
+        self.lock_slips
+    }
+
+    /// Nearest whole turn of `ψ`.
+    pub fn lock_turn(&self) -> Result<i64, Refuse> {
+        let turn = (self.offset() / TAU).round();
+        if !turn.is_finite() || turn.abs() >= 9.0e18 {
+            return Err(Refuse::Input);
+        }
+        Ok(turn as i64)
     }
 
     pub fn offset(&self) -> f64 {
@@ -335,6 +378,7 @@ impl State {
         if !disturbance.is_finite() {
             return Err(Refuse::Input);
         }
+        let from_turn = self.lock_turn()?;
         let psi = self.offset();
         let dpsi = clock.detuning - clock.coupling * psi.sin() + disturbance;
         let slow_step = clock.step / f64::from(LOCK);
@@ -348,17 +392,36 @@ impl State {
         fast.add(fast_step)?;
         slow.add(slow_step)?;
         let position = self.position;
+        let before = (self.fast, self.slow);
         self.fast = fast;
         self.slow = slow;
+        let to_turn = match self.lock_turn() {
+            Ok(turn) => turn,
+            Err(refusal) => {
+                (self.fast, self.slow) = before;
+                return Err(refusal);
+            }
+        };
         self.position = self.position.checked_add(1).ok_or(Refuse::Input)?;
         if slipped {
             self.slips = self.slips.checked_add(1).ok_or(Refuse::Input)?;
+        }
+        if to_turn != from_turn {
+            self.lock_slips = self.lock_slips.checked_add(1).ok_or(Refuse::Input)?;
         }
         Ok(if slipped {
             Advance::Slipped {
                 position,
                 fast_step,
                 slow_step,
+            }
+        } else if to_turn != from_turn {
+            Advance::LockSlipped {
+                position,
+                fast_step,
+                slow_step,
+                from_turn,
+                to_turn,
             }
         } else {
             Advance::Held {
@@ -426,6 +489,7 @@ pub struct StateQ {
     slow: PhaseQ,
     position: u64,
     slips: u64,
+    lock_slips: u64,
 }
 
 impl StateQ {
@@ -435,6 +499,21 @@ impl StateQ {
 
     pub fn slips(&self) -> u64 {
         self.slips
+    }
+
+    /// Times the lock moved to another whole turn of `ψ` (W6).
+    pub fn lock_slips(&self) -> u64 {
+        self.lock_slips
+    }
+
+    /// Nearest whole turn of `ψ`, from the raw bits.
+    pub fn lock_turn(&self) -> Result<i64, Refuse> {
+        let tau = from_f64(TAU).0;
+        let raw = self.offset_raw()?;
+        Ok(raw
+            .checked_add(tau / 2)
+            .ok_or(Refuse::Input)?
+            .div_euclid(tau))
     }
 
     fn offset_raw(&self) -> Result<i64, Refuse> {
@@ -475,6 +554,7 @@ impl StateQ {
         if !disturbance.is_finite() {
             return Err(Refuse::Input);
         }
+        let from_turn = self.lock_turn()?;
         let psi = Q32_31(self.offset_raw()?);
         let coupled = q_neg(mul(from_f64(clock.coupling), sin(psi)));
         let dpsi = q_add(
@@ -494,17 +574,36 @@ impl StateQ {
         fast.add(fast_q)?;
         slow.add(slow_q)?;
         let position = self.position;
+        let before = (self.fast, self.slow);
         self.fast = fast;
         self.slow = slow;
+        let to_turn = match self.lock_turn() {
+            Ok(turn) => turn,
+            Err(refusal) => {
+                (self.fast, self.slow) = before;
+                return Err(refusal);
+            }
+        };
         self.position = self.position.checked_add(1).ok_or(Refuse::Input)?;
         if slipped {
             self.slips = self.slips.checked_add(1).ok_or(Refuse::Input)?;
+        }
+        if to_turn != from_turn {
+            self.lock_slips = self.lock_slips.checked_add(1).ok_or(Refuse::Input)?;
         }
         Ok(if slipped {
             Advance::Slipped {
                 position,
                 fast_step,
                 slow_step,
+            }
+        } else if to_turn != from_turn {
+            Advance::LockSlipped {
+                position,
+                fast_step,
+                slow_step,
+                from_turn,
+                to_turn,
             }
         } else {
             Advance::Held {
@@ -1060,5 +1159,65 @@ mod tests {
         let expect = 1.0 - (k * k - d * d).sqrt();
         assert!((r - expect).abs() < 1e-15);
         println!("W1 constant D={d}: ψ stays at {fixed:.4}, r={r:.3}, step ratio {LOCK}");
+    }
+    /// W6. A disturbance that carries `ψ` past the unstable point relocks it one
+    /// turn away. No fast step reaches π, so the sampling gate stays quiet. The
+    /// lock slip is its own event, at the position where `ψ` changed turn, once.
+    #[test]
+    fn lock_slip_below_the_sampling_gate_is_a_named_event() {
+        let clock = Clock::new(0.2, 0.16, 0.0, 0.0).unwrap();
+        let mut state = clock.start_locked().unwrap();
+        let mut state_q = clock.start_locked_q().unwrap();
+        let mut events = Vec::new();
+        let mut events_q = Vec::new();
+        for i in 0..400u64 {
+            let kick = if (50..53).contains(&i) { 1.5 } else { 0.0 };
+            let ev = state.advance(clock, kick).unwrap();
+            let ev_q = state_q.advance(clock, kick).unwrap();
+            assert!(!ev.slipped() && !ev_q.slipped(), "position {i}");
+            assert!(ev.fast_step().abs() < std::f64::consts::PI);
+            if let Advance::LockSlipped {
+                position,
+                from_turn,
+                to_turn,
+                ..
+            } = ev
+            {
+                events.push((position, from_turn, to_turn));
+            }
+            if let Advance::LockSlipped {
+                position,
+                from_turn,
+                to_turn,
+                ..
+            } = ev_q
+            {
+                events_q.push((position, from_turn, to_turn));
+            }
+        }
+        assert_eq!(events.len(), 1, "events {events:?}");
+        assert_eq!(events[0].1, 0);
+        assert_eq!(events[0].2, 1);
+        assert!((50..53).contains(&events[0].0));
+        assert_eq!(events_q, events);
+        assert_eq!(state.lock_slips(), 1);
+        assert_eq!(state_q.lock_slips(), 1);
+        assert_eq!(state.slips(), 0);
+        // Relocked one whole turn away: the kept counts say so.
+        assert!(
+            (state.offset() - TAU).abs() < 1e-6,
+            "offset {}",
+            state.offset()
+        );
+        assert_eq!(state.wind_fast() - i64::from(LOCK) * state.wind_slow(), 1);
+        // A kick that stays inside the turn is held and relaxes back.
+        let mut held = clock.start_locked().unwrap();
+        for i in 0..400u64 {
+            let kick = if i == 50 { 2.0 } else { 0.0 };
+            let ev = held.advance(clock, kick).unwrap();
+            assert!(!ev.lock_slipped() && !ev.slipped());
+        }
+        assert_eq!(held.lock_slips(), 0);
+        assert!(held.offset().abs() < 1e-6);
     }
 }

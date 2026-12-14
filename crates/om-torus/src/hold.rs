@@ -180,8 +180,17 @@ impl Hold {
 
     fn leaked(&self, amplitude: f64, dt: u64) -> f64 {
         let keep = 1.0 - self.rho;
+        // ρ = 0 changes nothing. Below θ the record is dropped whatever the
+        // rest of the product is, and the product only falls, so the loop
+        // ends there. A held value is the same product, bit for bit.
+        if keep == 1.0 {
+            return amplitude;
+        }
         let mut amplitude = amplitude;
         for _ in 0..dt {
+            if amplitude < self.theta {
+                break;
+            }
             amplitude *= keep;
         }
         amplitude
@@ -885,6 +894,24 @@ mod tests {
             "predictor version mismatch (record=1, query=9)"
         );
         assert_eq!(hold.query(id, held, 0).unwrap(), Some(1.0));
+    }
+
+    /// A read far in the future returns at once: at ρ = 0 nothing has leaked,
+    /// and at ρ > 0 the record is dropped as soon as it is below θ.
+    #[test]
+    fn a_read_far_ahead_does_not_walk_every_step() {
+        let version = PredictorVersion(1);
+        let mut still = Hold::new(0.0, 0.01).unwrap();
+        still
+            .insert(Record::new(fp(1), 1.0, version, 0).unwrap())
+            .unwrap();
+        assert_eq!(still.query(fp(1), version, u64::MAX).unwrap(), Some(1.0));
+        let mut leaky = Hold::new(0.05, 0.01).unwrap();
+        leaky
+            .insert(Record::new(fp(1), 1.0, version, 0).unwrap())
+            .unwrap();
+        assert_eq!(leaky.query(fp(1), version, u64::MAX).unwrap(), None);
+        assert_eq!(leaky.query(fp(1), version, 0).unwrap(), None);
     }
 
     #[test]
