@@ -13,6 +13,21 @@ ids. Three computations give logits at each:
   S    token by token through the reference's cache (the case, then the 32 ids)
   O    one pass over the case followed by the same 32 ids
   R32  one pass, every floating-point parameter cast to float32
+
+Second mode, PR-MLX-2 (the successor; the mode above is PR-MLX-1 and is unchanged):
+  python -I -B reference.py mlx2 <checkpoint dir> <cases file> <ours dir of run A> <out dir> <label>
+It reads the 32 ids OURS chose per case from <ours dir>/<label>-ours.txt and never looks at our
+logits. Per case it writes <out dir>/<label>-<case>.R32.f32 (33 x vocab float32: one float32
+pass over the case followed by our 32 ids) and, in <out dir>/<label>-reference2.txt, per
+position e_mean, d, m = 4 d, whether the position is decided, its candidates, and the two
+half-precision computations of mlx-lm (S token by token, O one pass) under gates 1 to 4.
+The formulas are the judge's own: they are loaded from scripts/verify/pr_mlx2.py.
+
+Dry run of that mode without any logits of ours:
+  python -I -B reference.py mlx2-standin <checkpoint dir> <cases file> <out dir> <label>
+writes, in the layout of a run of ours, mlx-lm's own token-by-token half-precision computation
+choosing its 32 ids greedily. Its setting line reads standin-b16-stepwise, which every judgement
+made from it carries, so it cannot be read as a run of ours.
 """
 import hashlib
 import sys
@@ -180,4 +195,167 @@ def main():
     print("cases=%d positions=%d N=%.9g T=%.9g M=%.9g R32=%s" % (len(cases), len(cases) * (FED + 1), big_n, 4.0 * big_n, big_m, r32_dtype))
 
 
-main()
+
+def fed_stepwise(model, ids, fed):
+    """Logits after the case's last token and after each of the given 32 ids, token by token
+    through the reference's cache. Chooses nothing."""
+    cache = make_prompt_cache(model)
+    rows = []
+    v = None
+    for t in ids:
+        out = model(mx.array([[t]]), cache=cache)
+        v = out[0, -1, :].astype(mx.float32)
+        mx.eval(v)
+    rows.append(v)
+    for t in fed:
+        out = model(mx.array([[t]]), cache=cache)
+        v = out[0, -1, :].astype(mx.float32)
+        mx.eval(v)
+        rows.append(v)
+    s = mx.stack(rows)
+    mx.eval(s)
+    return s
+
+
+def as_rows(a, vocab):
+    import numpy as np
+
+    raw = bytes(memoryview(a))
+    assert len(raw) == 4 * (FED + 1) * vocab
+    return raw, np.frombuffer(raw, dtype="<f4").reshape(FED + 1, vocab)
+
+
+def load_judge():
+    import importlib.util
+    import os
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    judge_path = os.path.normpath(os.path.join(here, "..", "..", "..", "scripts", "verify", "pr_mlx2.py"))
+    spec = importlib.util.spec_from_file_location("pr_mlx2", judge_path)
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    assert g.FED == FED
+    return g, judge_path
+
+
+def standin():
+    ckpt, cases_path, outdir, label = sys.argv[2:6]
+    g, _ = load_judge()
+    cases = g.read_cases(cases_path)
+    model, _ = load(ckpt)
+    lines = [
+        "PR-MLX-2 ours",
+        "checkpoint_label " + label,
+        "weights_digest none",
+        "setting standin-b16-stepwise",
+        "commit none",
+        "cases_sha256 " + g.sha256_file(cases_path),
+    ]
+    body = []
+    joint = []
+    vocab = None
+    for name in g.CASES:
+        s, fed = stepwise(model, cases[name])
+        vocab = s.shape[1]
+        raw, _ = as_rows(s, vocab)
+        open("%s/%s-%s.OURS.f32" % (outdir, label, name), "wb").write(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        body += ["case " + name, "fed32 " + " ".join(map(str, fed)), "OURS_sha256 " + digest, "end"]
+        if name in g.JOINT:
+            open("%s/%s-%s.JOINT.f32" % (outdir, label, name), "wb").write(raw)
+            joint.append("joint %s JOINT_sha256 %s" % (name, digest))
+        del s, raw
+        mx.clear_cache()
+    lines.append("vocab %d" % vocab)
+    open("%s/%s-ours.txt" % (outdir, label), "w").write("\n".join(lines + body + joint) + "\n")
+    print("standin cases=%d" % len(g.CASES))
+
+
+def main2():
+    import mlx_lm
+
+    ckpt, cases_path, ours_dir, outdir, label = sys.argv[2:7]
+    g, judge_path = load_judge()
+
+    cases = g.read_cases(cases_path)
+    cases_sha = g.sha256_file(cases_path)
+    ours_path = "%s/%s-ours.txt" % (ours_dir, label)
+    head, ours, _ = g.parse_blocks(ours_path, "PR-MLX-2 ours")
+    if head.get("checkpoint_label") != label or head.get("cases_sha256") != cases_sha:
+        raise SystemExit("reference: %s is for another checkpoint or another case file" % ours_path)
+    if tuple(ours) != g.CASES:
+        raise SystemExit("reference: %s does not hold the nine cases in order" % ours_path)
+
+    model, _ = load(ckpt)
+    model32, _ = load(ckpt)
+    model32.update(
+        tree_map(
+            lambda p: p.astype(mx.float32) if mx.issubdtype(p.dtype, mx.floating) else p,
+            model32.parameters(),
+        )
+    )
+    mx.eval(model32.parameters())
+    lines = [
+        "PR-MLX-2 reference",
+        "checkpoint_label " + label,
+        "cases_sha256 " + cases_sha,
+        "ours_sha256 " + g.sha256_file(ours_path),
+        "mlx %s" % mx.__version__,
+        "mlx_lm %s" % mlx_lm.__version__,
+        "judge_sha256 " + g.sha256_file(judge_path),
+    ]
+    body = []
+    vocab = None
+    r32_dtype = None
+    total = decided = 0
+    for name in g.CASES:
+        ids = cases[name]
+        fed = g.ints(ours[name]["fed32"])
+        if len(fed) != FED:
+            raise SystemExit("reference: case %s does not hold 32 ids of ours" % name)
+        s = fed_stepwise(model, ids, fed)
+        o = one_pass(model, ids, fed)
+        out32 = model32(mx.array([ids + fed]))
+        r32_dtype = str(out32.dtype)
+        r = out32[0, len(ids) - 1 :, :].astype(mx.float32)
+        mx.eval(r)
+        vocab = s.shape[1]
+        raw_s, ns = as_rows(s, vocab)
+        raw_o, no = as_rows(o, vocab)
+        raw_r, nr = as_rows(r, vocab)
+        open("%s/%s-%s.R32.f32" % (outdir, label, name), "wb").write(raw_r)
+        body.append("case " + name)
+        body.append("fed32 " + " ".join(map(str, fed)))
+        body.append("R32_sha256 " + hashlib.sha256(raw_r).hexdigest())
+        body.append("S_sha256 " + hashlib.sha256(raw_s).hexdigest())
+        body.append("O_sha256 " + hashlib.sha256(raw_o).hexdigest())
+        for j in range(FED + 1):
+            q = g.ref_position(nr[j], ns[j], no[j])
+            arms = []
+            for arm, rows in (("S", ns), ("O", no)):
+                token = g.lowest_argmax(rows[j])
+                arms.append((arm, token, g.gates_position(rows[j], nr[j], q, token)))
+            body.append(g.format_ref_pos(j, q, arms))
+            total += 1
+            decided += 1 if q["decided"] else 0
+        body.append("end")
+        del s, o, r, out32, ns, no, nr, raw_s, raw_o, raw_r
+        mx.clear_cache()
+    lines.append("vocab %d" % vocab)
+    lines.append("R32_output_dtype " + r32_dtype)
+    lines.append("positions %d" % total)
+    lines.append("decided %d" % decided)
+    open("%s/%s-reference2.txt" % (outdir, label), "w").write("\n".join(lines + body) + "\n")
+    print("cases=%d positions=%d decided=%d R32=%s" % (len(g.CASES), total, decided, r32_dtype))
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
+    if len(sys.argv) != 6:
+        raise SystemExit(__doc__)
+    standin()
+elif len(sys.argv) > 1 and sys.argv[1] == "mlx2":
+    if len(sys.argv) != 7:
+        raise SystemExit(__doc__)
+    main2()
+else:
+    main()
