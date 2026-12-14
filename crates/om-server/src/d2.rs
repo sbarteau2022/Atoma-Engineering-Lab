@@ -16,6 +16,7 @@
 //!   one value on every machine.
 
 use om_ir::memory::{Fingerprint, PredictorVersion, Record};
+use om_ir::regulator::Q32_31;
 use om_ir::substrate::Substrate;
 use om_torus::clock::Clock;
 use om_torus::hold::Hold;
@@ -39,7 +40,7 @@ pub const VECTORS_SHA256: &str = "d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f
 
 /// SHA-256 of the fixed-point replay of that file ([`replay_lines`]). A
 /// machine that prints another value has drifted in a Q32.31 path.
-pub const REPLAY_SHA256: &str = "a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1";
+pub const REPLAY_SHA256: &str = "dfa52bb82a7cf350dd071f3084153ba71d2c9e377412804d703089e498d0532c";
 
 /// Named in the error when either digest is not the committed one. Not a
 /// hole id: nothing is unbuilt, a pinned value has moved.
@@ -359,11 +360,13 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
 /// The fixed-point replay. One line per vector line that has a Q32.31 path,
 /// holding the raw results of that path and nothing from an f64 reference
 /// path: the running kernel's readout, the clock's offset, windings and slip
-/// counts, the ledger's amplitude and crossings, the hold's amplitude. A
-/// refusal is written by name. A `K1` line gives a degree and an angle; its
-/// replay is the Q32.31 readout at that angle over two keys half a turn
-/// apart ([`kernel_replay`]). The text of these lines is the same on every
-/// machine.
+/// counts, the ledger's raw amplitude, its f64 view and its crossings, the
+/// hold's amplitude, the eager and lazy leak oracles and a sweep. The clock
+/// line also records a state started at zero and one started at the step,
+/// which are the other two Q32.31 constructors. A refusal is written by
+/// name. A `K1` line gives a degree and an angle; its replay is the Q32.31
+/// readout at that angle over two keys half a turn apart
+/// ([`kernel_replay`]). The text of these lines is the same on every machine.
 pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut run: Option<(Kernel, om_torus::kernel::RunningQ)> = None;
@@ -446,9 +449,10 @@ pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
                 let theta = hex_f64(need(&mut w, n, "theta")?)?;
                 let a0 = hex_f64(need(&mut w, n, "a0")?)?;
                 let dt = hex_u32(need(&mut w, n, "dt")?)?;
+                let tail = hold_q_tail(rho, theta, a0, u64::from(dt));
                 match hold_amplitude(rho, theta, a0, dt) {
-                    Ok(Some(a)) => bits(a),
-                    Ok(None) => "forgotten".into(),
+                    Ok(Some(a)) => format!("{} {tail}", bits(a)),
+                    Ok(None) => format!("forgotten {tail}"),
                     Err(refusal) => format!("refused {refusal}"),
                 }
             }
@@ -459,8 +463,9 @@ pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
                 let recall_at = hex_u32(need(&mut w, n, "recall")?)?;
                 let surprise = hex_f64(need(&mut w, n, "s")?)?;
                 let query_at = hex_u32(need(&mut w, n, "query")?)?;
+                let tail = hold_q_tail(rho, theta, a0, u64::from(query_at));
                 match hold_recall(rho, theta, a0, recall_at, surprise, query_at) {
-                    Ok(a) => bits(a),
+                    Ok(a) => format!("{} {tail}", bits(a)),
                     Err(refusal) => format!("refused {refusal}"),
                 }
             }
@@ -468,8 +473,9 @@ pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
                 let rho = hex_f64(need(&mut w, n, "rho")?)?;
                 let theta = hex_f64(need(&mut w, n, "theta")?)?;
                 let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let tail = hold_q_tail(rho, theta, a0, 4);
                 match hold_mismatch(rho, theta, a0) {
-                    Ok(refused) => format!("mismatch_refused {refused}"),
+                    Ok(refused) => format!("mismatch_refused {refused} {tail}"),
                     Err(refusal) => format!("refused {refusal}"),
                 }
             }
@@ -478,8 +484,9 @@ pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
                 let theta = hex_f64(need(&mut w, n, "theta")?)?;
                 let a0 = hex_f64(need(&mut w, n, "a0")?)?;
                 let fresh = hex_f64(need(&mut w, n, "remeasured")?)?;
+                let tail = hold_q_tail(rho, theta, a0, 4);
                 match hold_remeasure(rho, theta, a0, fresh) {
-                    Ok(a) => bits(a),
+                    Ok(a) => format!("{} {tail}", bits(a)),
                     Err(refusal) => format!("refused {refusal}"),
                 }
             }
@@ -548,15 +555,22 @@ fn clock_replay(
                 first = event.position();
             }
         }
+        // The other two exported Q32.31 constructors. `start_q` is the zero
+        // state; `start_at_q` quantizes the step, whose bits came from the
+        // vector file. Neither result is a platform libm value.
+        let zero = clock.start_q();
+        let placed = clock.start_at_q(step)?;
         Ok(format!(
-            "{} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {} {} {}",
             bits(state.offset()?),
             state.wind_fast(),
             state.wind_slow(),
             state.slips(),
             state.lock_slips(),
             first,
-            bits(slow0)
+            bits(slow0),
+            bits(zero.offset()?),
+            bits(placed.offset()?)
         ))
     };
     run().unwrap_or_else(|refusal| format!("refused {refusal:?}"))
@@ -577,9 +591,45 @@ fn ledger_replay(
         for _ in 0..turns {
             ledger.step(gain)?;
         }
-        Ok(format!("{:016x} {}", ledger.raw().0, ledger.crossings()))
+        Ok(format!(
+            "{:016x} {} {}",
+            ledger.raw().0,
+            ledger.crossings(),
+            bits(ledger.amplitude())
+        ))
     };
     run().unwrap_or_else(|refusal| format!("refused {refusal:?}"))
+}
+
+/// Eager oracle, lazy oracle, and how many records [`Hold::sweep`] drops.
+/// The amplitude is a pinned vector double, quantized with the same rounding
+/// as `om_fixed::from_f64`.
+fn hold_q_tail(rho: f64, theta: f64, amplitude: f64, steps: u64) -> String {
+    let Ok(mut hold) = Hold::new(rho, theta) else {
+        return "refused".into();
+    };
+    let q = q32_of(amplitude);
+    let eager = hold.leak_eager(q, steps);
+    let lazy = hold.leak_lazy(q, steps);
+    let swept = Record::new(Fingerprint([9u8; 32]), amplitude, PredictorVersion(1), 0)
+        .ok()
+        .and_then(|record| hold.insert(record).ok().map(|()| hold.sweep(steps)))
+        .unwrap_or(0);
+    format!("{:016x} {:016x} {swept}", eager.0, lazy.0)
+}
+
+/// `om_fixed::from_f64` for a finite value inside the Q32.31 range: round
+/// half away from zero. The replay does not take a dependency on `om-fixed`;
+/// the arguments here are pinned doubles, not platform libm results.
+fn q32_of(v: f64) -> Q32_31 {
+    let scaled = (v * 2_147_483_648.0).round();
+    if scaled >= i64::MAX as f64 {
+        Q32_31(i64::MAX)
+    } else if scaled <= i64::MIN as f64 {
+        Q32_31(i64::MIN)
+    } else {
+        Q32_31(scaled as i64)
+    }
 }
 
 /// Receipt text: the commit the process could see, the machine, and each gate.
@@ -1053,5 +1103,54 @@ mod tests {
         let report = verify_text(&sample(), ops).unwrap();
         let g = report.gates.iter().find(|g| g.name == "HLD").unwrap();
         assert!(!g.passed, "hold skipped leak worst {}", g.worst);
+    }
+
+    /// The replay drives every exported Q32.31 entry the four modules have
+    /// besides the ones already on the K1 and KRUN lines (`start_q`, `push`,
+    /// `readout`). A dropped call fails this, which is the regression for
+    /// the entries part 3's replay never reached.
+    #[test]
+    fn the_replay_reaches_the_other_exported_q32_entries() {
+        let clock = Clock::new(0.2, 0.16, 0.0, 0.05).unwrap();
+        let body = clock_replay(0.2, 0.16, 0.0, 0.05, 32, (0, 0, 0.0));
+        let zero = bits(clock.start_q().offset().unwrap());
+        let placed = bits(clock.start_at_q(0.2).unwrap().offset().unwrap());
+        assert!(
+            body.ends_with(&format!("{zero} {placed}")),
+            "start_q / start_at_q missing from the clock replay: {body}"
+        );
+        let mut ledger = LedgerQ::new(0.1, 0.02, 10.0, 1.0, 1.0).unwrap();
+        for _ in 0..40 {
+            ledger.step(1.0).unwrap();
+        }
+        let led = ledger_replay(0.1, 0.02, 10.0, 1.0, 1.0, 1.0, 40);
+        assert!(
+            led.ends_with(&bits(ledger.amplitude())),
+            "LedgerQ::amplitude missing from the ledger replay: {led}"
+        );
+        let mut hold = Hold::new(0.05, 0.01).unwrap();
+        hold.insert(Record::new(Fingerprint([9u8; 32]), 0.02, PredictorVersion(1), 0).unwrap())
+            .unwrap();
+        let dropped = hold.sweep(40);
+        assert!(dropped > 0, "the fixture no longer exercises sweep");
+        let q = q32_of(0.02);
+        let oracle = Hold::new(0.05, 0.01).unwrap();
+        let tail = format!(
+            "{:016x} {:016x} {dropped}",
+            oracle.leak_eager(q, 40).0,
+            oracle.leak_lazy(q, 40).0
+        );
+        let text = fs::read_to_string(committed()).unwrap();
+        let lines = replay_lines(&text).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("HLD ") && line.ends_with(&tail)),
+            "leak oracles or sweep missing from the hold replay"
+        );
+        assert!(lines.iter().any(|line| line == &format!("CLK {body}")));
+        assert!(lines
+            .iter()
+            .any(|line| { line.starts_with("LED ") && line.ends_with(&bits(ledger.amplitude())) }));
     }
 }
