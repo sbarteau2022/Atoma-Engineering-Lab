@@ -1,0 +1,104 @@
+PR-PAGED-1 correctness-only dry run. No warm-up, no timed round, no timing figure.
+utc=2026-12-14T15:08:10Z
+git_commit_base=9da8d479bb9fdcf92be5ec82237e82d1ad861733c0e3d008449a23bb9384b704 (plus the --gates-only change and om-server ids of this commit)
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+uname=Darwin Alexs-Air.lan 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:46:57 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8103 arm64
+cpu=Apple M1
+memsize=8589934592
+mlx_version=0.32.5
+compiler=Apple clang version 21.0.0 (clang-2100.4.1.1)
+flags=-std=c++20 -O2 -Wall -Wextra -Werror
+model_sha256=9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+ids: om-server ids --tokenizer-dir <Qwen3.5-0.8B-8bit> --text ONE_MIND.md --max-bytes 160000 --count 32784 (dry run only; not the sitting's file)
+ids_text_sha256=a2048afa1801d2f35cc623971086f3ef9aa5522f45acddcd941539b9cd2aacd7
+ids_sha256=6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea
+command=bench_paged_sdpa --model <model.safetensors> --ids <ids> --gates-only
+exit=0
+stderr_bytes=0
+=== stdout ===
+arch=applegpu_g13g gates-only (no timed round)
+PARITY-OK cell=decode_ctx1024 arm=A1_paged kind=1pass blocks=0
+PARITY-OK cell=decode_ctx4096 arm=A1_paged kind=2pass blocks=64
+PARITY-OK cell=decode_ctx8192 arm=A1_paged kind=2pass blocks=64
+PARITY-OK cell=decode_ctx16384 arm=A1_paged kind=2pass blocks=64
+PARITY-OK cell=decode_ctx32768 arm=A1_paged kind=2pass blocks=64
+LAUNCH-OK cell=verify_ctx4096_M2 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx4096_M2 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M2 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M2 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx4096_M4 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx4096_M4 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M4 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M4 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx4096_M8 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx4096_M8 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M8 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M8 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx4096_M16 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx4096_M16 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M16 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M16 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx4096_M32 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx4096_M32 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M32 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx4096_M32 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx8192_M2 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx8192_M2 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M2 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M2 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx8192_M4 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx8192_M4 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M4 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M4 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx8192_M8 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx8192_M8 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M8 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M8 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx8192_M16 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx8192_M16 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M16 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M16 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx8192_M32 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx8192_M32 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M32 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx8192_M32 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx16384_M2 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx16384_M2 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M2 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M2 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx16384_M4 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx16384_M4 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M4 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M4 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx16384_M8 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx16384_M8 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M8 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M8 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx16384_M16 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx16384_M16 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M16 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M16 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx16384_M32 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx16384_M32 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M32 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx16384_M32 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx32768_M2 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx32768_M2 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M2 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M2 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx32768_M4 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx32768_M4 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M4 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M4 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx32768_M8 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx32768_M8 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M8 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M8 arm=V_rows_rr4 kind=2pass_rows blocks=64
+LAUNCH-OK cell=verify_ctx32768_M16 arm=S_seq_m1 kind=2pass blocks=64
+PARITY-OK cell=verify_ctx32768_M16 arm=V_rows_rr1 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M16 arm=V_rows_rr2 kind=2pass_rows blocks=64
+PARITY-OK cell=verify_ctx32768_M16 arm=V_rows_rr4 kind=2pass_rows blocks=64
+SKIPPED cell=verify_ctx32768_M32 reason=needs 32800 ids and the file holds 32784
+DONE gates-only
