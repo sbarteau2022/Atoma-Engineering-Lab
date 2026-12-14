@@ -24,3 +24,20 @@ ACTIVE-INFERENCE-RESOURCE-POLICY-DESIGN.md
     (cost, -information gain, -quality, id). Claims no free-energy theorem.
 Invariant-Constraint-Networks-Self-Recursive-Dissipative-Systems.html
     The same paper as the Markdown copy in the MetaHackathon repo @ 3a2ceca.
+decoupling-the-mind-from-the-model.md
+    Owner paper, 19 October 2026 version, submitted 2026-12-14 at the
+    owner's order as reference for the rewrite: the toroidal kernel and
+    its relation to the system, so aspects that already work are not
+    redone. ONE_MIND.md previously recorded no paper by this title in
+    any clone. Names and numbers are October state (monster-hybrid-
+    server, specialist silos, .atoma_map); every number is INHERITED
+    until re-measured. The kernel core is re-derived in ONE_MIND
+    3.7.1 and implemented in om-torus; the manifold, basins and
+    operator charts are not in the crates.
+decoupling-reference-index-2026-12-14.md
+    Section index: what to reuse as-is, what to rewrite against later
+    locks. Prepared for the owner 2026-12-14; not an owner paper.
+decoupling-vs-lab-repo-audit-2026-12-14.md
+    Equation-by-equation audit of the paper against this repository
+    at ceb5bd5 (2026-12-14). Prepared for the owner 2026-12-14; not
+    an owner paper and not a result of this repository.
