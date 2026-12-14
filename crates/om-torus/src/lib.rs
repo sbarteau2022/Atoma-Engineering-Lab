@@ -8,8 +8,8 @@
 //! the radial weight to the harmonics only is sandboxed at
 //! `sandbox/torus-attn/` (record IR-D-TORUS-01). That defect is not carried.
 //!
-//! No server calls this yet. P6-06 is the consumer. Until that packet, the
-//! only callers are the tests in this crate.
+//! `om-server d2 verify` is the consumer (packet P6-06). The tests in this
+//! crate are the other callers.
 
 #![forbid(unsafe_code)]
 

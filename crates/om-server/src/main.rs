@@ -27,6 +27,7 @@ const USAGE: &str =
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
+       om-server d2 verify --vectors FILE [--receipt PATH]
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--hash-weights]]
@@ -63,6 +64,11 @@ const USAGE: &str =
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
+  d2 verify       run the D-2 kernel, clock, ledger and hold on the hex
+                  vectors FILE written by scripts/verify/toroidal_math_check.py
+                  --vectors. Prints one PASS or FAIL per gate. Exits non-zero
+                  if FILE is missing or any gate is over its bound. Writes a
+                  receipt (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh reference engine built from the --model
@@ -98,6 +104,11 @@ enum Command {
         run_dir: PathBuf,
         manifest_digest: [u8; 32],
         model: PathBuf,
+    },
+    /// `d2 verify`: the four D-2 modules against the check script's vectors.
+    D2Verify {
+        vectors: PathBuf,
+        receipt: Option<PathBuf>,
     },
 }
 
@@ -136,6 +147,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("verify-run") {
         args.next();
         return parse_verify_run(args);
+    }
+    if args.peek().map(String::as_str) == Some("d2") {
+        args.next();
+        return parse_d2(args);
     }
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -264,6 +279,33 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     })
 }
 
+/// The arguments after `d2`.
+fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let sub = args.next().ok_or("d2 needs verify")?;
+    if sub != "verify" {
+        return Err(format!("d2 {sub}: the only subcommand is verify"));
+    }
+    let mut vectors = None;
+    let mut receipt = None;
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--vectors" => {
+                let v = args.next().ok_or("--vectors needs a file")?;
+                vectors = Some(PathBuf::from(v));
+            }
+            "--receipt" => {
+                let v = args.next().ok_or("--receipt needs a path")?;
+                receipt = Some(PathBuf::from(v));
+            }
+            other => return Err(format!("d2 verify: unknown argument {other}")),
+        }
+    }
+    Ok(Command::D2Verify {
+        vectors: vectors.ok_or("d2 verify needs --vectors FILE")?,
+        receipt,
+    })
+}
+
 /// A byte count: a whole number, or one followed by `MiB` or `GiB`.
 fn parse_bytes(flag: &str, v: &str) -> Result<u64, String> {
     let (digits, unit) = match v {
@@ -346,6 +388,40 @@ fn parse_intel(
     }
 }
 
+fn d2_verify(vectors: &std::path::Path, receipt: Option<&std::path::Path>) -> ExitCode {
+    let machine = match om_engine_sys::describe() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("om-server: cannot identify this machine: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let report = match om_server::d2::verify(vectors, om_server::d2::Ops::default()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("om-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = report.render();
+    print!("{text}");
+    let commit = om_server::d2::git_commit(std::path::Path::new("."));
+    let body = om_server::d2::receipt(&report, &machine, &commit);
+    let path = receipt
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| om_server::d2::default_receipt(&machine));
+    if let Err(e) = om_server::d2::write_receipt(&path, &body) {
+        eprintln!("om-server: {e}");
+        return ExitCode::FAILURE;
+    }
+    eprintln!("receipt: {}", path.display());
+    if report.passed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 fn main() -> ExitCode {
     let command = match parse_args(std::env::args().skip(1)) {
         Ok(c) => c,
@@ -366,6 +442,9 @@ fn main() -> ExitCode {
     {
         return verify(run_dir, *manifest_digest, model);
     }
+    if let Command::D2Verify { vectors, receipt } = &command {
+        return d2_verify(vectors, receipt.as_deref());
+    }
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -379,7 +458,9 @@ fn main() -> ExitCode {
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let (listen, edge_threads, tokenizer_dir, reference) = match command {
-        Command::Help | Command::VerifyRun { .. } => unreachable!("handled above"),
+        Command::Help | Command::VerifyRun { .. } | Command::D2Verify { .. } => {
+            unreachable!("handled above")
+        }
         Command::Intel(None) => {
             print!("{}", intel::report(&machine, &accelerator));
             return ExitCode::SUCCESS;

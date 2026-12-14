@@ -1,0 +1,444 @@
+//! `om-server d2 verify` (ONE_MIND.md §8.4.2, packet P6-06).
+//!
+//! Reads the hex lines `scripts/verify/toroidal_math_check.py --vectors`
+//! writes and runs the four modules on them. One line of output per gate.
+//! A missing file and any gate over its bound are failures. This command
+//! trains nothing and measures no quality.
+
+use om_ir::memory::{Fingerprint, PredictorVersion, Record};
+use om_ir::substrate::Substrate;
+use om_torus::clock::Clock;
+use om_torus::hold::Hold;
+use om_torus::kernel::{kernel_value, phi};
+use om_torus::ledger::Ledger;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Absolute error each gate must stay under. The check script's K1 bound is
+/// `1e-12` relative to `2^n`; these lines are the kernel itself, so `1e-9`
+/// absolute is the stated bound for every gate here.
+pub const BOUND: f64 = 1e-9;
+
+/// One gate. `worst` is the largest absolute error on its lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gate {
+    pub name: &'static str,
+    pub worst: f64,
+    pub lines: usize,
+    pub passed: bool,
+}
+
+/// The four gates. `Err` is a missing file or a line the script did not write.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    pub gates: Vec<Gate>,
+}
+
+impl Report {
+    pub fn passed(&self) -> bool {
+        self.gates.iter().all(|g| g.passed)
+    }
+
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        for g in &self.gates {
+            let mark = if g.passed { "PASS" } else { "FAIL" };
+            out.push_str(&format!(
+                "[{mark}] {}: worst {:.3e} over {} line(s) (bound {BOUND:.0e})\n",
+                g.name, g.worst, g.lines
+            ));
+        }
+        out
+    }
+}
+
+type KernelFn = fn(u32, f64) -> f64;
+type ClockOffsetFn = fn(f64, f64, f64, f64, u32) -> Result<f64, String>;
+type ClockWidthFn = fn(f64, f64, f64, f64) -> Result<f64, String>;
+type LedgerFn = fn(f64, f64, f64, f64, f64, f64, u32) -> Result<f64, String>;
+type HoldFn = fn(f64, f64, f64, u32) -> Result<Option<f64>, String>;
+
+/// What the production command calls. Tests plant a fault by replacing one.
+#[derive(Clone, Copy)]
+pub struct Ops {
+    pub kernel: KernelFn,
+    pub clock_offset: ClockOffsetFn,
+    pub clock_width: ClockWidthFn,
+    pub ledger: LedgerFn,
+    pub hold: HoldFn,
+}
+
+impl Default for Ops {
+    fn default() -> Self {
+        Self {
+            kernel: kernel_value,
+            clock_offset,
+            clock_width,
+            ledger: ledger_final,
+            hold: hold_amplitude,
+        }
+    }
+}
+
+/// Run the file. A missing file is an error and no gate is reported.
+pub fn verify(path: &Path, ops: Ops) -> Result<Report, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    verify_text(&text, ops)
+}
+
+pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
+    let mut k1 = Acc::new("K1");
+    let mut clk = Acc::new("CLK");
+    let mut led = Acc::new("LED");
+    let mut hld = Acc::new("HLD");
+    let mut any = false;
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        any = true;
+        let mut w = line.split_whitespace();
+        let kind = w.next().ok_or_else(|| format!("line {}: empty", n + 1))?;
+        match kind {
+            "K1" => {
+                let degree = hex_u32(need(&mut w, n, "n")?)?;
+                let delta = hex_f64(need(&mut w, n, "delta")?)?;
+                let want = hex_f64(need(&mut w, n, "kernel")?)?;
+                let direct = (ops.kernel)(degree, delta);
+                let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
+                k1.push((direct - want).abs());
+                k1.push((feature - want).abs());
+            }
+            "CLK" => {
+                let step = hex_f64(need(&mut w, n, "step")?)?;
+                let coupling = hex_f64(need(&mut w, n, "K")?)?;
+                let detune = hex_f64(need(&mut w, n, "D")?)?;
+                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
+                let steps = hex_u32(need(&mut w, n, "steps")?)?;
+                let offset = hex_f64(need(&mut w, n, "offset")?)?;
+                let width = hex_f64(need(&mut w, n, "width")?)?;
+                let got = (ops.clock_offset)(step, coupling, detune, sigma, steps)?;
+                let hover = (ops.clock_width)(step, coupling, detune, sigma)?;
+                clk.push((got - offset).abs());
+                clk.push((hover - width).abs());
+            }
+            "LED" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let drive = hex_f64(need(&mut w, n, "c")?)?;
+                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
+                let octave = hex_f64(need(&mut w, n, "U")?)?;
+                let gain = hex_f64(need(&mut w, n, "g")?)?;
+                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
+                let turns = hex_u32(need(&mut w, n, "turns")?)?;
+                let want = hex_f64(need(&mut w, n, "final")?)?;
+                let got = (ops.ledger)(rho, drive, threshold, octave, gain, amplitude, turns)?;
+                led.push((got - want).abs());
+            }
+            "HLD" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let dt = hex_u32(need(&mut w, n, "dt")?)?;
+                let present = hex_u32(need(&mut w, n, "present")?)?;
+                let want = hex_f64(need(&mut w, n, "amplitude")?)?;
+                let got = (ops.hold)(rho, theta, a0, dt)?;
+                match (present, got) {
+                    (1, Some(a)) => hld.push((a - want).abs()),
+                    (0, None) => hld.push(0.0),
+                    (1, None) => hld.push(f64::INFINITY),
+                    (0, Some(_)) => hld.push(f64::INFINITY),
+                    _ => return Err(format!("line {}: present is 0 or 1", n + 1)),
+                }
+            }
+            other => return Err(format!("line {}: unknown gate {other}", n + 1)),
+        }
+    }
+    if !any {
+        return Err(format!("{} has no vector lines", "vectors"));
+    }
+    Ok(Report {
+        gates: vec![k1.finish(), clk.finish(), led.finish(), hld.finish()],
+    })
+}
+
+/// Receipt text: the commit the process could see, the machine, and each gate.
+pub fn receipt(report: &Report, machine: &Substrate, commit: &str) -> String {
+    let mut out = String::new();
+    out.push_str("om-server d2 verify\n");
+    out.push_str(&format!("commit: {commit}\n"));
+    out.push_str(&format!(
+        "machine: os={} arch={} cpu={}\n",
+        machine.os.name(),
+        machine.arch.name(),
+        machine.cpu_name.as_deref().unwrap_or("not-reported")
+    ));
+    out.push_str(&report.render());
+    out.push_str(if report.passed() {
+        "ALL GATES PASS\n"
+    } else {
+        "GATES FAILED\n"
+    });
+    out
+}
+
+pub fn machine_dir(machine: &Substrate) -> String {
+    format!("{}-{}", machine.os.name(), machine.arch.name())
+}
+
+/// `git rev-parse HEAD` in `dir`, or `unavailable` when git cannot answer.
+pub fn git_commit(dir: &Path) -> String {
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unavailable".into())
+}
+
+pub fn write_receipt(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn default_receipt(machine: &Substrate) -> PathBuf {
+    PathBuf::from("evidence/d2-attention")
+        .join(machine_dir(machine))
+        .join("d2-verify.txt")
+}
+
+fn clock_offset(
+    step: f64,
+    coupling: f64,
+    detune: f64,
+    sigma: f64,
+    steps: u32,
+) -> Result<f64, String> {
+    let clock = Clock::new(step, coupling, detune, sigma).map_err(|e| format!("clock: {e:?}"))?;
+    let mut state = clock.start_locked().map_err(|e| format!("clock: {e:?}"))?;
+    for _ in 0..steps {
+        let event = state
+            .advance(clock, 0.0)
+            .map_err(|e| format!("clock: {e:?}"))?;
+        if event.slipped() {
+            return Err(format!(
+                "clock: slip at position {} (fast step {})",
+                event.position(),
+                event.fast_step()
+            ));
+        }
+    }
+    Ok(state.offset())
+}
+
+fn clock_width(step: f64, coupling: f64, detune: f64, sigma: f64) -> Result<f64, String> {
+    let clock = Clock::new(step, coupling, detune, sigma).map_err(|e| format!("clock: {e:?}"))?;
+    clock.hover_width().map_err(|e| format!("clock: {e:?}"))
+}
+
+fn ledger_final(
+    rho: f64,
+    drive: f64,
+    threshold: f64,
+    octave: f64,
+    gain: f64,
+    amplitude: f64,
+    turns: u32,
+) -> Result<f64, String> {
+    let mut ledger = Ledger::new(rho, drive, threshold, octave, amplitude)
+        .map_err(|e| format!("ledger: {e:?}"))?;
+    for _ in 0..turns {
+        ledger.step(gain).map_err(|e| format!("ledger: {e:?}"))?;
+    }
+    Ok(ledger.amplitude())
+}
+
+fn hold_amplitude(rho: f64, theta: f64, a0: f64, dt: u32) -> Result<Option<f64>, String> {
+    let mut hold = Hold::new(rho, theta).map_err(|e| format!("hold: {e:?}"))?;
+    let record = Record::new(Fingerprint([1u8; 32]), a0, PredictorVersion(1), 0)
+        .map_err(|e| format!("hold: {e}"))?;
+    hold.insert(record).map_err(|e| format!("hold: {e}"))?;
+    hold.query(Fingerprint([1u8; 32]), PredictorVersion(1), u64::from(dt))
+        .map_err(|e| format!("hold: {e}"))
+}
+
+struct Acc {
+    name: &'static str,
+    worst: f64,
+    lines: usize,
+}
+
+impl Acc {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            worst: 0.0,
+            lines: 0,
+        }
+    }
+
+    fn push(&mut self, err: f64) {
+        self.lines += 1;
+        if err > self.worst {
+            self.worst = err;
+        }
+    }
+
+    fn finish(self) -> Gate {
+        Gate {
+            name: self.name,
+            worst: self.worst,
+            lines: self.lines,
+            passed: self.lines > 0 && self.worst <= BOUND,
+        }
+    }
+}
+
+fn need<'a>(
+    w: &mut impl Iterator<Item = &'a str>,
+    n: usize,
+    what: &str,
+) -> Result<&'a str, String> {
+    w.next()
+        .ok_or_else(|| format!("line {}: missing {what}", n + 1))
+}
+
+fn hex_f64(s: &str) -> Result<f64, String> {
+    let bits = u64::from_str_radix(s, 16).map_err(|_| format!("not hex f64: {s}"))?;
+    if s.len() != 16 {
+        return Err(format!("f64 hex wants 16 digits: {s}"));
+    }
+    Ok(f64::from_bits(bits))
+}
+
+fn hex_u32(s: &str) -> Result<u32, String> {
+    u32::from_str_radix(s, 16).map_err(|_| format!("not hex u32: {s}"))
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> String {
+        // One line of each gate, written the way the script writes them.
+        // K1 at Δ = 0 is 2^n. n = 1 → 2.
+        let mut s = String::new();
+        s.push_str(&format!("K1 {:08x} {} {}\n", 1, hx(0.0), hx(2.0)));
+        let coupling: f64 = 0.16;
+        let sigma: f64 = 0.05;
+        let r = 1.0 - (coupling * coupling).sqrt();
+        let width = sigma / (1.0 - r * r).sqrt();
+        s.push_str(&format!(
+            "CLK {} {} {} {} {:08x} {} {}\n",
+            hx(0.2),
+            hx(coupling),
+            hx(0.0),
+            hx(sigma),
+            8u32,
+            hx(0.0),
+            hx(width)
+        ));
+        s.push_str(&format!(
+            "LED {} {} {} {} {} {} {:08x} {}\n",
+            hx(0.1),
+            hx(0.02),
+            hx(10.0),
+            hx(1.0),
+            hx(1.0),
+            hx(1.0),
+            4u32,
+            hx(ledger_final(0.1, 0.02, 10.0, 1.0, 1.0, 1.0, 4).unwrap())
+        ));
+        let a = 1.0 * 0.95f64.powi(4);
+        s.push_str(&format!(
+            "HLD {} {} {} {:08x} 01 {}\n",
+            hx(0.05),
+            hx(0.01),
+            hx(1.0),
+            4u32,
+            hx(a)
+        ));
+        s
+    }
+
+    fn hx(x: f64) -> String {
+        format!("{:016x}", x.to_bits())
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error() {
+        let err = verify(
+            Path::new("/tmp/om-server-d2-no-such-vectors.txt"),
+            Ops::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("No such file") || err.contains("not found") || err.contains("os error"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn the_four_gates_pass_on_the_script_shape() {
+        let report = verify_text(&sample(), Ops::default()).unwrap();
+        assert!(report.passed(), "{}", report.render());
+        assert_eq!(report.gates.len(), 4);
+    }
+
+    #[test]
+    fn mutant_kernel_sign_flip_is_caught() {
+        let ops = Ops {
+            kernel: |n, d| -kernel_value(n, d),
+            ..Ops::default()
+        };
+        let report = verify_text(&sample(), ops).unwrap();
+        let k1 = report.gates.iter().find(|g| g.name == "K1").unwrap();
+        assert!(!k1.passed, "kernel sign flip worst {}", k1.worst);
+        assert!(report.gates.iter().any(|g| g.name == "CLK" && g.passed));
+    }
+
+    #[test]
+    fn mutant_clock_doubled_width_is_caught() {
+        let ops = Ops {
+            clock_width: |step, k, d, s| clock_width(step, k, d, s).map(|w| w * 2.0),
+            ..Ops::default()
+        };
+        let report = verify_text(&sample(), ops).unwrap();
+        let g = report.gates.iter().find(|g| g.name == "CLK").unwrap();
+        assert!(!g.passed, "clock doubled width worst {}", g.worst);
+    }
+
+    #[test]
+    fn mutant_ledger_added_drive_is_caught() {
+        let ops = Ops {
+            ledger: |rho, c, t, u, g, a, n| ledger_final(rho, c, t, u, g, a, n).map(|x| x + 1.0),
+            ..Ops::default()
+        };
+        let report = verify_text(&sample(), ops).unwrap();
+        let g = report.gates.iter().find(|g| g.name == "LED").unwrap();
+        assert!(!g.passed, "ledger added drive worst {}", g.worst);
+    }
+
+    #[test]
+    fn mutant_hold_skipped_leak_is_caught() {
+        let ops = Ops {
+            hold: |_rho, _theta, a0, _dt| Ok(Some(a0)),
+            ..Ops::default()
+        };
+        let report = verify_text(&sample(), ops).unwrap();
+        let g = report.gates.iter().find(|g| g.name == "HLD").unwrap();
+        assert!(!g.passed, "hold skipped leak worst {}", g.worst);
+    }
+}
