@@ -5,6 +5,11 @@
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
 //!          <label> <gather-sdpa|paged-decode> <commit hex> [--only <case>]
+//!          [ignored prefix ...]
+//!
+//! The ignored prefixes are the tensor name prefixes the executor is told not
+//! to load (the checkpoints of PR-MLX-1 and PR-MLX-2 carry a vision tower; the
+//! runs state `vision_tower.`). They are written into the text file.
 //!
 //! Per case: one step over the whole case, then 32 single-token steps. Ours
 //! chooses each next id greedily: the id the engine returns, which must attain
@@ -247,9 +252,20 @@ fn write(path: &Path, bytes: &[u8]) {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode> <commit hex> [--only <case>]";
-    if args.len() != 7 && !(args.len() == 9 && args[7] == "--only") {
+                         <out dir> <label> <gather-sdpa|paged-decode> <commit hex> [--only <case>] \
+                         [ignored prefix ...]";
+    if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
         stop(USAGE);
+    }
+    let has_only = args.get(7).map(String::as_str) == Some("--only");
+    let ignored: Vec<String> = args[if has_only { 9 } else { 7 }..].to_vec();
+    if let Some(bad) = ignored
+        .iter()
+        .find(|p| p.is_empty() || p.starts_with('-') || p.contains(char::is_whitespace))
+    {
+        stop(&format!(
+            "an ignored prefix is empty, starts with `-` or holds a space (got={bad:?})"
+        ));
     }
     let dir = PathBuf::from(&args[0]);
     let want_digest = &args[1];
@@ -271,7 +287,7 @@ pub fn main(args: &[String]) -> ! {
             "the commit is not a full lowercase hex id (got={commit})"
         ));
     }
-    let only = args.get(8).map(|name| {
+    let only = args.get(8).filter(|_| has_only).map(|name| {
         if !CASES.contains(&name.as_str()) {
             stop(&format!("--only names no case (got={name})"));
         }
@@ -311,7 +327,7 @@ pub fn main(args: &[String]) -> ! {
         attn_read,
         moe_path: MoePath::DecodeFast,
         profile: false,
-        ignored_prefixes: Vec::new(),
+        ignored_prefixes: ignored.clone(),
     };
     let engine = Engine::mlx(
         &ck.description,
@@ -343,6 +359,17 @@ pub fn main(args: &[String]) -> ! {
     let _ = writeln!(text, "cases_sha256 {cases_sha}");
     let _ = writeln!(text, "vocab {vocab}");
     let _ = writeln!(text, "arch {arch}");
+    let _ = writeln!(
+        text,
+        "ignored_prefixes {}",
+        if ignored.is_empty() {
+            "none".to_string()
+        } else {
+            ignored.join(" ")
+        }
+    );
+    let _ = writeln!(text, "moe_path decode-fast");
+    let _ = writeln!(text, "page_tokens {PAGE_TOKENS}");
     for case in cases.iter().filter(|c| only.is_none_or(|n| n == c.name)) {
         let (rows, fed) = solo(&mut run, case);
         let raw = le_bytes(&rows);
