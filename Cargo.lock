@@ -421,6 +421,7 @@ dependencies = [
  "om-intel",
  "om-ir",
  "om-sched",
+ "om-torus",
  "om-transduce",
  "serde",
  "serde_json",

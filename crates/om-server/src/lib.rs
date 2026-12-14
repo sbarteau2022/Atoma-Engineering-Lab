@@ -22,6 +22,7 @@
 //! `--engine reference`, through the scheduler driver, and every reply it
 //! produces says what it is (see [`reference`]).
 
+pub mod d2;
 pub mod engine;
 pub mod http;
 pub mod intel;

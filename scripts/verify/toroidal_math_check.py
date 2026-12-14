@@ -12,7 +12,9 @@ ends PASS or FAIL. Exit status is 1 if any check fails.
 Usage: python3 scripts/verify/toroidal_math_check.py
 """
 import math
+import os
 import random
+import struct
 import sys
 from math import comb, cos, sin, pi, log, exp, tanh, sqrt, hypot
 
@@ -788,10 +790,71 @@ def check_x():
            f"unabsorbed item still held after 20000 steps")
 
 
-def main():
+def hx(x):
+    """IEEE-754 bits of a float, as 16 hex digits. Same integer `f64::to_bits` prints."""
+    return struct.pack(">d", float(x)).hex()
+
+
+def write_vectors(directory):
+    """Reference lines for `om-server d2 verify`. Plain text, hex only.
+
+    The numbers are the same formulas the checks above use. K1 is
+    `(1 + cos Δ)^n`. CLK is the F1 coupling `K = 0.16`, `σ = 0.05`, and the
+    stationary offset `asin(D/K)` and width `σ/√(1−r²)`. LED is the unfed
+    balance `a' = (1−ρ) a + c` (g = 1). HLD is `a·(1−ρ)^Δt`.
+    """
+    os.makedirs(directory, exist_ok=True)
+    lines = []
+    for n in range(1, 9):
+        for i in range(32):
+            d = -pi + 2 * pi * i / 32
+            lines.append(f"K1 {n:08x} {hx(d)} {hx((1 + cos(d)) ** n)}")
+    step = 0.2
+    for detune in (0.0, 0.05):
+        coupling, sigma, count = 0.16, 0.05, 32
+        r = 1.0 - sqrt(coupling * coupling - detune * detune)
+        width = sigma / sqrt(1.0 - r * r)
+        offset = math.asin(detune / coupling)
+        lines.append(
+            f"CLK {hx(step)} {hx(coupling)} {hx(detune)} {hx(sigma)} {count:08x} {hx(offset)} {hx(width)}"
+        )
+    rho, drive, threshold, octave, gain, amplitude, turns = 0.1, 0.02, 10.0, 1.0, 1.0, 1.0, 40
+    a = amplitude
+    for _ in range(turns):
+        a = (1.0 - rho) * gain * a + drive
+    lines.append(
+        f"LED {hx(rho)} {hx(drive)} {hx(threshold)} {hx(octave)} {hx(gain)} {hx(amplitude)} {turns:08x} {hx(a)}"
+    )
+    rho, theta, a0, dt = 0.05, 0.01, 1.0, 10
+    lines.append(
+        f"HLD {hx(rho)} {hx(theta)} {hx(a0)} {dt:08x} 01 {hx(a0 * (1.0 - rho) ** dt)}"
+    )
+    gone_dt = 40
+    gone = 0.02 * (1.0 - rho) ** gone_dt
+    assert gone < theta
+    lines.append(f"HLD {hx(rho)} {hx(theta)} {hx(0.02)} {gone_dt:08x} 00 {hx(gone)}")
+    path = os.path.join(directory, "vectors.txt")
+    with open(path, "w", encoding="utf-8") as out:
+        out.write("\n".join(lines) + "\n")
+    print(f"wrote {len(lines)} vector lines to {path}")
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    vectors = None
+    if argv[:1] == ["--vectors"]:
+        if len(argv) != 2:
+            print("usage: toroidal_math_check.py [--vectors DIR]", file=sys.stderr)
+            return 2
+        vectors = argv[1]
+    elif argv:
+        print(f"unknown argument {argv[0]}", file=sys.stderr)
+        return 2
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
     check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h(); check_p(); check_x()
+    if vectors is not None and not FAILS:
+        write_vectors(vectors)
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 
