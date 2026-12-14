@@ -28,6 +28,7 @@ const USAGE: &str =
                   [--ref-ingress N]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
+       om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--hash-weights]]
@@ -64,6 +65,11 @@ const USAGE: &str =
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
+  ids             write the first N token ids of the first --max-bytes bytes
+                  of FILE (cut back to a whole character) as little-endian u32,
+                  through the tokenizer in DIR with no chat template. Refuses
+                  a file that yields fewer ids. Prints the digests of the
+                  text, the ids and the compiled tokenizer.
   d2 verify       run the D-2 kernel, clock, ledger and hold on the committed
                   hex vectors FILE (scripts/verify/d2_vectors.txt). Prints one
                   PASS or FAIL per gate and one for the fixed-point replay.
@@ -109,6 +115,14 @@ enum Command {
         manifest_digest: [u8; 32],
         model: PathBuf,
     },
+    /// `ids`: token ids of the head of a text file, for a measurement input.
+    Ids {
+        tokenizer_dir: PathBuf,
+        text: PathBuf,
+        max_bytes: usize,
+        count: usize,
+        out: PathBuf,
+    },
     /// `d2 verify`: the four D-2 modules against the check script's vectors.
     D2Verify {
         vectors: PathBuf,
@@ -152,6 +166,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("verify-run") {
         args.next();
         return parse_verify_run(args);
+    }
+    if args.peek().map(String::as_str) == Some("ids") {
+        args.next();
+        return parse_ids(args);
     }
     if args.peek().map(String::as_str) == Some("d2") {
         args.next();
@@ -281,6 +299,30 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
         model: model.ok_or("verify-run needs --model DIR")?,
+    })
+}
+
+/// The arguments after `ids`. Every one is required.
+fn parse_ids(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut tokenizer_dir, mut text, mut out) = (None, None, None);
+    let (mut max_bytes, mut count) = (None, None);
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--tokenizer-dir" => tokenizer_dir = Some(PathBuf::from(value()?)),
+            "--text" => text = Some(PathBuf::from(value()?)),
+            "--out" => out = Some(PathBuf::from(value()?)),
+            "--max-bytes" => max_bytes = Some(parse_count("--max-bytes", &value()?)? as usize),
+            "--count" => count = Some(parse_count("--count", &value()?)? as usize),
+            other => return Err(format!("ids: unknown argument {other}")),
+        }
+    }
+    Ok(Command::Ids {
+        tokenizer_dir: tokenizer_dir.ok_or("ids needs --tokenizer-dir DIR")?,
+        text: text.ok_or("ids needs --text FILE")?,
+        max_bytes: max_bytes.ok_or("ids needs --max-bytes N")?,
+        count: count.ok_or("ids needs --count N")?,
+        out: out.ok_or("ids needs --out FILE")?,
     })
 }
 
@@ -476,6 +518,25 @@ fn main() -> ExitCode {
     {
         return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
     }
+    if let Command::Ids {
+        tokenizer_dir,
+        text,
+        max_bytes,
+        count,
+        out,
+    } = &command
+    {
+        return match om_server::ids::write(tokenizer_dir, text, *max_bytes, *count, out) {
+            Ok(written) => {
+                print!("{written}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
@@ -489,7 +550,10 @@ fn main() -> ExitCode {
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let (listen, edge_threads, tokenizer_dir, reference) = match command {
-        Command::Help | Command::VerifyRun { .. } | Command::D2Verify { .. } => {
+        Command::Help
+        | Command::VerifyRun { .. }
+        | Command::D2Verify { .. }
+        | Command::Ids { .. } => {
             unreachable!("handled above")
         }
         Command::Intel(None) => {
@@ -810,6 +874,36 @@ mod tests {
         assert_eq!(
             parse(&["--tokenizer-dir"]),
             Err("--tokenizer-dir needs a directory".into())
+        );
+        assert_eq!(
+            parse(&[
+                "ids",
+                "--tokenizer-dir",
+                "/m",
+                "--text",
+                "t.md",
+                "--max-bytes",
+                "160000",
+                "--count",
+                "32784",
+                "--out",
+                "o.u32"
+            ]),
+            Ok(Command::Ids {
+                tokenizer_dir: PathBuf::from("/m"),
+                text: PathBuf::from("t.md"),
+                max_bytes: 160_000,
+                count: 32_784,
+                out: PathBuf::from("o.u32"),
+            })
+        );
+        assert_eq!(
+            parse(&["ids", "--text", "t.md"]),
+            Err("ids needs --tokenizer-dir DIR".to_string())
+        );
+        assert_eq!(
+            parse(&["ids", "--count", "0"]),
+            Err("--count 0: need a count >= 1".to_string())
         );
         assert_eq!(parse(&["intel"]), Ok(Command::Intel(None)));
         assert_eq!(parse(&["--help"]), Ok(Command::Help));

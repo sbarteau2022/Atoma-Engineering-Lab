@@ -193,6 +193,12 @@ int main(int argc, char** argv) {
     std::string out_csv;
     int warmup = 5;
     int rounds = 30;
+    // --gates-only: run each cell's correctness gate once per arm and print
+    // PARITY-OK, PARITY-FAIL or REFUSED. No warm-up, no timed round, no CSV.
+    // --cell NAME (with --gates-only): run that one cell, so a launch that
+    // ends the process cannot hide the cells after it.
+    bool gates_only = false;
+    std::string only_cell;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--model" && i + 1 < argc) model_path = argv[++i];
@@ -200,28 +206,43 @@ int main(int argc, char** argv) {
         else if (a == "--csv" && i + 1 < argc) out_csv = argv[++i];
         else if (a == "--rounds" && i + 1 < argc) rounds = std::stoi(argv[++i]);
         else if (a == "--warmup" && i + 1 < argc) warmup = std::stoi(argv[++i]);
+        else if (a == "--gates-only") gates_only = true;
+        else if (a == "--cell" && i + 1 < argc) only_cell = argv[++i];
     }
-    if (model_path.empty() || ids_path.empty() || out_csv.empty() || rounds < 30 || warmup < 5) {
+    const bool timed_args_ok = !out_csv.empty() && rounds >= 30 && warmup >= 5 && only_cell.empty();
+    const bool gates_args_ok = gates_only && out_csv.empty();
+    if (model_path.empty() || ids_path.empty() || !(gates_only ? gates_args_ok : timed_args_ok)) {
         std::fprintf(stderr,
                      "Usage: %s --model <Qwen3.5-0.8B-8bit/model.safetensors> --ids <32784.u32> "
-                     "--csv <raw_samples.csv> [--warmup >=5] [--rounds >=30]\n",
-                     argv[0]);
+                     "--csv <raw_samples.csv> [--warmup >=5] [--rounds >=30]\n"
+                     "       %s --model <...> --ids <32784.u32> --gates-only [--cell NAME]\n",
+                     argv[0], argv[0]);
         return 2;
     }
+    const auto skip = [&](const std::string& cell) {
+        return !only_cell.empty() && cell != only_cell;
+    };
 
     const auto info = mx::device_info(mx::Device::gpu);
     const std::string arch = std::get<std::string>(info.at("architecture"));
-    std::printf("arch=%s warmup=%d rounds=%d\n", arch.c_str(), warmup, rounds);
+    if (gates_only) {
+        std::printf("arch=%s gates-only (no timed round)\n", arch.c_str());
+    } else {
+        std::printf("arch=%s warmup=%d rounds=%d\n", arch.c_str(), warmup, rounds);
+    }
 
     const auto tok_ids = load_token_ids(ids_path);
     const auto t = load_real_layer3(model_path, tok_ids);
 
-    std::ofstream csv(out_csv);
-    if (!csv) {
-        std::fprintf(stderr, "Cannot open CSV output: %s\n", out_csv.c_str());
-        return 2;
+    std::ofstream csv;
+    if (!gates_only) {
+        csv.open(out_csv);
+        if (!csv) {
+            std::fprintf(stderr, "Cannot open CSV output: %s\n", out_csv.c_str());
+            return 2;
+        }
+        csv << "cell,phase,ctx,M,arm,round,us,parity_ok,kind,blocks\n";
     }
-    csv << "cell,phase,ctx,M,arm,round,us,parity_ok,kind,blocks\n";
 
     const uint32_t P = 16;
     const uint32_t slot_base = 64;
@@ -229,6 +250,7 @@ int main(int argc, char** argv) {
     // 1. Decode cells (M = 1): A1_paged vs B_mlx_sdpa.
     for (int ctx : {1024, 4096, 8192, 16384, 32768}) {
         const std::string cell = "decode_ctx" + std::to_string(ctx);
+        if (skip(cell)) continue;
         const auto sel = rt::paged_sdpa_select(arch, ctx + 1, t.Hq, t.Hkv, 1, t.D);
         if (sel.kind == rt::PagedSdpaSelect::kUnsupported) {
             std::printf("REFUSED cell=%s arm=A1_paged reason=%s\n", cell.c_str(),
@@ -267,9 +289,21 @@ int main(int argc, char** argv) {
             const auto b_b = to_bf16_bits(out_b);
             if (b_a1.size() != b_b.size() ||
                 std::memcmp(b_a1.data(), b_b.data(), b_a1.size() * sizeof(uint16_t)) != 0) {
+                if (gates_only) {
+                    std::printf("PARITY-FAIL cell=%s arm=A1_paged kind=%s blocks=%d\n",
+                                cell.c_str(), kind, sel.blocks);
+                    std::fflush(stdout);
+                    continue;
+                }
                 std::fprintf(stderr, "PARITY-FAIL cell=%s arm=A1_paged vs B_mlx_sdpa\n",
                              cell.c_str());
                 return 1;
+            }
+            if (gates_only) {
+                std::printf("PARITY-OK cell=%s arm=A1_paged kind=%s blocks=%d\n", cell.c_str(),
+                            kind, sel.blocks);
+                std::fflush(stdout);
+                continue;
             }
 
             auto run_a1 = [&]() {
@@ -315,9 +349,18 @@ int main(int argc, char** argv) {
         rt::PagedKvView kv_v{&built_v.pool, &built_v.block_table, static_cast<uint32_t>(ctx), P,
                              built_v.page_floats, slot_base};
 
-        for (int M : {2, 4, 8, 16}) {
+        // M = 32 is outside the protocol's cells; the gates-only run tries it.
+        std::vector<int> row_counts{2, 4, 8, 16};
+        if (gates_only) row_counts.push_back(32);
+        for (int M : row_counts) {
             const std::string cell =
                 "verify_ctx" + std::to_string(ctx) + "_M" + std::to_string(M);
+            if (skip(cell)) continue;
+            if (ctx + M > kRequiredIdsCount) {
+                std::printf("SKIPPED cell=%s reason=needs %d ids and the file holds %d\n",
+                            cell.c_str(), ctx + M, kRequiredIdsCount);
+                continue;
+            }
             auto qm = mx::contiguous(mx::slice(t.q_all, {0, ctx, 0}, {t.Hq, ctx + M, t.D}));
             auto nkm = mx::contiguous(mx::slice(t.k_all, {0, ctx, 0}, {t.Hkv, ctx + M, t.D}));
             auto nvm = mx::contiguous(mx::slice(t.v_all, {0, ctx, 0}, {t.Hkv, ctx + M, t.D}));
@@ -355,12 +398,17 @@ int main(int argc, char** argv) {
                 RowStep step{qr, nkr, nvr, std::move(rb), {}, sel_r};
                 seq_steps.push_back(std::move(step));
             }
+            // In a gates-only run a refused reference does not end the cell:
+            // the row arms are still launched, with parity unchecked.
+            bool have_reference = true;
             if (seq_refused) {
                 std::printf("REFUSED cell=%s arm=S_seq_m1 reason=%s\n", cell.c_str(),
                             seq_refusal.c_str());
-                continue;
+                if (!gates_only) continue;
+                have_reference = false;
+                seq_steps.clear();
             }
-            for (int row = 0; row < M; ++row) {
+            for (int row = 0; row < static_cast<int>(seq_steps.size()); ++row) {
                 auto& s = seq_steps[static_cast<size_t>(row)];
                 s.kv = rt::PagedKvView{&s.built.pool, &s.built.block_table,
                                        static_cast<uint32_t>(ctx + row), P, s.built.page_floats,
@@ -369,14 +417,20 @@ int main(int argc, char** argv) {
 
             std::vector<std::vector<uint16_t>> seq_bits(static_cast<size_t>(M));
             try {
-                for (int row = 0; row < M; ++row) {
+                for (int row = 0; have_reference && row < M; ++row) {
                     auto& s = seq_steps[static_cast<size_t>(row)];
                     seq_bits[static_cast<size_t>(row)] =
                         to_bf16_bits(rt::paged_sdpa(s.q, s.nk, s.nv, s.kv, t.scale, s.sel));
                 }
+                if (gates_only && have_reference) {
+                    std::printf("LAUNCH-OK cell=%s arm=S_seq_m1 kind=2pass blocks=64\n",
+                                cell.c_str());
+                    std::fflush(stdout);
+                }
             } catch (const std::exception& e) {
                 std::printf("REFUSED cell=%s arm=S_seq_m1 reason=%s\n", cell.c_str(), e.what());
-                continue;
+                if (!gates_only) continue;
+                have_reference = false;
             }
 
             auto run_seq = [&]() {
@@ -396,18 +450,41 @@ int main(int argc, char** argv) {
                 try {
                     const auto v_bits =
                         to_bf16_bits(rt::paged_sdpa_rows(qm, nkm, nvm, kv_v, t.scale, arch, cfg));
-                    for (int row = 0; row < M; ++row) {
+                    bool rows_equal = true;
+                    for (int row = 0; have_reference && row < M; ++row) {
                         for (int h = 0; h < t.Hq; ++h) {
                             const size_t boff = (static_cast<size_t>(h) * M + row) * t.D;
                             const size_t roff = static_cast<size_t>(h) * t.D;
                             if (std::memcmp(&v_bits[boff],
                                             &seq_bits[static_cast<size_t>(row)][roff],
                                             static_cast<size_t>(t.D) * sizeof(uint16_t)) != 0) {
+                                if (gates_only) {
+                                    if (rows_equal) {
+                                        std::printf(
+                                            "PARITY-FAIL cell=%s arm=%s kind=2pass_rows "
+                                            "blocks=64 first_row=%d first_head=%d\n",
+                                            cell.c_str(), v_arm.c_str(), row, h);
+                                    }
+                                    rows_equal = false;
+                                    continue;
+                                }
                                 std::fprintf(stderr, "PARITY-FAIL cell=%s arm=%s row=%d head=%d\n",
                                              cell.c_str(), v_arm.c_str(), row, h);
                                 return 1;
                             }
                         }
+                    }
+                    if (gates_only) {
+                        if (!have_reference) {
+                            std::printf("LAUNCH-OK cell=%s arm=%s kind=2pass_rows blocks=64 "
+                                        "parity=UNCHECKED (reference refused)\n",
+                                        cell.c_str(), v_arm.c_str());
+                        } else if (rows_equal) {
+                            std::printf("PARITY-OK cell=%s arm=%s kind=2pass_rows blocks=64\n",
+                                        cell.c_str(), v_arm.c_str());
+                        }
+                        std::fflush(stdout);
+                        continue;
                     }
 
                     auto run_v = [&]() {
@@ -443,6 +520,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (gates_only) {
+        std::printf("DONE gates-only\n");
+        return 0;
+    }
     csv.close();
     std::printf("DONE raw_samples=%s\n", out_csv.c_str());
     return 0;

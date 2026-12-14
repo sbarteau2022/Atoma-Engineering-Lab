@@ -25,6 +25,7 @@
 pub mod d2;
 pub mod engine;
 pub mod http;
+pub mod ids;
 pub mod intel;
 pub mod reference;
 mod reply;
