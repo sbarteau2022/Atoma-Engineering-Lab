@@ -2,3 +2,4 @@
 /sandbox/*/harness/target
 /sandbox/*/parity/target
 /sandbox/*/reference/target
+__pycache__/
