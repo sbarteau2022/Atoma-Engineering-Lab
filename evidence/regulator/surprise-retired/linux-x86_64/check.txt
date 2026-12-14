@@ -1,0 +1,7 @@
+[PASS] S1 sums to one over A = 0..D: largest deviation 2.22e-16
+[PASS] S2 no constrained perturbation has more entropy: 0 of 2000 higher
+[PASS] S3 a loop retires less and less, toward zero: first 0.056891, 100th 0.000111, last 0 nats
+[PASS] S4 a surprise retires more than the predicted outcome: predicted 0.022486, surprising 3.218843 nats
+[PASS] S5 negative values exist and are small: 8 of 17081 negative, least -0.000249 nats
+[PASS] S6 e^(retired) equals p_after / p_before: e^s 1.402113281647, ratio 1.402113281647
+6 checks, 0 failed
