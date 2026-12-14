@@ -539,10 +539,36 @@ def check_e():
            f"the gate fails at position 173 (W5)")
 
 
+def check_t():
+    # MetaHackathon ablation_benchmarks/cuda_rust/src/toroidal.rs @ 3a2ceca, TPE section of
+    # 2026-10-31: coupling is sin(theta_s - theta_f), which pulls the two phases to ONE speed.
+    wf, ws, kf, ks = 0.1, 0.05, 0.3, 0.15
+    tf = ts = 0.0
+    steps = []
+    for _ in range(400):
+        nf = tf + wf + kf * sin(ts - tf)
+        ns = ts + ws + ks * sin(tf - ts)
+        steps.append((nf - tf, ns - ts))
+        tf, ts = nf, ns
+    f, s_ = steps[-1]
+    common = (ks * wf + kf * ws) / (kf + ks)
+    report("T1 the 2026-10-31 TPE step locks 1:1, not 2:1",
+           abs(f - s_) < 1e-9 and abs(f - common) < 1e-9 and abs(wf - ws) < kf + ks,
+           f"after 400 steps fast and slow both advance {f:.5f} rad (proof: (ks wf + kf ws)/(kf + ks) = {common:.5f}); "
+           f"ratio {f / s_:.4f}; psi = theta_f - 2 theta_s drifts {-s_:+.5f} rad per step")
+    # the only caller passes drive_mod = 0, so amplitude equals rotations and adds no information
+    amp = w = 0.0
+    for _ in range(100):
+        amp = max(amp + 0.05 + 0.0, 0.0)
+        w = max(w + 0.05, 0.0)
+    report("T2 with drive_mod = 0 the amplitude is the turn count", abs(amp - w) < 1e-12,
+           f"amp = {amp:.3f}, rotations = {w:.3f}; rapidity 0.22 + 0.38 w + 0.28 amp reduces to 0.22 + 0.66 w")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d(); check_e()
+    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

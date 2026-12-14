@@ -36,5 +36,7 @@
 [PASS] E3 the suppression constant differs between the sources: pi/8 = 0.3927 (Emergence, Prop. 6.6); 1/pi = 0.3183 (Disregard, both READMEs); 2/pi = 0.6366 (cited bias)
 [PASS] A1 the three-gap mask is constant below offset 233: offsets 1..232 all weigh 0.382; 233 and 377 weigh 0.618; 610, 987, 1597 weigh 1.0; the diagonal is set to 0, so a token's weight on itself is removed
 [PASS] A2 TPPE meets the Atlas paper's sampling gate for 100 positions: largest fast step 1.912 rad < pi; margin 1.230; tolerated disturbance per position 0.615 rad; the gate fails at position 173 (W5)
+[PASS] T1 the 2026-10-31 TPE step locks 1:1, not 2:1: after 400 steps fast and slow both advance 0.06667 rad (proof: (ks wf + kf ws)/(kf + ks) = 0.06667); ratio 1.0000; psi = theta_f - 2 theta_s drifts -0.06667 rad per step
+[PASS] T2 with drive_mod = 0 the amplitude is the turn count: amp = 5.000, rotations = 5.000; rapidity 0.22 + 0.38 w + 0.28 amp reduces to 0.22 + 0.66 w
 
 ALL CHECKS PASS
