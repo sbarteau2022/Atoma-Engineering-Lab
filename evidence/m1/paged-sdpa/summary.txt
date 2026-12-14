@@ -1,0 +1,73 @@
+PR-PAGED-1 summary of raw_samples.csv (bootstrap: 10000 paired resamples, seed 20261213)
+decode: ratio = median(A1_paged) / median(B_mlx_sdpa), lower is better
+  ctx=1024 kind=1pass blocks=0 A1 median=424.2 iqr=41.8 p5=374.5 p95=472.5 | B median=399.2 iqr=26.2 p5=362.6 p95=468.7 | ratio=1.063 ci95=[1.046, 1.103]
+  ctx=4096 kind=2pass blocks=64 A1 median=646.4 iqr=31.0 p5=597.2 p95=818.6 | B median=546.6 iqr=40.8 p5=495.2 p95=585.4 | ratio=1.183 ci95=[1.153, 1.222]
+  ctx=8192 kind=2pass blocks=64 A1 median=1046.7 iqr=81.7 p5=946.0 p95=1194.0 | B median=727.7 iqr=47.1 p5=678.9 p95=889.6 | ratio=1.438 ci95=[1.372, 1.474]
+  ctx=16384 kind=2pass blocks=64 A1 median=1895.2 iqr=277.4 p5=1720.4 p95=2293.5 | B median=1191.6 iqr=171.1 p5=1093.3 p95=1536.6 | ratio=1.590 ci95=[1.505, 1.692]
+  ctx=32768 kind=2pass blocks=64 A1 median=2302.5 iqr=49.1 p5=2217.4 p95=2504.6 | B median=1631.8 iqr=115.9 p5=1513.1 p95=1812.7 | ratio=1.411 ci95=[1.380, 1.425]
+decode verdict: KILL
+verify: speedup = median(S_seq_m1_rrR) / median(V_rows_rrR), higher is better
+  ctx=4096 M=2 rr=1 blocks=64 V median=1248.4 iqr=130.9 p5=1029.8 p95=1350.7 | S median=1187.7 iqr=72.8 p5=976.4 p95=1283.2 | speedup=0.951 ci99=[0.920, 1.030]
+  ctx=4096 M=2 rr=2 blocks=64 V median=1137.9 iqr=246.2 p5=955.0 p95=1446.7 | S median=1107.4 iqr=225.8 p5=930.4 p95=1483.8 | speedup=0.973 ci99=[0.836, 1.056]
+  ctx=4096 M=2 rr=4 blocks=64 V median=975.9 iqr=185.2 p5=861.1 p95=1189.9 | S median=956.0 iqr=122.6 p5=830.7 p95=1168.6 | speedup=0.980 ci99=[0.873, 1.025]
+  ctx=4096 M=2 band: NO WIN (rr=1, ci99 lower=0.920)
+  ctx=4096 M=4 rr=1 blocks=64 V median=1760.5 iqr=240.0 p5=1561.6 p95=2147.1 | S median=1909.8 iqr=176.4 p5=1708.5 p95=2193.0 | speedup=1.085 ci99=[1.007, 1.164]
+  ctx=4096 M=4 rr=2 blocks=64 V median=2544.5 iqr=634.8 p5=1983.2 p95=3366.7 | S median=2499.4 iqr=476.6 p5=2103.5 p95=3006.4 | speedup=0.982 ci99=[0.907, 1.149]
+  ctx=4096 M=4 rr=4 blocks=64 V median=1513.8 iqr=138.5 p5=1291.5 p95=1806.3 | S median=1398.3 iqr=134.8 p5=1263.2 p95=1643.5 | speedup=0.924 ci99=[0.883, 0.992]
+  ctx=4096 M=4 band: WIN (rr=1, ci99 lower=1.007)
+  ctx=4096 M=8 rr=1 blocks=64 V median=2663.3 iqr=397.7 p5=2211.0 p95=3147.7 | S median=3091.1 iqr=954.4 p5=2536.7 p95=4029.6 | speedup=1.161 ci99=[1.042, 1.327]
+  ctx=4096 M=8 rr=2 blocks=64 V median=3268.7 iqr=533.0 p5=2745.1 p95=4160.6 | S median=3786.2 iqr=540.7 p5=3238.6 p95=4393.6 | speedup=1.158 ci99=[1.056, 1.280]
+  ctx=4096 M=8 rr=4 blocks=64 V median=3058.2 iqr=562.9 p5=2426.3 p95=3835.3 | S median=3337.4 iqr=317.4 p5=2826.8 p95=3869.5 | speedup=1.091 ci99=[1.032, 1.147]
+  ctx=4096 M=8 band: WIN (rr=2, ci99 lower=1.056)
+  ctx=4096 M=16 rr=1 blocks=64 V median=3235.5 iqr=301.9 p5=3088.5 p95=4271.1 | S median=4884.8 iqr=1035.7 p5=3962.0 p95=5831.5 | speedup=1.510 ci99=[1.259, 1.608]
+  ctx=4096 M=16 rr=2 blocks=64 V median=3518.7 iqr=137.5 p5=3412.6 p95=4199.1 | S median=4067.3 iqr=344.7 p5=3863.0 p95=5138.5 | speedup=1.156 ci99=[1.130, 1.221]
+  ctx=4096 M=16 rr=4 blocks=64 V median=3802.1 iqr=130.6 p5=3658.0 p95=4003.2 | S median=4532.8 iqr=441.0 p5=4170.4 p95=4952.9 | speedup=1.192 ci99=[1.140, 1.246]
+  ctx=4096 M=16 band: WIN (rr=1, ci99 lower=1.259)
+  ctx=8192 M=2 rr=1 blocks=64 V median=2157.0 iqr=475.1 p5=1831.8 p95=3392.9 | S median=2138.1 iqr=352.5 p5=1837.7 p95=2664.1 | speedup=0.991 ci99=[0.902, 1.101]
+  ctx=8192 M=2 rr=2 blocks=64 V median=2809.9 iqr=407.5 p5=2186.2 p95=3357.3 | S median=2467.5 iqr=166.5 p5=2338.5 p95=2971.8 | speedup=0.878 ci99=[0.836, 0.933]
+  ctx=8192 M=2 rr=4 blocks=64 V median=2739.8 iqr=286.1 p5=2278.3 p95=3307.3 | S median=2516.0 iqr=476.5 p5=2027.5 p95=3700.6 | speedup=0.918 ci99=[0.871, 0.990]
+  ctx=8192 M=2 band: NO WIN (rr=1, ci99 lower=0.902)
+  ctx=8192 M=4 rr=1 blocks=64 V median=2669.7 iqr=363.1 p5=2264.8 p95=3208.8 | S median=2820.8 iqr=305.8 p5=2554.9 p95=3360.7 | speedup=1.057 ci99=[1.007, 1.168]
+  ctx=8192 M=4 rr=2 blocks=64 V median=3596.3 iqr=524.8 p5=2955.4 p95=4991.0 | S median=3524.7 iqr=552.1 p5=3176.3 p95=4144.0 | speedup=0.980 ci99=[0.928, 1.075]
+  ctx=8192 M=4 rr=4 blocks=64 V median=2636.9 iqr=332.7 p5=2413.7 p95=3123.9 | S median=2847.8 iqr=563.8 p5=2401.6 p95=3562.5 | speedup=1.080 ci99=[0.960, 1.189]
+  ctx=8192 M=4 band: WIN (rr=1, ci99 lower=1.007)
+  ctx=8192 M=8 rr=1 blocks=64 V median=3763.6 iqr=596.5 p5=3388.9 p95=4768.2 | S median=4186.2 iqr=108.1 p5=4054.8 p95=4505.5 | speedup=1.112 ci99=[1.027, 1.184]
+  ctx=8192 M=8 rr=2 blocks=64 V median=3647.5 iqr=103.8 p5=3565.4 p95=4413.8 | S median=4274.4 iqr=369.4 p5=4098.2 p95=5421.4 | speedup=1.172 ci99=[1.137, 1.218]
+  ctx=8192 M=8 rr=4 blocks=64 V median=3883.6 iqr=228.9 p5=3722.8 p95=4878.2 | S median=4310.9 iqr=307.5 p5=4107.2 p95=5313.0 | speedup=1.110 ci99=[1.066, 1.172]
+  ctx=8192 M=8 band: WIN (rr=2, ci99 lower=1.137)
+  ctx=8192 M=16 rr=1 blocks=64 V median=6158.9 iqr=1094.5 p5=5961.3 p95=7226.5 | S median=7771.5 iqr=982.9 p5=7478.6 p95=9482.0 | speedup=1.262 ci99=[1.083, 1.380]
+  ctx=8192 M=16 rr=2 blocks=64 V median=6719.2 iqr=1182.6 p5=6349.0 p95=7935.2 | S median=8565.3 iqr=1576.3 p5=7408.7 p95=9943.6 | speedup=1.275 ci99=[1.090, 1.387]
+  ctx=8192 M=16 rr=4 blocks=64 V median=6901.1 iqr=887.6 p5=6583.5 p95=8105.0 | S median=7787.4 iqr=1526.8 p5=7333.6 p95=9371.4 | speedup=1.128 ci99=[1.004, 1.317]
+  ctx=8192 M=16 band: WIN (rr=2, ci99 lower=1.090)
+  ctx=16384 M=2 rr=1 blocks=64 V median=2600.5 iqr=68.1 p5=2383.5 p95=2978.1 | S median=2298.5 iqr=198.5 p5=2175.2 p95=3389.5 | speedup=0.884 ci99=[0.855, 0.922]
+  ctx=16384 M=2 rr=2 blocks=64 V median=2368.6 iqr=145.0 p5=2259.0 p95=2774.6 | S median=2441.2 iqr=228.8 p5=2241.7 p95=3260.3 | speedup=1.031 ci99=[0.975, 1.072]
+  ctx=16384 M=2 rr=4 blocks=64 V median=2381.6 iqr=124.1 p5=2246.8 p95=2787.8 | S median=2413.5 iqr=121.9 p5=2252.2 p95=2645.2 | speedup=1.013 ci99=[0.987, 1.061]
+  ctx=16384 M=2 band: NO WIN (rr=4, ci99 lower=0.987)
+  ctx=16384 M=4 rr=1 blocks=64 V median=3745.4 iqr=107.3 p5=3630.2 p95=3874.7 | S median=4330.1 iqr=232.3 p5=4132.3 p95=5241.7 | speedup=1.156 ci99=[1.140, 1.203]
+  ctx=16384 M=4 rr=2 blocks=64 V median=3919.1 iqr=144.0 p5=3760.8 p95=4336.0 | S median=4322.6 iqr=153.1 p5=4127.3 p95=4920.0 | speedup=1.103 ci99=[1.085, 1.130]
+  ctx=16384 M=4 rr=4 blocks=64 V median=3991.5 iqr=122.6 p5=3838.3 p95=4323.7 | S median=4303.6 iqr=164.8 p5=4062.6 p95=5180.8 | speedup=1.078 ci99=[1.060, 1.099]
+  ctx=16384 M=4 band: WIN (rr=1, ci99 lower=1.140)
+  ctx=16384 M=8 rr=1 blocks=64 V median=6495.5 iqr=193.2 p5=6275.6 p95=7454.3 | S median=7672.9 iqr=288.2 p5=7361.0 p95=8573.5 | speedup=1.181 ci99=[1.158, 1.208]
+  ctx=16384 M=8 rr=2 blocks=64 V median=6742.0 iqr=153.6 p5=6655.9 p95=7837.8 | S median=7922.7 iqr=718.7 p5=7561.1 p95=9120.2 | speedup=1.175 ci99=[1.148, 1.236]
+  ctx=16384 M=8 rr=4 blocks=64 V median=7096.2 iqr=214.2 p5=6914.6 p95=8233.3 | S median=7820.4 iqr=390.4 p5=7503.1 p95=8942.1 | speedup=1.102 ci99=[1.073, 1.134]
+  ctx=16384 M=8 band: WIN (rr=1, ci99 lower=1.158)
+  ctx=16384 M=16 rr=1 blocks=64 V median=12275.8 iqr=255.1 p5=12113.8 p95=13674.2 | S median=14936.8 iqr=653.7 p5=14536.5 p95=15993.9 | speedup=1.217 ci99=[1.193, 1.249]
+  ctx=16384 M=16 rr=2 blocks=64 V median=12807.3 iqr=706.1 p5=12516.6 p95=13992.1 | S median=15069.6 iqr=834.5 p5=14685.7 p95=17003.1 | speedup=1.177 ci99=[1.130, 1.217]
+  ctx=16384 M=16 rr=4 blocks=64 V median=12882.3 iqr=400.9 p5=12603.3 p95=13863.6 | S median=15583.5 iqr=1435.2 p5=14665.4 p95=17055.9 | speedup=1.210 ci99=[1.149, 1.258]
+  ctx=16384 M=16 band: WIN (rr=1, ci99 lower=1.193)
+  ctx=32768 M=2 rr=1 blocks=64 V median=5044.7 iqr=454.7 p5=4369.3 p95=5398.4 | S median=4623.4 iqr=523.3 p5=4290.9 p95=5084.3 | speedup=0.916 ci99=[0.884, 0.977]
+  ctx=32768 M=2 rr=2 blocks=64 V median=4272.9 iqr=246.2 p5=4077.2 p95=4946.5 | S median=4111.1 iqr=179.4 p5=3933.7 p95=4436.4 | speedup=0.962 ci99=[0.937, 0.991]
+  ctx=32768 M=2 rr=4 blocks=64 V median=4261.0 iqr=138.4 p5=4138.8 p95=4817.0 | S median=4188.9 iqr=274.7 p5=4018.0 p95=5275.6 | speedup=0.983 ci99=[0.960, 1.015]
+  ctx=32768 M=2 band: NO WIN (rr=4, ci99 lower=0.960)
+  ctx=32768 M=4 rr=1 blocks=64 V median=7715.3 iqr=301.5 p5=7458.8 p95=8670.4 | S median=7760.4 iqr=292.0 p5=7468.8 p95=8466.1 | speedup=1.006 ci99=[0.986, 1.020]
+  ctx=32768 M=4 rr=2 blocks=64 V median=7433.1 iqr=365.7 p5=7255.5 p95=8782.4 | S median=7832.9 iqr=452.0 p5=7611.0 p95=8759.7 | speedup=1.054 ci99=[1.028, 1.085]
+  ctx=32768 M=4 rr=4 blocks=64 V median=7336.7 iqr=186.8 p5=7212.7 p95=7838.1 | S median=7671.3 iqr=375.8 p5=7441.3 p95=8722.8 | speedup=1.046 ci99=[1.031, 1.080]
+  ctx=32768 M=4 band: WIN (rr=4, ci99 lower=1.031)
+  ctx=32768 M=8 rr=1 blocks=64 V median=13971.9 iqr=1435.8 p5=12920.1 p95=20713.1 | S median=15782.3 iqr=1805.8 p5=14572.4 p95=22933.2 | speedup=1.130 ci99=[1.075, 1.188]
+  ctx=32768 M=8 rr=2 blocks=64 V median=13098.2 iqr=368.0 p5=12930.3 p95=14085.1 | S median=14869.1 iqr=445.3 p5=14388.4 p95=16692.3 | speedup=1.135 ci99=[1.114, 1.152]
+  ctx=32768 M=8 rr=4 blocks=64 V median=13508.8 iqr=258.3 p5=13277.5 p95=15429.4 | S median=14812.6 iqr=378.1 p5=14381.7 p95=15495.6 | speedup=1.097 ci99=[1.079, 1.109]
+  ctx=32768 M=8 band: WIN (rr=2, ci99 lower=1.114)
+  ctx=32768 M=16 rr=1 blocks=64 V median=24501.8 iqr=644.5 p5=24089.2 p95=26690.7 | S median=29344.8 iqr=1802.8 p5=28284.4 p95=31573.6 | speedup=1.198 ci99=[1.176, 1.247]
+  ctx=32768 M=16 rr=2 blocks=64 V median=24889.1 iqr=948.7 p5=24572.4 p95=27637.4 | S median=29942.0 iqr=1186.6 p5=28363.9 p95=31429.1 | speedup=1.203 ci99=[1.165, 1.227]
+  ctx=32768 M=16 rr=4 blocks=64 V median=25344.8 iqr=1801.1 p5=24764.0 p95=27922.5 | S median=29488.2 iqr=1813.3 p5=27976.2 p95=32515.1 | speedup=1.163 ci99=[1.091, 1.207]
+  ctx=32768 M=16 band: WIN (rr=1, ci99 lower=1.176)

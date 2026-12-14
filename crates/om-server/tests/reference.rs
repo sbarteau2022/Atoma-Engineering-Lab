@@ -765,11 +765,12 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         om_drive::run::FILE_DECISIONS,
         om_drive::run::FILE_CORE,
         om_drive::run::FILE_REGULATOR,
+        om_drive::run::FILE_FORWARD,
         om_drive::run::FILE_MANIFEST,
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 5);
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 6);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);

@@ -326,6 +326,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-engine-sys",
+ "om-intel",
  "om-ir",
  "om-regulator",
  "om-sched",
@@ -345,6 +346,14 @@ name = "om-fixed"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+]
+
+[[package]]
+name = "om-freeze"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2",
 ]
 
 [[package]]

@@ -53,10 +53,13 @@ use om_ir::core::{
     StepMeasured, StopReason,
 };
 use om_ir::harness::Digest32;
+use om_ir::regulator::Mode;
+use om_ir::HoleId;
 use om_ir::OmError;
 use om_sched::abi::{StepPlan, RT_OK};
 use om_sched::types::{FinishReason, Request, RequestSampling};
 use om_sched::Completion;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -461,5 +464,408 @@ impl Recorder {
             }
         }
         Ok(())
+    }
+}
+
+// --------------------------------------------------------------- forward log
+//
+// One record per sequence of a concluded step, when the regulator is not
+// Off. The option count is the enumerator's offered length, or 0 when it
+// refused: a refusal is not stored as one option. A count of one stores the
+// digest and leaves both answers absent, so the record does not say an
+// index was chosen. Shadow with two or more options stores the regulator's
+// proposal and the default the verdict took. The plan is not in this log.
+
+/// File magic of the forward log.
+pub const FORWARD_MAGIC: &[u8; 16] = b"om-drive-forward";
+/// Encoding version of the forward log.
+pub const FORWARD_VERSION: u16 = 1;
+
+const STEP_MAGIC: &[u8; 21] = b"om-drive-forward-step";
+const STEP_VERSION: u16 = 1;
+const HEADER_LEN: usize = 16 + 2 + 1;
+// magic, version, seq, prev, plan, seq id, enumerated, count, digest,
+// regulator tag and index, taken tag and index, hole tag and id.
+const BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 32 + 2 + 2 + 2;
+
+/// One sequence of one step, as the forward log stores it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardRecord {
+    pub plan_id: u64,
+    pub seq_id: u64,
+    /// `false`: the enumerator refused. `option_count` is 0 and
+    /// `option_digest` is zero, meaning there is no set, not that the set
+    /// was empty.
+    pub enumerated: bool,
+    pub option_count: u8,
+    pub option_digest: Digest32,
+    /// Absent when no decision was handed to the regulator.
+    pub regulator_answer: Option<u8>,
+    /// Absent when no decision was handed to the regulator. When present
+    /// it is the default index Shadow took, not an option that was run.
+    pub taken_answer: Option<u8>,
+    pub hole: Option<HoleId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Link {
+    record: ForwardRecord,
+    seq: u64,
+    prev: Digest32,
+    digest: Digest32,
+}
+
+/// The forward-pass decisions of one run. Empty, with the mode still
+/// written, when the regulator is off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardLog {
+    mode: Mode,
+    links: Vec<Link>,
+}
+
+fn sha256(bytes: &[u8]) -> Digest32 {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    Digest32(h.finalize().into())
+}
+
+fn mode_tag(m: Mode) -> u8 {
+    match m {
+        Mode::Off => 1,
+        Mode::Shadow => 2,
+        Mode::Acting => 3,
+    }
+}
+
+fn mode_of(tag: u8) -> Option<Mode> {
+    match tag {
+        1 => Some(Mode::Off),
+        2 => Some(Mode::Shadow),
+        3 => Some(Mode::Acting),
+        _ => None,
+    }
+}
+
+fn hole_tag(id: HoleId) -> u8 {
+    match id {
+        HoleId::Engine01 => 1,
+        HoleId::Tokenizer01 => 2,
+        HoleId::Discover01 => 3,
+        HoleId::Kernel01 => 4,
+        HoleId::Accel01 => 5,
+        HoleId::Calib01 => 6,
+        HoleId::Harness01 => 7,
+        HoleId::Regulator01 => 8,
+        HoleId::Ledger01 => 9,
+    }
+}
+
+fn hole_of(tag: u8) -> Option<HoleId> {
+    match tag {
+        1 => Some(HoleId::Engine01),
+        2 => Some(HoleId::Tokenizer01),
+        3 => Some(HoleId::Discover01),
+        4 => Some(HoleId::Kernel01),
+        5 => Some(HoleId::Accel01),
+        6 => Some(HoleId::Calib01),
+        7 => Some(HoleId::Harness01),
+        8 => Some(HoleId::Regulator01),
+        9 => Some(HoleId::Ledger01),
+        _ => None,
+    }
+}
+
+fn put_opt(out: &mut Vec<u8>, value: Option<u8>) {
+    match value {
+        None => out.extend_from_slice(&[0x01, 0]),
+        Some(v) => out.extend_from_slice(&[0x02, v]),
+    }
+}
+
+fn put_hole(out: &mut Vec<u8>, hole: Option<HoleId>) {
+    match hole {
+        None => out.extend_from_slice(&[0x01, 0]),
+        Some(id) => out.extend_from_slice(&[0x02, hole_tag(id)]),
+    }
+}
+
+fn encode_body(seq: u64, prev: Digest32, record: &ForwardRecord) -> Vec<u8> {
+    let mut out = Vec::with_capacity(BODY_LEN);
+    out.extend_from_slice(STEP_MAGIC);
+    out.extend_from_slice(&STEP_VERSION.to_le_bytes());
+    out.extend_from_slice(&seq.to_le_bytes());
+    out.extend_from_slice(&prev.0);
+    out.extend_from_slice(&record.plan_id.to_le_bytes());
+    out.extend_from_slice(&record.seq_id.to_le_bytes());
+    out.push(if record.enumerated { 0x02 } else { 0x01 });
+    out.push(record.option_count);
+    out.extend_from_slice(&record.option_digest.0);
+    put_opt(&mut out, record.regulator_answer);
+    put_opt(&mut out, record.taken_answer);
+    put_hole(&mut out, record.hole);
+    debug_assert_eq!(out.len(), BODY_LEN);
+    out
+}
+
+fn take_u64(body: &[u8], at: usize) -> Result<u64, OmError> {
+    let bytes: [u8; 8] = body
+        .get(at..at + 8)
+        .and_then(|s| s.try_into().ok())
+        .ok_or_else(|| {
+            refuse(
+                "drive.forward",
+                "a record was shorter than its fields",
+                format!("offset={at}"),
+            )
+        })?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
+fn decode_body(body: &[u8], offset: usize) -> Result<(u64, Digest32, ForwardRecord), OmError> {
+    let site = "drive.forward";
+    if body.len() != BODY_LEN || &body[..21] != STEP_MAGIC {
+        return Err(refuse(
+            site,
+            "a record is not a forward step",
+            format!("offset={offset}"),
+        ));
+    }
+    let version = u16::from_le_bytes([body[21], body[22]]);
+    if version != STEP_VERSION {
+        return Err(refuse(
+            site,
+            "a forward step is another version",
+            format!("offset={offset}, version={version}"),
+        ));
+    }
+    let seq = take_u64(body, 23)?;
+    let mut prev = [0u8; 32];
+    prev.copy_from_slice(&body[31..63]);
+    let plan_id = take_u64(body, 63)?;
+    let seq_id = take_u64(body, 71)?;
+    let enumerated = match body[79] {
+        0x01 => false,
+        0x02 => true,
+        tag => {
+            return Err(refuse(
+                site,
+                "the enumerated flag is not a flag",
+                format!("offset={}, tag={tag}", offset + 79),
+            ));
+        }
+    };
+    let option_count = body[80];
+    let mut option_digest = [0u8; 32];
+    option_digest.copy_from_slice(&body[81..113]);
+    let regulator_answer = read_opt(body, offset, 113)?;
+    let taken_answer = read_opt(body, offset, 115)?;
+    let hole = read_hole(body, offset, 117)?;
+    Ok((
+        seq,
+        Digest32(prev),
+        ForwardRecord {
+            plan_id,
+            seq_id,
+            enumerated,
+            option_count,
+            option_digest: Digest32(option_digest),
+            regulator_answer,
+            taken_answer,
+            hole,
+        },
+    ))
+}
+
+fn read_opt(body: &[u8], offset: usize, at: usize) -> Result<Option<u8>, OmError> {
+    match body[at] {
+        0x01 => Ok(None),
+        0x02 => Ok(Some(body[at + 1])),
+        tag => Err(refuse(
+            "drive.forward",
+            "an answer is not an answer",
+            format!("offset={}, tag={tag}", offset + at),
+        )),
+    }
+}
+
+fn read_hole(body: &[u8], offset: usize, at: usize) -> Result<Option<HoleId>, OmError> {
+    match body[at] {
+        0x01 => Ok(None),
+        0x02 => match hole_of(body[at + 1]) {
+            Some(id) => Ok(Some(id)),
+            None => Err(refuse(
+                "drive.forward",
+                "the hole is not a hole",
+                format!("offset={}, tag={}", offset + at, body[at + 1]),
+            )),
+        },
+        tag => Err(refuse(
+            "drive.forward",
+            "the hole flag is not a flag",
+            format!("offset={}, tag={tag}", offset + at),
+        )),
+    }
+}
+
+impl ForwardLog {
+    pub fn new(mode: Mode) -> ForwardLog {
+        ForwardLog {
+            mode,
+            links: Vec::new(),
+        }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn len(&self) -> usize {
+        self.links.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.links.is_empty()
+    }
+
+    pub fn records(&self) -> Vec<ForwardRecord> {
+        self.links.iter().map(|l| l.record.clone()).collect()
+    }
+
+    /// The digest of the last record, or zero when the log is empty.
+    pub fn head(&self) -> Digest32 {
+        self.links.last().map_or(Digest32::ZERO, |l| l.digest)
+    }
+
+    pub(crate) fn push(&mut self, record: ForwardRecord) {
+        self.links.push(self.seal(record));
+    }
+
+    /// Rebuilds the chain. A test uses this to write one altered field
+    /// back as a log whose own digest is consistent.
+    pub fn from_records(mode: Mode, records: Vec<ForwardRecord>) -> ForwardLog {
+        let mut log = ForwardLog::new(mode);
+        for record in records {
+            log.push(record);
+        }
+        log
+    }
+
+    fn seal(&self, record: ForwardRecord) -> Link {
+        let seq = self.links.len() as u64;
+        let prev = self.head();
+        let body = encode_body(seq, prev, &record);
+        let digest = sha256(&body);
+        Link {
+            record,
+            seq,
+            prev,
+            digest,
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (BODY_LEN + 32));
+        out.extend_from_slice(FORWARD_MAGIC);
+        out.extend_from_slice(&FORWARD_VERSION.to_le_bytes());
+        out.push(mode_tag(self.mode));
+        let mut prev = Digest32::ZERO;
+        for (seq, link) in self.links.iter().enumerate() {
+            let body = encode_body(seq as u64, prev, &link.record);
+            debug_assert_eq!(sha256(&body), link.digest);
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&link.digest.0);
+            prev = link.digest;
+        }
+        out
+    }
+
+    /// Reads a log and accepts it only when every record hashes to the
+    /// digest stored after it, the chain links, and the last digest is
+    /// `expected_head`.
+    pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<ForwardLog, OmError> {
+        let site = "drive.forward";
+        if bytes.len() < HEADER_LEN {
+            return Err(refuse(
+                site,
+                "the forward log is shorter than its header",
+                format!("offset=0, length={}", bytes.len()),
+            ));
+        }
+        if &bytes[..16] != FORWARD_MAGIC {
+            return Err(refuse(site, "the file is not a forward log", "offset=0"));
+        }
+        let version = u16::from_le_bytes([bytes[16], bytes[17]]);
+        if version != FORWARD_VERSION {
+            return Err(refuse(
+                site,
+                "the forward log is another version",
+                format!("offset=16, version={version}"),
+            ));
+        }
+        let mode = mode_of(bytes[18]).ok_or_else(|| {
+            refuse(
+                site,
+                "the regulator mode is not a mode",
+                format!("offset=18, tag={}", bytes[18]),
+            )
+        })?;
+        if !(bytes.len() - HEADER_LEN).is_multiple_of(BODY_LEN + 32) {
+            return Err(refuse(
+                site,
+                "the forward log's length is not a whole number of records",
+                format!("offset={HEADER_LEN}, length={}", bytes.len()),
+            ));
+        }
+        let mut log = ForwardLog::new(mode);
+        let mut at = HEADER_LEN;
+        while at < bytes.len() {
+            let frame_at = at;
+            let body = &bytes[at..at + BODY_LEN];
+            at += BODY_LEN;
+            let mut stored = [0u8; 32];
+            stored.copy_from_slice(&bytes[at..at + 32]);
+            at += 32;
+            let digest = sha256(body);
+            if digest.0 != stored {
+                return Err(refuse(
+                    site,
+                    "a record's digest is not the hash of its body",
+                    format!(
+                        "offset={frame_at}, receipt={}, stored={}, computed={digest}",
+                        log.len(),
+                        Digest32(stored)
+                    ),
+                ));
+            }
+            let (seq, prev, record) = decode_body(body, frame_at)?;
+            if seq != log.len() as u64 || prev != log.head() {
+                return Err(refuse(
+                    site,
+                    "a record does not continue the log",
+                    format!(
+                        "offset={frame_at}, receipt={}, seq={seq}, prev={prev}",
+                        log.len()
+                    ),
+                ));
+            }
+            log.links.push(Link {
+                record,
+                seq,
+                prev,
+                digest,
+            });
+        }
+        if log.head() != expected_head {
+            return Err(refuse(
+                site,
+                "the forward log's head is not the one the manifest binds",
+                format!(
+                    "offset={}, logged={}, manifest={expected_head}",
+                    bytes.len().saturating_sub(32),
+                    log.head()
+                ),
+            ));
+        }
+        Ok(log)
     }
 }

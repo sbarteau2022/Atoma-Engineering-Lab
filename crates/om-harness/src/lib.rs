@@ -105,6 +105,7 @@ pub mod receipt;
 pub mod replay;
 pub mod store;
 pub mod tool;
+pub mod trace;
 
 pub(crate) mod sealed {
     /// Keeps [`crate::Executor`] and [`crate::DeliverableStore`] to the
