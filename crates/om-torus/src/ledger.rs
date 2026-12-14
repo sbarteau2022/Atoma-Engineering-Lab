@@ -15,6 +15,8 @@
 //! After a step, `u + shifts · U` is the log of that balance before the
 //! shifts. This module trains nothing and measures no quality.
 
+use om_fixed::cordic::exp_neg;
+use om_ir::regulator::Q32_31;
 use om_ir::{HoleId, OmError};
 
 /// Why a call was refused. The name is the cause.
@@ -233,6 +235,120 @@ impl Ledger {
     pub fn from_regulator() -> Result<Retired, OmError> {
         Err(OmError::hole(HoleId::Ledger01))
     }
+}
+
+/// The balance in Q32.31: `a' = (1 − ρ) g a + c` by checked products and
+/// sums, and a crossing as one product by `e^{−U}` from the CORDIC of
+/// [`om_fixed`]. Nothing here calls the platform's math library, so a run
+/// gives the same bits on every machine. [`Ledger`] is the f64 reference it
+/// is compared with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LedgerQ {
+    keep: Q32_31,
+    c: Q32_31,
+    threshold: Q32_31,
+    /// `e^{−U}`.
+    shrink: Q32_31,
+    a: Q32_31,
+    crossings: u64,
+}
+
+/// Shifts one step may apply before it is refused as [`Refuse::Octave`].
+pub const MAX_SHIFTS: u32 = 4096;
+
+impl LedgerQ {
+    /// The arguments of [`Ledger::new`], with the same refusals. A value
+    /// outside the Q32.31 range is [`Refuse::Overflow`].
+    pub fn new(
+        rho: f64,
+        c: f64,
+        threshold: f64,
+        octave: f64,
+        amplitude: f64,
+    ) -> Result<Self, Refuse> {
+        Ledger::new(rho, c, threshold, octave, amplitude)?;
+        let shrink = exp_neg(fixed(octave)?);
+        if shrink.0 <= 0 || shrink.0 >= Q32_31::ONE.0 {
+            return Err(Refuse::Octave);
+        }
+        let a = fixed(amplitude)?;
+        let threshold = fixed(threshold)?;
+        if a.0 <= 0 {
+            return Err(Refuse::Amplitude);
+        }
+        if threshold.0 <= 0 {
+            return Err(Refuse::Threshold);
+        }
+        Ok(Self {
+            keep: fixed(1.0 - rho)?,
+            c: fixed(c)?,
+            threshold,
+            shrink,
+            a,
+            crossings: 0,
+        })
+    }
+
+    /// One turn, then a crossing for each time the amplitude is at or above
+    /// the threshold. On a refusal the state is the one before the call.
+    pub fn step(&mut self, g: f64) -> Result<(), Refuse> {
+        if !g.is_finite() || g <= 0.0 {
+            return Err(Refuse::Gain);
+        }
+        let gain = product(self.keep, fixed(g)?)?;
+        let mut next = product(gain, self.a)?
+            .0
+            .checked_add(self.c.0)
+            .map(Q32_31)
+            .ok_or(Refuse::Overflow)?;
+        if next.0 <= 0 {
+            return Err(Refuse::Amplitude);
+        }
+        let mut extra = 0u32;
+        while next.0 >= self.threshold.0 {
+            if extra == MAX_SHIFTS {
+                return Err(Refuse::Octave);
+            }
+            next = product(next, self.shrink)?;
+            extra += 1;
+        }
+        if next.0 <= 0 {
+            return Err(Refuse::Amplitude);
+        }
+        self.crossings = self
+            .crossings
+            .checked_add(u64::from(extra))
+            .ok_or(Refuse::Overflow)?;
+        self.a = next;
+        Ok(())
+    }
+
+    /// The raw amplitude. These are the bits a replay compares.
+    pub fn raw(&self) -> Q32_31 {
+        self.a
+    }
+
+    pub fn amplitude(&self) -> f64 {
+        self.a.to_f64()
+    }
+
+    pub fn crossings(&self) -> u64 {
+        self.crossings
+    }
+}
+
+fn fixed(x: f64) -> Result<Q32_31, Refuse> {
+    if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
+        return Err(Refuse::Overflow);
+    }
+    Ok(om_fixed::cordic::from_f64(x))
+}
+
+fn product(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
+    let wide = (i128::from(a.0) * i128::from(b.0)) >> 31;
+    i64::try_from(wide)
+        .map(Q32_31)
+        .map_err(|_| Refuse::Overflow)
 }
 
 #[cfg(test)]
@@ -607,6 +723,44 @@ mod tests {
         );
         assert!(ledger.amplitude() < 1.0);
         assert!(ledger.amplitude() >= (-2.0e-6f64).exp());
+    }
+
+    /// The fixed-point balance against the f64 reference: the unfed decay of
+    /// check F3 to its limit, and a fed run through crossings with the same
+    /// crossing count. The gap is printed.
+    #[test]
+    fn the_fixed_point_balance_tracks_the_reference() {
+        let mut f = open(0.1, 0.02, 5.0, 0.7, 5.0);
+        let mut q = LedgerQ::new(0.1, 0.02, 5.0, 0.7, 5.0).unwrap();
+        let mut worst = 0.0f64;
+        for _ in 0..400 {
+            f.step(1.0).unwrap();
+            q.step(1.0).unwrap();
+            worst = worst.max((f.amplitude() - q.amplitude()).abs());
+        }
+        assert_eq!(q.crossings(), 0);
+        let mut f = open(0.1, 0.05, 1.0, 0.7, 0.8);
+        let mut q = LedgerQ::new(0.1, 0.05, 1.0, 0.7, 0.8).unwrap();
+        for _ in 0..12 {
+            f.step(1.5).unwrap();
+            q.step(1.5).unwrap();
+            worst = worst.max((f.amplitude() - q.amplitude()).abs());
+        }
+        println!(
+            "LedgerQ worst |Q32.31 − f64| = {worst:.3e}; crossings {}",
+            q.crossings()
+        );
+        assert_eq!(q.crossings(), f.crossings());
+        assert!(q.crossings() > 0);
+        assert!(worst < 1e-7, "worst {worst}");
+        assert_eq!(
+            LedgerQ::new(0.1, 0.02, 5.0e9, 0.7, 1.0),
+            Err(Refuse::Overflow)
+        );
+        let mut big = LedgerQ::new(0.1, 0.0, 4.0e9, 0.7, 3.0e9).unwrap();
+        let before = big;
+        assert_eq!(big.step(3.0), Err(Refuse::Overflow));
+        assert_eq!(big, before);
     }
 
     #[test]

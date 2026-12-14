@@ -216,3 +216,97 @@ PLANTED FAULTS (module source, one at a time, merged tree before G1)
 
 VERDICT: CERTIFIED. Batch D-A is closed. Nothing in it trains, measures quality, or runs
 on real traces; H-LEDGER-01 stays open.
+
+================================================================================
+PART 3. CROSS-MACHINE PARITY (2026-12-14)
+================================================================================
+Asked by the owner after G4: "audit and fix the implementation and reengineer the
+parity, we dont want to do all of this work to allow drift".
+
+WHO WROTE THIS. The certifier wrote the changes below and this record. No one else has
+reviewed them. Under R15 this part is an author's record, not a certification; it is
+open to review by any agent that did not write it.
+
+AUDIT: WHERE THE PLATFORM'S MATH LIBRARY IS CALLED
+  On f64, + - * / sqrt round floor give the same bits on every IEEE machine. cos, sin,
+  asin, exp, ln and powi do not: they are library routines and differ in the last bit.
+
+  The check script (generator of the vector file), before this part:
+    K1 lines      (1 + math.cos d) ** n                 256 lines; the cause of G4
+    KRUN lines    math.cos, math.sin in the feature map
+    CLK line      math.asin for the locked offset
+    CSL line      math.sin in the simulated clock
+    LXN line      math.log, math.exp
+    HRC line      math.exp
+    HLD lines     ** on floats
+  Planting math.cos back into the K1 line alone reproduces the old Linux digest
+  f864f12f... exactly, so that line was the whole difference seen in G4.
+
+  om-torus and om-fixed, production code:
+    kernel.rs  kernel_value (cos, powi), phi (cos, sin)        f64 reference
+    clock.rs   Clock::fixed_offset (asin), two_oscillator_weight (cos),
+               State::advance (sin)                             f64 reference
+    ledger.rs  Ledger::new, step, amplitude (ln, exp)           f64 reference
+    hold.rs    recall used f64 exp                              ON THE Q32.31 READ PATH
+    clock.rs   start_locked_q used f64 asin                     ON THE Q32.31 PATH
+    ledger.rs  no Q32.31 balance existed; the only ledger was the f64 one
+    om-fixed   none
+  The two marked lines are the real defects: a path described as fixed-point took a
+  platform-dependent value at its entry. Neither had produced a visible difference yet.
+
+WHAT WAS CHANGED
+  1. The vector file is generated without the platform's math library: 60-digit decimal
+     arithmetic (Taylor series for sin and cos, Newton on sin for asin seeded by the
+     argument, decimal exp, ln and integer power), rounded once to the nearest double.
+     It is committed as scripts/verify/d2_vectors.txt, 269 lines,
+     sha256 d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3.
+     Check V1 of the script regenerates it and compares byte for byte.
+  2. om-server d2 verify refuses any vector file but that one (D2-PARITY, names both
+     digests and what to do). A gate figure against other vectors is not comparable.
+  3. hold recall multiplies by e^s through the om-fixed hyperbolic CORDIC and one checked
+     product. A surprise above 11 nats in one recall is refused (the range the CORDIC is
+     tested over). start_locked_q finds asin(D/K) as atan2(x, sqrt(1 - x^2)) with the
+     om-fixed arctangent. LedgerQ is the balance in Q32.31 (checked products, a crossing
+     is one product by e^-U); the f64 Ledger stays as its reference, worst gap 9.0e-9
+     over the test's run, equal crossing counts.
+  4. Fixed-point replay. The command drives only Q32.31 paths from every vector line and
+     hashes their raw results: for K1 lines a two-key Q32.31 readout at that degree and
+     angle (sine, cosine, product, quotient); running-kernel readouts; the clock's
+     offset, windings, both slip counts and first slip position; LedgerQ raw amplitude
+     and crossings; hold amplitudes. 269 lines,
+     sha256 a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1,
+     pinned in the source. Another value fails the command. The same digest from the
+     debug and the release build on Linux. --replay PATH writes the lines, to find where
+     two machines part.
+  5. crates/om-torus/tests/platform_math.rs reads the sources of om-torus and om-fixed
+     and fails when a platform math call appears outside the eight listed f64 reference
+     functions.
+
+WHAT IS CLAIMED AND WHAT IS NOT
+  Bit-exact on every machine: the vector file; every Q32.31 path the replay drives.
+  Bounded, not bit-exact: the f64 reference paths (gates K1, CLK, LED and the f64 half
+  of KRUN) against the vectors, bound 1e-9. Their figures may differ in the last digits
+  between machines and that is not drift.
+  Not covered: anything outside om-fixed and om-torus. The engine (native/rt), the MLX
+  executor and any GPU kernel have no parity pin; a Metal kernel will need its own,
+  with om-torus as the oracle.
+
+GATE (Linux x86_64)
+  fmt clean; clippy with warnings denied clean; cargo test --workspace 1198 passed,
+  0 failed (1186 before); check script 54 checks and V1 PASS; mutants OK under unittest.
+  d2 verify: K1 8.527e-14 / 259, CLK 5.551e-16 / 3, LED 5.551e-17 / 2,
+  HLD 6.836e-10 / 5, REPLAY PASS. K1 moved from 5.684e-14 because the vectors are now
+  the correctly rounded values and the f64 path is the one that is off by a last bit.
+
+PLANTED FAULTS (one at a time, then restored)
+  fault                                               caught by
+  platform sin in the Q32.31 clock step               replay digest; platform_math test
+  one raw unit added in LedgerQ                       replay digest only (unit tests pass:
+                                                      their bound is 1e-8, the fault 5e-10)
+  one hex digit changed in the vector file            refused by name, exit 1
+  platform cos back in the K1 generator               V1 FAIL, script exit 1
+  4 of 4.
+
+OPEN
+  G2 stands. G3 stands (HLD 6.8e-10 against 1e-9).
+  The M1 result is recorded in the receipt under evidence/d2-attention/macos-arm64/.

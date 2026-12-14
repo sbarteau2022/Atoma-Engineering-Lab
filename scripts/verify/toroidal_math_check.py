@@ -999,6 +999,112 @@ def q_to(raw):
     return raw / 2147483648.0
 
 
+# --------------------------------------------------------------------------
+# Machine-independent numbers for the vector file.
+#
+# cos, sin, asin, exp and log of the platform's math library may differ in
+# the last bit from one machine to another, and so may a float power. The
+# vector file is compared byte for byte, so every such value in it is
+# computed in decimal arithmetic at 60 digits and rounded once to the
+# nearest double. +, -, *, / and sqrt on doubles are exact by IEEE 754 and
+# are used as they are.
+import decimal as _decimal
+
+_CTX = _decimal.Context(prec=60, rounding=_decimal.ROUND_HALF_EVEN)
+
+
+def _dec(x):
+    return _CTX.create_decimal(repr(float(x))) if not isinstance(x, _decimal.Decimal) else x
+
+
+def _dec_exact(x):
+    """The exact value of a double."""
+    return _decimal.Decimal(float(x))
+
+
+def _sin_cos_dec(x):
+    """sin and cos of an exact double by Taylor series at 60 digits."""
+    x = _dec_exact(x)
+    eps = _decimal.Decimal(10) ** -58
+    term = _decimal.Decimal(1)
+    c = _decimal.Decimal(1)
+    s = _decimal.Decimal(0)
+    k = 0
+    while True:
+        k += 1
+        term = _CTX.divide(_CTX.multiply(term, x), _decimal.Decimal(k))
+        if k % 4 == 1:
+            s = _CTX.add(s, term)
+        elif k % 4 == 2:
+            c = _CTX.subtract(c, term)
+        elif k % 4 == 3:
+            s = _CTX.subtract(s, term)
+        else:
+            c = _CTX.add(c, term)
+        if abs(term) < eps and k > abs(x):
+            return s, c
+
+
+def xcos(x):
+    return float(_sin_cos_dec(x)[1])
+
+
+def xsin(x):
+    return float(_sin_cos_dec(x)[0])
+
+
+def xexp(x):
+    return float(_CTX.exp(_dec_exact(x)))
+
+
+def xlog(x):
+    return float(_CTX.ln(_dec_exact(x)))
+
+
+def xasin(x):
+    """asin of an exact double in (-1, 1), by Newton on sin at 60 digits."""
+    target = _dec_exact(x)
+    # The seed is x itself, not the platform's asin: the result must not
+    # depend on a library value. Newton on sin converges from x on (-1, 1).
+    y = target
+    for _ in range(40):
+        s, c = _sin_cos_dec_dec(y)
+        y = _CTX.subtract(y, _CTX.divide(_CTX.subtract(s, target), c))
+    return float(y)
+
+
+def _sin_cos_dec_dec(x):
+    eps = _decimal.Decimal(10) ** -58
+    term = _decimal.Decimal(1)
+    c = _decimal.Decimal(1)
+    s = _decimal.Decimal(0)
+    k = 0
+    while True:
+        k += 1
+        term = _CTX.divide(_CTX.multiply(term, x), _decimal.Decimal(k))
+        if k % 4 == 1:
+            s = _CTX.add(s, term)
+        elif k % 4 == 2:
+            c = _CTX.subtract(c, term)
+        elif k % 4 == 3:
+            s = _CTX.subtract(s, term)
+        else:
+            c = _CTX.add(c, term)
+        if abs(term) < eps and k > abs(x):
+            return s, c
+
+
+def xpowi(x, n):
+    """x^n for a double x and an integer n >= 0, rounded once."""
+    return float(_CTX.power(_dec_exact(x), n))
+
+
+def xkernel(n, d):
+    """(1 + cos d)^n rounded once from 60 digits."""
+    c = _sin_cos_dec(d)[1]
+    return float(_CTX.power(_CTX.add(_decimal.Decimal(1), c), n))
+
+
 def leaked_q(amplitude, dt, rho, theta):
     if rho == 0.0 or dt == 0:
         return amplitude
@@ -1051,11 +1157,11 @@ def kernel_run_lines():
 
 def phi_of(n, theta):
     c = coeffs(n)
-    f = [c[0] ** 0.5]
+    f = [sqrt(c[0])]
     for m in range(1, n + 1):
-        scale = c[m] ** 0.5
-        f.append(scale * cos(m * theta))
-        f.append(scale * sin(m * theta))
+        scale = sqrt(c[m])
+        f.append(scale * xcos(m * theta))
+        f.append(scale * xsin(m * theta))
     return f
 
 
@@ -1109,7 +1215,7 @@ def simulate_lock_slip(step, coupling, detune, sigma, steps, kick_from, kick_to,
         from_turn = int(round(offset() / tau))
         disturbance = kick if kick_from <= i < kick_to else 0.0
         psi = offset()
-        dpsi = detune - coupling * math.sin(psi) + disturbance
+        dpsi = detune - coupling * xsin(psi) + disturbance
         slow_step = step / 2
         fast_step = slow_step * 2 + dpsi
         fast_frac, fast_wind = add(fast_frac, fast_wind, fast_step)
@@ -1126,26 +1232,26 @@ def simulate_lock_slip(step, coupling, detune, sigma, steps, kick_from, kick_to,
 def ledger_cross_line():
     rho, drive, threshold, octave, gain, amplitude, turns = 0.1, 0.05, 1.0, 0.7, 1.5, 0.8, 12
     a = amplitude
-    u = math.log(a)
+    u = xlog(a)
     crossings = 0
     for _ in range(turns):
-        prev = math.exp(u)
+        prev = xexp(u)
         nxt = (1.0 - rho) * gain * prev + drive
-        u = math.log(nxt)
+        u = xlog(nxt)
         extra = 0
         if nxt >= threshold:
-            whole = math.floor((u - math.log(threshold)) / octave)
+            whole = math.floor((u - xlog(threshold)) / octave)
             extra = int(whole) if whole > 0 else 0
             u -= extra * octave
-            cur = math.exp(u)
+            cur = xexp(u)
             guard = 0
             while cur >= threshold and guard < 4:
                 u -= octave
                 extra += 1
-                cur = math.exp(u)
+                cur = xexp(u)
                 guard += 1
         crossings += extra
-    final = math.exp(u)
+    final = xexp(u)
     return (
         f"LXN {hx(rho)} {hx(drive)} {hx(threshold)} {hx(octave)} {hx(gain)} "
         f"{hx(amplitude)} {turns:08x} {hx(final)} {crossings:08x}"
@@ -1155,7 +1261,7 @@ def ledger_cross_line():
 def hold_extra_lines():
     rho, theta, a0 = 0.05, 0.01, 1.0
     recall_at, surprise, query_at = 4, 0.3, 8
-    after = leaked_q(a0, recall_at, rho, theta) * math.exp(surprise)
+    after = leaked_q(a0, recall_at, rho, theta) * xexp(surprise)
     later = leaked_q(after, query_at - recall_at, rho, theta)
     fresh = 1.25
     return [
@@ -1170,26 +1276,29 @@ def hx(x):
     return struct.pack(">d", float(x)).hex()
 
 
-def write_vectors(directory):
+def vector_text():
     """Reference lines for `om-server d2 verify`. Plain text, hex only.
+
+    Every value is exact double arithmetic or one rounding of a 60-digit
+    decimal result, so the text is the same on every machine. The committed
+    copy is `scripts/verify/d2_vectors.txt`; check V1 compares the two.
 
     The numbers are the same formulas the checks above use. K1 is
     `(1 + cos Δ)^n`. CLK is the F1 coupling `K = 0.16`, `σ = 0.05`, and the
     stationary offset `asin(D/K)` and width `σ/√(1−r²)`. LED is the unfed
     balance `a' = (1−ρ) a + c` (g = 1). HLD is `a·(1−ρ)^Δt`.
     """
-    os.makedirs(directory, exist_ok=True)
     lines = []
     for n in range(1, 9):
         for i in range(32):
             d = -pi + 2 * pi * i / 32
-            lines.append(f"K1 {n:08x} {hx(d)} {hx((1 + cos(d)) ** n)}")
+            lines.append(f"K1 {n:08x} {hx(d)} {hx(xkernel(n, d))}")
     step = 0.2
     for detune in (0.0, 0.05):
         coupling, sigma, count = 0.16, 0.05, 32
         r = 1.0 - sqrt(coupling * coupling - detune * detune)
         width = sigma / sqrt(1.0 - r * r)
-        offset = math.asin(detune / coupling)
+        offset = xasin(detune / coupling) if detune else 0.0
         lines.append(
             f"CLK {hx(step)} {hx(coupling)} {hx(detune)} {hx(sigma)} {count:08x} {hx(offset)} {hx(width)}"
         )
@@ -1202,20 +1311,57 @@ def write_vectors(directory):
     )
     rho, theta, a0, dt = 0.05, 0.01, 1.0, 10
     lines.append(
-        f"HLD {hx(rho)} {hx(theta)} {hx(a0)} {dt:08x} 01 {hx(a0 * (1.0 - rho) ** dt)}"
+        f"HLD {hx(rho)} {hx(theta)} {hx(a0)} {dt:08x} 01 {hx(a0 * xpowi(1.0 - rho, dt))}"
     )
     gone_dt = 40
-    gone = 0.02 * (1.0 - rho) ** gone_dt
+    gone = 0.02 * xpowi(1.0 - rho, gone_dt)
     assert gone < theta
     lines.append(f"HLD {hx(rho)} {hx(theta)} {hx(0.02)} {gone_dt:08x} 00 {hx(gone)}")
     lines.extend(kernel_run_lines())
     lines.append(clock_slip_line())
     lines.append(ledger_cross_line())
     lines.extend(hold_extra_lines())
+    return "\n".join(lines) + "\n"
+
+
+VECTORS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "d2_vectors.txt")
+
+
+def write_vectors(directory):
+    os.makedirs(directory, exist_ok=True)
+    text = vector_text()
     path = os.path.join(directory, "vectors.txt")
-    with open(path, "w", encoding="utf-8") as out:
-        out.write("\n".join(lines) + "\n")
-    print(f"wrote {len(lines)} vector lines to {path}")
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        out.write(text)
+    print(f"wrote {text.count(chr(10))} vector lines to {path}")
+
+
+def check_vectors():
+    """V1. The committed vector file is what this machine generates, byte for byte.
+
+    A difference is drift: a platform math call has entered a generator, or
+    the file was edited by hand. Printed here and not through report(), which
+    is one line per derivation check.
+    """
+    import hashlib
+    text = vector_text().encode("utf-8")
+    try:
+        with open(VECTORS, "rb") as f:
+            committed = f.read()
+    except OSError as e:
+        committed = None
+        detail = f"cannot read {VECTORS}: {e}"
+    if committed is not None:
+        same = committed == text
+        detail = (f"sha256 {hashlib.sha256(text).hexdigest()}" if same else
+                  f"generated sha256 {hashlib.sha256(text).hexdigest()} is not committed "
+                  f"sha256 {hashlib.sha256(committed).hexdigest()}")
+    else:
+        same = False
+    name = "V1 the committed vector file reproduces byte for byte on this machine"
+    print(f"[{'PASS' if same else 'FAIL'}] {name}: {detail}")
+    if not same:
+        FAILS.append(name)
 
 
 def main(argv=None):
@@ -1234,6 +1380,7 @@ def main(argv=None):
     check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h(); check_p(); check_x()
     if vectors is not None and not FAILS:
         write_vectors(vectors)
+    check_vectors()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

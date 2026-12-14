@@ -52,5 +52,6 @@
 [PASS] X4 under a leak the threshold is reached only if c/(1-G) > Amax: G = 0.9: c = 0.09 plateaus at 0.90 and never crosses; c = 0.11 (fixed point 1.10) crosses
 [PASS] X5 the lemniscate is the plane shadow of the 2:1 lock, and it is a periodic orbit: (cos t, 1/2 sin 2t) satisfies x^4 = x^2 - y^2 to 2.2e-16; the two passes through the crossing have fast-phase gap 0.0e+00 and slow-phase gap 3.1416 (pi); Bernoulli branches cross at 1.5708 rad; both curves repeat exactly after 2 pi
 [PASS] X6 absorption plus a uniform leak drops what the model has learned to predict and keeps what it cannot: recall every 10 steps worth 0.6 nats (break-even 0.513): absorbed item (recall gain x0.7 each time) gone at step 129; unabsorbed item still held after 20000 steps
+[PASS] V1 the committed vector file reproduces byte for byte on this machine: sha256 d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3
 
 ALL CHECKS PASS

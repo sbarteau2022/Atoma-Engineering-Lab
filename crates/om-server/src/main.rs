@@ -27,7 +27,7 @@ const USAGE: &str =
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
-       om-server d2 verify --vectors FILE [--receipt PATH]
+       om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
                        [--max-running N] [--hash-weights]]
@@ -64,11 +64,15 @@ const USAGE: &str =
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
-  d2 verify       run the D-2 kernel, clock, ledger and hold on the hex
-                  vectors FILE written by scripts/verify/toroidal_math_check.py
-                  --vectors. Prints one PASS or FAIL per gate. Exits non-zero
-                  if FILE is missing or any gate is over its bound. Writes a
-                  receipt (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
+  d2 verify       run the D-2 kernel, clock, ledger and hold on the committed
+                  hex vectors FILE (scripts/verify/d2_vectors.txt). Prints one
+                  PASS or FAIL per gate and one for the fixed-point replay.
+                  Exits non-zero if FILE is missing, if its digest is not the
+                  committed one, if any gate is over its bound, or if the
+                  replay digest is not the committed one. Writes a receipt
+                  (default evidence/d2-attention/<os>-<arch>/d2-verify.txt).
+                  --replay PATH also writes the replay lines, to find where
+                  two machines part.
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
                   inputs on a fresh reference engine built from the --model
@@ -109,6 +113,7 @@ enum Command {
     D2Verify {
         vectors: PathBuf,
         receipt: Option<PathBuf>,
+        replay: Option<PathBuf>,
     },
 }
 
@@ -287,8 +292,13 @@ fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     }
     let mut vectors = None;
     let mut receipt = None;
+    let mut replay = None;
     while let Some(a) = args.next() {
         match a.as_str() {
+            "--replay" => {
+                let v = args.next().ok_or("--replay needs a path")?;
+                replay = Some(PathBuf::from(v));
+            }
             "--vectors" => {
                 let v = args.next().ok_or("--vectors needs a file")?;
                 vectors = Some(PathBuf::from(v));
@@ -303,6 +313,7 @@ fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     Ok(Command::D2Verify {
         vectors: vectors.ok_or("d2 verify needs --vectors FILE")?,
         receipt,
+        replay,
     })
 }
 
@@ -388,7 +399,11 @@ fn parse_intel(
     }
 }
 
-fn d2_verify(vectors: &std::path::Path, receipt: Option<&std::path::Path>) -> ExitCode {
+fn d2_verify(
+    vectors: &std::path::Path,
+    receipt: Option<&std::path::Path>,
+    replay: Option<&std::path::Path>,
+) -> ExitCode {
     let machine = match om_engine_sys::describe() {
         Ok(m) => m,
         Err(e) => {
@@ -406,16 +421,18 @@ fn d2_verify(vectors: &std::path::Path, receipt: Option<&std::path::Path>) -> Ex
     let text = report.render();
     print!("{text}");
     let commit = om_server::d2::git_commit(std::path::Path::new("."));
-    let bytes = std::fs::read(vectors).map_err(|e| {
-        eprintln!("om-server: {e}");
-        ExitCode::FAILURE
-    });
-    let bytes = match bytes {
-        Ok(b) => b,
-        Err(code) => return code,
-    };
-    let digest = om_server::d2::sha256_hex(&bytes);
-    let body = om_server::d2::receipt(&report, &machine, &commit, &digest);
+    // `verify` refused any file but the committed one, so this is its digest.
+    let body = om_server::d2::receipt(&report, &machine, &commit, om_server::d2::VECTORS_SHA256);
+    if let Some(path) = replay {
+        let lines = std::fs::read_to_string(vectors)
+            .map_err(|e| e.to_string())
+            .and_then(|text| om_server::d2::replay_lines(&text))
+            .and_then(|lines| om_server::d2::write_receipt(path, &(lines.join("\n") + "\n")));
+        if let Err(e) = lines {
+            eprintln!("om-server: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     let path = receipt
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| om_server::d2::default_receipt(&machine));
@@ -451,8 +468,13 @@ fn main() -> ExitCode {
     {
         return verify(run_dir, *manifest_digest, model);
     }
-    if let Command::D2Verify { vectors, receipt } = &command {
-        return d2_verify(vectors, receipt.as_deref());
+    if let Command::D2Verify {
+        vectors,
+        receipt,
+        replay,
+    } = &command
+    {
+        return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
     }
     // Everything past this point runs on an identified machine or not at all.
     let machine = match om_engine_sys::describe() {

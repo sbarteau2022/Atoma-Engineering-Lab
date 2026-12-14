@@ -18,7 +18,7 @@
 //!
 //! This packet trains nothing and measures no quality.
 
-use om_fixed::cordic::{from_f64, mul, sin};
+use om_fixed::cordic::{atan2, from_f64, mul, sin};
 use om_ir::regulator::Q32_31;
 
 /// The lock this packet names: `ψ = θ_f − LOCK · θ_s`.
@@ -233,8 +233,24 @@ impl Clock {
         }
     }
 
+    /// `ψ` at the locked offset `asin(D/K)`, found without the platform's
+    /// math library: `atan2(x, √(1 − x²))` with `x = D/K`, where the division
+    /// and the root are exact IEEE operations and the arctangent is the
+    /// CORDIC of [`om_fixed`]. The bits are the same on every machine.
     pub fn start_locked_q(self) -> Result<StateQ, Refuse> {
-        self.start_at_q(self.fixed_offset()?)
+        self.contraction()?;
+        let x = self.detuning / self.coupling;
+        let offset = atan2(from_f64(x), from_f64((1.0 - x * x).sqrt()));
+        let mut fast = PhaseQ::zero();
+        fast.add(offset)?;
+        Ok(StateQ {
+            clock: self,
+            fast,
+            slow: PhaseQ::zero(),
+            position: 0,
+            slips: 0,
+            lock_slips: 0,
+        })
     }
 
     pub fn start_at_q(self, offset: f64) -> Result<StateQ, Refuse> {

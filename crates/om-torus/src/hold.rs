@@ -9,7 +9,7 @@
 //! refusal names both versions (§3.7.6 X-d). Nothing here retrieves, ranks,
 //! or trains.
 
-use om_fixed::cordic::{from_f64, mul};
+use om_fixed::cordic::{exp_neg, from_f64, mul};
 use om_ir::memory::{Fingerprint, PredictorVersion, Record};
 use om_ir::regulator::Q32_31;
 use std::fmt;
@@ -182,7 +182,8 @@ impl Hold {
             return Ok(None);
         };
         let record = self.records[idx];
-        let amplitude = self.leaked(record.amplitude(), now - record.touched()) * surprise.exp();
+        let leaked = self.leaked(record.amplitude(), now - record.touched());
+        let amplitude = pumped(leaked, surprise)?;
         fits(amplitude)?;
         if amplitude < self.theta {
             self.records.remove(idx);
@@ -276,6 +277,27 @@ impl Hold {
         }
         Ok(Some(idx))
     }
+}
+
+/// Largest surprise one recall takes, in nats. The fixed-point exponential
+/// is tested over `[0, 11]` and no further.
+pub const MAX_SURPRISE: f64 = 11.0;
+
+/// `a · e^s` in Q32.31: the hyperbolic CORDIC of [`om_fixed`] and one checked
+/// product. No call into the platform's math library, so the bits are the
+/// same on every machine. `s = 0` is exactly `a`.
+fn pumped(amplitude: f64, surprise: f64) -> Result<f64, Refuse> {
+    if surprise == 0.0 {
+        return Ok(amplitude);
+    }
+    if surprise > MAX_SURPRISE {
+        return Err(Refuse::Overflow);
+    }
+    fits(amplitude)?;
+    let gain = exp_neg(Q32_31(-from_f64(surprise).0));
+    let wide = (i128::from(from_f64(amplitude).0) * i128::from(gain.0)) >> 31;
+    let raw = i64::try_from(wide).map_err(|_| Refuse::Overflow)?;
+    Ok(Q32_31(raw).to_f64())
 }
 
 /// The read leak runs in Q32.31, which holds magnitudes below `2^32`. An

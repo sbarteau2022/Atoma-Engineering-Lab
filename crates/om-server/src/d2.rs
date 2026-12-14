@@ -1,16 +1,26 @@
 //! `om-server d2 verify` (ONE_MIND.md §8.4.2, packet P6-06).
 //!
-//! Reads the hex lines `scripts/verify/toroidal_math_check.py --vectors`
-//! writes and runs the four modules on them. One line of output per gate.
-//! A missing file and any gate over its bound are failures. This command
-//! trains nothing and measures no quality.
+//! Reads the committed vector file `scripts/verify/d2_vectors.txt` and runs
+//! the four modules on it. One line of output per gate. A missing file, a
+//! file whose digest is not [`VECTORS_SHA256`], any gate over its bound and
+//! a fixed-point replay whose digest is not [`REPLAY_SHA256`] are failures.
+//! This command trains nothing and measures no quality.
+//!
+//! Two kinds of claim, kept apart:
+//! - the gates compare the f64 reference paths with the vectors to a stated
+//!   bound. Those paths call the platform's `cos`, `sin`, `asin`, `exp` and
+//!   `ln`, whose last bit differs between machines, so they are bounded and
+//!   never claimed bit-exact;
+//! - the replay drives only the Q32.31 paths, which use integer arithmetic
+//!   and exact IEEE operations, and hashes their raw results. That digest is
+//!   one value on every machine.
 
 use om_ir::memory::{Fingerprint, PredictorVersion, Record};
 use om_ir::substrate::Substrate;
 use om_torus::clock::Clock;
 use om_torus::hold::Hold;
 use om_torus::kernel::{kernel_value, phi, Kernel};
-use om_torus::ledger::Ledger;
+use om_torus::ledger::{Ledger, LedgerQ};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +31,20 @@ use std::process::Command;
 /// absolute is the stated bound for every gate here.
 pub const BOUND: f64 = 1e-9;
 
+/// SHA-256 of `scripts/verify/d2_vectors.txt`. The check script writes that
+/// file without the platform's math library (60-digit decimal arithmetic,
+/// rounded once), so it has these bytes on every machine. [`verify`] refuses
+/// any other file.
+pub const VECTORS_SHA256: &str = "d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3";
+
+/// SHA-256 of the fixed-point replay of that file ([`replay_lines`]). A
+/// machine that prints another value has drifted in a Q32.31 path.
+pub const REPLAY_SHA256: &str = "a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1";
+
+/// Named in the error when either digest is not the committed one. Not a
+/// hole id: nothing is unbuilt, a pinned value has moved.
+pub const PARITY_TAG: &str = "D2-PARITY";
+
 /// One gate. `worst` is the largest absolute error on its lines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gate {
@@ -30,15 +54,28 @@ pub struct Gate {
     pub passed: bool,
 }
 
-/// The four gates. `Err` is a missing file or a line the script did not write.
+/// The four gates and the fixed-point replay. `Err` is a missing file, a
+/// file that is not the committed one, or a line the script did not write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
     pub gates: Vec<Gate>,
+    /// SHA-256 of [`replay_lines`] on the text.
+    pub replay: String,
+    /// Lines the replay hashed.
+    pub replay_lines: usize,
+    /// The digest the replay must equal. [`verify`] sets [`REPLAY_SHA256`];
+    /// [`verify_text`] on text that is not the committed file sets none.
+    pub replay_pin: Option<&'static str>,
 }
 
 impl Report {
     pub fn passed(&self) -> bool {
-        self.gates.iter().all(|g| g.passed)
+        self.gates.iter().all(|g| g.passed) && self.replay_holds()
+    }
+
+    /// No pin, or the replay equals it.
+    pub fn replay_holds(&self) -> bool {
+        self.replay_pin.is_none_or(|pin| pin == self.replay)
     }
 
     pub fn render(&self) -> String {
@@ -49,6 +86,20 @@ impl Report {
                 "[{mark}] {}: worst {:.3e} over {} line(s) (bound {BOUND:.0e})\n",
                 g.name, g.worst, g.lines
             ));
+        }
+        match self.replay_pin {
+            Some(pin) if pin == self.replay => out.push_str(&format!(
+                "[PASS] REPLAY: fixed-point digest {} over {} line(s) equals the committed one\n",
+                self.replay, self.replay_lines
+            )),
+            Some(pin) => out.push_str(&format!(
+                "[FAIL] REPLAY: fixed-point digest {} over {} line(s), committed {pin} ({PARITY_TAG}: a Q32.31 path gives other bits on this machine or in this build)\n",
+                self.replay, self.replay_lines
+            )),
+            None => out.push_str(&format!(
+                "[NONE] REPLAY: fixed-point digest {} over {} line(s), no committed digest for this text\n",
+                self.replay, self.replay_lines
+            )),
         }
         out
     }
@@ -82,10 +133,24 @@ impl Default for Ops {
     }
 }
 
-/// Run the file. A missing file is an error and no gate is reported.
+/// Run the file. A missing file is an error and no gate is reported. So is
+/// a file whose digest is not [`VECTORS_SHA256`]: a gate figure against
+/// other vectors would not be comparable with any other machine's.
 pub fn verify(path: &Path, ops: Ops) -> Result<Report, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    verify_text(&text, ops)
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let digest = sha256_hex(&bytes);
+    if digest != VECTORS_SHA256 {
+        return Err(format!(
+            "{PARITY_TAG}: {} has digest {digest}, the committed vector file has {VECTORS_SHA256}. \
+             Restore scripts/verify/d2_vectors.txt, or if the vectors were changed on purpose run \
+             scripts/verify/toroidal_math_check.py --vectors and pin both digests in crates/om-server/src/d2.rs",
+            path.display()
+        ));
+    }
+    let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut report = verify_text(&text, ops)?;
+    report.replay_pin = Some(REPLAY_SHA256);
+    Ok(report)
 }
 
 pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
@@ -282,9 +347,239 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
     if !any {
         return Err(format!("{} has no vector lines", "vectors"));
     }
+    let lines = replay_lines(text)?;
     Ok(Report {
         gates: vec![k1.finish(), clk.finish(), led.finish(), hld.finish()],
+        replay: sha256_hex(lines.join("\n").as_bytes()),
+        replay_lines: lines.len(),
+        replay_pin: None,
     })
+}
+
+/// The fixed-point replay. One line per vector line that has a Q32.31 path,
+/// holding the raw results of that path and nothing from an f64 reference
+/// path: the running kernel's readout, the clock's offset, windings and slip
+/// counts, the ledger's amplitude and crossings, the hold's amplitude. A
+/// refusal is written by name. A `K1` line gives a degree and an angle; its
+/// replay is the Q32.31 readout at that angle over two keys half a turn
+/// apart ([`kernel_replay`]). The text of these lines is the same on every
+/// machine.
+pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut run: Option<(Kernel, om_torus::kernel::RunningQ)> = None;
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut w = line.split_whitespace();
+        let kind = w.next().ok_or_else(|| format!("line {}: empty", n + 1))?;
+        let body = match kind {
+            "K1" => {
+                let degree = hex_u32(need(&mut w, n, "n")?)?;
+                let delta = hex_f64(need(&mut w, n, "delta")?)?;
+                kernel_replay(degree, delta)
+            }
+            "KRUN" => {
+                let degree = hex_u32(need(&mut w, n, "n")?)?;
+                let eps = hex_f64(need(&mut w, n, "eps")?)?;
+                let leak = hex_f64(need(&mut w, n, "leak")?)?;
+                let phase = hex_f64(need(&mut w, n, "phase")?)?;
+                let weight = hex_f64(need(&mut w, n, "weight")?)?;
+                let value = hex_f64(need(&mut w, n, "value")?)?;
+                let query = hex_f64(need(&mut w, n, "query")?)?;
+                let fresh = match &run {
+                    Some((k, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
+                    None => true,
+                };
+                if fresh {
+                    let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
+                    run = Some((k, k.start_q()));
+                }
+                let (k, state) = run.as_mut().expect("run");
+                match state
+                    .push(*k, weight, phase, value)
+                    .and_then(|()| state.readout(*k, query))
+                {
+                    Ok(readout) => bits(readout),
+                    Err(refusal) => format!("refused {refusal:?}"),
+                }
+            }
+            "CLK" => {
+                let step = hex_f64(need(&mut w, n, "step")?)?;
+                let coupling = hex_f64(need(&mut w, n, "K")?)?;
+                let detune = hex_f64(need(&mut w, n, "D")?)?;
+                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
+                let steps = hex_u32(need(&mut w, n, "steps")?)?;
+                clock_replay(step, coupling, detune, sigma, steps, (0, 0, 0.0))
+            }
+            "CSL" => {
+                let step = hex_f64(need(&mut w, n, "step")?)?;
+                let coupling = hex_f64(need(&mut w, n, "K")?)?;
+                let detune = hex_f64(need(&mut w, n, "D")?)?;
+                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
+                let steps = hex_u32(need(&mut w, n, "steps")?)?;
+                let kick_from = hex_u32(need(&mut w, n, "kick from")?)?;
+                let kick_to = hex_u32(need(&mut w, n, "kick to")?)?;
+                let kick = hex_f64(need(&mut w, n, "kick")?)?;
+                clock_replay(
+                    step,
+                    coupling,
+                    detune,
+                    sigma,
+                    steps,
+                    (kick_from, kick_to, kick),
+                )
+            }
+            "LED" | "LXN" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let drive = hex_f64(need(&mut w, n, "c")?)?;
+                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
+                let octave = hex_f64(need(&mut w, n, "U")?)?;
+                let gain = hex_f64(need(&mut w, n, "g")?)?;
+                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
+                let turns = hex_u32(need(&mut w, n, "turns")?)?;
+                ledger_replay(rho, drive, threshold, octave, gain, amplitude, turns)
+            }
+            "HLD" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let dt = hex_u32(need(&mut w, n, "dt")?)?;
+                match hold_amplitude(rho, theta, a0, dt) {
+                    Ok(Some(a)) => bits(a),
+                    Ok(None) => "forgotten".into(),
+                    Err(refusal) => format!("refused {refusal}"),
+                }
+            }
+            "HRC" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let recall_at = hex_u32(need(&mut w, n, "recall")?)?;
+                let surprise = hex_f64(need(&mut w, n, "s")?)?;
+                let query_at = hex_u32(need(&mut w, n, "query")?)?;
+                match hold_recall(rho, theta, a0, recall_at, surprise, query_at) {
+                    Ok(a) => bits(a),
+                    Err(refusal) => format!("refused {refusal}"),
+                }
+            }
+            "HMM" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                match hold_mismatch(rho, theta, a0) {
+                    Ok(refused) => format!("mismatch_refused {refused}"),
+                    Err(refusal) => format!("refused {refusal}"),
+                }
+            }
+            "HRM" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let fresh = hex_f64(need(&mut w, n, "remeasured")?)?;
+                match hold_remeasure(rho, theta, a0, fresh) {
+                    Ok(a) => bits(a),
+                    Err(refusal) => format!("refused {refusal}"),
+                }
+            }
+            other => return Err(format!("line {}: unknown gate {other}", n + 1)),
+        };
+        out.push(format!("{kind} {body}"));
+    }
+    if out.is_empty() {
+        return Err("vectors have no line with a fixed-point path".into());
+    }
+    Ok(out)
+}
+
+/// Floor of the replay's two-key kernel: `2^-20`, exact in Q32.31.
+const REPLAY_FLOOR: f64 = 1.0 / 1_048_576.0;
+
+/// Q32.31 readout at `delta` over a key of value 1 at phase 0 and a key of
+/// value 0 at phase `π`: `k(δ) / (k(δ) + k(δ − π))` with the floor in both.
+/// It runs the fixed-point sine, cosine, product and quotient at every
+/// degree and angle in the file.
+fn kernel_replay(degree: u32, delta: f64) -> String {
+    let run = || -> Result<f64, om_torus::kernel::Refuse> {
+        let kernel = Kernel::new(degree, REPLAY_FLOOR, 0.0)?;
+        let mut state = kernel.start_q();
+        state.push(kernel, 1.0, 0.0, 1.0)?;
+        state.push(kernel, 1.0, std::f64::consts::PI, 0.0)?;
+        state.readout(kernel, delta)
+    };
+    match run() {
+        Ok(readout) => bits(readout),
+        Err(refusal) => format!("refused {refusal:?}"),
+    }
+}
+
+fn bits(x: f64) -> String {
+    format!("{:016x}", x.to_bits())
+}
+
+/// The Q32.31 clock from its locked offset: offset bits, both windings, the
+/// two slip counts, the first lock slip's position and the first slow step.
+fn clock_replay(
+    step: f64,
+    coupling: f64,
+    detune: f64,
+    sigma: f64,
+    steps: u32,
+    kick: (u32, u32, f64),
+) -> String {
+    let (kick_from, kick_to, kick) = kick;
+    let run = || -> Result<String, om_torus::clock::Refuse> {
+        let clock = Clock::new(step, coupling, detune, sigma)?;
+        let mut state = clock.start_locked_q()?;
+        let mut first = 0u64;
+        let mut slow0 = 0.0;
+        for i in 0..steps {
+            let kick_now = if (kick_from..kick_to).contains(&i) {
+                kick
+            } else {
+                0.0
+            };
+            let event = state.advance(clock, kick_now)?;
+            if i == 0 {
+                slow0 = event.slow_step();
+            }
+            if event.lock_slipped() && state.lock_slips() == 1 {
+                first = event.position();
+            }
+        }
+        Ok(format!(
+            "{} {} {} {} {} {} {}",
+            bits(state.offset()?),
+            state.wind_fast(),
+            state.wind_slow(),
+            state.slips(),
+            state.lock_slips(),
+            first,
+            bits(slow0)
+        ))
+    };
+    run().unwrap_or_else(|refusal| format!("refused {refusal:?}"))
+}
+
+/// The Q32.31 balance: raw amplitude and crossings.
+fn ledger_replay(
+    rho: f64,
+    drive: f64,
+    threshold: f64,
+    octave: f64,
+    gain: f64,
+    amplitude: f64,
+    turns: u32,
+) -> String {
+    let run = || -> Result<String, om_torus::ledger::Refuse> {
+        let mut ledger = LedgerQ::new(rho, drive, threshold, octave, amplitude)?;
+        for _ in 0..turns {
+            ledger.step(gain)?;
+        }
+        Ok(format!("{:016x} {}", ledger.raw().0, ledger.crossings()))
+    };
+    run().unwrap_or_else(|refusal| format!("refused {refusal:?}"))
 }
 
 /// Receipt text: the commit the process could see, the machine, and each gate.
@@ -293,6 +588,7 @@ pub fn receipt(report: &Report, machine: &Substrate, commit: &str, vectors_sha25
     out.push_str("om-server d2 verify\n");
     out.push_str(&format!("commit: {commit}\n"));
     out.push_str(&format!("vectors: {vectors_sha256}\n"));
+    out.push_str(&format!("replay: {}\n", report.replay));
     out.push_str(&format!(
         "machine: os={} arch={} cpu={}\n",
         machine.os.name(),
@@ -623,6 +919,95 @@ mod tests {
         let report = verify_text(&sample(), Ops::default()).unwrap();
         assert!(report.passed(), "{}", report.render());
         assert_eq!(report.gates.len(), 4);
+    }
+
+    fn committed() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/verify/d2_vectors.txt")
+    }
+
+    #[test]
+    fn the_committed_vectors_pass_with_both_digests() {
+        let report = verify(&committed(), Ops::default()).unwrap();
+        assert_eq!(report.replay_pin, Some(REPLAY_SHA256));
+        assert_eq!(report.replay, REPLAY_SHA256, "{}", report.render());
+        assert!(report.passed(), "{}", report.render());
+        assert!(report.render().contains("[PASS] REPLAY"));
+    }
+
+    #[test]
+    fn a_vector_file_with_one_changed_byte_is_refused_by_name() {
+        let mut bytes = fs::read(committed()).unwrap();
+        let at = bytes.iter().rposition(|b| b.is_ascii_hexdigit()).unwrap();
+        bytes[at] = if bytes[at] == b'0' { b'1' } else { b'0' };
+        let dir = std::env::temp_dir().join(format!("om-d2-drift-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d2_vectors.txt");
+        fs::write(&path, &bytes).unwrap();
+        let err = verify(&path, Ops::default()).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(err.contains(PARITY_TAG), "{err}");
+        assert!(err.contains(VECTORS_SHA256), "{err}");
+    }
+
+    #[test]
+    fn a_replay_that_differs_from_its_pin_fails_the_report() {
+        let text = fs::read_to_string(committed()).unwrap();
+        let mut report = verify_text(&text, Ops::default()).unwrap();
+        assert!(report.passed(), "no pin: the gates decide");
+        report.replay_pin = Some(REPLAY_SHA256);
+        assert!(report.passed());
+        report.replay.replace_range(0..1, "z");
+        assert!(!report.passed());
+        assert!(report.render().contains("[FAIL] REPLAY"));
+        assert!(report.render().contains(PARITY_TAG));
+    }
+
+    /// One changed input bit in each kind of line moves the replay digest,
+    /// so the digest covers every fixed-point path the file drives.
+    #[test]
+    fn the_replay_digest_moves_with_every_kind_of_line() {
+        let text = fs::read_to_string(committed()).unwrap();
+        let base = replay_lines(&text).unwrap();
+        for kind in [
+            "K1", "KRUN", "CLK", "CSL", "LED", "LXN", "HLD", "HRC", "HRM",
+        ] {
+            let mut done = false;
+            let changed: Vec<String> = text
+                .lines()
+                .map(|line| {
+                    let mut words: Vec<String> =
+                        line.split_whitespace().map(str::to_string).collect();
+                    if !done && words.first().map(String::as_str) == Some(kind) {
+                        done = true;
+                        // The first 16-digit field is an f64 input: flip a
+                        // bit of its mantissa well above the Q32.31 step.
+                        // `HRM` reads at step 0, where only the remeasured
+                        // amplitude (its last field) reaches the result.
+                        let at = if kind == "HRM" {
+                            words.len() - 1
+                        } else {
+                            words.iter().position(|w| w.len() == 16).unwrap()
+                        };
+                        let bits = u64::from_str_radix(&words[at], 16).unwrap() ^ (1 << 40);
+                        words[at] = format!("{bits:016x}");
+                    }
+                    words.join(" ")
+                })
+                .collect();
+            assert!(done, "no {kind} line in the committed file");
+            let moved = replay_lines(&changed.join("\n")).unwrap();
+            assert!(moved != base, "{kind}: the replay did not move");
+        }
+    }
+
+    #[test]
+    fn the_replay_is_the_same_text_twice() {
+        let text = fs::read_to_string(committed()).unwrap();
+        assert_eq!(replay_lines(&text).unwrap(), replay_lines(&text).unwrap());
+        assert_eq!(
+            sha256_hex(replay_lines(&text).unwrap().join("\n").as_bytes()),
+            REPLAY_SHA256
+        );
     }
 
     #[test]
