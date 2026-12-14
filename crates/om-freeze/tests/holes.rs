@@ -1,0 +1,87 @@
+//! Hole check against a copy of §8.6 and against fixtures.
+//! `crates/om-ir/src/error.rs` and `ONE_MIND.md` are only read.
+
+use om_freeze::{check_holes, hole_codes};
+use std::fs;
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn read_doc() -> String {
+    fs::read_to_string(repo_root().join("ONE_MIND.md")).unwrap()
+}
+
+fn without_row(doc: &str, id: &str) -> String {
+    let prefix = format!("| {id} |");
+    let mut out = String::new();
+    let mut removed = false;
+    for line in doc.split_inclusive('\n') {
+        if !removed && line.starts_with(&prefix) {
+            removed = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    assert!(removed, "row {id} was not in the copy");
+    out
+}
+
+fn fixture(codes: &[&str]) -> String {
+    let mut doc = String::from(
+        "### 8.6 Hole registry\n\n\
+         | Hole | Specified in | What is missing | Filled by |\n\
+         |---|---|---|---|\n",
+    );
+    for code in codes {
+        doc.push_str(&format!(
+            "| {code} | §3.4 | see H-DECOY-01 in this cell | later |\n"
+        ));
+    }
+    doc.push_str("\n## 9. Results ledger\n\n| H-DECOY-01 | not a row of §8.6 |\n");
+    doc
+}
+
+#[test]
+fn passes_when_the_rows_equal_the_hole_ids() {
+    let codes = hole_codes();
+    let doc = fixture(&codes);
+    check_holes(&doc, &codes).unwrap();
+}
+
+#[test]
+fn fails_when_a_row_is_removed_from_a_copy_of_section_8_6() {
+    let doc = read_doc();
+    if let Err(before) = check_holes(&doc, &hole_codes()) {
+        assert!(
+            !before.contains("H-ENGINE-01"),
+            "the unedited copy already mismatches H-ENGINE-01: {before}"
+        );
+    }
+    let copy = without_row(&doc, "H-ENGINE-01");
+    let err = check_holes(&copy, &hole_codes()).unwrap_err();
+    assert!(err.contains("H-ENGINE-01"), "{err}");
+    assert!(err.contains("in om_ir::HoleId but not in §8.6"), "{err}");
+    let again = read_doc();
+    assert_eq!(again, doc);
+}
+
+#[test]
+fn fails_when_a_variant_is_added() {
+    let codes = hole_codes();
+    let doc = fixture(&codes);
+    check_holes(&doc, &codes).unwrap();
+    let mut added = codes.clone();
+    added.push("H-ADDED-01");
+    let err = check_holes(&doc, &added).unwrap_err();
+    assert!(err.contains("H-ADDED-01"), "{err}");
+    assert!(err.contains("in om_ir::HoleId but not in §8.6"), "{err}");
+    assert!(
+        err.contains("in §8.6 but not in om_ir::HoleId: (none)"),
+        "{err}"
+    );
+}
