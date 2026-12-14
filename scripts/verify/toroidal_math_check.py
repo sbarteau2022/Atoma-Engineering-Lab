@@ -25,6 +25,141 @@ def report(name, ok, detail):
         FAILS.append(name)
 
 
+def close_to(measured, claimed, tol):
+    """True when the measured value matches the claimed one within tol."""
+    return abs(measured - claimed) <= tol
+
+
+def k6_point_ok(lhs, upper, lower, x):
+    """Sandwich at one angle. The upper bound has to be the decaying one:
+    a sign flip exp(+n x) is above 1 and is rejected, not merely any number
+    the left side happens to sit under."""
+    upper_ok = lhs <= upper * (1 + 1e-12) and upper <= 1.0
+    if x > 0.5:
+        return upper_ok
+    return upper_ok and lhs >= lower * (1 - 1e-12)
+
+
+def resonant_radius(k, force, w0):
+    return pi * k * force / w0 ** 2
+
+
+def detuned_bound(force, w0, wd):
+    return 2 * force / abs(w0 ** 2 - wd ** 2)
+
+
+def detuned_ok(peak, bound):
+    """The constant 2 is sharp: peak meets the bound, it is not merely under a looser one."""
+    return peak <= bound * (1 + 1e-6) and abs(peak - bound) / bound < 1e-4
+
+
+def damped_radius(force, gam, w0):
+    return force / (gam * w0)
+
+
+def pump_gain(eps):
+    return pi * eps / 2
+
+
+def pump_threshold(gam, w0):
+    return 2.0 * gam / w0
+
+
+def l3_closed(g, c, w):
+    if g == 1.0:
+        return 1.0 + c * w
+    return g ** w + c * (g ** w - 1) / (g - 1)
+
+
+def l3_fit_ok(fits):
+    """fits is (window, fraction of span, relative error, fitted ln g), windows increasing.
+    The coded mixture is not L3: the residual is a positive shrinking fraction of the
+    span, the relative gap stays large, and the fitted ln g rises with the window.
+    Fractions are pinned to the 0.35/0.65 mixture so a shifted mixture fails."""
+    if [f[0] for f in fits] != [5, 25, 100]:
+        return False
+    frac = [f[1] for f in fits]
+    rel = [f[2] for f in fits]
+    lg = [f[3] for f in fits]
+    pinned = (0.036, 0.018, 0.010)
+    return (
+        frac[0] > frac[1] > frac[2] > 0
+        and lg[0] < lg[1] < lg[2]
+        and all(r > 0.20 for r in rel)
+        and all(abs(frac[i] - pinned[i]) < 0.004 for i in range(3))
+    )
+
+
+def circle_map_ok(coupling, detuning, half_width):
+    """half_width has to be K/(2 pi), and the drive has to sit inside it."""
+    drive_max = max(abs(d) for d in detuning) / (2 * pi)
+    return (
+        close_to(coupling, 0.16, 1e-12)
+        and close_to(half_width, coupling / (2 * pi), 1e-12)
+        and drive_max < half_width
+        and drive_max <= 0.008 + 1e-4
+    )
+
+
+def hover_ok(ratio0, late_frac, fast99, alias):
+    """The stated hover. From position 15 the ratio is 0.903% off 2, which the
+    one-decimal statement "0.9%" rounds; the predicate keeps the measured figure.
+    Fast step 1.912 rad at position 99; the undriven step hits pi at position 173."""
+    return (
+        close_to(ratio0, 2.620, 0.002)
+        and late_frac < 0.0091
+        and close_to(fast99, 1.912, 0.003)
+        and fast99 < pi
+        and alias == 173
+    )
+
+
+def alias_position():
+    return next(p for p in range(1000) if 0.19 + 0.017 * (p + 1) >= pi)
+
+
+def d2_ok(retention, stages):
+    """The product is 0.1967 and that many stages actually produce a 1e7 ratio.
+    A sign error in the stage count fails the power check."""
+    return (
+        close_to(retention, 0.19673, 1e-4)
+        and stages > 0
+        and abs(retention ** stages - 1e-7) / 1e-7 < 1e-6
+    )
+
+
+def e3_ok(values):
+    """The three named constants, not merely any three distinct numbers."""
+    named = (pi / 8, 1 / pi, 2 / pi)
+    return (
+        len(values) == 3
+        and all(close_to(a, b, 1e-12) for a, b in zip(values, named))
+        and len({round(v, 6) for v in values}) == 3
+    )
+
+
+def a1_ok(weights):
+    """Every offset the report names, not only the first exception and two samples."""
+    if any(weights[k] != 0.382 for k in range(1, 233)):
+        return False
+    return (
+        weights[233] == 0.618
+        and weights[377] == 0.618
+        and weights[610] == 1.0
+        and weights[987] == 1.0
+        and weights[1597] == 1.0
+    )
+
+
+def a2_ok(largest_step, alias):
+    return largest_step < pi and alias == 173
+
+
+def t2_ok(amp, rotations, eta):
+    """amp equals the turn count, and the rapidity then collapses to 0.22 + 0.66 w."""
+    return close_to(amp, rotations, 1e-12) and close_to(eta, 0.22 + 0.66 * rotations, 1e-12)
+
+
 # ---------------------------------------------------------------- K: kernel
 def coeffs(n):
     """Harmonic coefficients c_0..c_n of (1+cos d)^n = c_0 + sum_m c_m cos(m d)."""
@@ -166,9 +301,8 @@ def check_k6():
             x = (1 - cos(d)) / 2
             lhs = (1 - x) ** n
             up = exp(-n * x)
-            ok &= lhs <= up * (1 + 1e-12)
-            if x <= 0.5:
-                ok &= lhs >= up * exp(-n * x * x) * (1 - 1e-12)
+            low = exp(-n * x - n * x * x)
+            ok &= k6_point_ok(lhs, up, low, x)
     report("K6 sandwich by the von Mises (softmax on the circle) kernel", ok,
            "e^{-n x - n x^2} <= ((1+cos d)/2)^n <= e^{-n x}, x=(1-cos d)/2; inverse temperature n/2")
 
@@ -192,42 +326,56 @@ def integrate(f, y, t0, t1, steps):
 
 
 def check_l1():
-    w0, F = 1.0, 0.1
-    f = lambda t, y: [y[1], -w0 * w0 * y[0] + F * cos(w0 * t)]
-    y = [0.0, 0.0]
-    T = 2 * pi / w0
+    F = 0.1
+    # w0 = 1 keeps the printed lift; w0 = 2 makes /w0**2 distinct from /w0 and from F/(gamma).
     worst = 0.0
-    radii = []
-    for k in range(1, 21):
-        y = integrate(f, y, (k - 1) * T, k * T, 4000)
-        r = math.hypot(y[0], y[1] / w0)
-        radii.append(r)
-        worst = max(worst, abs(r - pi * k * F / w0 ** 2))
-    lifts = [radii[i + 1] - radii[i] for i in range(19)]
+    lifts_note = ""
+    for w0 in (1.0, 2.0):
+        f = lambda t, y, w0=w0: [y[1], -w0 * w0 * y[0] + F * cos(w0 * t)]
+        y = [0.0, 0.0]
+        T = 2 * pi / w0
+        radii = []
+        for k in range(1, 21):
+            y = integrate(f, y, (k - 1) * T, k * T, 4000)
+            r = math.hypot(y[0], y[1] / w0)
+            radii.append(r)
+            worst = max(worst, abs(r - resonant_radius(k, F, w0)))
+        if w0 == 1.0:
+            lifts = [radii[i + 1] - radii[i] for i in range(19)]
+            lifts_note = f"lift per turn {min(lifts):.6f}..{max(lifts):.6f} (pred {pi*F:.6f}, constant)"
     report("L1 resonant drive: radius after k turns = pi k F / w0^2", worst < 1e-8,
-           f"max error {worst:.1e}; lift per turn {min(lifts):.6f}..{max(lifts):.6f} (pred {pi*F:.6f}, constant)")
-    # detuned drive: bounded, no net lift
-    wd = 1.1
+           f"max error {worst:.1e}; {lifts_note}; checked at w0 = 1 and w0 = 2")
+    # detuned drive: bounded, no net lift. The factor 2 is sharp (peak meets the bound).
+    w0, wd = 1.0, 1.1
     g = lambda t, y: [y[1], -w0 * w0 * y[0] + F * cos(wd * t)]
     y = [0.0, 0.0]
+    T = 2 * pi / w0
     peak = 0.0
     for k in range(1, 201):
         y = integrate(g, y, (k - 1) * T, k * T, 400)
         peak = max(peak, abs(y[0]))
-    bound = 2 * F / abs(w0 ** 2 - wd ** 2)
-    report("L1 detuned drive stays bounded (no lift)", peak <= bound * (1 + 1e-6),
+    bound = detuned_bound(F, w0, wd)
+    report("L1 detuned drive stays bounded (no lift)", detuned_ok(peak, bound),
            f"peak |x| over 200 turns = {peak:.4f} <= 2F/|w0^2-w^2| = {bound:.4f}")
-    # damped resonant drive saturates: constant radius
+    # damped resonant drive saturates: constant radius. w0 = 2 separates F/(gamma w0) from F/gamma.
     gam = 0.05
-    h = lambda t, y: [y[1], -w0 * w0 * y[0] - gam * y[1] + F * cos(w0 * t)]
-    y = [0.0, 0.0]
-    rr = []
-    for k in range(1, 401):
-        y = integrate(h, y, (k - 1) * T, k * T, 400)
-        rr.append(math.hypot(y[0], y[1] / w0))
-    pred = F / (gam * w0)
-    report("L1 damped resonance saturates at F/(gamma w0)", abs(rr[-1] - pred) / pred < 1e-3,
-           f"radius after 400 turns {rr[-1]:.5f} (pred {pred:.5f}); last-turn lift {rr[-1]-rr[-2]:.1e}: a constant-radius orbit")
+    damp_ok = True
+    damp_rows = []
+    for w0 in (1.0, 2.0):
+        h = lambda t, y, w0=w0: [y[1], -w0 * w0 * y[0] - gam * y[1] + F * cos(w0 * t)]
+        y = [0.0, 0.0]
+        T = 2 * pi / w0
+        rr = []
+        for k in range(1, 401):
+            y = integrate(h, y, (k - 1) * T, k * T, 400)
+            rr.append(math.hypot(y[0], y[1] / w0))
+        pred = damped_radius(F, gam, w0)
+        damp_ok &= abs(rr[-1] - pred) / pred < 1e-3
+        damp_rows.append((w0, rr[-1], pred, rr[-1] - rr[-2]))
+    w1 = damp_rows[0]
+    report("L1 damped resonance saturates at F/(gamma w0)", damp_ok,
+           f"radius after 400 turns {w1[1]:.5f} (pred {w1[2]:.5f}); last-turn lift {w1[3]:.1e}: a constant-radius orbit; "
+           f"w0=2 radius {damp_rows[1][1]:.5f} (pred {damp_rows[1][2]:.5f})")
 
 
 def check_l2():
@@ -245,17 +393,21 @@ def check_l2():
         det = a[0] * b[1] - a[1] * b[0]
         lam = (abs(tr) + sqrt(tr * tr - 4 * det)) / 2
         gain = log(lam)
-        pred = pi * e / 2
+        pred = pump_gain(e)
         ok &= abs(gain - pred) / pred < 2 * e and abs(det - 1) < 1e-8
         rows.append(f"e={e}: {gain:.5f} (pred {pred:.5f})")
     report("L2 octave (2:1) pump: rapidity lift per turn = pi e / 2", ok,
            "; ".join(rows) + "; det = 1 (area kept)")
-    # with loss gamma the pump lifts only above threshold e > 2 gamma / w0
-    gam = 0.05
+    # with loss gamma the pump lifts only above threshold e > 2 gamma / w0.
+    # The probes are 0.8 and 1.2 times that threshold, and the threshold itself is pinned
+    # at 0.10, so a shifted formula (gamma/w0, or 0.15) fails even when 0.08 and 0.12
+    # would have sat on the same sides of the true threshold.
+    gam, w0 = 0.05, 1.0
+    thr = pump_threshold(gam, w0)
     out = []
-    ok = True
-    for e, expect in ((0.08, False), (0.12, True)):
-        f = lambda t, y: [y[1], -gam * y[1] - w0 * w0 * (1 + e * cos(2 * w0 * t)) * y[0]]
+    ok = close_to(thr, 0.10, 1e-12)
+    for e, expect in ((0.8 * thr, False), (1.2 * thr, True)):
+        f = lambda t, y, e=e: [y[1], -gam * y[1] - w0 * w0 * (1 + e * cos(2 * w0 * t)) * y[0]]
         T = 2 * pi / w0
         a = integrate(f, [1.0, 0.0], 0.0, T, 20000)
         b = integrate(f, [0.0, 1.0], 0.0, T, 20000)
@@ -264,7 +416,7 @@ def check_l2():
         disc = tr * tr - 4 * det
         lam = (abs(tr) + sqrt(disc)) / 2 if disc >= 0 else sqrt(det)
         ok &= (lam > 1) == expect
-        out.append(f"e={e}: multiplier {lam:.4f}")
+        out.append(f"e={e:.2f}: multiplier {lam:.4f}")
     report("L2 threshold e = 2 gamma / w0 (= 0.10 here)", ok, "; ".join(out))
 
 
@@ -275,7 +427,7 @@ def check_l3():
         a = 1.0
         for w in range(1, 200):
             a = g * a + c
-            closed = 1 + c * w if g == 1.0 else g ** w + c * (g ** w - 1) / (g - 1)
+            closed = l3_closed(g, c, w)
             ok &= abs(a - closed) / closed < 1e-10
     report("L3 closed form of a_{w+1} = g a_w + c", ok,
            "g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)")
@@ -285,6 +437,7 @@ def check_l3():
     target = lambda w: span * (0.35 * w + 0.65 * math.log1p(w))
     derived = lambda w, lg, c: log(exp(lg * w) + c * (math.expm1(lg * w) / lg))
     rows = []
+    fits = []
     for W in (5, 25, 100):
         ws = [W * k / 100 for k in range(101)]
         best = (1e9, 0, 0)
@@ -297,9 +450,11 @@ def check_l3():
                     best = (err, lg, c)
         err, lg, c = best
         rel = max(abs(derived(w, lg, c) - target(w)) / target(w) for w in ws[1:])
-        rows.append(f"{W} turns: max |du| {err:.4f} ({100*err/target(W):.1f}% of span), "
+        frac = err / target(W)
+        fits.append((W, frac, rel, lg))
+        rows.append(f"{W} turns: max |du| {err:.4f} ({100*frac:.1f}% of span), "
                     f"max relative {100*rel:.0f}%, ln g {lg:.4f}, c {c:.4f}")
-    report("L3 derived law against the coded mixture (fit residual, reported only)", True, "; ".join(rows))
+    report("L3 derived law against the coded mixture (fit residual, reported only)", l3_fit_ok(fits), "; ".join(rows))
 
 
 def check_l6():
@@ -362,13 +517,15 @@ def check_w1():
     report("W1 TPPE phases are locked 2:1 for the whole epoch", locked and max(abs(x) for x in psis) < pi / 2,
            f"detuning D in [{min(D):+.3f}, {max(D):+.3f}], K = {K:.2f}, |D| < K throughout; "
            f"psi stays in [{min(psis):+.3f}, {max(psis):+.3f}] rad; step ratio fast/slow {min(ratios):.3f}..{max(ratios):.3f}")
-    report("W1 the same map as a circle map", True,
+    half = K / (2 * pi)
+    report("W1 the same map as a circle map", circle_map_ok(K, D, half),
            f"coupling K = {K:.2f}; drive D/2pi in [{min(D)/(2*pi):+.4f}, {max(D)/(2*pi):+.4f}], "
-           f"lock range half-width K/2pi = {K/(2*pi):.4f}")
+           f"lock range half-width K/2pi = {half:.4f}")
     all_ratios = [r[1] / r[2] for r in rows]
     late = [abs(x - 2) / 2 for x in all_ratios[15:]]
-    alias = next(p for p in range(1000) if 0.19 + 0.017 * (p + 1) >= pi)
-    report("W1 the ratio hovers about 2:1 and the phase samples coarsely", True,
+    alias = alias_position()
+    report("W1 the ratio hovers about 2:1 and the phase samples coarsely",
+           hover_ok(all_ratios[0], max(late), rows[-1][1], alias),
            f"ratio {all_ratios[0]:.3f} at position 0, within {100*max(late):.2f}% of 2 from position 15; "
            f"fast step at position 99 = {rows[-1][1]:.3f} rad ({math.degrees(rows[-1][1]):.0f} deg); "
            f"undriven fast step reaches pi at position {alias}")
@@ -443,7 +600,7 @@ def check_d():
     # D2: per-stage retention (1/phi)(1/pi) and the number of stages a 1e7 ratio would need
     r = 1 / (phi * pi)
     n7 = log(1e7) / -log(r)
-    report("D2 retention product and the stages needed for a 1e7 ratio", abs(r - 0.19673) < 1e-4,
+    report("D2 retention product and the stages needed for a 1e7 ratio", d2_ok(r, n7),
            f"(1/phi)(1/pi) = {r:.4f}; r^n = 1e-7 needs n = {n7:.2f} stages (the paper fixes no n)")
     # D3: phi^(-d/tau) with a learned tau is plain exponential decay with tau' = tau/ln(phi)
     err = max(abs(phi ** (-d / t) - exp(-d / (t / log(phi)))) for d in range(0, 200) for t in (0.5, 3.0, 40.0))
@@ -520,23 +677,23 @@ def check_e():
            + f"; golden near-return ||F_30 phi|| = {fk:.1e}")
     # E3: three different suppression constants across the sources
     c = (pi / 8, 1 / pi, 2 / pi)
-    report("E3 the suppression constant differs between the sources", len({round(x, 6) for x in c}) == 3,
+    report("E3 the suppression constant differs between the sources", e3_ok(c),
            f"pi/8 = {c[0]:.4f} (Emergence, Prop. 6.6); 1/pi = {c[1]:.4f} (Disregard, both READMEs); 2/pi = {c[2]:.4f} (cited bias)")
     # A1: atlas_transformer.py three-gap mask: weight by circular distance of (k*phi mod 1)
     w = {}
     for k in range(1, 4096):
         d = near(k * (phi - 1))
         w[k] = 1.0 if d < 0.001 else (0.618 if d < 0.002 else 0.382)
-    first = min(k for k in w if w[k] != 0.382)
-    report("A1 the three-gap mask is constant below offset 233", first == 233 and w[610] == 1.0 and w[377] == 0.618,
+    report("A1 the three-gap mask is constant below offset 233", a1_ok(w),
            f"offsets 1..232 all weigh 0.382; 233 and 377 weigh 0.618; 610, 987, 1597 weigh 1.0; "
            f"the diagonal is set to 0, so a token's weight on itself is removed")
     # A2: Atlas paper, sampling lemma: winding is recoverable while every step is < pi
     rows = tppe_run()
     mx = max(r[1] for r in rows)
-    report("A2 TPPE meets the Atlas paper's sampling gate for 100 positions", mx < pi,
+    alias = alias_position()
+    report("A2 TPPE meets the Atlas paper's sampling gate for 100 positions", a2_ok(mx, alias),
            f"largest fast step {mx:.3f} rad < pi; margin {pi - mx:.3f}; tolerated disturbance per position {(pi - mx) / 2:.3f} rad; "
-           f"the gate fails at position 173 (W5)")
+           f"the gate fails at position {alias} (W5)")
 
 
 def check_t():
@@ -561,7 +718,8 @@ def check_t():
     for _ in range(100):
         amp = max(amp + 0.05 + 0.0, 0.0)
         w = max(w + 0.05, 0.0)
-    report("T2 with drive_mod = 0 the amplitude is the turn count", abs(amp - w) < 1e-12,
+    eta = 0.22 + 0.38 * w + 0.28 * amp
+    report("T2 with drive_mod = 0 the amplitude is the turn count", t2_ok(amp, w, eta),
            f"amp = {amp:.3f}, rotations = {w:.3f}; rapidity 0.22 + 0.38 w + 0.28 amp reduces to 0.22 + 0.66 w")
 
 

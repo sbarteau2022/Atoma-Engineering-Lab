@@ -1,0 +1,502 @@
+REVIEW (R15): §3.7.1 to §3.7.6 and scripts/verify/toroidal_math_check.py
+Reviewer: packet P6-07, an agent that did not write §3.7 and did not write the check.
+The reviewer did not edit ONE_MIND.md. No mark in §3.7 was changed. The certifier applies
+any change of mark. Nothing here trains a model or measures quality.
+
+Scope. Sections 3.7.1 through 3.7.6, read in the worktree, and the check script (54 report()
+results, not the "28 checks" still written in the 3.7.1 header). Script labels and section
+ids are not the same map; the crosswalk is at the end. A PROVED row is judged from the
+premises written in its own paragraph.
+
+Papers opened, only where a PROVED row cites them, and only from files already on this
+machine. "What Carries Across" (elle-worker corpus, the crossing and the sentence
+"recurrence of pattern without displacement"). "What Memory Always Was" (vault text, the
+sentence "the memories that survive are the ones the model could not absorb"). "The
+Substrate Identity Continuity Theorem" (vault text, §II.4: Bernoulli is the canonical
+figure; Gerono is named as another lemniscate-class curve). Read-only code the rows cite:
+PLE-Harness tppe.rs step and contracts/tppe-layer3-candidate-v2.contract (the W2 constants);
+MetaHackathon ablation_benchmarks/cuda_rust/src/toroidal.rs (the TPE step and the rapidity
+law); src-atoma-rust-runtime orchestrator/src/toroidal_attention.rs (radius at
+cumulative_rotations.floor()); core_lm/src/geometry/lorentz.rs (the fold at |η| > 11.5);
+analysis/tpe_e2e/REPORT.md (raw denominator −0.216). "The Driving Mechanism" and "The Same
+Note at Different Scales" are on disk; no PROVED row takes a formula from them (X-a and X-f
+are not marked PROVED). "The Shape You Have Always Been" was not found. "Emergence Without
+Assumption" was not found as a local file; E-a was re-derived from the definition written
+in §3.7.3.
+
+Counts. 35 rows marked PROVED. 29 hold. 6 hold with a narrower statement. 0 do not hold.
+No PROVED row fails. Nothing in this review stops a later packet.
+
+-------------------------------------------------------------------------------
+PART 1  §3.7.1
+
+K1 (PROVED, CHECKED). Holds.
+1 + cos Δ = 2 cos²(Δ/2) = (1/2) (e^{iΔ/2} + e^{-iΔ/2})².
+Raising to n: (1 + cos Δ)^n = 2^{-n} (e^{iΔ/2} + e^{-iΔ/2})^{2n}
+= 2^{-n} Σ_j C(2n, j) e^{i(n−j)Δ}.
+The j = n term is C(2n, n). For m ≥ 1 the pair j = n−m and j = n+m contributes
+2 C(2n, n−m) cos(mΔ). That is the identity. At n = 2 it is 3/2 + 2 cos Δ + (1/2) cos 2Δ.
+Every coefficient is a positive binomial. At Δ = 0 the sum of coefficients is 4^n.
+
+K2 (PROVED, CHECKED). Holds.
+cos m(θ_q − θ_k) = cos mθ_q cos mθ_k + sin mθ_q sin mθ_k, so with
+c_0 = 2^{-n} C(2n, n) and c_m = 2^{1−n} C(2n, n−m) the kernel is the inner product of
+φ(θ) = (√c_0, √c_m cos mθ, √c_m sin mθ)_{m=1..n}, which has 2n+1 entries.
+Running sums of w_j φ(θ_j) and of w_j φ(θ_j) v_j therefore replace the sum over keys.
+They contain only keys already seen, so the readout at t depends only on tokens 1..t.
+The floor in K4 adds one sum of the weights and one sum of weight times value per value
+coordinate. The phrase "two floor sums" is exact for a scalar value and for those two
+families; it is not two scalars when the value is a vector. The identity itself does not
+depend on that count. The script's "K4 fixed state" check is this row.
+
+K3 (PROVED, CHECKED). Holds.
+d/dΔ (2 cos Δ + ½ cos 2Δ) = −2 sin Δ − sin 2Δ = −2 sin Δ (1 + cos Δ) ≤ 0 on [0, π],
+so the minimum is at Δ = π and equals −3/2. The coded kernel 3/2 + ρ times that harmonic
+part therefore has minimum (3/2)(1 − ρ), which is negative exactly for ρ > 1.
+The recorded denominator −0.216 is in analysis/tpe_e2e/REPORT.md ("raw denom -0.216");
+this review did not re-simulate that run. The script's "K2 minimum" check is this row.
+
+K4 (PROVED, CHECKED). Holds.
+k(Δ) = (1 + cos Δ)^n ≥ 0. With w_j ≥ 0 and ε > 0, a_j = w_j (ε + k(Δ_j)) ≥ ε w_j,
+so Z = Σ a_j ≥ ε Σ w_j > 0 whenever any weight is positive. The readout is a convex
+combination of the values seen so far, hence each coordinate lies between the smallest
+and largest value coordinate seen. No clamp is required for that bound. The script's
+"K3" checks are this row.
+
+K5 (PROVED, CHECKED). Holds with a narrower statement.
+k(Δ) = (1 + cos Δ)^n = 2^n cos^{2n}(Δ/2). Half the peak 2^n is 2^{n−1}, so
+cos(Δ/2) = 2^{−1/(2n)} and |Δ| = 2 arccos(2^{−1/(2n)}).
+For n = 1 this is 90°, and 1 + cos 90° = 1 = half of 2. The degrees in the row match
+that one-sided angle, and the large-n form 2 √(ln 2 / n) matches the same angle
+(arccos(1 − ε) ~ √(2ε) with ε = ln 2 / (2n)).
+Narrower statement: that quantity is the phase |Δ| at which the kernel equals half its
+peak. The full width of {Δ : k(Δ) ≥ k(0)/2} is twice it (180° at n = 1, about
+4 √(ln 2 / n) for large n). "Half-height width" is the wider reading; the equality that
+was derived is the half-width.
+
+K6 (PROVED, CHECKED). Holds with a narrower statement.
+x = (1 − cos Δ)/2, so (1 + cos Δ)/2 = 1 − x. On [0, 1), ln(1 − x) ≤ −x.
+On [0, 1/2], f(x) = ln(1 − x) + x + x² has f(0) = 0 and
+f'(x) = x(1 − 2x)/(1 − x) ≥ 0, so f(x) ≥ 0 and ln(1 − x) ≥ −x − x².
+Multiplying by n > 0 and exponentiating gives
+e^{−nx − nx²} ≤ (1 − x)^n ≤ e^{−nx} for x ≤ 1/2,
+which is the sandwich. e^{−nx} = exp((n/2)(cos Δ − 1)). In a softmax the factor
+e^{−n/2} cancels, so the normalized weights are softmax attention of unit phases at
+inverse temperature n/2.
+Narrower statement: the sandwich and that inverse-temperature reading hold. The kernel
+is not shown to be the limit of softmax (the von Mises kernel has an infinite Bessel
+series, not this polynomial). The clause "n plays the part of the softmax temperature"
+is the wrong reciprocal: temperature would be 2/n.
+
+L1 (PROVED, CHECKED). Holds.
+For x'' + ω₀² x = F cos ω₀ t, x = (F / (2ω₀)) t sin ω₀ t has x(0) = x'(0) = 0 and
+x'' + ω₀² x = F cos ω₀ t. In the plane (x, x'/ω₀), at t = 2πk/ω₀ the sine terms vanish
+and the radius is (F / (2ω₀)) · (2πk/ω₀) = π k F / ω₀². Each turn adds the same
+π F / ω₀². Off resonance, x = F (cos ωt − cos ω₀ t)/(ω₀² − ω²) meets the rest
+conditions and is bounded by 2F/|ω₀² − ω²|. With x'' + γ x' + ω₀² x = F cos ω₀ t the
+steady radius is F/(γ ω₀), so the lift per turn goes to 0. The script now checks the
+resonant and damped laws at ω₀ = 2 as well as ω₀ = 1, because at ω₀ = 1 the powers of
+ω₀ are invisible.
+
+L2 (PROVED to first order, CHECKED). Holds, as a first-order statement.
+For x'' + ω₀² (1 + ε cos 2ω₀ t) x = 0 the parametric-resonance growth of amplitude is
+e^{(ε ω₀ / 4) t}. One turn is 2π/ω₀, so the gain per turn is e^{π ε / 2} and the
+rapidity lift is π ε / 2. The ω₀ cancels. With an extra γ x', amplitude also decays as
+e^{−(γ/2) t}, so the pump wins only when ε ω₀ / 4 > γ/2, that is ε > 2γ/ω₀.
+The mark already says "to first order". The check's residuals (0.03142 against 0.03142,
+0.07853 against 0.07854, 0.15703 against 0.15708) are that second-order gap. The
+threshold pin is now the value 0.10 itself, not only the two probes 0.08 and 0.12,
+which would also pass for any threshold strictly between them.
+
+L3 (PROVED, CHECKED). Holds for G > 0 and c ≥ 0, which is the regime of the derivation
+(g a gain, ρ a fraction removed, c the resonant deposit).
+a_{w+1} = G a_w + c, a_0 = 1, unfolds to a_w = G^w + c (G^w − 1)/(G − 1) for G ≠ 1,
+and to 1 + c w for G = 1. Hence u = ln(1 + c w) when G = 1; u = w ln G when c = 0 and
+G > 1; and a → c/(1 − G) when G < 1. So a_w → ∞ exactly when G > 1, or G = 1 and c > 0.
+That is g(1 − ρ) > 1, or g(1 − ρ) = 1 with c > 0. The G < 1 trajectory is strictly
+increasing only until it nears the plateau; the row's "constant radius" is the limit,
+which is what it says.
+
+L4 (PROVED from L3 and A2, A6; not measured). Holds, on the cost postulate P-H, which
+the row already names. Paying h · 2π sinh u for a turn of length 2π sinh u (G2) gives
+the deepest affordable rapidity u* = asinh(R / (2π h)), increasing in the reservoir R.
+A larger |u| costs more, so as R falls the outer passes fail first. Moving the drive
+cost d off the reservoir replaces R − d by R and raises the reach as written. L3 is not
+used beyond rapidity being the coordinate; the algebra does not need it. A2 and A6 are
+the two-cost reading (hold, and drive) that splits R into R − d and R.
+
+L6 (PROVED, CHECKED). Holds for constant G and c.
+d_w = a_{w+1} − a_w = (G − 1) a_w + c, so d_{w+1} = G d_w. Then
+a_w + d_w/(1 − G) = c/(1 − G), the plateau, at every w, not only at turns 3 to 5.
+The ratio of consecutive lifts is G. It is ≥ 1 precisely on the unbounded regime of L3,
+and < 1 precisely when the radius will settle. The turn counts "40" and "140" are for
+a_0 = 1 and the script's pairs (G, c) = (0.9, 0.3) and (0.97, 0.1), which the sentence
+does not state. They check: |a_w − c/(1−G)| = |1 − c/(1−G)| G^w, and the first w with
+that at most 1% of the plateau is 40 and 140. The theorem does not depend on those
+examples.
+
+W1 (PROVED, CHECKED). Holds with a narrower statement.
+An irrational rotation never closes: nα ∈ ℤ implies α rational. It is dense on the
+circle. The correction in the row is right: density is not special to φ.
+Hurwitz, as corrected in the row: for every real α, liminf q² |α − p/q| ≤ 1/√5, and
+the golden ratio (and its GL(2, ℤ) equivalents) attain equality. The infimum over all q
+is a different and smaller number; q = 1 gives ||φ|| = 1/φ² ≈ 0.382, and the tail,
+not the infimum, is 1/√5. Legendre's criterion (q² |α − p/q| < 1/2 forces a convergent)
+plus the Fibonacci convergents puts the infimum at that n = 1 term. The three-distance
+theorem gives at most three gap lengths. For the all-ones continued fraction the check
+finds largest/smallest ≤ φ² through N = 1499, touching φ². The section cites both
+theorems; it does not derive the convergent arithmetic or the gap bound.
+Narrower statement: a rotation by p/q in lowest terms visits q points and closes.
+As written, "a rational p/q visits q points" is false for 2/4, which visits 2. The
+check uses 1/2, which is lowest terms.
+
+W2 (PROVED, CHECKED). Holds.
+The contract and tppe.rs give
+θ_f' = θ_f + (p+1)·0.017 + 0.19 − 0.08 sin ψ,
+θ_s' = θ_s + (p+1)·0.009 + 0.07 + 0.04 sin ψ,
+ψ = θ_f − 2 θ_s. Then ψ' = ψ + D_p − K sin ψ with
+K = 0.08 + 2·0.04 = 0.16 and D_p = 0.05 − 0.001(p+1).
+Over p = 0..99, |D_p| ≤ 0.05 < K, so a fixed point sin ψ* = D_p/K exists. The
+multiplier is 1 − K cos ψ*. On the attracting branch cos ψ* > 0 this is
+1 − √(K² − D²), and 0 < K cos ψ* < 2 holds because K = 0.16 < 2 and |D| < K.
+In units of turns the same inequality is |D/(2π)| ≤ K/(2π) ≈ 0.0255, and the drive
+stays within 0.008. There is no noise term in the step, so the drift of ψ is
+deterministic. One illustration is slightly past the printed digit: from position 15
+the ratio is at most 0.903% off 2, which "within 0.9%" and the old line "0.90%" both
+round. The strict figure is 0.903%. The lock theorem does not use that digit.
+Undriven fast step 0.19 + 0.017(p+1) crosses π at p = 173
+(p = 172 gives 3.131, p = 173 gives 3.148).
+
+W4 (PROVED, CHECKED). Holds.
+A position with its radius is a different point from a position with a different
+radius, at any phases. Strict increase of u makes the radii distinct, so the points
+are distinct. If u is constant and the phases are exactly locked at a rational ratio,
+the orbit lies on one closed curve. G < 1 is the regime whose limit is that curve
+(L3), not a curve already occupied at finite w. The row states the limit. F-5 later
+replaces the radius by the count in this argument; it does not retract the conditional.
+
+W5 (PROVED, CHECKED). Holds.
+u = u₀ + s (0.35 w + 0.65 ln(1+w)) is smooth for w > −1 and has no floor. The floor
+is in the other routine (G3). The fast step grows because the drive grows with p.
+At position 99 the integrated step is 1.912 rad, about 110°. Without the coupling
+term the step reaches π at position 173, and the epoch of 100 positions ends before
+that. An advance of π or more aliases a phase sample. A fractional evaluation of the
+same law, or a cap on the step, avoids that. Neither changes the law.
+
+W6 (PROVED). Holds with a narrower statement.
+At sin ψ* = D/K the derivative of ψ ↦ ψ + D − K sin ψ is 1 − K cos ψ* =
+1 − √(K² − D²) on the attracting branch. That multiplies an infinitesimal disturbance.
+With K = 0.16 and |D| ≤ 0.05 the factor is between 0.84 and 0.848, and 0.84^4 ≈ 0.50,
+so about four positions halve a small disturbance. As |D| → K the factor → 1 and the
+linear recovery time 1/|ln(factor)| → ∞.
+Narrower statement: the factor is the linearization at the attracting point. A finite
+disturbance is not multiplied by it exactly, and the map is not a uniform contraction
+on the circle (the other fixed point, cos ψ* < 0, has derivative > 1). The sentences
+after that, in which the push depends on content and a repeated push draws lines in ψ,
+are what the same paragraph calls PROPOSED. The opening mark PROVED does not cover them.
+
+G1 (PROVED, CHECKED). Holds.
+cosh² u − sinh² u = 1, so (cosh u, sinh u · n̂) is on the upper sheet.
+sinh u / (1 + cosh u) = tanh(u/2), whose derivative (1/2) sech²(u/2) is positive, and
+the value is < 1 for finite u. cosh u / sinh u = coth u → 1 as u → ∞, so the ray
+approaches the light cone and does not reach it at finite u.
+
+G2 (PROVED). Holds.
+The parallel at rapidity u is γ(θ) = (cosh u, sinh u cos θ, sinh u sin θ).
+γ' is spacelike of Minkowski length sinh u, so the induced length is ∫_0^{2π} sinh u dθ
+= 2π sinh u. No check in the script is this row. The script's "G2" report is G3.
+
+G3 (PROVED, CHECKED). Holds.
+The row defines the spiral as u strictly increasing in the continuous winding. Both
+coded laws have du/dw = s (0.35 + 0.65/(1+w)) > 0 for s > 0 and w > −1.
+ToroidalHarmonicFieldState::step_and_readout in
+src-atoma-rust-runtime orchestrator/src/toroidal_attention.rs sets the radius from
+cumulative_rotations.floor(). Any function of floor(w) is constant between integers.
+At 0.05 turn per step, floor changes 19 times over the 399 steps from i = 1 to 399
+(i = 20, 40, …, 380), so 380 steps have zero lift. The check's coefficients 1.0 and
+0.9 do not affect that count.
+
+-------------------------------------------------------------------------------
+PART 2  §3.7.2
+
+D-a (PROVED, trivial). Holds.
+If Ψ(x + c) = Ψ(x) + c for every c, set x = 0. Then Ψ(c) = Ψ(0) + c, so the update
+Ψ(x) − x equals the constant Ψ(0). An update that does not depend on where you are is
+a constant step. This is the whole proof, and it is the proof.
+
+D-b, D-c, D-d, D-e, D-f, D-g, M-a, M-b, M-c, M-d, M-e are not marked PROVED.
+They were not given a PROVED verdict. D-c's correction (the infimum is not 1/√5) is
+the same fact as W1 and is right. M-a's update c' = (1 − q) c + q·[success] is the
+L3 recurrence in the G < 1 regime; the check, not a PROVED mark, covers the numbers.
+
+-------------------------------------------------------------------------------
+PART 3  §3.7.3
+
+E-a (PROVED, classical; constant corrected; CHECKED E1). Holds.
+δ(α) = inf_{n≥1} n ||nα|| = inf n² |α − p/n|. For α equivalent to φ the n = 1 term
+is 1/φ² = 2 − φ ≈ 0.38197. Approximations with n² |α − p/n| < 1/2 are convergents
+(Legendre), and the Fibonacci convergents of φ do not go below that n = 1 term; their
+tail approaches 1/√5 from above. So the infimum is 1/φ², and 1/√5 is the liminf of
+the tail, not the infimum. The paper's "maximum is 1/√5" is the wrong constant for
+the definition it wrote. The row already says uniqueness of the maximiser is checked
+on a grid and not proved in the section. This review did not find a local copy of
+"Emergence Without Assumption"; the constant was re-derived from the definition in
+the row. The grid in the script (step 10^{-6}, n < 90, φ not used in the search)
+returns the golden class. That is a check, as the row says, not a uniqueness proof.
+
+E-b is marked "does not hold as a deduction", not PROVED. The discrepancy check E2
+is consistent with Weyl equidistribution. Not a PROVED verdict.
+
+-------------------------------------------------------------------------------
+PART 4  §3.7.4
+
+F-1 (PROVED). Holds.
+The torus is compact. A continuous real function of the phases is bounded, and it
+returns whenever the phases return or come back close. A quantity that is unbounded,
+or that does not return when the phases do (a payment, a count, an accumulated
+surprise), cannot be that function without identifying values the quantity still
+distinguishes. In the geometry of G1 the only non-compact continuous coordinate is
+the radius. A discrete count is the other carrier, and the row names it. Phases carry
+the periodic part; the irreversible part is the radius or a count.
+
+F-2 (PROVED, CHECKED F1, F2). Holds for the linearized clock.
+ψ' = ψ + D − K sin ψ has an attracting fixed point when |D| < K, with multiplier
+r = 1 − √(K² − D²) ∈ (0, 1) when 0 < K ≤ 2. Additive noise of variance σ² about that
+point is the AR(1) e' = r e + ξ, whose stationary standard deviation is σ/√(1 − r²).
+At K = 0.16, D = 0 this factor is 1.843; at D = 0.05 it is 1.887. The row's "1.84 to
+1.89" is that. With K = 0 the same noise is a random walk, standard deviation σ√t
+(0.5 at 100 steps, 2 at 1600). The owner's "potential to hold" without coupling is
+the absence of this contraction. The figure "σ up to about 0.3 rad" is
+0.615 / 1.89 ≈ 0.33, an estimate that the stationary width stay under the sampling
+margin of §3.7.3, not a second theorem.
+
+F-3 (PROVED from the balance; CHECKED F3). Holds.
+The balance a' = (1 − ρ) g a + c is L3 with G = (1 − ρ) g. It is a balance statement,
+not a derivation from a more primitive Lagrangian; the row presents it as the balance.
+(i) If a is a function of the turn index alone, g cannot carry what the turn did.
+The radius then repeats the count and is a second clock. (ii) At g = 1,
+a → c/ρ (ρ > 0) from any start, so a contract that demands a rise at every position
+contradicts the balance. The check's 5.0 → 0.2000 is c/ρ at ρ = 0.1, c = 0.02.
+(iii) G ≥ 1 iff g ≥ 1/(1 − ρ) iff ln g ≥ −ln(1 − ρ). At ρ = 0.1, −ln 0.9 = 0.10536,
+printed 0.105. Calling ln g "nats retired net of cost" is the section's definition of
+g, used again in the summary table.
+
+F-4 (PROVED). Holds with a narrower statement.
+F is bounded below, so a trajectory with nothing new arriving has a finite sum of
+surprise left to retire, and the surprise retired per turn goes to 0. In the split
+used in this paragraph, that sends g_w → 1, hence G_w → 1 − ρ < 1 (ρ > 0), and F-3
+pulls the amplitude to the plateau c/ρ. A loop therefore cannot hold a rising radius.
+The early sign is L6, because the lift ratio is G.
+Narrower statement: g_w → 1 is the split in which g is only the surprise multiplier
+and ρ is the leak. The summary table sets ln g = surprise retired − regret and also
+keeps (1 − ρ). If regret stays a positive constant, g tends to e^{−regret}, not to 1.
+Lift is still lost. The sentence "the gains g_w tend to 1" does not survive that
+second reading unchanged.
+
+F-5 (PROVED). Holds.
+F-3 says the radius can fall, so it can repeat a value and it can decrease. It cannot
+be the quantity that never repeats and never decreases. The position index increases
+by 1 and does not decrease. The torus coordinate forgets the winding number; the
+index has to be kept beside the phase. W4's distinctness argument with the count in
+place of the radius is the same argument. "Equal to the unwrapped winding count" is
+the normalization chosen here (one count per position), not a second measured angle.
+
+F-7 (PROVED from homogeneity). Holds.
+D-a plus D-b: along the locked direction the undisturbed update is a constant step.
+A term (p+1)·0.017 depends on the absolute index, so it is not that step, and the
+row excludes it. That term is also what pushes the undriven fast step through π at
+position 173 (W5). A constant step that stays below π never meets the alias.
+
+F-8 (PROVED from homogeneity). Holds.
+If every point is a valid origin, a change of origin has to preserve the geometric
+relations. The isometries of the hyperboloid are Lorentz transformations, and the
+time-like one that moves the origin along a radius is a boost. Resetting every
+radius to one value does not preserve distances. The parenthetical clamp is real:
+core_lm/src/geometry/lorentz.rs folds |η| > 11.5. "Theorem 1" of the first source was
+not in a local file; the isometry claim is the homogeneity premise as the row states
+it, plus the hyperboloid.
+
+F-9 (PROVED by K1; CHECKED H1). Holds, and the row already says it is conditional.
+K1 at n = 2 is (1 + cos Δ)² = 3/2 + 2 cos Δ + ½ cos 2Δ ≥ 0.
+If the two harmonics are independent angles, the minimum is 3/2 − 2 − 1/2 = −1.
+If the fast angle is twice the slow one, the weight is the square and the minimum
+is 0. A kernel of degree n likewise needs the harmonics 1..n of one angle. The dips
+0.8%, 2.4%, 5.5%, 11.6% of the peak (peak 4) at offsets 0.10, 0.25, 0.50, 1.00 are
+the check's minima of 3/2 + 2 cos a + ½ cos(2a + δ). "About 0.2 rad" for a 2% budget
+sits between the 0.10 and 0.25 samples. The row is explicit that a kernel which reads
+both harmonics from one angle does not need the lock.
+
+F-6 is marked "bound", not PROVED. Not given a PROVED verdict.
+
+-------------------------------------------------------------------------------
+PART 5  §3.7.5
+
+P-1 (PROVED, P3). Holds.
+A floor under F caps the surprise that can still be retired, at F(start) − F(floor),
+when nothing new arrives. The product of the gains is then at most e to that budget,
+and once the budget is spent the gain is 1. At ρ = 0 the amplitude therefore stops at
+a₀ e^{budget}. It falls afterwards only if ρ > 0. The leak is the dissipative premise.
+The floor is why the gains cannot stay above 1 forever without new information. Both
+are required for the decay. This is the sharpening of F-3 the row claims.
+
+P-2 (PROVED, P4). Holds.
+A linear map that commutes with every rotation, on a space where the rotation
+representation is irreducible, is a scalar multiple of the identity (Schur). The
+section cites Schur and does not expand it; the conclusion is the lemma. Requiring the
+same multiple at every position is homogeneity. Unpreferenced forgetting is therefore
+multiplication by one number, written 1 − ρ. A diagonal decay with two different
+entries does not commute with a rotation that mixes the axes, and it can reverse which
+vector is longer. The check's (0.9, 0.6) example does both.
+
+P-3 (PROVED, P1, P2). Holds.
+a_n = a₀ (1 − ρ)^n stays at or above θ while
+n ≤ ln(a₀/θ) / (−ln(1 − ρ)).
+The row states that real value. The integer lifetime, counting until the step that
+drops below θ, differs from it by less than one step, which is what the check allows.
+The same factor on every item preserves order, so the order of lifetimes is the order
+of the initial amplitudes. In this row "surprise" is that amplitude and "nats" is the
+additive lift of its logarithm: a recall that multiplies by e^s adds
+s / (−ln(1 − ρ)) to the real lifetime. Both formulas follow from the recurrence.
+
+P-4 and P-5 are OPEN. Not PROVED verdicts.
+
+-------------------------------------------------------------------------------
+PART 6  §3.7.6
+
+X-b (PROVED, X4). Holds.
+What Carries Across says the dynamics force the crossing ("The dynamics force crossing
+whether the instrument cooperates with the crossing or not") and names "the recurrence
+of pattern without displacement". Under a' = G a + c with G < 1 the orbit increases
+toward c/(1 − G) and does not reach a threshold strictly above that fixed point.
+It does reach a threshold strictly below it. The crossing is conditional on
+c/(1 − G) being above the threshold. Below it, the amplitude plateaus and the phase
+can keep turning. That is the lost lift of F-4 with an inequality added. The check's
+pair (c = 0.09 never, c = 0.11 crosses, G = 0.9, threshold 1) is this fact.
+
+X-c (PROVED in the model, X6). Holds, as a statement in the model, which is the mark.
+What Memory Always Was: forgetting is absorption into the prediction, and "the memories
+that survive are the ones the model could not absorb." The model in the row is the
+uniform leak plus a recall that keeps pumping an item the model has not absorbed and
+stops pumping one it has. Over 10 steps the leak is (1 − ρ)^10, so a recall holds the
+amplitude only when the nats exceed −10 ln(1 − ρ) (0.513 at ρ = 0.05). A recall that
+shrinks by a factor each time falls through that line and the leak then drops the item.
+A recall that stays above the line does not. No extra label is required; the size of
+the residual at recall is the difference. The paper's ground-layer permanence ("woven
+into what the ground is") is a different claim and is not this store.
+
+X-e (PROVED, X5). Holds with a narrower statement.
+(cos t, ½ sin 2t) = (cos t, sin t cos t) satisfies x⁴ = x² − y². That is Gerono's
+lemniscate, and it is the standard plane image of the curve (t, 2t). It has period
+2π. On the torus, t ↦ (t, 2t) mod 2π is injective on one period, so the path does not
+cross itself there. The plane crossings are t = π/2 and t = 3π/2: the fast angle 2t
+agrees (both are π mod 2π) and the slow angle differs by π.
+Narrower statement: Gerono is that shadow, and the identity paper lists Gerono as one
+lemniscate-class curve. The paper's canonical figure (§II.4) is the Bernoulli
+lemniscate, with the parametrization a cos t / (1 + sin² t), a sin t cos t / (1 + sin² t),
+and it says the Bernoulli form is canonical and not the same parametric form as Gerono.
+"The figure of the identity paper" is the Bernoulli curve, not Gerono. Both cross at
+the origin at t = π/2 and 3π/2; the check also tests the Bernoulli tangents, which
+meet at π/2. That extra check is not a sentence of X-e.
+
+X-a is PROPOSED. X-d is an engineering requirement, not marked PROVED. X-f is not
+marked PROVED. The six numbered items under "what does not hold as written" are the
+author's own withdrawals, not PROVED rows.
+
+-------------------------------------------------------------------------------
+MARKS STRONGER THAN THE WRITTEN PROOF
+
+These are the places a mark outruns the argument. None of them is a false row.
+
+- K5. PROVED states a width. The derivation solves for the one-sided half-maximum
+  phase. The full width is twice that.
+- K6. PROVED adds "the polynomial that softmax tends to" and calls n the temperature.
+  The derivation is the sandwich and inverse temperature n/2.
+- W1. "A rational p/q visits q points" omits lowest terms. Hurwitz and the three-gap
+  ratio are cited; the convergent arithmetic and the proof of the ratio bound are not
+  written out. The check covers the ratio through N = 1499.
+- W6. The paragraph is marked PROVED and, in its last sentences, PROPOSED.
+- F-4. "g_w tend to 1" is stronger than the summary table's ln g = surprise − regret,
+  if regret does not go to 0.
+- X-e. "The figure of the identity paper" is stronger than what §II.4 of that paper
+  says. The Gerono geometry stands.
+- The header of §3.7.1 still says the script has 28 checks, all passing. The script
+  emits 54 report() lines. That sentence is stale. It is not a PROVED row, and this
+  review did not edit it.
+
+-------------------------------------------------------------------------------
+THE CHECK SCRIPT
+
+python3 scripts/verify/toroidal_math_check.py
+exit status 0. 54 lines [PASS]. Last line: ALL CHECKS PASS.
+Counted report() calls: 54. The packet's 54 is the number the script emits.
+The saved evidence file evidence/d2-attention/linux-x86_64/toroidal_math_check.txt
+is the previous run (also 54 PASS). It was not rewritten.
+
+Crosswalk, script label to section id. The descriptive words match the math; the
+numbers do not.
+  script K1 = section K1
+  script K2 = section K3 (minimum of the coded kernel)
+  script K3 = section K4 (floor and hull)
+  script K4 = section K2 (feature state and prefix)
+  script W1 = section W2, and the hover/alias sentences of W5
+  script W2 = section W1 (gaps, closing, Hurwitz)
+  script G1 = section G1
+  script G2 = section G3 (the staircase). Section G2, the length 2π sinh u, has no check.
+Labels were left as they are. Renaming them would not change a predicate.
+
+Defects, each a wrong claim the old predicate accepted. All are fixed in
+scripts/verify/toroidal_math_check.py. The regression is
+scripts/verify/test_toroidal_math_mutants.py, which runs the wrong claim through the
+predicate the check now uses. Before the fix that test fails on these twelve; after
+it, they are caught.
+
+1. L3 fit residual. report() was passed True. Any residual, including zero, passed.
+   l3_fit_ok now requires a positive residual, a shrinking fraction of the span, a
+   large relative gap, a rising fitted ln g, and the fractions of the 0.35/0.65
+   mixture (3.6%, 1.8%, 1.0% within 0.4 points).
+2. W1 circle map. report() was passed True. circle_map_ok now requires K = 0.16 and
+   half-width K/(2π), so K/π is rejected, and the drive inside that half-width.
+3. W1 hover. report() was passed True, including a computed alias it never tested.
+   hover_ok now requires the ratio 2.620, the measured 0.903% band, the fast step
+   1.912, and alias 173. Alias 172 is rejected.
+4. K6. lhs ≤ exp(+n x) is true and used to pass. k6_point_ok also requires the upper
+   bound to be at most 1, so the sign flip fails.
+5. L1 detuned bound. peak ≤ bound accepted a bound of 4F as well as the sharp 2F.
+   detuned_ok also requires the peak to meet the bound (relative gap under 10^{-4}).
+6. L1 resonant radius and L1 damped radius. Both were checked only at ω₀ = 1, where
+   /ω₀² equals /ω₀ and F/(γ ω₀) equals F/γ. Both are now also checked at ω₀ = 2.
+7. L2 threshold. The probes 0.08 and 0.12 match any threshold strictly between them.
+   The threshold 2γ/ω₀ is now pinned at 0.10, and the probes are 0.8 and 1.2 times
+   whatever formula is claimed.
+8. D2. Only the product 0.1967 was tested. The stage count was printed. d2_ok requires
+   the stages to be positive and r^{stages} = 10^{-7}. Dropping the minus sign fails.
+9. E3. Any three distinct numbers passed, so π/7 in place of π/8 passed.
+   e3_ok requires the triple (π/8, 1/π, 2/π).
+10. A1. w[233], w[987] and w[1597] were named in the line and not read. Setting
+    w[233] = 1 still passed. a1_ok reads every offset the line names.
+11. A2. The position 173 was a literal in the message. a2_ok requires the computed
+    alias, from the same undriven step as W5, to be 173.
+12. T2. Only amp == rotations was tested. The reduction to 0.22 + 0.66 w was printed.
+    t2_ok compares 0.22 + 0.38 w + 0.28 amp, with amp = w, to 0.22 + 0.66 w.
+    A shifted 0.50 in place of 0.38 fails.
+
+Left as printed and not gated: the A1 clause "the diagonal is set to 0". The mask in
+the script starts at offset 1 and has no self-weight. Asserting a literal 0 would not
+test a formula. This review did not add that assertion. The weights the line states
+for positive offsets are now gated.
+
+Mutants. One per report() line, 54, kept in scripts/verify/test_toroidal_math_mutants.py.
+Each is a wrong claim (sine in place of cosine, a sign flip, a dropped square, a
+shifted threshold, an off-by-one index, a negated closed form). 
+
+python3 scripts/verify/test_toroidal_math_mutants.py
+exit status 0.
+54 mutants, 54 caught, 0 slipped.
+Last line: ALL MUTANTS CAUGHT.
+
+No constant was added for a leak, a threshold, a coupling, a degree, a floor, or a
+store floor. The numbers pinned above are the ones the section and the script already
+compute (0.16, 0.10, 173, π/8, 1/π, 2/π, the 0.35/0.65 mixture). Where this review
+and the old script disagreed, the disagreement is the defect list above; the script
+was changed so the wrong claim fails, and the section was not edited to match the old
+predicate.
