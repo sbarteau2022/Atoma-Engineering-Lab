@@ -88,8 +88,11 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     Err(format!("no {DOCUMENT} found from {}", start.display()))
 }
 
-/// Recompute every entry. Fails on a changed block, a missing block, or a
-/// second entry for one id.
+/// Recompute every entry against the text. Fails on a changed block, a
+/// missing block, repeated markers, or a second entry for one id.
+/// [`verify_root`] also reads the block at each recorded commit, so a block
+/// and its recorded hash changed together are caught. A deleted line is not
+/// caught here: that needs the freeze file of an earlier commit.
 pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
     let entries = parse_freeze(freeze)?;
     for entry in &entries {
@@ -109,7 +112,20 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
     let doc = read_string(&root.join(DOCUMENT))?;
     let path = root.join(FREEZE_FILE);
     let freeze = read_string(&path)?;
-    verify_text(&doc, &freeze)
+    let n = verify_text(&doc, &freeze)?;
+    for entry in parse_freeze(&freeze)? {
+        let then = document_at(root, &entry.commit)?;
+        let body = block(&then, &entry.id)
+            .map_err(|e| format!("{e} at the recorded commit {}", entry.commit))?;
+        let got = sha256_hex(body.as_bytes());
+        if got != entry.sha256 {
+            return Err(format!(
+                "changed block {}: recorded {} but the block at the recorded commit {} is {got}",
+                entry.id, entry.sha256, entry.commit
+            ));
+        }
+    }
+    Ok(n)
 }
 
 pub fn parse_freeze(text: &str) -> Result<Vec<Entry>, String> {
@@ -187,8 +203,9 @@ fn append_entry(existing: &str, entry: &Entry) -> Result<String, String> {
 }
 
 /// The commit that last changed the bytes of this block: the oldest commit in
-/// the unbroken run, back from `HEAD`, of commits to `ONE_MIND.md` whose block
-/// equals `body_now`. Refuses when the block at `HEAD` is not `body_now`.
+/// the unbroken run, back from `HEAD` along first parents, of commits to
+/// `ONE_MIND.md` whose block equals `body_now`. A side branch merged in later,
+/// cut before the block existed, is not on that line and does not break the run. Refuses when the block at `HEAD` is not `body_now`.
 pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, String> {
     check_id(id)?;
     let head = String::from_utf8(git(root, &["rev-parse", "HEAD"])?)
@@ -200,7 +217,10 @@ pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, St
             "refuse to enter {id}: the block at {head} differs from the text now"
         ));
     }
-    let stdout = git(root, &["log", "--format=%H", "--", DOCUMENT])?;
+    let stdout = git(
+        root,
+        &["log", "--first-parent", "--format=%H", "--", DOCUMENT],
+    )?;
     let text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
     let mut found = None;
     for commit in text.lines().map(str::trim) {

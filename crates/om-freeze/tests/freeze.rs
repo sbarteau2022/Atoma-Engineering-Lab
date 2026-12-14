@@ -153,6 +153,73 @@ fn a_block_restored_to_earlier_text_is_entered_at_the_restoring_commit() {
 }
 
 #[test]
+fn a_merged_side_branch_cut_before_the_block_does_not_move_the_freeze_commit() {
+    let tmp = Tmp::new("merge");
+    let base = "top\n\n\n\n\n\nmiddle\n\n\n\n\n\nbottom\n";
+    write_and_commit(tmp.path(), base);
+    git(tmp.path(), &["branch", "side"]);
+    let with_block =
+        format!("{base}\n<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n");
+    commit_again(tmp.path(), &with_block, "freeze");
+    let frozen_at = freeze_commit(tmp.path(), "PR-X", "\nalpha\n").unwrap();
+    git(tmp.path(), &["checkout", "--quiet", "side"]);
+    fs::write(tmp.path().join("ONE_MIND.md"), base.replace("top", "TOP")).unwrap();
+    git(tmp.path(), &["add", "ONE_MIND.md"]);
+    git_dated(
+        tmp.path(),
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--no-verify",
+            "-m",
+            "side",
+        ],
+        "2099-01-01T00:00:00Z",
+    );
+    git(tmp.path(), &["checkout", "--quiet", "main"]);
+    git_dated(
+        tmp.path(),
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "merge",
+            "--no-ff",
+            "--no-verify",
+            "-m",
+            "merge side",
+            "side",
+        ],
+        "2099-01-02T00:00:00Z",
+    );
+    let doc = fs::read_to_string(tmp.path().join("ONE_MIND.md")).unwrap();
+    assert!(doc.starts_with("TOP"));
+    assert_eq!(
+        freeze_commit(tmp.path(), "PR-X", block(&doc, "PR-X").unwrap()).unwrap(),
+        frozen_at
+    );
+}
+
+#[test]
+fn verify_fails_when_a_block_and_its_recorded_hash_are_changed_together() {
+    let tmp = Tmp::new("together");
+    let doc = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
+    write_and_commit(tmp.path(), doc);
+    let entry = enter(tmp.path(), "PR-X", "2026-12-14").unwrap();
+    assert_eq!(verify_root(tmp.path()).unwrap(), 1);
+    fs::write(tmp.path().join("ONE_MIND.md"), doc.replace("alpha", "beta")).unwrap();
+    let forged = format!(
+        "PR-X {} {} 2026-12-14\n",
+        sha256_hex(b"\nbeta\n"),
+        entry.commit
+    );
+    fs::write(tmp.path().join(FREEZE_FILE), forged).unwrap();
+    let err = verify_root(tmp.path()).unwrap_err();
+    assert!(err.contains("changed block PR-X"), "{err}");
+    assert!(err.contains("recorded commit"), "{err}");
+}
+
+#[test]
 fn repeated_markers_for_one_id_are_refused() {
     let one = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
     let two = format!("{one}{}", one.replace("alpha", "beta"));
@@ -259,8 +326,14 @@ fn commit_again(dir: &Path, doc: &str, message: &str) {
 }
 
 fn git(dir: &Path, args: &[&str]) {
+    git_dated(dir, args, "2026-12-14T00:00:00Z");
+}
+
+fn git_dated(dir: &Path, args: &[&str], date: &str) {
     let out = Command::new("git")
         .args(args)
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
         .current_dir(dir)
         .env("GIT_AUTHOR_NAME", "om-freeze")
         .env("GIT_AUTHOR_EMAIL", "om-freeze@example.com")
