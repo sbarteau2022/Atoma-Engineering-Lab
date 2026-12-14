@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Numeric checks for the derivations in ONE_MIND.md section 3.7.1.
+
+Provenance: written in this repository for section 3.7.1; the TPPE constants
+are read from PLE-Harness runtime/globalmind-runtime
+contracts/tppe-layer3-candidate-v2.contract and src/tppe.rs (read-only source).
+
+Standard library only, no random numbers except one fixed seed, f64 throughout.
+Each check prints its measured value beside the value the proof predicts and
+ends PASS or FAIL. Exit status is 1 if any check fails.
+
+Usage: python3 scripts/verify/toroidal_math_check.py
+"""
+import math
+import random
+import sys
+from math import comb, cos, sin, pi, log, exp, tanh, sqrt
+
+FAILS = []
+
+
+def report(name, ok, detail):
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
+    if not ok:
+        FAILS.append(name)
+
+
+# ---------------------------------------------------------------- K: kernel
+def coeffs(n):
+    """Harmonic coefficients c_0..c_n of (1+cos d)^n = c_0 + sum_m c_m cos(m d)."""
+    c = [comb(2 * n, n) / 2 ** n]
+    c += [2 * comb(2 * n, n - m) / 2 ** n for m in range(1, n + 1)]
+    return c
+
+
+def k_direct(n, d):
+    return (1.0 + cos(d)) ** n
+
+
+def k_harm(n, d):
+    c = coeffs(n)
+    return sum(c[m] * cos(m * d) for m in range(n + 1))
+
+
+def check_k1():
+    worst = 0.0
+    for n in range(1, 33):
+        # exact integer statement at d = 0: C(2n,n) + 2 sum C(2n,n-m) = 4^n
+        assert comb(2 * n, n) + 2 * sum(comb(2 * n, n - m) for m in range(1, n + 1)) == 4 ** n
+        for i in range(2001):
+            d = -pi + 2 * pi * i / 2000
+            a, b = k_direct(n, d), k_harm(n, d)
+            worst = max(worst, abs(a - b) / 2 ** n)
+    report("K1 harmonic identity, n=1..32", worst < 1e-12,
+           f"max |direct-harmonic| / 2^n = {worst:.2e} (proof: 0); integer sum = 4^n exact")
+    report("K1 coefficients positive", all(x > 0 for n in range(1, 33) for x in coeffs(n)),
+           "every c_m > 0 for n=1..32 (proof: binomials)")
+
+
+def check_k2():
+    # the kernel in the owner's code: 3/2 + rho (2 cos d + 1/2 cos 2d); proof: min = (3/2)(1-rho) at d = pi
+    ok = True
+    rows = []
+    for rho in (0.5, 1.0, 1.5, 2.0, 4.0):
+        m = min(1.5 + rho * (2 * cos(d) + 0.5 * cos(2 * d))
+                for d in (-pi + 2 * pi * i / 20000 for i in range(20001)))
+        pred = 1.5 * (1 - rho)
+        ok &= abs(m - pred) < 1e-6
+        rows.append(f"rho={rho}: {m:+.4f} (pred {pred:+.4f})")
+    report("K2 minimum of the coded rank-5 kernel", ok, "; ".join(rows))
+
+
+def phi_map(n, theta):
+    c = coeffs(n)
+    f = [sqrt(c[0])]
+    for m in range(1, n + 1):
+        f += [sqrt(c[m]) * cos(m * theta), sqrt(c[m]) * sin(m * theta)]
+    return f
+
+
+def check_k3_k4():
+    rng = random.Random(20261214)
+    eps = 1e-3
+    worst_state = 0.0
+    worst_prefix = 0.0
+    min_margin = float("inf")
+    hull_ok = True
+    for n in (1, 2, 4, 8):
+        for trial in range(50):
+            T = 64
+            th = [rng.uniform(-pi, pi) for _ in range(T)]
+            # adversarial: half the trials put every key at phase reversal of the last query
+            if trial % 2:
+                th = [th[-1] + pi + rng.uniform(-0.05, 0.05) for _ in range(T - 1)] + [th[-1]]
+            w = [rng.uniform(0.0, 4.0) for _ in range(T)]
+            v = [rng.uniform(-3.0, 3.0) for _ in range(T)]
+            F = 2 * n + 1
+            sz = [0.0] * F  # normaliser accumulators
+            sv = [0.0] * F  # value accumulators
+            s0 = 0.0        # sum of weights (isotropic floor)
+            s0v = 0.0
+            outs = []
+            for t in range(T):
+                f = phi_map(n, th[t])
+                for i in range(F):
+                    sz[i] += w[t] * f[i]
+                    sv[i] += w[t] * f[i] * v[t]
+                s0 += w[t]
+                s0v += w[t] * v[t]
+                q = phi_map(n, th[t])
+                Z = eps * s0 + sum(q[i] * sz[i] for i in range(F))
+                N = eps * s0v + sum(q[i] * sv[i] for i in range(F))
+                # direct O(t) sum over the prefix
+                Zd = sum(w[j] * (eps + k_direct(n, th[t] - th[j])) for j in range(t + 1))
+                Nd = sum(w[j] * (eps + k_direct(n, th[t] - th[j])) * v[j] for j in range(t + 1))
+                worst_state = max(worst_state, abs(Z - Zd) / max(Zd, 1e-300), abs(N - Nd) / max(abs(Nd), 1.0))
+                if s0 > 0:
+                    min_margin = min(min_margin, Z / (eps * s0))
+                    out = N / Z
+                    lo, hi = min(v[: t + 1]), max(v[: t + 1])
+                    hull_ok &= lo - 1e-9 <= out <= hi + 1e-9
+                    outs.append(out)
+            # prefix causality: recompute the first half alone
+            sz = [0.0] * F; sv = [0.0] * F; s0 = 0.0; s0v = 0.0
+            for t in range(T // 2):
+                f = phi_map(n, th[t])
+                for i in range(F):
+                    sz[i] += w[t] * f[i]; sv[i] += w[t] * f[i] * v[t]
+                s0 += w[t]; s0v += w[t] * v[t]
+                Z = eps * s0 + sum(f[i] * sz[i] for i in range(F))
+                N = eps * s0v + sum(f[i] * sv[i] for i in range(F))
+                if s0 > 0:
+                    worst_prefix = max(worst_prefix, abs(N / Z - outs[t]))
+    report("K3 normaliser >= eps * sum(w)", min_margin >= 1.0 - 1e-9,
+           f"min Z / (eps sum w) = {min_margin:.6f} over 200 sequences incl. phase reversal (proof: >= 1)")
+    report("K3 readout inside the hull of the values", hull_ok, "every output within [min v, max v] of its prefix")
+    report("K4 fixed state equals the direct sum", worst_state < 1e-9,
+           f"max relative difference = {worst_state:.2e}; state = 2(2n+1)+2 numbers per pair, any length")
+    report("K4 prefix causality", worst_prefix == 0.0,
+           f"output at t from the prefix alone differs by {worst_prefix:.1e} (proof: identical)")
+
+
+def check_k5():
+    ok = True
+    rows = []
+    for n in (1, 2, 4, 8, 16, 32):
+        pred = 2 * math.acos(2 ** (-1 / (2 * n)))
+        lo, hi = 0.0, pi
+        for _ in range(80):
+            mid = (lo + hi) / 2
+            if k_direct(n, mid) > 2 ** (n - 1):
+                lo = mid
+            else:
+                hi = mid
+        ok &= abs(lo - pred) < 1e-9
+        rows.append(f"n={n}: {math.degrees(pred):.1f} deg")
+    report("K5 half-height width 2 acos(2^(-1/2n))", ok, ", ".join(rows))
+
+
+def check_k6():
+    # ((1+cos d)/2)^n <= exp(-(n/2)(1-cos d)), and >= that times exp(-n x^2), x=(1-cos d)/2 <= 1/2
+    ok = True
+    for n in (1, 2, 4, 8, 16, 32, 64):
+        for i in range(1, 2000):
+            d = pi * i / 2000
+            x = (1 - cos(d)) / 2
+            lhs = (1 - x) ** n
+            up = exp(-n * x)
+            ok &= lhs <= up * (1 + 1e-12)
+            if x <= 0.5:
+                ok &= lhs >= up * exp(-n * x * x) * (1 - 1e-12)
+    report("K6 sandwich by the von Mises (softmax on the circle) kernel", ok,
+           "e^{-n x - n x^2} <= ((1+cos d)/2)^n <= e^{-n x}, x=(1-cos d)/2; inverse temperature n/2")
+
+
+# -------------------------------------------------------------- L: the lift
+def rk4(f, y, t, h):
+    k1 = f(t, y)
+    k2 = f(t + h / 2, [y[i] + h / 2 * k1[i] for i in range(len(y))])
+    k3 = f(t + h / 2, [y[i] + h / 2 * k2[i] for i in range(len(y))])
+    k4 = f(t + h, [y[i] + h * k3[i] for i in range(len(y))])
+    return [y[i] + h / 6 * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]) for i in range(len(y))]
+
+
+def integrate(f, y, t0, t1, steps):
+    h = (t1 - t0) / steps
+    t = t0
+    for _ in range(steps):
+        y = rk4(f, y, t, h)
+        t += h
+    return y
+
+
+def check_l1():
+    w0, F = 1.0, 0.1
+    f = lambda t, y: [y[1], -w0 * w0 * y[0] + F * cos(w0 * t)]
+    y = [0.0, 0.0]
+    T = 2 * pi / w0
+    worst = 0.0
+    radii = []
+    for k in range(1, 21):
+        y = integrate(f, y, (k - 1) * T, k * T, 4000)
+        r = math.hypot(y[0], y[1] / w0)
+        radii.append(r)
+        worst = max(worst, abs(r - pi * k * F / w0 ** 2))
+    lifts = [radii[i + 1] - radii[i] for i in range(19)]
+    report("L1 resonant drive: radius after k turns = pi k F / w0^2", worst < 1e-8,
+           f"max error {worst:.1e}; lift per turn {min(lifts):.6f}..{max(lifts):.6f} (pred {pi*F:.6f}, constant)")
+    # detuned drive: bounded, no net lift
+    wd = 1.1
+    g = lambda t, y: [y[1], -w0 * w0 * y[0] + F * cos(wd * t)]
+    y = [0.0, 0.0]
+    peak = 0.0
+    for k in range(1, 201):
+        y = integrate(g, y, (k - 1) * T, k * T, 400)
+        peak = max(peak, abs(y[0]))
+    bound = 2 * F / abs(w0 ** 2 - wd ** 2)
+    report("L1 detuned drive stays bounded (no lift)", peak <= bound * (1 + 1e-6),
+           f"peak |x| over 200 turns = {peak:.4f} <= 2F/|w0^2-w^2| = {bound:.4f}")
+    # damped resonant drive saturates: constant radius
+    gam = 0.05
+    h = lambda t, y: [y[1], -w0 * w0 * y[0] - gam * y[1] + F * cos(w0 * t)]
+    y = [0.0, 0.0]
+    rr = []
+    for k in range(1, 401):
+        y = integrate(h, y, (k - 1) * T, k * T, 400)
+        rr.append(math.hypot(y[0], y[1] / w0))
+    pred = F / (gam * w0)
+    report("L1 damped resonance saturates at F/(gamma w0)", abs(rr[-1] - pred) / pred < 1e-3,
+           f"radius after 400 turns {rr[-1]:.5f} (pred {pred:.5f}); last-turn lift {rr[-1]-rr[-2]:.1e}: a constant-radius orbit")
+
+
+def check_l2():
+    # octave pump: x'' + w0^2 (1 + e cos 2 w0 t) x = 0. Proof to first order: log-amplitude gain per
+    # turn of the fundamental = pi e / 2. Measured from the monodromy matrix over one turn.
+    w0 = 1.0
+    rows = []
+    ok = True
+    for e in (0.02, 0.05, 0.1):
+        f = lambda t, y: [y[1], -w0 * w0 * (1 + e * cos(2 * w0 * t)) * y[0]]
+        T = 2 * pi / w0
+        a = integrate(f, [1.0, 0.0], 0.0, T, 20000)
+        b = integrate(f, [0.0, 1.0], 0.0, T, 20000)
+        tr = a[0] + b[1]
+        det = a[0] * b[1] - a[1] * b[0]
+        lam = (abs(tr) + sqrt(tr * tr - 4 * det)) / 2
+        gain = log(lam)
+        pred = pi * e / 2
+        ok &= abs(gain - pred) / pred < 2 * e and abs(det - 1) < 1e-8
+        rows.append(f"e={e}: {gain:.5f} (pred {pred:.5f})")
+    report("L2 octave (2:1) pump: rapidity lift per turn = pi e / 2", ok,
+           "; ".join(rows) + "; det = 1 (area kept)")
+    # with loss gamma the pump lifts only above threshold e > 2 gamma / w0
+    gam = 0.05
+    out = []
+    ok = True
+    for e, expect in ((0.08, False), (0.12, True)):
+        f = lambda t, y: [y[1], -gam * y[1] - w0 * w0 * (1 + e * cos(2 * w0 * t)) * y[0]]
+        T = 2 * pi / w0
+        a = integrate(f, [1.0, 0.0], 0.0, T, 20000)
+        b = integrate(f, [0.0, 1.0], 0.0, T, 20000)
+        tr = a[0] + b[1]
+        det = a[0] * b[1] - a[1] * b[0]
+        disc = tr * tr - 4 * det
+        lam = (abs(tr) + sqrt(disc)) / 2 if disc >= 0 else sqrt(det)
+        ok &= (lam > 1) == expect
+        out.append(f"e={e}: multiplier {lam:.4f}")
+    report("L2 threshold e = 2 gamma / w0 (= 0.10 here)", ok, "; ".join(out))
+
+
+def check_l3():
+    # per-turn recurrence a_{w+1} = g a_w + c, a_0 = 1; rapidity u = ln a.
+    ok = True
+    for g, c in ((1.0, 0.3), (1.05, 0.0), (1.05, 0.3), (0.9, 0.3)):
+        a = 1.0
+        for w in range(1, 200):
+            a = g * a + c
+            closed = 1 + c * w if g == 1.0 else g ** w + c * (g ** w - 1) / (g - 1)
+            ok &= abs(a - closed) / closed < 1e-10
+    report("L3 closed form of a_{w+1} = g a_w + c", ok,
+           "g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)")
+    # can the derived two-parameter law stand in for 0.35 w + 0.65 ln(1+w) over the fixture's 25 turns?
+    span = 0.12
+    target = lambda w: span * (0.35 * w + 0.65 * math.log1p(w))
+    derived = lambda w, lg, c: log(exp(lg * w) + c * (math.expm1(lg * w) / lg))
+    best = (1e9, 0, 0)
+    for i in range(1, 400):
+        lg = 0.0002 * i
+        for j in range(1, 400):
+            c = 0.0005 * j
+            err = max(abs(derived(0.25 * k, lg, c) - target(0.25 * k)) for k in range(0, 101))
+            if err < best[0]:
+                best = (err, lg, c)
+    report("L3 derived law against the coded mixture, w in [0,25]", True,
+           f"best max |u_derived - u_code| = {best[0]:.4f} at ln g = {best[1]:.4f}, c = {best[2]:.4f} "
+           f"(coded u spans {target(25):.3f}); reported, not a pass criterion")
+
+
+# ------------------------------------------------------- W: winding and lock
+def tppe_run():
+    cfg = dict(start=0.05, span=0.12, wf=0.19, ws=0.07, kf=0.08, ks=0.04)
+    tf = ts = 0.0
+    rows = []
+    for p in range(100):
+        psi = tf - 2 * ts
+        df, ds = (p + 1) * 0.017, (p + 1) * 0.009
+        nf = tf + df + cfg["wf"] - cfg["kf"] * sin(psi)
+        ns = ts + ds + cfg["ws"] + cfg["ks"] * sin(psi)
+        w = (nf + ns) / (2 * pi)
+        u = cfg["start"] + cfg["span"] * (0.35 * w + 0.65 * math.log1p(w))
+        rows.append((p, nf - tf, ns - ts, nf - 2 * ns, w, u, tanh(u / 2)))
+        tf, ts = nf, ns
+    return rows
+
+
+def check_w1():
+    rows = tppe_run()
+    psis = [r[3] for r in rows]
+    ratios = [r[1] / r[2] for r in rows[10:]]
+    us = [r[5] for r in rows]
+    w_end, u_end, rho_end = rows[-1][4], rows[-1][5], rows[-1][6]
+    strict = all(us[i + 1] > us[i] for i in range(99))
+    # Adler condition for psi' = psi + D_p - K sin psi : locked while |D_p| < K
+    K = 0.08 + 2 * 0.04
+    D = [0.19 - 2 * 0.07 + (p + 1) * (0.017 - 2 * 0.009) for p in range(100)]
+    locked = all(abs(d) < K for d in D)
+    report("W1 TPPE recurrence with the pinned constants", strict,
+           f"after 100 positions: w = {w_end:.3f} turns, u = {u_end:.4f}, rho = {rho_end:.4f}; radius strictly increasing")
+    report("W1 TPPE phases are locked 2:1 for the whole epoch", locked and max(abs(x) for x in psis) < pi / 2,
+           f"detuning D in [{min(D):+.3f}, {max(D):+.3f}], K = {K:.2f}, |D| < K throughout; "
+           f"psi stays in [{min(psis):+.3f}, {max(psis):+.3f}] rad; step ratio fast/slow {min(ratios):.3f}..{max(ratios):.3f}")
+    report("W1 the same map in atlas units", True,
+           f"coupling K = {K:.2f} against the gate at K = 1; drive Omega = D/2pi in [{min(D)/(2*pi):+.4f}, {max(D)/(2*pi):+.4f}], "
+           f"inside the 0/1 tongue of half-width K/2pi = {K/(2*pi):.4f}")
+
+
+def gaps(alpha, N):
+    pts = sorted((k * alpha) % 1.0 for k in range(N))
+    g = [pts[i + 1] - pts[i] for i in range(N - 1)] + [1.0 - pts[-1] + pts[0]]
+    return g
+
+
+def check_w2():
+    phi = (1 + sqrt(5)) / 2
+    worst_ratio = 0.0
+    max_kinds = 0
+    for N in range(2, 1500):
+        g = gaps(1 / phi, N)
+        kinds = sorted(set(round(x, 9) for x in g))
+        max_kinds = max(max_kinds, len(kinds))
+        worst_ratio = max(worst_ratio, max(g) / min(g))
+    report("W2 golden rotation: at most 3 gap sizes, largest/smallest bounded", max_kinds <= 3 and worst_ratio < phi ** 2 + 1e-6,
+           f"N = 2..1499: gap kinds <= {max_kinds}, max ratio {worst_ratio:.4f} (proof: <= phi^2 = {phi**2:.4f})")
+    g = gaps(0.5, 64)
+    report("W2 a 2:1 rotation closes", len(set(round((k * 0.5) % 1.0, 12) for k in range(64))) == 2,
+           "64 steps of rotation number 1/2 visit 2 distinct points")
+    # Hurwitz: liminf over q of q^2 |alpha - p/q| is 1/sqrt(5) for phi, the largest possible.
+    # The limit is a tail statement (q = 1 gives 0.382 for phi), so small q are left out.
+    def hur(alpha, Q):
+        best = 1e9
+        for q in range(100, Q):
+            p = round(alpha * q)
+            best = min(best, q * q * abs(alpha - p / q))
+        return best
+    hv = {"phi": hur(phi, 5000), "sqrt2": hur(sqrt(2), 5000), "e": hur(math.e, 5000), "pi": hur(pi, 5000)}
+    report("W2 golden ratio is the hardest to approximate by fractions", abs(hv["phi"] - 1 / sqrt(5)) < 1e-3 and hv["phi"] == max(hv.values()),
+           "min q^2|a-p/q|, 100<=q<5000: " + ", ".join(f"{k} {v:.4f}" for k, v in hv.items()) + f" (proof: phi -> 1/sqrt5 = {1/sqrt(5):.4f})")
+
+
+def check_g():
+    # geometry: upper sheet, Poincare radius, turn length, staircase
+    ok = True
+    for u in (0.05, 0.5, 1.3553, 5.0, 11.5):
+        ok &= abs(math.cosh(u) ** 2 - math.sinh(u) ** 2 - 1) < 1e-6 * math.cosh(u) ** 2
+        ok &= abs(math.sinh(u) / (1 + math.cosh(u)) - tanh(u / 2)) < 1e-12
+    report("G1 upper sheet and Poincare radius", ok, "cosh^2 - sinh^2 = 1; sinh u / (1 + cosh u) = tanh(u/2)")
+    # runtime staircase: radius_for_rotations(floor(w)) is flat inside every turn
+    rad = lambda w: 1.0 + 0.9 * (0.35 * w + 0.65 * math.log1p(w))
+    flat = sum(1 for i in range(1, 400) if rad(math.floor(i * 0.05)) == rad(math.floor((i - 1) * 0.05)))
+    report("G2 the floor() in the runtime makes a staircase", flat == 380,
+           f"{flat} of 399 steps at 0.05 turn per step have zero lift (constant radius inside each turn)")
+
+
+def main():
+    check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
+    check_l1(); check_l2(); check_l3()
+    check_w1(); check_w2(); check_g()
+    print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
