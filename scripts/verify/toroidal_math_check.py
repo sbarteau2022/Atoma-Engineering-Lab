@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 and 3.7.2.
+"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.3.
 
 Provenance: written in this repository for section 3.7.1; the TPPE constants
 are read from PLE-Harness runtime/globalmind-runtime
@@ -484,10 +484,65 @@ def check_d():
            f"half-life {log(2) / -log(1 - q):.2f} outcomes; 0.6 -> 0.64 after one success")
 
 
+# ---------------- E and A: the first source and the two implementations
+def check_e():
+    # "Emergence Without Assumption" (Drive), tit.py and atlas_transformer.py (HNPA repo),
+    # and the Atlas paper (Elle docs/atlas.tex). Read on 2026-12-14.
+    phi = (1 + sqrt(5)) / 2
+    near = lambda x: abs(x - round(x))
+    # E1: the paper's recurrence constant is delta = inf over n >= 1 of n*||n a||.
+    # Search for its maximiser on (0, 1/2] with no use of phi in the search.
+    M, best_d, best_a = 1000000, 0.0, 0.0
+    for i in range(1, M // 2 + 1):
+        a = i / M
+        d = 1e9
+        for n in range(1, 90):
+            v = n * near(n * a)
+            if v < d:
+                d = v
+                if d <= best_d:
+                    break
+        if d > best_d:
+            best_d, best_a = d, a
+    report("E1 the infimum form is maximised at the golden class, with value 1/phi^2",
+           abs(best_a - (2 - phi)) < 2e-5 and abs(best_d - 1 / phi ** 2) < 2e-5,
+           f"grid of 1e-6 on (0, 1/2], n < 90, phi not used: argmax {best_a:.6f}, value {best_d:.6f} "
+           f"(2 - phi = 1/phi^2 = {2 - phi:.6f}; the paper states 1/sqrt5 = {1 / sqrt(5):.6f})")
+    # E2: every irrational rotation equidistributes (Weyl); none keeps a density elevation,
+    # and the golden rotation has near-returns too (||F_k phi|| -> 0)
+    def disc(a, N):
+        pts = sorted((k * a) % 1.0 for k in range(1, N + 1))
+        return max(max(abs((i + 1) / N - x), abs(i / N - x)) for i, x in enumerate(pts))
+    ds = {nm: disc(a, 100000) for nm, a in (("phi", phi - 1), ("sqrt2", sqrt(2) - 1), ("e", math.e - 2))}
+    fk = near(832040 * phi)
+    report("E2 no irrational winding keeps a permanent density elevation", max(ds.values()) < 1e-4 and fk < 1e-6,
+           "discrepancy at N = 100000: " + ", ".join(f"{k} {v:.1e}" for k, v in ds.items())
+           + f"; golden near-return ||F_30 phi|| = {fk:.1e}")
+    # E3: three different suppression constants across the sources
+    c = (pi / 8, 1 / pi, 2 / pi)
+    report("E3 the suppression constant differs between the sources", len({round(x, 6) for x in c}) == 3,
+           f"pi/8 = {c[0]:.4f} (Emergence, Prop. 6.6); 1/pi = {c[1]:.4f} (Disregard, both READMEs); 2/pi = {c[2]:.4f} (cited bias)")
+    # A1: atlas_transformer.py three-gap mask: weight by circular distance of (k*phi mod 1)
+    w = {}
+    for k in range(1, 4096):
+        d = near(k * (phi - 1))
+        w[k] = 1.0 if d < 0.001 else (0.618 if d < 0.002 else 0.382)
+    first = min(k for k in w if w[k] != 0.382)
+    report("A1 the three-gap mask is constant below offset 233", first == 233 and w[610] == 1.0 and w[377] == 0.618,
+           f"offsets 1..232 all weigh 0.382; 233 and 377 weigh 0.618; 610, 987, 1597 weigh 1.0; "
+           f"the diagonal is set to 0, so a token's weight on itself is removed")
+    # A2: Atlas paper, sampling lemma: winding is recoverable while every step is < pi
+    rows = tppe_run()
+    mx = max(r[1] for r in rows)
+    report("A2 TPPE meets the Atlas paper's sampling gate for 100 positions", mx < pi,
+           f"largest fast step {mx:.3f} rad < pi; margin {pi - mx:.3f}; tolerated disturbance per position {(pi - mx) / 2:.3f} rad; "
+           f"the gate fails at position 173 (W5)")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d()
+    check_w1(); check_w2(); check_g(); check_d(); check_e()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

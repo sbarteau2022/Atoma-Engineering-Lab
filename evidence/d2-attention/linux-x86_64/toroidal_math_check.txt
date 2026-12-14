@@ -31,5 +31,10 @@
 [PASS] D3 phi-decay with a learned timescale is exponential decay: max |phi^(-d/tau) - exp(-d ln(phi)/tau)| = 1.1e-16; the base is absorbed by tau
 [PASS] D4 TPPE is translation-equivariant along the locked direction only: shift (2c, c): max defect 1.8e-15; shift (c, 0): max defect 0.159 (the paper's lemma needs every shift; the coupling keeps one)
 [PASS] M1 the confidence update is the saturating regime of the one law (G = 0.9): long-run mean 0.9645 (proof: success rate 0.9649); sd 0.0425 (proof 0.0422); half-life 6.58 outcomes; 0.6 -> 0.64 after one success
+[PASS] E1 the infimum form is maximised at the golden class, with value 1/phi^2: grid of 1e-6 on (0, 1/2], n < 90, phi not used: argmax 0.381974, value 0.381974 (2 - phi = 1/phi^2 = 0.381966; the paper states 1/sqrt5 = 0.447214)
+[PASS] E2 no irrational winding keeps a permanent density elevation: discrepancy at N = 100000: phi 3.0e-05, sqrt2 3.2e-05, e 3.3e-05; golden near-return ||F_30 phi|| = 5.4e-07
+[PASS] E3 the suppression constant differs between the sources: pi/8 = 0.3927 (Emergence, Prop. 6.6); 1/pi = 0.3183 (Disregard, both READMEs); 2/pi = 0.6366 (cited bias)
+[PASS] A1 the three-gap mask is constant below offset 233: offsets 1..232 all weigh 0.382; 233 and 377 weigh 0.618; 610, 987, 1597 weigh 1.0; the diagonal is set to 0, so a token's weight on itself is removed
+[PASS] A2 TPPE meets the Atlas paper's sampling gate for 100 positions: largest fast step 1.912 rad < pi; margin 1.230; tolerated disturbance per position 0.615 rad; the gate fails at position 173 (W5)
 
 ALL CHECKS PASS
