@@ -38,5 +38,8 @@
 [PASS] A2 TPPE meets the Atlas paper's sampling gate for 100 positions: largest fast step 1.912 rad < pi; margin 1.230; tolerated disturbance per position 0.615 rad; the gate fails at position 173 (W5)
 [PASS] T1 the 2026-10-31 TPE step locks 1:1, not 2:1: after 400 steps fast and slow both advance 0.06667 rad (proof: (ks wf + kf ws)/(kf + ks) = 0.06667); ratio 1.0000; psi = theta_f - 2 theta_s drifts -0.06667 rad per step
 [PASS] T2 with drive_mod = 0 the amplitude is the turn count: amp = 5.000, rotations = 5.000; rapidity 0.22 + 0.38 w + 0.28 amp reduces to 0.22 + 0.66 w
+[PASS] F1 a contracting clock holds: hover width = disturbance / sqrt(1 - r^2): D = 0.00: r = 0.840, sd 0.0926 (proof 0.0922, 1.84 x the disturbance); D = 0.05: r = 0.848, sd 0.0948 (proof 0.0943, 1.89 x the disturbance)
+[PASS] F2 an uncoupled constant step cannot hold: phase error grows as sqrt(steps): sd after 100 steps 0.480 (proof 0.500), after 1600 steps 1.959 (proof 2.000); no stationary width exists
+[PASS] F3 with no surprise retired the lift is lost; holding it needs gain >= 1/(1 - rho): start 5.0, rho = 0.1, c = 0.02: after 400 turns a = 0.200000 (proof c/rho = 0.200000); break-even gain per turn 1.1111, i.e. 0.1054 nats retired per turn net of cost
 
 ALL CHECKS PASS

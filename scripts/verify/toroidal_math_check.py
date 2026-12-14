@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.3.
+"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.4.
 
 Provenance: written in this repository for section 3.7.1; the TPPE constants
 are read from PLE-Harness runtime/globalmind-runtime
@@ -565,10 +565,64 @@ def check_t():
            f"amp = {amp:.3f}, rotations = {w:.3f}; rapidity 0.22 + 0.38 w + 0.28 amp reduces to 0.22 + 0.66 w")
 
 
+def check_f():
+    # 3.7.4: what a driven dissipative system requires of the clock and the radius
+    K, sig, N = 0.16, 0.05, 400000
+    rng = random.Random(20261214)
+    # F1: a coupled (contracting) clock holds its phase under disturbance:
+    # psi' = psi + D - K sin psi + xi  has stationary sd  sig / sqrt(1 - r^2),  r = 1 - sqrt(K^2 - D^2)
+    out = []
+    for D in (0.0, 0.05):
+        r = 1 - sqrt(K * K - D * D)
+        psi = math.asin(D / K)
+        m = m2 = 0.0
+        for i in range(N):
+            psi = psi + D - K * sin(psi) + rng.gauss(0.0, sig)
+            m += psi; m2 += psi * psi
+        sd = sqrt(m2 / N - (m / N) ** 2)
+        out.append((D, r, sd, sig / sqrt(1 - r * r)))
+    ok = all(abs(sd - pred) / pred < 0.03 for _, _, sd, pred in out)
+    report("F1 a contracting clock holds: hover width = disturbance / sqrt(1 - r^2)", ok,
+           "; ".join(f"D = {D:.2f}: r = {r:.3f}, sd {sd:.4f} (proof {pred:.4f}, {pred / sig:.2f} x the disturbance)" for D, r, sd, pred in out))
+    # F2: the uncoupled constant step (K = 0) does not hold: the same disturbance accumulates without bound
+    psi, marks = 0.0, {}
+    rng = random.Random(20261214)
+    for i in range(1, 40001):
+        psi += rng.gauss(0.0, sig)
+        if i in (100, 10000, 40000):
+            marks[i] = psi
+    # variance across 400 independent runs at two horizons
+    def spread(T):
+        rr = random.Random(7)
+        v = []
+        for _ in range(400):
+            x = 0.0
+            for _ in range(T):
+                x += rr.gauss(0.0, sig)
+            v.append(x)
+        mu = sum(v) / len(v)
+        return sqrt(sum((x - mu) ** 2 for x in v) / len(v))
+    s100, s1600 = spread(100), spread(1600)
+    report("F2 an uncoupled constant step cannot hold: phase error grows as sqrt(steps)",
+           abs(s100 - sig * 10) / (sig * 10) < 0.12 and abs(s1600 - sig * 40) / (sig * 40) < 0.12,
+           f"sd after 100 steps {s100:.3f} (proof {sig * 10:.3f}), after 1600 steps {s1600:.3f} (proof {sig * 40:.3f}); no stationary width exists")
+    # F3: energy balance a' = (1 - rho) g a + c. With nothing retired (g = 1) the amplitude cannot be held
+    # above c / rho, whatever it started at; sustained lift needs g (1 - rho) >= 1 on every turn.
+    rho, c = 0.1, 0.02
+    a = 5.0
+    for _ in range(400):
+        a = (1 - rho) * a + c
+    g_min = 1 / (1 - rho)
+    report("F3 with no surprise retired the lift is lost; holding it needs gain >= 1/(1 - rho)",
+           abs(a - c / rho) < 1e-9,
+           f"start 5.0, rho = {rho}, c = {c}: after 400 turns a = {a:.6f} (proof c/rho = {c / rho:.6f}); "
+           f"break-even gain per turn {g_min:.4f}, i.e. {log(g_min):.4f} nats retired per turn net of cost")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t()
+    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 
