@@ -1,0 +1,55 @@
+arch=applegpu_g13g warmup=5 rounds=30
+TIMED decode_ctx1024 kind=1pass blocks=0 rounds=30 parity=OK
+TIMED decode_ctx4096 kind=2pass blocks=64 rounds=30 parity=OK
+TIMED decode_ctx8192 kind=2pass blocks=64 rounds=30 parity=OK
+TIMED decode_ctx16384 kind=2pass blocks=64 rounds=30 parity=OK
+TIMED decode_ctx32768 kind=2pass blocks=64 rounds=30 parity=OK
+TIMED verify_ctx4096_M2 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx4096_M2 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx4096_M2 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx4096_M4 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx4096_M4 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx4096_M4 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx4096_M8 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx4096_M8 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx4096_M8 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx4096_M16 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx4096_M16 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx4096_M16 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx8192_M2 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx8192_M2 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx8192_M2 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx8192_M4 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx8192_M4 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx8192_M4 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx8192_M8 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx8192_M8 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx8192_M8 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx8192_M16 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx8192_M16 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx8192_M16 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx16384_M2 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx16384_M2 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx16384_M2 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx16384_M4 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx16384_M4 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx16384_M4 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx16384_M8 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx16384_M8 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx16384_M8 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx16384_M16 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx16384_M16 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx16384_M16 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx32768_M2 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx32768_M2 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx32768_M2 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx32768_M4 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx32768_M4 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx32768_M4 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx32768_M8 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx32768_M8 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx32768_M8 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+TIMED verify_ctx32768_M16 V_rows_rr1 vs S_seq_m1_rr1 rounds=30 parity=OK
+TIMED verify_ctx32768_M16 V_rows_rr2 vs S_seq_m1_rr2 rounds=30 parity=OK
+TIMED verify_ctx32768_M16 V_rows_rr4 vs S_seq_m1_rr4 rounds=30 parity=OK
+DONE raw_samples=evidence/m1/paged-sdpa/raw_samples.csv

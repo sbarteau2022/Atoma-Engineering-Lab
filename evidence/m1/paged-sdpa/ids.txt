@@ -1,0 +1,7 @@
+freeze_commit: 32f096c2c88e56ab7cfbf80d8241a4130bf69c8f21b0e5af6060d255be35b1c5
+command: om-server ids --tokenizer-dir <Qwen3.5-0.8B-8bit> --text ONE_MIND.md --max-bytes 160000 --count 32784 --out evidence/m1/paged-sdpa/token_ids_32784.u32
+ids: 32784
+head_bytes: 160000
+text_sha256: 3a8d63a7de46fa1083cb1793d126b0dedfebe1e90a4a50e6ebf0425e83089251
+ids_sha256: 6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea
+transducer_program: d660b8ea921adfbd19b8bcfd5aec543e71ee6f48ab88222ced10a8f285d65a2a
