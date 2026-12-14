@@ -8,11 +8,11 @@
 //! calls that ended the same way with different results are told apart. This crate has no SHA-256. `om-harness` hashes these bytes and is
 //! the only writer and reader of the trace file.
 //!
-//! # The step, `om-trace-step` version 1
+//! # The step, `om-trace-step` version 2
 //!
 //! ```text
-//! step = "om-trace-step" (13 bytes)  version:u16 (=1)
-//!        prev:digest  seq:u64
+//! step = "om-trace-step" (13 bytes)  version:u16 (=2)
+//!        prev:digest  seq:u64  plan:digest
 //!        tool_call:digest  arguments:digest
 //!        outcome  output  receipt:digest  regulator
 //! outcome = 0x01 refused
@@ -28,9 +28,11 @@
 //! regulator = 0x01 none | 0x02 head:digest
 //! ```
 //!
-//! The gate tags and the ended tags are the ones a loop entry already uses
-//! for the same facts, so a class and a receipt cannot disagree about them.
-//! `refused` is only the class: the loop receipt keeps which rule fired.
+//! `plan` is the digest of the loop plan (`EntryKind::Open::plan`), binding
+//! every step to its run identity. Version 1 lacked `plan` and is refused by
+//! name. The gate tags and the ended tags are the ones a loop entry already
+//! uses for the same facts, so a class and a receipt cannot disagree about
+//! them. `refused` is only the class: the loop receipt keeps which rule fired.
 //! Integers are little-endian. A digest is 32 raw bytes. Tag 0 is never used.
 //! A refusal names the byte offset.
 
@@ -40,7 +42,7 @@ use crate::OmError;
 /// First bytes of a step encoding.
 pub const STEP_MAGIC: &[u8; 13] = b"om-trace-step";
 /// The step encoding version this build writes and reads.
-pub const STEP_VERSION: u16 = 1;
+pub const STEP_VERSION: u16 = 2;
 
 /// The class of one step's outcome. Not the output bytes, not the text shown
 /// to the model, and not an executor identity: those stay in the loop receipt.
@@ -78,6 +80,8 @@ pub struct TraceStep {
     pub prev: Digest32,
     /// 0 for the first step, then consecutive.
     pub seq: u64,
+    /// Digest of the loop plan, as the loop log's `Open` entry holds it.
+    pub plan: Digest32,
     /// Digest of the tool call's name, as the loop records it.
     pub tool_call: Digest32,
     /// Digest of the call's arguments, as the loop records it.
@@ -99,6 +103,7 @@ impl TraceStep {
         out.extend_from_slice(&STEP_VERSION.to_le_bytes());
         out.extend_from_slice(&self.prev.0);
         out.extend_from_slice(&self.seq.to_le_bytes());
+        out.extend_from_slice(&self.plan.0);
         out.extend_from_slice(&self.tool_call.0);
         out.extend_from_slice(&self.arguments.0);
         put_outcome(&mut out, &self.outcome);
@@ -116,6 +121,11 @@ impl TraceStep {
         r.header(STEP_MAGIC, STEP_VERSION, "trace step")?;
         let prev = r.digest("previous step digest")?;
         let seq = r.u64("sequence number")?;
+        let pat = r.at();
+        let plan = r.digest("plan digest")?;
+        if plan == Digest32::ZERO {
+            return Err(r.refuse_at(pat, "a trace step names no plan", "plan=0000000000000000"));
+        }
         let tool_call = r.digest("tool-call digest")?;
         let arguments = r.digest("arguments digest")?;
         let outcome = read_outcome(&mut r)?;
@@ -126,6 +136,7 @@ impl TraceStep {
         Ok(TraceStep {
             prev,
             seq,
+            plan,
             tool_call,
             arguments,
             outcome,
@@ -252,6 +263,7 @@ mod tests {
         TraceStep {
             prev: Digest32::ZERO,
             seq: 0,
+            plan: Digest32([5; 32]),
             tool_call: Digest32([1; 32]),
             arguments: Digest32([2; 32]),
             outcome,
@@ -305,7 +317,7 @@ mod tests {
     #[test]
     fn a_bad_tag_a_trailing_byte_and_a_short_input_are_refused_at_the_offset() {
         let bytes = sample(OutcomeClass::Ran(Ended::Exited(0)), None).encode();
-        let at = STEP_MAGIC.len() + 2 + 32 + 8 + 32 + 32;
+        let at = STEP_MAGIC.len() + 2 + 32 + 8 + 32 + 32 + 32;
         let mut bad = bytes.clone();
         bad[at] = 0;
         let OmError::Refused(text) = TraceStep::decode(&bad, 0).unwrap_err() else {
@@ -328,5 +340,37 @@ mod tests {
         };
         assert!(text.contains("offset="), "{text}");
         assert!(TraceStep::decode(&[], 0).is_err());
+    }
+
+    #[test]
+    fn a_version_1_step_and_a_zero_plan_are_refused_by_name() {
+        let mut v1 = Vec::new();
+        v1.extend_from_slice(STEP_MAGIC);
+        v1.extend_from_slice(&1u16.to_le_bytes());
+        v1.extend_from_slice(&Digest32::ZERO.0);
+        v1.extend_from_slice(&0u64.to_le_bytes());
+        v1.extend_from_slice(&[1; 32]);
+        v1.extend_from_slice(&[2; 32]);
+        v1.push(0x05); // finished
+        v1.push(0x01); // output none
+        v1.extend_from_slice(&[3; 32]);
+        v1.push(0x01); // regulator none
+        let OmError::Refused(text) = TraceStep::decode(&v1, 0).unwrap_err() else {
+            panic!("version 1 step was not refused");
+        };
+        assert!(
+            text.contains("version=1") && text.contains("supported=2"),
+            "{text}"
+        );
+
+        let zero_plan = TraceStep {
+            plan: Digest32::ZERO,
+            ..sample(OutcomeClass::Finished, None)
+        }
+        .encode();
+        let OmError::Refused(text) = TraceStep::decode(&zero_plan, 0).unwrap_err() else {
+            panic!("zero plan was not refused");
+        };
+        assert!(text.contains("no plan"), "{text}");
     }
 }
