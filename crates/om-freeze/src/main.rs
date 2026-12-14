@@ -5,7 +5,9 @@
 
 #![forbid(unsafe_code)]
 
-use om_freeze::{check_holes, enter, find_root, hole_codes, utc_date, verify_root, DOCUMENT};
+use om_freeze::{
+    check_boundary, check_holes, enter, find_root, hole_codes, utc_date, verify_root, DOCUMENT,
+};
 use std::env;
 use std::fs;
 use std::process::ExitCode;
@@ -14,14 +16,19 @@ const USAGE: &str = "\
 usage: om-freeze freeze <ID>
        om-freeze verify
        om-freeze check holes
-  freeze <ID>  hash the bytes between <!-- PREREG:<ID>:BEGIN --> and
-               <!-- PREREG:<ID>:END --> in ONE_MIND.md and append
-               id, SHA-256, commit and date to preregistrations.freeze.
-               The commit is the first one that added the block. Refuses,
-               and writes nothing, when those bytes differ from the text now.
-  verify       recompute every entry. Fails on a changed block, a missing
-               block, or a second entry for one id.
-  check holes  fail unless the hole ids in om_ir::HoleId equal the rows of §8.6
+       om-freeze check boundary
+  freeze <ID>    hash the bytes between <!-- PREREG:<ID>:BEGIN --> and
+                 <!-- PREREG:<ID>:END --> in ONE_MIND.md and append
+                 id, SHA-256, commit and date to preregistrations.freeze.
+                 The commit is the first one that added the block. Refuses,
+                 and writes nothing, when those bytes differ from the text now.
+  verify         recompute every entry. Fails on a changed block, a missing
+                 block, or a second entry for one id.
+  check holes    fail unless the hole ids in om_ir::HoleId equal the rows of §8.6.
+  check boundary fail when a crate inside the §3.2 model boundary declares a
+                 forbidden dependency (serde_json, json, simd-json, pyo3,
+                 cpython) or when a .py or .json file sits under one of
+                 those crates or `native/rt`. Gate G-BND-1 (§5.1, packet H-1).
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -30,6 +37,7 @@ enum Command {
     Freeze { id: String },
     Verify,
     CheckHoles,
+    CheckBoundary,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -58,14 +66,20 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             Ok(Command::Verify)
         }
         "check" => {
-            let sub = args.next().ok_or("check needs holes")?;
-            if sub != "holes" {
-                return Err(format!("check {sub}: the only subcommand is holes"));
-            }
+            let sub = args.next().ok_or("check needs a subcommand")?;
+            let command = match sub.as_str() {
+                "holes" => Command::CheckHoles,
+                "boundary" => Command::CheckBoundary,
+                other => {
+                    return Err(format!(
+                        "check {other}: the subcommands are holes, boundary"
+                    ));
+                }
+            };
             if let Some(extra) = args.next() {
-                return Err(format!("check holes: unknown argument {extra}"));
+                return Err(format!("check {sub}: unknown argument {extra}"));
             }
-            Ok(Command::CheckHoles)
+            Ok(command)
         }
         other => Err(format!("unknown command {other}")),
     }
@@ -90,6 +104,18 @@ fn dispatch(command: Command) -> Result<String, String> {
             let codes = hole_codes();
             check_holes(&doc, &codes)?;
             Ok("check holes: ok\n".to_string())
+        }
+        Command::CheckBoundary => {
+            let findings = check_boundary(&root)?;
+            if findings.is_empty() {
+                Ok("check boundary: ok\n".to_string())
+            } else {
+                let mut body = String::from("check boundary: findings\n");
+                for f in &findings {
+                    body.push_str(&format!("  {f}\n"));
+                }
+                Err(body)
+            }
         }
     }
 }
@@ -136,11 +162,15 @@ mod tests {
         );
         assert_eq!(parse(&["verify"]).unwrap(), Command::Verify);
         assert_eq!(parse(&["check", "holes"]).unwrap(), Command::CheckHoles);
+        assert_eq!(
+            parse(&["check", "boundary"]).unwrap(),
+            Command::CheckBoundary
+        );
     }
 
     #[test]
-    fn a_check_subcommand_other_than_holes_is_rejected() {
-        let err = parse(&["check", "boundary"]).unwrap_err();
-        assert!(err.contains("the only subcommand is holes"), "{err}");
+    fn a_check_subcommand_that_is_not_recognised_is_rejected() {
+        let err = parse(&["check", "something_else"]).unwrap_err();
+        assert!(err.contains("the subcommands are holes, boundary"), "{err}");
     }
 }
