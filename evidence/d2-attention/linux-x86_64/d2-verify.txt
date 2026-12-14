@@ -1,8 +1,9 @@
 om-server d2 verify
-commit: d5af70b0a85c2453df8b8879164b32e81ca95dce32f9ee75aa1bdf90973359b6
+commit: d7801acfd24eb93f686b3196a5a3288eb771762ecf01408b0281e471188113ff
+vectors: f864f12f3629f23b18073241674e4d3379760de65e1760e352552a1d71b869ef
 machine: os=linux arch=x86_64 cpu=Intel(R) Xeon(R) Processor @ 2.30GHz
-[PASS] K1: worst 5.684e-14 over 512 line(s) (bound 1e-9)
-[PASS] CLK: worst 5.551e-16 over 4 line(s) (bound 1e-9)
-[PASS] LED: worst 5.551e-17 over 1 line(s) (bound 1e-9)
-[PASS] HLD: worst 1.110e-16 over 2 line(s) (bound 1e-9)
+[PASS] K1: worst 5.684e-14 over 259 line(s) (bound 1e-9)
+[PASS] CLK: worst 5.551e-16 over 3 line(s) (bound 1e-9)
+[PASS] LED: worst 5.551e-17 over 2 line(s) (bound 1e-9)
+[PASS] HLD: worst 6.836e-10 over 5 line(s) (bound 1e-9)
 ALL GATES PASS
