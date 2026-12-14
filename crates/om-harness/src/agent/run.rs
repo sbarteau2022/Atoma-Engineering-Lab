@@ -3,10 +3,11 @@
 //! [`run_loop`] asks the model, validates the native calls it answers with
 //! against the declared schema and the capability gate, dispatches them one at
 //! a time in the model's order, feeds the results back, enforces the one
-//! budget, and ends with exactly one typed outcome. It does no I/O of its own
-//! and reads no clock: the model, the tools and the clock are the three ports
-//! of [`super::ports`], and every reading it acts on is written into the chain
-//! as an `Input` entry first.
+//! budget, and ends with exactly one typed outcome. It reads no clock. It
+//! writes no file unless a trace is attached for this thread
+//! ([`crate::trace`]), and then only the step digests. The model, the tools
+//! and the clock are the three ports of [`super::ports`], and every reading
+//! it acts on is written into the chain as an `Input` entry first.
 //!
 //! # The order of a turn
 //!
@@ -569,9 +570,11 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         }
     }
 
-    fn mint_turn(&mut self, body: TurnBody) {
-        self.log.mint(EntryKind::Turn(body));
+    fn mint_turn(&mut self, body: TurnBody) -> Result<(), OmError> {
+        let index = self.log.mint(EntryKind::Turn(body));
+        crate::trace::record_turn(&self.log, index)?;
         self.completed += 1;
+        Ok(())
     }
 
     /// The one bounded turn after the wall budget: no tools offered, a
@@ -631,7 +634,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 });
             }
         }
-        self.mint_turn(body);
+        self.mint_turn(body)?;
         Ok(())
     }
 
@@ -678,11 +681,11 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         };
         match end {
             CallEnd::Interrupted => {
-                self.mint_turn(body);
+                self.mint_turn(body)?;
                 Ok(After::Continue)
             }
             CallEnd::Gave(kind) => {
-                self.mint_turn(body);
+                self.mint_turn(body)?;
                 Ok(After::Stop(LoopOutcome::ModelFailed(kind)))
             }
             CallEnd::Reply(reply, bytes) => {
@@ -691,7 +694,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 body.tokens_total = self.tokens;
                 body.tool_calls_total = self.tool_calls;
                 body.idle_turns = self.idle;
-                self.mint_turn(body);
+                self.mint_turn(body)?;
                 Ok(after)
             }
         }
