@@ -10,12 +10,23 @@
 
 use crate::config::{DriveConfig, EngineSpec};
 use crate::map;
-use crate::policy::{refuse, Knowledge, RegSide, RegulatedPolicy, Shared};
-use crate::record::{PreRead, Recorder};
+use crate::policy::{
+    refuse, refused_enumeration, speculation_choice, Knowledge, RegSide, RegulatedPolicy, Shared,
+};
+use crate::record::{ForwardLog, ForwardRecord, PreRead, Recorder};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
-use om_ir::core::Fact;
-use om_ir::regulator::{ProposerKey, SeqId, SkipReason};
+use om_intel::kernels::{needs, Machine, Registry};
+use om_intel::resolve::Purpose;
+use om_intel::speculation::{speculation_options, Candidate, Pass};
+use om_ir::core::{Fact, LayerGeometry, PairLayout, PositionGeometry};
+use om_ir::model::{
+    F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
+    RotaryPairs,
+};
+use om_ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
+use om_ir::substrate::{Accelerator, Substrate};
+use om_ir::HoleId;
 use om_ir::OmError;
 use om_regulator::operator::pooled_key;
 use om_regulator::RegulatorLog;
@@ -78,6 +89,13 @@ pub(crate) struct Pipeline {
     pub completions: Vec<Completion>,
     key: ProposerKey,
     regulated: BTreeSet<u64>,
+    forward: ForwardLog,
+    /// Built in [`Pipeline::execute`] and written in [`Pipeline::conclude`].
+    /// A replay of a step the engine refused does not call `execute`, so
+    /// `conclude` builds the records itself when this is empty.
+    pending_forward: Option<Vec<ForwardRecord>>,
+    prep: ForwardPrep,
+    page_tokens: u32,
     /// The most recent whole-step failures, oldest first, at most
     /// [`MAX_FAILURES_KEPT`].
     pub failures: VecDeque<StepFailure>,
@@ -216,6 +234,7 @@ impl Pipeline {
             })
             .collect();
         let mode = reg.mode();
+        let prep = forward_prep(&identity)?;
         let shared = Rc::new(RefCell::new(Shared {
             reg,
             know: Knowledge::new(),
@@ -234,6 +253,10 @@ impl Pipeline {
             completions: Vec::new(),
             key: pooled_key(),
             regulated: BTreeSet::new(),
+            forward: ForwardLog::new(mode),
+            pending_forward: None,
+            prep,
+            page_tokens: cfg.sched.page_tokens,
             failures: VecDeque::new(),
             failures_lost: 0,
             dead: None,
@@ -369,10 +392,106 @@ impl Pipeline {
         Ok(())
     }
 
+    fn prepare_forward(&mut self, plan: &StepPlan) -> Result<(), OmError> {
+        if self.pending_forward.is_some() {
+            return Err(refuse(
+                "drive.forward",
+                "a step's forward decision was not recorded",
+                format!("plan_id={}", plan.plan_id()),
+            ));
+        }
+        let records = self.build_forward(plan)?;
+        self.pending_forward = Some(records);
+        Ok(())
+    }
+
+    fn commit_forward(&mut self, plan: &StepPlan) -> Result<(), OmError> {
+        if self.pending_forward.is_none() {
+            self.prepare_forward(plan)?;
+        }
+        let Some(records) = self.pending_forward.take() else {
+            return Err(refuse(
+                "drive.forward",
+                "a step's forward decision is missing",
+                format!("plan_id={}", plan.plan_id()),
+            ));
+        };
+        for record in records {
+            self.forward.push(record);
+        }
+        Ok(())
+    }
+
+    fn build_forward(&mut self, plan: &StepPlan) -> Result<Vec<ForwardRecord>, OmError> {
+        if self.forward.mode() == Mode::Off {
+            return Ok(Vec::new());
+        }
+        let mode = self.forward.mode();
+        let page_tokens = self.page_tokens;
+        let mut out = Vec::with_capacity(plan.seqs().len());
+        for index in 0..plan.seqs().len() {
+            let seq_id = plan.seqs()[index].seq_id;
+            let context = plan.seqs()[index].context_len;
+            let choice = match self.enumerate(plan, index)? {
+                EnumOutcome::Refused { hole } => refused_enumeration(hole),
+                EnumOutcome::Offered { actions } => {
+                    let mut shared = self.shared.borrow_mut();
+                    let crate::policy::Shared { reg, know, .. } = &mut *shared;
+                    speculation_choice(mode, reg, know, seq_id, context, page_tokens, &actions)?
+                }
+            };
+            out.push(ForwardRecord {
+                plan_id: plan.plan_id(),
+                seq_id,
+                enumerated: choice.enumerated,
+                option_count: choice.option_count,
+                option_digest: choice.option_digest,
+                regulator_answer: choice.regulator_answer,
+                taken_answer: choice.taken_answer,
+                hole: choice.hole,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
+    /// reference oracle, and serving has no throughput kernel.
+    fn enumerate(&self, plan: &StepPlan, index: usize) -> Result<EnumOutcome, OmError> {
+        let Some(substrate) = &self.prep.substrate else {
+            return Ok(EnumOutcome::Refused { hole: None });
+        };
+        let needs = match &self.prep.needs {
+            Ok(list) => list.as_slice(),
+            Err(hole) => return Ok(EnumOutcome::Refused { hole: *hole }),
+        };
+        let pass = pass_of(plan, index)?;
+        let machine = Machine {
+            substrate,
+            accelerator: self.prep.accelerator.as_ref(),
+        };
+        match speculation_options(
+            &self.prep.registry,
+            &machine,
+            needs,
+            &pass,
+            &draft_candidates(),
+        ) {
+            Ok(options) => Ok(EnumOutcome::Offered {
+                actions: options.actions(),
+            }),
+            Err(refusal) => Ok(EnumOutcome::Refused {
+                hole: refusal.hole(),
+            }),
+        }
+    }
+
     /// Runs `plan` on the engine and derives the scheduler's result. Nothing
     /// is recorded yet. An `Err` is a broken engine contract.
     pub fn execute(&mut self, plan: &StepPlan) -> Result<Executed, OmError> {
         self.alive()?;
+        // Acting with two or more lossless options refuses here, before the
+        // engine runs. The records themselves are written in `conclude`.
+        self.prepare_forward(plan)?;
         let eplan = match map::engine_plan(plan) {
             Ok(p) => p,
             Err(e) => {
@@ -433,6 +552,7 @@ impl Pipeline {
     }
 
     fn conclude_inner(&mut self, plan: &StepPlan, executed: Executed) -> Result<Ran, OmError> {
+        self.commit_forward(plan)?;
         let key = self.key;
         match executed {
             Executed::Failed { status, text } => {
@@ -514,6 +634,10 @@ impl Pipeline {
         self.shared.borrow().reg.live_entries()
     }
 
+    pub(crate) fn forward_log(&self) -> &ForwardLog {
+        &self.forward
+    }
+
     /// A copy of the regulator's log so far, when the regulator is live.
     pub fn regulator_log(&self) -> Option<RegulatorLog> {
         match &self.shared.borrow().reg {
@@ -526,7 +650,7 @@ impl Pipeline {
         self.rec.log()
     }
 
-    /// Ends the pipeline and hands over the four logs. Refuses while a
+    /// Ends the pipeline and hands over the logs. Refuses while a
     /// request is live or a step is in flight.
     pub fn into_logs(self) -> Result<Logs, OmError> {
         if !self.core.is_idle() {
@@ -547,9 +671,18 @@ impl Pipeline {
             rec,
             inputs,
             decisions,
+            forward,
+            pending_forward,
             dead,
             ..
         } = self;
+        if pending_forward.is_some() {
+            return Err(refuse(
+                "drive.finish",
+                "a step's forward decision was not recorded",
+                "",
+            ));
+        }
         if let Some(why) = dead {
             return Err(refuse(
                 "drive.finish",
@@ -583,16 +716,192 @@ impl Pipeline {
             decisions,
             core: rec.into_log()?,
             regulator,
+            forward,
             sched_policy,
         })
     }
 }
 
-/// The four logs of a run.
+/// The logs of a run.
 pub(crate) struct Logs {
     pub inputs: InputLog,
     pub decisions: DecisionLog,
     pub core: CoreLog,
     pub regulator: RegulatorLog,
+    pub forward: ForwardLog,
     pub sched_policy: om_ir::harness::Digest32,
+}
+
+/// What the shipped registry can be asked with for this run. A missing
+/// substrate or a model whose needs cannot be read is not a guessed
+/// machine: the enumerator is not called, and the step records a refusal.
+struct ForwardPrep {
+    registry: Registry<'static>,
+    substrate: Option<Substrate>,
+    accelerator: Option<Accelerator>,
+    needs: Result<Vec<om_intel::kernels::Need>, Option<HoleId>>,
+}
+
+enum EnumOutcome {
+    Offered { actions: Vec<PlanAction> },
+    Refused { hole: Option<HoleId> },
+}
+
+fn forward_prep(identity: &Identity) -> Result<ForwardPrep, OmError> {
+    let registry = Registry::shipped().map_err(|e| {
+        refuse(
+            "drive.open",
+            "the shipped kernel registry is not accepted",
+            e,
+        )
+    })?;
+    let substrate = om_engine_sys::describe().ok();
+    let accelerator = om_engine_sys::describe_accelerator().ok().flatten();
+    let needs = match model_facts(identity) {
+        Ok(facts) => match needs(&facts) {
+            Ok(list) => Ok(list),
+            Err(refusal) => Err(refusal.hole()),
+        },
+        Err(_) => Err(None),
+    };
+    Ok(ForwardPrep {
+        registry,
+        substrate,
+        accelerator,
+        needs,
+    })
+}
+
+fn bits_fact(fact: Fact<u32>) -> Fact<F32Bits> {
+    match fact {
+        Fact::Known(bits) => Fact::Known(F32Bits::from_bits(bits)),
+        Fact::Unknown => Fact::Unknown,
+        Fact::NotApplicable => Fact::NotApplicable,
+    }
+}
+
+fn layer_facts(g: &LayerGeometry) -> LayerFacts {
+    let position = match g.position {
+        Fact::Known(PositionGeometry::None) => Fact::Known(PositionFacts::None),
+        Fact::Known(PositionGeometry::Rope {
+            kind,
+            pairs,
+            theta_bits,
+            fraction_bits,
+        }) => Fact::Known(PositionFacts::Rope(RopeFacts {
+            kind,
+            fraction: F32Bits::from_bits(fraction_bits),
+            pairs: RotaryPairs {
+                dims: pairs.dims,
+                freq_dims: pairs.freq_dims,
+                layout: match pairs.layout {
+                    PairLayout::HalfSplit { partner_offset } => {
+                        RopeLayout::HalfSplit { partner_offset }
+                    }
+                    PairLayout::Interleaved => RopeLayout::Interleaved,
+                },
+            },
+            theta: F32Bits::from_bits(theta_bits),
+        })),
+        Fact::Unknown => Fact::Unknown,
+        Fact::NotApplicable => Fact::NotApplicable,
+    };
+    LayerFacts {
+        kind: g.kind,
+        ffn: g.ffn,
+        kv_heads: g.kv_heads,
+        head_dim: g.head_dim,
+        window: g.window,
+        kv_source: g.kv_source,
+        state_elems: g.state_elems,
+        q_heads: g.q_heads,
+        attn_scale: bits_fact(g.attn_scale),
+        position,
+        experts: g.experts,
+    }
+}
+
+/// The model facts the identity's geometry states, so [`needs`] can be asked
+/// what the forward pass uses. A field the geometry does not carry is not
+/// filled in.
+fn model_facts(identity: &Identity) -> Result<ModelFacts, OmError> {
+    let parts = identity.record().parts();
+    let g = &parts.geometry;
+    let hidden_size = match g.hidden_size {
+        Fact::Known(h) => h,
+        _ => {
+            return Err(refuse(
+                "drive.forward",
+                "the identity does not state hidden_size",
+                format!("hidden_size={:?}", g.hidden_size),
+            ))
+        }
+    };
+    let dtype = match g.checkpoint_dtype {
+        Fact::Known(d) => Some(d),
+        Fact::Unknown => None,
+        Fact::NotApplicable => {
+            return Err(refuse(
+                "drive.forward",
+                "the identity marks the checkpoint element type not applicable",
+                "",
+            ))
+        }
+    };
+    Ok(ModelFacts {
+        layers: g.layers.iter().map(layer_facts).collect(),
+        vocab_size: g.vocab_size,
+        dtype,
+        hidden_size,
+        numerics: ModelNumerics {
+            norm_eps: bits_fact(g.norm_eps),
+            logit_softcap: g.logit_softcap,
+            tied_embeddings: g.tied_embeddings,
+            rope_scaling: g.rope_scaling,
+            weights: parts.elements.weights,
+        },
+    })
+}
+
+fn draft_candidates() -> Vec<Candidate> {
+    (1..=MAX_DRAFTS)
+        .map(|draft_len| Candidate {
+            draft_len,
+            lanes: 0,
+        })
+        .collect()
+}
+
+fn pass_of(plan: &StepPlan, index: usize) -> Result<Pass, OmError> {
+    let seqs = plan.seqs();
+    let mut other_rows: u32 = 0;
+    let mut other_context: u32 = 0;
+    for (j, s) in seqs.iter().enumerate() {
+        if j == index {
+            continue;
+        }
+        other_rows = other_rows.checked_add(s.query_len).ok_or_else(|| {
+            refuse(
+                "drive.forward",
+                "the other rows of the pass do not fit 32 bits",
+                format!("plan_id={}", plan.plan_id()),
+            )
+        })?;
+        let end = s.context_len.checked_add(s.query_len).ok_or_else(|| {
+            refuse(
+                "drive.forward",
+                "another sequence's context after the step does not fit 32 bits",
+                format!("plan_id={}, seq={}", plan.plan_id(), s.seq_id),
+            )
+        })?;
+        other_context = other_context.max(end);
+    }
+    Ok(Pass {
+        // The reference executor is the oracle. Serving would ask for a
+        // throughput kernel, and this build has none.
+        purpose: Purpose::Verify,
+        context_tokens: seqs[index].context_len,
+        other_rows,
+        other_context_tokens: other_context,
+    })
 }

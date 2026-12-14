@@ -15,6 +15,7 @@ om-engine-sys = { path = "../om-engine-sys" }
 om-core = { path = "../om-core" }
 om-sched = { path = "../om-sched" }
 om-regulator = { path = "../om-regulator" }
+om-intel = { path = "../om-intel" }
 sha2 = "0.10.9"
 
 [dev-dependencies]

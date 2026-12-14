@@ -40,9 +40,23 @@
 //! `Shadow` this one is: the answer is the default policy's. In `Acting` the
 //! answer is a function of the view and of the regulator's log so far; a
 //! replay must supply that log, and [`crate::run::verify_run`] does.
+//!
+//! # Speculation
+//!
+//! How far to speculate is not a method of [`om_sched::Policy`]. At each
+//! concluded step the driver asks
+//! [`om_intel::speculation::speculation_options`]. Off writes no record. A
+//! refusal is stored as a count of zero, not as one option. One offered
+//! option is stored by count with both answers absent, so it is not a
+//! choice. Shadow, once a measurement exists and the set has two or more
+//! options, hands them to the regulator as a [`Decision`], records the
+//! proposal beside the default index, and does not change the plan. Acting
+//! with two or more options is refused before the engine runs.
 
+use om_ir::harness::Digest32;
 use om_ir::regulator::{
-    Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, Q32_31,
+    Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, Verdict,
+    MAX_OPTIONS, Q32_31,
 };
 use om_ir::OmError;
 use om_regulator::operator::pooled_key;
@@ -52,6 +66,7 @@ use om_sched::policy::{
     Admission, AdmissionView, EvictionView, PolicyId, PreemptView, SeqView, Take, Victim,
 };
 use om_sched::{FcfsLazyLru, Policy};
+use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -212,15 +227,15 @@ impl RegSide {
     }
 
     /// Asks the regulator. `options` are `(action, cost)`, the default first.
-    /// Returns the index of the chosen option. Replaying, the costs are the
-    /// logged decision's (measured microseconds do not reproduce), the actions
-    /// and the subject are the replay's own and must match the logged ones.
+    /// Returns the verdict. Replaying, the costs are the logged decision's
+    /// (measured microseconds do not reproduce), the actions and the subject
+    /// are the replay's own and must match the logged ones.
     pub fn decide(
         &mut self,
         subject: Subject,
         point: DecisionPoint,
         options: &[(PlanAction, PlanCost)],
-    ) -> Result<usize, OmError> {
+    ) -> Result<Verdict, OmError> {
         let build = |costs: &[(PlanAction, PlanCost)]| -> Result<Decision, OmError> {
             let opts = costs
                 .iter()
@@ -235,12 +250,12 @@ impl RegSide {
                 if let Some(receipt) = decided.receipt {
                     log.append(receipt)?;
                 }
-                Ok(decided.verdict.chosen())
+                Ok(decided.verdict)
             }
             RegSide::Replay { reg, tape, at } => {
                 if reg.policy().mode() == Mode::Off {
                     let decided = reg.decide(subject, &build(options)?)?;
-                    return Ok(decided.verdict.chosen());
+                    return Ok(decided.verdict);
                 }
                 let Some(logged) = tape.get(*at) else {
                     return Err(mismatch(
@@ -291,7 +306,7 @@ impl RegSide {
                     ));
                 }
                 *at += 1;
-                Ok(decided.verdict.chosen())
+                Ok(decided.verdict)
             }
         }
     }
@@ -364,6 +379,211 @@ fn cost(tokens: u64, micros: u64, pages: u32) -> PlanCost {
     }
 }
 
+/// Domain of [`option_set_digest`]. The bytes that follow are the actions
+/// sorted, so the digest is the set's and not the list's.
+const OPTION_SET_DOMAIN: &[u8] = b"om-drive-forward-option-set-v1";
+
+/// Canonical bytes of one action, the tags of `om_ir::regulator`'s encoding.
+fn action_bytes(action: PlanAction) -> Vec<u8> {
+    match action {
+        PlanAction::Admit { requests } => {
+            let mut b = vec![0x01];
+            b.extend_from_slice(&requests.to_le_bytes());
+            b
+        }
+        PlanAction::StepBudget { tokens } => {
+            let mut b = vec![0x02];
+            b.extend_from_slice(&tokens.to_le_bytes());
+            b
+        }
+        PlanAction::Pages { keep, spill } => {
+            let mut b = vec![0x03];
+            b.extend_from_slice(&keep.to_le_bytes());
+            b.extend_from_slice(&spill.to_le_bytes());
+            b
+        }
+        PlanAction::Speculate { draft_len, lanes } => vec![0x04, draft_len, lanes],
+    }
+}
+
+/// Digest of an option set. The same actions in another order hash the same.
+pub fn option_set_digest(actions: &[PlanAction]) -> Digest32 {
+    let mut keys: Vec<Vec<u8>> = actions.iter().copied().map(action_bytes).collect();
+    keys.sort();
+    let mut h = Sha256::new();
+    h.update(OPTION_SET_DOMAIN);
+    h.update([0u8]);
+    for key in keys {
+        h.update([u8::try_from(key.len()).unwrap_or(u8::MAX)]);
+        h.update(&key);
+    }
+    Digest32(h.finalize().into())
+}
+
+/// What [`classify_forward`] says about a set, before any regulator call.
+/// `Ask` carries no index: Shadow still has to ask, and nothing here is an
+/// action to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForwardClass {
+    /// The regulator is off. The caller writes no decision.
+    Off,
+    /// One option, or a set the decision type cannot hold. Not a choice:
+    /// both answers stay absent.
+    NoChoice { count: u8, digest: Digest32 },
+    /// Two or more options, in Shadow. The caller asks and records both
+    /// answers. The variant names none of them.
+    Ask { count: u8, digest: Digest32 },
+}
+
+/// Classifies an option set. Acting with two or more options is refused and
+/// the error names no option to run. A count of one is [`ForwardClass::NoChoice`].
+pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardClass, OmError> {
+    let count = u8::try_from(actions.len()).map_err(|_| {
+        refuse(
+            "drive.forward",
+            "more options than a record counts",
+            format!("count={}", actions.len()),
+        )
+    })?;
+    if mode == Mode::Off {
+        return Ok(ForwardClass::Off);
+    }
+    if actions.len() >= 2 && mode == Mode::Acting {
+        return Err(refuse(
+            "drive.forward",
+            "acting on a speculation option is refused",
+            format!("count={count}"),
+        ));
+    }
+    let digest = option_set_digest(actions);
+    if actions.len() < 2 || actions.len() > MAX_OPTIONS {
+        return Ok(ForwardClass::NoChoice { count, digest });
+    }
+    Ok(ForwardClass::Ask { count, digest })
+}
+
+/// What one sequence's forward step writes, aside from the plan and sequence
+/// ids. Absent answers are not a choice of index 0.
+pub(crate) struct SpeculationChoice {
+    pub enumerated: bool,
+    pub option_count: u8,
+    pub option_digest: Digest32,
+    pub regulator_answer: Option<u8>,
+    pub taken_answer: Option<u8>,
+    pub hole: Option<om_ir::HoleId>,
+}
+
+/// The enumerator refused. Count 0 and a zero digest are absence, not an
+/// empty set and not one option.
+pub(crate) fn refused_enumeration(hole: Option<om_ir::HoleId>) -> SpeculationChoice {
+    SpeculationChoice {
+        enumerated: false,
+        option_count: 0,
+        option_digest: Digest32::ZERO,
+        regulator_answer: None,
+        taken_answer: None,
+        hole,
+    }
+}
+
+fn is_default_action(action: PlanAction) -> bool {
+    matches!(
+        action,
+        PlanAction::Speculate {
+            draft_len: 0,
+            lanes: 0
+        }
+    )
+}
+
+/// Shadow's record for one offered set. The taken answer is the default
+/// index the verdict names; the plan is not an argument and is not changed.
+/// Costs are the measured ones, and only for a draft with no lane: a lane's
+/// rows are not defined, so no cost is invented for it and the regulator is
+/// not asked. Before a measurement, nothing is asked.
+pub(crate) fn speculation_choice(
+    mode: Mode,
+    reg: &mut RegSide,
+    know: &Knowledge,
+    seq: u64,
+    context_tokens: u32,
+    page_tokens: u32,
+    actions: &[PlanAction],
+) -> Result<SpeculationChoice, OmError> {
+    let class = classify_forward(mode, actions)?;
+    let (count, digest, ask) = match class {
+        ForwardClass::Off => {
+            return Err(refuse(
+                "drive.forward",
+                "an off regulator writes no forward decision",
+                format!("seq={seq}"),
+            ));
+        }
+        ForwardClass::NoChoice { count, digest } => (count, digest, false),
+        ForwardClass::Ask { count, digest } => (count, digest, true),
+    };
+    let absent = SpeculationChoice {
+        enumerated: true,
+        option_count: count,
+        option_digest: digest,
+        regulator_answer: None,
+        taken_answer: None,
+        hole: None,
+    };
+    if !ask {
+        return Ok(absent);
+    }
+    if actions.first().is_none_or(|a| !is_default_action(*a)) {
+        return Err(refuse(
+            "drive.forward",
+            "the enumerator's default is not the first option",
+            format!("seq={seq}"),
+        ));
+    }
+    if !know.measured()
+        || actions.iter().any(|a| {
+            matches!(
+                a,
+                PlanAction::Speculate { lanes, .. } if *lanes != 0
+            )
+        })
+    {
+        return Ok(absent);
+    }
+    let mut options = Vec::with_capacity(actions.len());
+    for action in actions {
+        let PlanAction::Speculate { draft_len, lanes } = *action else {
+            return Err(refuse(
+                "drive.forward",
+                "a speculation option is not a draft",
+                format!("seq={seq}, action={action:?}"),
+            ));
+        };
+        if lanes != 0 {
+            return Ok(absent);
+        }
+        // speculation.rs: a decode has one query row, and a draft of L is
+        // 1 + L rows of that sequence.
+        let own = 1u32.saturating_add(u32::from(draft_len));
+        let pages = pages_needed(context_tokens, own, page_tokens).saturating_sub(pages_needed(
+            context_tokens,
+            1,
+            page_tokens,
+        ));
+        let tokens = u64::from(own);
+        options.push((*action, cost(tokens, know.micros(tokens), pages)));
+    }
+    let verdict = reg.decide(pooled(seq), DecisionPoint::Speculation, &options)?;
+    Ok(SpeculationChoice {
+        enumerated: true,
+        option_count: count,
+        option_digest: digest,
+        regulator_answer: verdict.proposed().map(|i| i as u8),
+        taken_answer: Some(verdict.chosen() as u8),
+        hole: None,
+    })
+}
+
 impl Policy for RegulatedPolicy {
     fn id(&self) -> PolicyId {
         if self.mode == Mode::Acting {
@@ -401,11 +621,14 @@ impl Policy for RegulatedPolicy {
                 cost(tokens, sh.know.micros(tokens), view.pages_needed),
             );
             let hold = (PlanAction::Admit { requests: 0 }, cost(0, 0, 0));
-            let chosen = sh.reg.decide(
-                pooled(view.request),
-                DecisionPoint::Admission,
-                &[admit, hold],
-            )?;
+            let chosen = sh
+                .reg
+                .decide(
+                    pooled(view.request),
+                    DecisionPoint::Admission,
+                    &[admit, hold],
+                )?
+                .chosen();
             Ok(if chosen == 0 {
                 Admission::Admit
             } else {
@@ -443,7 +666,8 @@ impl Policy for RegulatedPolicy {
                 .collect();
             let chosen = sh
                 .reg
-                .decide(Subject::Engine, DecisionPoint::PageResidency, &options)?;
+                .decide(Subject::Engine, DecisionPoint::PageResidency, &options)?
+                .chosen();
             Ok(default[..counts[chosen]].to_vec())
         })();
         self.settle(default.clone(), asked)
@@ -486,7 +710,8 @@ impl Policy for RegulatedPolicy {
                 .collect();
             let chosen = sh
                 .reg
-                .decide(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?;
+                .decide(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?
+                .chosen();
             Ok(Take::Query(qs[chosen]))
         })();
         self.settle(default, asked)
@@ -532,9 +757,10 @@ impl Policy for RegulatedPolicy {
                     cost(tokens, sh.know.micros(tokens), c.pages_held),
                 ));
             }
-            let chosen =
-                sh.reg
-                    .decide(pooled(view.growing), DecisionPoint::PageResidency, &options)?;
+            let chosen = sh
+                .reg
+                .decide(pooled(view.growing), DecisionPoint::PageResidency, &options)?
+                .chosen();
             Ok(Some(reps[chosen]))
         })();
         self.settle(default, asked)
@@ -600,5 +826,107 @@ mod tests {
         shared.borrow_mut().know.known_len.insert(8, 10);
         assert_eq!(p.admission(&view(8)), Admission::Admit);
         assert_eq!(shared.borrow().fault.clone().unwrap().to_string(), all);
+    }
+
+    fn draft(draft_len: u8) -> PlanAction {
+        PlanAction::Speculate {
+            draft_len,
+            lanes: 0,
+        }
+    }
+
+    #[test]
+    fn the_option_set_digest_does_not_depend_on_order() {
+        let a = [draft(0), draft(2), draft(1)];
+        let b = [draft(1), draft(0), draft(2)];
+        assert_eq!(option_set_digest(&a), option_set_digest(&b));
+        assert_ne!(
+            option_set_digest(&a),
+            option_set_digest(&[draft(0), draft(1)])
+        );
+    }
+
+    #[test]
+    fn one_option_is_a_count_and_not_a_choice() {
+        let class = classify_forward(Mode::Shadow, &[draft(0)]).unwrap();
+        let ForwardClass::NoChoice { count, digest } = class else {
+            panic!("a single option was treated as a choice: {class:?}");
+        };
+        assert_eq!(count, 1);
+        assert_ne!(digest, Digest32::ZERO);
+        // No answer index exists on this variant.
+    }
+
+    #[test]
+    fn acting_on_two_options_is_refused_and_names_no_option() {
+        let err = classify_forward(Mode::Acting, &[draft(0), draft(1)])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("acting"), "{err}");
+        assert!(!err.contains("draft_len"), "{err}");
+        // One option is not a choice, so Acting is not asked to execute it.
+        assert!(matches!(
+            classify_forward(Mode::Acting, &[draft(0)]).unwrap(),
+            ForwardClass::NoChoice { count: 1, .. }
+        ));
+    }
+
+    #[test]
+    fn off_writes_no_forward_class_of_decision() {
+        assert_eq!(
+            classify_forward(Mode::Off, &[draft(0), draft(1)]).unwrap(),
+            ForwardClass::Off
+        );
+    }
+
+    #[test]
+    fn shadow_records_the_regulator_answer_beside_the_default() {
+        let mut reg =
+            RegSide::live(regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap());
+        reg.event(|r| r.admit(SeqId(1), &[pooled_key()])).unwrap();
+        let mut know = Knowledge::new();
+        know.measure(1_000_000, 100);
+        let choice = speculation_choice(
+            Mode::Shadow,
+            &mut reg,
+            &know,
+            1,
+            4,
+            4,
+            &[draft(0), draft(1)],
+        )
+        .unwrap();
+        assert!(choice.enumerated);
+        assert_eq!(choice.option_count, 2);
+        // The default is index 0. A longer draft costs more tokens, so the
+        // regulator proposes it too; both answers are stored, and neither
+        // is an instruction to change the plan.
+        assert_eq!(choice.taken_answer, Some(0));
+        assert_eq!(choice.regulator_answer, Some(0));
+        let receipts = match &reg {
+            RegSide::Live { log, .. } => log.receipts().len(),
+            RegSide::Replay { .. } => 0,
+        };
+        // admit, then the speculation decision.
+        assert_eq!(receipts, 2);
+    }
+
+    #[test]
+    fn shadow_keeps_the_default_when_the_regulator_proposes_another() {
+        let mut reg =
+            RegSide::live(regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap());
+        reg.event(|r| r.admit(SeqId(1), &[pooled_key()])).unwrap();
+        // A hand-built cost, only to show the two answers can differ: the
+        // draft is cheaper, so the regulator proposes it, and Shadow's
+        // verdict still names the default.
+        let cheap = cost(0, 0, 0);
+        let dear = cost(10, 10, 1);
+        let options = [(draft(0), dear), (draft(1), cheap)];
+        let verdict = reg
+            .decide(pooled(1), DecisionPoint::Speculation, &options)
+            .unwrap();
+        assert_eq!(verdict.chosen(), 0);
+        assert_eq!(verdict.proposed(), Some(1));
+        assert_eq!(verdict.mode(), Mode::Shadow);
     }
 }

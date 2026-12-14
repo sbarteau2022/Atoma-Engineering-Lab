@@ -1,6 +1,6 @@
-//! One run, four logs, one manifest; and the check that they agree.
+//! One run, five logs, one manifest; and the check that they agree.
 //!
-//! A run directory holds five files:
+//! A run directory holds six files:
 //!
 //! | File | Content | Head |
 //! |---|---|---|
@@ -8,20 +8,24 @@
 //! | `decisions.log` | the scheduler's decision log (`om_sched::DecisionLog`) | [`RunHeads::decision`] |
 //! | `core.log` | the persistent core's step and request receipts (`om_core::CoreLog`) | [`RunHeads::core`] |
 //! | `regulator.log` | the regulator's receipts (`om_regulator::RegulatorLog`) | [`RunHeads::regulator`] |
+//! | `forward.log` | the forward-pass option set, its count, and both answers ([`crate::record::ForwardLog`]) | [`RunHeads::forward`] |
 //! | `manifest.bin` | [`RunManifest`], below | its own digest |
 //!
 //! # The manifest's encoding
 //!
-//! Integers are little endian.
+//! Integers are little endian. Version 2 adds the forward log. A version-1
+//! manifest is refused by name.
 //!
 //! ```text
-//! manifest = "om-drive-run-manifest" (21 bytes)  version:u16 (=1)
+//! manifest = "om-drive-run-manifest" (21 bytes)  version:u16 (=2)
 //!            input_head:32  decision_head:32  core_head:32  regulator_head:32
+//!            forward_head:32
 //!            identity_digest:32
 //!            sched_policy_digest:32  regulator_policy_digest:32
 //!            regulator_mode:u8 (1 off, 2 shadow, 3 acting)
 //!            ms_per_tick:u32
 //!            inputs:u64  decisions:u64  core_entries:u64  regulator_receipts:u64
+//!            forward_records:u64
 //!            digest:32
 //! digest   = SHA-256( "om-drive-run-manifest-digest-v1" 0x00 || every byte before it )
 //! ```
@@ -61,6 +65,7 @@
 use crate::config::{DriveConfig, EngineSpec};
 use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
 use crate::policy::{refuse, RegSide};
+use crate::record::ForwardLog;
 use om_core::replay::compare;
 use om_core::CoreLog;
 use om_ir::harness::Digest32;
@@ -76,22 +81,24 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST_MAGIC: &[u8; 21] = b"om-drive-run-manifest";
-pub const MANIFEST_VERSION: u16 = 1;
+pub const MANIFEST_VERSION: u16 = 2;
 const MANIFEST_DIGEST_DOMAIN: &[u8] = b"om-drive-run-manifest-digest-v1";
 
 pub const FILE_INPUTS: &str = "inputs.log";
 pub const FILE_DECISIONS: &str = "decisions.log";
 pub const FILE_CORE: &str = "core.log";
 pub const FILE_REGULATOR: &str = "regulator.log";
+pub const FILE_FORWARD: &str = "forward.log";
 pub const FILE_MANIFEST: &str = "manifest.bin";
 
-/// The head of each of the run's four logs.
+/// The head of each of the run's logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunHeads {
     pub input: Digest32,
     pub decision: Digest32,
     pub core: Digest32,
     pub regulator: Digest32,
+    pub forward: Digest32,
 }
 
 /// How many records each log holds.
@@ -101,6 +108,7 @@ pub struct RunCounts {
     pub decisions: u64,
     pub core_entries: u64,
     pub regulator_receipts: u64,
+    pub forward_records: u64,
 }
 
 /// What binds the four logs of a run together.
@@ -146,7 +154,7 @@ fn manifest_digest(body: &[u8]) -> Digest32 {
 }
 
 /// Bytes before the digest.
-const BODY_LEN: usize = 21 + 2 + 7 * 32 + 1 + 4 + 4 * 8;
+const BODY_LEN: usize = 21 + 2 + 8 * 32 + 1 + 4 + 5 * 8;
 /// The whole encoding.
 pub const MANIFEST_LEN: usize = BODY_LEN + 32;
 
@@ -161,6 +169,7 @@ impl RunManifest {
             self.heads.decision,
             self.heads.core,
             self.heads.regulator,
+            self.heads.forward,
             self.identity,
             self.sched_policy,
             self.regulator_policy,
@@ -174,6 +183,7 @@ impl RunManifest {
             self.counts.decisions,
             self.counts.core_entries,
             self.counts.regulator_receipts,
+            self.counts.forward_records,
         ] {
             out.extend_from_slice(&n.to_le_bytes());
         }
@@ -240,7 +250,7 @@ impl RunManifest {
             d.copy_from_slice(&bytes[at..at + 32]);
             Digest32(d)
         };
-        let mut at = 23 + 7 * 32;
+        let mut at = 23 + 8 * 32;
         let mode = mode_of(bytes[at]).ok_or_else(|| {
             refuse(
                 site,
@@ -255,7 +265,7 @@ impl RunManifest {
                 .map_err(|_| refuse(site, "ms_per_tick", ""))?,
         );
         at += 4;
-        let mut n = [0u64; 4];
+        let mut n = [0u64; 5];
         for slot in &mut n {
             *slot = u64::from_le_bytes(
                 bytes[at..at + 8]
@@ -270,10 +280,11 @@ impl RunManifest {
                 decision: digest_at(1),
                 core: digest_at(2),
                 regulator: digest_at(3),
+                forward: digest_at(4),
             },
-            identity: digest_at(4),
-            sched_policy: digest_at(5),
-            regulator_policy: digest_at(6),
+            identity: digest_at(5),
+            sched_policy: digest_at(6),
+            regulator_policy: digest_at(7),
             regulator_mode: mode,
             ms_per_tick,
             counts: RunCounts {
@@ -281,6 +292,7 @@ impl RunManifest {
                 decisions: n[1],
                 core_entries: n[2],
                 regulator_receipts: n[3],
+                forward_records: n[4],
             },
         })
     }
@@ -293,8 +305,8 @@ pub struct RunRecord {
     pub manifest: RunManifest,
     /// The manifest's digest, which [`verify_run`] wants.
     pub digest: Digest32,
-    /// Bytes of each file: inputs, decisions, core, regulator, manifest.
-    pub bytes: [u64; 5],
+    /// Bytes of each file: inputs, decisions, core, regulator, forward, manifest.
+    pub bytes: [u64; 6],
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
@@ -326,12 +338,14 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
     let inputs = logs.inputs.encode();
     let decisions = logs.decisions.encode();
     let regulator = logs.regulator.encode();
+    let forward = logs.forward.encode();
     let manifest = RunManifest {
         heads: RunHeads {
             input: logs.inputs.head(),
             decision: logs.decisions.head(),
             core: logs.core.head(),
             regulator: logs.regulator.head(),
+            forward: logs.forward.head(),
         },
         identity: logs.core.identity().digest(),
         sched_policy: logs.sched_policy,
@@ -343,6 +357,7 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
             decisions: logs.decisions.len() as u64,
             core_entries: logs.core.entries().len() as u64,
             regulator_receipts: logs.regulator.receipts().len() as u64,
+            forward_records: logs.forward.len() as u64,
         },
     };
     write_new(&dir.join(FILE_INPUTS), &inputs)?;
@@ -356,6 +371,7 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
         ));
     }
     write_new(&dir.join(FILE_REGULATOR), &regulator)?;
+    write_new(&dir.join(FILE_FORWARD), &forward)?;
     let encoded = manifest.encode();
     write_new(&dir.join(FILE_MANIFEST), &encoded)?;
     let core_len = fs::metadata(dir.join(FILE_CORE))
@@ -376,6 +392,7 @@ pub(crate) fn write_run(logs: Logs, ms_per_tick: u32, dir: &Path) -> Result<RunR
             decisions.len() as u64,
             core_len,
             regulator.len() as u64,
+            forward.len() as u64,
             encoded.len() as u64,
         ],
     })
@@ -394,6 +411,7 @@ pub struct Verified {
     pub decisions: usize,
     pub core_entries: usize,
     pub regulator_receipts: usize,
+    pub forward_records: usize,
 }
 
 fn named(file: &str, e: OmError) -> OmError {
@@ -454,6 +472,19 @@ pub fn verify_run(
     let reg_log =
         RegulatorLog::decode_verified(&read(dir, FILE_REGULATOR)?, manifest.heads.regulator)
             .map_err(|e| named(FILE_REGULATOR, e))?;
+    let forward = ForwardLog::decode_verified(&read(dir, FILE_FORWARD)?, manifest.heads.forward)
+        .map_err(|e| named(FILE_FORWARD, e))?;
+    if forward.mode() != manifest.regulator_mode {
+        return Err(refuse(
+            "drive.verify",
+            "the forward log's mode is not the manifest's",
+            format!(
+                "file={FILE_FORWARD}, offset=18, log={:?}, manifest={:?}",
+                forward.mode(),
+                manifest.regulator_mode
+            ),
+        ));
+    }
 
     for (file, what, found, held) in [
         (
@@ -493,6 +524,7 @@ pub fn verify_run(
         decisions: decisions.len() as u64,
         core_entries: recorded.entries().len() as u64,
         regulator_receipts: reg_log.receipts().len() as u64,
+        forward_records: forward.len() as u64,
     };
     if counts != manifest.counts {
         return Err(refuse(
@@ -708,6 +740,9 @@ pub fn verify_run(
         }
     }
     om_regulator::replay(&reg_log).map_err(|e| named(FILE_REGULATOR, e))?;
+    // The forward-pass record. Field by field, so a forged digest or answer
+    // is named rather than reported as a different file.
+    check_forward(pipe.forward_log(), &forward)?;
     // The persistent core's log.
     let report = compare(&recorded, pipe.core_log()).map_err(|e| named(FILE_CORE, e))?;
     if let Some(d) = report.first_difference {
@@ -725,5 +760,102 @@ pub fn verify_run(
         decisions: decisions.len(),
         core_entries: recorded.entries().len(),
         regulator_receipts: reg_log.receipts().len(),
+        forward_records: forward.len(),
     })
+}
+
+fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmError> {
+    if replayed.mode() != logged.mode() {
+        return Err(refuse(
+            "drive.verify",
+            "the forward log's mode is not the manifest's",
+            format!(
+                "file={FILE_FORWARD}, offset=18, log={:?}, replayed={:?}",
+                logged.mode(),
+                replayed.mode()
+            ),
+        ));
+    }
+    let ours = replayed.records();
+    let theirs = logged.records();
+    if ours.len() != theirs.len() {
+        return Err(refuse(
+            "drive.verify",
+            "the forward log holds other records than the replay wrote",
+            format!(
+                "file={FILE_FORWARD}, logged={}, replayed={}",
+                theirs.len(),
+                ours.len()
+            ),
+        ));
+    }
+    for (i, (a, b)) in ours.iter().zip(theirs.iter()).enumerate() {
+        let at = |what: &str, detail: String| {
+            refuse(
+                "drive.verify",
+                what,
+                format!("file={FILE_FORWARD}, receipt={i}, {detail}"),
+            )
+        };
+        if a.plan_id != b.plan_id || a.seq_id != b.seq_id {
+            return Err(at(
+                "a forward record is for another step",
+                format!(
+                    "logged=({}, {}), replayed=({}, {})",
+                    b.plan_id, b.seq_id, a.plan_id, a.seq_id
+                ),
+            ));
+        }
+        if a.enumerated != b.enumerated {
+            return Err(at(
+                "a forward record's enumeration does not reproduce",
+                format!("logged={}, replayed={}", b.enumerated, a.enumerated),
+            ));
+        }
+        if a.option_count != b.option_count {
+            return Err(at(
+                "an option count does not reproduce",
+                format!("logged={}, replayed={}", b.option_count, a.option_count),
+            ));
+        }
+        if a.option_digest != b.option_digest {
+            return Err(at(
+                "an option digest does not reproduce",
+                format!("logged={}, replayed={}", b.option_digest, a.option_digest),
+            ));
+        }
+        if a.regulator_answer != b.regulator_answer {
+            return Err(at(
+                "a regulator answer does not reproduce",
+                format!(
+                    "logged={:?}, replayed={:?}",
+                    b.regulator_answer, a.regulator_answer
+                ),
+            ));
+        }
+        if a.taken_answer != b.taken_answer {
+            return Err(at(
+                "a taken answer does not reproduce",
+                format!("logged={:?}, replayed={:?}", b.taken_answer, a.taken_answer),
+            ));
+        }
+        if a.hole != b.hole {
+            return Err(at(
+                "a forward record's hole does not reproduce",
+                format!("logged={:?}, replayed={:?}", b.hole, a.hole),
+            ));
+        }
+    }
+    if replayed.encode() != logged.encode() {
+        return Err(refuse(
+            "drive.verify",
+            "the replayed forward log is not the logged one",
+            format!(
+                "file={FILE_FORWARD}, logged={}, replayed={}",
+                logged.len(),
+                replayed.len()
+            ),
+        ));
+    }
+    Ok(())
 }
