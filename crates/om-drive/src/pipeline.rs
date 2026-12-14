@@ -11,12 +11,13 @@
 use crate::config::{DriveConfig, EngineSpec};
 use crate::map;
 use crate::policy::{
-    refuse, refused_enumeration, speculation_choice, Knowledge, RegSide, RegulatedPolicy, Shared,
+    prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
+    RegulatedPolicy, Shared,
 };
 use crate::record::{ForwardLog, ForwardRecord, PreRead, Recorder};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
-use om_intel::kernels::{needs, Machine, Registry};
+use om_intel::kernels::{needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
 use om_ir::core::{Fact, LayerGeometry, PairLayout, PositionGeometry};
@@ -215,6 +216,17 @@ impl Pipeline {
         identity: Identity,
         reg: RegSide,
     ) -> Result<Pipeline, OmError> {
+        let env = ForwardEnv::shipped()?;
+        Pipeline::open_with(cfg, engine, identity, reg, &env)
+    }
+
+    pub fn open_with(
+        cfg: &DriveConfig,
+        engine: Engine,
+        identity: Identity,
+        reg: RegSide,
+        env: &ForwardEnv,
+    ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
         let mut engine = engine;
         let pages: Vec<PageRef> = engine
@@ -234,7 +246,7 @@ impl Pipeline {
             })
             .collect();
         let mode = reg.mode();
-        let prep = forward_prep(&identity)?;
+        let prep = forward_prep(&identity, env);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
             know: Knowledge::new(),
@@ -430,25 +442,33 @@ impl Pipeline {
         let page_tokens = self.page_tokens;
         let mut out = Vec::with_capacity(plan.seqs().len());
         for index in 0..plan.seqs().len() {
-            let seq_id = plan.seqs()[index].seq_id;
-            let context = plan.seqs()[index].context_len;
-            let choice = match self.enumerate(plan, index)? {
-                EnumOutcome::Refused { hole } => refused_enumeration(hole),
-                EnumOutcome::Offered { actions } => {
-                    let mut shared = self.shared.borrow_mut();
-                    let crate::policy::Shared { reg, know, .. } = &mut *shared;
-                    speculation_choice(mode, reg, know, seq_id, context, page_tokens, &actions)?
+            let seq = &plan.seqs()[index];
+            let seq_id = seq.seq_id;
+            let context = seq.context_len;
+            let is_decode = self.rec.is_decode_step(seq_id, context, seq.query_len)?;
+            let choice = if !is_decode {
+                prefill_choice()
+            } else {
+                match self.enumerate(plan, index)? {
+                    EnumOutcome::Refused { hole, cause } => refused_enumeration(hole, cause),
+                    EnumOutcome::Offered { actions } => {
+                        let mut shared = self.shared.borrow_mut();
+                        let crate::policy::Shared { reg, know, .. } = &mut *shared;
+                        speculation_choice(mode, reg, know, seq_id, context, page_tokens, &actions)?
+                    }
                 }
             };
             out.push(ForwardRecord {
                 plan_id: plan.plan_id(),
                 seq_id,
+                class: choice.class,
                 enumerated: choice.enumerated,
                 option_count: choice.option_count,
                 option_digest: choice.option_digest,
                 regulator_answer: choice.regulator_answer,
                 taken_answer: choice.taken_answer,
                 hole: choice.hole,
+                cause: choice.cause,
             });
         }
         Ok(out)
@@ -457,17 +477,37 @@ impl Pipeline {
     /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
     /// reference oracle, and serving has no throughput kernel.
     fn enumerate(&self, plan: &StepPlan, index: usize) -> Result<EnumOutcome, OmError> {
-        let Some(substrate) = &self.prep.substrate else {
-            return Ok(EnumOutcome::Refused { hole: None });
+        let substrate = match &self.prep.substrate {
+            Ok(s) => s,
+            Err(e) => {
+                return Ok(EnumOutcome::Refused {
+                    hole: hole_of(e),
+                    cause: e.to_string(),
+                })
+            }
+        };
+        let accelerator = match &self.prep.accelerator {
+            Ok(a) => a.as_ref(),
+            Err(e) => {
+                return Ok(EnumOutcome::Refused {
+                    hole: hole_of(e),
+                    cause: e.to_string(),
+                })
+            }
         };
         let needs = match &self.prep.needs {
             Ok(list) => list.as_slice(),
-            Err(hole) => return Ok(EnumOutcome::Refused { hole: *hole }),
+            Err((hole, cause)) => {
+                return Ok(EnumOutcome::Refused {
+                    hole: *hole,
+                    cause: cause.clone(),
+                })
+            }
         };
         let pass = pass_of(plan, index)?;
         let machine = Machine {
             substrate,
-            accelerator: self.prep.accelerator.as_ref(),
+            accelerator,
         };
         match speculation_options(
             &self.prep.registry,
@@ -481,6 +521,7 @@ impl Pipeline {
             }),
             Err(refusal) => Ok(EnumOutcome::Refused {
                 hole: refusal.hole(),
+                cause: refusal.to_string(),
             }),
         }
     }
@@ -732,44 +773,88 @@ pub(crate) struct Logs {
     pub sched_policy: om_ir::harness::Digest32,
 }
 
-/// What the shipped registry can be asked with for this run. A missing
-/// substrate or a model whose needs cannot be read is not a guessed
-/// machine: the enumerator is not called, and the step records a refusal.
+/// Result of deriving or supplying a model's kernel needs: either the list
+/// of operations or `(hole, cause)` explaining why they could not be read.
+pub type ForwardNeeds = Result<Vec<Need>, (Option<HoleId>, String)>;
+
+/// What the forward-pass enumerator reads about the machine, the kernel
+/// registry and (optionally) the model's needs. [`ForwardEnv::shipped`]
+/// reads the real probes (`om_engine_sys::describe`,
+/// `om_engine_sys::describe_accelerator`), `Registry::shipped()`, and derives
+/// `needs` from the run's `Identity`.
+#[derive(Clone, Debug)]
+pub struct ForwardEnv {
+    pub registry: Registry<'static>,
+    pub substrate: Result<Substrate, OmError>,
+    pub accelerator: Result<Option<Accelerator>, OmError>,
+    /// `None` derives `needs` from `Identity` (`model_facts` then
+    /// `needs`); `Some` supplies the needs or refusal `(hole, cause)` directly.
+    pub needs: Option<ForwardNeeds>,
+}
+
+impl ForwardEnv {
+    /// Probes the current machine and loads the shipped kernel registry.
+    /// Any failure of `describe` or `describe_accelerator` (including
+    /// `H-ACCEL-01` when no accelerator probe exists) is preserved and
+    /// written into the forward record with its cause rather than converted
+    /// to `None`.
+    pub fn shipped() -> Result<Self, OmError> {
+        let registry = Registry::shipped().map_err(|e| {
+            refuse(
+                "drive.open",
+                "the shipped kernel registry is not accepted",
+                e,
+            )
+        })?;
+        Ok(Self {
+            registry,
+            substrate: om_engine_sys::describe(),
+            accelerator: om_engine_sys::describe_accelerator(),
+            needs: None,
+        })
+    }
+}
+
+/// What the forward enumerator was prepared with for one run. Failures of
+/// `describe`, `describe_accelerator` or `model_facts` stay as `Err` with
+/// their cause so each decode record reports why enumeration could not run;
+/// "not looked" (`H-ACCEL-01`) is never collapsed into "none".
 struct ForwardPrep {
     registry: Registry<'static>,
-    substrate: Option<Substrate>,
-    accelerator: Option<Accelerator>,
-    needs: Result<Vec<om_intel::kernels::Need>, Option<HoleId>>,
+    substrate: Result<Substrate, OmError>,
+    accelerator: Result<Option<Accelerator>, OmError>,
+    needs: ForwardNeeds,
 }
 
 enum EnumOutcome {
     Offered { actions: Vec<PlanAction> },
-    Refused { hole: Option<HoleId> },
+    Refused { hole: Option<HoleId>, cause: String },
 }
 
-fn forward_prep(identity: &Identity) -> Result<ForwardPrep, OmError> {
-    let registry = Registry::shipped().map_err(|e| {
-        refuse(
-            "drive.open",
-            "the shipped kernel registry is not accepted",
-            e,
-        )
-    })?;
-    let substrate = om_engine_sys::describe().ok();
-    let accelerator = om_engine_sys::describe_accelerator().ok().flatten();
-    let needs = match model_facts(identity) {
-        Ok(facts) => match needs(&facts) {
-            Ok(list) => Ok(list),
-            Err(refusal) => Err(refusal.hole()),
+fn hole_of(e: &OmError) -> Option<HoleId> {
+    match e {
+        OmError::Hole { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+fn forward_prep(identity: &Identity, env: &ForwardEnv) -> ForwardPrep {
+    let needs = match &env.needs {
+        Some(supplied) => supplied.clone(),
+        None => match model_facts(identity) {
+            Ok(facts) => match needs(&facts) {
+                Ok(list) => Ok(list),
+                Err(refusal) => Err((refusal.hole(), refusal.to_string())),
+            },
+            Err(e) => Err((hole_of(&e), e.to_string())),
         },
-        Err(_) => Err(None),
     };
-    Ok(ForwardPrep {
-        registry,
-        substrate,
-        accelerator,
+    ForwardPrep {
+        registry: env.registry,
+        substrate: env.substrate.clone(),
+        accelerator: env.accelerator.clone(),
         needs,
-    })
+    }
 }
 
 fn bits_fact(fact: Fact<u32>) -> Fact<F32Bits> {

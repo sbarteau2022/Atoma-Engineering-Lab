@@ -249,6 +249,36 @@ impl Recorder {
         self.live.get(&id).and_then(|l| l.open.as_ref())
     }
 
+    /// Whether the step starting at `context_len` with `query_len` rows for
+    /// `seq_id` is a decode step (`Phase::Decode`, i.e. at or past the open
+    /// attempt's prompt length and a single query row) rather than a prefill
+    /// step.
+    pub(crate) fn is_decode_step(
+        &self,
+        seq_id: u64,
+        context_len: u32,
+        query_len: u32,
+    ) -> Result<bool, OmError> {
+        let o = self.open_of(seq_id).ok_or_else(|| {
+            refuse(
+                "drive.forward",
+                "a step for a request with no open attempt",
+                format!("request={seq_id}"),
+            )
+        })?;
+        if context_len < o.prompt_len {
+            return Ok(false);
+        }
+        if query_len != 1 {
+            return Err(refuse(
+                "drive.forward",
+                "a decode step has other than one query token",
+                format!("request={seq_id}, query_len={query_len}"),
+            ));
+        }
+        Ok(true)
+    }
+
     /// Records the step receipts of a report, one per sequence the engine
     /// answered OK, in plan order. Returns the tokens the step produced as
     /// `(request, token)`.
@@ -470,32 +500,60 @@ impl Recorder {
 // --------------------------------------------------------------- forward log
 //
 // One record per sequence of a concluded step, when the regulator is not
-// Off. The option count is the enumerator's offered length, or 0 when it
-// refused: a refusal is not stored as one option. A count of one stores the
-// digest and leaves both answers absent, so the record does not say an
-// index was chosen. Shadow with two or more options stores the regulator's
-// proposal and the default the verdict took. The plan is not in this log.
+// Off. A prefill step is recorded as `Prefill` and is never enumerated as a
+// decode step. A refusal of `describe`, the accelerator probe (including
+// `H-ACCEL-01` when no probe exists — "not looked" is not "none"), the
+// model facts, or `speculation_options` is recorded as `Refused` with its
+// cause (and hole when one applies). An offered set of fewer than two
+// options is `NoChoice`; one larger than `MAX_OPTIONS` (e.g. 17: 16 drafts
+// and the default) is `TooManyToAsk` with its count and digest; 2..=16
+// options is `Ask` with the regulator's proposal and the default taken by
+// Shadow. The plan is not in this log.
 
 /// File magic of the forward log.
 pub const FORWARD_MAGIC: &[u8; 16] = b"om-drive-forward";
-/// Encoding version of the forward log.
-pub const FORWARD_VERSION: u16 = 1;
+/// Encoding version of the forward log. Version 1 is refused by name.
+pub const FORWARD_VERSION: u16 = 2;
 
 const STEP_MAGIC: &[u8; 21] = b"om-drive-forward-step";
-const STEP_VERSION: u16 = 1;
+const STEP_VERSION: u16 = 2;
 const HEADER_LEN: usize = 16 + 2 + 1;
-// magic, version, seq, prev, plan, seq id, enumerated, count, digest,
-// regulator tag and index, taken tag and index, hole tag and id.
-const BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 32 + 2 + 2 + 2;
+// magic(21), version(2), seq(8), prev(32), plan(8), seq_id(8), class(1),
+// enumerated(1), count(1), digest(32), regulator_answer(2), taken_answer(2),
+// hole(2), cause_tag(1).
+const FIXED_BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 1 + 32 + 2 + 2 + 2 + 1;
+const MAX_CAUSE_BYTES: usize = 16_384;
+
+/// What a forward-pass record states for one sequence of one step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForwardRecordClass {
+    /// A prefill step (`context_len < prompt_len`): not enumerated as a
+    /// decode step.
+    Prefill,
+    /// A failure of `describe`, the accelerator probe, `model_facts`/`needs`,
+    /// or `speculation_options`: `option_count` is 0, `option_digest` is
+    /// zero, and `cause` holds the error text.
+    Refused,
+    /// Fewer than two options (`option_count < 2`): not a choice, both
+    /// answers stay absent.
+    NoChoice,
+    /// More than `MAX_OPTIONS` options (e.g. 17: 16 drafts and the
+    /// default): recorded with its count and digest, not handed to
+    /// `Decision`, both answers absent.
+    TooManyToAsk,
+    /// Two to `MAX_OPTIONS` options: eligible to consult the regulator in
+    /// `Shadow` (and refused in `Acting`).
+    Ask,
+}
 
 /// One sequence of one step, as the forward log stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForwardRecord {
     pub plan_id: u64,
     pub seq_id: u64,
-    /// `false`: the enumerator refused. `option_count` is 0 and
-    /// `option_digest` is zero, meaning there is no set, not that the set
-    /// was empty.
+    pub class: ForwardRecordClass,
+    /// `true` when `speculation_options` offered a set; `false` for
+    /// `Prefill` and `Refused`.
     pub enumerated: bool,
     pub option_count: u8,
     pub option_digest: Digest32,
@@ -505,6 +563,10 @@ pub struct ForwardRecord {
     /// it is the default index Shadow took, not an option that was run.
     pub taken_answer: Option<u8>,
     pub hole: Option<HoleId>,
+    /// Present when `class == ForwardRecordClass::Refused`: the error or
+    /// refusal text from `describe`, `describe_accelerator`, `model_facts`,
+    /// `needs`, or `speculation_options`.
+    pub cause: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -575,6 +637,27 @@ fn hole_of(tag: u8) -> Option<HoleId> {
     }
 }
 
+fn class_tag(c: ForwardRecordClass) -> u8 {
+    match c {
+        ForwardRecordClass::Prefill => 1,
+        ForwardRecordClass::Refused => 2,
+        ForwardRecordClass::NoChoice => 3,
+        ForwardRecordClass::TooManyToAsk => 4,
+        ForwardRecordClass::Ask => 5,
+    }
+}
+
+fn class_of(tag: u8) -> Option<ForwardRecordClass> {
+    match tag {
+        1 => Some(ForwardRecordClass::Prefill),
+        2 => Some(ForwardRecordClass::Refused),
+        3 => Some(ForwardRecordClass::NoChoice),
+        4 => Some(ForwardRecordClass::TooManyToAsk),
+        5 => Some(ForwardRecordClass::Ask),
+        _ => None,
+    }
+}
+
 fn put_opt(out: &mut Vec<u8>, value: Option<u8>) {
     match value {
         None => out.extend_from_slice(&[0x01, 0]),
@@ -589,21 +672,43 @@ fn put_hole(out: &mut Vec<u8>, hole: Option<HoleId>) {
     }
 }
 
+fn put_cause(out: &mut Vec<u8>, cause: Option<&str>) {
+    match cause {
+        None => out.push(0x01),
+        Some(s) => {
+            let bytes = if s.len() <= MAX_CAUSE_BYTES {
+                s.as_bytes()
+            } else {
+                let mut end = MAX_CAUSE_BYTES;
+                while end > 0 && !s.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &s.as_bytes()[..end]
+            };
+            out.push(0x02);
+            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+    }
+}
+
 fn encode_body(seq: u64, prev: Digest32, record: &ForwardRecord) -> Vec<u8> {
-    let mut out = Vec::with_capacity(BODY_LEN);
+    let extra = record.cause.as_ref().map_or(0, |s| 4 + s.len());
+    let mut out = Vec::with_capacity(FIXED_BODY_LEN + extra);
     out.extend_from_slice(STEP_MAGIC);
     out.extend_from_slice(&STEP_VERSION.to_le_bytes());
     out.extend_from_slice(&seq.to_le_bytes());
     out.extend_from_slice(&prev.0);
     out.extend_from_slice(&record.plan_id.to_le_bytes());
     out.extend_from_slice(&record.seq_id.to_le_bytes());
+    out.push(class_tag(record.class));
     out.push(if record.enumerated { 0x02 } else { 0x01 });
     out.push(record.option_count);
     out.extend_from_slice(&record.option_digest.0);
     put_opt(&mut out, record.regulator_answer);
     put_opt(&mut out, record.taken_answer);
     put_hole(&mut out, record.hole);
-    debug_assert_eq!(out.len(), BODY_LEN);
+    put_cause(&mut out, record.cause.as_deref());
     out
 }
 
@@ -621,57 +726,130 @@ fn take_u64(body: &[u8], at: usize) -> Result<u64, OmError> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn decode_body(body: &[u8], offset: usize) -> Result<(u64, Digest32, ForwardRecord), OmError> {
+fn decode_body(
+    slice: &[u8],
+    offset: usize,
+) -> Result<(usize, u64, Digest32, ForwardRecord), OmError> {
     let site = "drive.forward";
-    if body.len() != BODY_LEN || &body[..21] != STEP_MAGIC {
+    if slice.len() < FIXED_BODY_LEN {
+        return Err(refuse(
+            site,
+            "a forward record is shorter than its fixed fields",
+            format!("offset={offset}, remaining={}", slice.len()),
+        ));
+    }
+    if &slice[..21] != STEP_MAGIC {
         return Err(refuse(
             site,
             "a record is not a forward step",
             format!("offset={offset}"),
         ));
     }
-    let version = u16::from_le_bytes([body[21], body[22]]);
+    let version = u16::from_le_bytes([slice[21], slice[22]]);
     if version != STEP_VERSION {
         return Err(refuse(
             site,
             "a forward step is another version",
-            format!("offset={offset}, version={version}"),
+            format!("offset={}, version={version}", offset + 21),
         ));
     }
-    let seq = take_u64(body, 23)?;
+    let seq = take_u64(slice, 23)?;
     let mut prev = [0u8; 32];
-    prev.copy_from_slice(&body[31..63]);
-    let plan_id = take_u64(body, 63)?;
-    let seq_id = take_u64(body, 71)?;
-    let enumerated = match body[79] {
+    prev.copy_from_slice(&slice[31..63]);
+    let plan_id = take_u64(slice, 63)?;
+    let seq_id = take_u64(slice, 71)?;
+    let class = class_of(slice[79]).ok_or_else(|| {
+        refuse(
+            site,
+            "the forward class is not a class",
+            format!("offset={}, tag={}", offset + 79, slice[79]),
+        )
+    })?;
+    let enumerated = match slice[80] {
         0x01 => false,
         0x02 => true,
         tag => {
             return Err(refuse(
                 site,
                 "the enumerated flag is not a flag",
-                format!("offset={}, tag={tag}", offset + 79),
+                format!("offset={}, tag={tag}", offset + 80),
             ));
         }
     };
-    let option_count = body[80];
+    let option_count = slice[81];
     let mut option_digest = [0u8; 32];
-    option_digest.copy_from_slice(&body[81..113]);
-    let regulator_answer = read_opt(body, offset, 113)?;
-    let taken_answer = read_opt(body, offset, 115)?;
-    let hole = read_hole(body, offset, 117)?;
+    option_digest.copy_from_slice(&slice[82..114]);
+    let regulator_answer = read_opt(slice, offset, 114)?;
+    let taken_answer = read_opt(slice, offset, 116)?;
+    let hole = read_hole(slice, offset, 118)?;
+    let (consumed, cause) = match slice[120] {
+        0x01 => (FIXED_BODY_LEN, None),
+        0x02 => {
+            let len_bytes: [u8; 4] = slice
+                .get(FIXED_BODY_LEN..FIXED_BODY_LEN + 4)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    refuse(
+                        site,
+                        "a forward record ended inside its cause length",
+                        format!("offset={}", offset + FIXED_BODY_LEN),
+                    )
+                })?;
+            let cause_len = u32::from_le_bytes(len_bytes) as usize;
+            if cause_len > MAX_CAUSE_BYTES {
+                return Err(refuse(
+                    site,
+                    "a forward record cause exceeds the maximum length",
+                    format!("offset={}, length={cause_len}", offset + FIXED_BODY_LEN),
+                ));
+            }
+            let text_at = FIXED_BODY_LEN + 4;
+            let text_end = text_at.checked_add(cause_len).ok_or_else(|| {
+                refuse(
+                    site,
+                    "a forward record cause length overflows",
+                    format!("offset={}", offset + FIXED_BODY_LEN),
+                )
+            })?;
+            let text_bytes = slice.get(text_at..text_end).ok_or_else(|| {
+                refuse(
+                    site,
+                    "a forward record ended inside its cause",
+                    format!("offset={}", offset + text_at),
+                )
+            })?;
+            let text = std::str::from_utf8(text_bytes).map_err(|_| {
+                refuse(
+                    site,
+                    "a forward record cause is not valid UTF-8",
+                    format!("offset={}", offset + text_at),
+                )
+            })?;
+            (text_end, Some(text.to_string()))
+        }
+        tag => {
+            return Err(refuse(
+                site,
+                "the cause flag is not a flag",
+                format!("offset={}, tag={tag}", offset + 120),
+            ));
+        }
+    };
     Ok((
+        consumed,
         seq,
         Digest32(prev),
         ForwardRecord {
             plan_id,
             seq_id,
+            class,
             enumerated,
             option_count,
             option_digest: Digest32(option_digest),
             regulator_answer,
             taken_answer,
             hole,
+            cause,
         },
     ))
 }
@@ -764,7 +942,7 @@ impl ForwardLog {
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (BODY_LEN + 32));
+        let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
         out.extend_from_slice(FORWARD_MAGIC);
         out.extend_from_slice(&FORWARD_VERSION.to_le_bytes());
         out.push(mode_tag(self.mode));
@@ -809,21 +987,23 @@ impl ForwardLog {
                 format!("offset=18, tag={}", bytes[18]),
             )
         })?;
-        if !(bytes.len() - HEADER_LEN).is_multiple_of(BODY_LEN + 32) {
-            return Err(refuse(
-                site,
-                "the forward log's length is not a whole number of records",
-                format!("offset={HEADER_LEN}, length={}", bytes.len()),
-            ));
-        }
         let mut log = ForwardLog::new(mode);
         let mut at = HEADER_LEN;
         while at < bytes.len() {
             let frame_at = at;
-            let body = &bytes[at..at + BODY_LEN];
-            at += BODY_LEN;
-            let mut stored = [0u8; 32];
-            stored.copy_from_slice(&bytes[at..at + 32]);
+            let (consumed, seq, prev, record) = decode_body(&bytes[at..], frame_at)?;
+            let body = &bytes[at..at + consumed];
+            at += consumed;
+            let stored: [u8; 32] = bytes
+                .get(at..at + 32)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| {
+                    refuse(
+                        site,
+                        "the forward log ended before a record's digest",
+                        format!("offset={at}"),
+                    )
+                })?;
             at += 32;
             let digest = sha256(body);
             if digest.0 != stored {
@@ -837,7 +1017,6 @@ impl ForwardLog {
                     ),
                 ));
             }
-            let (seq, prev, record) = decode_body(body, frame_at)?;
             if seq != log.len() as u64 || prev != log.head() {
                 return Err(refuse(
                     site,

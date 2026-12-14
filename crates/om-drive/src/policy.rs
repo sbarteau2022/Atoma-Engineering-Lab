@@ -43,16 +43,32 @@
 //!
 //! # Speculation
 //!
-//! How far to speculate is not a method of [`om_sched::Policy`]. At each
-//! concluded step the driver asks
+//! How far to speculate is not a method of [`om_sched::Policy`]. Prefill
+//! steps are not enumerated as decode steps (`ForwardRecordClass::Prefill`).
+//! At each decode step the driver asks
 //! [`om_intel::speculation::speculation_options`]. Off writes no record. A
-//! refusal is stored as a count of zero, not as one option. One offered
-//! option is stored by count with both answers absent, so it is not a
-//! choice. Shadow, once a measurement exists and the set has two or more
-//! options, hands them to the regulator as a [`Decision`], records the
-//! proposal beside the default index, and does not change the plan. Acting
-//! with two or more options is refused before the engine runs.
+//! failure of `describe`, the accelerator probe (including `H-ACCEL-01`
+//! when no probe exists: "not looked" is not recorded as "none"), the
+//! model facts, or `speculation_options` is recorded as
+//! `ForwardRecordClass::Refused` with its cause (and hole when one applies),
+//! count zero, and a zero digest. One offered option is
+//! [`ForwardClass::NoChoice`] (`count` 1, both answers absent). A set larger
+//! than `MAX_OPTIONS` (such as 17: 16 drafts and the default) is
+//! [`ForwardClass::TooManyToAsk`] with its count and digest and absent
+//! answers, not `NoChoice`. Shadow, once a measurement exists and the set
+//! has `2..=MAX_OPTIONS` options, hands them to the regulator as a
+//! [`Decision`], records the proposal beside the default index, and does not
+//! change the plan. Acting with two or more options is refused before the
+//! engine runs.
+//!
+//! **No benefit term on drafts.** Each draft option `L` has cost `1 + L`
+//! expected query tokens, measured microseconds scaled by `1 + L`, pages
+//! beyond 1 row, and `predicted_error = 0`. Every draft's cost has no
+//! benefit term (no expected-acceptance or tokens-per-step gain term), so
+//! the regulator's answer equals the default (index `0`) until an
+//! acceptance term exists; do not invent that term here.
 
+use crate::record::ForwardRecordClass;
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
     Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, Verdict,
@@ -427,16 +443,22 @@ pub fn option_set_digest(actions: &[PlanAction]) -> Digest32 {
 pub enum ForwardClass {
     /// The regulator is off. The caller writes no decision.
     Off,
-    /// One option, or a set the decision type cannot hold. Not a choice:
-    /// both answers stay absent.
+    /// Fewer than two options (`count < 2`). Not a choice: both answers
+    /// stay absent.
     NoChoice { count: u8, digest: Digest32 },
-    /// Two or more options, in Shadow. The caller asks and records both
-    /// answers. The variant names none of them.
+    /// More than `MAX_OPTIONS` options (e.g. 17: 16 drafts and the default),
+    /// which `Decision` cannot hold. Recorded with its count and digest; both
+    /// answers stay absent.
+    TooManyToAsk { count: u8, digest: Digest32 },
+    /// Two to `MAX_OPTIONS` options, in Shadow. The caller asks and records
+    /// both answers. The variant names none of them.
     Ask { count: u8, digest: Digest32 },
 }
 
 /// Classifies an option set. Acting with two or more options is refused and
-/// the error names no option to run. A count of one is [`ForwardClass::NoChoice`].
+/// the error names no option to run. A count below two is
+/// [`ForwardClass::NoChoice`]; a count above `MAX_OPTIONS` is
+/// [`ForwardClass::TooManyToAsk`].
 pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardClass, OmError> {
     let count = u8::try_from(actions.len()).map_err(|_| {
         refuse(
@@ -456,8 +478,11 @@ pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardCla
         ));
     }
     let digest = option_set_digest(actions);
-    if actions.len() < 2 || actions.len() > MAX_OPTIONS {
+    if actions.len() < 2 {
         return Ok(ForwardClass::NoChoice { count, digest });
+    }
+    if actions.len() > MAX_OPTIONS {
+        return Ok(ForwardClass::TooManyToAsk { count, digest });
     }
     Ok(ForwardClass::Ask { count, digest })
 }
@@ -465,24 +490,43 @@ pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardCla
 /// What one sequence's forward step writes, aside from the plan and sequence
 /// ids. Absent answers are not a choice of index 0.
 pub(crate) struct SpeculationChoice {
+    pub class: ForwardRecordClass,
     pub enumerated: bool,
     pub option_count: u8,
     pub option_digest: Digest32,
     pub regulator_answer: Option<u8>,
     pub taken_answer: Option<u8>,
     pub hole: Option<om_ir::HoleId>,
+    pub cause: Option<String>,
 }
 
-/// The enumerator refused. Count 0 and a zero digest are absence, not an
-/// empty set and not one option.
-pub(crate) fn refused_enumeration(hole: Option<om_ir::HoleId>) -> SpeculationChoice {
+/// A prefill step: not enumerated as a decode step.
+pub(crate) fn prefill_choice() -> SpeculationChoice {
     SpeculationChoice {
+        class: ForwardRecordClass::Prefill,
+        enumerated: false,
+        option_count: 0,
+        option_digest: Digest32::ZERO,
+        regulator_answer: None,
+        taken_answer: None,
+        hole: None,
+        cause: None,
+    }
+}
+
+/// A probe, model-facts, or enumerator refusal. Count 0 and a zero digest
+/// are absence, not an empty set and not one option; `cause` carries the
+/// failure text.
+pub(crate) fn refused_enumeration(hole: Option<om_ir::HoleId>, cause: String) -> SpeculationChoice {
+    SpeculationChoice {
+        class: ForwardRecordClass::Refused,
         enumerated: false,
         option_count: 0,
         option_digest: Digest32::ZERO,
         regulator_answer: None,
         taken_answer: None,
         hole,
+        cause: Some(cause),
     }
 }
 
@@ -501,6 +545,11 @@ fn is_default_action(action: PlanAction) -> bool {
 /// Costs are the measured ones, and only for a draft with no lane: a lane's
 /// rows are not defined, so no cost is invented for it and the regulator is
 /// not asked. Before a measurement, nothing is asked.
+///
+/// Because every draft's cost has no benefit term (only tokens, measured
+/// microseconds, and extra pages, with `predicted_error = 0`), the
+/// regulator's answer equals the default (index `0`) until an acceptance
+/// term exists; no acceptance term is invented here.
 pub(crate) fn speculation_choice(
     mode: Mode,
     reg: &mut RegSide,
@@ -511,7 +560,7 @@ pub(crate) fn speculation_choice(
     actions: &[PlanAction],
 ) -> Result<SpeculationChoice, OmError> {
     let class = classify_forward(mode, actions)?;
-    let (count, digest, ask) = match class {
+    let (record_class, count, digest, ask) = match class {
         ForwardClass::Off => {
             return Err(refuse(
                 "drive.forward",
@@ -519,16 +568,23 @@ pub(crate) fn speculation_choice(
                 format!("seq={seq}"),
             ));
         }
-        ForwardClass::NoChoice { count, digest } => (count, digest, false),
-        ForwardClass::Ask { count, digest } => (count, digest, true),
+        ForwardClass::NoChoice { count, digest } => {
+            (ForwardRecordClass::NoChoice, count, digest, false)
+        }
+        ForwardClass::TooManyToAsk { count, digest } => {
+            (ForwardRecordClass::TooManyToAsk, count, digest, false)
+        }
+        ForwardClass::Ask { count, digest } => (ForwardRecordClass::Ask, count, digest, true),
     };
     let absent = SpeculationChoice {
+        class: record_class,
         enumerated: true,
         option_count: count,
         option_digest: digest,
         regulator_answer: None,
         taken_answer: None,
         hole: None,
+        cause: None,
     };
     if !ask {
         return Ok(absent);
@@ -575,12 +631,14 @@ pub(crate) fn speculation_choice(
     }
     let verdict = reg.decide(pooled(seq), DecisionPoint::Speculation, &options)?;
     Ok(SpeculationChoice {
+        class: ForwardRecordClass::Ask,
         enumerated: true,
         option_count: count,
         option_digest: digest,
         regulator_answer: verdict.proposed().map(|i| i as u8),
         taken_answer: Some(verdict.chosen() as u8),
         hole: None,
+        cause: None,
     })
 }
 
@@ -928,5 +986,43 @@ mod tests {
         assert_eq!(verdict.chosen(), 0);
         assert_eq!(verdict.proposed(), Some(1));
         assert_eq!(verdict.mode(), Mode::Shadow);
+    }
+
+    #[test]
+    fn seventeen_options_is_too_many_to_ask_not_no_choice() {
+        let actions: Vec<PlanAction> = (0..=16u8).map(draft).collect();
+        let class = classify_forward(Mode::Shadow, &actions).unwrap();
+        let ForwardClass::TooManyToAsk { count, digest } = class else {
+            panic!("17 options must be TooManyToAsk, not NoChoice: {class:?}");
+        };
+        assert_eq!(count, 17);
+        assert_ne!(digest, Digest32::ZERO);
+        // Acting on 17 options is still refused.
+        let err = classify_forward(Mode::Acting, &actions)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("acting"), "{err}");
+
+        // Through speculation_choice: recorded as TooManyToAsk with count 17
+        // and no regulator consultation.
+        let mut reg =
+            RegSide::live(regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap());
+        reg.event(|r| r.admit(SeqId(1), &[pooled_key()])).unwrap();
+        let mut know = Knowledge::new();
+        know.measure(1_000_000, 100);
+        let choice = speculation_choice(Mode::Shadow, &mut reg, &know, 1, 4, 4, &actions).unwrap();
+        assert_eq!(choice.class, ForwardRecordClass::TooManyToAsk);
+        assert!(choice.enumerated);
+        assert_eq!(choice.option_count, 17);
+        assert_eq!(choice.option_digest, digest);
+        assert!(choice.regulator_answer.is_none());
+        assert!(choice.taken_answer.is_none());
+        assert!(choice.hole.is_none());
+        assert!(choice.cause.is_none());
+        let receipts = match &reg {
+            RegSide::Live { log, .. } => log.receipts().len(),
+            RegSide::Replay { .. } => 0,
+        };
+        assert_eq!(receipts, 1, "only admit, no speculation Decision");
     }
 }

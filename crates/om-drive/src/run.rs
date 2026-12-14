@@ -63,18 +63,20 @@
 //! input is applied as logged.
 
 use crate::config::{DriveConfig, EngineSpec};
-use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
+pub use crate::pipeline::ForwardEnv;
+use crate::pipeline::{build_engine, Executed, Logs, Pipeline, Ran};
 use crate::policy::{refuse, RegSide};
-use crate::record::ForwardLog;
+use crate::record::{ForwardLog, MAX_REQUEST_ID};
 use om_core::replay::compare;
-use om_core::CoreLog;
+use om_core::{CoreLog, Identity};
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
-use om_sched::record::InputEvent;
-use om_sched::{DecisionLog, InputLog, Output};
+use om_sched::record::{InputEvent, NoPlanReason};
+use om_sched::types::Request;
+use om_sched::{Completion, DecisionLog, InputLog, Output};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -439,6 +441,125 @@ fn same_result(a: &StepResult, b: &StepResult) -> bool {
         && a.receipt_sha256 == b.receipt_sha256
 }
 
+/// Result of [`run_with_env`]: the written run record, the encoded bytes
+/// of every `StepPlan` executed (in step order), and the completions.
+#[derive(Clone, Debug)]
+pub struct EnvRun {
+    pub record: RunRecord,
+    pub executed_plans: Vec<Vec<u8>>,
+    pub completions: Vec<Completion>,
+}
+
+/// Runs `requests` through the driver [`Pipeline`] with the supplied
+/// [`ForwardEnv`] and writes the run directory `dir`, using the same
+/// submit-step-conclude loop as [`crate::Driver`].
+pub fn run_with_env(
+    cfg: DriveConfig,
+    spec: &EngineSpec,
+    identity: Identity,
+    requests: Vec<Request>,
+    env: &ForwardEnv,
+    dir: &Path,
+) -> Result<EnvRun, OmError> {
+    let ms = cfg.ms_per_tick;
+    let engine = build_engine(&cfg, spec, &identity)?;
+    let mut pipe = Pipeline::open_with(&cfg, engine, identity, RegSide::live(cfg.regulator), env)?;
+    let mut completions = Vec::new();
+    for req in requests {
+        if req.id > MAX_REQUEST_ID {
+            return Err(refuse(
+                "drive.submit",
+                "the request id is not below 2^48",
+                format!("id={}, max={MAX_REQUEST_ID}", req.id),
+            ));
+        }
+        match pipe.apply(InputEvent::Submit(req))? {
+            Output::Queued => {}
+            Output::Refused(r) => {
+                return Err(refuse(
+                    "drive.submit",
+                    "the scheduler refused a request",
+                    format!("refusal=\"{r}\""),
+                ));
+            }
+            other => {
+                return Err(refuse(
+                    "drive.submit",
+                    "the scheduler answered a submit with another output",
+                    format!("output={other:?}"),
+                ));
+            }
+        }
+        completions.append(&mut pipe.completions);
+    }
+    let mut executed_plans = Vec::new();
+    loop {
+        if pipe.core.is_idle() {
+            break;
+        }
+        let out = pipe.apply(InputEvent::RequestStep)?;
+        completions.append(&mut pipe.completions);
+        let plan = match out {
+            Output::Plan { plan, .. } => plan,
+            Output::NoPlan {
+                reason: NoPlanReason::Idle,
+                ..
+            } => break,
+            Output::NoPlan { reason, .. } => {
+                return Err(refuse(
+                    "drive.run",
+                    "work exists and the scheduler planned nothing",
+                    format!("reason={reason:?}"),
+                ));
+            }
+            other => {
+                return Err(refuse(
+                    "drive.step",
+                    "the scheduler answered a step request with another output",
+                    format!("output={other:?}"),
+                ));
+            }
+        };
+        let plan_id = plan.plan_id();
+        executed_plans.push(plan.encode());
+        let executed = pipe.execute(&plan)?;
+        let ran = pipe.conclude(&plan, executed)?;
+        match ran {
+            Ran::Result { result, .. } => match pipe.apply(InputEvent::StepResult(result))? {
+                Output::Stepped { .. } => {}
+                other => {
+                    return Err(refuse(
+                        "drive.step",
+                        "the scheduler did not take the engine's result",
+                        format!("plan_id={plan_id}, output={other:?}"),
+                    ));
+                }
+            },
+            Ran::Failed { status } => {
+                match pipe.apply(InputEvent::StepFailed { plan_id, status })? {
+                    Output::StepFailed { .. } => {}
+                    other => {
+                        return Err(refuse(
+                            "drive.step",
+                            "the scheduler did not take the engine's failure",
+                            format!("plan_id={plan_id}, output={other:?}"),
+                        ));
+                    }
+                }
+            }
+        }
+        completions.append(&mut pipe.completions);
+        pipe.conserved()?;
+    }
+    let logs = pipe.into_logs()?;
+    let record = write_run(logs, ms, dir)?;
+    Ok(EnvRun {
+        record,
+        executed_plans,
+        completions,
+    })
+}
+
 /// Verifies a run directory against the digest of its manifest, which the
 /// caller holds. See the module documentation for what it checks. `spec`
 /// is the engine the run used: the model description is not in any log (the
@@ -449,6 +570,26 @@ pub fn verify_run(
     dir: &Path,
     expected_manifest_digest: Digest32,
     spec: &EngineSpec,
+) -> Result<Verified, OmError> {
+    verify_run_inner(dir, expected_manifest_digest, spec, None)
+}
+
+/// As [`verify_run`], using `env` for the forward-pass enumerator (machine
+/// probes, kernel registry and model needs).
+pub fn verify_run_with(
+    dir: &Path,
+    expected_manifest_digest: Digest32,
+    spec: &EngineSpec,
+    env: &ForwardEnv,
+) -> Result<Verified, OmError> {
+    verify_run_inner(dir, expected_manifest_digest, spec, Some(env))
+}
+
+fn verify_run_inner(
+    dir: &Path,
+    expected_manifest_digest: Digest32,
+    spec: &EngineSpec,
+    env: Option<&ForwardEnv>,
 ) -> Result<Verified, OmError> {
     let manifest_bytes = read(dir, FILE_MANIFEST)?;
     let manifest = RunManifest::decode(&manifest_bytes)?;
@@ -567,8 +708,22 @@ pub fn verify_run(
     };
     let identity = recorded.identity().clone();
     let engine = build_engine(&cfg, spec, &identity).map_err(|e| named("engine", e))?;
-    let mut pipe = Pipeline::open(&cfg, engine, identity, RegSide::replaying(&reg_log))
-        .map_err(|e| named(FILE_INPUTS, e))?;
+    let owned_env;
+    let forward_env = match env {
+        Some(e) => e,
+        None => {
+            owned_env = ForwardEnv::shipped().map_err(|e| named("forward", e))?;
+            &owned_env
+        }
+    };
+    let mut pipe = Pipeline::open_with(
+        &cfg,
+        engine,
+        identity,
+        RegSide::replaying(&reg_log),
+        forward_env,
+    )
+    .map_err(|e| named(FILE_INPUTS, e))?;
     if pipe.inputs.receipts()[0].digest() != first.digest() {
         return Err(refuse(
             "drive.verify",
@@ -806,6 +961,12 @@ fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmErr
                 ),
             ));
         }
+        if a.class != b.class {
+            return Err(at(
+                "a forward record's class does not reproduce",
+                format!("logged={:?}, replayed={:?}", b.class, a.class),
+            ));
+        }
         if a.enumerated != b.enumerated {
             return Err(at(
                 "a forward record's enumeration does not reproduce",
@@ -843,6 +1004,12 @@ fn check_forward(replayed: &ForwardLog, logged: &ForwardLog) -> Result<(), OmErr
             return Err(at(
                 "a forward record's hole does not reproduce",
                 format!("logged={:?}, replayed={:?}", b.hole, a.hole),
+            ));
+        }
+        if a.cause != b.cause {
+            return Err(at(
+                "a forward record's cause does not reproduce",
+                format!("logged={:?}, replayed={:?}", b.cause, a.cause),
             ));
         }
     }
