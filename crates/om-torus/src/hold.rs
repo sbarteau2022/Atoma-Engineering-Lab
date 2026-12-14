@@ -98,6 +98,7 @@ impl Hold {
     /// A held fingerprint is [`Refuse::Duplicate`]. One that has leaked below
     /// `θ` by the new record's step is not held: it is dropped and replaced.
     pub fn insert(&mut self, record: Record) -> Result<(), Refuse> {
+        fits(record.amplitude())?;
         if let Some(idx) = self
             .records
             .iter()
@@ -182,9 +183,7 @@ impl Hold {
         };
         let record = self.records[idx];
         let amplitude = self.leaked(record.amplitude(), now - record.touched()) * surprise.exp();
-        if !amplitude.is_finite() {
-            return Err(Refuse::Overflow);
-        }
+        fits(amplitude)?;
         if amplitude < self.theta {
             self.records.remove(idx);
             return Ok(None);
@@ -200,6 +199,7 @@ impl Hold {
     /// under the current one. The same fingerprint. A record already under
     /// this predictor is [`Refuse::Duplicate`].
     pub fn remeasure(&mut self, record: Record) -> Result<(), Refuse> {
+        fits(record.amplitude())?;
         if let Some(idx) = self
             .records
             .iter()
@@ -276,6 +276,15 @@ impl Hold {
         }
         Ok(Some(idx))
     }
+}
+
+/// The read leak runs in Q32.31, which holds magnitudes below `2^32`. An
+/// amplitude outside that would be clamped at read, so it is refused at entry.
+fn fits(amplitude: f64) -> Result<(), Refuse> {
+    if !amplitude.is_finite() || amplitude >= 4_294_967_296.0 {
+        return Err(Refuse::Overflow);
+    }
+    Ok(())
 }
 
 /// Exact `raw_a · raw_keep^steps / 2^(31·steps)`, floored, then saturated to `i64`.
@@ -899,6 +908,7 @@ mod tests {
             .unwrap();
         let mut s_absorbed = s0;
         let mut s_unabsorbed = s0;
+        let mut refused = 0u32;
         let mut dead_at = None;
         for step in 1..=horizon {
             if step % 10 == 0 {
@@ -911,12 +921,14 @@ mod tests {
                     dead_at = Some(step);
                 }
                 s_absorbed *= 0.7;
-                assert!(
-                    hold.recall(unabsorbed, version, step, s_unabsorbed)
-                        .unwrap()
-                        .is_some(),
-                    "unabsorbed dropped at step {step}"
-                );
+                // Above break-even the amplitude grows without bound (the
+                // derivation sets no ceiling; open). At the Q32.31 range the
+                // recall is refused by name and the record is left, not clamped.
+                match hold.recall(unabsorbed, version, step, s_unabsorbed) {
+                    Ok(held) => assert!(held.is_some(), "unabsorbed dropped at step {step}"),
+                    Err(Refuse::Overflow) => refused += 1,
+                    Err(other) => panic!("step {step}: {other}"),
+                }
                 s_unabsorbed *= 1.0;
             } else if dead_at.is_none() && hold.query(absorbed, version, step).unwrap().is_none() {
                 dead_at = Some(step);
@@ -925,6 +937,8 @@ mod tests {
         println!(
             "X6 recall every 10 steps worth {s0} nats (break-even {need:.3}): absorbed gone at step {dead_at:?}; unabsorbed still held after {horizon} steps"
         );
+        println!("X6 recalls refused at the Q32.31 range: {refused}");
+        assert!(refused > 0);
         assert_eq!(dead_at, Some(129));
         assert!(hold.query(unabsorbed, version, horizon).unwrap().is_some());
         assert!(hold.query(absorbed, version, horizon).unwrap().is_none());
@@ -1052,6 +1066,22 @@ mod tests {
             Refuse::Predictor { .. }
         ));
         assert_eq!(hold.query(id, PredictorVersion(2), 4).unwrap(), Some(1.5));
+    }
+
+    /// Nothing above the Q32.31 range enters the hold, so a read never clamps.
+    #[test]
+    fn an_amplitude_past_the_fixed_point_range_is_refused_at_entry() {
+        let version = PredictorVersion(1);
+        let mut hold = Hold::new(0.05, 0.01).unwrap();
+        let big = Record::new(fp(9), 5.0e9, version, 0).unwrap();
+        assert_eq!(hold.insert(big), Err(Refuse::Overflow));
+        assert_eq!(hold.remeasure(big), Err(Refuse::Overflow));
+        assert!(hold.is_empty());
+        hold.insert(Record::new(fp(9), 4.0e9, version, 0).unwrap())
+            .unwrap();
+        assert_eq!(hold.recall(fp(9), version, 1, 1.0), Err(Refuse::Overflow));
+        let read = hold.query(fp(9), version, 1).unwrap().unwrap();
+        assert!((read - 3.8e9).abs() < 1.0, "read {read}");
     }
 
     #[test]

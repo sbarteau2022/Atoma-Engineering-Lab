@@ -154,3 +154,65 @@ WHAT IS NOT SHOWN
   their author; they are small, each has a test, and P6-08 is where another agent reads
   them. The device probes of the same branches were re-run here before use; the claims
   kept are the ones reproduced.
+
+==========================================================================================
+PART 2: packet P6-08 (submit/p6-08 e7c1bf9, two commits on main 2cf2b44)
+Date: 2026-12-14. Same host and reviewer. The reviewer wrote the packet, not the code.
+
+GATE ON THE MERGED TREE, AFTER THE ONE FIX BELOW
+  cargo fmt --all --check                              clean
+  cargo clippy --workspace --all-targets -D warnings   clean
+  cargo test --workspace --offline                     1186 passed, 0 failed (1183 before the packet)
+  om-torus                                             42 passed (41 as submitted)
+  python3 -B scripts/verify/toroidal_math_check.py     54 checks, ALL PASS
+  python3 -B -m unittest .../test_toroidal_math_mutants.py   OK (27 s; it was 0.03 s when
+                                                       the mutants did not call the script)
+  om-server d2 verify (Linux)   K1 5.684e-14 / 259 lines, CLK 5.551e-16 / 3,
+                                LED 5.551e-17 / 2, HLD 6.836e-10 / 5; equal to the M1 receipt
+
+DONE CONDITION
+  (a) Command coverage. Met. KRUN lines drive Running and RunningQ and read out at the
+      reversal against a stated bound; CSL drives a kicked clock and compares the slip
+      count and its position; LXN a ledger with gain and its crossing count; HRC, HMM, HRM
+      a recall, a predictor mismatch and a re-measurement. Receipt binds the vector digest.
+      Line counts are vector lines.
+  (b) Mutants. Met. Each of the 54 replaces a function the check calls and passes only
+      if the check's own report is FAIL. Runs under unittest.
+  (c) Ledger. Met by removal: the Q32.31 restoration account is gone and there is one
+      account. Note: carried_log() equals unshifted_log() by construction, so that test
+      shows consistency of one step, not an independent identity. Check X3's exact carry
+      now lives only in the script.
+  (d) Hold. Met: remeasure(), a named recall overflow that leaves the record, and the
+      read path is one om_fixed mul per step, tested bit for bit against the chained mul.
+
+FINDINGS
+  G1 fixed. The read path converted the stored f64 amplitude with a saturating call. An
+     amplitude at or above 2^32 was clamped silently at read. The submitted X6 test passed
+     because of that clamp: the unabsorbed record sat at the ceiling. Now insert,
+     remeasure and recall refuse with Overflow and leave the record. Test
+     an_amplitude_past_the_fixed_point_range_is_refused_at_entry.
+  G2 open, for the owner's derivation and not for a builder. A record recalled above
+     break-even grows without bound. Section 3.7.5 sets no ceiling. With G1 the growth
+     stops at a named refusal (254 of 2,000 recalls in X6); the record stays held. Whether
+     the hold should carry log-amplitude (then the leak is one subtraction, exact, and
+     nothing overflows) or cross a threshold as the ledger does (X-a) is not decided.
+  G3 note. HLD worst error rose from 1.1e-16 to 6.8e-10 against a bound of 1e-9. That is
+     the truncation of one Q32.31 multiply per step and is expected; the margin is thin.
+     A P1 tolerance in the unit tests was loosened from 1e-12 to 1e-8 for the same reason.
+  G4 note. The vector file's digest is b213f3e6... on the M1 and f864f12f... on Linux. The
+     files differ (platform math library, last bit), the gate figures do not. A receipt's
+     digest identifies its file on that machine only.
+
+PLANTED FAULTS (module source, one at a time, merged tree before G1)
+  fault                                              unit tests     d2 verify
+  kernel  c_m factor 2 -> 1                          3 fail         FAIL
+  clock   slow step = step (not step/2)              5 fail         FAIL
+  ledger  leak factor dropped from the balance       2 fail         FAIL
+  hold    recall does not re-stamp the step          2 fail         FAIL
+  hold    leak applied twice per step                4 fail         FAIL
+  kernel  Q32.31 feature sin -> cos                  2 fail         FAIL
+  clock   lock-slip event suppressed                 1 fail         FAIL
+  7 of 7 by the unit tests and 7 of 7 by the command (3 of 5 before this packet).
+
+VERDICT: CERTIFIED. Batch D-A is closed. Nothing in it trains, measures quality, or runs
+on real traces; H-LEDGER-01 stays open.
