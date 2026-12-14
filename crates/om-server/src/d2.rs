@@ -180,7 +180,10 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let want = hex_f64(need(&mut w, n, "kernel")?)?;
                 let direct = (ops.kernel)(degree, delta);
                 let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
-                k1.note((direct - want).abs().max((feature - want).abs()));
+                // Two notes, not `a.max(b)`: `f64::max` returns the other
+                // operand when one is NaN, which would hide a NaN result.
+                k1.note((direct - want).abs());
+                k1.note((feature - want).abs());
                 k1.line();
             }
             "CLK" => {
@@ -193,7 +196,8 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let width = hex_f64(need(&mut w, n, "width")?)?;
                 let got = (ops.clock_offset)(step, coupling, detune, sigma, steps)?;
                 let hover = (ops.clock_width)(step, coupling, detune, sigma)?;
-                clk.note((got - offset).abs().max((hover - width).abs()));
+                clk.note((got - offset).abs());
+                clk.note((hover - width).abs());
                 clk.line();
             }
             "LED" => {
@@ -856,8 +860,11 @@ impl Acc {
         }
     }
 
+    /// A NaN error is kept, not skipped: every comparison with NaN is false,
+    /// so `err > worst` alone would leave a kernel that returns NaN at zero
+    /// error. Once NaN, `worst` stays NaN and `finish` fails the gate.
     fn note(&mut self, err: f64) {
-        if err > self.worst {
+        if err.is_nan() || err > self.worst {
             self.worst = err;
         }
     }
@@ -1058,6 +1065,26 @@ mod tests {
             sha256_hex(replay_lines(&text).unwrap().join("\n").as_bytes()),
             REPLAY_SHA256
         );
+    }
+
+    #[test]
+    fn mutant_kernel_returning_nan_is_caught() {
+        let ops = Ops {
+            kernel: |_, _| f64::NAN,
+            ..Ops::default()
+        };
+        let report = verify_text(&sample(), ops).unwrap();
+        let k1 = report.gates.iter().find(|g| g.name == "K1").unwrap();
+        assert!(k1.worst.is_nan(), "worst {}", k1.worst);
+        assert!(!k1.passed, "a kernel that returns NaN passed");
+        assert!(!report.passed());
+
+        let mut acc = Acc::new("X");
+        acc.line();
+        acc.note(1e-12);
+        acc.note(f64::NAN);
+        acc.note(1e-13);
+        assert!(!acc.finish().passed);
     }
 
     #[test]
