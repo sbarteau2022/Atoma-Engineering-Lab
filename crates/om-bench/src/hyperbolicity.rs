@@ -52,14 +52,19 @@ impl SplitMix64 {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
-    /// A uniform integer in `0..n`. Unbiased by rejection; `n` must be `> 0`.
+    /// A uniform integer in `0..n`, as PR-MEM-3 Amendment 1 states it: the
+    /// top `k` bits of one output, `k` the bit length of `n - 1`, drawn again
+    /// while the value is `>= n`. No modulo is taken. `n` must be `> 0`.
     pub fn below(&mut self, n: u64) -> u64 {
         assert!(n > 0, "SplitMix64::below(0)");
-        let zone = u64::MAX - (u64::MAX % n);
+        let k = 64 - (n - 1).leading_zeros();
+        if k == 0 {
+            return 0;
+        }
         loop {
-            let r = self.next_u64();
-            if r < zone {
-                return r % n;
+            let r = self.next_u64() >> (64 - k);
+            if r < n {
+                return r;
             }
         }
     }

@@ -127,7 +127,7 @@ impl fmt::Display for Refuse {
             Refuse::ComponentCeilingExceeded(n) => {
                 write!(
                     f,
-                    "node count {n} is above the component ceiling {MAX_COMPONENT_NODES}"
+                    "largest component has {n} nodes, above the ceiling {MAX_COMPONENT_NODES}"
                 )
             }
             Refuse::ComponentTooSmallForQuadruple(n) => {
@@ -158,10 +158,6 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
     if nodes == 0 {
         return Err(Refuse::ZeroNodes);
     }
-    if nodes > MAX_COMPONENT_NODES {
-        return Err(Refuse::ComponentCeilingExceeded(nodes));
-    }
-
     let mut adj: Vec<Vec<u32>> = vec![Vec::new(); nodes];
     let mut last: Option<(u32, u32)> = None;
     let mut edges_total: usize = 0;
@@ -249,6 +245,11 @@ pub fn largest_component(g: &Graph) -> Result<Component, Refuse> {
         .ok_or(Refuse::ZeroNodes)?;
 
     let n = largest.len();
+    // PR-MEM-3: the ceiling is on the largest component, the thing whose
+    // all-pairs distances are held, not on the file's node count.
+    if n > MAX_COMPONENT_NODES {
+        return Err(Refuse::ComponentCeilingExceeded(n));
+    }
     if n < 4 {
         return Err(Refuse::ComponentTooSmallForQuadruple(n));
     }

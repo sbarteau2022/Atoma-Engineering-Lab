@@ -425,18 +425,29 @@ fn same_file_gives_same_bytes_twice() {
 
 #[test]
 fn component_over_ceiling_refused_by_name() {
-    // The parser refuses a `nodes` line above 8,192 before building anything.
-    let bytes = b"om-edges 1\nnodes 9000\n".to_vec();
-    let err = parse_edge_file(&bytes).unwrap_err();
+    // A path of 8,193 nodes: one component above the ceiling.
+    let n = 8193u32;
+    let edges: Vec<(u32, u32)> = (0..n - 1).map(|i| (i, i + 1)).collect();
+    let g = parse_edge_file(&edge_file(n as usize, &edges)).unwrap();
+    let err = largest_component(&g).unwrap_err();
     let text = err.to_string();
     assert!(
-        matches!(err, Refuse::ComponentCeilingExceeded(9000)),
+        matches!(err, Refuse::ComponentCeilingExceeded(8193)),
         "{err:?}"
     );
     assert!(
-        text.contains("9000") && text.contains("8192"),
+        text.contains("8193") && text.contains("8192"),
         "refusal must name the sizes: {text}"
     );
+}
+
+#[test]
+fn the_ceiling_is_on_the_component_not_on_the_file() {
+    // 9,000 nodes in the file, the largest component a path of 500.
+    let edges: Vec<(u32, u32)> = (0..499u32).map(|i| (i, i + 1)).collect();
+    let g = parse_edge_file(&edge_file(9000, &edges)).unwrap();
+    let c = largest_component(&g).unwrap();
+    assert_eq!(c.n, 500);
 }
 
 #[test]
@@ -617,4 +628,29 @@ fn the_batch_seed_is_the_amendment_s() {
         om_bench::hyperbolicity::batch_seed(&file, 1),
         om_bench::hyperbolicity::batch_seed(&file, 2)
     );
+}
+
+#[test]
+fn a_node_draw_is_the_top_bits_drawn_again_when_out_of_range() {
+    // PR-MEM-3 Amendment 1. Written out a second way: for n = 5 the draw is
+    // the top three bits of each output, skipping values 5, 6 and 7.
+    use om_bench::hyperbolicity::SplitMix64;
+    let mut a = SplitMix64::new(42);
+    let mut b = SplitMix64::new(42);
+    for _ in 0..1000 {
+        let want = loop {
+            let r = b.next_u64() >> 61;
+            if r < 5 {
+                break r;
+            }
+        };
+        assert_eq!(a.below(5), want);
+    }
+    // A power of two takes exactly one output per draw.
+    let mut c = SplitMix64::new(7);
+    let mut d = SplitMix64::new(7);
+    for _ in 0..100 {
+        assert_eq!(c.below(8192), d.next_u64() >> 51);
+    }
+    assert_eq!(SplitMix64::new(1).below(1), 0);
 }
