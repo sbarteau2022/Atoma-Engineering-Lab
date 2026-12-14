@@ -3,7 +3,9 @@
 //! A step names a tool call by the digests the loop already computed, the
 //! class of its outcome, the receipt that recorded it, and the regulator
 //! receipt head when one is attached. It holds no prompt text and no output
-//! bytes. This crate has no SHA-256. `om-harness` hashes these bytes and is
+//! bytes: for a call an executor ran it holds the digest of the bytes the
+//! executor returned, which the loop receipt already carries, so that two
+//! calls that ended the same way with different results are told apart. This crate has no SHA-256. `om-harness` hashes these bytes and is
 //! the only writer and reader of the trace file.
 //!
 //! # The step, `om-trace-step` version 1
@@ -12,7 +14,7 @@
 //! step = "om-trace-step" (13 bytes)  version:u16 (=1)
 //!        prev:digest  seq:u64
 //!        tool_call:digest  arguments:digest
-//!        outcome  receipt:digest  regulator
+//!        outcome  output  receipt:digest  regulator
 //! outcome = 0x01 refused
 //!         | 0x02 gated kind
 //!         | 0x03 ran ended
@@ -22,6 +24,7 @@
 //!         | 0x04 tool_not_offered | 0x05 executor_failed
 //! ended   = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out
 //!         | 0x04 output_limit | 0x05 tool_returned | 0x06 tool_failed
+//! output  = 0x01 none | 0x02 bytes:digest
 //! regulator = 0x01 none | 0x02 head:digest
 //! ```
 //!
@@ -80,6 +83,8 @@ pub struct TraceStep {
     /// Digest of the call's arguments, as the loop records it.
     pub arguments: Digest32,
     pub outcome: OutcomeClass,
+    /// Digest of the bytes the executor returned, for a call an executor ran.
+    pub output: Option<Digest32>,
     /// Digest of the loop receipt that records this call.
     pub receipt: Digest32,
     /// Head of a regulator receipt attached to this step, if one is.
@@ -97,8 +102,9 @@ impl TraceStep {
         out.extend_from_slice(&self.tool_call.0);
         out.extend_from_slice(&self.arguments.0);
         put_outcome(&mut out, &self.outcome);
+        put_optional(&mut out, self.output);
         out.extend_from_slice(&self.receipt.0);
-        put_regulator(&mut out, self.regulator);
+        put_optional(&mut out, self.regulator);
         out
     }
 
@@ -113,8 +119,9 @@ impl TraceStep {
         let tool_call = r.digest("tool-call digest")?;
         let arguments = r.digest("arguments digest")?;
         let outcome = read_outcome(&mut r)?;
+        let output = read_optional(&mut r, "output", "output digest")?;
         let receipt = r.digest("receipt digest")?;
-        let regulator = read_regulator(&mut r)?;
+        let regulator = read_optional(&mut r, "regulator receipt", "regulator receipt head")?;
         r.finish("trace step")?;
         Ok(TraceStep {
             prev,
@@ -122,6 +129,7 @@ impl TraceStep {
             tool_call,
             arguments,
             outcome,
+            output,
             receipt,
             regulator,
         })
@@ -212,7 +220,7 @@ fn read_ended(r: &mut Reader<'_>) -> Result<Ended, OmError> {
     })
 }
 
-fn put_regulator(out: &mut Vec<u8>, head: Option<Digest32>) {
+fn put_optional(out: &mut Vec<u8>, head: Option<Digest32>) {
     match head {
         None => out.push(0x01),
         Some(digest) => {
@@ -222,13 +230,17 @@ fn put_regulator(out: &mut Vec<u8>, head: Option<Digest32>) {
     }
 }
 
-fn read_regulator(r: &mut Reader<'_>) -> Result<Option<Digest32>, OmError> {
+fn read_optional(
+    r: &mut Reader<'_>,
+    what: &'static str,
+    field: &'static str,
+) -> Result<Option<Digest32>, OmError> {
     let at = r.at();
-    let tag = r.u8("regulator receipt")?;
+    let tag = r.u8(what)?;
     match tag {
         0x01 => Ok(None),
-        0x02 => Ok(Some(r.digest("regulator receipt head")?)),
-        other => Err(r.unknown_tag("regulator receipt", at, other)),
+        0x02 => Ok(Some(r.digest(field)?)),
+        other => Err(r.unknown_tag(what, at, other)),
     }
 }
 
@@ -243,6 +255,10 @@ mod tests {
             tool_call: Digest32([1; 32]),
             arguments: Digest32([2; 32]),
             outcome,
+            output: match outcome {
+                OutcomeClass::Ran(_) => Some(Digest32([4; 32])),
+                _ => None,
+            },
             receipt: Digest32([3; 32]),
             regulator,
         }

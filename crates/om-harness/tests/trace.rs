@@ -22,7 +22,7 @@ use om_ir::harness_loop::{
     ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
     Usage,
 };
-use om_ir::trace::OutcomeClass;
+use om_ir::trace::{OutcomeClass, TraceStep};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -260,7 +260,7 @@ struct Driven {
 fn drive(tag: &str, replies: Vec<ModelReply>) -> Driven {
     let dir = TempDir::new(tag);
     let path = dir.path().join("trace");
-    let (work, store, run, head, trace) = run_at(&dir, &path, replies);
+    let (work, store, run, head, trace) = run_at(&dir, &path, Digest32::ZERO, replies);
     Driven {
         _dir: dir,
         work,
@@ -275,6 +275,7 @@ fn drive(tag: &str, replies: Vec<ModelReply>) -> Driven {
 fn run_at(
     dir: &TempDir,
     path: &Path,
+    held: Digest32,
     replies: Vec<ModelReply>,
 ) -> (PathBuf, DirStore, LoopRun, Digest32, Trace) {
     let work = dir.path().join("work");
@@ -297,7 +298,7 @@ fn run_at(
     let plan = plan(replies.len() as u32, process_calls);
     let mut model = Protocol::new(replies);
     let mut clock = Still;
-    let (run, head) = attached(path, || {
+    let (run, head) = attached(path, held, || {
         let mut tools = EnginePort::new(&engine);
         run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
     })
@@ -374,10 +375,21 @@ fn assert_reads_back(driven: &Driven, expected: &[Expect]) {
         assert_eq!(step.receipt(), receipt);
         assert_eq!(step.regulator(), None);
         assert_eq!(step.digest(), sha(&step.body().encode()));
-        assert_eq!(
-            outcome_digest(&step.outcome()),
-            sha(&step.outcome().encode())
-        );
+        match &call.disposition {
+            Disposition::Ran { output, .. } => {
+                assert_eq!(step.output(), Some(*output));
+                let mut bytes = step.outcome().encode();
+                bytes.extend_from_slice(&output.0);
+                assert_eq!(outcome_digest(&step.outcome(), step.output()), sha(&bytes));
+            }
+            _ => {
+                assert_eq!(step.output(), None);
+                assert_eq!(
+                    outcome_digest(&step.outcome(), None),
+                    sha(&step.outcome().encode())
+                );
+            }
+        }
         previous = step.digest();
     }
     assert_eq!(driven.trace.head(), previous);
@@ -415,6 +427,16 @@ fn plain_expected() -> Vec<Expect> {
     ]
 }
 
+/// The same tool twice with other arguments: both calls exit 0 and return
+/// different bytes. Not a loop.
+fn varied_replies() -> Vec<ModelReply> {
+    vec![
+        calling("call-echo-not-in-trace", "echo", "text", "alpha"),
+        calling("call-echo-not-in-trace-2", "echo", "text", "beta"),
+        finish_reply(),
+    ]
+}
+
 fn looping_replies() -> Vec<ModelReply> {
     vec![
         calling("call-shell-not-in-trace", "shell", "script", MARK),
@@ -428,7 +450,9 @@ fn repeat_distance(trace: &Trace) -> u64 {
     let steps = trace.steps();
     for i in 1..steps.len() {
         for j in 0..i {
-            if steps[i].tool_call() == steps[j].tool_call() {
+            if steps[i].tool_call() == steps[j].tool_call()
+                && steps[i].arguments() == steps[j].arguments()
+            {
                 return (i - j) as u64;
             }
         }
@@ -533,11 +557,95 @@ fn a_truncated_file_is_refused() {
 
     let cut = driven._dir.path().join("cut");
     std::fs::write(&cut, &bytes[..pos + 1]).unwrap();
-    let err = attached(&cut, || panic!("a broken trace must not be appended")).unwrap_err();
+    let err = attached(&cut, driven.head, || {
+        panic!("a broken trace must not be appended")
+    })
+    .unwrap_err();
     let OmError::Refused(text) = err else {
         panic!("not a refusal");
     };
     assert!(text.contains("step=1,"), "{text}");
+
+    // Cut at a frame boundary: every remaining link is valid, and only the
+    // head the caller holds can tell that steps are gone.
+    let whole = driven._dir.path().join("whole-frames");
+    std::fs::write(&whole, &bytes[..pos]).unwrap();
+    let err = attached(&whole, driven.head, || {
+        panic!("a trace that lost steps must not be appended")
+    })
+    .unwrap_err();
+    let OmError::Refused(text) = err else {
+        panic!("not a refusal");
+    };
+    assert!(text.contains("not the head the caller holds"), "{text}");
+
+    let absent = driven._dir.path().join("absent");
+    let err = attached(&absent, driven.head, || {
+        panic!("a held head with no file must not start a new chain")
+    })
+    .unwrap_err();
+    let OmError::Refused(text) = err else {
+        panic!("not a refusal");
+    };
+    assert!(text.contains("the trace file is missing"), "{text}");
+    assert!(!absent.exists());
+}
+
+/// A last frame rewritten with a correct digest of its own, so that only the
+/// chain can refuse it: once with a wrong `prev`, once with a wrong `seq`.
+#[test]
+fn a_reforged_frame_with_a_valid_digest_is_refused_by_the_chain() {
+    let driven = drive("reforge", plain_replies());
+    let bytes = std::fs::read(&driven.path).unwrap();
+    let mut pos = TRACE_MAGIC.len() + 2;
+    let mut last = pos;
+    while pos < bytes.len() {
+        last = pos;
+        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4 + len + 32;
+    }
+    let len = u32::from_le_bytes(bytes[last..last + 4].try_into().unwrap()) as usize;
+    let body = TraceStep::decode(&bytes[last + 4..last + 4 + len], 0).unwrap();
+    let index = driven.trace.len() - 1;
+    assert_eq!(body.seq, index as u64);
+
+    let reforge = |step: TraceStep| {
+        let body = step.encode();
+        let digest = sha(&body);
+        let mut out = bytes[..last].to_vec();
+        out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&digest.0);
+        (out, digest)
+    };
+
+    let (same, head) = reforge(body);
+    assert_eq!(same, bytes);
+    assert_eq!(decode_verified(&same, head).unwrap(), driven.trace);
+
+    let (unlinked, head) = reforge(TraceStep {
+        prev: Digest32::ZERO,
+        ..body
+    });
+    let OmError::Refused(text) = decode_verified(&unlinked, head).unwrap_err() else {
+        panic!("not a refusal");
+    };
+    assert!(
+        text.contains("does not link") && text.contains(&format!("step={index},")),
+        "{text}"
+    );
+
+    let (renumbered, head) = reforge(TraceStep {
+        seq: body.seq + 1,
+        ..body
+    });
+    let OmError::Refused(text) = decode_verified(&renumbered, head).unwrap_err() else {
+        panic!("not a refusal");
+    };
+    assert!(
+        text.contains("sequence number") && text.contains(&format!("step={index},")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -547,6 +655,7 @@ fn a_resumed_run_appends_to_the_same_chain() {
     let (work, store, run, head, trace) = run_at(
         &dir,
         &path,
+        Digest32::ZERO,
         vec![
             calling("call-echo-not-in-trace", "echo", "text", "one"),
             finish_reply(),
@@ -574,6 +683,7 @@ fn a_resumed_run_appends_to_the_same_chain() {
     let (work, store, _, head2, resumed) = run_at(
         &dir,
         &path,
+        head,
         vec![
             calling("call-echo-not-in-trace", "echo", "text", "two"),
             finish_reply(),
@@ -614,15 +724,31 @@ fn repeated_tool_call_within_a_window_fires_on_a_loop_and_not_otherwise() {
         repeated_tool_call(&plain.trace, plain.trace.len() as u64),
         None
     );
+
+    let varied = drive("varied-tool", varied_replies());
+    assert_eq!(
+        varied.trace.steps()[0].tool_call(),
+        varied.trace.steps()[1].tool_call()
+    );
+    assert_ne!(
+        varied.trace.steps()[0].arguments(),
+        varied.trace.steps()[1].arguments()
+    );
+    assert_eq!(
+        repeated_tool_call(&varied.trace, varied.trace.len() as u64),
+        None
+    );
 }
 
 #[test]
 fn equal_consecutive_outcome_digests_fire_on_a_loop_and_not_otherwise() {
     let looping = drive("loop-outcome", looping_replies());
     assert_eq!(std::fs::read(looping.work.join("marker")).unwrap(), b"xx");
-    let left = sha(&looping.trace.steps()[0].outcome().encode());
-    let right = sha(&looping.trace.steps()[1].outcome().encode());
-    assert_eq!(left, right);
+    let of = |trace: &Trace, i: usize| {
+        let step = &trace.steps()[i];
+        outcome_digest(&step.outcome(), step.output())
+    };
+    assert_eq!(of(&looping.trace, 0), of(&looping.trace, 1));
     assert_eq!(
         looping.trace.steps()[0].outcome(),
         OutcomeClass::Ran(Ended::Exited(0))
@@ -630,11 +756,23 @@ fn equal_consecutive_outcome_digests_fire_on_a_loop_and_not_otherwise() {
     assert_eq!(equal_consecutive_outcomes(&looping.trace), Some(1));
 
     let plain = drive("plain-outcome", plain_replies());
-    assert_ne!(
-        sha(&plain.trace.steps()[0].outcome().encode()),
-        sha(&plain.trace.steps()[1].outcome().encode())
-    );
+    assert_ne!(of(&plain.trace, 0), of(&plain.trace, 1));
     assert_eq!(equal_consecutive_outcomes(&plain.trace), None);
+
+    let varied = drive("varied-outcome", varied_replies());
+    assert_eq!(
+        varied.trace.steps()[0].outcome(),
+        OutcomeClass::Ran(Ended::Exited(0))
+    );
+    assert_eq!(
+        varied.trace.steps()[0].outcome(),
+        varied.trace.steps()[1].outcome()
+    );
+    assert_ne!(
+        varied.trace.steps()[0].output(),
+        varied.trace.steps()[1].output()
+    );
+    assert_eq!(equal_consecutive_outcomes(&varied.trace), None);
 }
 
 #[test]

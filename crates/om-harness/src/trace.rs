@@ -17,20 +17,23 @@
 //! `body` is [`om_ir::trace::TraceStep::encode`] and `digest` is SHA-256 of
 //! `body`. The head is the last frame's digest, or 32 zero bytes when the
 //! file has no frame. A body carries the tool-call digest, the arguments
-//! digest, the outcome class, the receipt digest and the regulator receipt
+//! digest, the outcome class, the output digest of a call that ran, the
+//! receipt digest and the regulator receipt
 //! head if one is attached. It carries no prompt text.
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
 //! unchanged, and a run with nothing attached writes nothing. A later attach
-//! to a file that already verifies appends the next steps. The earlier bytes
+//! to a file that verifies against the head the caller holds appends the
+//! next steps. The earlier bytes
 //! are not rewritten.
 //!
 //! # The three detectors
 //!
 //! Plain functions of a verified trace, the comparison arms of batch D-B (a):
 //!
-//! - [`repeated_tool_call`]: the same tool-call digest within a window;
+//! - [`repeated_tool_call`]: the same tool-call digest and arguments digest
+//!   within a window;
 //! - [`equal_consecutive_outcomes`]: equal outcome digests on two neighbouring
 //!   steps;
 //! - [`stopped_falling`]: a caller-supplied scalar that stopped falling.
@@ -101,6 +104,11 @@ impl Step {
         self.body.outcome
     }
 
+    /// Digest of the bytes the executor returned, for a call an executor ran.
+    pub fn output(&self) -> Option<Digest32> {
+        self.body.output
+    }
+
     pub fn receipt(&self) -> Digest32 {
         self.body.receipt
     }
@@ -164,12 +172,20 @@ impl Drop for Detach {
 /// thread for the duration of `run`, and returns what `run` returned together
 /// with the file's head.
 ///
-/// The file is created if it is missing. If it is already a trace whose chain
-/// verifies, the run appends to that chain and the earlier bytes stay as they
-/// were. A file that does not verify is refused and `run` is not called.
-/// A second attachment on the same thread is refused.
-pub fn attached<R>(path: &Path, run: impl FnOnce() -> R) -> Result<(R, Digest32), OmError> {
-    install(path)?;
+/// `held` is the head the caller holds for this file: all zero for a run
+/// that starts a file, the head the last attachment returned for a run that
+/// resumes one. The file is created if it is missing, and then `held` must
+/// be zero. If the file exists its chain must verify and end at `held`; the
+/// run appends to that chain and the earlier bytes stay as they were. A file
+/// cut at a frame boundary still chains, and is refused here because its
+/// head is not the one held. On any refusal `run` is not called. A second
+/// attachment on the same thread is refused.
+pub fn attached<R>(
+    path: &Path,
+    held: Digest32,
+    run: impl FnOnce() -> R,
+) -> Result<(R, Digest32), OmError> {
+    install(path, held)?;
     let _detach = Detach;
     let value = run();
     let head = head_now()?;
@@ -194,7 +210,7 @@ pub fn attached<R>(path: &Path, run: impl FnOnce() -> R) -> Result<(R, Digest32)
     Ok((value, head))
 }
 
-fn install(path: &Path) -> Result<(), OmError> {
+fn install(path: &Path, held: Digest32) -> Result<(), OmError> {
     let busy = OPEN.with(|slot| slot.borrow().is_some());
     if busy {
         return Err(refuse(
@@ -202,18 +218,18 @@ fn install(path: &Path) -> Result<(), OmError> {
             format!("path={}", path.display()),
         ));
     }
-    let open = open_file(path)?;
+    let open = open_file(path, held)?;
     OPEN.with(|slot| *slot.borrow_mut() = Some(open));
     Ok(())
 }
 
-fn open_file(path: &Path) -> Result<OpenFile, OmError> {
+fn open_file(path: &Path, held: Digest32) -> Result<OpenFile, OmError> {
     let io = |what: &str, e: std::io::Error| {
         refuse(what, format!("path={}, error=\"{e}\"", path.display()))
     };
     if path.exists() {
         let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
-        let trace = decode_chain(&bytes)?;
+        let trace = decode_verified(&bytes, held)?;
         let file = OpenOptions::new()
             .append(true)
             .open(path)
@@ -224,6 +240,12 @@ fn open_file(path: &Path) -> Result<OpenFile, OmError> {
             prev: trace.head(),
             next_seq: trace.len() as u64,
         });
+    }
+    if held != Digest32::ZERO {
+        return Err(refuse(
+            "the caller holds a head and the trace file is missing",
+            format!("path={}, held_head={held}", path.display()),
+        ));
     }
     let mut file = OpenOptions::new()
         .write(true)
@@ -287,6 +309,10 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 tool_call: call.name,
                 arguments: call.args,
                 outcome: class_of(&call.disposition),
+                output: match &call.disposition {
+                    Disposition::Ran { output, .. } => Some(*output),
+                    _ => None,
+                },
                 receipt,
                 regulator: None,
             };
@@ -493,16 +519,25 @@ pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<Trace, OmEr
     decode_verified(&bytes, expected_head)
 }
 
-/// SHA-256 of the outcome class's canonical encoding.
-pub fn outcome_digest(class: &OutcomeClass) -> Digest32 {
-    sha256(&class.encode())
+/// SHA-256 of the outcome class's canonical encoding followed, for a call an
+/// executor ran, by the 32 bytes of the digest of what the executor returned.
+/// Two calls that both exited 0 with different output have different outcome
+/// digests.
+pub fn outcome_digest(class: &OutcomeClass, output: Option<Digest32>) -> Digest32 {
+    let mut bytes = class.encode();
+    if let Some(digest) = output {
+        bytes.extend_from_slice(&digest.0);
+    }
+    sha256(&bytes)
 }
 
 /// A repeated tool-call digest within a window.
 ///
 /// `window` is how far back a match may sit, in steps. It is required and has
-/// no default. Step `i` repeats when an earlier step `j` has the same
-/// tool-call digest and the difference `i - j` is at least 1 and at most
+/// no default. A call is its tool-call digest together with its arguments
+/// digest: the same tool with other arguments is another call. Step `i`
+/// repeats when an earlier step `j` has the same tool-call digest and the
+/// same arguments digest and the difference `i - j` is at least 1 and at most
 /// `window`. The result is the smallest such `i`, or `None` when no step
 /// repeats.
 pub fn repeated_tool_call(trace: &Trace, window: u64) -> Option<u64> {
@@ -510,7 +545,9 @@ pub fn repeated_tool_call(trace: &Trace, window: u64) -> Option<u64> {
     for (i, step) in steps.iter().enumerate().skip(1) {
         let i = i as u64;
         let repeated = steps[..i as usize].iter().enumerate().any(|(j, earlier)| {
-            i - j as u64 <= window && earlier.body.tool_call == step.body.tool_call
+            i - j as u64 <= window
+                && earlier.body.tool_call == step.body.tool_call
+                && earlier.body.arguments == step.body.arguments
         });
         if repeated {
             return Some(i);
@@ -521,15 +558,15 @@ pub fn repeated_tool_call(trace: &Trace, window: u64) -> Option<u64> {
 
 /// Equal consecutive outcome digests.
 ///
-/// The outcome digest of a step is [`outcome_digest`]: the SHA-256 of the
-/// outcome class's canonical encoding. The result is the index of the later
+/// The outcome digest of a step is [`outcome_digest`] of its class and its
+/// output digest. The result is the index of the later
 /// step of the first pair of neighbours whose outcome digests are equal, or
 /// `None` when every neighbour differs. No threshold.
 pub fn equal_consecutive_outcomes(trace: &Trace) -> Option<u64> {
     let digests: Vec<Digest32> = trace
         .steps()
         .iter()
-        .map(|step| outcome_digest(&step.body.outcome))
+        .map(|step| outcome_digest(&step.body.outcome, step.body.output))
         .collect();
     digests
         .windows(2)
