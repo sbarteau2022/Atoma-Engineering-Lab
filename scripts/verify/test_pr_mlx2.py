@@ -236,13 +236,21 @@ def scenarios(g):
         g, d, fed_override={("p1-1024", 9): d.id_at("p1-1024", 9, 1)}
     )
 
+    # One float32 logit far from the 64 is mirrored about the stepwise half-precision value, so
+    # every figure the judge recomputes from the rows (e_mean, d, the order) stays what the text
+    # states and only the file's digest can tell that the file changed.
+    d = Data(g)
+
     def corrupt_r32(root):
         p = os.path.join(root, "ref", "%s-one.R32.f32" % LABEL)
-        raw = bytearray(get(p, "rb"))
-        raw[100] ^= 1
-        put(p, bytes(raw))
+        rows = np.fromfile(p, dtype="<f4").reshape(g.ROWS, V)
+        t = d.id_at("one", 0, 5000)
+        was, mid = float(rows[0, t]), float(d.s["one"][0][t])
+        rows[0, t] = np.float32(2.0 * mid - was)
+        assert float(rows[0, t]) != was and abs(mid - float(rows[0, t])) == abs(mid - was)
+        rows.astype("<f4").tofile(p)
 
-    out["refused: float32 logits changed after the reference"] = run(g, Data(g), after=corrupt_r32)
+    out["refused: float32 logits changed after the reference"] = run(g, d, after=corrupt_r32)
     out["refused: reference text edited"] = run(
         g, Data(g), edit_reference=lambda t: t.replace("decided yes", "decided no", 1)
     )

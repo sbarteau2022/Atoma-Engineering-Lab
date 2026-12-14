@@ -1,0 +1,45 @@
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-engine-sys)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.31s
+     Running unittests src/lib.rs (target/debug/build/om-engine-sys/5b239ef42da17d02/out/om_engine_sys-5b239ef42da17d02)
+
+running 17 tests
+test tests::a_record_that_cannot_drive_selection_is_refused_with_its_values ... ok
+test abi::tests::the_mirror_has_the_layout_the_compiler_gave_the_header ... ok
+test raw::tests::every_field_of_every_layer_kind_lands_where_the_header_puts_it ... ok
+test abi::tests::a_moved_field_is_named ... ok
+test raw::tests::the_checkpoint_path_crosses_byte_for_byte_or_is_refused ... ok
+test raw::tests::a_path_that_is_not_utf8_is_passed_unchanged ... ok
+test raw::tests::the_phase_encoder_and_injections_are_owned_and_pointed_at ... ok
+test raw::tests::a_description_that_breaks_the_header_s_rules_never_becomes_a_descriptor ... ok
+test tests::a_value_the_platform_did_not_report_is_none_not_zero ... ok
+test tests::an_accelerator_record_keeps_unreported_values_as_none ... ok
+test tests::the_m1_record_becomes_the_typed_record ... ok
+test tests::this_machine_is_identified ... ok
+test weights::tests::geometry_the_checkpoint_does_not_have_is_zero_in_the_c_form ... ok
+test weights::tests::text_with_a_nul_is_refused ... ok
+test weights::tests::the_c_form_carries_every_value_and_owns_its_text ... ok
+test weights::tests::the_header_s_rules_are_checked_against_the_model ... ok
+test tests::this_machine_s_accelerator_is_reported_or_named_as_unprobed ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/engine.rs (target/debug/build/om-engine-sys/1bb709cf19a5582f/out/engine-1bb709cf19a5582f)
+
+running 7 tests
+test a_pool_the_header_forbids_is_refused_at_create ... ok
+test page_ids_pack_the_generation_above_the_index ... ok
+test caps_are_what_the_header_computes ... ok
+test the_engine_s_refusals_come_back_in_its_own_words ... ok
+test a_step_returns_a_token_logits_a_receipt_and_changes_the_pages ... ok
+test run_detailed_keeps_every_status_and_run_is_built_on_it ... ok
+test two_engines_given_the_same_plan_return_the_same_bytes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+   Doc-tests om_engine_sys
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
