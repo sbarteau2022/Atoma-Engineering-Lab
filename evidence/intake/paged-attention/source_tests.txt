@@ -1,0 +1,52 @@
+P2-33 source test. 2026-12-14. Apple M1.
+command: MLX_ROOT=/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx bash native/rt/tests/run_paged_decode_tests.sh --quick
+cwd: sandbox/paged-attention
+compiler: Apple clang version 21.0.0 (clang-2100.4.1.1)
+exit: 134
+----
+libc++abi: terminating due to uncaught exception of type std::invalid_argument: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (704).
+device architecture: applegpu_g13g
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] negative control ctx=64 corrupted block table detected=1
+  [PASS] negative control ctx=2048 corrupted block table detected=1
+  [PASS] negative control ctx=9000 corrupted block table detected=1
+U-BIT: 120 pass, 0 fail, 15 skipped (unsupported shapes), negative controls ok
+native/rt/tests/run_paged_decode_tests.sh: line 25: 48175 Abort trap: 6           "$OUT_DIR/test_paged_decode" "$@"

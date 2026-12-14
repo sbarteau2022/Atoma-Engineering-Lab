@@ -1,0 +1,40 @@
+   Compiling version_check v0.9.5
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling typenum v1.20.1
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.230
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.157
+   Compiling cc v1.14.0
+   Compiling cfg-if v1.0.5
+   Compiling generic-array v0.14.7
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-ir)
+   Compiling serde v1.0.230
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-core)
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-engine-sys)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-discover)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.14s
+     Running tests/mlx_real_model.rs (target/debug/build/om-core/1b193997a83064e5/out/mlx_real_model-1b193997a83064e5)
+
+running 9 tests
+test a_seeded_step_is_refused_by_name ... ok
+test a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused ... ok
+test a_tower_no_prefix_declares_is_refused_by_tensor_name ... ok
+test an_empty_ignored_prefix_is_refused_before_the_engine ... ok
+test another_geometry_is_refused_naming_what_differs ... ok
+test another_weights_digest_is_refused_with_both_values ... ok
+test the_4bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test the_8bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test the_other_checkpoint_is_refused_for_this_identity ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 501.57s
+
+exit=0

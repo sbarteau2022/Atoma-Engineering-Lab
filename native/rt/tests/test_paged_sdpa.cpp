@@ -213,8 +213,13 @@ void test_refusals_by_name(const std::string& arch) {
     check_unsup(rt::paged_sdpa_select_with_blocks("applegpu_g13g", 512, 8, 2, 1, 256, 64),
                 "1-pass vector kernel", "with_blocks on 1-pass shape");
 
-    check_unsup(rt::paged_sdpa_select_with_blocks("applegpu_g13g", 4096, 8, 2, 1, 256, 128),
-                "exceeds base GPU kVec2p2 threadgroup limit", "M1 blocks=128 at D=256 (P4)");
+    // Selection does not read the pipeline. blocks=128 at D=256 is a
+    // two-pass shape. The launch refuses it when the second stage's
+    // ordered reduction does not fit the compiled pipeline.
+    const auto sel128 =
+        rt::paged_sdpa_select_with_blocks(arch, 4096, 8, 2, 1, 256, 128);
+    expect_true(sel128.kind == rt::PagedSdpaSelect::kVector2Pass && sel128.blocks == 128,
+                "blocks=128 at D=256 is selected from the shape alone");
 
     const auto ok_sel = rt::paged_sdpa_select_with_blocks(arch, 4096, 8, 2, 1, 256, 64);
     expect_true(ok_sel.kind == rt::PagedSdpaSelect::kVector2Pass && ok_sel.blocks == 64,
@@ -254,6 +259,24 @@ void test_refusals_by_name(const std::string& arch) {
     mx::array nv4 = mx::zeros({2, 4, 256}, mx::bfloat16);
     mx::eval({q4, nk4, nv4});
     rt::PagedKvView kv_4k{&pool, &bt, 4096, 16, 2 * 16 * 2 * 256, 0};
+    {
+        const int page_floats = 2 * 16 * 2 * 256;
+        mx::array pool4k = mx::zeros({261, page_floats}, mx::bfloat16);
+        std::vector<uint32_t> host(256);
+        for (uint32_t i = 0; i < host.size(); ++i) host[i] = i;
+        mx::array bt4k(host.data(), {256}, mx::uint32);
+        mx::eval({pool4k, bt4k});
+        rt::PagedKvView kv_launch{&pool4k, &bt4k, 4096, 16,
+                                  static_cast<uint32_t>(page_floats), 0};
+        const auto launch128 =
+            rt::paged_sdpa_select_with_blocks(arch, 4097, 8, 2, 1, 256, 128);
+        expect_true(launch128.kind == rt::PagedSdpaSelect::kVector2Pass,
+                    "launch blocks=128 is still a two-pass selection");
+        expect_throws_containing(
+            [&]() { rt::paged_sdpa(q, nk, nv, kv_launch, 0.0625f, launch128); },
+            "exceeds base GPU kVec2p2 threadgroup limit",
+            "launch refuses blocks=128 at D=256");
+    }
 
     expect_throws_containing(
         [&]() { rt::paged_sdpa_rows(q4, nk4, nv4, kv_4k, 0.0625f, arch, {3, 4, 64}); },
@@ -294,7 +317,9 @@ void test_mlx_bitwise_and_cpu_oracle_parity(const RealLayer3Tensors& t, const st
         {64, 4, 0},     // 1-pass causal multi-row
         {512, 1, 0},    // 1-pass decode
         {4096, 1, 0},   // 2-pass decode (default blocks=64 on M1)
-        {4096, 4, 0},   // 2-pass causal multi-row
+        {4096, 4, 0},   // 2-pass causal multi-row, fits in one group on this M1
+        {4096, 6, 0},   // 2-pass causal, first stage exceeds the pipeline maximum
+        {4096, 8, 0},   // 2-pass causal, first stage at the full query grid
         {4096, 1, 64},  // 2-pass decode with explicit typed blocks=64
         {8192, 1, 0},   // 2-pass long decode
     };
@@ -490,9 +515,127 @@ void test_row_invariance_bitwise(const RealLayer3Tensors& t, const std::string& 
             }
         }
         expect_true(setup_count == 27, "27 setups per block setting");
+
+        // 32 simdgroups does not fit the D=256 row pipeline. The launch must
+        // still match the one-row calls already computed above.
+        const int wide_m[] = {8, 16, 32};
+        for (int rr : {1, 2, 4}) {
+            for (int M : wide_m) {
+                auto qm = mx::contiguous(mx::slice(t.q_all, {0, static_cast<int>(ctx), 0},
+                                                   {t.Hq, static_cast<int>(ctx) + M, t.D}));
+                auto nkm = mx::contiguous(mx::slice(t.k_all, {0, static_cast<int>(ctx), 0},
+                                                    {t.Hkv, static_cast<int>(ctx) + M, t.D}));
+                auto nvm = mx::contiguous(mx::slice(t.v_all, {0, static_cast<int>(ctx), 0},
+                                                    {t.Hkv, static_cast<int>(ctx) + M, t.D}));
+                rt::PagedSdpaRowsConfig cfg{rr, 4, explicit_blocks, 32};
+                auto out = rt::paged_sdpa_rows(qm, nkm, nvm, kv, t.scale, arch, cfg);
+                const auto bits = to_bf16_bits(out);
+                int diff_rows = 0;
+                for (int r = 0; r < M; ++r) {
+                    bool row_eq = true;
+                    for (int h = 0; h < t.Hq; ++h) {
+                        const size_t batch_off = (static_cast<size_t>(h) * M + r) * t.D;
+                        const size_t ref_off = static_cast<size_t>(h) * t.D;
+                        if (std::memcmp(&bits[batch_off], &refs[static_cast<size_t>(r)][ref_off],
+                                        static_cast<size_t>(t.D) * sizeof(uint16_t)) != 0) {
+                            row_eq = false;
+                            break;
+                        }
+                    }
+                    if (!row_eq) {
+                        ++diff_rows;
+                        std::fprintf(stderr,
+                                     "FAIL wide row invariance: blocks=%d rr=%d M=%d row=%d\n",
+                                     explicit_blocks, rr, M, r);
+                        ++g_failed;
+                    }
+                }
+                std::printf("  [%s] wide_row_invariance blocks=%d rr=%d M=%d sg=32 diff_rows=%d\n",
+                            diff_rows == 0 ? "PASS" : "FAIL", explicit_blocks, rr, M, diff_rows);
+            }
+        }
     }
-    std::printf("PASS test_row_invariance_bitwise (81 setups: M in {1,2,3,4,5,8,9,16,32}, "
-                "rr in {1,2,4}, blocks in {default(0),32,64})\n");
+    std::printf("PASS test_row_invariance_bitwise (81 setups at 8 simdgroups, plus M in "
+                "{8,16,32} at 32 simdgroups; rr in {1,2,4}, blocks in {default(0),32,64})\n");
+}
+
+// gqa = 32 does not fit one group at D = 256: 32 lanes times 32 heads is
+// above the compiled pipeline maximum, so heads are split across groups.
+// Each row must still match its one-row call. K and V are one head of the
+// checkpoint. The 32 query heads are four rotations of the checkpoint's
+// eight query heads, so a wrong head index changes the output.
+void test_gqa_head_split(const RealLayer3Tensors& t, const std::string& arch) {
+    const int Hq = 32, Hkv = 1, D = t.D, M = 4, rr = 4;
+    const uint32_t ctx = 4096, P = 16, slot_base = 0;
+    const float scale = t.scale;
+    const int tlen = static_cast<int>(ctx) + M;
+    auto k_all = mx::contiguous(mx::slice(t.k_all, {0, 0, 0}, {Hkv, tlen, D}));
+    auto v_all = mx::contiguous(mx::slice(t.v_all, {0, 0, 0}, {Hkv, tlen, D}));
+    std::vector<mx::array> parts;
+    for (int copy = 0; copy < 4; ++copy) {
+        std::vector<int32_t> ix(8);
+        for (int h = 0; h < 8; ++h) ix[static_cast<size_t>(h)] = (h + copy) % 8;
+        mx::array idx(ix.data(), {8}, mx::int32);
+        parts.push_back(mx::take(t.q_all, idx, 0));
+    }
+    auto q_all = mx::contiguous(mx::slice(mx::concatenate(parts, 0), {0, 0, 0}, {Hq, tlen, D}));
+    mx::eval({k_all, v_all, q_all});
+    {
+        const auto qb = to_bf16_bits(q_all);
+        const bool q_differs =
+            std::memcmp(qb.data(), qb.data() + static_cast<size_t>(tlen) * D,
+                        static_cast<size_t>(D) * sizeof(uint16_t)) != 0;
+        expect_true(q_differs, "checkpoint query heads 0 and 1 differ");
+    }
+    {
+        const auto qb = to_bf16_bits(q_all);
+        const bool q_differs =
+            std::memcmp(qb.data(), qb.data() + static_cast<size_t>(tlen) * D,
+                        static_cast<size_t>(D) * sizeof(uint16_t)) != 0;
+        expect_true(q_differs, "checkpoint query heads 0 and 1 differ");
+    }
+
+    auto k_ctx = mx::slice(k_all, {0, 0, 0}, {Hkv, static_cast<int>(ctx), D});
+    auto v_ctx = mx::slice(v_all, {0, 0, 0}, {Hkv, static_cast<int>(ctx), D});
+    auto built = build_paged_pool(k_ctx, v_ctx, P, slot_base, 32);
+    rt::PagedKvView kv{&built.pool, &built.block_table, ctx, P, built.page_floats, slot_base};
+
+    std::vector<std::vector<uint16_t>> refs(static_cast<size_t>(M));
+    for (int r = 0; r < M; ++r) {
+        const uint32_t r_ctx = ctx + static_cast<uint32_t>(r);
+        auto rk = mx::slice(k_all, {0, 0, 0}, {Hkv, static_cast<int>(r_ctx), D});
+        auto rv = mx::slice(v_all, {0, 0, 0}, {Hkv, static_cast<int>(r_ctx), D});
+        auto rb = build_paged_pool(rk, rv, P, slot_base, 32);
+        rt::PagedKvView rkv{&rb.pool, &rb.block_table, r_ctx, P, rb.page_floats, slot_base};
+        auto qr = mx::contiguous(mx::slice(q_all, {0, static_cast<int>(r_ctx), 0}, {Hq, static_cast<int>(r_ctx) + 1, D}));
+        auto nkr = mx::contiguous(mx::slice(k_all, {0, static_cast<int>(r_ctx), 0}, {Hkv, static_cast<int>(r_ctx) + 1, D}));
+        auto nvr = mx::contiguous(mx::slice(v_all, {0, static_cast<int>(r_ctx), 0}, {Hkv, static_cast<int>(r_ctx) + 1, D}));
+        auto sel = rt::paged_sdpa_select_with_blocks(arch, static_cast<int>(r_ctx) + 1, Hq, Hkv, 1, D, 64);
+        expect_true(sel.kind == rt::PagedSdpaSelect::kVector2Pass, "gqa split one-row selection");
+        refs[static_cast<size_t>(r)] = to_bf16_bits(rt::paged_sdpa(qr, nkr, nvr, rkv, scale, sel));
+    }
+
+    auto qm = mx::contiguous(mx::slice(q_all, {0, static_cast<int>(ctx), 0}, {Hq, static_cast<int>(ctx) + M, D}));
+    auto nkm = mx::contiguous(mx::slice(k_all, {0, static_cast<int>(ctx), 0}, {Hkv, static_cast<int>(ctx) + M, D}));
+    auto nvm = mx::contiguous(mx::slice(v_all, {0, static_cast<int>(ctx), 0}, {Hkv, static_cast<int>(ctx) + M, D}));
+    rt::PagedSdpaRowsConfig cfg{rr, 4, 64, 32};
+    const auto bits = to_bf16_bits(rt::paged_sdpa_rows(qm, nkm, nvm, kv, scale, arch, cfg));
+    int diff_rows = 0;
+    for (int r = 0; r < M; ++r) {
+        for (int h = 0; h < Hq; ++h) {
+            const size_t batch_off = (static_cast<size_t>(h) * M + r) * D;
+            const size_t ref_off = static_cast<size_t>(h) * D;
+            if (std::memcmp(&bits[batch_off], &refs[static_cast<size_t>(r)][ref_off],
+                            static_cast<size_t>(D) * sizeof(uint16_t)) != 0) {
+                ++diff_rows;
+                break;
+            }
+        }
+    }
+    std::printf("  [%s] gqa_head_split Hq=%d M=%d rr=%d diff_rows=%d\n",
+                diff_rows == 0 ? "PASS" : "FAIL", Hq, M, rr, diff_rows);
+    expect_true(diff_rows == 0, "gqa head split matches one-row calls");
+    std::printf("PASS test_gqa_head_split\n");
 }
 
 void report_metal_pso_limits(const std::string& arch) {
@@ -547,7 +690,7 @@ void report_metal_pso_limits(const std::string& arch) {
         }
     };
 
-    std::printf("=== Per-PSO Metal threadgroup limits (read from MLX Metal dispatch) ===\n");
+    std::printf("=== Launch check against the pipeline maxima ===\n");
     probe_sdpa("kVec1p D=256 Hq=8 Hkv=2 L=8 (1024t)", 8, 2, 8, 256, 64, 0);
     probe_sdpa("kVec2p1 D=128 Hq=8 Hkv=2 L=8 B=64 (1024t)", 8, 2, 8, 128, 4096, 64);
     probe_sdpa("kVec2p1 D=256 Hq=16 Hkv=2 L=4 B=64 (1024t)", 16, 2, 4, 256, 4096, 64);
@@ -573,11 +716,14 @@ int main(int argc, char** argv) {
     const auto info = mx::device_info(mx::Device::gpu);
     const std::string arch = std::get<std::string>(info.at("architecture"));
     std::printf("Device arch: %s\n", arch.c_str());
+    std::printf("=== Per-pipeline maximum (MTLComputePipelineState::maxTotalThreadsPerThreadgroup) ===\n");
+    rt::paged_sdpa_print_pipeline_maxima();
 
     test_refusals_by_name(arch);
     const auto tensors = load_real_qwen35_layer3(argv[1], 8192 + 32);
     test_mlx_bitwise_and_cpu_oracle_parity(tensors, arch);
     test_row_invariance_bitwise(tensors, arch);
+    test_gqa_head_split(tensors, arch);
     report_metal_pso_limits(arch);
 
     if (g_failed != 0) {

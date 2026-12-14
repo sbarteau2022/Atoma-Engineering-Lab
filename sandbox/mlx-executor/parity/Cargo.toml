@@ -15,3 +15,8 @@ om-ir = { path = "../../../crates/om-ir" }
 om-discover = { path = "../../../crates/om-discover" }
 om-engine-sys = { path = "../../../crates/om-engine-sys", features = ["mlx"] }
 sha2 = "0.10.9"
+
+# Compiles native/gpu_architecture.cpp (PR-MLX-2's `arch` line). The same
+# crate and version om-engine-sys already builds with; nothing new is fetched.
+[build-dependencies]
+cc = "1"

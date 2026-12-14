@@ -41,7 +41,11 @@ ours, one directory per run (A and B are the same plans run twice):
 
 reference, written by reference.py mlx2 after run A exists:
   <label>-reference2.txt and <label>-<case>.R32.f32 (33 rows, the float32 pass over the case
-  followed by ours' 32 ids).
+  followed by ours' 32 ids), and the two half-precision computations the bounds are taken from,
+  <label>-<case>.S.f32 (token by token) and <label>-<case>.O.f32 (one pass), same layout. The
+  judge recomputes e_mean and d of every position from the three files and refuses a reference
+  text that states other figures; it also refuses a reference whose float32 pass did not return
+  float32 (the line R32_output_dtype).
 
 READINGS FIXED HERE, before any run of ours, where the block leaves a detail open:
   - Order of logits: larger first; equal values, lower id first.
@@ -68,6 +72,8 @@ CASES = (
 NEW = {"new-a": (0, 128), "new-b": (4096, 4608), "new-c": (16384, 17408)}
 JOINT = ("p1-64", "chat-b02")
 IDS_SHA256 = "6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea"
+# What str() of the float32 pass's output dtype reads in the reference's environment.
+R32_DTYPE = "mlx.core.float32"
 
 
 class Refused(Exception):
@@ -349,6 +355,11 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
         raise Refused("the reference was computed on another case file")
     if tuple(rcases) != CASES:
         raise Refused("the reference does not hold the nine cases in order")
+    if rhead.get("R32_output_dtype") != R32_DTYPE:
+        raise Refused(
+            "the reference's float32 pass did not return float32 (R32_output_dtype=%s)"
+            % rhead.get("R32_output_dtype")
+        )
     vocab = int(rhead["vocab"])
     a = read_ours(dir_a, label, cases_sha, vocab)
     b = read_ours(dir_b, label, cases_sha, vocab)
@@ -378,6 +389,15 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
         if sha256_file(r_path) != rcases[name]["R32_sha256"]:
             raise Refused("case %s: the float32 logits are not the ones the reference recorded" % name)
         r = load_rows(r_path, vocab)
+        half = {}
+        for arm in ("S", "O"):
+            h_path = "%s/%s-%s.%s.f32" % (ref_dir, label, name, arm)
+            if sha256_file(h_path) != rcases[name].get(arm + "_sha256"):
+                raise Refused(
+                    "case %s: the half-precision logits (%s) are not the ones the reference recorded"
+                    % (name, arm)
+                )
+            half[arm] = load_rows(h_path, vocab)
         x = load_rows("%s/%s-%s.OURS.f32" % (dir_a, label, name), vocab)
         if not np.isfinite(x).all():
             raise Refused("case %s: a logit of ours is not finite" % name)
@@ -388,6 +408,13 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
             q = parse_ref_pos(rcases[name]["pos"][row])
             if q["row"] != row:
                 raise Refused("case %s: positions out of order" % name)
+            bounds = ref_position(r[row], half["S"][row], half["O"][row])
+            for key in ("e_mean", "d"):
+                if q[key] != bounds[key]:
+                    raise Refused(
+                        "case %s row %d: the reference text states another %s than its logits give "
+                        "(text=%.17g, logits=%.17g)" % (name, row, key, q[key], bounds[key])
+                    )
             again = decide(r[row], q["m"])
             for key in ("top1", "top2", "gap", "decided", "candidates", "must10"):
                 if q[key] != again[key]:

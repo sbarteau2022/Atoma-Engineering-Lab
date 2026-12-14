@@ -1,0 +1,235 @@
+//! P7-01: the receipt carries p and p', and the ledger steps by p'/p.
+
+use om_ir::harness::Digest32;
+use om_ir::regulator::{EventBody, NoSurprise, ReceiptBody, SeqId, Surprise, RECEIPT_VERSION_V1};
+use om_regulator::{body_digest, replay, Regulator, RegulatorLog, LOG_MAGIC, LOG_VERSION};
+use om_torus::ledger::LedgerQ;
+use sha2::{Digest, Sha256};
+
+mod common;
+use common::{dig, key, policy};
+
+fn shadow() -> om_ir::regulator::Policy {
+    policy(
+        om_ir::regulator::Mode::Shadow,
+        om_ir::regulator::ThrottleRule::StrainedBand,
+    )
+}
+
+fn run() -> (Regulator, RegulatorLog) {
+    let p = shadow();
+    let mut reg = Regulator::new(p);
+    let mut log = RegulatorLog::new(p);
+    let seq = SeqId(1);
+    let k = key(1);
+    log.append(reg.admit(seq, &[k]).unwrap()).unwrap();
+    // First observation sets the level. Second finds a zero scale.
+    // The rest are the same outcome, then one far from it.
+    let steps = [(8u32, 4u32), (8, 8), (8, 8), (8, 8), (8, 8), (8, 0)];
+    for (i, (d, a)) in steps.into_iter().enumerate() {
+        log.append(reg.observe_engine(seq, k, d, a, dig(i as u64)).unwrap())
+            .unwrap();
+    }
+    (reg, log)
+}
+
+fn observes(log: &RegulatorLog) -> Vec<Surprise> {
+    log.receipts()
+        .iter()
+        .filter_map(|r| match r.body().event {
+            EventBody::Observe(b) => Some(b.surprise),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_two_no_value_cases_emit_none_and_do_not_step() {
+    let (_reg, log) = run();
+    let s = observes(&log);
+    assert_eq!(s[0], Surprise::None(NoSurprise::First));
+    assert_eq!(s[1], Surprise::None(NoSurprise::ScaleZero));
+    assert!(matches!(s[2], Surprise::Ratio { .. }));
+    let mut ledger = LedgerQ::new(0.1, 0.02, 5.0, 0.7, 1.0).unwrap();
+    let before = ledger.raw();
+    assert!(!ledger.from_regulator(s[0]).unwrap());
+    assert!(!ledger.from_regulator(s[1]).unwrap());
+    assert_eq!(ledger.raw(), before);
+    assert_eq!(ledger.crossings(), 0);
+}
+
+#[test]
+fn a_recorded_log_replays_to_the_same_raw_amplitude_and_crossing_count_twice() {
+    let (_reg, log) = run();
+    let fields = observes(&log);
+    let play = |fields: &[Surprise]| {
+        let mut ledger = LedgerQ::new(0.05, 0.0, 8.0, 0.7, 1.0).unwrap();
+        for field in fields {
+            ledger.from_regulator(*field).unwrap();
+        }
+        (ledger.raw(), ledger.crossings())
+    };
+    let once = play(&fields);
+    let twice = play(&fields);
+    assert_eq!(once, twice);
+    assert!(once.0 .0 > 0);
+    // The gain that reaches the ledger is p'/p. A later far outcome
+    // outgrows the repeat that preceded it.
+    let step_one = |field: Surprise| {
+        let mut ledger = LedgerQ::new(0.1, 0.0, 100.0, 1.0, 1.0).unwrap();
+        assert!(ledger.from_regulator(field).unwrap());
+        ledger.raw().0
+    };
+    let repeated = step_one(fields[fields.len() - 2]);
+    let far = step_one(fields[fields.len() - 1]);
+    assert!(far > repeated, "far {far}, repeated {repeated}");
+}
+
+/// Same outcome until the fixed-point distribution can no longer be written.
+/// The first observation sets the level. The second uses a different count
+/// so the scale leaves zero. Every later step offers 6 of 8.
+fn repeat_until_the_range_ends() -> (Vec<f64>, f64) {
+    let prime = |reg: &mut Regulator| {
+        let seq = SeqId(3);
+        let k = key(3);
+        reg.admit(seq, &[k]).unwrap();
+        reg.observe_engine(seq, k, 8, 6, dig(1)).unwrap();
+        reg.observe_engine(seq, k, 8, 2, dig(2)).unwrap();
+        (seq, k)
+    };
+    let mut reg = Regulator::new(shadow());
+    let (seq, k) = prime(&mut reg);
+    let mut ratios = Vec::new();
+    let mut out_of_range = 0u32;
+    for i in 0..200 {
+        // Every observation is accepted: a tight scale ends the ratios, not
+        // the regulator.
+        let receipt = reg
+            .observe_engine(seq, k, 8, 6, dig(100 + i as u64))
+            .unwrap();
+        let EventBody::Observe(b) = receipt.body().event else {
+            panic!("observe");
+        };
+        match b.surprise {
+            Surprise::Ratio { before, after } => {
+                assert_eq!(out_of_range, 0, "a ratio after the range ended");
+                ratios.push(after.to_f64() / before.to_f64());
+            }
+            Surprise::None(NoSurprise::OutOfRange) => out_of_range += 1,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(out_of_range > 0, "the scale never left the range");
+    assert!(ratios.len() > 10, "stopped after {}", ratios.len());
+    let n = ratios.len();
+    let mut reg = Regulator::new(shadow());
+    let (seq, k) = prime(&mut reg);
+    for i in 0..n - 1 {
+        reg.observe_engine(seq, k, 8, 6, dig(100 + i as u64))
+            .unwrap();
+    }
+    let receipt = reg.observe_engine(seq, k, 8, 0, dig(900)).unwrap();
+    let EventBody::Observe(b) = receipt.body().event else {
+        panic!("observe");
+    };
+    let Surprise::Ratio { before, after } = b.surprise else {
+        panic!("ratio {:?}", b.surprise);
+    };
+    (ratios, after.to_f64() / before.to_f64())
+}
+
+#[test]
+fn a_surprising_outcome_lifts_and_a_predicted_one_reads_flat() {
+    let (ratios, surprising) = repeat_until_the_range_ends();
+    let first = ratios[0];
+    let predicted = *ratios.last().unwrap();
+    assert!(predicted < first, "first {first}, predicted {predicted}");
+    assert!(surprising > first, "surprising {surprising}, first {first}");
+    // The fixed-point path refuses once a term of p no longer fits in
+    // exp_neg, which is before the repeat has reached a gain of 1. ρ is
+    // set from the ledger's own resolution so that last representable
+    // repeat is flat and the first repeat is not. It is a test argument.
+    let gap = predicted - 1.0;
+    assert!(
+        gap > 0.0 && first - 1.0 > gap * 1.5,
+        "first {first}, predicted {predicted}"
+    );
+    let rho = 1.0 - om_torus::ledger::RESOLUTION / gap * 0.5;
+    let c = 0.02;
+    let open = |g: f64| {
+        let mut ledger = om_torus::ledger::Ledger::new(rho, c, 5.0, 0.7, c / rho).unwrap();
+        ledger.step(g).unwrap();
+        ledger
+    };
+    let early = open(first);
+    let late = open(predicted);
+    let far = open(surprising);
+    assert!(!early.flat(), "first ratio {first}");
+    assert!(late.flat(), "predicted ratio {predicted}");
+    assert!(
+        !far.flat() && far.amplitude() > early.amplitude(),
+        "surprising {surprising}"
+    );
+}
+
+#[test]
+fn the_receipt_digest_binds_the_field() {
+    let (_reg, log) = run();
+    let body = *log.receipts()[3].body();
+    let EventBody::Observe(mut other) = body.event else {
+        panic!("observe");
+    };
+    let Surprise::Ratio { after, .. } = &mut other.surprise else {
+        panic!("ratio");
+    };
+    after.0 ^= 1;
+    let mut changed = body;
+    changed.event = EventBody::Observe(other);
+    assert_ne!(body_digest(&body), body_digest(&changed));
+}
+
+#[test]
+fn an_old_log_decodes_and_replay_refuses_the_missing_field_by_name() {
+    let (_reg, log) = run();
+    let (bytes, head) = version_one(&log);
+    let decoded = RegulatorLog::decode_verified(&bytes, head).unwrap();
+    assert!(matches!(observes(&decoded)[0], Surprise::Absent));
+    let err = replay(&decoded).unwrap_err();
+    let text = err.to_string();
+    assert!(
+        text.contains("the receipt has no surprise field") && text.contains("receipt="),
+        "{text}"
+    );
+    assert!(!text.contains("read as zero"));
+}
+
+fn version_one(log: &RegulatorLog) -> (Vec<u8>, Digest32) {
+    let policy = log.policy().encode();
+    let mut out = Vec::new();
+    out.extend_from_slice(LOG_MAGIC);
+    out.extend_from_slice(&LOG_VERSION.to_le_bytes());
+    out.extend_from_slice(&(policy.len() as u16).to_le_bytes());
+    out.extend_from_slice(&policy);
+    let mut prev = Digest32::ZERO;
+    for (i, receipt) in log.receipts().iter().enumerate() {
+        let mut body: ReceiptBody = *receipt.body();
+        body.seq = i as u64;
+        body.prev = prev;
+        let observe = matches!(body.event, EventBody::Observe(_));
+        if let EventBody::Observe(b) = &mut body.event {
+            b.surprise = Surprise::Absent;
+        }
+        let mut encoded = body.encode();
+        // Only an observe body loses the field. Other events stay version 2,
+        // which is what a replay mints for them.
+        if observe {
+            encoded[20..22].copy_from_slice(&RECEIPT_VERSION_V1.to_le_bytes());
+        }
+        let digest = Digest32(Sha256::digest(&encoded).into());
+        out.extend_from_slice(&(encoded.len() as u32).to_le_bytes());
+        out.extend_from_slice(&encoded);
+        out.extend_from_slice(&digest.0);
+        prev = digest;
+    }
+    (out, prev)
+}

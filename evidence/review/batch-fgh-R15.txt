@@ -1,0 +1,94 @@
+R15 review record: second audit round of 2026-12-14
+Reviewer: the engine thread (certifier). Author of none of the submissions below.
+Tree: branch audit-h cut from main ceb5bd5, merged to main after this record.
+Gate on the merged tree (cloud, Linux x86_64): cargo fmt --all --check clean;
+cargo clippy --workspace --all-targets -- -D warnings clean; cargo test
+--workspace 1,336 passed, 0 failed, 22 ignored (before the om-bench draw fix;
+om-bench alone after it: 27 + 1 passed). om-freeze verify: 4 entries ok.
+Findings marked (M1) were raised by the reading on the M1 and checked here
+against the files before being used; the ones I could not confirm in this
+round are listed as open and go to a packet, not stated as fact.
+
+PART 1. H-1 to H-4, the gate checkers (PRs 31 to 34). MERGED, NOT CERTIFIED.
+ What was done: each branch rewrote main.rs and lib.rs of om-freeze. The
+ checker and test files of each were taken unchanged; main.rs and lib.rs were
+ written once by the certifier (subcommands holes, boundary, doc, prov syn,
+ intake parity).
+ Run on the tree: check boundary ok, check doc ok, check intake parity ok,
+ check prov syn FAILS: 104 .rs files carry no Provenance line (om-harness 15,
+ om-server 11, om-sched 11, om-ir 10, om-drive 9, om-core 9, om-harness-model
+ 7, om-transduce 6, om-regulator 5, om-intel 5, om-harness-mcp 5, om-torus 4,
+ om-freeze 3, om-engine-sys 3, om-fixed 1). No forbidden word found. That
+ failure is a true state of the tree, not a checker fault.
+ Certifier's planted faults, each caught and removed: a .json under
+ crates/om-ir (boundary); a root PLAN.md and a stray root directory (doc); one
+ byte appended to sandbox/discover/src/rt/abi.rs (intake parity).
+ OPEN, each to a fix-and-test packet of batch K (§8.4.6), none confirmed by a
+ failing test in this round:
+  F1 (M1) boundary: the list of crates inside the boundary leaves crates out,
+     and a dependency written `serde_json.workspace = true` is not seen.
+  F2 (M1) doc: G-DOC-3 (every ledger row has evidence, a commit and a
+     command) is not built.
+  F3 (M1) prov syn: only .rs is scanned, a path containing `tests` is
+     skipped, and an identifier such as MockEngine passes.
+  F4 (M1) intake parity: the intake rows of §4.6 are not walked; a row with
+     no manifest passes.
+ Consequence: no checker is a certified gate yet and H-5 (CI) must not treat
+ a green checker as proof until K-3 to K-6 merge.
+
+PART 2. P8-01, om-bench estimator (PR 30). CERTIFIED WITH CERTIFIER FIXES.
+ Read against the frozen block of PR-MEM-3 and its Amendment 1.
+  F5 S1 fixed: the batch seed was not the amendment's. Now batch_seed():
+     first 8 bytes LE of SHA-256(file digest || batch as 8 LE bytes). Test.
+  F6 S1 fixed (M1, confirmed): the node draw was a modulo of an accepted
+     zone. The amendment says the top bits of one output, drawn again when
+     out of range. Now so; test against a second writing of the rule.
+  F7 S1 fixed (M1, confirmed): the 8,192 ceiling was applied to the file's
+     node count. The block puts it on the largest component. Now so; a file
+     of 9,000 nodes with a 500-node component is measured (test), a path of
+     8,193 is refused by name (test).
+  OPEN to K-1: no pinned value for the sampled mode on a committed graph;
+     (M1, not confirmed here) a trailing newline changes the file digest and
+     so the seeds; the control seed (ASCII `control` and r) is not built and
+     P8-02 must use the one public seed function.
+ The four-point arithmetic was read and is right.
+
+PART 3. P7-01, surprise retired (PR 29). CERTIFIED WITH CERTIFIER FIXES.
+  F8 S1 fixed: a probability below what Q32.31 holds made observe() refuse,
+     and the refusal came before the state update, so a steady, well
+     predicted stream stopped that key for good. Now the receipt records
+     Surprise::None(NoSurprise::OutOfRange) (encoded 0x01 0x03) and the state
+     advances. A malformed input is still an error. This is not a preference:
+     a refusal there would make the best-predicted stream the one the ledger
+     cannot follow.
+  F9 S2 fixed: the loop test passed by a constant set from the observed gap.
+     It now unwraps every observe, counts the out-of-range receipts and
+     asserts no ratio follows the end of the range.
+ The ONE_MIND conflict was resolved with main's text; the branch's proposed
+ H-LEDGER-01 wording was not taken.
+ OPEN: what the ledger does with an OutOfRange step (it has no ratio to
+ multiply) is stated in §8.4.6 packet K-2, with the log-loss comparison.
+
+PART 4. PR 35 owner paper intake, PR 36 thermal gate, PR 17 kernel I2.
+ PR 35: SHA256SUMS verifies for all files. Merged. Documents only.
+ PR 36: therm_gate.sh refuses output that is not a reading; 11 cases pass
+ here. Merged.
+ PR 17: source test runs for P2-20, P2-27, P2-33 recorded on the M1. Merged
+ as evidence. It records the paged source tests RED (abort, thread group
+ 1024 > 704), which is the defect PR 22 fixes in this repository's copy.
+
+PART 5. P7-06, paged launch (PR 22). MERGED ON THE M1 EVIDENCE.
+ Not compiled here (Metal). Read: evidence/m1/paged-sdpa/launch/ holds the
+ output digests of main and of the branch on 62 lines, byte equal (cmp), and
+ the suite's last line ALL PAGED_SDPA TESTS PASSED.
+ NOTE for anyone registering R-021: the PR-PAGED-1 sitting ran at aa58f692,
+ which does NOT contain this launch change. R-021 is a measurement of the
+ kernel before it. A registry cost row for the verify bands must either cite
+ that commit or be re-measured under a new preregistration on the code as it
+ now is. Packet J-1 says which.
+
+PART 6. P7-07, the PR-MLX-2 kit (PR 26). MERGED, REVIEW OWED (I-1, I-2).
+ The judge diff was read: no gate or bound of the frozen block is changed;
+ it adds a refusal when the reference is not float32 and recomputes e_mean
+ and d from the raw files. The kit's author is the M1 side; R15 on the
+ runner is packet I-1 and is not done by this record.

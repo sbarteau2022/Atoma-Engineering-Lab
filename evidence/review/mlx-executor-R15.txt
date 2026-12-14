@@ -207,3 +207,148 @@ changing the width only, seven refusals, and 20 faults planted in the judge's so
 which changes an outcome. The reference mode itself has not run anywhere: the cloud holds no
 weights. Its review, with a dry run on the M1 that uses no logits of ours, is owed by the M1
 side before the run (the block requires it) and is recorded below this part when done.
+
+
+PART 5, 2026-12-14: independent review of the PR-MLX-2 scripts, with a dry run (packet P7-07, M1 part)
+Reviewer: the M1 side, which wrote neither script. Author: the cloud side (part 4). Read in full:
+scripts/verify/pr_mlx2.py, scripts/verify/test_pr_mlx2.py, sandbox/mlx-executor/parity/reference.py
+(modes mlx2 and mlx2-standin), against the frozen block PR-MLX-2 of ONE_MIND.md section 6, on
+branch submit/mlx2-kit cut from main 0062138. Machine: Apple M1, 8 GB, macOS 27.2.1, mlx 0.32.5,
+mlx-lm 0.32.2, numpy 2.5.5. The reviewer also wrote the runner (mode mlx2 of the parity crate), so
+this part is no review of the runner; that is owed by the cloud side.
+
+VERDICT: the formulas are the block's. The judge as handed in had two holes through which a wrong
+reference passes unseen, and its tests left 11 of the reviewer's 14 faults unnoticed. Both holes
+are closed on this branch by refusals, with tests; no gate, bound, case or reading is changed.
+
+CHECKED AGAINST THE BLOCK AND FOUND RIGHT
+- e_mean is the larger of the two mean absolute differences over all logits; d the larger of the
+  two maxima over R32's 64 largest ids; m = 4 d; decided is gap > m; a candidate is within m,
+  the bound included; gate 1 is <= 2 e_mean, gate 2 is <= 2 d over R32's 64, gate 4 asks every id
+  more than m above R32's eleventh to have fewer than ten strictly larger in ours; gate 6 is
+  2 * decided >= positions over the checkpoint; gate 7 changes the width line and not the result.
+- The reference never opens a logit of ours: it reads <label>-ours.txt and the case file only.
+  R32 is one pass over the case followed by the 32 ids of ours, every floating parameter cast to
+  float32; S is token by token through mlx-lm's cache on the same ids; O is one pass.
+- The order of the block is enforced by digests: the reference records the sha256 of run A's
+  text file, the judge refuses any other A, and A's text file holds the sha256 of each logits file.
+- The case file: the six old cases are the id lines of the PR-MLX-1 reference (the 8bit and 4bit
+  references hold the same ids), the three new ones are ids 0..127, 4096..4607 and 16384..17407 of
+  the token id file, whose sha256 the script checks (6ec42283...6daeea).
+
+FAULTS PLANTED BY THE REVIEWER IN THE JUDGE (none is among the author's 20), each by editing the
+source in memory and running the author's own scenarios, before any test was added:
+  CAUGHT (3):  gate 2 read over ours' 64 largest instead of R32's; the mean taken over the 64
+               only; a failing checkpoint passing the verdict.
+  MISSED (11): equal logits ordered higher id first; a candidate required strictly inside the
+               margin; the check m == 4 d of the reference text removed; the reference not bound
+               to the case file; runs A and B allowed to differ in digest, setting or commit; a
+               logits file of ours not checked against the digest the run recorded; the second
+               run's ids not compared; the joint file not checked against its digest; gate 6
+               passing with one decided position too few; at the last row the highest id among
+               equal largest taken instead of the lowest; the vocabulary of a run not compared
+               with the reference's.
+  None of the 11 is a defect of the judge: each line was right and untested. The tests now hold
+  12 more scenarios for them (the boundaries: 148 and 149 of 297 decided; equal reference
+  logits at ranks 63 and 64; two equal largest of ours at the last row; a gap equal to the
+  margin with ours at exactly 2 d on both ids; and seven refusals) and 14 more planted faults:
+  the 11, the two the author's scenarios already caught, and a strict gate 2 bound. The
+  reviewer's verdict fault is covered by the author's verdict test and is not repeated.
+
+FINDINGS, each closed on this branch with a test unless marked OPEN
+R1 (closed). A reference whose "float32 pass" is half precision passed the judge. Planted in a
+  copy of reference.py (the cast to float32 removed in mode mlx2) and run for real on the 8bit
+  checkpoint against the stand-in: the reference wrote R32_output_dtype mlx.core.bfloat16 and
+  225 decided positions, and the judge as handed in exited 0 with gates 1 to 6 PASS. The line
+  was written and never read. The judge now refuses unless it reads mlx.core.float32; run on the
+  planted reference it prints "refused: the reference's float32 pass did not return float32".
+  What this does not prove: that every intermediate value of R32 is float32. It proves the
+  output is, and the planted run shows the cast changes the figures (232 decided with it, 225
+  without).
+R2 (closed). e_mean and d, from which every bound and the margin follow, existed only as text.
+  The two half-precision computations were hashed and thrown away, so the judge could check a
+  position's decided/candidates/top-ten against R32 but had to believe e_mean and d. A reference
+  that printed d twice as large (and m to match) would have loosened gates 2, 3 and 4 with
+  nothing to notice it. The reference now writes <label>-<case>.S.f32 and .O.f32 beside R32,
+  and the judge checks their digests and recomputes e_mean and d of every position with the
+  same function, refusing a text that states other figures (equality of float64 values; the
+  text is written with 17 significant digits). Cost: 66 MB more per case on the M1. Four
+  scenarios and three faults test R1 and R2. One of the author's scenarios (a float32 file
+  changed after the reference) was rewritten: with the bounds recomputed, a flipped bit was
+  refused twice over and the author's fault "float32 file not checked" no longer changed an
+  outcome; the scenario now mirrors one logit about the half-precision value, which leaves
+  every recomputed figure as stated, so only the digest can refuse it.
+R3 (closed). The block says the token id file's sha256 "is written into the reference output".
+  It was reachable only through the case file. The reference now writes source_ids_sha256.
+R4 (OPEN, for the author). Nothing binds a label to a checkpoint in the judge: weights_digest
+  is copied from run A into the judgement and compared between A and B, not with
+  evidence/weights/m1/. The runner refuses a checkpoint whose digest is not the one named on
+  its command line, so the person running it must name the right one. Reading the judgement,
+  compare by eye: 8bit 7c337305...509d93, 4bit b4e3f20b...47e469.
+R5 (OPEN, small). The verdict compares setting, commit and case file between the two
+  judgements and not the judge's own sha256; the reference records judge_sha256 and the
+  judgement does not repeat it. Two judgements made by different versions of the judge would
+  combine.
+R6 (OPEN, small). Gate 7 reads run A only. Run B's joint lines must exist and are not compared
+  with A's or with B's files.
+R7 (note). The stand-in cannot exercise the one thing the mode exists for, ids that differ
+  from the reference's own greedy ids: its ids are mlx-lm's. A reference that ignored the ids
+  of ours and fed its own would pass the dry run. Read in the code: fed_stepwise, one_pass and
+  the float32 pass all take `fed` from the text file of ours, and the judge refuses when the
+  reference's fed32 line differs from ours'. That the logits were computed on those ids is not
+  checked by any file; it rests on this reading.
+R8 (note). A second planted reference fault (the float32 rows taken one position early) was
+  stopped by the reference's own shape assertion at the single-token case and wrote no file.
+
+THE DRY RUN (no logit of ours; evidence/m1/mlx2/dryrun/, labelled standin in every file)
+Run twice from an empty directory, first with the scripts as on main and again after R1 to R3.
+Counts equal in both; the 62 files both runs wrote are byte-identical between them.
+  8bit: 297 positions, 232 decided; gates 1 to 6 PASS; verdict line "8bit standin-b16-stepwise PASS"
+  4bit: 297 positions, 248 decided; gates 1 to 6 PASS; verdict line "4bit standin-b16-stepwise PASS"
+  The two stand-in runs A and B of each checkpoint are byte-identical in text and in logits.
+What that is worth: the stand-in is one of the two computations e_mean and d are the larger
+of, so gates 1 and 2 hold for it by construction, and its ids are the reference's own (R7).
+The dry run shows the files flow, the digests bind, and at least half the positions are
+decided when the ids are mlx-lm's (78% and 84%). It says nothing about the engine, and the
+decided count of a run of ours will be on other ids.
+
+THE RUNNER (author: this reviewer; its review is owed by the cloud side)
+sandbox/mlx-executor/parity, mode `parity mlx2 <checkpoint> <weights digest> <cases> <out dir>
+<label> <gather-sdpa|paged-decode> <commit> [--only <case>] [ignored prefix ...]`, in
+src/mlx2.rs; main.rs gains a branch on its first argument and is otherwise the code it was.
+It writes the files named at the head of pr_mlx2.py and computes no gate. Beyond the fields
+the judge requires, the text file states `arch` (the string mx::device_info(gpu)
+["architecture"], asked of MLX in the runner's process by native/gpu_architecture.cpp, the
+same question the executor's kernel selection asks; the engine's C interface does not return
+it), `ignored_prefixes`, `moe_path` and `page_tokens`. It refuses, exit 2, writing no text
+file: a checkpoint whose digest is not the one named, a commit that is not a full lowercase
+hex id, a case file that is not the nine cases in order, an out directory that is missing or
+already holds a run, a logit that is not finite, and an engine token that does not attain
+its row's maximum. `--only <case>` writes <label>-ours.partial.txt, which the judge cannot
+read as a run.
+Proven end to end on case "one" of the 8bit checkpoint only, both reads, at 2ac944d, into a
+scratch directory since deleted: 33 rows of 248,320, the 32 ids each attaining their row's
+maximum under the judge's own reading, the recorded digest equal to the file's, arch
+applegpu_g13g. The reference and the judge were not run on it and the nine cases were not run.
+The runs must state the prefix `vision_tower.` as PR-MLX-1's did; without it the executor
+refuses the checkpoint by name.
+One dependency edge is new in the sandbox crate: `cc` as a build dependency, the crate and
+version om-engine-sys already builds with (the lock file gains one line, nothing is fetched).
+
+THE SUITES, run on the M1 at 8142bc6 (output in evidence/m1/mlx2/suites/, each file ending exit=N)
+  native/rt/tests/run_tests.sh with OM_MLX_ROOT: 15 suites PASS, among them test_mlx_executor,
+    test_paged_decode and test_mlx_model_executor; exit 0.
+  native/rt/tests/run_paged_sdpa_tests.sh: ALL PAGED_SDPA TESTS PASSED; exit 0.
+  cargo test -p om-core --features mlx --test mlx_real_model, both checkpoints: 9 passed, 0 failed.
+  cargo test -p om-engine-sys --features mlx: 24 passed, 0 failed.
+  Workspace gate: fmt clean, clippy -D warnings clean, cargo test --workspace: 1,201 passed,
+    0 failed, 22 ignored.
+The one change after 8142bc6 is to scripts/verify/test_pr_mlx2.py (the rewritten scenario above),
+which no suite builds. The judge's tests at the head of this branch: Ran 4 tests, OK, with 37
+planted faults over 32 scenarios, each fault changing an outcome.
+
+WHAT IS STILL OWED BEFORE THE RUN
+  R4 to R7 above (open, none changes a logit of ours).
+  A review of the runner by someone other than its author.
+  The run itself: nine cases, both checkpoints, both reads, at one commit, then the reference on
+  our ids, then the judge. Not started; it waits on the merge and the word to run.

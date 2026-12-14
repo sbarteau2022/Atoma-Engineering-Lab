@@ -41,13 +41,16 @@
 //! never used; an option is `0x01` (absent) or `0x02` followed by the value.
 //!
 //! ```text
-//! receipt  = "om-regulator-receipt" (20 bytes)  version:u16 (=1)
+//! receipt  = "om-regulator-receipt" (20 bytes)  version:u16 (=2; 1 is still read)
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
-//!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading
+//!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
+//! surprise = (version 1: the field is absent, and is not a zero)
+//!          | 0x01 why:u8 (0x01 first observation | 0x02 scale was zero)
+//!          | 0x02 p:i64  p_prime:i64                         (Q32.31)
 //! skip     = seq:u64  key:digest  why:u8  drafted:u32  accepted:u32  state
 //!            l_cap:u8  lanes_cap:u8
 //! release  = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
@@ -86,8 +89,11 @@ use std::fmt;
 
 /// First bytes of a receipt body encoding.
 pub const RECEIPT_MAGIC: &[u8] = b"om-regulator-receipt";
-/// The receipt body encoding version this build writes and reads.
-pub const RECEIPT_VERSION: u16 = 1;
+/// The receipt body encoding version this build writes. Version 1 is still
+/// read: its observe payload has no surprise field.
+pub const RECEIPT_VERSION: u16 = 2;
+/// The receipt body encoding that predates the surprise field.
+pub const RECEIPT_VERSION_V1: u16 = 1;
 /// First bytes of a policy encoding.
 pub const POLICY_MAGIC: &[u8] = b"om-regulator-policy";
 /// The policy encoding version this build writes and reads.
@@ -1296,6 +1302,32 @@ pub struct ObserveBody {
     /// The law step taken; `None` on the first observation.
     pub law: Option<LawStep>,
     pub reading: Reading,
+    /// Surprise retired by this observation. [`Surprise::Absent`] is what a
+    /// version-1 body decodes to. It is not a retired value of zero.
+    pub surprise: Surprise,
+}
+
+/// Why an observation carries no probability. Not a retired value of zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoSurprise {
+    /// The first observation of a key sets the level and predicts nothing.
+    First,
+    /// The scale before the observation is zero, so there is no spread.
+    ScaleZero,
+    /// A probability under the level and scale before or after is below what
+    /// Q32.31 holds. Not zero and not clamped: no ratio is written.
+    OutOfRange,
+}
+
+/// `p` and `p'` of postulate P-S, or the reason there is no probability.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surprise {
+    /// A version-1 observe body. The field was not written.
+    Absent,
+    /// The receipt says which no-value case this step is.
+    None(NoSurprise),
+    /// The outcome's probability before the update and after it.
+    Ratio { before: Q32_31, after: Q32_31 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1527,6 +1559,26 @@ impl ReceiptBody {
                     }
                 }
                 put_reading(s, &b.reading);
+                match b.surprise {
+                    Surprise::Absent => {}
+                    Surprise::None(NoSurprise::First) => {
+                        p8(s, 0x01);
+                        p8(s, 0x01);
+                    }
+                    Surprise::None(NoSurprise::ScaleZero) => {
+                        p8(s, 0x01);
+                        p8(s, 0x02);
+                    }
+                    Surprise::None(NoSurprise::OutOfRange) => {
+                        p8(s, 0x01);
+                        p8(s, 0x03);
+                    }
+                    Surprise::Ratio { before, after } => {
+                        p8(s, 0x02);
+                        pi64(s, before.0);
+                        pi64(s, after.0);
+                    }
+                }
             }
             EventBody::Skip(b) => {
                 p64(s, b.seq.0);
@@ -1625,7 +1677,11 @@ impl ReceiptBody {
     /// holds it, added to every offset a refusal reports.
     pub fn decode(bytes: &[u8], base: usize) -> Result<ReceiptBody, OmError> {
         let mut r = Reader::new(bytes, base);
-        r.header(RECEIPT_MAGIC, RECEIPT_VERSION, "receipt")?;
+        let version = r.header_one_of(
+            RECEIPT_MAGIC,
+            &[RECEIPT_VERSION_V1, RECEIPT_VERSION],
+            "receipt",
+        )?;
         let kind_at = r.at();
         let kind = r.u8("kind")?;
         let conv_def = r.tagged::<ConvDef>("conviction definition")?;
@@ -1668,6 +1724,26 @@ impl ReceiptBody {
                     tag => return Err(r.unknown_tag("law step flag", at, tag)),
                 };
                 let reading = r.reading()?;
+                let surprise = if version == RECEIPT_VERSION_V1 {
+                    Surprise::Absent
+                } else {
+                    let at = r.at();
+                    match r.u8("surprise tag")? {
+                        0x01 => match r.u8("no-surprise reason")? {
+                            0x01 => Surprise::None(NoSurprise::First),
+                            0x02 => Surprise::None(NoSurprise::ScaleZero),
+                            0x03 => Surprise::None(NoSurprise::OutOfRange),
+                            tag => {
+                                return Err(r.unknown_tag("no-surprise reason", r.at() - 1, tag))
+                            }
+                        },
+                        0x02 => Surprise::Ratio {
+                            before: Q32_31(r.i64("p")?),
+                            after: Q32_31(r.i64("p prime")?),
+                        },
+                        tag => return Err(r.unknown_tag("surprise tag", at, tag)),
+                    }
+                };
                 EventBody::Observe(ObserveBody {
                     seq,
                     key,
@@ -1678,6 +1754,7 @@ impl ReceiptBody {
                     e,
                     law,
                     reading,
+                    surprise,
                 })
             }
             3 => {
@@ -1840,6 +1917,15 @@ impl<'a> Reader<'a> {
     }
 
     fn header(&mut self, magic: &'static [u8], version: u16, kind: &str) -> Result<(), OmError> {
+        self.header_one_of(magic, &[version], kind).map(|_| ())
+    }
+
+    fn header_one_of(
+        &mut self,
+        magic: &'static [u8],
+        versions: &[u16],
+        kind: &str,
+    ) -> Result<u16, OmError> {
         let at = self.at();
         if self.take(magic.len(), "kind tag")? != magic {
             return Err(self.refuse_at(
@@ -1850,14 +1936,15 @@ impl<'a> Reader<'a> {
         }
         let at = self.at();
         let found = self.u16("version")?;
-        if found != version {
-            return Err(self.refuse_at(
+        if versions.contains(&found) {
+            Ok(found)
+        } else {
+            Err(self.refuse_at(
                 at,
                 &format!("unknown {kind} encoding version"),
-                format!("version={found}, supported={version}"),
-            ));
+                format!("version={found}, supported={versions:?}"),
+            ))
         }
-        Ok(())
     }
 
     fn finish(&self, kind: &str) -> Result<(), OmError> {
@@ -2223,6 +2310,10 @@ mod tests {
                         z_prev: -0.2,
                     }),
                     reading: reading(),
+                    surprise: Surprise::Ratio {
+                        before: Q32_31(1 << 28),
+                        after: Q32_31(1 << 29),
+                    },
                 }),
                 1,
             ),
@@ -2239,6 +2330,7 @@ mod tests {
                     e: None,
                     law: None,
                     reading: reading(),
+                    surprise: Surprise::None(NoSurprise::First),
                 }),
                 2,
             ),
@@ -2274,6 +2366,21 @@ mod tests {
     }
 
     #[test]
+    fn a_version_1_observe_decodes_with_the_field_absent() {
+        let mut body = all_bodies()[1];
+        if let EventBody::Observe(b) = &mut body.event {
+            b.surprise = Surprise::Absent;
+        }
+        let mut bytes = body.encode();
+        bytes[20..22].copy_from_slice(&RECEIPT_VERSION_V1.to_le_bytes());
+        let back = ReceiptBody::decode(&bytes, 0).unwrap();
+        match back.event {
+            EventBody::Observe(b) => assert_eq!(b.surprise, Surprise::Absent),
+            other => panic!("observe, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn every_body_round_trips_to_the_same_value_and_the_same_bytes() {
         for body in all_bodies() {
             let bytes = body.encode();
@@ -2288,7 +2395,7 @@ mod tests {
     fn the_header_is_the_documented_bytes() {
         let bytes = all_bodies()[0].encode();
         assert_eq!(&bytes[..20], b"om-regulator-receipt");
-        assert_eq!(&bytes[20..22], &1u16.to_le_bytes());
+        assert_eq!(&bytes[20..22], &RECEIPT_VERSION.to_le_bytes());
         assert_eq!(&bytes[22..27], &[1, 1, 1, 1, 1]);
         assert_eq!(&bytes[27..59], &[9u8; 32]);
         assert_eq!(&bytes[59..91], &[8u8; 32]);
@@ -2350,7 +2457,7 @@ mod tests {
         bad[0] = b'x';
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=0"));
         let mut bad = bytes.clone();
-        bad[20] = 2;
+        bad[20] = 3;
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=20"));
         let mut bad = bytes.clone();
         bad[22] = 9;

@@ -134,12 +134,17 @@ def write_all(g, d, root, edit_reference=None, fed_override=None, cases_text=Non
     head = [
         "PR-MLX-2 reference", "checkpoint_label " + LABEL, "cases_sha256 " + cases_sha,
         "ours_sha256 " + g.sha256_file(a_path), "vocab %d" % V,
+        "R32_output_dtype mlx.core.float32",
     ]
     body = []
     for name in g.CASES:
         raw = d.r[name].astype("<f4").tobytes()
         put(os.path.join(root, "ref", "%s-%s.R32.f32" % (LABEL, name)), raw)
         body += ["case " + name, "fed32 " + " ".join(map(str, fed[name])), "R32_sha256 " + sha(raw)]
+        for arm, rows in (("S", d.s[name]), ("O", d.o[name])):
+            raw = rows.astype("<f4").tobytes()
+            put(os.path.join(root, "ref", "%s-%s.%s.f32" % (LABEL, name, arm)), raw)
+            body.append("%s_sha256 %s" % (arm, sha(raw)))
         for row in range(g.ROWS):
             q = g.ref_position(d.r[name][row], d.s[name][row], d.o[name][row])
             arms = []
@@ -231,13 +236,21 @@ def scenarios(g):
         g, d, fed_override={("p1-1024", 9): d.id_at("p1-1024", 9, 1)}
     )
 
+    # One float32 logit far from the 64 is mirrored about the stepwise half-precision value, so
+    # every figure the judge recomputes from the rows (e_mean, d, the order) stays what the text
+    # states and only the file's digest can tell that the file changed.
+    d = Data(g)
+
     def corrupt_r32(root):
         p = os.path.join(root, "ref", "%s-one.R32.f32" % LABEL)
-        raw = bytearray(get(p, "rb"))
-        raw[100] ^= 1
-        put(p, bytes(raw))
+        rows = np.fromfile(p, dtype="<f4").reshape(g.ROWS, V)
+        t = d.id_at("one", 0, 5000)
+        was, mid = float(rows[0, t]), float(d.s["one"][0][t])
+        rows[0, t] = np.float32(2.0 * mid - was)
+        assert float(rows[0, t]) != was and abs(mid - float(rows[0, t])) == abs(mid - was)
+        rows.astype("<f4").tofile(p)
 
-    out["refused: float32 logits changed after the reference"] = run(g, Data(g), after=corrupt_r32)
+    out["refused: float32 logits changed after the reference"] = run(g, d, after=corrupt_r32)
     out["refused: reference text edited"] = run(
         g, Data(g), edit_reference=lambda t: t.replace("decided yes", "decided no", 1)
     )
@@ -258,6 +271,122 @@ def scenarios(g):
     d = Data(g)
     d.x["new-a"][32][17] = np.float32("nan")
     out["refused: a logit of ours is not finite"] = run(g, d)
+
+    # Added by the independent review (evidence/review/mlx-executor-R15.txt, part 5): the
+    # boundaries and refusals its own planted faults passed through unnoticed.
+    every = [(ci, row) for ci in range(len(g.CASES)) for row in range(g.ROWS)]
+    out["148 of 297 decided"] = run(g, Data(g, tie_rows=set(every[:149])))
+    out["149 of 297 decided"] = run(g, Data(g, tie_rows=set(every[:148])))
+
+    # Two equal reference logits at ranks 63 and 64: the lower id is the 64th, and an error
+    # of ours on the higher id is outside gate 2.
+    d = Data(g)
+    a, b = d.id_at("new-a", 12, 63), d.id_at("new-a", 12, 64)
+    lo, hi = min(a, b), max(a, b)
+    for t in (lo, hi):
+        for rows in (d.r, d.s, d.o, d.x):
+            rows["new-a"][12][t] = np.float32(-5.0625)
+    d.x["new-a"][12][hi] = np.float32(-5.0)
+    out["equal reference logits at the edge of the 64"] = run(g, d)
+
+    # Two equal largest logits of ours at the last row: the lower id is ours.
+    d = Data(g)
+    first = d.id_at("p1-256", 32, 0)
+    other = next(t for t in (d.id_at("p1-256", 32, k) for k in range(100, V)) if t > first)
+    d.x["p1-256"][32][other] = d.x["p1-256"][32][first]
+    out["two equal largest of ours at the last row"] = run(g, d)
+
+    # The gap equals the margin exactly (d = 1/32, m = 1/8): a near tie with two candidates,
+    # and ours, at exactly twice d from the reference on both, takes the second.
+    d = Data(g)
+    low, high, t30 = d.id_at("one", 15, 0), d.id_at("one", 15, 1), d.id_at("one", 15, 30)
+    assert low < high
+    for rows in (d.r, d.s, d.o, d.x):
+        rows["one"][15][low] = np.float32(19.875)
+        rows["one"][15][high] = np.float32(20.0)
+        rows["one"][15][t30] = np.float32(-5.0)
+    d.s["one"][15][t30] = np.float32(-4.96875)
+    d.x["one"][15][low] = np.float32(19.9375)
+    d.x["one"][15][high] = np.float32(19.9375)
+    out["gap equal to the margin, ours takes the second"] = run(g, d)
+
+    def nudge_margin(text):
+        head, sep, rest = text.partition(" m ")
+        value, sep2, tail = rest.partition(" ")
+        return head + sep + "%.17g" % np.nextafter(float(value), 1e9) + sep2 + tail
+
+    out["refused: the margin in the reference text is not four times d"] = run(
+        g, Data(g), edit_reference=nudge_margin
+    )
+    out["refused: the reference ran another case file"] = run(
+        g, Data(g), edit_reference=lambda t: t.replace("cases_sha256 ", "cases_sha256 f", 1)
+    )
+
+    def edit_b(old, new):
+        def after(root):
+            p = os.path.join(root, "b", "%s-ours.txt" % LABEL)
+            text = get(p)
+            assert text.count(old) >= 1
+            put(p, text.replace(old, new, 1))
+        return after
+
+    out["refused: runs A and B are of different commits"] = run(
+        g, Data(g), after=edit_b("commit cd", "commit ce")
+    )
+    out["refused: run B states another vocabulary"] = run(
+        g, Data(g), after=edit_b("vocab %d" % V, "vocab %d" % (V + 1))
+    )
+
+    def flip(kind, case):
+        def after(root):
+            p = os.path.join(root, "a", "%s-%s.%s.f32" % (LABEL, case, kind))
+            raw = bytearray(get(p, "rb"))
+            raw[100] ^= 1
+            put(p, bytes(raw))
+        return after
+
+    out["refused: logits of ours changed after the run"] = run(g, Data(g), after=flip("OURS", "new-a"))
+    out["refused: joint logits changed after the run"] = run(g, Data(g), after=flip("JOINT", "p1-64"))
+
+    def restate(field, with_margin):
+        """The first position's `field` moved by one unit in the last place; with_margin keeps
+        m at four times d, so only a recomputation from the logits can notice."""
+        def edit(text):
+            head, sep, rest = text.partition(" %s " % field)
+            value, sep2, tail = rest.partition(" ")
+            moved = float(np.nextafter(float(value), 1e9))
+            out = head + sep + "%.17g" % moved + sep2 + tail
+            if with_margin:
+                head, sep, rest = out.partition(" m ")
+                value, sep2, tail = rest.partition(" ")
+                out = head + sep + "%.17g" % (4.0 * moved) + sep2 + tail
+            return out
+        return edit
+
+    out["refused: the reference text states another d than its logits give"] = run(
+        g, Data(g), edit_reference=restate("d", True)
+    )
+    out["refused: the reference text states another e_mean than its logits give"] = run(
+        g, Data(g), edit_reference=restate("e_mean", False)
+    )
+
+    def flip_half(root):
+        p = os.path.join(root, "ref", "%s-p1-64.O.f32" % LABEL)
+        raw = bytearray(get(p, "rb"))
+        raw[100] ^= 1
+        put(p, bytes(raw))
+
+    out["refused: half-precision logits changed after the reference"] = run(g, Data(g), after=flip_half)
+    out["refused: the float32 pass did not return float32"] = run(
+        g, Data(g),
+        edit_reference=lambda t: t.replace("R32_output_dtype mlx.core.float32", "R32_output_dtype mlx.core.bfloat16", 1),
+    )
+
+    d = Data(g)
+    was = g.lowest_argmax(d.x["chat-b02"][0])
+    out["second run fed another id"] = run(
+        g, d, after=edit_b("fed32 %d " % was, "fed32 %d " % ((was + 1) % V))
+    )
     return out
 
 
@@ -279,6 +408,22 @@ EXPECTED = {
     "refused: ours ran another case file": (2, (), ""),
     "refused: ours is not the run the reference saw": (2, (), ""),
     "refused: a logit of ours is not finite": (2, (), ""),
+    "148 of 297 decided": (1, ("gate 6 not empty",), W2),
+    "149 of 297 decided": (0, (), W2),
+    "equal reference logits at the edge of the 64": (0, (), W2),
+    "two equal largest of ours at the last row": (0, (), W2),
+    "gap equal to the margin, ours takes the second": (0, (), W2),
+    "refused: the margin in the reference text is not four times d": (2, (), ""),
+    "refused: the reference ran another case file": (2, (), ""),
+    "refused: runs A and B are of different commits": (2, (), ""),
+    "refused: run B states another vocabulary": (2, (), ""),
+    "refused: logits of ours changed after the run": (2, (), ""),
+    "refused: joint logits changed after the run": (2, (), ""),
+    "second run fed another id": (1, ("gate 5 same twice",), W2),
+    "refused: the reference text states another d than its logits give": (2, (), ""),
+    "refused: the reference text states another e_mean than its logits give": (2, (), ""),
+    "refused: half-precision logits changed after the reference": (2, (), ""),
+    "refused: the float32 pass did not return float32": (2, (), ""),
 }
 
 # (what the fault is, text in the source, text that replaces it)
@@ -305,6 +450,29 @@ FAULTS = [
     ("non-finite logits accepted", "if not np.isfinite(x).all():", "if False:"),
     ("reference not bound to run A", 'if rhead.get("ours_sha256") != sha256_file(a["path"]):', "if False:"),
     ("reference text not checked against its logits", "if q[key] != again[key]:", "if False:"),
+    # The faults of the independent review (part 5 of the review record).
+    ("equal logits ordered higher id first", 'return np.argsort(-row.astype(np.float64), kind="stable")',
+     'return np.argsort(row.astype(np.float64), kind="stable")[::-1]'),
+    ("gate 2 read over ours' 64 largest", '    head = np.array(q["head"], dtype=np.int64)\n', "    head = order(x)[:TOP]\n"),
+    ("a candidate must be strictly inside the margin", "if r64[first] - r64[int(i)] <= m]",
+     "if r64[first] - r64[int(i)] < m]"),
+    ("margin of the reference text not checked", 'if q["m"] != 4.0 * q["d"]:', "if False:"),
+    ("reference not bound to the case file", 'if rhead.get("cases_sha256") != cases_sha:', "if False:"),
+    ("runs A and B may differ in commit", 'if a["head"][key] != b["head"][key]:', "if False:"),
+    ("logits of ours not checked against the run's record", "        if got != shas[name]:\n", "        if False:\n"),
+    ("second run's ids not compared", 'a["fed"][n] == b["fed"][n] and ', ""),
+    ("joint logits not checked against the run's record",
+     '        if sha256_file(j_path) != a["joint"][name]:\n', "        if False:\n"),
+    ("one decided position too few passes", "g6 = 2 * decided >= total", "g6 = 2 * (decided + 1) >= total"),
+    ("mean taken over the 64 only", "    mean = mean_abs(x, r)\n", "    mean = mean_abs(x[head], r[head])\n"),
+    ("highest id among equal largest at the last row", "return int(np.argmax(x.astype(np.float64)))",
+     "return int(x.size - 1 - np.argmax(x.astype(np.float64)[::-1]))"),
+    ("vocabulary of a run not compared with the reference's",
+     "if vocab_expected is not None and vocab != vocab_expected:", "if False:"),
+    ("gate 2 bound is strict", 'g2 = worst <= 2.0 * q["d"]', 'g2 = worst < 2.0 * q["d"]'),
+    ("bounds not recomputed from the reference's logits", "                if q[key] != bounds[key]:", "                if False:"),
+    ("half-precision files not checked", 'if sha256_file(h_path) != rcases[name].get(arm + "_sha256"):', "if False:"),
+    ("a float32 pass of any type accepted", 'if rhead.get("R32_output_dtype") != R32_DTYPE:', "if False:"),
 ]
 
 

@@ -18,11 +18,44 @@
 #include "rt_paged_sdpa.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <iostream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+
+#include "metal_cpp/Metal/MTLComputePipeline.hpp"
+#include "mlx/backend/common/custom_kernel.h"
+
+namespace MTL {
+class Library;
+class Function;
+enum DataType : unsigned long;
+}  // namespace MTL
+
+namespace mlx::core::metal {
+class Device {
+ public:
+    MTL::Library* get_library(const std::string& name, const fast::CompileOptions& options,
+                              const std::function<std::string(void)>& builder);
+    void* get_kernel(const std::string& base_name, MTL::Library* lib, const std::string& hash_name,
+                     const std::vector<std::tuple<const void*, MTL::DataType, unsigned long>>& consts,
+                     const std::vector<MTL::Function*>& linked);
+};
+Device& device(mlx::core::Device);
+}  // namespace mlx::core::metal
+#endif
 
 namespace mx = mlx::core;
 
@@ -162,7 +195,8 @@ METAL_FUNC const device T* rt_paged_kv_fast(const device T* pool, const device T
 }
 )METAL";
 
-// sdpa_vector (one pass). Grid: threadgroups (Hq, L), 1024 threads each.
+// sdpa_vector (one pass). One group per query row: 32 simdgroups of 32 lanes when the
+// pipeline allows that reduction. A smaller group would change the reduction order.
 const char* kVec1 = R"METAL(
   constexpr int BN = 32;
   constexpr int BD = 32;
@@ -410,7 +444,8 @@ const char* kVec2p1 = R"METAL(
   }
 )METAL";
 
-// sdpa_vector_2pass_2. Grid: threadgroups (Hq, L), 1024 threads each.
+// sdpa_vector_2pass_2. One group per query row. The reduction is 32 simdgroups of 32
+// lanes; it is launched only when the pipeline reports room for all of them.
 const char* kVec2p2 = R"METAL(
   constexpr int BN = 32;
   constexpr int BD = 32;
@@ -673,6 +708,331 @@ const mx::fast::CustomKernelFunction& vec2p2_kernel() {
     return k;
 }
 
+// Simd width (BD in the shaders) and the second-stage / one-pass reduction width (BN).
+// The product is the threadgroup those kernels were written for. It is not a device limit.
+constexpr int kLanes = 32;
+constexpr int kPass2Simds = 32;
+
+std::string indexed_copy(const char* src, const char* from, const char* to) {
+    std::string s(src);
+    const std::string old(from);
+    const auto p = s.find(old);
+    if (p == std::string::npos) {
+        throw std::logic_error("paged_sdpa: tiled kernel is missing its index block");
+    }
+    s.replace(p, old.size(), to);
+    return s;
+}
+
+const char* kPass1Index = R"METAL(
+  const uint3 tpg = threadgroups_per_grid;
+  const uint simd_lid = thread_index_in_simdgroup;
+
+  const int N = int(meta[0]);
+  const int ctx = int(meta[1]);
+  const int P = int(meta[2]);
+  const int page_floats = int(meta[3]);
+  const int slot_base = int(meta[4]);
+  const int Hkv = int(meta[5]);
+  const int L = int(meta[6]);
+
+  const int kv_head_idx = tid.x;
+  const int k_lane_base = slot_base + kv_head_idx * D;
+  const int v_lane_base = slot_base + P * Hkv * D + kv_head_idx * D;
+  const int batch_idx = tid.y;
+  const int block_idx = tid.z;
+  const int gqa_factor = tptg.y;
+  const int q_seq_len = tptg.z;
+  const int q_seq_idx = tidtg.z;
+  const int q_head_idx = gqa_factor * kv_head_idx + tidtg.y;
+  const int num_kv_heads = tpg.x;
+  const int num_q_heads = num_kv_heads * gqa_factor;
+  const int q_batch_head_idx = (batch_idx * num_q_heads + q_head_idx);)METAL";
+
+// Same key order as kVec2p1. Query heads and rows that do not fit in one group
+// move to other groups. A whole simdgroup returns together, before any simd op.
+const char* kPass1IndexTiled = R"METAL(
+  const uint simd_lid = thread_index_in_simdgroup;
+
+  const int N = int(meta[0]);
+  const int ctx = int(meta[1]);
+  const int P = int(meta[2]);
+  const int page_floats = int(meta[3]);
+  const int slot_base = int(meta[4]);
+  const int Hkv = int(meta[5]);
+  const int L = int(meta[6]);
+
+  const int kv_head_idx = tid.x;
+  const int k_lane_base = slot_base + kv_head_idx * D;
+  const int v_lane_base = slot_base + P * Hkv * D + kv_head_idx * D;
+  const int gqa_factor = GQA;
+  const int q_seq_len = QL;
+  const int seq_tile = int(tid.z) / blocks;
+  const int block_idx = int(tid.z) - seq_tile * blocks;
+  const int q_in_gqa = int(tid.y) * int(tptg.y) + int(tidtg.y);
+  const int q_seq_idx = seq_tile * int(tptg.z) + int(tidtg.z);
+  if (q_in_gqa >= gqa_factor || q_seq_idx >= q_seq_len) {
+    return;
+  }
+  const int q_head_idx = gqa_factor * kv_head_idx + q_in_gqa;
+  const int q_batch_head_idx = q_head_idx;)METAL";
+
+const std::string& pass1_tiled_source() {
+    static const std::string src = indexed_copy(kVec2p1, kPass1Index, kPass1IndexTiled);
+    return src;
+}
+
+const mx::fast::CustomKernelFunction& vec2p1_tiled_kernel() {
+    static const auto k = mx::fast::metal_kernel(
+        "rt_paged_sdpa_vector_2pass_1_tiled",
+        {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
+        {"partials", "sums", "maxs"}, pass1_tiled_source(), kHeader);
+    return k;
+}
+
+const char* kRowsIndex = R"METAL(
+  const int block_idx = tid.z;
+  const int gqa_factor = tptg.y;
+  const int q_head_idx = gqa_factor * kv_head_idx + tidtg.y;
+  const int rbase = (int(tid.y) * int(tptg.z) + int(tidtg.z)) * RR;)METAL";
+
+// Same per-row key order. Heads that do not fit share the group axis with row tiles.
+const char* kRowsIndexTiled = R"METAL(
+  const int block_idx = tid.z;
+  const int gqa_factor = GQA;
+  const int gy = int(tptg.y);
+  const int head_tiles = (gqa_factor + gy - 1) / gy;
+  const int head_tile = int(tid.y) % head_tiles;
+  const int row_tile = int(tid.y) / head_tiles;
+  const int q_in_gqa = head_tile * gy + int(tidtg.y);
+  if (q_in_gqa >= gqa_factor) {
+    return;
+  }
+  const int q_head_idx = gqa_factor * kv_head_idx + q_in_gqa;
+  const int rbase = (row_tile * int(tptg.z) + int(tidtg.z)) * RR;)METAL";
+
+const mx::fast::CustomKernelFunction& vec2p1_rows_tiled_kernel(int rr) {
+    static std::map<int, mx::fast::CustomKernelFunction> cache;
+    auto it = cache.find(rr);
+    if (it == cache.end()) {
+        const std::string body = indexed_copy(expand_rep(kVec2p1Rows, rr).c_str(), kRowsIndex, kRowsIndexTiled);
+        it = cache
+                 .emplace(rr, mx::fast::metal_kernel(
+                                  "rt_paged_sdpa_vector_2pass_1_rows_tiled_r" + std::to_string(rr),
+                                  {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
+                                  {"partials", "sums", "maxs"}, body, kHeader))
+                 .first;
+    }
+    return it->second;
+}
+
+struct TileYZ {
+    int y = 0;
+    int z = 0;
+};
+
+// Largest (y, z) with y <= y_full, z <= z_full and lanes * y * z <= maximum.
+TileYZ choose_tile(int maximum, int y_full, int z_full) {
+    TileYZ best;
+    if (y_full < 1 || z_full < 1 || maximum < kLanes) return best;
+    int score = 0;
+    for (int y = y_full; y >= 1; --y) {
+        if (kLanes * y > maximum) continue;
+        const int z_cap = maximum / (kLanes * y);
+        if (z_cap < 1) continue;
+        const int z = std::min(z_full, z_cap);
+        if (y * z > score) {
+            score = y * z;
+            best.y = y;
+            best.z = z;
+        }
+    }
+    return best;
+}
+
+#if defined(__APPLE__)
+
+template <typename Fn>
+Fn resolve_mlx_local(const char* symbol) {
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char* image = _dyld_get_image_name(i);
+        if (image == nullptr || std::strstr(image, "libmlx.dylib") == nullptr) continue;
+        auto* mh = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+        const intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+        const uint8_t* cursor = reinterpret_cast<const uint8_t*>(mh) + sizeof(mach_header_64);
+        const symtab_command* sym = nullptr;
+        const segment_command_64* linkedit = nullptr;
+        for (uint32_t c = 0; c < mh->ncmds; ++c) {
+            auto* cmd = reinterpret_cast<const load_command*>(cursor);
+            if (cmd->cmd == LC_SYMTAB) sym = reinterpret_cast<const symtab_command*>(cmd);
+            if (cmd->cmd == LC_SEGMENT_64) {
+                auto* seg = reinterpret_cast<const segment_command_64*>(cmd);
+                if (std::strcmp(seg->segname, "__LINKEDIT") == 0) linkedit = seg;
+            }
+            cursor += cmd->cmdsize;
+        }
+        if (sym == nullptr || linkedit == nullptr) continue;
+        const uintptr_t linkedit_base =
+            static_cast<uintptr_t>(slide) + linkedit->vmaddr - linkedit->fileoff;
+        auto* nl = reinterpret_cast<const nlist_64*>(linkedit_base + sym->symoff);
+        const char* strs = reinterpret_cast<const char*>(linkedit_base + sym->stroff);
+        for (uint32_t s = 0; s < sym->nsyms; ++s) {
+            if (std::strcmp(strs + nl[s].n_un.n_strx, symbol) == 0) {
+                return reinterpret_cast<Fn>(static_cast<uintptr_t>(nl[s].n_value) +
+                                            static_cast<uintptr_t>(slide));
+            }
+        }
+    }
+    return nullptr;
+}
+
+const char* mlx_metal_utils() {
+    using UtilsFn = const char* (*)();
+    static const UtilsFn fn =
+        resolve_mlx_local<UtilsFn>("__ZN3mlx4core5metal5utilsEv");
+    if (fn == nullptr) {
+        throw std::runtime_error(
+            "paged_sdpa: libmlx has no metal::utils symbol; the pipeline cannot be read");
+    }
+    return fn();
+}
+
+unsigned long pso_thread_maximum(void* pso) {
+    if (pso == nullptr) {
+        throw std::runtime_error(
+            "paged_sdpa: MTL::ComputePipelineState::maxTotalThreadsPerThreadgroup is unavailable "
+            "(pipeline is null)");
+    }
+    // Public metal-cpp method. It is the pipeline's own maximum, not a
+    // number taken from the architecture string.
+    return static_cast<MTL::ComputePipelineState*>(pso)->maxTotalThreadsPerThreadgroup();
+}
+
+struct CoutCapture {
+    std::stringstream buf;
+    std::streambuf* old;
+    CoutCapture() : old(std::cout.rdbuf(buf.rdbuf())) {}
+    ~CoutCapture() { std::cout.rdbuf(old); }
+    CoutCapture(const CoutCapture&) = delete;
+    CoutCapture& operator=(const CoutCapture&) = delete;
+};
+
+std::string metal_source_from_verbose(const std::string& printed) {
+    const std::string open = "```\n";
+    const auto a = printed.find(open);
+    const auto b = a == std::string::npos ? std::string::npos : printed.find("\n```", a + open.size());
+    if (a == std::string::npos || b == std::string::npos) {
+        throw std::logic_error("paged_sdpa: Metal kernel source was not printed");
+    }
+    return printed.substr(a + open.size(), b - (a + open.size()));
+}
+
+std::string metal_function_name(const std::string& source) {
+    const std::string mark = "[[kernel]] void ";
+    const auto a = source.find(mark);
+    if (a == std::string::npos) {
+        throw std::logic_error("paged_sdpa: compiled kernel has no function name");
+    }
+    const auto b = source.find('(', a + mark.size());
+    if (b == std::string::npos) {
+        throw std::logic_error("paged_sdpa: compiled kernel name is truncated");
+    }
+    return source.substr(a + mark.size(), b - (a + mark.size()));
+}
+
+std::string pipeline_cache_key(
+    const char* site,
+    const std::vector<mx::array>& inputs,
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>>& templ) {
+    std::ostringstream key;
+    key << site;
+    for (const auto& in : inputs) {
+        key << '|';
+        if (in.dtype() == mx::bfloat16) key << 'b';
+        else if (in.dtype() == mx::float32) key << 'f';
+        else if (in.dtype() == mx::uint32) key << 'u';
+        else key << 'x';
+        key << (in.ndim() == 0 ? 's' : in.size() < 8 ? 'c' : 'd');
+    }
+    for (const auto& [name, arg] : templ) {
+        key << '|' << name << '=';
+        if (const auto* i = std::get_if<int>(&arg)) key << *i;
+        else if (const auto* b = std::get_if<bool>(&arg)) key << (*b ? 't' : 'f');
+        else if (const auto* d = std::get_if<mx::Dtype>(&arg)) {
+            key << ( *d == mx::bfloat16 ? "bf16" : *d == mx::float32 ? "f32" : "other");
+        }
+    }
+    return key.str();
+}
+
+PagedPipelineMax pipeline_maximum(
+    const char* site, const mx::fast::CustomKernelFunction& fn, const std::vector<mx::array>& inputs,
+    const std::vector<mx::Shape>& shapes, const std::vector<mx::Dtype>& dtypes,
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>>& templ) {
+    static std::map<std::string, PagedPipelineMax> cache;
+    const std::string key = pipeline_cache_key(site, inputs, templ);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
+
+    std::string printed;
+    {
+        CoutCapture cap;
+        auto discarded = fn(inputs, shapes, dtypes, {1, 1, 1}, {1, 1, 1}, templ, std::nullopt, true, {});
+        (void)discarded;
+        printed = cap.buf.str();
+    }
+    const std::string source = metal_source_from_verbose(printed);
+    const std::string fname = metal_function_name(source);
+    auto& dev = mlx::core::metal::device(mx::Device::gpu);
+    const mx::fast::CompileOptions options;
+    auto* lib = dev.get_library(fname, options, [&] { return std::string(mlx_metal_utils()) + source; });
+    void* pso = dev.get_kernel(fname, lib, "", {}, {});
+    PagedPipelineMax row;
+    row.kernel = fname;
+    row.maximum = static_cast<int>(pso_thread_maximum(pso));
+    cache.emplace(key, row);
+    return row;
+}
+
+#else
+
+PagedPipelineMax pipeline_maximum(
+    const char* site, const mx::fast::CustomKernelFunction&, const std::vector<mx::array>&,
+    const std::vector<mx::Shape>&, const std::vector<mx::Dtype>&,
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>>&) {
+    throw std::invalid_argument(std::string(site) +
+                                ": pipeline maximum is read from MTLComputePipelineState and this "
+                                "build has no Metal device");
+}
+
+#endif
+
+std::vector<mx::array> pass2_signature_inputs() {
+    // Size 8 is a device pointer, the same address space as a real partial buffer.
+    mx::array partials = mx::zeros({8}, mx::bfloat16);
+    mx::array sums = mx::zeros({8}, mx::float32);
+    mx::array maxs = mx::zeros({8}, mx::float32);
+    return {partials, sums, maxs};
+}
+
+int pass2_maximum(int D, int blocks) {
+    const auto ins = pass2_signature_inputs();
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> templ{
+        {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
+    return pipeline_maximum("pass2", vec2p2_kernel(), ins, {mx::Shape{8}}, {mx::bfloat16}, templ)
+        .maximum;
+}
+
+std::string pass2_order_refusal(const char* site, int D, int blocks, int maximum) {
+    std::ostringstream msg;
+    msg << site << ": launch exceeds base GPU kVec2p2 threadgroup limit (kernel="
+        << "rt_paged_sdpa_vector_2pass_2, D=" << D << ", blocks=" << blocks
+        << ", pipeline_maximum=" << maximum << ", lanes=" << kLanes
+        << ", simdgroups=" << kPass2Simds
+        << "). The second-stage reduction is one ordered reduction across those simdgroups; "
+           "splitting it would change the reduction order";
+    return msg.str();
+}
+
 }  // namespace
 
 PagedSdpaSelect paged_sdpa_select(const std::string& arch, int N, int Hq, int Hkv, int L, int D) {
@@ -714,12 +1074,8 @@ PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int N, in
                      std::to_string(N) + ", Hq=" + std::to_string(Hq) +
                      ", Hkv=" + std::to_string(Hkv) + ", blocks=" + std::to_string(blocks) + ")");
     }
-    if (D == 256 && blocks > 96 && arch.back() != 'd' && arch.back() != 's') {
-        return unsup("paged_sdpa_select_with_blocks: blocks > 96 exceeds base GPU kVec2p2 "
-                     "threadgroup limit at D=256 (arch=" +
-                     arch + ", D=" + std::to_string(D) + ", blocks=" + std::to_string(blocks) +
-                     ")");
-    }
+    // The pipeline maximum is not consulted here. The launch refuses a
+    // second stage whose ordered reduction does not fit.
     PagedSdpaSelect sel;
     sel.kind = PagedSdpaSelect::kVector2Pass;
     sel.blocks = blocks;
@@ -782,14 +1138,21 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
     const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     if (sel.kind == PagedSdpaSelect::kVector1Pass) {
-        return vec1_kernel()(ins, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1},
-                             {1024, 1, 1},
-                             {{"T", mx::bfloat16},
-                              {"D", D},
-                              {"V", D},
-                              {"DO_CAUSAL", causal},
-                              {"PT", pt}},
-                             std::nullopt, false, s)[0];
+        const std::vector<std::pair<std::string, mx::fast::TemplateArg>> templ{
+            {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", causal}, {"PT", pt}};
+        const int threads = kLanes * kPass2Simds;
+        const auto limit = pipeline_maximum("vec1", vec1_kernel(), ins, {mx::Shape{Hq, L, D}},
+                                            {mx::bfloat16}, templ);
+        if (threads > limit.maximum) {
+            throw std::invalid_argument(
+                "paged_sdpa: launch refused: kernel rt_paged_sdpa_vector pipeline_maximum=" +
+                std::to_string(limit.maximum) + " is below the ordered reduction of " +
+                std::to_string(kPass2Simds) + " simdgroups of " + std::to_string(kLanes) +
+                " lanes (D=" + std::to_string(D) +
+                "). Splitting that reduction would change its order");
+        }
+        return vec1_kernel()(ins, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * threads, L, 1},
+                             {threads, 1, 1}, templ, std::nullopt, false, s)[0];
     }
     const int blocks = sel.blocks;
     if (blocks <= 0 || blocks % 32 != 0) {
@@ -797,21 +1160,51 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
             "paged_sdpa: 2-pass blocks must be a positive multiple of 32 (blocks=" +
             std::to_string(blocks) + ")");
     }
-    auto p1 = vec2p1_kernel()(
-        ins, {mx::Shape{Hq * L * blocks * D}, mx::Shape{Hq * L * blocks}, mx::Shape{Hq * L * blocks}},
-        {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa, blocks * L}, {32, gqa, L},
-        {{"T", mx::bfloat16},
-         {"D", D},
-         {"V", D},
-         {"TK", 4},
-         {"BLOCKS", blocks},
-         {"DO_CAUSAL", causal},
-         {"PT", pt}},
-        std::nullopt, false, s);
+    const std::vector<mx::Shape> p1_shapes{mx::Shape{Hq * L * blocks * D}, mx::Shape{Hq * L * blocks},
+                                          mx::Shape{Hq * L * blocks}};
+    const std::vector<mx::Dtype> p1_dtypes{mx::bfloat16, mx::float32, mx::float32};
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p1_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks},
+        {"DO_CAUSAL", causal}, {"PT", pt}};
+    const int p2_max = pass2_maximum(D, blocks);
+    const int p2_threads = kLanes * kPass2Simds;
+    if (p2_threads > p2_max) {
+        throw std::invalid_argument(pass2_order_refusal("paged_sdpa", D, blocks, p2_max));
+    }
+    const int full_threads = kLanes * gqa * L;
+    const auto p1_limit = pipeline_maximum("vec2p1", vec2p1_kernel(), ins, p1_shapes, p1_dtypes, p1_templ);
+    std::vector<mx::array> p1;
+    if (full_threads <= p1_limit.maximum) {
+        p1 = vec2p1_kernel()(ins, p1_shapes, p1_dtypes, {Hkv * kLanes, gqa, blocks * L},
+                             {kLanes, gqa, L}, p1_templ, std::nullopt, false, s);
+    } else {
+        // The dot product stays inside one simdgroup. Extra query rows are other groups.
+        std::vector<std::pair<std::string, mx::fast::TemplateArg>> tiled_templ = p1_templ;
+        tiled_templ.push_back({"GQA", gqa});
+        tiled_templ.push_back({"QL", L});
+        const auto tiled_limit = pipeline_maximum("vec2p1_tiled", vec2p1_tiled_kernel(), ins, p1_shapes,
+                                                  p1_dtypes, tiled_templ);
+        const TileYZ tile = choose_tile(tiled_limit.maximum, gqa, L);
+        if (tile.y < 1 || tile.z < 1) {
+            throw std::invalid_argument(
+                "paged_sdpa: launch refused: kernel rt_paged_sdpa_vector_2pass_1 pipeline_maximum=" +
+                std::to_string(tiled_limit.maximum) + " is below one simdgroup of " +
+                std::to_string(kLanes) + " lanes (D=" + std::to_string(D) + ", gqa=" +
+                std::to_string(gqa) + ", L=" + std::to_string(L) +
+                "). Splitting the dot-product simd_sum would change its order");
+        }
+        const int gqa_tiles = (gqa + tile.y - 1) / tile.y;
+        const int seq_tiles = (L + tile.z - 1) / tile.z;
+        p1 = vec2p1_tiled_kernel()(
+            ins, p1_shapes, p1_dtypes,
+            {Hkv * kLanes, gqa_tiles * tile.y, blocks * seq_tiles * tile.z},
+            {kLanes, tile.y, tile.z}, tiled_templ, std::nullopt, false, s);
+    }
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p2_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16},
-                           {Hq * 1024, L, 1}, {1024, 1, 1},
-                           {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
-                           s)[0];
+                           {Hq * p2_threads, L, 1}, {p2_threads, 1, 1}, p2_templ, std::nullopt,
+                           false, s)[0];
 }
 
 mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
@@ -907,8 +1300,7 @@ mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::
     const int blocks = sel.blocks;
     int rr = 1;
     while (rr < std::min(M, cfg.rows_per_simdgroup)) rr *= 2;
-    const int mt = std::min((M + rr - 1) / rr, cfg.max_simdgroups_per_tg / gqa);
-    const int tiles = (M + mt * rr - 1) / (mt * rr);
+    int mt = std::min((M + rr - 1) / rr, cfg.max_simdgroups_per_tg / gqa);
     const int tk = cfg.tile_k;
     const uint32_t N = kv.ctx + static_cast<uint32_t>(M);
     const uint32_t meta_vals[9] = {N,
@@ -925,22 +1317,117 @@ mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::
     const uint32_t P = kv.page_tokens;
     const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
-    auto p1 = vec2p1_rows_kernel(rr)(
-        ins, {mx::Shape{Hq * M * blocks * D}, mx::Shape{Hq * M * blocks}, mx::Shape{Hq * M * blocks}},
-        {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa * tiles, blocks * mt},
-        {32, gqa, mt},
-        {{"T", mx::bfloat16},
-         {"D", D},
-         {"V", D},
-         {"TK", tk},
-         {"BLOCKS", blocks},
-         {"RR", rr},
-         {"PT", pt}},
-        std::nullopt, false, s);
+    const std::vector<mx::Shape> p1_shapes{mx::Shape{Hq * M * blocks * D}, mx::Shape{Hq * M * blocks},
+                                          mx::Shape{Hq * M * blocks}};
+    const std::vector<mx::Dtype> p1_dtypes{mx::bfloat16, mx::float32, mx::float32};
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> row_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", tk}, {"BLOCKS", blocks}, {"RR", rr}, {"PT", pt}};
+    const int p2_max = pass2_maximum(D, blocks);
+    const int p2_threads = kLanes * kPass2Simds;
+    if (p2_threads > p2_max) {
+        throw std::invalid_argument(pass2_order_refusal("paged_sdpa_rows", D, blocks, p2_max));
+    }
+    const auto row_limit =
+        pipeline_maximum("rows", vec2p1_rows_kernel(rr), ins, p1_shapes, p1_dtypes, row_templ);
+    while (mt > 1 && kLanes * gqa * mt > row_limit.maximum) --mt;
+    std::vector<mx::array> p1;
+    if (kLanes * gqa * mt <= row_limit.maximum) {
+        const int tiles = (M + mt * rr - 1) / (mt * rr);
+        p1 = vec2p1_rows_kernel(rr)(ins, p1_shapes, p1_dtypes, {Hkv * kLanes, gqa * tiles, blocks * mt},
+                                    {kLanes, gqa, mt}, row_templ, std::nullopt, false, s);
+    } else {
+        auto tiled_templ = row_templ;
+        tiled_templ.push_back({"GQA", gqa});
+        const auto tiled_limit = pipeline_maximum("rows_tiled", vec2p1_rows_tiled_kernel(rr), ins,
+                                                  p1_shapes, p1_dtypes, tiled_templ);
+        int gy = gqa;
+        int mz = mt;
+        while (kLanes * gy * mz > tiled_limit.maximum) {
+            if (mz > 1) --mz;
+            else if (gy > 1) --gy;
+            else break;
+        }
+        if (gy < 1 || mz < 1 || kLanes * gy * mz > tiled_limit.maximum) {
+            throw std::invalid_argument(
+                "paged_sdpa_rows: launch refused: kernel rt_paged_sdpa_vector_2pass_1_rows pipeline_maximum=" +
+                std::to_string(tiled_limit.maximum) + " is below one simdgroup of " +
+                std::to_string(kLanes) + " lanes (D=" + std::to_string(D) + ", gqa=" +
+                std::to_string(gqa) + ", M=" + std::to_string(M) + ", rows_per_simdgroup=" +
+                std::to_string(rr) +
+                "). Splitting the dot-product simd_sum would change its order");
+        }
+        const int tiles = (M + mz * rr - 1) / (mz * rr);
+        const int head_tiles = (gqa + gy - 1) / gy;
+        p1 = vec2p1_rows_tiled_kernel(rr)(
+            ins, p1_shapes, p1_dtypes,
+            {Hkv * kLanes, gy * head_tiles * tiles, blocks * mz}, {kLanes, gy, mz}, tiled_templ,
+            std::nullopt, false, s);
+    }
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p2_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, M, D}}, {mx::bfloat16},
-                           {Hq * 1024, M, 1}, {1024, 1, 1},
-                           {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
-                           s)[0];
+                           {Hq * p2_threads, M, 1}, {p2_threads, 1, 1}, p2_templ, std::nullopt,
+                           false, s)[0];
+}
+
+void paged_sdpa_print_pipeline_maxima() {
+    (void)pass1_tiled_source();
+    (void)vec2p1_rows_tiled_kernel(1);
+    const auto dev = [](mx::Dtype dt, int n) { return mx::zeros({n}, dt); };
+    const auto one = dev(mx::float32, 1);
+    const auto meta8 = dev(mx::uint32, 8);
+    const auto meta9 = dev(mx::uint32, 9);
+    const auto bt = dev(mx::uint32, 32);
+    const auto bf = dev(mx::bfloat16, 32);
+    const std::vector<mx::array> vec_ins{bf, bf, bf, bf, bt, meta8, one};
+    const std::vector<mx::array> row_ins{bf, bf, bf, bf, bt, meta9, one};
+    auto emit = [](const PagedPipelineMax& row) {
+        std::printf("PIPELINE kernel=%s maximum=%d\n", row.kernel.c_str(), row.maximum);
+        std::fflush(stdout);
+    };
+    for (int D : {64, 128, 256}) {
+        for (bool causal : {false, true}) {
+            const int pt = 16;
+            emit(pipeline_maximum(
+                "print_vec1", vec1_kernel(), vec_ins, {mx::Shape{32}}, {mx::bfloat16},
+                {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", causal}, {"PT", pt}}));
+        }
+    }
+    for (int D : {128, 256}) {
+        for (int blocks : {32, 64, 96, 128}) {
+            for (bool causal : {false, true}) {
+                emit(pipeline_maximum(
+                    "print_vec2p1", vec2p1_kernel(), vec_ins,
+                    {mx::Shape{32}, mx::Shape{32}, mx::Shape{32}},
+                    {mx::bfloat16, mx::float32, mx::float32},
+                    {{"T", mx::bfloat16},
+                     {"D", D},
+                     {"V", D},
+                     {"TK", 4},
+                     {"BLOCKS", blocks},
+                     {"DO_CAUSAL", causal},
+                     {"PT", 16}}));
+            }
+            emit(pipeline_maximum("print_pass2", vec2p2_kernel(), pass2_signature_inputs(),
+                                  {mx::Shape{8}}, {mx::bfloat16},
+                                  {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}));
+        }
+    }
+    for (int D : {128, 256}) {
+        for (int rr : {1, 2, 4, 8, 16, 32}) {
+            emit(pipeline_maximum(
+                "print_rows", vec2p1_rows_kernel(rr), row_ins,
+                {mx::Shape{32}, mx::Shape{32}, mx::Shape{32}},
+                {mx::bfloat16, mx::float32, mx::float32},
+                {{"T", mx::bfloat16},
+                 {"D", D},
+                 {"V", D},
+                 {"TK", 4},
+                 {"BLOCKS", 64},
+                 {"RR", rr},
+                 {"PT", 16}}));
+        }
+    }
 }
 
 }  // namespace rt
