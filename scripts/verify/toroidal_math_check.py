@@ -619,10 +619,26 @@ def check_f():
            f"break-even gain per turn {g_min:.4f}, i.e. {log(g_min):.4f} nats retired per turn net of cost")
 
 
+def check_h():
+    # 3.7.4 F-9: if the two harmonics of the n = 2 kernel are carried by two oscillators,
+    # k = 3/2 + 2 cos(d_s) + 1/2 cos(d_f), the weight is non-negative only when d_f = 2 d_s
+    grid = [2 * pi * i / 2000 for i in range(2000)]
+    free = min(1.5 + 2 * cos(a) + 0.5 * cos(b) for a in grid[::10] for b in grid[::10])
+    locked = min(1.5 + 2 * cos(a) + 0.5 * cos(2 * a) for a in grid)
+    rows = []
+    for off in (0.10, 0.25, 0.50, 1.00):
+        m = min(1.5 + 2 * cos(a) + 0.5 * cos(2 * a + off) for a in grid)
+        rows.append((off, m / 4.0))
+    ok = abs(free + 1.0) < 1e-9 and abs(locked) < 1e-9 and all(v < 0 for _, v in rows)
+    report("H1 two-oscillator kernel is a valid weight only at the 2:1 lock", ok,
+           f"minimum unlocked {free:+.3f}, locked 2:1 {locked:+.1e}; with an offset mismatch the minimum as a share of the peak is "
+           + ", ".join(f"{o:.2f} rad {100 * v:+.1f}%" for o, v in rows))
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f()
+    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

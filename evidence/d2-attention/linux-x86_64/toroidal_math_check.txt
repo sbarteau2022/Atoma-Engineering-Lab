@@ -41,5 +41,6 @@
 [PASS] F1 a contracting clock holds: hover width = disturbance / sqrt(1 - r^2): D = 0.00: r = 0.840, sd 0.0926 (proof 0.0922, 1.84 x the disturbance); D = 0.05: r = 0.848, sd 0.0948 (proof 0.0943, 1.89 x the disturbance)
 [PASS] F2 an uncoupled constant step cannot hold: phase error grows as sqrt(steps): sd after 100 steps 0.480 (proof 0.500), after 1600 steps 1.959 (proof 2.000); no stationary width exists
 [PASS] F3 with no surprise retired the lift is lost; holding it needs gain >= 1/(1 - rho): start 5.0, rho = 0.1, c = 0.02: after 400 turns a = 0.200000 (proof c/rho = 0.200000); break-even gain per turn 1.1111, i.e. 0.1054 nats retired per turn net of cost
+[PASS] H1 two-oscillator kernel is a valid weight only at the 2:1 lock: minimum unlocked -1.000, locked 2:1 +0.0e+00; with an offset mismatch the minimum as a share of the peak is 0.10 rad -0.8%, 0.25 rad -2.4%, 0.50 rad -5.5%, 1.00 rad -11.6%
 
 ALL CHECKS PASS
