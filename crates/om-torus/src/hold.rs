@@ -9,7 +9,7 @@
 //! refusal names both versions (§3.7.6 X-d). Nothing here retrieves, ranks,
 //! or trains.
 
-use om_fixed::cordic::from_f64;
+use om_fixed::cordic::{from_f64, mul};
 use om_ir::memory::{Fingerprint, PredictorVersion, Record};
 use om_ir::regulator::Q32_31;
 use std::fmt;
@@ -26,7 +26,8 @@ pub enum Refuse {
     /// Surprise retired was not finite and non-negative.
     Surprise,
     /// The amplitude after the leak and the re-pump is not finite.
-    Amplitude,
+    /// The record is left as it was.
+    Overflow,
     /// The step is earlier than the step the record was last touched.
     Step { now: u64, touched: u64 },
     /// That fingerprint is already held.
@@ -44,7 +45,7 @@ impl fmt::Display for Refuse {
             Refuse::Leak => f.write_str("leak is not finite and inside [0, 1)"),
             Refuse::Floor => f.write_str("floor is not finite and strictly positive"),
             Refuse::Surprise => f.write_str("surprise retired is not finite and non-negative"),
-            Refuse::Amplitude => f.write_str("amplitude after recall is not finite"),
+            Refuse::Overflow => f.write_str("recall would overflow; the record is unchanged"),
             Refuse::Step { now, touched } => {
                 write!(
                     f,
@@ -182,31 +183,45 @@ impl Hold {
         let record = self.records[idx];
         let amplitude = self.leaked(record.amplitude(), now - record.touched()) * surprise.exp();
         if !amplitude.is_finite() {
-            return Err(Refuse::Amplitude);
+            return Err(Refuse::Overflow);
         }
         if amplitude < self.theta {
             self.records.remove(idx);
             return Ok(None);
         }
         let Ok(updated) = record.with_amplitude(amplitude, now) else {
-            return Err(Refuse::Amplitude);
+            return Err(Refuse::Overflow);
         };
         self.records[idx] = updated;
         Ok(Some(amplitude))
     }
 
-    /// Apply `(1 − ρ)` once per step, then quantize to Q32.31.
-    ///
-    /// The product is the integer `raw_a · raw_keep^steps`, shifted by
-    /// `31 · steps` once. [`Self::leak_lazy`] raises `raw_keep` and multiplies
-    /// once. The two raw `i64` values match. Truncating with
-    /// [`om_fixed::cordic::mul`] at every step drops bits, so those two
-    /// associations do not. One step is that `mul`.
+    /// Replace a record measured under another predictor with a measurement
+    /// under the current one. The same fingerprint. A record already under
+    /// this predictor is [`Refuse::Duplicate`].
+    pub fn remeasure(&mut self, record: Record) -> Result<(), Refuse> {
+        if let Some(idx) = self
+            .records
+            .iter()
+            .position(|held| held.fingerprint() == record.fingerprint())
+        {
+            if self.records[idx].predictor() == record.predictor() {
+                return Err(Refuse::Duplicate);
+            }
+            self.records[idx] = record;
+            return Ok(());
+        }
+        self.records.push(record);
+        Ok(())
+    }
+
+    /// Oracle: one exact big-integer product, associated as a running power.
+    /// [`Self::query`] does not call this. The read path is [`Self::leaked`].
     pub fn leak_eager(&self, amplitude: Q32_31, steps: u64) -> Q32_31 {
         Q32_31(wide::eager(amplitude.0, self.keep_raw(), steps))
     }
 
-    /// Multiply once by `(1 − ρ)^Δt`, same quantization as [`Self::leak_eager`].
+    /// Oracle: the same product, associated as one power. Not the read path.
     pub fn leak_lazy(&self, amplitude: Q32_31, steps: u64) -> Q32_31 {
         Q32_31(wide::lazy(amplitude.0, self.keep_raw(), steps))
     }
@@ -215,22 +230,22 @@ impl Hold {
         from_f64(1.0 - self.rho).0
     }
 
+    /// The leak a read uses: one [`om_fixed::cordic::mul`] per step.
+    /// `ρ = 0` changes nothing. Below `θ` the loop stops. This is not the
+    /// big-integer oracle.
     fn leaked(&self, amplitude: f64, dt: u64) -> f64 {
-        let keep = 1.0 - self.rho;
-        // ρ = 0 changes nothing. Below θ the record is dropped whatever the
-        // rest of the product is, and the product only falls, so the loop
-        // ends there. A held value is the same product, bit for bit.
-        if keep == 1.0 {
+        if self.rho == 0.0 || dt == 0 {
             return amplitude;
         }
-        let mut amplitude = amplitude;
+        let keep = from_f64(1.0 - self.rho);
+        let mut q = from_f64(amplitude);
         for _ in 0..dt {
-            if amplitude < self.theta {
+            if q.to_f64() < self.theta {
                 break;
             }
-            amplitude *= keep;
+            q = mul(q, keep);
         }
-        amplitude
+        q.to_f64()
     }
 
     fn locate(
@@ -803,7 +818,7 @@ mod tests {
         let left = hold.query(fp(0), version, step).unwrap().unwrap() / amplitudes[0];
         let right = hold.query(fp(1), version, step).unwrap().unwrap() / amplitudes[1];
         assert!(
-            (left - right).abs() <= 1e-12 * left.abs(),
+            (left - right).abs() <= 1e-8 * left.abs(),
             "one factor, two records: {left} and {right}"
         );
     }
@@ -850,7 +865,17 @@ mod tests {
         assert_eq!(hold.leak_eager(negative, 1).0, mul(negative, keep).0);
         assert_eq!(hold.leak_eager(Q32_31::ZERO, 5).0, 0);
         assert_eq!(hold.leak_lazy(Q32_31::ZERO, 5).0, 0);
-        println!("Q32.31 lazy and eager agree on {compared} raw i64 values; one step equals om_fixed mul");
+        println!(
+            "Q32.31 oracle pair agrees on {compared} raw i64 values; one step equals om_fixed mul"
+        );
+        let mut chained = from_f64(1.0);
+        chained = mul(chained, keep);
+        chained = mul(chained, keep);
+        let mut live = Hold::new(rho, theta).unwrap();
+        live.insert(Record::new(fp(3), 1.0, PredictorVersion(1), 0).unwrap())
+            .unwrap();
+        let read = live.query(fp(3), PredictorVersion(1), 2).unwrap().unwrap();
+        assert_eq!(read.to_bits(), chained.to_f64().to_bits());
     }
 
     /// Check X6. `rho` 0.05, floor 0.01, `s0` 0.6, recall every 10 steps,
@@ -1008,5 +1033,39 @@ mod tests {
         );
         assert_eq!(hold.query(id, version, 5).unwrap(), Some(1.0));
         assert!(hold.query(fp(99), version, 0).unwrap().is_none());
+    }
+
+    #[test]
+    fn remeasure_replaces_an_older_predictor() {
+        let mut hold = Hold::new(0.05, 0.01).unwrap();
+        let id = fp(7);
+        hold.insert(Record::new(id, 1.0, PredictorVersion(1), 0).unwrap())
+            .unwrap();
+        assert_eq!(
+            hold.remeasure(Record::new(id, 1.5, PredictorVersion(1), 4).unwrap()),
+            Err(Refuse::Duplicate)
+        );
+        hold.remeasure(Record::new(id, 1.5, PredictorVersion(2), 4).unwrap())
+            .unwrap();
+        assert!(matches!(
+            hold.query(id, PredictorVersion(1), 4).unwrap_err(),
+            Refuse::Predictor { .. }
+        ));
+        assert_eq!(hold.query(id, PredictorVersion(2), 4).unwrap(), Some(1.5));
+    }
+
+    #[test]
+    fn an_overflowing_recall_leaves_the_record() {
+        let mut hold = Hold::new(0.0, 0.01).unwrap();
+        let id = fp(8);
+        let version = PredictorVersion(1);
+        hold.insert(Record::new(id, 1.0, version, 0).unwrap())
+            .unwrap();
+        assert_eq!(
+            hold.recall(id, version, 3, 800.0).unwrap_err(),
+            Refuse::Overflow
+        );
+        assert_eq!(hold.query(id, version, 3).unwrap(), Some(1.0));
+        assert_eq!(hold.recall(id, version, 3, 0.0).unwrap(), Some(1.0));
     }
 }

@@ -21,6 +21,47 @@ from math import comb, cos, sin, pi, log, exp, tanh, sqrt, hypot
 FAILS = []
 
 
+def affine(a, g, c):
+    return g * a + c
+
+
+def half_turn():
+    return 0.5
+
+
+def tail_best(alpha, Q):
+    best = 1e9
+    for q in range(100, Q):
+        p = round(alpha * q)
+        best = min(best, q * q * abs(alpha - p / q))
+    return best
+
+
+def recur(a, G, c):
+    return G * a + c
+
+
+def draw_success(rng, p0):
+    return rng.random() < p0
+
+
+def unfed(a, rho, c):
+    return (1.0 - rho) * a + c
+
+
+def saw(a, amax, delta, eps):
+    return a - amax + delta if a >= amax else a + eps
+
+
+def log_shift(u, supply, octave):
+    u = u + supply
+    k = 0
+    if u >= octave:
+        u -= octave
+        k = 1
+    return u, k
+
+
 def report(name, ok, detail):
     print(f"[{'PASS' if ok else 'FAIL'}] {name}: {detail}")
     if not ok:
@@ -467,21 +508,21 @@ def check_l6():
     for G, c in ((0.9, 0.3), (0.97, 0.1), (0.8, 1.0)):
         a = [1.0]
         for _ in range(400):
-            a.append(G * a[-1] + c)
+            a.append(affine(a[-1], G, c))
         d = [a[i + 1] - a[i] for i in range(400)]
         G_est = d[4] / d[3]
         plateau_est = a[4] + d[4] / (1 - G_est)
         plateau = c / (1 - G)
         # first turn at which the radius is within 1% of the plateau
-        flat = next(i for i in range(400) if abs(a[i] - plateau) <= 0.01 * plateau)
-        ok &= abs(G_est - G) < 1e-9 and abs(plateau_est - plateau) < 1e-6
+        flat = next((i for i in range(400) if abs(a[i] - plateau) <= 0.01 * plateau), None)
+        ok &= flat is not None and abs(G_est - G) < 1e-9 and abs(plateau_est - plateau) < 1e-6
         rows.append(f"G={G}: from turns 3-5, G_est {G_est:.4f}, plateau {plateau_est:.4f} (true {plateau:.4f}), "
                     f"radius within 1% only at turn {flat}")
     report("L6 the ratio of consecutive lifts gives the collapse ahead of time", ok, "; ".join(rows))
     # and for a healthy spiral (G >= 1) the same ratio is >= 1
     a = [1.0]
     for _ in range(50):
-        a.append(1.03 * a[-1] + 0.1)
+        a.append(affine(a[-1], 1.03, 0.1))
     r = [(a[i + 2] - a[i + 1]) / (a[i + 1] - a[i]) for i in range(48)]
     report("L6 a sustained spiral has lift ratio >= 1", min(r) >= 1.0 - 1e-12, f"ratio {min(r):.4f}..{max(r):.4f} at G = 1.03")
 
@@ -556,17 +597,11 @@ def check_w2():
     report("W2 golden rotation: at most 3 gap sizes, largest/smallest bounded", max_kinds <= 3 and worst_ratio < phi ** 2 + 1e-6,
            f"N = 2..1499: gap kinds <= {max_kinds}, max ratio {worst_ratio:.4f} (proof: <= phi^2 = {phi**2:.4f})")
     g = gaps(0.5, 64)
-    report("W2 a 2:1 rotation closes", len(set(round((k * 0.5) % 1.0, 12) for k in range(64))) == 2,
+    report("W2 a 2:1 rotation closes", len(set(round((k * half_turn()) % 1.0, 12) for k in range(64))) == 2,
            "64 steps of rotation number 1/2 visit 2 distinct points")
     # Hurwitz: liminf over q of q^2 |alpha - p/q| is 1/sqrt(5) for phi, the largest possible.
     # The limit is a tail statement (q = 1 gives 0.382 for phi), so small q are left out.
-    def hur(alpha, Q):
-        best = 1e9
-        for q in range(100, Q):
-            p = round(alpha * q)
-            best = min(best, q * q * abs(alpha - p / q))
-        return best
-    hv = {"phi": hur(phi, 5000), "sqrt2": hur(sqrt(2), 5000), "e": hur(math.e, 5000), "pi": hur(pi, 5000)}
+    hv = {"phi": tail_best(phi, 5000), "sqrt2": tail_best(sqrt(2), 5000), "e": tail_best(math.e, 5000), "pi": tail_best(pi, 5000)}
     report("W2 golden ratio is the hardest to approximate by fractions", abs(hv["phi"] - 1 / sqrt(5)) < 1e-3 and hv["phi"] == max(hv.values()),
            "min q^2|a-p/q|, 100<=q<5000: " + ", ".join(f"{k} {v:.4f}" for k, v in hv.items()) + f" (proof: phi -> 1/sqrt5 = {1/sqrt(5):.4f})")
 
@@ -631,7 +666,7 @@ def check_d():
     rng = random.Random(20261214)
     c, acc, acc2, n = 0.5, 0.0, 0.0, 0
     for i in range(400000):
-        c = c + (1 - c) * q if rng.random() < p0 else c * (1 - q)
+        c = c + (1 - c) * q if draw_success(rng, p0) else c * (1 - q)
         if i >= 1000:
             acc += c; acc2 += c * c; n += 1
     mean = acc / n
@@ -771,7 +806,7 @@ def check_f():
     rho, c = 0.1, 0.02
     a = 5.0
     for _ in range(400):
-        a = (1 - rho) * a + c
+        a = unfed(a, rho, c)
     g_min = 1 / (1 - rho)
     report("F3 with no surprise retired the lift is lost; holding it needs gain >= 1/(1 - rho)",
            abs(a - c / rho) < 1e-9,
@@ -859,7 +894,7 @@ def check_x():
     amax, delta, eps = 1.0, 0.1, 0.13
     a, seq = 0.2, []
     for _ in range(4000):
-        a = a - amax + delta if a >= amax else a + eps
+        a = saw(a, amax, delta, eps)
         seq.append(a)
     ratios = [seq[i + 1] / seq[i] for i in range(3000, 3999)]
     f0, f1 = 1.0, 1.0
@@ -885,11 +920,12 @@ def check_x():
     for _ in range(5000):
         g = rng.uniform(0.0, 0.2)
         total += g
-        u += g; u_reset += g
-        if u >= U:
-            u -= U; k += 1
+        u, dk = log_shift(u, g, U)
+        k += dk
+        u_reset += g
         if u_reset >= U:
-            lost += u_reset - U; u_reset = 0.0
+            lost += u_reset - U
+            u_reset = 0.0
     report("X3 crossing as a shift of log-amplitude with the count kept loses nothing; a reset does",
            abs(u + k * U - total) < 1e-9 and 0 <= u < U and lost > 1.0,
            f"5000 turns: carried residual {u:.4f} + {k} crossings x {U} = {u + k * U:.4f} against {total:.4f} supplied; "
@@ -898,7 +934,7 @@ def check_x():
     def crosses(G, c, amax=1.0):
         a = 0.0
         for _ in range(100000):
-            a = G * a + c
+            a = recur(a, G, c)
             if a >= amax:
                 return True
         return False
@@ -948,6 +984,187 @@ def check_x():
            f"unabsorbed item still held after 20000 steps")
 
 
+def q_from(x):
+    scaled = float(x) * 2147483648.0
+    if scaled >= 0.0:
+        return int(math.floor(scaled + 0.5))
+    return int(math.ceil(scaled - 0.5))
+
+
+def q_mul(a, b):
+    return (a * b) >> 31
+
+
+def q_to(raw):
+    return raw / 2147483648.0
+
+
+def leaked_q(amplitude, dt, rho, theta):
+    if rho == 0.0 or dt == 0:
+        return amplitude
+    keep = q_from(1.0 - rho)
+    q = q_from(amplitude)
+    for _ in range(dt):
+        if q_to(q) < theta:
+            break
+        q = q_mul(q, keep)
+    return q_to(q)
+
+
+def kernel_run_lines():
+    """One running state, f64 readout, and a Q32.31 bound. The last step is
+    a readout at the phase reversal (query = key + pi)."""
+    n, eps, leak = 2, 1e-3, 0.0
+    steps = [
+        (0.2, 1.0, 0.5, 0.2),
+        (0.5, 1.0, -0.25, 0.5),
+        (pi, 1.0, 1.0, 0.0),
+    ]
+    width = 2 * n + 1
+    z = [0.0] * width
+    s = [0.0] * width
+    wsum = 0.0
+    wv = 0.0
+    out = []
+    for phase, weight, value, query in steps:
+        keep = 1.0 - leak
+        z = [x * keep for x in z]
+        s = [x * keep for x in s]
+        wsum *= keep
+        wv *= keep
+        f = phi_of(n, phase)
+        for j in range(width):
+            z[j] += weight * f[j]
+            s[j] += weight * f[j] * value
+        wsum += weight
+        wv += weight * value
+        q = phi_of(n, query)
+        norm = eps * wsum + sum(q[j] * z[j] for j in range(width))
+        numer = eps * wv + sum(q[j] * s[j] for j in range(width))
+        readout = numer / norm
+        bound = max(1e-9, 1.6e-8 * wsum * (2 ** n) * (abs(value) + abs(readout)) / abs(norm))
+        out.append(
+            f"KRUN {n:08x} {hx(eps)} {hx(leak)} {hx(phase)} {hx(weight)} {hx(value)} {hx(query)} {hx(readout)} {hx(bound)}"
+        )
+    return out
+
+
+def phi_of(n, theta):
+    c = coeffs(n)
+    f = [c[0] ** 0.5]
+    for m in range(1, n + 1):
+        scale = c[m] ** 0.5
+        f.append(scale * cos(m * theta))
+        f.append(scale * sin(m * theta))
+    return f
+
+
+def clock_slip_line():
+    """Three kicks of 1.5 at positions 50, 51 and 52. The lock slips once."""
+    step, coupling, detune, sigma = 0.2, 0.16, 0.0, 0.0
+    steps, kick_from, kick_to, kick = 400, 50, 53, 1.5
+    slips, position = simulate_lock_slip(step, coupling, detune, sigma, steps, kick_from, kick_to, kick)
+    slow = step / 2
+    return (
+        f"CSL {hx(step)} {hx(coupling)} {hx(detune)} {hx(sigma)} {steps:08x} "
+        f"{kick_from:08x} {kick_to:08x} {hx(kick)} {slips:08x} {position:08x} {hx(slow)}"
+    )
+
+
+def simulate_lock_slip(step, coupling, detune, sigma, steps, kick_from, kick_to, kick):
+    tau = 2 * pi
+    fast_frac, fast_wind = 0.0, 0
+    slow_frac, slow_wind = 0.0, 0
+    # start locked at asin(D/K) = 0
+    slips = 0
+    position = 0
+    seen = 0
+
+    def add(frac, wind, delta):
+        q = delta / tau
+        whole = int(q)
+        rem = delta - whole * tau
+        if rem >= tau:
+            rem -= tau
+            whole += 1
+        elif rem < 0.0:
+            rem += tau
+            whole -= 1
+        wind += whole
+        frac += rem
+        if frac >= tau:
+            frac -= tau
+            wind += 1
+        elif frac < 0.0:
+            frac += tau
+            wind -= 1
+        return frac, wind
+
+    def offset():
+        winds = fast_wind - 2 * slow_wind
+        frac = fast_frac - 2 * slow_frac
+        return winds * tau + frac
+
+    for i in range(steps):
+        from_turn = int(round(offset() / tau))
+        disturbance = kick if kick_from <= i < kick_to else 0.0
+        psi = offset()
+        dpsi = detune - coupling * math.sin(psi) + disturbance
+        slow_step = step / 2
+        fast_step = slow_step * 2 + dpsi
+        fast_frac, fast_wind = add(fast_frac, fast_wind, fast_step)
+        slow_frac, slow_wind = add(slow_frac, slow_wind, slow_step)
+        to_turn = int(round(offset() / tau))
+        if to_turn != from_turn:
+            slips += 1
+            if slips == 1:
+                position = i
+                seen = 1
+    return slips, position if seen else 0
+
+
+def ledger_cross_line():
+    rho, drive, threshold, octave, gain, amplitude, turns = 0.1, 0.05, 1.0, 0.7, 1.5, 0.8, 12
+    a = amplitude
+    u = math.log(a)
+    crossings = 0
+    for _ in range(turns):
+        prev = math.exp(u)
+        nxt = (1.0 - rho) * gain * prev + drive
+        u = math.log(nxt)
+        extra = 0
+        if nxt >= threshold:
+            whole = math.floor((u - math.log(threshold)) / octave)
+            extra = int(whole) if whole > 0 else 0
+            u -= extra * octave
+            cur = math.exp(u)
+            guard = 0
+            while cur >= threshold and guard < 4:
+                u -= octave
+                extra += 1
+                cur = math.exp(u)
+                guard += 1
+        crossings += extra
+    final = math.exp(u)
+    return (
+        f"LXN {hx(rho)} {hx(drive)} {hx(threshold)} {hx(octave)} {hx(gain)} "
+        f"{hx(amplitude)} {turns:08x} {hx(final)} {crossings:08x}"
+    )
+
+
+def hold_extra_lines():
+    rho, theta, a0 = 0.05, 0.01, 1.0
+    recall_at, surprise, query_at = 4, 0.3, 8
+    after = leaked_q(a0, recall_at, rho, theta) * math.exp(surprise)
+    later = leaked_q(after, query_at - recall_at, rho, theta)
+    fresh = 1.25
+    return [
+        f"HRC {hx(rho)} {hx(theta)} {hx(a0)} {recall_at:08x} {hx(surprise)} {query_at:08x} {hx(later)}",
+        f"HMM {hx(rho)} {hx(theta)} {hx(a0)}",
+        f"HRM {hx(rho)} {hx(theta)} {hx(a0)} {hx(fresh)}",
+    ]
+
+
 def hx(x):
     """IEEE-754 bits of a float, as 16 hex digits. Same integer `f64::to_bits` prints."""
     return struct.pack(">d", float(x)).hex()
@@ -991,6 +1208,10 @@ def write_vectors(directory):
     gone = 0.02 * (1.0 - rho) ** gone_dt
     assert gone < theta
     lines.append(f"HLD {hx(rho)} {hx(theta)} {hx(0.02)} {gone_dt:08x} 00 {hx(gone)}")
+    lines.extend(kernel_run_lines())
+    lines.append(clock_slip_line())
+    lines.append(ledger_cross_line())
+    lines.extend(hold_extra_lines())
     path = os.path.join(directory, "vectors.txt")
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")

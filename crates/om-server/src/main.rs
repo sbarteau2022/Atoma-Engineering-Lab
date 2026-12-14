@@ -406,7 +406,16 @@ fn d2_verify(vectors: &std::path::Path, receipt: Option<&std::path::Path>) -> Ex
     let text = report.render();
     print!("{text}");
     let commit = om_server::d2::git_commit(std::path::Path::new("."));
-    let body = om_server::d2::receipt(&report, &machine, &commit);
+    let bytes = std::fs::read(vectors).map_err(|e| {
+        eprintln!("om-server: {e}");
+        ExitCode::FAILURE
+    });
+    let bytes = match bytes {
+        Ok(b) => b,
+        Err(code) => return code,
+    };
+    let digest = om_server::d2::sha256_hex(&bytes);
+    let body = om_server::d2::receipt(&report, &machine, &commit, &digest);
     let path = receipt
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| om_server::d2::default_receipt(&machine));

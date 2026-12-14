@@ -1,4 +1,4 @@
-//! Stored amplitude and its restoration (packet P6-04).
+//! Stored amplitude (packet P6-04, finished in P6-08).
 //!
 //! ONE_MIND.md §3.7.1 Part L, §3.7.4 F-3, F-4, F-8, §3.7.6 X-a, X-b.
 //! The balance is `a' = (1 − ρ) g a + c`, held as log-amplitude `u = ln a`.
@@ -11,12 +11,10 @@
 //! [`om_ir::HoleId::Ledger01`] and has no other implementation.
 //!
 //! The balance is f64, so checks F3, P3, L3, L6 and X4 can match the
-//! script's tolerance. The restoration account is Q32.31, so check X3's
-//! identity `u + count · U =` the log supplied is exact. A run uses one of
-//! the two. This module trains nothing and measures no quality.
+//! script's tolerance. There is one account: the balance that leaks.
+//! After a step, `u + shifts · U` is the log of that balance before the
+//! shifts. This module trains nothing and measures no quality.
 
-use om_fixed::cordic::from_f64;
-use om_ir::regulator::Q32_31;
 use om_ir::{HoleId, OmError};
 
 /// Why a call was refused. The name is the cause.
@@ -49,7 +47,7 @@ pub const RESOLUTION: f64 = 1.0 / 68_719_476_736.0;
 #[derive(Debug)]
 pub enum Retired {}
 
-/// Log-amplitude under the balance, and the restoration account beside it.
+/// The one account: log-amplitude of the balance that leaks.
 ///
 /// Construct only with [`Ledger::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,21 +56,18 @@ pub struct Ledger {
     c: f64,
     threshold: f64,
     octave: f64,
-    octave_q: Q32_31,
-    /// Balance log-amplitude. Not a turn index.
+    /// Balance log-amplitude. Not a turn index. Shifts land here too.
     u: f64,
+    /// `ln(a')` of the latest step, before the shifts.
+    unshifted: f64,
+    /// Shifts applied on the latest step.
+    last_shifts: u64,
     prev_lift: Option<f64>,
     lift_ratio: Option<f64>,
     /// The latest lift was below [`RESOLUTION`] of the amplitude.
     flat: bool,
     /// Times the balance amplitude reached the threshold.
     crossings: u64,
-    /// Restoration log-amplitude. Shifted by `U` at each crossing (F-8, X3).
-    u_q: Q32_31,
-    /// Starting log plus every log-supply, in the same Q32.31 bits.
-    supplied_q: Q32_31,
-    /// Times the restoration log reached `U`.
-    count_q: u64,
 }
 
 impl Ledger {
@@ -101,26 +96,18 @@ impl Ledger {
             return Err(Refuse::Amplitude);
         }
         let u = amplitude.ln();
-        let u_q = from_f64(u);
-        let octave_q = from_f64(octave);
-        // A shift of zero bits would not be the constant U the identity uses.
-        if octave_q.0 <= 0 {
-            return Err(Refuse::Octave);
-        }
         Ok(Self {
             rho,
             c,
             threshold,
             octave,
-            octave_q,
             u,
+            unshifted: u,
+            last_shifts: 0,
             prev_lift: None,
             lift_ratio: None,
             flat: false,
             crossings: 0,
-            u_q,
-            supplied_q: u_q,
-            count_q: 0,
         })
     }
 
@@ -176,30 +163,17 @@ impl Ledger {
             _ => None,
         };
         self.prev_lift = Some(d);
+        self.unshifted = next.ln();
+        self.last_shifts = extra;
         self.u = u;
         self.crossings = self.crossings.checked_add(extra).ok_or(Refuse::Overflow)?;
         Ok(())
     }
 
-    /// Add a log-supply and shift by `U` while `u ≥ U` (check X3, F-8).
-    /// The residual stays in [`Self::restoration_log`]. `u + count · U`
-    /// stays equal to [`Self::supplied`].
-    pub fn supply(&mut self, delta: Q32_31) -> Result<(), Refuse> {
-        let supplied_q = exact_add(self.supplied_q, delta)?;
-        let mut u_q = exact_add(self.u_q, delta)?;
-        let shift = self.octave_q.0;
-        if shift <= 0 {
-            return Err(Refuse::Octave);
-        }
-        let mut count_q = self.count_q;
-        while u_q.0 >= shift {
-            u_q = Q32_31(u_q.0 - shift);
-            count_q = count_q.checked_add(1).ok_or(Refuse::Overflow)?;
-        }
-        self.supplied_q = supplied_q;
-        self.u_q = u_q;
-        self.count_q = count_q;
-        Ok(())
+    /// `u + shifts · U` of the latest step. This is `ln` of the balance
+    /// after the leak and before the shifts. There is no second account.
+    pub fn carried_log(&self) -> f64 {
+        self.u + (self.last_shifts as f64) * self.octave
     }
 
     /// `c / ρ`, the amplitude an unfed balance falls toward (F3).
@@ -244,28 +218,14 @@ impl Ledger {
         self.crossings
     }
 
-    /// Residual log-amplitude of the restoration account.
-    pub fn restoration_log(&self) -> Q32_31 {
-        self.u_q
+    /// Log of the balance on the latest step, before shifts.
+    pub fn unshifted_log(&self) -> f64 {
+        self.unshifted
     }
 
-    /// How many times the restoration log was shifted by `U`.
-    pub fn restoration_count(&self) -> u64 {
-        self.count_q
-    }
-
-    /// Starting log plus every log-supply, exact in Q32.31.
-    pub fn supplied(&self) -> Q32_31 {
-        self.supplied_q
-    }
-
-    /// `u + count · U` in Q32.31. Exact when it fits; otherwise [`Refuse::Overflow`].
-    pub fn carried(&self) -> Result<Q32_31, Refuse> {
-        let sum = self.u_q.0 as i128 + (self.count_q as i128) * (self.octave_q.0 as i128);
-        if sum < i64::MIN as i128 || sum > i64::MAX as i128 {
-            return Err(Refuse::Overflow);
-        }
-        Ok(Q32_31(sum as i64))
+    /// Shifts the latest step applied to this same account.
+    pub fn last_shifts(&self) -> u64 {
+        self.last_shifts
     }
 
     /// The entry that would read surprise retired from the regulator.
@@ -275,17 +235,10 @@ impl Ledger {
     }
 }
 
-fn exact_add(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
-    match a.0.checked_add(b.0) {
-        Some(v) => Ok(Q32_31(v)),
-        None => Err(Refuse::Overflow),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use om_fixed::cordic::{mul, saturating_add};
+    use om_fixed::cordic::{from_f64, mul, saturating_add};
 
     /// Python `random.Random` for an integer seed: MT19937 `init_by_array`.
     /// Check X3's generator, `random.Random(20261214 + 6)`.
@@ -600,28 +553,15 @@ mod tests {
         assert!(lost > 1.0);
         assert_eq!(k, 713);
 
-        // Same supplies, quantized once. No float comparison of the identity.
-        let mut ledger = open(0.0, 0.0, 1.0, octave, 1.0);
-        let mut independent = i128::from(ledger.supplied().0);
-        for &g in &supplies {
-            let delta = from_f64(g);
-            independent += i128::from(delta.0);
-            ledger.supply(delta).unwrap();
+        let mut ledger = open(0.05, 0.02, 1.2, octave, 0.8);
+        for _ in 0..40 {
+            ledger.step(1.4).unwrap();
+            let gap = (ledger.carried_log() - ledger.unshifted_log()).abs();
+            assert!(gap < 1e-9, "carry gap {gap}");
+            let round = (ledger.log_amplitude() - ledger.amplitude().ln()).abs();
+            assert!(round < 1e-12, "log round trip {round}");
         }
-        let carried = ledger.carried().unwrap();
-        assert_eq!(i128::from(ledger.supplied().0), independent);
-        assert_eq!(carried, ledger.supplied());
-        assert_eq!(i128::from(carried.0), independent);
-        let residual = ledger.restoration_log();
-        assert!(residual.0 >= 0);
-        assert!(residual.0 < from_f64(octave).0);
-        assert!(ledger.restoration_count() > 0);
-        println!(
-            "X3 Q32.31 residual {} + {} * U equals supplied {} (exact)",
-            residual.0,
-            ledger.restoration_count(),
-            ledger.supplied().0
-        );
+        assert!(ledger.crossings() > 0, "the leaking balance did cross");
     }
 
     /// Check X4. `G = 0.9` is passed as `g` with `ρ = 0`, so `G = g (1 − ρ)`.

@@ -9,8 +9,9 @@ use om_ir::memory::{Fingerprint, PredictorVersion, Record};
 use om_ir::substrate::Substrate;
 use om_torus::clock::Clock;
 use om_torus::hold::Hold;
-use om_torus::kernel::{kernel_value, phi};
+use om_torus::kernel::{kernel_value, phi, Kernel};
 use om_torus::ledger::Ledger;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -93,6 +94,11 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
     let mut led = Acc::new("LED");
     let mut hld = Acc::new("HLD");
     let mut any = false;
+    let mut kernel_run: Option<(
+        Kernel,
+        om_torus::kernel::Running,
+        om_torus::kernel::RunningQ,
+    )> = None;
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -108,8 +114,8 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let want = hex_f64(need(&mut w, n, "kernel")?)?;
                 let direct = (ops.kernel)(degree, delta);
                 let feature = dot(&phi(degree, 0.0), &phi(degree, delta));
-                k1.push((direct - want).abs());
-                k1.push((feature - want).abs());
+                k1.note((direct - want).abs().max((feature - want).abs()));
+                k1.line();
             }
             "CLK" => {
                 let step = hex_f64(need(&mut w, n, "step")?)?;
@@ -121,8 +127,8 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let width = hex_f64(need(&mut w, n, "width")?)?;
                 let got = (ops.clock_offset)(step, coupling, detune, sigma, steps)?;
                 let hover = (ops.clock_width)(step, coupling, detune, sigma)?;
-                clk.push((got - offset).abs());
-                clk.push((hover - width).abs());
+                clk.note((got - offset).abs().max((hover - width).abs()));
+                clk.line();
             }
             "LED" => {
                 let rho = hex_f64(need(&mut w, n, "rho")?)?;
@@ -134,7 +140,8 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let turns = hex_u32(need(&mut w, n, "turns")?)?;
                 let want = hex_f64(need(&mut w, n, "final")?)?;
                 let got = (ops.ledger)(rho, drive, threshold, octave, gain, amplitude, turns)?;
-                led.push((got - want).abs());
+                led.note((got - want).abs());
+                led.line();
             }
             "HLD" => {
                 let rho = hex_f64(need(&mut w, n, "rho")?)?;
@@ -145,12 +152,129 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
                 let want = hex_f64(need(&mut w, n, "amplitude")?)?;
                 let got = (ops.hold)(rho, theta, a0, dt)?;
                 match (present, got) {
-                    (1, Some(a)) => hld.push((a - want).abs()),
-                    (0, None) => hld.push(0.0),
-                    (1, None) => hld.push(f64::INFINITY),
-                    (0, Some(_)) => hld.push(f64::INFINITY),
+                    (1, Some(a)) => hld.note((a - want).abs()),
+                    (0, None) => hld.note(0.0),
+                    (1, None) | (0, Some(_)) => hld.note(f64::INFINITY),
                     _ => return Err(format!("line {}: present is 0 or 1", n + 1)),
                 }
+                hld.line();
+            }
+            "KRUN" => {
+                let degree = hex_u32(need(&mut w, n, "n")?)?;
+                let eps = hex_f64(need(&mut w, n, "eps")?)?;
+                let leak = hex_f64(need(&mut w, n, "leak")?)?;
+                let phase = hex_f64(need(&mut w, n, "phase")?)?;
+                let weight = hex_f64(need(&mut w, n, "weight")?)?;
+                let value = hex_f64(need(&mut w, n, "value")?)?;
+                let query = hex_f64(need(&mut w, n, "query")?)?;
+                let want = hex_f64(need(&mut w, n, "readout")?)?;
+                let q_bound = hex_f64(need(&mut w, n, "q bound")?)?;
+                let fresh = match &kernel_run {
+                    Some((k, _, _)) => k.degree() != degree || k.floor() != eps || k.leak() != leak,
+                    None => true,
+                };
+                if fresh {
+                    let k = Kernel::new(degree, eps, leak).map_err(|e| format!("kernel: {e:?}"))?;
+                    kernel_run = Some((k, k.start(), k.start_q()));
+                }
+                let (k, state, state_q) = kernel_run.as_mut().expect("run");
+                state
+                    .push(*k, weight, phase, value)
+                    .map_err(|e| format!("kernel: {e:?}"))?;
+                state_q
+                    .push(*k, weight, phase, value)
+                    .map_err(|e| format!("kernel: {e:?}"))?;
+                let got = state
+                    .readout(*k, query)
+                    .map_err(|e| format!("kernel: {e:?}"))?;
+                let got_q = state_q
+                    .readout(*k, query)
+                    .map_err(|e| format!("kernel: {e:?}"))?;
+                k1.note((got - want).abs());
+                if (got_q - want).abs() > q_bound {
+                    k1.note(f64::INFINITY);
+                }
+                k1.line();
+            }
+            "CSL" => {
+                let step = hex_f64(need(&mut w, n, "step")?)?;
+                let coupling = hex_f64(need(&mut w, n, "K")?)?;
+                let detune = hex_f64(need(&mut w, n, "D")?)?;
+                let sigma = hex_f64(need(&mut w, n, "sigma")?)?;
+                let steps = hex_u32(need(&mut w, n, "steps")?)?;
+                let kick_from = hex_u32(need(&mut w, n, "kick from")?)?;
+                let kick_to = hex_u32(need(&mut w, n, "kick to")?)?;
+                let kick = hex_f64(need(&mut w, n, "kick")?)?;
+                let want_slips = hex_u32(need(&mut w, n, "slips")?)?;
+                let want_at = hex_u32(need(&mut w, n, "position")?)?;
+                let want_slow = hex_f64(need(&mut w, n, "slow step")?)?;
+                let (slips, at, slow0) = clock_lock_slip(
+                    step,
+                    coupling,
+                    detune,
+                    sigma,
+                    steps,
+                    (kick_from, kick_to, kick),
+                )?;
+                let slip_ok =
+                    slips == u64::from(want_slips) && (want_slips == 0 || at == u64::from(want_at));
+                let slow_ok = (slow0 - want_slow).abs() <= BOUND;
+                if slip_ok && slow_ok {
+                    clk.note((slow0 - want_slow).abs());
+                } else {
+                    clk.note(f64::INFINITY);
+                }
+                clk.line();
+            }
+            "LXN" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let drive = hex_f64(need(&mut w, n, "c")?)?;
+                let threshold = hex_f64(need(&mut w, n, "threshold")?)?;
+                let octave = hex_f64(need(&mut w, n, "U")?)?;
+                let gain = hex_f64(need(&mut w, n, "g")?)?;
+                let amplitude = hex_f64(need(&mut w, n, "amplitude")?)?;
+                let turns = hex_u32(need(&mut w, n, "turns")?)?;
+                let want = hex_f64(need(&mut w, n, "final")?)?;
+                let want_cross = hex_u32(need(&mut w, n, "crossings")?)?;
+                let (got, crossings) =
+                    ledger_cross(rho, drive, threshold, octave, gain, amplitude, turns)?;
+                led.note((got - want).abs());
+                if crossings != u64::from(want_cross) {
+                    led.note(f64::INFINITY);
+                }
+                led.line();
+            }
+            "HRC" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let recall_at = hex_u32(need(&mut w, n, "recall")?)?;
+                let surprise = hex_f64(need(&mut w, n, "s")?)?;
+                let query_at = hex_u32(need(&mut w, n, "query")?)?;
+                let want = hex_f64(need(&mut w, n, "amplitude")?)?;
+                let got = hold_recall(rho, theta, a0, recall_at, surprise, query_at)?;
+                hld.note((got - want).abs());
+                hld.line();
+            }
+            "HMM" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                hld.note(if hold_mismatch(rho, theta, a0)? {
+                    0.0
+                } else {
+                    f64::INFINITY
+                });
+                hld.line();
+            }
+            "HRM" => {
+                let rho = hex_f64(need(&mut w, n, "rho")?)?;
+                let theta = hex_f64(need(&mut w, n, "theta")?)?;
+                let a0 = hex_f64(need(&mut w, n, "a0")?)?;
+                let fresh = hex_f64(need(&mut w, n, "remeasured")?)?;
+                let got = hold_remeasure(rho, theta, a0, fresh)?;
+                hld.note((got - fresh).abs());
+                hld.line();
             }
             other => return Err(format!("line {}: unknown gate {other}", n + 1)),
         }
@@ -164,10 +288,11 @@ pub fn verify_text(text: &str, ops: Ops) -> Result<Report, String> {
 }
 
 /// Receipt text: the commit the process could see, the machine, and each gate.
-pub fn receipt(report: &Report, machine: &Substrate, commit: &str) -> String {
+pub fn receipt(report: &Report, machine: &Substrate, commit: &str, vectors_sha256: &str) -> String {
     let mut out = String::new();
     out.push_str("om-server d2 verify\n");
     out.push_str(&format!("commit: {commit}\n"));
+    out.push_str(&format!("vectors: {vectors_sha256}\n"));
     out.push_str(&format!(
         "machine: os={} arch={} cpu={}\n",
         machine.os.name(),
@@ -202,6 +327,11 @@ pub fn git_commit(dir: &Path) -> String {
         .unwrap_or_else(|| "unavailable".into())
 }
 
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let dig = Sha256::digest(bytes);
+    dig.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn write_receipt(path: &Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -213,6 +343,101 @@ pub fn default_receipt(machine: &Substrate) -> PathBuf {
     PathBuf::from("evidence/d2-attention")
         .join(machine_dir(machine))
         .join("d2-verify.txt")
+}
+
+fn clock_lock_slip(
+    step: f64,
+    coupling: f64,
+    detune: f64,
+    sigma: f64,
+    steps: u32,
+    kick: (u32, u32, f64),
+) -> Result<(u64, u64, f64), String> {
+    let (kick_from, kick_to, kick) = kick;
+    let clock = Clock::new(step, coupling, detune, sigma).map_err(|e| format!("clock: {e:?}"))?;
+    let mut state = clock.start_locked().map_err(|e| format!("clock: {e:?}"))?;
+    let mut first = 0u64;
+    let mut slow0 = 0.0;
+    for i in 0..steps {
+        let kick_now = if (kick_from..kick_to).contains(&i) {
+            kick
+        } else {
+            0.0
+        };
+        let event = state
+            .advance(clock, kick_now)
+            .map_err(|e| format!("clock: {e:?}"))?;
+        if i == 0 {
+            slow0 = event.slow_step();
+        }
+        if event.lock_slipped() && state.lock_slips() == 1 {
+            first = event.position();
+        }
+    }
+    Ok((state.lock_slips(), first, slow0))
+}
+
+fn ledger_cross(
+    rho: f64,
+    drive: f64,
+    threshold: f64,
+    octave: f64,
+    gain: f64,
+    amplitude: f64,
+    turns: u32,
+) -> Result<(f64, u64), String> {
+    let mut ledger = Ledger::new(rho, drive, threshold, octave, amplitude)
+        .map_err(|e| format!("ledger: {e:?}"))?;
+    for _ in 0..turns {
+        ledger.step(gain).map_err(|e| format!("ledger: {e:?}"))?;
+    }
+    Ok((ledger.amplitude(), ledger.crossings()))
+}
+
+fn hold_recall(
+    rho: f64,
+    theta: f64,
+    a0: f64,
+    recall_at: u32,
+    surprise: f64,
+    query_at: u32,
+) -> Result<f64, String> {
+    let mut hold = Hold::new(rho, theta).map_err(|e| format!("hold: {e}"))?;
+    let id = Fingerprint([2u8; 32]);
+    let version = PredictorVersion(1);
+    let record = Record::new(id, a0, version, 0).map_err(|e| format!("hold: {e}"))?;
+    hold.insert(record).map_err(|e| format!("hold: {e}"))?;
+    hold.recall(id, version, u64::from(recall_at), surprise)
+        .map_err(|e| format!("hold: {e}"))?
+        .ok_or("hold: recall dropped the record")?;
+    hold.query(id, version, u64::from(query_at))
+        .map_err(|e| format!("hold: {e}"))?
+        .ok_or("hold: query dropped the record".into())
+}
+
+fn hold_mismatch(rho: f64, theta: f64, a0: f64) -> Result<bool, String> {
+    let mut hold = Hold::new(rho, theta).map_err(|e| format!("hold: {e}"))?;
+    let id = Fingerprint([3u8; 32]);
+    hold.insert(Record::new(id, a0, PredictorVersion(1), 0).map_err(|e| format!("hold: {e}"))?)
+        .map_err(|e| format!("hold: {e}"))?;
+    Ok(hold
+        .query(id, PredictorVersion(2), 0)
+        .map(|v| v.is_none())
+        .unwrap_or(true))
+}
+
+fn hold_remeasure(rho: f64, theta: f64, a0: f64, fresh: f64) -> Result<f64, String> {
+    let mut hold = Hold::new(rho, theta).map_err(|e| format!("hold: {e}"))?;
+    let id = Fingerprint([4u8; 32]);
+    hold.insert(Record::new(id, a0, PredictorVersion(1), 0).map_err(|e| format!("hold: {e}"))?)
+        .map_err(|e| format!("hold: {e}"))?;
+    hold.remeasure(
+        Record::new(id, fresh, PredictorVersion(2), 0).map_err(|e| format!("hold: {e}"))?,
+    )
+    .map_err(|e| format!("hold: {e}"))?;
+    hold.query(id, PredictorVersion(2), 0)
+        .map_err(|e| format!("hold: {e}"))?
+        .ok_or("hold: remeasure was not readable".into())
 }
 
 fn clock_offset(
@@ -285,11 +510,14 @@ impl Acc {
         }
     }
 
-    fn push(&mut self, err: f64) {
-        self.lines += 1;
+    fn note(&mut self, err: f64) {
         if err > self.worst {
             self.worst = err;
         }
+    }
+
+    fn line(&mut self) {
+        self.lines += 1;
     }
 
     fn finish(self) -> Gate {
