@@ -411,6 +411,7 @@ version = "0.1.0"
 dependencies = [
  "om-fixed",
  "om-ir",
+ "om-torus",
  "sha2",
 ]
 

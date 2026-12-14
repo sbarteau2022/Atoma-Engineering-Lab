@@ -63,6 +63,7 @@ pub mod observe;
 pub mod operator;
 pub mod receipt;
 pub mod regulator;
+pub mod retired;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 pub use regulator::{replay, Decided, Regulator};

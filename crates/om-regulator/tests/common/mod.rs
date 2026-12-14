@@ -171,9 +171,16 @@ pub fn random_run(policy: om_ir::regulator::Policy, seed: u64, events: usize) ->
             let (seq, k) = pick(&mut rng, &live).unwrap();
             let d = rng.below(18) as u32;
             let a = rng.below(u64::from(d) + 2) as u32;
-            kinds[1] += 1;
-            reg.observe_engine(SeqId(seq), k, d, a, dig(counter))
-                .unwrap()
+            match reg.observe_engine(SeqId(seq), k, d, a, dig(counter)) {
+                Ok(r) => {
+                    kinds[1] += 1;
+                    r
+                }
+                // P-S refuses an exponent exp_neg cannot represent. The
+                // stream goes on; the refusal mints nothing.
+                Err(e) if e.to_string().contains("regulator.retired") => continue,
+                Err(e) => panic!("a valid observation was refused: {e}"),
+            }
         } else if op < 66 {
             let (seq, k) = pick(&mut rng, &live).unwrap();
             let verdict = if rng.below(2) == 0 {
@@ -184,8 +191,14 @@ pub fn random_run(policy: om_ir::regulator::Policy, seed: u64, events: usize) ->
             let src = om_ir::regulator::ObservationSource::VerifierReceipt(
                 om_ir::regulator::VerifierReceipt::new(dig(counter), verdict).unwrap(),
             );
-            kinds[1] += 1;
-            reg.observe(SeqId(seq), k, src).unwrap()
+            match reg.observe(SeqId(seq), k, src) {
+                Ok(r) => {
+                    kinds[1] += 1;
+                    r
+                }
+                Err(e) if e.to_string().contains("regulator.retired") => continue,
+                Err(e) => panic!("a valid observation was refused: {e}"),
+            }
         } else if op < 70 {
             let (seq, k) = pick(&mut rng, &live).unwrap();
             kinds[2] += 1;

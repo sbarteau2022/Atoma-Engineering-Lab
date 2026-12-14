@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clock;
+pub mod feed;
 pub mod hold;
 pub mod kernel;
 pub mod ledger;

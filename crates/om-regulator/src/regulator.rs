@@ -31,20 +31,59 @@
 use crate::drift::{compose, Throttle, Widening};
 use crate::free_energy::{argmin, terms_of};
 use crate::law::Status;
-use crate::observe::observe_spec;
+use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
 use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
+use crate::retired::{self, Level};
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
     AdmitBody, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody, FreeEnergyTerms,
-    KappaDef, KeyList, Mode, ObsDef, ObservationSource, ObserveBody, OpDef, OptionTerms,
-    PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId, SkipBody,
-    SkipReason, SpecState, Subject, ThrottleRecord, ThrottleRule, Verdict, MAX_OPTIONS,
+    KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource, ObserveBody, OpDef,
+    OptionTerms, PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId,
+    SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
+    MAX_OPTIONS,
 };
 use om_ir::OmError;
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
+}
+
+/// Postulate P-S (§3.7.1 L7a). The first observation of a key, and an
+/// observation whose scale is still zero, carry no probability.
+fn surprise_of(
+    before: &SpecState,
+    obs: &SpecObservation,
+    drafted: u32,
+    accepted: u32,
+) -> Result<Surprise, OmError> {
+    let Some(mu) = before.mu() else {
+        return Ok(Surprise::None(NoSurprise::First));
+    };
+    let scale = before.conv().dev_scale();
+    if scale == 0.0 {
+        return Ok(Surprise::None(NoSurprise::ScaleZero));
+    }
+    let mu_after = obs.state.mu().ok_or_else(|| {
+        refuse(
+            "regulator.observe",
+            "the law left the acceptance level unset",
+            format!("drafted={drafted}, accepted={accepted}"),
+        )
+    })?;
+    let (p, p_prime) = retired::probabilities(
+        Level { mu, scale },
+        Level {
+            mu: mu_after,
+            scale: obs.state.conv().dev_scale(),
+        },
+        drafted,
+        accepted,
+    )?;
+    Ok(Surprise::Ratio {
+        before: p,
+        after: p_prime,
+    })
 }
 
 /// What a decision returns: the verdict and the receipt that recorded it
@@ -190,6 +229,7 @@ impl Regulator {
                 format!("seq={}, skip={skip:?}", seq.0),
             )
         })?;
+        let surprise = surprise_of(&st, &obs, u32::from(drafted), u32::from(accepted))?;
         let body = ObserveBody {
             seq,
             key,
@@ -200,6 +240,7 @@ impl Regulator {
             e: obs.e,
             law: obs.detail,
             reading: reading_of(self.policy.bases(), &obs.state),
+            surprise,
         };
         self.op.replace(seq, key, obs.state)?;
         Ok(self.seal_event(EventBody::Observe(body)))
@@ -415,6 +456,15 @@ impl Regulator {
 pub fn replay(log: &RegulatorLog) -> Result<Regulator, OmError> {
     let mut regulator = Regulator::new(*log.policy());
     for (index, logged) in log.receipts().iter().enumerate() {
+        if let om_ir::regulator::EventBody::Observe(b) = &logged.body().event {
+            if b.surprise == om_ir::regulator::Surprise::Absent {
+                return Err(refuse(
+                    "regulator.replay",
+                    "the receipt has no surprise field",
+                    format!("receipt={index}"),
+                ));
+            }
+        }
         let minted = regulator.apply(&logged.body().event).map_err(|cause| {
             refuse(
                 "regulator.replay",
