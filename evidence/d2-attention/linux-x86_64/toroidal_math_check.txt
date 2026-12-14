@@ -14,6 +14,8 @@
 [PASS] L2 threshold e = 2 gamma / w0 (= 0.10 here): e=0.08: multiplier 0.9691; e=0.12: multiplier 1.0319
 [PASS] L3 closed form of a_{w+1} = g a_w + c: g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)
 [PASS] L3 derived law against the coded mixture (fit residual, reported only): 5 turns: max |du| 0.0125 (3.6% of span), max relative 26%, ln g 0.0002, c 0.0870; 25 turns: max |du| 0.0231 (1.8% of span), max relative 31%, ln g 0.0228, c 0.0545; 100 turns: max |du| 0.0467 (1.0% of span), max relative 34%, ln g 0.0406, c 0.0240
+[PASS] L6 the ratio of consecutive lifts gives the collapse ahead of time: G=0.9: from turns 3-5, G_est 0.9000, plateau 3.0000 (true 3.0000), radius within 1% only at turn 40; G=0.97: from turns 3-5, G_est 0.9700, plateau 3.3333 (true 3.3333), radius within 1% only at turn 140; G=0.8: from turns 3-5, G_est 0.8000, plateau 5.0000 (true 5.0000), radius within 1% only at turn 20
+[PASS] L6 a sustained spiral has lift ratio >= 1: ratio 1.0300..1.0300 at G = 1.03
 [PASS] W1 TPPE recurrence with the pinned constants: after 100 positions: w = 25.026 turns, u = 1.3553, rho = 0.5900; radius strictly increasing
 [PASS] W1 TPPE phases are locked 2:1 for the whole epoch: detuning D in [-0.050, +0.049], K = 0.16, |D| < K throughout; psi stays in [-0.282, +0.230] rad; step ratio fast/slow 1.982..2.020
 [PASS] W1 the same map as a circle map: coupling K = 0.16; drive D/2pi in [-0.0080, +0.0078], lock range half-width K/2pi = 0.0255

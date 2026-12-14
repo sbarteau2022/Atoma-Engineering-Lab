@@ -302,6 +302,33 @@ def check_l3():
     report("L3 derived law against the coded mixture (fit residual, reported only)", True, "; ".join(rows))
 
 
+def check_l6():
+    # early warning: for a' = G a + c the lifts d_w = a_{w+1} - a_w satisfy d_{w+1} = G d_w exactly,
+    # so two consecutive lifts give G and the plateau a_w + d_w / (1 - G) before the radius is flat.
+    ok = True
+    rows = []
+    for G, c in ((0.9, 0.3), (0.97, 0.1), (0.8, 1.0)):
+        a = [1.0]
+        for _ in range(400):
+            a.append(G * a[-1] + c)
+        d = [a[i + 1] - a[i] for i in range(400)]
+        G_est = d[4] / d[3]
+        plateau_est = a[4] + d[4] / (1 - G_est)
+        plateau = c / (1 - G)
+        # first turn at which the radius is within 1% of the plateau
+        flat = next(i for i in range(400) if abs(a[i] - plateau) <= 0.01 * plateau)
+        ok &= abs(G_est - G) < 1e-9 and abs(plateau_est - plateau) < 1e-6
+        rows.append(f"G={G}: from turns 3-5, G_est {G_est:.4f}, plateau {plateau_est:.4f} (true {plateau:.4f}), "
+                    f"radius within 1% only at turn {flat}")
+    report("L6 the ratio of consecutive lifts gives the collapse ahead of time", ok, "; ".join(rows))
+    # and for a healthy spiral (G >= 1) the same ratio is >= 1
+    a = [1.0]
+    for _ in range(50):
+        a.append(1.03 * a[-1] + 0.1)
+    r = [(a[i + 2] - a[i + 1]) / (a[i + 1] - a[i]) for i in range(48)]
+    report("L6 a sustained spiral has lift ratio >= 1", min(r) >= 1.0 - 1e-12, f"ratio {min(r):.4f}..{max(r):.4f} at G = 1.03")
+
+
 # ------------------------------------------------------- W: winding and lock
 def tppe_run():
     cfg = dict(start=0.05, span=0.12, wf=0.19, ws=0.07, kf=0.08, ks=0.04)
@@ -401,7 +428,7 @@ def check_g():
 
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
-    check_l1(); check_l2(); check_l3()
+    check_l1(); check_l2(); check_l3(); check_l6()
     check_w1(); check_w2(); check_g()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
