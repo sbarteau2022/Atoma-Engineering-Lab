@@ -5,10 +5,9 @@
 //! It is not a function of the turn index, and it can fall. ρ, c, the
 //! amplitude threshold and the shift `U` are arguments. None has a default.
 //!
-//! [`Ledger::step`] takes the gain the check script supplies. A value of
-//! type [`Retired`] would be surprise retired on a committed, checked
-//! outcome. Nothing constructs one. [`Ledger::from_regulator`] is
-//! [`om_ir::HoleId::Ledger01`] and has no other implementation.
+//! [`Ledger::step`] takes the gain the check script supplies. A regulator
+//! receipt's gain is `p' / p` (postulate P-S). [`LedgerQ::from_regulator`]
+//! is that step, and it is the only production caller of the receipt field.
 //!
 //! The balance is f64, so checks F3, P3, L3, L6 and X4 can match the
 //! script's tolerance. There is one account: the balance that leaks.
@@ -16,8 +15,9 @@
 //! shifts. This module trains nothing and measures no quality.
 
 use om_fixed::cordic::exp_neg;
+use om_ir::regulator::Surprise;
 use om_ir::regulator::Q32_31;
-use om_ir::{HoleId, OmError};
+use om_ir::OmError;
 
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,12 +42,6 @@ pub enum Refuse {
 
 /// A lift below this fraction of the amplitude is rounding, not a lift (2^-36).
 pub const RESOLUTION: f64 = 1.0 / 68_719_476_736.0;
-
-/// Surprise retired on a committed, checked outcome (L7, M-b, F-6).
-///
-/// Uninhabited. The regulator does not emit this. There is no constructor.
-#[derive(Debug)]
-pub enum Retired {}
 
 /// The one account: log-amplitude of the balance that leaks.
 ///
@@ -229,12 +223,6 @@ impl Ledger {
     pub fn last_shifts(&self) -> u64 {
         self.last_shifts
     }
-
-    /// The entry that would read surprise retired from the regulator.
-    /// No source is attached. There is no other implementation.
-    pub fn from_regulator() -> Result<Retired, OmError> {
-        Err(OmError::hole(HoleId::Ledger01))
-    }
 }
 
 /// The balance in Q32.31: `a' = (1 − ρ) g a + c` by checked products and
@@ -334,6 +322,13 @@ impl LedgerQ {
 
     pub fn crossings(&self) -> u64 {
         self.crossings
+    }
+
+    /// One committed outcome. `Ok(false)` means the receipt named a step
+    /// with no probability and the balance is unchanged. An absent field is
+    /// refused by name and is not read as zero.
+    pub fn from_regulator(&mut self, surprise: Surprise) -> Result<bool, OmError> {
+        crate::feed::step(self, surprise)
     }
 }
 
@@ -764,12 +759,15 @@ mod tests {
     }
 
     #[test]
-    fn from_regulator_is_the_ledger_hole_and_nothing_else() {
-        let err = Ledger::from_regulator().unwrap_err();
-        assert_eq!(err, OmError::hole(HoleId::Ledger01));
-        assert_eq!(
-            err.to_string(),
-            "hole H-LEDGER-01: specified in ONE_MIND.md section 3.7.4, not built"
+    fn an_absent_field_is_refused_by_name_and_is_not_zero() {
+        let mut q = LedgerQ::new(0.1, 0.02, 5.0, 0.7, 0.2).unwrap();
+        let before = q;
+        let err = q.from_regulator(Surprise::Absent).unwrap_err();
+        assert_eq!(q, before);
+        let text = err.to_string();
+        assert!(
+            text.contains("the receipt has no surprise field") && !text.contains("zero"),
+            "{text}"
         );
     }
 
