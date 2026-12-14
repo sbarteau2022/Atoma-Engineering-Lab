@@ -428,6 +428,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-torus"
+version = "0.1.0"
+dependencies = [
+ "om-fixed",
+ "om-ir",
+]
+
+[[package]]
 name = "om-transduce"
 version = "0.1.0"
 dependencies = [

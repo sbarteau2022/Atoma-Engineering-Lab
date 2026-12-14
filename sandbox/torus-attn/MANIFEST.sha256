@@ -1,0 +1,6 @@
+# Intake stage I1. Unchanged copy; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/atoma-rust-runtime
+# commit: d31b11f6fe7e00f2e2c412e18a6919f0b957e59f
+# path: orchestrator/src/toroidal_attention.rs
+# verify: cd sandbox/torus-attn && shasum -a 256 -c MANIFEST.sha256
+a750885d377e1aae003f2cffb5efcefcf7b6634f5039979388c8acf95b8477c1  toroidal_attention.rs

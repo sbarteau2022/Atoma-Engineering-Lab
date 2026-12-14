@@ -1,0 +1,517 @@
+//! Part K as a fixed-size recurrence.
+//!
+//! `k(Δ) = (1 + cos Δ)^n` is the inner product of a feature map of length
+//! `2n + 1` (K1, K2). A key of weight `w ≥ 0` contributes `w (ε + k(Δ))`
+//! (K4). The running sums are multiplied by `1 − ρ` before the new key is
+//! added. `ρ = 0` is the exact sum the check script computes; it is an
+//! argument, not a default.
+
+use om_fixed::cordic::{cos, from_f64, mul, sin};
+use om_ir::regulator::Q32_31;
+
+/// Why a call was refused. The name is the cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refuse {
+    /// `n` was 0. The feature map is empty and K1 starts at 1.
+    Degree,
+    /// `ε` was not finite and strictly positive. K4 needs that for `Z > 0`.
+    Floor,
+    /// `ρ` was not finite and inside `[0, 1)`.
+    Leak,
+    /// A phase, a weight or a value was not finite, or a weight was negative.
+    Input,
+    /// No positive weight has been stored, so there is no readout.
+    Empty,
+}
+
+/// The kernel parameters. Construct only with [`Kernel::new`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kernel {
+    n: u32,
+    eps: f64,
+    leak: f64,
+}
+
+impl Kernel {
+    /// `n ≥ 1`, `ε > 0`, `ρ` in `[0, 1)`. Anything else is a refusal.
+    pub fn new(n: u32, eps: f64, leak: f64) -> Result<Self, Refuse> {
+        if n == 0 {
+            return Err(Refuse::Degree);
+        }
+        if !eps.is_finite() || eps <= 0.0 {
+            return Err(Refuse::Floor);
+        }
+        if !leak.is_finite() || !(0.0..1.0).contains(&leak) {
+            return Err(Refuse::Leak);
+        }
+        Ok(Self { n, eps, leak })
+    }
+
+    pub fn degree(self) -> u32 {
+        self.n
+    }
+
+    pub fn floor(self) -> f64 {
+        self.eps
+    }
+
+    pub fn leak(self) -> f64 {
+        self.leak
+    }
+
+    pub fn start(self) -> Running {
+        let width = 2 * self.n as usize + 1;
+        Running {
+            n: self.n,
+            z: vec![0.0; width],
+            s: vec![0.0; width],
+            w: 0.0,
+            wv: 0.0,
+        }
+    }
+
+    pub fn start_q(self) -> RunningQ {
+        let width = 2 * self.n as usize + 1;
+        RunningQ {
+            n: self.n,
+            z: vec![Q32_31::ZERO; width],
+            s: vec![Q32_31::ZERO; width],
+            w: Q32_31::ZERO,
+            wv: Q32_31::ZERO,
+        }
+    }
+}
+
+/// f64 running state. Its length is fixed by the degree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Running {
+    n: u32,
+    z: Vec<f64>,
+    s: Vec<f64>,
+    w: f64,
+    wv: f64,
+}
+
+impl Running {
+    /// `2(2n+1) + 2`. It does not depend on how many keys have been pushed.
+    pub fn slots(&self) -> usize {
+        self.z.len() + self.s.len() + 2
+    }
+
+    pub fn push(
+        &mut self,
+        kernel: Kernel,
+        weight: f64,
+        phase: f64,
+        value: f64,
+    ) -> Result<(), Refuse> {
+        if kernel.n != self.n {
+            return Err(Refuse::Degree);
+        }
+        if !weight.is_finite() || weight < 0.0 || !phase.is_finite() || !value.is_finite() {
+            return Err(Refuse::Input);
+        }
+        let keep = 1.0 - kernel.leak;
+        for x in &mut self.z {
+            *x *= keep;
+        }
+        for x in &mut self.s {
+            *x *= keep;
+        }
+        self.w *= keep;
+        self.wv *= keep;
+        let f = phi(self.n, phase);
+        for i in 0..f.len() {
+            self.z[i] += weight * f[i];
+            self.s[i] += weight * f[i] * value;
+        }
+        self.w += weight;
+        self.wv += weight * value;
+        Ok(())
+    }
+
+    /// Normalised readout at `phase`. `None` is not used: an empty state is [`Refuse::Empty`].
+    pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
+        if kernel.n != self.n {
+            return Err(Refuse::Degree);
+        }
+        if !phase.is_finite() {
+            return Err(Refuse::Input);
+        }
+        if self.w <= 0.0 {
+            return Err(Refuse::Empty);
+        }
+        let q = phi(self.n, phase);
+        let mut z = kernel.eps * self.w;
+        let mut num = kernel.eps * self.wv;
+        for i in 0..q.len() {
+            z += q[i] * self.z[i];
+            num += q[i] * self.s[i];
+        }
+        Ok(num / z)
+    }
+}
+
+/// The same recurrence in Q32.31, using [`om_fixed`] `sin` and `cos`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunningQ {
+    n: u32,
+    z: Vec<Q32_31>,
+    s: Vec<Q32_31>,
+    w: Q32_31,
+    wv: Q32_31,
+}
+
+impl RunningQ {
+    pub fn slots(&self) -> usize {
+        self.z.len() + self.s.len() + 2
+    }
+
+    pub fn push(
+        &mut self,
+        kernel: Kernel,
+        weight: f64,
+        phase: f64,
+        value: f64,
+    ) -> Result<(), Refuse> {
+        if kernel.n != self.n {
+            return Err(Refuse::Degree);
+        }
+        if !weight.is_finite() || weight < 0.0 || !phase.is_finite() || !value.is_finite() {
+            return Err(Refuse::Input);
+        }
+        let keep = from_f64(1.0 - kernel.leak);
+        let wq = from_f64(weight);
+        let vq = from_f64(value);
+        for x in &mut self.z {
+            *x = mul(*x, keep);
+        }
+        for x in &mut self.s {
+            *x = mul(*x, keep);
+        }
+        self.w = mul(self.w, keep);
+        self.wv = mul(self.wv, keep);
+        let f = phi_q(self.n, phase);
+        for i in 0..f.len() {
+            let wf = mul(wq, f[i]);
+            self.z[i] = add(self.z[i], wf);
+            self.s[i] = add(self.s[i], mul(wf, vq));
+        }
+        self.w = add(self.w, wq);
+        self.wv = add(self.wv, mul(wq, vq));
+        Ok(())
+    }
+
+    pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
+        if kernel.n != self.n {
+            return Err(Refuse::Degree);
+        }
+        if !phase.is_finite() {
+            return Err(Refuse::Input);
+        }
+        if self.w.0 <= 0 {
+            return Err(Refuse::Empty);
+        }
+        let q = phi_q(self.n, phase);
+        let eps = from_f64(kernel.eps);
+        let mut z = mul(eps, self.w);
+        let mut num = mul(eps, self.wv);
+        for i in 0..q.len() {
+            z = add(z, mul(q[i], self.z[i]));
+            num = add(num, mul(q[i], self.s[i]));
+        }
+        if z.0 <= 0 {
+            return Err(Refuse::Empty);
+        }
+        Ok(om_fixed::cordic::div(num, z).to_f64())
+    }
+}
+
+fn add(a: Q32_31, b: Q32_31) -> Q32_31 {
+    Q32_31(a.0.saturating_add(b.0))
+}
+
+/// `C(n, k)` by the multiplicative formula. Exact for `n ≤ 64`.
+fn binom(n: u32, k: u32) -> u64 {
+    let k = k.min(n - k);
+    let mut c = 1u64;
+    for i in 0..k {
+        c = c * (u64::from(n - i)) / u64::from(i + 1);
+    }
+    c
+}
+
+/// `c_0 .. c_n` of K1. `c_0 = C(2n,n) / 2^n`, `c_m = 2 C(2n, n−m) / 2^n`.
+pub fn coeffs(n: u32) -> Vec<f64> {
+    let scale = (1u64 << n) as f64;
+    let mut c = Vec::with_capacity(n as usize + 1);
+    c.push(binom(2 * n, n) as f64 / scale);
+    for m in 1..=n {
+        c.push(2.0 * binom(2 * n, n - m) as f64 / scale);
+    }
+    c
+}
+
+/// `(1 + cos Δ)^n`.
+pub fn kernel_value(n: u32, delta: f64) -> f64 {
+    (1.0 + delta.cos()).powi(n as i32)
+}
+
+/// Feature map of length `2n + 1`.
+pub fn phi(n: u32, theta: f64) -> Vec<f64> {
+    let c = coeffs(n);
+    let mut f = Vec::with_capacity(2 * n as usize + 1);
+    f.push(c[0].sqrt());
+    for (m, coeff) in c.iter().enumerate().skip(1) {
+        let s = coeff.sqrt();
+        let mt = m as f64 * theta;
+        f.push(s * mt.cos());
+        f.push(s * mt.sin());
+    }
+    f
+}
+
+fn phi_q(n: u32, theta: f64) -> Vec<Q32_31> {
+    let c = coeffs(n);
+    let t = from_f64(theta);
+    let mut f = Vec::with_capacity(2 * n as usize + 1);
+    f.push(from_f64(c[0].sqrt()));
+    for m in 1..=n {
+        let s = from_f64(c[m as usize].sqrt());
+        let ang = mul(from_f64(f64::from(m)), t);
+        f.push(mul(s, cos(ang)));
+        f.push(mul(s, sin(ang)));
+    }
+    f
+}
+
+/// Direct prefix sum, the check script's `Zd` and `Nd` at the last index.
+pub fn direct(n: u32, eps: f64, phases: &[f64], weights: &[f64], values: &[f64]) -> (f64, f64) {
+    let t = phases.len() - 1;
+    let mut z = 0.0;
+    let mut num = 0.0;
+    for j in 0..=t {
+        let a = weights[j] * (eps + kernel_value(n, phases[t] - phases[j]));
+        z += a;
+        num += a * values[j];
+    }
+    (z, num)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dot(a: &[f64], b: &[f64]) -> f64 {
+        a.iter().zip(b).map(|(x, y)| x * y).sum()
+    }
+
+    /// The source formula, lines 773–797 of the sandboxed file, reduced to one
+    /// phase: `3/2 + ρ (2 cos Δ + ½ cos 2Δ)`. Not the rebuilt kernel.
+    fn coded_rank5(rho: f64, delta: f64) -> f64 {
+        1.5 + rho * (2.0 * delta.cos() + 0.5 * (2.0 * delta).cos())
+    }
+
+    #[test]
+    fn refusals_name_the_cause() {
+        assert_eq!(Kernel::new(0, 1e-3, 0.0), Err(Refuse::Degree));
+        assert_eq!(Kernel::new(1, 0.0, 0.0), Err(Refuse::Floor));
+        assert_eq!(Kernel::new(1, -1.0, 0.0), Err(Refuse::Floor));
+        assert_eq!(Kernel::new(1, f64::NAN, 0.0), Err(Refuse::Floor));
+        assert_eq!(Kernel::new(1, 1e-3, 1.0), Err(Refuse::Leak));
+        assert_eq!(Kernel::new(1, 1e-3, -0.1), Err(Refuse::Leak));
+        let k = Kernel::new(1, 1e-3, 0.0).unwrap();
+        let mut s = k.start();
+        assert_eq!(s.push(k, -1.0, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.push(k, f64::NAN, 0.0, 0.0), Err(Refuse::Input));
+        assert_eq!(s.readout(k, 0.0), Err(Refuse::Empty));
+    }
+
+    /// T1. Check K1's bound, on the packet's range n = 1..8.
+    #[test]
+    fn t1_feature_map_equals_kernel() {
+        let mut worst = 0.0f64;
+        for n in 1..=8 {
+            let peak = (1u64 << n) as f64;
+            let sum = binom(2 * n, n) + 2 * (1..=n).map(|m| binom(2 * n, n - m)).sum::<u64>();
+            assert_eq!(sum, 1u64 << (2 * n), "integer sum is 4^n");
+            assert!(coeffs(n).iter().all(|c| *c > 0.0));
+            for i in 0..2001 {
+                let d = -std::f64::consts::PI + 2.0 * std::f64::consts::PI * (i as f64) / 2000.0;
+                let got = dot(&phi(n, 0.0), &phi(n, d));
+                let want = kernel_value(n, d);
+                worst = worst.max((got - want).abs() / peak);
+            }
+        }
+        println!("T1 max |feature − kernel| / 2^n for n=1..8: {worst:.2e} (check K1 bound 1e-12)");
+        assert!(worst < 1e-12, "worst {worst}");
+    }
+
+    /// T2, T3, T4. The check's ε is `1e-3` (`check_k3_k4`). Leak `0` is the
+    /// exact sum that check computes. Both are arguments.
+    #[test]
+    fn t2_t3_t4_hull_prefix_and_state_size() {
+        let eps = 1e-3;
+        let mut worst_state = 0.0f64;
+        let mut min_margin = f64::INFINITY;
+        let mut hull_ok = true;
+        for n in [1u32, 2, 4, 8] {
+            let k = Kernel::new(n, eps, 0.0).unwrap();
+            for trial in 0..4 {
+                let t_len = 32usize;
+                let query = 0.2 * (trial as f64);
+                let mut phases = Vec::with_capacity(t_len);
+                let mut weights = Vec::with_capacity(t_len);
+                let mut values = Vec::with_capacity(t_len);
+                for j in 0..t_len {
+                    let phase = if trial % 2 == 1 {
+                        query + std::f64::consts::PI + 0.01 * (j as f64 - 16.0)
+                    } else {
+                        query + 0.17 * (j as f64)
+                    };
+                    phases.push(phase);
+                    weights.push(0.25 + (j % 5) as f64 * 0.1);
+                    values.push(((j as f64) * 0.3).sin());
+                }
+                let mut state = k.start();
+                let slots_at_start = state.slots();
+                let mut outs = Vec::new();
+                for t in 0..t_len {
+                    state.push(k, weights[t], phases[t], values[t]).unwrap();
+                    let out = state.readout(k, phases[t]).unwrap();
+                    let (zd, nd) = direct(n, eps, &phases[..=t], &weights[..=t], &values[..=t]);
+                    let q = phi(n, phases[t]);
+                    let z = eps * state.w + dot(&q, &state.z);
+                    let num = eps * state.wv + dot(&q, &state.s);
+                    worst_state = worst_state.max((z - zd).abs() / zd.max(1e-300));
+                    worst_state = worst_state.max((num - nd).abs() / nd.abs().max(1.0));
+                    min_margin = min_margin.min(z / (eps * state.w));
+                    let lo = values[..=t].iter().copied().fold(f64::INFINITY, f64::min);
+                    let hi = values[..=t]
+                        .iter()
+                        .copied()
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    hull_ok &= lo - 1e-9 <= out && out <= hi + 1e-9;
+                    outs.push(out);
+                }
+                assert_eq!(state.slots(), slots_at_start);
+                assert_eq!(state.slots(), 2 * (2 * n as usize + 1) + 2);
+                assert_eq!(state.z.len(), 2 * n as usize + 1);
+                let mut again = k.start();
+                for t in 0..(t_len / 2) {
+                    again.push(k, weights[t], phases[t], values[t]).unwrap();
+                    let out = again.readout(k, phases[t]).unwrap();
+                    assert_eq!(out, outs[t], "prefix at {t}");
+                }
+            }
+        }
+        println!(
+            "T2 min Z / (eps sum w) = {min_margin:.6} (check K3 bound >= 1); hull {hull_ok}; T4 relative {worst_state:.2e} (check bound 1e-9)"
+        );
+        assert!(min_margin >= 1.0 - 1e-9);
+        assert!(hull_ok);
+        assert!(worst_state < 1e-9);
+    }
+
+    /// The old defect: radial weight on the harmonics only. Check K2.
+    #[test]
+    fn coded_rank5_is_negative_for_rho_above_one() {
+        for rho in [0.5, 1.0, 1.5, 2.0, 4.0] {
+            let got = coded_rank5(rho, std::f64::consts::PI);
+            let pred = 1.5 * (1.0 - rho);
+            assert!((got - pred).abs() < 1e-12, "rho {rho}: {got} vs {pred}");
+            if rho > 1.0 {
+                assert!(got < 0.0, "rho {rho} should be negative, got {got}");
+            }
+        }
+        let eps = 1e-3;
+        let k = Kernel::new(2, eps, 0.0).unwrap();
+        let rebuilt = eps + kernel_value(2, std::f64::consts::PI);
+        assert!(rebuilt >= eps);
+        let mut state = k.start();
+        state.push(k, 4.0, std::f64::consts::PI, 1.0).unwrap();
+        state.push(k, 4.0, 0.0, -1.0).unwrap();
+        let out = state.readout(k, 0.0).unwrap();
+        assert!(out.is_finite());
+        println!(
+            "rebuilt weight at phase reversal: {rebuilt} (floor {eps}); coded rho=2 at π: {}",
+            coded_rank5(2.0, std::f64::consts::PI)
+        );
+    }
+
+    /// K5, the narrower statement from P6-07: the one-sided half-maximum.
+    #[test]
+    fn k5_one_sided_half_maximum() {
+        for n in [1u32, 2, 4, 8] {
+            let pred = 2.0 * (2.0f64.powf(-1.0 / (2.0 * f64::from(n)))).acos();
+            let mut lo = 0.0;
+            let mut hi = std::f64::consts::PI;
+            for _ in 0..80 {
+                let mid = (lo + hi) / 2.0;
+                if kernel_value(n, mid) > (1u64 << (n - 1)) as f64 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            assert!((lo - pred).abs() < 1e-9, "n {n}");
+        }
+    }
+
+    /// K6 sandwich on `x ≤ 1/2`, the part the review says holds.
+    #[test]
+    fn k6_sandwich_on_the_half_interval() {
+        for n in [1u32, 2, 4, 8] {
+            for i in 1..2000 {
+                let d = std::f64::consts::PI * (i as f64) / 2000.0;
+                let x = (1.0 - d.cos()) / 2.0;
+                let lhs = (1.0 - x).powi(n as i32);
+                let upper = (-(n as f64) * x).exp();
+                assert!(lhs <= upper * (1.0 + 1e-12) && upper <= 1.0);
+                if x <= 0.5 {
+                    let lower = (-(n as f64) * x - (n as f64) * x * x).exp();
+                    assert!(lhs >= lower * (1.0 - 1e-12));
+                }
+            }
+        }
+    }
+
+    /// T5. Q32.31 readout against the f64 readout. The bound is printed.
+    #[test]
+    fn t5_q32_readout_against_f64() {
+        let eps = 1e-3;
+        let mut worst = 0.0f64;
+        for n in 1..=4 {
+            let k = Kernel::new(n, eps, 0.0).unwrap();
+            let mut f = k.start();
+            let mut q = k.start_q();
+            for t in 0..8 {
+                let phase = -1.2 + 0.3 * (t as f64);
+                let weight = 0.5;
+                let value = 0.2 * (t as f64 - 3.0);
+                f.push(k, weight, phase, value).unwrap();
+                q.push(k, weight, phase, value).unwrap();
+                let a = f.readout(k, phase).unwrap();
+                let b = q.readout(k, phase).unwrap();
+                worst = worst.max((a - b).abs());
+            }
+            assert_eq!(q.slots(), f.slots());
+        }
+        const BOUND: f64 = 1e-8;
+        println!("T5 worst |Q32.31 readout − f64 readout|: {worst:.3e} (bound {BOUND})");
+        assert!(worst < BOUND, "worst {worst}");
+    }
+
+    #[test]
+    fn leak_is_applied_and_is_not_a_default() {
+        let exact = Kernel::new(1, 1e-3, 0.0).unwrap();
+        let leaked = Kernel::new(1, 1e-3, 0.5).unwrap();
+        let mut a = exact.start();
+        let mut b = leaked.start();
+        a.push(exact, 1.0, 0.0, 1.0).unwrap();
+        b.push(leaked, 1.0, 0.0, 1.0).unwrap();
+        a.push(exact, 1.0, 0.4, 1.0).unwrap();
+        b.push(leaked, 1.0, 0.4, 1.0).unwrap();
+        assert!(a.w > b.w);
+    }
+}

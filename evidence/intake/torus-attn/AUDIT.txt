@@ -1,0 +1,99 @@
+P6-02 — Intake stages I1 to I4: toroidal attention, record IR-D-TORUS-01
+
+Record: IR-D-TORUS-01.
+Component: `orchestrator/src/toroidal_attention.rs` (one file, 83,876 bytes).
+Source: sbarteau2022/atoma-rust-runtime @ d31b11f6fe7e00f2e2c412e18a6919f0b957e59f.
+The working tree of that file was clean at the pin. SHA-256
+a750885d377e1aae003f2cffb5efcefcf7b6634f5039979388c8acf95b8477c1,
+checked by `shasum -a 256 -c MANIFEST.sha256` in `sandbox/torus-attn/`.
+The sandbox is not a workspace member and is not linked into `om-server`.
+
+This packet stops at I4 for the reading, and rebuilds only the kernel of
+§3.7.1 Part K. I5 and I6 are not in the packet. The rebuild is not a port
+of this file: the file's rank-5 weight is the defect K3 names, and the
+rebuilt weight must not go negative.
+
+Labels: READ is the line. DERIVED follows from those lines without a run.
+
+## I2. Code audit
+
+The file's own tests are the module at line 1818 (seven tests, starting
+`full_stack_allocates_one_state_per_declared_layer`). They were not run.
+Command, from `orchestrator/`, offline, 2026-12-13:
+
+    cargo test --offline --lib step_and_readout -- --list
+
+Result: exit 101 before compilation. `no matching package named rustls`
+in the offline index, required by `atoma_orchestrator`. The command was
+not retried online, and the source tree was not updated. Disposition:
+NOT RUN. The defect below is read from the formula, which is how K3 was
+found, and it is reproduced by `coded_rank5_is_negative_for_rho_above_one`
+in `crates/om-torus` without executing this file.
+
+F1. The radial weight is applied to the harmonic terms only. READ
+`step_and_readout`, lines 773 and 787–797. `z_0` grows by
+`1.5 * shell_expansion`. `r_iso = (r / rms_r) * shell_expansion` multiplies
+`z_c1`, `z_s1`, `z_c2`, `z_s2` and the matching numerator lanes, and does
+not multiply `z_0`. With `shell_expansion = 1` the weight at one phase is
+`3/2 + r_iso (2 cos Δ + ½ cos 2Δ)`. DERIVED: its minimum is
+`(3/2)(1 − r_iso)` at Δ = π, negative for every `r_iso > 1`. That is K3.
+Severity: the normaliser can be negative. Disposition: not carried. The
+rebuild uses `(1 + cos Δ)^n + ε` on the whole kernel.
+
+F2. A non-positive normaliser is hidden. READ lines 814–819:
+`denom.max(1e-9)`. A negative or zero denominator becomes `1e-9` and the
+readout continues. Severity: silent fallback. Disposition: not carried.
+The rebuild refuses an empty state and does not clamp.
+
+F3. The decay argument is ignored. READ line 713: `_legacy_decay`. The
+comment at 650–653 says the radius expands and does not decay. Severity:
+a caller-supplied leak cannot take effect. Disposition: not carried. The
+rebuild takes `ρ` as a required argument and multiplies the running state
+by `1 − ρ` before the new key. `ρ = 0` is the exact sum; it is not a default.
+
+F4. Constants in the radius path are not derived. READ lines 732–736:
+`radius_for_rotations(cumulative_rotations.floor(), 1.0, 1.9)`, and line
+766 `1.0 + 0.15 * ln_1p()`. The floor is the staircase G3 names. The
+numbers 1.0, 1.9 and 0.15 are not in §3.7 as proved values. Severity:
+invented constants, and a stepwise radius. Disposition: not carried.
+This packet does not build a radius.
+
+F5. `new` (line 686) fills the radius, the rapidity and the phase with
+fixed starts (`radius_accumulator: 1.0`, `PhaseState::ZERO`). Those are
+defaults. Disposition: not carried. `Kernel::new` has no default for
+degree, floor or leak, and refuses a missing or illegal one.
+
+The seven tests assert allocation shape, finite output and a few geometry
+helpers. None asserts that the rank-5 weight stays non-negative. [READ of
+the test names at lines 1823, 1857, 1871, 1886, 1901, 1950, 1972, 1995.]
+
+## I3. Contract of the rebuild
+
+Inputs, all required: degree `n ≥ 1`, floor `ε > 0`, leak `ρ` in `[0, 1)`,
+and per key a finite phase, a weight `w ≥ 0` and a finite value.
+Outputs: one scalar readout, the normalised weighted mean of the values
+seen so far.
+State: `2(2n+1) + 2` numbers. The length does not grow with the key count.
+Invariants, when `ρ = 0`: the running readout equals the direct prefix sum
+of `w (ε + (1 + cos Δ)^n)`; a prefix recomputed alone is the same value;
+each output coordinate lies between the smallest and largest value seen.
+Failure: `Refuse::{Degree, Floor, Leak, Input, Empty}`. No clamp, no
+substitute readout.
+Persistence: none. Concurrency: the state is not shared. Determinism: the
+same arguments give the same f64 operations; there is no clock and no RNG
+in the library.
+
+## I4. Language
+
+The source file is Rust and the rebuild stays Rust. Python does not cross
+the model boundary (§3.2). The check script remains a reference outside
+the crate. No JSON is read or written. A C++ port would have duplicated
+`om-fixed` for no boundary reason. The source's `serde` derives on
+`LinearMapValueAdapter` (line 235) are not carried.
+
+## What I5, I6, I8 are not
+
+I5 and I6 are not this packet. I8 against this source would require the
+rebuilt kernel to reproduce a negative weight. The packet forbids that.
+Agreement is with the check script, and the disagreement with F1 is the
+regression test.

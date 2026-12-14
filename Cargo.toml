@@ -10,6 +10,7 @@ members = [
     "crates/om-harness-mcp",
     "crates/om-harness-model",
     "crates/om-fixed",
+    "crates/om-torus",
     "crates/om-regulator",
     "crates/om-transduce",
     "crates/om-server",
