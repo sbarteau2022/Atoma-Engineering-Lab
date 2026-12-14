@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numeric checks for the derivations in ONE_MIND.md section 3.7.1.
+"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 and 3.7.2.
 
 Provenance: written in this repository for section 3.7.1; the TPPE constants
 are read from PLE-Harness runtime/globalmind-runtime
@@ -426,10 +426,68 @@ def check_g():
            f"{flat} of 399 steps at 0.05 turn per step have zero lift (constant radius inside each turn)")
 
 
+# ------------------------- D and M: two owner papers read on 2026-12-14
+def check_d():
+    # "The Geometry of Disregard" (Drive, v4) and Meta-Superposition (2026-11-04)
+    phi = (1 + sqrt(5)) / 2
+    near = lambda x: abs(x - round(x))
+    # D1: the paper writes delta = inf over n >= 1 of n*||n w||. For phi that infimum
+    # is taken at n = 1 and is 2 - phi; 1/sqrt(5) is the limit of the tail, not the infimum.
+    vals = [(n * near(n * phi), n) for n in range(1, 5000)]
+    inf_all, at = min(vals)
+    tail = min(v for v, n in vals if n >= 100)
+    report("D1 Hurwitz constant is a tail limit, not an infimum over n >= 1",
+           abs(inf_all - (2 - phi)) < 1e-12 and at == 1 and abs(tail - 1 / sqrt(5)) < 1e-3,
+           f"inf over n>=1 of n*||n phi|| = {inf_all:.4f} at n = {at} (2 - phi = {2 - phi:.4f}); "
+           f"min over 100<=n<5000 = {tail:.4f} (1/sqrt5 = {1 / sqrt(5):.4f})")
+    # D2: per-stage retention (1/phi)(1/pi) and the number of stages a 1e7 ratio would need
+    r = 1 / (phi * pi)
+    n7 = log(1e7) / -log(r)
+    report("D2 retention product and the stages needed for a 1e7 ratio", abs(r - 0.19673) < 1e-4,
+           f"(1/phi)(1/pi) = {r:.4f}; r^n = 1e-7 needs n = {n7:.2f} stages (the paper fixes no n)")
+    # D3: phi^(-d/tau) with a learned tau is plain exponential decay with tau' = tau/ln(phi)
+    err = max(abs(phi ** (-d / t) - exp(-d / (t / log(phi)))) for d in range(0, 200) for t in (0.5, 3.0, 40.0))
+    report("D3 phi-decay with a learned timescale is exponential decay", err < 1e-12,
+           f"max |phi^(-d/tau) - exp(-d ln(phi)/tau)| = {err:.1e}; the base is absorbed by tau")
+    # D4: the TPPE step commutes with the shift (2c, c), which leaves psi fixed, and with no other
+    def step(tf, ts, p):
+        psi = tf - 2 * ts
+        return (tf + (p + 1) * 0.017 + 0.19 - 0.08 * sin(psi), ts + (p + 1) * 0.009 + 0.07 + 0.04 * sin(psi))
+    worst_diag = worst_other = 0.0
+    rng = random.Random(20261214)
+    for _ in range(2000):
+        tf, ts, c, p = rng.uniform(-3, 3), rng.uniform(-3, 3), rng.uniform(-3, 3), rng.randrange(100)
+        a = step(tf, ts, p)
+        b = step(tf + 2 * c, ts + c, p)
+        worst_diag = max(worst_diag, abs(b[0] - a[0] - 2 * c), abs(b[1] - a[1] - c))
+        e = step(tf + c, ts, p)
+        worst_other = max(worst_other, abs(e[0] - a[0] - c), abs(e[1] - a[1]))
+    report("D4 TPPE is translation-equivariant along the locked direction only",
+           worst_diag < 1e-12 and worst_other > 0.05,
+           f"shift (2c, c): max defect {worst_diag:.1e}; shift (c, 0): max defect {worst_other:.3f} "
+           f"(the paper's lemma needs every shift; the coupling keeps one)")
+    # M1: confidence update c' = c + (1-c) q on success, c (1-q) on failure is a' = G a + k
+    # with G = 1 - q < 1: fixed point p (the success rate), variance q p (1-p) / (2-q)
+    q, p0 = 0.1, 1320 / 1368
+    rng = random.Random(20261214)
+    c, acc, acc2, n = 0.5, 0.0, 0.0, 0
+    for i in range(400000):
+        c = c + (1 - c) * q if rng.random() < p0 else c * (1 - q)
+        if i >= 1000:
+            acc += c; acc2 += c * c; n += 1
+    mean = acc / n
+    sd = sqrt(acc2 / n - mean * mean)
+    sd_pred = sqrt(q * p0 * (1 - p0) / (2 - q))
+    report("M1 the confidence update is the saturating regime of the one law (G = 0.9)",
+           abs(mean - p0) < 2e-3 and abs(sd - sd_pred) < 2e-3 and abs((0.6 + 0.4 * q) - 0.64) < 1e-12,
+           f"long-run mean {mean:.4f} (proof: success rate {p0:.4f}); sd {sd:.4f} (proof {sd_pred:.4f}); "
+           f"half-life {log(2) / -log(1 - q):.2f} outcomes; 0.6 -> 0.64 after one success")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g()
+    check_w1(); check_w2(); check_g(); check_d()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

@@ -26,5 +26,10 @@
 [PASS] W2 golden ratio is the hardest to approximate by fractions: min q^2|a-p/q|, 100<=q<5000: phi 0.4472, sqrt2 0.3536, e 0.1104, pi 0.0034 (proof: phi -> 1/sqrt5 = 0.4472)
 [PASS] G1 upper sheet and Poincare radius: cosh^2 - sinh^2 = 1; sinh u / (1 + cosh u) = tanh(u/2)
 [PASS] G2 the floor() in the runtime makes a staircase: 380 of 399 steps at 0.05 turn per step have zero lift (constant radius inside each turn)
+[PASS] D1 Hurwitz constant is a tail limit, not an infimum over n >= 1: inf over n>=1 of n*||n phi|| = 0.3820 at n = 1 (2 - phi = 0.3820); min over 100<=n<5000 = 0.4472 (1/sqrt5 = 0.4472)
+[PASS] D2 retention product and the stages needed for a 1e7 ratio: (1/phi)(1/pi) = 0.1967; r^n = 1e-7 needs n = 9.91 stages (the paper fixes no n)
+[PASS] D3 phi-decay with a learned timescale is exponential decay: max |phi^(-d/tau) - exp(-d ln(phi)/tau)| = 1.1e-16; the base is absorbed by tau
+[PASS] D4 TPPE is translation-equivariant along the locked direction only: shift (2c, c): max defect 1.8e-15; shift (c, 0): max defect 0.159 (the paper's lemma needs every shift; the coupling keeps one)
+[PASS] M1 the confidence update is the saturating regime of the one law (G = 0.9): long-run mean 0.9645 (proof: success rate 0.9649); sd 0.0425 (proof 0.0422); half-life 6.58 outcomes; 0.6 -> 0.64 after one success
 
 ALL CHECKS PASS
