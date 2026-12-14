@@ -135,6 +135,7 @@ dependencies = [
 name = "sandbox-mlx-executor-parity"
 version = "0.0.0"
 dependencies = [
+ "cc",
  "om-discover",
  "om-engine-sys",
  "om-ir",

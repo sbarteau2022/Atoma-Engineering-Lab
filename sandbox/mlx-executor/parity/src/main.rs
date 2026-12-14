@@ -16,6 +16,9 @@
 //!
 //! Exit status: 0 when gates 1 to 8 hold at every position, 1 otherwise, 2 on
 //! a refusal before the run.
+//!
+//! Second mode, PR-MLX-2: `parity mlx2 ...`, in `mlx2.rs`. It shares the
+//! sequence and step code below and none of the gates.
 
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{
@@ -26,6 +29,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+mod mlx2;
 
 const PAGE_TOKENS: u32 = 64;
 const FED: usize = 32;
@@ -384,6 +389,11 @@ fn bits_equal(a: &[f32], b: &[f32]) -> bool {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // PR-MLX-2 is a second mode with its own arguments; everything below
+    // this branch is PR-MLX-1, unchanged.
+    if args.get(1).map(String::as_str) == Some("mlx2") {
+        mlx2::main(&args[2..]);
+    }
     if args.len() < 8 {
         stop(
             "usage: parity <checkpoint dir> <weights digest hex> <reference.txt> <f32 dir> \
