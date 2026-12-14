@@ -15,6 +15,7 @@ members = [
     "crates/om-transduce",
     "crates/om-server",
     "crates/om-drive",
+    "crates/om-freeze",
 ]
 resolver = "2"
 

@@ -310,3 +310,98 @@ PLANTED FAULTS (one at a time, then restored)
 OPEN
   G2 stands. G3 stands (HLD 6.8e-10 against 1e-9).
   The M1 result is recorded in the receipt under evidence/d2-attention/macos-arm64/.
+
+================================================================================
+PART 4. INDEPENDENT REVIEW OF PART 3 (2026-12-14)
+================================================================================
+Packet P7-05. The reviewer did not write part 3. Host: Darwin arm64, rustc
+and clippy 1.100.1. Part 3 was not treated as proof. Nothing in om-regulator
+or om-drive was edited. ONE_MIND.md was not edited.
+
+1. Replay coverage. Test `d2::tests::the_replay_reaches_the_other_exported_q32_entries`.
+   As submitted, the replay did not call six exported Q32.31 operations:
+     Clock::start_q
+     Clock::start_at_q
+     LedgerQ::amplitude
+     Hold::leak_eager
+     Hold::leak_lazy
+     Hold::sweep
+   `start_locked_q`, `StateQ::advance` (and through it `lock_turn`), `RunningQ::push`,
+   `RunningQ::readout`, `LedgerQ::new`, `LedgerQ::step`, `LedgerQ::raw`, and the hold
+   read path (`insert`, `query`, `recall`, which call the private `leaked` and `pumped`)
+   were already reached. `RunningQ::slots` and the integer counters are not fixed-point
+   operations and were not added. The six are now called, and their results are in the
+   replay text. They were not deleted. The replay digest moved, so it was re-pinned in
+   this commit. The vector file did not change.
+   Old replay sha256 a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1
+   New replay sha256 dfa52bb82a7cf350dd071f3084153ba71d2c9e377412804d703089e498d0532c
+   Vector sha256 unchanged d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3
+   The M1 re-run is asked of the certifier: the replay lines are not the ones pinned
+   on the M1. Before the constant was updated, the same run still printed
+   K1 8.527e-14 / 259, CLK 5.551e-16 / 3, LED 5.551e-17 / 2, HLD 6.836e-10 / 5,
+   and failed only the replay pin. The f64 gate figures were not edited.
+
+2. Platform f64 into a fixed-point path. Yes. Test
+   `a_platform_f64_enters_the_fixed_point_path_through_from_f64`.
+   `start_at_q` stores `from_f64` of `Clock::fixed_offset`, and that offset is the
+   platform `asin`. `LedgerQ::step(2.0.ln())` matches `step` of `from_f64` of that
+   same platform value. Two f64 values one Q32.31 bin apart (2^-31) change the raw
+   offset from `start_at_q` and the raw amplitude from `LedgerQ::step`. Two platform
+   `sin` results, used as the phase of a second key, change `RunningQ::readout`.
+   The replay's own inputs are pinned hex doubles, so its digest does not close this.
+   The entry points take f64 on purpose; this review does not change those signatures.
+   A fixed-point path that must be bit-exact cannot be given an f64 the caller computed
+   with `sin`, `cos`, `asin`, `exp` or `ln`.
+
+3. Decimal rounding of the written vectors. No disagreement. Test
+   `scripts/verify/test_decimal_rounding.py` (5 tests). The second method is not the
+   script's Taylor, not `Context.exp` / `Context.ln`, and not `math.sin` / `cos` / `exp`:
+   Machin pi, reduction, then Taylor for sin and cos; a separate Taylor for exp; ln by
+   Newton on that exp; the asin power series; integer power by squaring. Each value is
+   rounded to the nearest double only when it is closer to that double than to either
+   neighbor. Compared with the committed file: all 256 K1 kernels, both CLK offsets,
+   both HLD amplitudes, the LXN final and its crossing count, and the HRC amplitude.
+   The vectors were not changed.
+
+4. Scanner. Yes, it missed all three. Test
+   `the_scanner_rejects_a_qualified_call_a_use_alias_and_a_macro`, on fixture source,
+   not on a fault left in the crate. `.sin(` does not match `f64::sin(x)`, a
+   `use std::f64::sin as platform_sin` call, or `hide!(x)` when `hide` is a macro whose
+   body calls `f64::sin`. The scanner now counts those three. The CORDIC `use
+   om_fixed::cordic::sin` is not a platform import; the eight reference functions are
+   unchanged and the crate sources still match them.
+
+PLANTED FAULTS (one at a time, then the inverse one-line edit; not `git checkout`)
+  fault                                                         caught by
+  phi_q cos(ang) -> sin(ang)                                    2 om-torus tests
+                                                                (t5_q32_readout_against_f64,
+                                                                t5_q32_readout_at_the_reversal_is_bounded_by_its_conditioning);
+                                                                4 d2 tests, including the replay pin
+                                                                (the_committed_vectors_pass_with_both_digests)
+  StateQ::advance from_f64(disturbance) -> from_f64(disturbance.sin())
+                                                                platform_math
+                                                                the_clock_calls_platform_math_only_in_its_reference_functions;
+                                                                2 clock tests (lock_slip_below_the_sampling_gate_is_a_named_event,
+                                                                f1_hover_width_matches_the_contraction);
+                                                                replay pin
+  LedgerQ product >> 31 -> >> 30                                the_fixed_point_balance_tracks_the_reference;
+                                                                replay pin
+  xkernel power n -> n + 1                                      V1 FAIL, script exit 1
+                                                                (generated dbf50ebc... is not committed d1cc5d3d...).
+                                                                The rounding test still passed: it reads the committed
+                                                                file, not the generator.
+  4 of 4. The committed tree has the faults removed.
+
+GATE (Darwin arm64, rustc 1.100.1)
+  cargo test -p om-torus -p om-server --offline
+    exit 0. om-server 87 passed, 0 failed (lib 35, main 3, binary 4,
+    ids 2, reference 13, text_routes 15, transport 15). om-torus 51 passed,
+    0 failed (lib 43, platform_math 8).
+  cargo clippy -p om-torus -p om-server --all-targets --offline -- -D warnings
+    exit 0
+  python3 -B scripts/verify/toroidal_math_check.py
+    55 PASS lines (54 checks and V1), ALL CHECKS PASS, exit 0
+  python3 -B -m unittest scripts/verify/test_decimal_rounding.py
+    5 tests, OK, exit 0
+
+G2 stands. G3 stands. The HLD figure is still 6.836e-10 against 1e-9.

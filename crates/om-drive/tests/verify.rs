@@ -4,18 +4,20 @@
 mod common;
 use common::*;
 use om_drive::run::{
-    RunManifest, FILE_CORE, FILE_DECISIONS, FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR,
+    RunManifest, FILE_CORE, FILE_DECISIONS, FILE_FORWARD, FILE_INPUTS, FILE_MANIFEST,
+    FILE_REGULATOR,
 };
 use om_drive::verify_run;
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use std::fs;
 
-const FILES: [&str; 5] = [
+const FILES: [&str; 6] = [
     FILE_INPUTS,
     FILE_DECISIONS,
     FILE_CORE,
     FILE_REGULATOR,
+    FILE_FORWARD,
     FILE_MANIFEST,
 ];
 
@@ -45,7 +47,10 @@ fn a_fresh_run_verifies_and_says_what_it_checked() {
     assert_eq!(RunManifest::decode(&bytes).unwrap(), run.record.manifest);
     assert_eq!(run.record.manifest.encode(), bytes);
     assert_eq!(&bytes[..21], b"om-drive-run-manifest");
-    assert_eq!(&bytes[21..23], &1u16.to_le_bytes());
+    assert_eq!(
+        &bytes[21..23],
+        &om_drive::run::MANIFEST_VERSION.to_le_bytes()
+    );
     // Wrong digest held: refused, naming the manifest.
     let e = verify_run(&run.record.dir, Digest32([7; 32]), &f.spec)
         .unwrap_err()

@@ -1,0 +1,51 @@
+Review of batch E submissions (ONE_MIND.md section 8.4.3), 2026-12-14
+Reviewer: the engine thread, as certifier. Author of none of the four cloud packets.
+Base: main e448959. Each branch merged in turn on a local audit branch, then gated together.
+
+P7-04 om-freeze (submit/om-freeze b04a106)  CERTIFIED with fixes
+  As submitted: 17 tests pass. verify: 1 entry ok. check holes: FAILS on main
+  (H-LEDGER-01 in om_ir::HoleId, no row in section 8.6).
+  F1 freeze commit was the commit that first added the BEGIN marker; a block
+     drafted and frozen later (PR-PAGED-1) could not be entered. Fixed: the
+     commit that last changed the block, along first parents. Tests:
+     a_draft_frozen_by_a_later_commit..., a_block_restored_to_earlier_text...,
+     a_merged_side_branch_cut_before_the_block... (fails with --first-parent removed).
+  F2 a second marker pair for one id was hashed without complaint. Fixed, refused by name.
+  F3 verify trusted the freeze file alone. Fixed: verify_root reads the block at
+     the recorded commit. Test: verify_fails_when_a_block_and_its_recorded_hash_are_changed_together.
+  F4 section 8.6 lacked the H-LEDGER-01 row. Row added. check holes: ok.
+  Entered: PR-MLX-2 at 192d4a98, PR-PAGED-1 at 32f096c2. verify: 3 entries ok.
+  Open, packet G-1: empty file, removed entry, unterminated block, a block that
+  is not frozen is entered (the tool entered PR-MEM-3 in a trial; reverted), unreadable row.
+
+P7-02 trace recorder (submit/agent-trace 3fda9ff)  CERTIFIED with fixes
+  As submitted: tests pass; chain, truncation, flipped byte, resume covered.
+  F1 repeated_tool_call compared the tool digest alone. Fixed: tool and arguments.
+  F2 equal_consecutive_outcomes compared the class alone, so two calls that exit 0
+     read as a loop. Fixed: the step carries the executor's output digest and the
+     outcome digest covers it.
+  F3 a resumed file cut at a frame boundary was appended under a new head. Fixed:
+     attached() takes the head the caller holds.
+  F4 link and sequence checks had no test that reached them (both mutants passed).
+     Test added: a_reforged_frame_with_a_valid_digest_is_refused_by_the_chain.
+  Mutants of mine: arguments ignored, output ignored, link unchecked, seq unchecked. All four caught.
+  Open, packet G-2: run identity, second writer, third detector's series.
+
+P7-03 Shadow decision point (submit/drive-shadow a193cfc)  MERGED, findings open
+  Done-when items present by test. Read, not rebuilt in depth. Open, packet G-3:
+  a set above MAX_OPTIONS recorded as "not a choice"; probe failures recorded as none;
+  prefill enumerated as decode; no run reaches the regulator consult; every draft's
+  cost lacks a benefit term, so Shadow data cannot discriminate yet.
+
+P7-05 parity review (submit/d2-parity-review 77223a3)  MERGED, one fix
+  F1 Acc::note used err > worst, false for NaN: a kernel returning NaN passed its gate.
+     Fixed, and the two call sites that took a.max(b) of two errors now note each
+     (f64::max drops a NaN operand); test mutant_kernel_returning_nan_is_caught.
+  Open, packet G-4: scanner forms, alias fixture, hold_q_tail refusal, KRUN vectors.
+
+P7-06 paged launch (submit/paged-launch bed31b3)  NOT MERGED
+  M1 code; not buildable on the cloud host. Held until the PR-PAGED-1 sitting is
+  resolved. Open, packet G-5.
+
+Gate on the merged tree (cloud host): format check clean, clippy -D warnings clean,
+workspace tests 1064 passed, 0 failed, 9 ignored.
