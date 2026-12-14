@@ -28,6 +28,9 @@ pub enum HoleId {
     /// The drift estimator of Amendment A1.5 (the only widening of the
     /// regulator's admissible set) has no formula in any available text.
     Regulator01,
+    /// Surprise retired on a committed, checked outcome. The regulator does
+    /// not emit it, so the ledger has no gain from a source.
+    Ledger01,
 }
 
 impl HoleId {
@@ -41,6 +44,7 @@ impl HoleId {
         HoleId::Calib01,
         HoleId::Harness01,
         HoleId::Regulator01,
+        HoleId::Ledger01,
     ];
 
     /// Registry id, as written in ONE_MIND.md §8.6.
@@ -54,6 +58,7 @@ impl HoleId {
             HoleId::Calib01 => "H-CALIB-01",
             HoleId::Harness01 => "H-HARNESS-01",
             HoleId::Regulator01 => "H-REGULATOR-01",
+            HoleId::Ledger01 => "H-LEDGER-01",
         }
     }
 
@@ -64,6 +69,7 @@ impl HoleId {
             HoleId::Tokenizer01 => "3.4.2",
             HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
             HoleId::Harness01 | HoleId::Regulator01 => "3.6",
+            HoleId::Ledger01 => "3.7.4",
         }
     }
 }
@@ -149,6 +155,17 @@ mod tests {
         assert!(HoleId::ALL.contains(&HoleId::Regulator01));
         assert_eq!(HoleId::Regulator01.code(), "H-REGULATOR-01");
         assert_eq!(HoleId::Regulator01.section(), "3.6");
+    }
+
+    #[test]
+    fn the_ledger_hole_is_registered_under_section_3_7_4() {
+        assert!(HoleId::ALL.contains(&HoleId::Ledger01));
+        assert_eq!(HoleId::Ledger01.code(), "H-LEDGER-01");
+        assert_eq!(HoleId::Ledger01.section(), "3.7.4");
+        assert_eq!(
+            OmError::hole(HoleId::Ledger01).to_string(),
+            "hole H-LEDGER-01: specified in ONE_MIND.md section 3.7.4, not built"
+        );
     }
 
     #[test]
