@@ -27,9 +27,15 @@ GPU_Speed_Limit 	= 100'
 check "CPU limited" 1 'CPU_Speed_Limit 	= 80'
 check "GPU limited" 1 'CPU_Speed_Limit 	= 100
 GPU_Speed_Limit 	= 99'
-check "scheduler limit alone does not void" 0 'CPU_Scheduler_Limit 	= 50'
+check "scheduler limit with the speed limits at 100 does not void" 0 'CPU_Scheduler_Limit 	= 50
+CPU_Speed_Limit 	= 100
+GPU_Speed_Limit 	= 100'
+check "scheduler limit alone is not a reading of the speed limits" 2 'CPU_Scheduler_Limit 	= 50'
 check "unreadable value" 2 'CPU_Speed_Limit 	= hot'
-check "empty output" 0 ''
+check "empty output is not a reading" 2 ''
+check "an error text is not a reading" 2 'pmset: command not found'
+check "two notes without the CPU power note are not a reading" 2 'Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded'
 
 # The line this replaces, kept to show the defect: it reads the recorded
 # output as a failure.
