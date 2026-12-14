@@ -1,0 +1,8 @@
+om-server d2 verify
+commit: d5af70b0a85c2453df8b8879164b32e81ca95dce32f9ee75aa1bdf90973359b6
+machine: os=linux arch=x86_64 cpu=Intel(R) Xeon(R) Processor @ 2.30GHz
+[PASS] K1: worst 5.684e-14 over 512 line(s) (bound 1e-9)
+[PASS] CLK: worst 5.551e-16 over 4 line(s) (bound 1e-9)
+[PASS] LED: worst 5.551e-17 over 1 line(s) (bound 1e-9)
+[PASS] HLD: worst 1.110e-16 over 2 line(s) (bound 1e-9)
+ALL GATES PASS

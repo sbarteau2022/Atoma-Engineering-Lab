@@ -7,9 +7,9 @@
 [PASS] K4 prefix causality: output at t from the prefix alone differs by 0.0e+00 (proof: identical)
 [PASS] K5 half-height width 2 acos(2^(-1/2n)): n=1: 90.0 deg, n=2: 65.5 deg, n=4: 47.0 deg, n=8: 33.5 deg, n=16: 23.8 deg, n=32: 16.8 deg
 [PASS] K6 sandwich by the von Mises (softmax on the circle) kernel: e^{-n x - n x^2} <= ((1+cos d)/2)^n <= e^{-n x}, x=(1-cos d)/2; inverse temperature n/2
-[PASS] L1 resonant drive: radius after k turns = pi k F / w0^2: max error 6.4e-12; lift per turn 0.314159..0.314159 (pred 0.314159, constant)
+[PASS] L1 resonant drive: radius after k turns = pi k F / w0^2: max error 6.4e-12; lift per turn 0.314159..0.314159 (pred 0.314159, constant); checked at w0 = 1 and w0 = 2
 [PASS] L1 detuned drive stays bounded (no lift): peak |x| over 200 turns = 0.9524 <= 2F/|w0^2-w^2| = 0.9524
-[PASS] L1 damped resonance saturates at F/(gamma w0): radius after 400 turns 2.00000 (pred 2.00000); last-turn lift -5.8e-15: a constant-radius orbit
+[PASS] L1 damped resonance saturates at F/(gamma w0): radius after 400 turns 2.00000 (pred 2.00000); last-turn lift -5.8e-15: a constant-radius orbit; w0=2 radius 1.00000 (pred 1.00000)
 [PASS] L2 octave (2:1) pump: rapidity lift per turn = pi e / 2: e=0.02: 0.03142 (pred 0.03142); e=0.05: 0.07853 (pred 0.07854); e=0.1: 0.15703 (pred 0.15708); det = 1 (area kept)
 [PASS] L2 threshold e = 2 gamma / w0 (= 0.10 here): e=0.08: multiplier 0.9691; e=0.12: multiplier 1.0319
 [PASS] L3 closed form of a_{w+1} = g a_w + c: g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)

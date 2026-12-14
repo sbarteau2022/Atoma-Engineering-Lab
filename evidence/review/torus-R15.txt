@@ -1,0 +1,156 @@
+R15 review: batch D-A, packets P6-01 to P6-07 (ONE_MIND.md section 8.4.2)
+Date: 2026-12-14. Host: linux x86_64, rustc and clippy 1.97.0, python 3 stdlib.
+Reviewer: the engine thread (certifier). The reviewer wrote none of the submitted code.
+Base: main 6e65a8b. Submissions as fetched:
+  P6-01 submit/om-fixed         cb28495
+  P6-02 submit/om-torus-kernel  5ebd3bc
+  P6-03 submit/om-torus-clock   18c9f87
+  P6-04 submit/om-torus-ledger  82a781c
+  P6-05 submit/om-torus-hold    10d2bb6
+  P6-06 submit/om-torus-d2      1818071
+  P6-07 submit/d2-math-r15      4f9f88b
+
+METHOD
+All seven branches merged into one audit tree. Conflicts were only ONE_MIND.md (the
+current text kept; rows rewritten by the certifier) and the module list in
+crates/om-torus/src/lib.rs. Every new source file read in full. Probes written against
+the public API for each suspected defect; each confirmed defect has a test in the tree.
+Five faults planted in module source, one at a time, with no other build sharing the
+target directory.
+
+GATE ON THE MERGED TREE, AFTER THE FIXES BELOW
+  cargo fmt --all --check                              clean
+  cargo clippy --workspace --all-targets -D warnings   clean
+  cargo test --workspace --offline                     1183 passed, 0 failed (1170 at base)
+  om-torus                                             39 passed (32 as submitted)
+  python3 -B scripts/verify/toroidal_math_check.py     54 checks, ALL PASS, exit 0
+  om-server d2 verify (Linux)   K1 5.684e-14, CLK 5.551e-16, LED 5.551e-17, HLD 1.110e-16
+                                equal to the committed M1 receipt, digit for digit
+  missing vector file                                  exit 1, no receipt
+
+GATE AS SUBMITTED
+  clippy FAILED on submit/om-torus-kernel: 4 needless_range_loop errors in kernel.rs.
+  The submission's row says clippy is clean. Fixed by the certifier.
+  The P6-01 row quotes 90 regulator tests. The count is 85 on main and on the branch.
+  The count is unchanged; the quoted number is wrong.
+
+P6-01 om-fixed. CERTIFIED.
+  from_f64, saturating_add, div, sat_i64, cosh_sinh, exp_neg are the regulator's bodies,
+  whitespace aside. ATANH, ATAN_PI and CIRCULAR_GAIN equal sandbox/scheduler/src/
+  cordic_tables.rs. Regulator pins and events tests pass, so receipt digests did not move.
+  Limit: sin, cos and atan2 are bounded at 1e-8 over three turns (-2 pi to 4 pi) only.
+  The kernel calls them at up to 8 times the phase. The kernel's own T5 tests cover that
+  range in use. No finding.
+
+P6-02 kernel. CERTIFIED after fixes.
+  F1 fixed. Lint failure above.
+  F2 fixed. RunningQ used saturating add, mul and from_f64. A large weight or a long sum
+     clamped silently and the readout was wrong with no refusal. Now every conversion,
+     product and sum is checked; Refuse::Overflow; the state is the one before the call.
+     Test q32_overflow_is_refused_and_leaves_the_state.
+  F3 fixed. direct() indexed len - 1 and panicked on an empty prefix. Now a refusal.
+  F4 fixed. Degree had no upper limit; the binomial overflowed u64 from degree 32 (panic
+     in debug, wrong coefficients in release). binom widened; MAX_DEGREE = 32, the degree
+     K1 is checked to; above it Refuse::Degree.
+  F5 fixed. A state built under one kernel accepted another with a different leak or
+     floor. The state now holds its kernel and compares all of it.
+  F6 narrowed. Gate T5 (Q32.31 within 1e-8 of f64) holds where the query sits on a key
+     (worst 2.4e-9 over n = 1..8, 256 keys). At the phase reversal with floor 1e-3 it does
+     not: 1.1e-8, 4.9e-8, 3.8e-7, 1.5e-6 at n = 1, 2, 4, 8. The normaliser there is about
+     eps * W and the CORDIC error of each feature is divided by it. The bound stated and
+     tested is 1.6e-8 * W * 2^n * (max|v| + |r|) / Z. The Q32.31 readout stays in the hull.
+  F7 open, P6-08. The submitted hull test reads out at the newest key's own phase, so the
+     adversarial reversal of check K3/K4 is reached only by the new T5 reversal test.
+  F8 open. The floor has a smallest useful size in Q32.31 (below about 1e-9 the readout
+     refuses as Empty). Not a wrong number; the cause name is imprecise.
+  Refusals are a local enum, not OmError. The ledger registers its hole in om-ir. Left.
+  Intake IR-D-TORUS-01: the sandbox copy matches its manifest. Source tests NOT RUN
+  (offline resolve fails on rustls), as the audit file says.
+
+P6-03 clock. CERTIFIED after fixes. The submitted slip gate was not met.
+  F9 fixed. A slip was one fast step of pi or more (the sampling gate A2, W5). Loss of
+     the 2:1 lock happens through small steps and was reported Held. Probe: K 0.16,
+     D 0.2, 2000 steps: psi ran 38 turns, zero slips, 2000 Held. Section 3.7.1 W6 means
+     the lock slip. Added Advance::LockSlipped { position, from_turn, to_turn }, the
+     counter lock_slips() and lock_turn() on both the f64 and Q32.31 states. Test
+     lock_slip_below_the_sampling_gate_is_a_named_event: three kicks of 1.5 rad give
+     exactly one event, turn 0 to 1, at the kicked position, in both number paths; a kick
+     of 2.0 rad that stays inside the turn gives none; the D > K run names every turn.
+     The packet row said "slip" without saying which. That ambiguity was the certifier's.
+  F10 fixed. contraction() accepted sqrt(K^2 - D^2) >= 2 (K 2.5 gave r = -1.5) and
+     hover_width() returned NaN as Ok. Now |r| < 1 or Refuse::Unlocked.
+  Note. The constructor still accepts |D| > K. That is a clock with no lock, which the
+  uncoupled check F2 needs. It is now loud at run time through F9.
+
+P6-04 ledger. CERTIFIED after fixes; two findings to P6-08.
+  F11 fixed. On the plateau the lifts are rounding and lift_ratio() read exactly 1.0
+     from about turn 350 of check F3. By L6 a ratio at or above 1 is a sustained spiral,
+     so the indicator gave its healthy reading in the state it exists to flag. A lift
+     below 2^-36 of the amplitude now yields no ratio, and flat() says why.
+  F12 fixed. The crossing loop ran once per shift (a small U under a large gain: hundreds
+     of millions of turns). The count is now one division with a bounded correction.
+  F13 open, P6-08. Two accounts share the struct and never meet. The exact carry
+     identity of X3 is kept by the Q32.31 restoration account, which the leaking f64
+     balance does not touch. The identity is proved for an account that does not leak.
+  F14 open, by design until H-LEDGER-01. step() takes a bare gain. Retired is
+     uninhabited and from_regulator() answers the hole, but nothing forces a caller
+     through it. The balance is therefore a check instrument, not yet the ledger.
+
+P6-05 hold and om_ir::memory. CERTIFIED after fixes; three findings to P6-08.
+  F15 fixed. The read leak looped once per elapsed step with no bound (rho = 0 and a far
+     step never returned). It now returns at rho = 0 and stops once below theta. A held
+     value is the same product bit for bit.
+  F16 fixed. A record past its lifetime still answered Duplicate on insert, and nothing
+     dropped it unless that fingerprint was queried. insert() now replaces a record that
+     is below theta at the new record's step; sweep(now), len(), is_empty() added.
+  F17 open, P6-08. "Lazy and eager agree bit for bit" is met by definition: both compute
+     one exact big-integer product. Neither is called by query or recall, which run in
+     f64. The per-step Q32.31 multiply a runtime would use does not equal them.
+  F18 open, P6-08. After a predictor change a live record can be neither queried
+     (refused, correctly, X-d) nor re-measured (Duplicate). No call replaces it.
+  F19 open, P6-08. Repeated recall grows the amplitude without bound until the product
+     is not finite; the refusal is named but the record then refuses every recall.
+
+P6-06 om-server d2 verify. ACCEPTED IN PART.
+  Holds: builds; 27 library tests pass; the M1 receipt reproduces on Linux digit for
+  digit; missing file exits 1; vectors are written only when every check passes.
+  F20 The command runs a thin slice. Kernel: the formula and the feature map; not the
+      running state, leak, floor, readout or any Q32.31. Clock: a clock started at its
+      fixed point with no disturbance, and the width formula against the same formula.
+      Ledger: one unfed run below the threshold. Hold: one decay, one eviction.
+  F21 Its four "mutants" replace a function pointer inside the command. They show the
+      comparison notices a wrong number, not that a fault in a module is caught.
+  F22 No Linux receipt was submitted. Produced at certification and committed.
+  F23 The receipt does not bind the vector file. The line count is doubled for K1, CLK.
+  F24 The branch carried copies of the clock, ledger and hold files (identical to the
+      three branches). The merged tree holds the fixed files.
+  The M1 receipt was made before the fixes above. A re-run on the M1 is owed.
+
+P6-07 independent review of section 3.7 and the check script. ACCEPTED IN PART.
+  Holds: evidence/review/d2-math-R15.txt gives a verdict on all 35 PROVED rows: 29 hold,
+  6 hold with a narrower statement (K5, K6, W1, W6, F-4, X-e), 0 fail. The certifier
+  read the six and agrees; they are applied to section 3.7. The reviewer did not edit
+  the reviewed text. The revised script passes 54 checks; its twelve tightened
+  predicates are kept.
+  F25 Of the 54 mutants, most restate a predicate with numbers typed into the test file
+      and do not call the script. They stay "caught" if the script is broken. The done
+      condition "every check has a mutant result" is met on paper for those.
+  F26 The mutant file runs as a script, not under unittest.
+  F27 The review judged the golden-ratio row without the root paper. Its conclusion
+      matches the mark already in section 3.7.3.
+
+PLANTED FAULTS (module source, one at a time)
+  fault                                              unit tests     d2 verify
+  kernel  c_m factor 2 -> 1                          3 fail         FAIL
+  clock   slow step = step (not step/2)              5 fail         passes
+  ledger  leak factor dropped from the balance       2 fail         FAIL
+  hold    recall does not re-stamp the step          2 fail         passes
+  hold    leak applied twice per step                3 fail         FAIL
+  Unit tests caught 5 of 5. The command caught 3 of 5. This is F20 measured.
+
+WHAT IS NOT SHOWN
+  Nothing here trains, measures quality, or runs on real traces. No module is attached
+  to the regulator (H-LEDGER-01 open). The fixes were made by the certifier, who is then
+  their author; they are small, each has a test, and P6-08 is where another agent reads
+  them. The device probes of the same branches were re-run here before use; the claims
+  kept are the ones reproduced.
