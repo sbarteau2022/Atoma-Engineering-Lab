@@ -1,0 +1,21 @@
+[package]
+name = "om-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "PR-MEM-3 hyperbolicity estimator (ONE_MIND.md §6, §8.4.4, packet P8-01). The `mem3 measure` binary is the consumer."
+
+[lints]
+workspace = true
+
+[dependencies]
+sha2 = "0.10.9"
+
+[[bin]]
+name = "om-bench"
+path = "src/main.rs"
+
+[lib]
+name = "om_bench"
+path = "src/lib.rs"
