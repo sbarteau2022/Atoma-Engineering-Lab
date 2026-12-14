@@ -48,3 +48,9 @@ HOLDING_UNDER_ARCHITECTURE.md
     the math that regulates the unified loop between MTP and speculative
     decode. What the build takes from them is ONE_MIND section 3.7.8.
     Their simulation scripts are not copied; their figures are INHERITED.
+superpositionholding.md
+    Byte copy from the read-only repository atoma-rust-runtime, design/,
+    at commit d31b11f, taken 2026-12-14. A different document from
+    SUPERPOSITION_HOLDING.md: this one is the hold state machine (stop,
+    hold branches, roll forward, prune, collapse, fail closed). Used in
+    ONE_MIND section 3.7.8.
