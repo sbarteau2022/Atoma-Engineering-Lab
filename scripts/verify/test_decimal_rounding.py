@@ -282,6 +282,67 @@ class DecimalLayer(unittest.TestCase):
         later = _leaked(after, query_at - recall_at, rho, theta)
         self.assertEqual(written, _hx(later))
 
+    def test_krun_readouts_and_bounds_match_independent_sin_cos(self):
+        rows = [line.split() for line in self.lines if line.startswith("KRUN ")]
+        self.assertEqual(len(rows), 3)
+        state = None
+        for idx, row in enumerate(rows):
+            n = int(row[1], 16)
+            eps = _f64(row[2])
+            leak = _f64(row[3])
+            phase = _f64(row[4])
+            weight = _f64(row[5])
+            value = _f64(row[6])
+            query = _f64(row[7])
+            if state is None or state[0] != (n, eps, leak):
+                width = 2 * n + 1
+                state = [(n, eps, leak), [0.0] * width, [0.0] * width, 0.0, 0.0]
+            _, z, s, wsum, wv = state
+            keep = 1.0 - leak
+            z[:] = [x * keep for x in z]
+            s[:] = [x * keep for x in s]
+            wsum *= keep
+            wv *= keep
+            f = _phi_of(n, phase)
+            for j in range(len(z)):
+                z[j] += weight * f[j]
+                s[j] += weight * f[j] * value
+            wsum += weight
+            wv += weight * value
+            state[3] = wsum
+            state[4] = wv
+            q = _phi_of(n, query)
+            norm = eps * wsum + sum(q[j] * z[j] for j in range(len(z)))
+            numer = eps * wv + sum(q[j] * s[j] for j in range(len(z)))
+            readout = numer / norm
+            bound = max(
+                1e-9,
+                1.6e-8 * wsum * (2 ** n) * (abs(value) + abs(readout)) / abs(norm),
+            )
+            self.assertEqual(row[8], _hx(readout), f"KRUN[{idx}] readout")
+            self.assertEqual(row[9], _hx(bound), f"KRUN[{idx}] bound")
+
+
+def _binom(n, k):
+    k = min(k, n - k)
+    c = 1
+    for i in range(k):
+        c = c * (n - i) // (i + 1)
+    return c
+
+
+def _phi_of(n, theta):
+    with localcontext(_CTX):
+        scale0 = Decimal(_binom(2 * n, n)) / Decimal(1 << n)
+        f = [_nearest(scale0.sqrt())]
+        for m in range(1, n + 1):
+            cm = Decimal(2 * _binom(2 * n, n - m)) / Decimal(1 << n)
+            scale = _nearest(cm.sqrt())
+            sin_v, cos_v = _sin_cos(m * theta)
+            f.append(scale * _nearest(cos_v))
+            f.append(scale * _nearest(sin_v))
+        return f
+
 
 def _q_from(value):
     """Round half away from zero, the same rule as `om_fixed::from_f64`."""
