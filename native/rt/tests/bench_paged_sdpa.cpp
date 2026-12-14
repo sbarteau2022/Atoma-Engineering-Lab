@@ -8,6 +8,8 @@
 // Do NOT run for official results until PR-PAGED-1 is frozen on main.
 #include "rt_paged_sdpa.h"
 
+#include <CommonCrypto/CommonDigest.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -178,6 +180,18 @@ double time_us(Fn&& fn) {
     return std::chrono::duration<double, std::micro>(t1 - t0).count();
 }
 
+std::string sha256_hex(const void* data, size_t nbytes) {
+    unsigned char out[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data, static_cast<CC_LONG>(nbytes), out);
+    static const char* hexd = "0123456789abcdef";
+    std::string s(CC_SHA256_DIGEST_LENGTH * 2, '0');
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; ++i) {
+        s[static_cast<size_t>(i) * 2] = hexd[out[i] >> 4];
+        s[static_cast<size_t>(i) * 2 + 1] = hexd[out[i] & 0xf];
+    }
+    return s;
+}
+
 void write_row(std::ofstream& csv, const std::string& cell, const char* phase, int ctx, int M,
                const std::string& arm, int round, double us, int parity_ok, const char* kind,
                int blocks) {
@@ -302,6 +316,8 @@ int main(int argc, char** argv) {
             if (gates_only) {
                 std::printf("PARITY-OK cell=%s arm=A1_paged kind=%s blocks=%d\n", cell.c_str(),
                             kind, sel.blocks);
+                std::printf("DIGEST cell=%s arm=A1_paged sha256=%s\n", cell.c_str(),
+                            sha256_hex(b_a1.data(), b_a1.size() * sizeof(uint16_t)).c_str());
                 std::fflush(stdout);
                 continue;
             }
@@ -482,6 +498,10 @@ int main(int argc, char** argv) {
                         } else if (rows_equal) {
                             std::printf("PARITY-OK cell=%s arm=%s kind=2pass_rows blocks=64\n",
                                         cell.c_str(), v_arm.c_str());
+                            std::printf("DIGEST cell=%s arm=%s sha256=%s\n", cell.c_str(),
+                                        v_arm.c_str(),
+                                        sha256_hex(v_bits.data(), v_bits.size() * sizeof(uint16_t))
+                                            .c_str());
                         }
                         std::fflush(stdout);
                         continue;
