@@ -1,9 +1,11 @@
 om-server d2 verify
-commit: d7801acfd24eb93f686b3196a5a3288eb771762ecf01408b0281e471188113ff
-vectors: f864f12f3629f23b18073241674e4d3379760de65e1760e352552a1d71b869ef
+commit: 7050a8b9d818b6c3c033ffa42629968fdabef0d06ae6fb0e86f14c31745bc228
+vectors: d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3
+replay: a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1
 machine: os=linux arch=x86_64 cpu=Intel(R) Xeon(R) Processor @ 2.30GHz
-[PASS] K1: worst 5.684e-14 over 259 line(s) (bound 1e-9)
+[PASS] K1: worst 8.527e-14 over 259 line(s) (bound 1e-9)
 [PASS] CLK: worst 5.551e-16 over 3 line(s) (bound 1e-9)
 [PASS] LED: worst 5.551e-17 over 2 line(s) (bound 1e-9)
 [PASS] HLD: worst 6.836e-10 over 5 line(s) (bound 1e-9)
+[PASS] REPLAY: fixed-point digest a7169ca2a7481e4a91bf571dbfd48f6e3579d8d2e009157431390ccc537158a1 over 269 line(s) equals the committed one
 ALL GATES PASS
