@@ -1,0 +1,358 @@
+//! Hash the bytes between a preregistration's markers and record the line.
+//!
+//! The commit on the line is the first commit that added the BEGIN marker.
+//! Entering is refused when the bytes between the markers at that commit are
+//! not the bytes in the working tree: a frozen block that has changed is not
+//! entered. The hash does not cover the markers. Text after END is an
+//! amendment and is not part of the block.
+
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const DOCUMENT: &str = "ONE_MIND.md";
+pub const FREEZE_FILE: &str = "preregistrations.freeze";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub sha256: String,
+    pub commit: String,
+    pub date: String,
+}
+
+impl Entry {
+    pub fn new(id: &str, sha256: &str, commit: &str, date: &str) -> Result<Self, String> {
+        check_id(id)?;
+        check_hash(sha256)?;
+        check_commit(commit)?;
+        check_date(date)?;
+        Ok(Self {
+            id: id.to_string(),
+            sha256: sha256.to_string(),
+            commit: commit.to_string(),
+            date: date.to_string(),
+        })
+    }
+
+    /// One freeze line, without the trailing newline.
+    pub fn line(&self) -> String {
+        format!("{} {} {} {}", self.id, self.sha256, self.commit, self.date)
+    }
+}
+
+/// Bytes strictly between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->`.
+pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
+    check_id(id)?;
+    let begin = format!("<!-- PREREG:{id}:BEGIN -->");
+    let end = format!("<!-- PREREG:{id}:END -->");
+    let Some(at) = doc.find(&begin) else {
+        return Err(format!("missing block {id}"));
+    };
+    let rest = &doc[at + begin.len()..];
+    let Some(end_at) = rest.find(&end) else {
+        return Err(format!("missing block {id}"));
+    };
+    Ok(&rest[..end_at])
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Walk up from `start` to the workspace that holds `ONE_MIND.md`.
+pub fn find_root(start: &Path) -> Result<PathBuf, String> {
+    let mut dir = start.to_path_buf();
+    if dir.is_file() {
+        dir.pop();
+    }
+    loop {
+        if dir.join(DOCUMENT).is_file() && dir.join("Cargo.toml").is_file() {
+            return Ok(dir);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    Err(format!("no {DOCUMENT} found from {}", start.display()))
+}
+
+/// Recompute every entry. Fails on a changed block, a missing block, or a
+/// second entry for one id.
+pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
+    let entries = parse_freeze(freeze)?;
+    for entry in &entries {
+        let body = block(doc, &entry.id).map_err(|_| format!("missing block {}", entry.id))?;
+        let got = sha256_hex(body.as_bytes());
+        if got != entry.sha256 {
+            return Err(format!(
+                "changed block {}: recorded {} recomputed {got}",
+                entry.id, entry.sha256
+            ));
+        }
+    }
+    Ok(entries.len())
+}
+
+pub fn verify_root(root: &Path) -> Result<usize, String> {
+    let doc = read_string(&root.join(DOCUMENT))?;
+    let path = root.join(FREEZE_FILE);
+    let freeze = read_string(&path)?;
+    verify_text(&doc, &freeze)
+}
+
+pub fn parse_freeze(text: &str) -> Result<Vec<Entry>, String> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    if text.contains('\r') {
+        return Err("preregistrations.freeze must use LF line endings".into());
+    }
+    if !text.ends_with('\n') {
+        return Err("preregistrations.freeze must end with a newline".into());
+    }
+    let mut entries = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, line) in text.lines().enumerate() {
+        let n = i + 1;
+        if line.is_empty() {
+            return Err(format!(
+                "line {n}: need id, SHA-256, commit and date separated by single spaces"
+            ));
+        }
+        let entry = parse_line(line, n)?;
+        if !seen.insert(entry.id.clone()) {
+            return Err(format!("second entry for {}", entry.id));
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+fn parse_line(line: &str, n: usize) -> Result<Entry, String> {
+    let parts: Vec<&str> = line.split(' ').collect();
+    if parts.len() != 4 || parts.iter().any(|p| p.is_empty()) {
+        return Err(format!(
+            "line {n}: need id, SHA-256, commit and date separated by single spaces"
+        ));
+    }
+    Entry::new(parts[0], parts[1], parts[2], parts[3]).map_err(|e| format!("line {n}: {e}"))
+}
+
+/// Append one id. Writes nothing when the block at its freeze commit differs
+/// from the working tree, or when the id is already recorded.
+pub fn enter(root: &Path, id: &str, date: &str) -> Result<Entry, String> {
+    check_id(id)?;
+    check_date(date)?;
+    let path = root.join(DOCUMENT);
+    let now = read_string(&path)?;
+    let body_now = block(&now, id)?;
+    let commit = introducing_commit(root, id)?;
+    let then = document_at(root, &commit)?;
+    let body_then = block(&then, id)
+        .map_err(|_| format!("refuse to enter {id}: the block is missing at {commit}"))?;
+    if body_now != body_then {
+        return Err(format!(
+            "refuse to enter {id}: the block at {commit} differs from the text now"
+        ));
+    }
+    let entry = Entry::new(id, &sha256_hex(body_now.as_bytes()), &commit, date)?;
+    let freeze_path = root.join(FREEZE_FILE);
+    let existing = if freeze_path.is_file() {
+        read_string(&freeze_path)?
+    } else {
+        String::new()
+    };
+    let updated = append_entry(&existing, &entry)?;
+    fs::write(&freeze_path, updated).map_err(|e| format!("{}: {e}", freeze_path.display()))?;
+    Ok(entry)
+}
+
+fn append_entry(existing: &str, entry: &Entry) -> Result<String, String> {
+    let entries = parse_freeze(existing)?;
+    if entries.iter().any(|e| e.id == entry.id) {
+        return Err(format!("second entry for {}", entry.id));
+    }
+    let mut out = String::new();
+    for old in &entries {
+        out.push_str(&old.line());
+        out.push('\n');
+    }
+    out.push_str(&entry.line());
+    out.push('\n');
+    Ok(out)
+}
+
+/// Oldest commit that changed the number of times this id's BEGIN marker
+/// appears in `ONE_MIND.md`.
+pub fn introducing_commit(root: &Path, id: &str) -> Result<String, String> {
+    check_id(id)?;
+    let marker = format!("<!-- PREREG:{id}:BEGIN -->");
+    let stdout = git(
+        root,
+        &[
+            "log",
+            "--reverse",
+            "--format=%H",
+            "-S",
+            &marker,
+            "--",
+            DOCUMENT,
+        ],
+    )?;
+    let text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
+    let commit = text
+        .lines()
+        .next()
+        .ok_or_else(|| format!("no commit adds the block markers for {id}"))?
+        .trim();
+    check_commit(commit)?;
+    Ok(commit.to_string())
+}
+
+pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
+    check_commit(commit)?;
+    let spec = format!("{commit}:{DOCUMENT}");
+    let bytes = git(root, &["show", &spec])?;
+    String::from_utf8(bytes).map_err(|e| format!("{DOCUMENT} at {commit} is not UTF-8: {e}"))
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let shown = args.join(" ");
+    let out = Command::new("git")
+        .arg("--no-pager")
+        .args(args)
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .map_err(|e| format!("git {shown}: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = err.trim();
+        return Err(format!("git {shown}: {err}"));
+    }
+    Ok(out.stdout)
+}
+
+fn read_string(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn utc_date() -> Result<String, String> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| format!("system clock is before 1970-01-01: {e}"))?
+        .as_secs();
+    Ok(civil_from_unix(secs))
+}
+
+/// Gregorian date of a Unix timestamp, UTC. Howard Hinnant's `civil_from_days`.
+fn civil_from_unix(secs: u64) -> String {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn check_id(id: &str) -> Result<(), String> {
+    let ok = id.starts_with(|c: char| c.is_ascii_alphabetic())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "id {id}: need letters, digits and hyphens, starting with a letter"
+        ))
+    }
+}
+
+fn check_hash(hash: &str) -> Result<(), String> {
+    if hash.len() == 64 && hash.bytes().all(is_lower_hex) {
+        Ok(())
+    } else {
+        Err(format!("hash {hash}: need 64 lowercase hex characters"))
+    }
+}
+
+fn check_commit(commit: &str) -> Result<(), String> {
+    let n = commit.len();
+    if (n == 40 || n == 64) && commit.bytes().all(is_lower_hex) {
+        Ok(())
+    } else {
+        Err(format!(
+            "commit {commit}: need 40 or 64 lowercase hex characters"
+        ))
+    }
+}
+
+fn is_lower_hex(b: u8) -> bool {
+    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+}
+
+fn check_date(date: &str) -> Result<(), String> {
+    let b = date.as_bytes();
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !b[..4].iter().all(u8::is_ascii_digit)
+        || !b[5..7].iter().all(u8::is_ascii_digit)
+        || !b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(format!("date {date}: need YYYY-MM-DD"));
+    }
+    let month = two(b[5], b[6]);
+    let day = two(b[8], b[9]);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(format!("date {date}: need YYYY-MM-DD"));
+    }
+    Ok(())
+}
+
+fn two(hi: u8, lo: u8) -> u32 {
+    u32::from(hi - b'0') * 10 + u32::from(lo - b'0')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_of_empty_is_the_standard_digest() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn utc_dates_of_known_instants() {
+        assert_eq!(civil_from_unix(0), "1970-01-01");
+        assert_eq!(civil_from_unix(86_400), "1970-01-02");
+        assert_eq!(civil_from_unix(1_709_164_800), "2024-02-29");
+        assert_eq!(civil_from_unix(1_709_251_200), "2024-03-01");
+        assert_eq!(civil_from_unix(1_797_206_400), "2026-12-14");
+    }
+
+    #[test]
+    fn the_hash_excludes_the_markers() {
+        let doc = "<!-- PREREG:PR-X:BEGIN -->\nhello\n<!-- PREREG:PR-X:END -->\n";
+        assert_eq!(block(doc, "PR-X").unwrap(), "\nhello\n");
+    }
+}

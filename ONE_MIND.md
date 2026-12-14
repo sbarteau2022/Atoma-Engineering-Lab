@@ -169,6 +169,7 @@ Atoma-Engineering-Lab/
   ONE_MIND.md            this file
   README.md              three paragraphs and a link here; updated with every change (R19)
   Cargo.toml             one workspace
+  preregistrations.freeze  frozen §6 blocks: id, SHA-256, commit, date
   crates/
     om-fixed             Q32.31, CORDIC, golden step, exact integer hyperbolic addresses
     om-ir                typed IR: plans, page refs, atoms, DAG nodes and edges, receipts, errors, holes
@@ -194,7 +195,7 @@ Atoma-Engineering-Lab/
   bindings/              ts-rs output (generated, never hand edited)
   evidence/              receipts, one folder per ledger row; intake/<component>/ holds audit tool output and parity receipts
   sandbox/               quarantined intake copies at pinned commits (§4.0, stage I1); never built into the workspace, never shipped
-  prereg/                freeze hashes only; the text is in §6
+  prereg/                not a home for freeze hashes; those are preregistrations.freeze
 ```
 
 Crates and folders in this tree that do not exist yet are the planned layout, not broken paths; a packet in §8 creates each one.
