@@ -50,7 +50,9 @@ fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
 }
 
 /// Postulate P-S (§3.7.1 L7a). The first observation of a key, and an
-/// observation whose scale is still zero, carry no probability.
+/// observation whose scale is still zero, carry no probability. Neither does
+/// one whose probability is below what Q32.31 holds: the receipt records that
+/// by name and the regulator goes on.
 fn surprise_of(
     before: &SpecState,
     obs: &SpecObservation,
@@ -71,7 +73,7 @@ fn surprise_of(
             format!("drafted={drafted}, accepted={accepted}"),
         )
     })?;
-    let (p, p_prime) = retired::probabilities(
+    let Some((p, p_prime)) = retired::probabilities(
         Level { mu, scale },
         Level {
             mu: mu_after,
@@ -79,7 +81,10 @@ fn surprise_of(
         },
         drafted,
         accepted,
-    )?;
+    )?
+    else {
+        return Ok(Surprise::None(NoSurprise::OutOfRange));
+    };
     Ok(Surprise::Ratio {
         before: p,
         after: p_prime,

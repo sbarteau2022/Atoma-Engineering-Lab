@@ -13,7 +13,8 @@
 //! [`div`](om_fixed::cordic::div), [`exp_neg`](om_fixed::cordic::exp_neg)
 //! and sums. A probability that is zero in Q32.31, or an exponent outside
 //! the range where `exp_neg` returns a positive value (`k >= 60` in its
-//! range reduction), is refused by name with the inputs. Nothing is clamped.
+//! range reduction), yields no pair: [`probabilities`] returns `None` and
+//! [`distribution`] refuses by name with the inputs. Nothing is clamped.
 
 use om_fixed::cordic::{div, exp_neg, from_f64, LN2_60};
 use om_ir::regulator::Q32_31;
@@ -41,27 +42,43 @@ fn exp_neg_defined(u: Q32_31) -> bool {
     k < 60
 }
 
-fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError> {
+/// Why no probability came back. `Range` is a fact about the state, not a
+/// fault of the caller: the outcome's probability under this level and scale
+/// is below what Q32.31 holds. `Bad` is an input no caller should pass.
+enum Why {
+    Range(OmError),
+    Bad(OmError),
+}
+
+impl Why {
+    fn into_error(self) -> OmError {
+        match self {
+            Why::Range(e) | Why::Bad(e) => e,
+        }
+    }
+}
+
+fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), Why> {
     if drafted == 0 || drafted > 16 {
-        return Err(refuse(
+        return Err(Why::Bad(refuse(
             "the draft count is outside 1..=16",
             format!("drafted={drafted}"),
-        ));
+        )));
     }
     if !level.scale.is_finite() || level.scale <= 0.0 || !level.mu.is_finite() {
-        return Err(refuse(
+        return Err(Why::Bad(refuse(
             "the level or the scale is not a usable number",
             format!(
                 "mu_bits={:#018x}, b_bits={:#018x}",
                 level.mu.to_bits(),
                 level.scale.to_bits()
             ),
-        ));
+        )));
     }
     let mu = from_f64(level.mu);
     let scale = from_f64(level.scale);
     if scale.0 <= 0 {
-        return Err(refuse(
+        return Err(Why::Range(refuse(
             "the scale is zero in Q32.31",
             format!(
                 "mu_bits={:#018x}, b_bits={:#018x}, b_raw={}",
@@ -69,7 +86,7 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError
                 level.scale.to_bits(),
                 scale.0
             ),
-        ));
+        )));
     }
     let width = from_f64(f64::from(drafted));
     let mut w = [Q32_31::ZERO; 17];
@@ -79,7 +96,7 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError
         let diff = q.0.abs_diff(mu.0);
         let exponent = div(Q32_31(i64::try_from(diff).unwrap_or(i64::MAX)), scale);
         if !exp_neg_defined(exponent) {
-            return Err(refuse(
+            return Err(Why::Range(refuse(
                 "the exponent is outside exp_neg's range",
                 format!(
                     "mu_bits={:#018x}, b_bits={:#018x}, drafted={drafted}, k={k}, exponent_raw={}",
@@ -87,11 +104,11 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError
                     level.scale.to_bits(),
                     exponent.0
                 ),
-            ));
+            )));
         }
         let term = exp_neg(exponent);
         if term.0 <= 0 {
-            return Err(refuse(
+            return Err(Why::Range(refuse(
                 "a probability is zero in Q32.31",
                 format!(
                     "mu_bits={:#018x}, b_bits={:#018x}, drafted={drafted}, k={k}, exponent_raw={}",
@@ -99,14 +116,14 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError
                     level.scale.to_bits(),
                     exponent.0
                 ),
-            ));
+            )));
         }
         w[k as usize] = term;
         sum = sum.checked_add(term.0).ok_or_else(|| {
-            refuse(
+            Why::Bad(refuse(
                 "the normaliser does not fit in Q32.31",
                 format!("drafted={drafted}, k={k}"),
-            )
+            ))
         })?;
     }
     Ok((w, Q32_31(sum)))
@@ -115,7 +132,7 @@ fn weights(level: Level, drafted: u32) -> Result<([Q32_31; 17], Q32_31), OmError
 /// `p(A)` for `A = 0..=drafted`, in Q32.31. The values sum to one within the
 /// rounding of `div`.
 pub fn distribution(level: Level, drafted: u32) -> Result<Vec<Q32_31>, OmError> {
-    let (w, z) = weights(level, drafted)?;
+    let (w, z) = weights(level, drafted).map_err(Why::into_error)?;
     let mut out = Vec::with_capacity(drafted as usize + 1);
     for k in 0..=drafted {
         let p = div(w[k as usize], z);
@@ -140,41 +157,54 @@ fn one(
     accepted: u32,
     level: Level,
     drafted: u32,
-) -> Result<Q32_31, OmError> {
+) -> Result<Q32_31, Why> {
     let p = div(weights[accepted as usize], normaliser);
     if p.0 <= 0 {
-        return Err(refuse(
+        return Err(Why::Range(refuse(
             "a probability is zero in Q32.31",
             format!(
                 "mu_bits={:#018x}, b_bits={:#018x}, drafted={drafted}, accepted={accepted}",
                 level.mu.to_bits(),
                 level.scale.to_bits()
             ),
-        ));
+        )));
     }
     Ok(p)
 }
 
 /// `(p, p')` of the outcome that occurred, under the state before and after
 /// the law's update. Allocates nothing.
+///
+/// `Ok(None)` when either probability is below what Q32.31 holds (a small
+/// scale after many predicted outcomes is the ordinary case): the observation
+/// then carries no ratio and the receipt says so. It is not a refusal, because
+/// the regulator must go on observing in exactly that state, and it is not a
+/// zero or a clamped value. A bad input is still an error.
 pub fn probabilities(
     before: Level,
     after: Level,
     drafted: u32,
     accepted: u32,
-) -> Result<(Q32_31, Q32_31), OmError> {
+) -> Result<Option<(Q32_31, Q32_31)>, OmError> {
     if accepted > drafted {
         return Err(refuse(
             "accepted exceeds drafted",
             format!("drafted={drafted}, accepted={accepted}"),
         ));
     }
-    let (earlier, z0) = weights(before, drafted)?;
-    let (later, z1) = weights(after, drafted)?;
-    Ok((
-        one(&earlier, z0, accepted, before, drafted)?,
-        one(&later, z1, accepted, after, drafted)?,
-    ))
+    let pair = (|| {
+        let (earlier, z0) = weights(before, drafted)?;
+        let (later, z1) = weights(after, drafted)?;
+        Ok((
+            one(&earlier, z0, accepted, before, drafted)?,
+            one(&later, z1, accepted, after, drafted)?,
+        ))
+    })();
+    match pair {
+        Ok(pair) => Ok(Some(pair)),
+        Err(Why::Range(_)) => Ok(None),
+        Err(Why::Bad(e)) => Err(e),
+    }
 }
 
 #[cfg(test)]
@@ -322,13 +352,31 @@ mod tests {
                 case.drafted,
                 case.accepted,
             )
-            .unwrap();
+            .unwrap()
+            .expect("in range");
             let gap = (p.to_f64() - case.before[case.accepted as usize]).abs();
             let gap_after = (pp.to_f64() - case.at_after).abs();
             worst = worst.max(gap).max(gap_after);
             assert!(gap < BOUND && gap_after < BOUND, "{gap} {gap_after}");
         }
         assert!(worst < BOUND, "worst {worst}");
+    }
+
+    #[test]
+    fn a_small_scale_gives_no_pair_and_a_bad_input_is_still_an_error() {
+        let tight = Level {
+            mu: 0.5,
+            scale: 0.01,
+        };
+        assert_eq!(probabilities(tight, tight, 8, 4).unwrap(), None);
+        let wide = Level {
+            mu: 0.5,
+            scale: 0.25,
+        };
+        assert_eq!(probabilities(wide, tight, 8, 4).unwrap(), None);
+        assert!(probabilities(wide, wide, 8, 4).unwrap().is_some());
+        assert!(probabilities(wide, wide, 8, 9).is_err());
+        assert!(probabilities(wide, wide, 17, 4).is_err());
     }
 
     #[test]

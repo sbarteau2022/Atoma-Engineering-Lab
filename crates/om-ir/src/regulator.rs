@@ -1314,6 +1314,9 @@ pub enum NoSurprise {
     First,
     /// The scale before the observation is zero, so there is no spread.
     ScaleZero,
+    /// A probability under the level and scale before or after is below what
+    /// Q32.31 holds. Not zero and not clamped: no ratio is written.
+    OutOfRange,
 }
 
 /// `p` and `p'` of postulate P-S, or the reason there is no probability.
@@ -1566,6 +1569,10 @@ impl ReceiptBody {
                         p8(s, 0x01);
                         p8(s, 0x02);
                     }
+                    Surprise::None(NoSurprise::OutOfRange) => {
+                        p8(s, 0x01);
+                        p8(s, 0x03);
+                    }
                     Surprise::Ratio { before, after } => {
                         p8(s, 0x02);
                         pi64(s, before.0);
@@ -1725,6 +1732,7 @@ impl ReceiptBody {
                         0x01 => match r.u8("no-surprise reason")? {
                             0x01 => Surprise::None(NoSurprise::First),
                             0x02 => Surprise::None(NoSurprise::ScaleZero),
+                            0x03 => Surprise::None(NoSurprise::OutOfRange),
                             tag => {
                                 return Err(r.unknown_tag("no-surprise reason", r.at() - 1, tag))
                             }

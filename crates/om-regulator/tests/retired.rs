@@ -100,23 +100,26 @@ fn repeat_until_the_range_ends() -> (Vec<f64>, f64) {
     let mut reg = Regulator::new(shadow());
     let (seq, k) = prime(&mut reg);
     let mut ratios = Vec::new();
+    let mut out_of_range = 0u32;
     for i in 0..200 {
-        match reg.observe_engine(seq, k, 8, 6, dig(100 + i as u64)) {
-            Ok(receipt) => {
-                let EventBody::Observe(b) = receipt.body().event else {
-                    panic!("observe");
-                };
-                let Surprise::Ratio { before, after } = b.surprise else {
-                    panic!("ratio");
-                };
+        // Every observation is accepted: a tight scale ends the ratios, not
+        // the regulator.
+        let receipt = reg
+            .observe_engine(seq, k, 8, 6, dig(100 + i as u64))
+            .unwrap();
+        let EventBody::Observe(b) = receipt.body().event else {
+            panic!("observe");
+        };
+        match b.surprise {
+            Surprise::Ratio { before, after } => {
+                assert_eq!(out_of_range, 0, "a ratio after the range ended");
                 ratios.push(after.to_f64() / before.to_f64());
             }
-            Err(e) => {
-                assert!(e.to_string().contains("regulator.retired"), "{e}");
-                break;
-            }
+            Surprise::None(NoSurprise::OutOfRange) => out_of_range += 1,
+            other => panic!("unexpected {other:?}"),
         }
     }
+    assert!(out_of_range > 0, "the scale never left the range");
     assert!(ratios.len() > 10, "stopped after {}", ratios.len());
     let n = ratios.len();
     let mut reg = Regulator::new(shadow());
