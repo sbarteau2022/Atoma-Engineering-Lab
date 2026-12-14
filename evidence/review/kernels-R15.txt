@@ -317,3 +317,33 @@ that, yet the launch fails on the M1 ("Thread group size (1024) is greater than 
 threads per threadgroup (896)"); refuse it at selection. P5 a fault planted in the 64-bit address
 path survives every test (the same fault in the 32-bit path is caught); that path needs a pool this
 machine cannot hold, so refuse it until something can test it.
+
+PART 5, 2026-12-14. submit/paged-attention at 07420f0 (90e3451 code, 07420f0 the M1 run output),
+based on main 1d52057, merged into main at 08ac347 with no conflict. Reviewer: the engine thread
+(not the author). Read on Linux; the MLX suites cannot be built here, so the M1 figures below are
+the author's file, not repeated by the reviewer.
+
+CHECKED BY THE REVIEWER
+- P4 closed by reading: paged_sdpa_select_with_blocks refuses blocks > 96 at D=256 by name, and
+  test_paged_sdpa asserts the refusal.
+- P5 closed by reading: validate_kv_view refuses a pool above 2^32-1 elements and the 64-bit
+  shader branch is gone, so no untested address path remains.
+- The environment gate of run_paged_sdpa_tests.sh run on the merged tree: no getenv,
+  MLX_SDPA_BLOCKS or RT_ROWS_* in rt_paged_sdpa.{h,cpp}.
+- Lossless scope (Q12): paged_sdpa_grouped and paged_sdpa_group_rows are removed and nothing in
+  native/rt or crates/ calls them.
+- The harness against the "owed before the run" list of PR-PAGED-1: reads the --ids file and
+  refuses any size other than 32,784 ids; takes the first 256 of each 512-wide head as Q; prints
+  kind and blocks on every timed row; times S_seq_m1_rr{R} beside V_rows_rr{R} for each R; a
+  refused selection and a thrown launch are reported by name. All five are met.
+- native/rt/tests/run_tests.sh on the merged tree, linux/x86_64: 12 of 12 suites pass; the three
+  MLX suites are not run here (OM_MLX_ROOT unset).
+
+REPORTED BY THE AUTHOR FROM THE M1 (evidence/intake/paged-attention/m1-test-run.txt, commit 90e3451)
+- run_paged_sdpa_tests.sh: bitwise equality with MLX on every real-weight parity case printed,
+  CPU f32 oracle within 2.6e-05, row invariance on all setups, negative controls detected.
+- run_tests.sh with MLX: 15 of 15 suites pass. bench_paged_sdpa builds; no timed sitting was run.
+
+NOT DONE
+- PR-PAGED-1 is still "reviewed, not frozen": the owner's word to freeze is owed, and no timing
+  exists. The reviewer did not re-run the M1 suites.

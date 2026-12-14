@@ -1,100 +1,154 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_paged_sdpa.cpp.
+// Intake IR-A-PAGED-01 (ONE_MIND.md 4.6).
+//
 // S1 paged decode attention. See rt_paged_sdpa.h.
 //
-// The three kernel bodies below are MLX 0.32.5 kernels/sdpa_vector.h
+// The kernel bodies below are MLX 0.32.5 kernels/sdpa_vector.h
 // (sdpa_vector, sdpa_vector_2pass_1, sdpa_vector_2pass_2) with these changes
 // only:
-//   - K/V pointers are computed per key index by rt_paged_kv() instead of
+//   - K/V pointers are computed per key index by rt_paged_kv_fast() instead of
 //     being advanced by a fixed stride;
 //   - mask, sinks, window and query_transposed paths are dropped (callers
-//     never use them; paged_sdpa_select rejects such shapes);
+//     never use them; paged_sdpa_select refuses such shapes by name);
 //   - function constants become template arguments; Limits<float>::finite_min
-//     is written as its value, -FLT_MAX.
+//     is written as its value, -3.40282346638528859812e+38f.
 // Arithmetic, its order, fast::exp and the reductions are unchanged, so the
 // output can be bitwise equal to mx::fast::scaled_dot_product_attention on the
-// same values laid out contiguously (gate U-BIT).
+// same values laid out contiguously.
 #include "rt_paged_sdpa.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <map>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace mx = mlx::core;
 
 namespace rt {
+namespace {
 
-PagedSdpaSelect paged_sdpa_select(const std::string& arch, int N, int Hq, int Hkv, int L, int D) {
+PagedSdpaSelect unsup(const std::string& msg) {
     PagedSdpaSelect sel;
-    if (arch.empty() || N <= 0 || L < 1 || L > 8 || Hkv <= 0 || Hq % Hkv != 0) return sel;
-    if (D % 32 != 0 || !(D == 64 || D == 96 || D == 128 || D == 256)) return sel;
-    const int gqa = Hq / Hkv;
-    // MLX has_fused_kernel: vector kernels only when L <= N and L * gqa <= 32;
-    // otherwise MLX runs unfused attention, which S1 does not reproduce.
-    if (L > N || L * gqa > 32) return sel;
-    const char devc = arch.back();
-    const bool two_pass = ((devc == 'd' || devc == 's') && N >= 1024) || (Hkv < Hq && N >= 4096);
-    if (!two_pass) {
-        sel.kind = PagedSdpaSelect::kVector1Pass;
-        return sel;
-    }
-    // MLX routes these shapes to sdpa_vector_2pass_1_gqa; not ported.
-    const bool gqa_dims = (gqa == 8 && (D == 64 || D == 128)) || ((gqa == 12 || gqa == 16) && D == 128);
-    if (L == 1 && gqa_dims && N >= 8192) return sel;
-    const int n_simds = gqa * L;
-    int blocks;
-    if (devc == 's') {
-        blocks = 64;
-        if (N > 1024 && n_simds > 4) {
-            if (N <= 8192) blocks = 128;
-            else if (N <= 32768) blocks = 256;
-            else if (N <= 65536) blocks = 512;
-            else blocks = 1024;
-        }
-    } else if (devc == 'd') {
-        blocks = 128;
-        if (n_simds <= 2 && N > 8192) {
-            blocks = 256;
-        } else if (n_simds >= 6) {
-            if (N >= 16384 && N < 65536) blocks = 512;
-            else if (N >= 65536) blocks = 1024;
-        }
-    } else {
-        blocks = n_simds >= 4 ? 64 : 32;
-    }
-    if (const char* env = std::getenv("MLX_SDPA_BLOCKS")) {
-        const int b = std::atoi(env);
-        if (b > 0) blocks = ((b + 31) / 32) * 32;
-    }
-    sel.kind = PagedSdpaSelect::kVector2Pass;
-    sel.blocks = blocks;
+    sel.kind = PagedSdpaSelect::kUnsupported;
+    sel.blocks = 0;
+    sel.refusal = msg;
     return sel;
 }
 
-namespace {
+bool is_power_of_two(int v) { return v > 0 && (v & (v - 1)) == 0; }
+
+// Common shape checks shared by paged_sdpa_select and paged_sdpa_select_with_blocks.
+// Returns true if eligible for vector SDPA, setting `two_pass` and `default_blocks`.
+// Returns false and populates `err` with `<site>: <what> (<k>=<v>, ...)` otherwise.
+bool validate_vector_shape(const char* site, const std::string& arch, int N, int Hq, int Hkv,
+                           int L, int D, bool& two_pass, int& default_blocks, std::string& err) {
+    auto fail = [&](const std::string& detail) {
+        err = std::string(site) + ": " + detail;
+        return false;
+    };
+    if (arch.empty()) return fail("empty GPU architecture string (arch=\"\")");
+    if (N <= 0) return fail("key length N must be positive (N=" + std::to_string(N) + ")");
+    if (L < 1 || L > 8)
+        return fail("query length L outside vector range 1..8 (L=" + std::to_string(L) + ")");
+    if (Hkv <= 0)
+        return fail("kv head count Hkv must be positive (Hkv=" + std::to_string(Hkv) + ")");
+    if (Hq <= 0 || Hq % Hkv != 0)
+        return fail("query heads Hq must be a positive multiple of Hkv (Hq=" + std::to_string(Hq) +
+                    ", Hkv=" + std::to_string(Hkv) + ")");
+    if (!(D == 64 || D == 96 || D == 128 || D == 256))
+        return fail("head dim D not in {64, 96, 128, 256} (D=" + std::to_string(D) + ")");
+    const int gqa = Hq / Hkv;
+    if (L > N)
+        return fail("query length L exceeds key length N (L=" + std::to_string(L) +
+                    ", N=" + std::to_string(N) + ")");
+    if (L * gqa > 32)
+        return fail("L * gqa exceeds vector simdgroup limit 32 (L=" + std::to_string(L) +
+                    ", gqa=" + std::to_string(gqa) + ", product=" + std::to_string(L * gqa) + ")");
+
+    const char devc = arch.back();
+    two_pass = ((devc == 'd' || devc == 's') && N >= 1024) || (Hkv < Hq && N >= 4096);
+    if (!two_pass) {
+        default_blocks = 0;
+        return true;
+    }
+
+    // MLX routes these shapes to sdpa_vector_2pass_1_gqa; not ported.
+    const bool gqa_dims = (gqa == 8 && (D == 64 || D == 128)) || ((gqa == 12 || gqa == 16) && D == 128);
+    if (L == 1 && gqa_dims && N >= 8192) {
+        return fail("shape routes to unported sdpa_vector_2pass_1_gqa (L=" + std::to_string(L) +
+                    ", gqa=" + std::to_string(gqa) + ", D=" + std::to_string(D) +
+                    ", N=" + std::to_string(N) + ")");
+    }
+
+    const int n_simds = gqa * L;
+    if (devc == 's') {
+        default_blocks = 64;
+        if (N > 1024 && n_simds > 4) {
+            if (N <= 8192) default_blocks = 128;
+            else if (N <= 32768) default_blocks = 256;
+            else if (N <= 65536) default_blocks = 512;
+            else default_blocks = 1024;
+        }
+    } else if (devc == 'd') {
+        default_blocks = 128;
+        if (n_simds <= 2 && N > 8192) {
+            default_blocks = 256;
+        } else if (n_simds >= 6) {
+            if (N >= 16384 && N < 65536) default_blocks = 512;
+            else if (N >= 65536) default_blocks = 1024;
+        }
+    } else {
+        default_blocks = n_simds >= 4 ? 64 : 32;
+    }
+    return true;
+}
+
+void validate_kv_view(const char* site, const PagedKvView& kv, int Hkv, int D) {
+    auto fail = [&](const std::string& detail) {
+        throw std::invalid_argument(std::string(site) + ": " + detail);
+    };
+    if (!kv.pool) fail("kv.pool is null");
+    if (!kv.block_table) fail("kv.block_table is null");
+    if (kv.page_tokens == 0) fail("page_tokens must be positive (page_tokens=0)");
+    if (kv.pool->ndim() != 2)
+        fail("kv.pool must be 2D [pages, page_floats] (ndim=" + std::to_string(kv.pool->ndim()) + ")");
+    if (kv.block_table->ndim() != 1)
+        fail("kv.block_table must be 1D [num_blocks] (ndim=" +
+             std::to_string(kv.block_table->ndim()) + ")");
+    if (kv.pool->dtype() != mx::bfloat16) fail("kv.pool must be bfloat16");
+    if (kv.block_table->dtype() != mx::uint32) fail("kv.block_table must be uint32");
+    if (kv.page_floats == 0 || static_cast<uint64_t>(kv.pool->shape(1)) != kv.page_floats)
+        fail("kv.page_floats disagrees with kv.pool.shape(1) (page_floats=" +
+             std::to_string(kv.page_floats) + ", pool_cols=" + std::to_string(kv.pool->shape(1)) +
+             ")");
+    const uint64_t slot_elems = 2ULL * kv.page_tokens * static_cast<uint64_t>(Hkv) * static_cast<uint64_t>(D);
+    if (static_cast<uint64_t>(kv.slot_base) + slot_elems > kv.page_floats)
+        fail("layer slot exceeds page_floats (slot_base=" + std::to_string(kv.slot_base) +
+             ", slot_elems=" + std::to_string(slot_elems) +
+             ", page_floats=" + std::to_string(kv.page_floats) + ")");
+    if (kv.pool->size() > size_t(0xFFFFFFFFu)) {
+        fail("kv.pool exceeds 32-bit element address limit 2^32-1 (pool_size=" +
+             std::to_string(kv.pool->size()) + "); 64-bit pool addressing is unverified");
+    }
+    if (kv.ctx > 0) {
+        const uint64_t needed_blocks = (static_cast<uint64_t>(kv.ctx) + kv.page_tokens - 1) / kv.page_tokens;
+        if (static_cast<uint64_t>(kv.block_table->shape(0)) < needed_blocks)
+            fail("kv.block_table too short for ctx (blocks=" +
+                 std::to_string(kv.block_table->shape(0)) +
+                 ", needed=" + std::to_string(needed_blocks) + ", ctx=" + std::to_string(kv.ctx) +
+                 ", page_tokens=" + std::to_string(kv.page_tokens) + ")");
+    }
+}
 
 const char* kHeader = R"METAL(
-// Address of key/value element row for token i of kv head `kvh`.
-// plane 0 = K, 1 = V. Tokens [0, ctx) live in pages; [ctx, N) in new_kv [Hkv, L, D].
-template <typename T, typename BT>
-METAL_FUNC const device T* rt_paged_kv(const device T* pool, const device T* new_kv,
-                                       BT bt, int i, int plane, int kvh,
-                                       int ctx, int P, int page_floats, int slot_base,
-                                       int Hkv, int L, int D) {
-  if (i < ctx) {
-    const int blk = i / P;
-    const int pos = i - blk * P;
-    const ulong off = ulong(bt[blk]) * ulong(page_floats) + ulong(slot_base) +
-        ulong(plane * P + pos) * ulong(Hkv * D) + ulong(kvh * D);
-    return pool + off;
-  }
-  return new_kv + (ulong(kvh) * ulong(L) + ulong(i - ctx)) * ulong(D);
-}
-// S1-opt C1: same address as rt_paged_kv, computed with a compile-time page size
-// (PT > 0: divide/modulo become shifts/masks on unsigned values), a loop-invariant
-// in-page term `lane_base` = slot_base + plane*P*Hkv*D + kvh*D, and 32-bit offsets
-// when the host proved pool.size() < 2^32 (OFF32). Integer-only: no float changes.
-template <typename T, int PT, bool OFF32, typename BT>
+// S1-opt C1: address of key/value element row for token i of kv head `kvh`.
+// Tokens [0, ctx) live in pages; [ctx, N) in new_kv [Hkv, L, D].
+// Compile-time page size when PT > 0 (power-of-two P <= 256), loop-invariant
+// lane_base = slot_base + plane*P*Hkv*D + kvh*D, and 32-bit pool offsets
+// (validate_kv_view enforces pool.size() <= 2^32 - 1). Integer-only: no float changes.
+template <typename T, int PT, typename BT>
 METAL_FUNC const device T* rt_paged_kv_fast(const device T* pool, const device T* new_kv,
                                             BT bt, int i, int kvh, int ctx, int P, int page_floats,
                                             int lane_base, int row_stride, int L, int D) {
@@ -102,10 +156,7 @@ METAL_FUNC const device T* rt_paged_kv_fast(const device T* pool, const device T
     const uint ui = uint(i);
     const uint blk = PT > 0 ? ui / uint(PT) : ui / uint(P);
     const uint pos = PT > 0 ? ui % uint(PT) : ui - blk * uint(P);
-    if (OFF32) {
-      return pool + (uint(bt[blk]) * uint(page_floats) + uint(lane_base) + pos * uint(row_stride));
-    }
-    return pool + (ulong(bt[blk]) * ulong(page_floats) + ulong(lane_base) + ulong(pos) * ulong(row_stride));
+    return pool + (uint(bt[blk]) * uint(page_floats) + uint(lane_base) + pos * uint(row_stride));
   }
   return new_kv + (ulong(kvh) * ulong(L) + ulong(i - ctx)) * ulong(D);
 }
@@ -167,10 +218,10 @@ const char* kVec1 = R"METAL(
       use_key = i <= (N - int(tpg.y) + int(q_seq_idx));
     }
     if (use_key) {
-      const device T* keys = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i, kv_head_idx,
+      const device T* keys = rt_paged_kv_fast<T, PT>(kv_pool, new_k, block_table, i, kv_head_idx,
           ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
-      const device T* values = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i, kv_head_idx,
+      const device T* values = rt_paged_kv_fast<T, PT>(kv_pool, new_v, block_table, i, kv_head_idx,
           ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       for (int j = 0; j < qk_per_thread; j++) {
@@ -277,7 +328,7 @@ const char* kVec2p1 = R"METAL(
     T k_reg[TK][qk_per_thread];
     T v_reg[TK][v_per_thread];
     for (int t = 0; t < TK; t++) {
-      const device T* kp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i + t * blocks, kv_head_idx,
+      const device T* kp = rt_paged_kv_fast<T, PT>(kv_pool, new_k, block_table, i + t * blocks, kv_head_idx,
           ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
       for (int j = 0; j < qk_per_thread; j++) {
@@ -285,7 +336,7 @@ const char* kVec2p1 = R"METAL(
       }
     }
     for (int t = 0; t < TK; t++) {
-      const device T* vp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i + t * blocks, kv_head_idx,
+      const device T* vp = rt_paged_kv_fast<T, PT>(kv_pool, new_v, block_table, i + t * blocks, kv_head_idx,
           ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       for (int j = 0; j < v_per_thread; j++) {
@@ -324,10 +375,10 @@ const char* kVec2p1 = R"METAL(
       use_key = i <= (N - q_seq_len + int(q_seq_idx));
     }
     if (use_key) {
-      const device T* keys = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i, kv_head_idx,
+      const device T* keys = rt_paged_kv_fast<T, PT>(kv_pool, new_k, block_table, i, kv_head_idx,
           ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
-      const device T* values = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i, kv_head_idx,
+      const device T* values = rt_paged_kv_fast<T, PT>(kv_pool, new_v, block_table, i, kv_head_idx,
           ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       U score = 0;
@@ -422,15 +473,8 @@ const char* kVec2p2 = R"METAL(
   }
 )METAL";
 
-// M1 row-sharing stage 1. Same arithmetic, per row, as sdpa_vector_2pass_1 above (so the rows are bitwise
-// equal to M = 1 calls), but one threadgroup streams the K/V of its (kv head, block) once for RR query rows
-// per simdgroup: each key/value element is loaded once and reused for all RR rows from registers.
-// `blocks` and TK come from N alone; the per-row key sequence (block_idx, block_idx + blocks, ...) and the
-// reduction order are therefore independent of M. Grid: threadgroups (Hkv, 1, BLOCKS), threadgroup
-// (32, gqa, Mt) and grid y = gqa * tiles; rows [(tile * Mt + z) * RR, +RR) belong to simdgroup (head, z) of row tile `tile`. q [Hq, M, D]; partials/sums/maxs laid out as in the 1-row kernel
-// with L := M so kVec2p2 reduces them unchanged. meta[8] = M.
-// Per-row state lives in named scalars/arrays: the text between @REP{ and }@ is replicated RR times by
-// expand_rep() with @@ replaced by the row slot, so no register array is indexed dynamically.
+// Row-sharing stage 1 (lossless, no ABL branch). Same per-row arithmetic as
+// sdpa_vector_2pass_1 above so every row is bitwise equal to M = 1 paged_sdpa.
 const char* kVec2p1Rows = R"METAL(
   constexpr int BD = 32;
   constexpr int qk_per_thread = D / BD;
@@ -483,7 +527,7 @@ const char* kVec2p1Rows = R"METAL(
     T k_reg[TK][qk_per_thread];
     T v_reg[TK][v_per_thread];
     for (int t = 0; t < TK; t++) {
-      const device T* kp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i + t * blocks, kv_head_idx,
+      const device T* kp = rt_paged_kv_fast<T, PT>(kv_pool, new_k, block_table, i + t * blocks, kv_head_idx,
           ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
           simd_lid * qk_per_thread;
       for (int j = 0; j < qk_per_thread; j++) {
@@ -491,7 +535,7 @@ const char* kVec2p1Rows = R"METAL(
       }
     }
     for (int t = 0; t < TK; t++) {
-      const device T* vp = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i + t * blocks, kv_head_idx,
+      const device T* vp = rt_paged_kv_fast<T, PT>(kv_pool, new_v, block_table, i + t * blocks, kv_head_idx,
           ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
           simd_lid * v_per_thread;
       for (int j = 0; j < v_per_thread; j++) {
@@ -499,12 +543,6 @@ const char* kVec2p1Rows = R"METAL(
       }
     }
 
-    if (ABL == 1) {  // measurement only: drop the K/V loads (values stay thread dependent so the ALU work remains)
-      for (int t = 0; t < TK; t++) {
-        for (int j = 0; j < qk_per_thread; j++) k_reg[t][j] = T(float(((i + j + t) & 7) + 1) * 0.125f);
-        for (int j = 0; j < v_per_thread; j++) v_reg[t][j] = T(float(((i + j + t) & 7) + 1) * 0.125f);
-      }
-    }
     for (int t = 0; t < TK; t++) {
       int ii = i + t * blocks;
       @REP{
@@ -529,10 +567,10 @@ const char* kVec2p1Rows = R"METAL(
   }
 
   for (; i < N; i += blocks) {
-    const device T* keys = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_k, block_table, i, kv_head_idx,
+    const device T* keys = rt_paged_kv_fast<T, PT>(kv_pool, new_k, block_table, i, kv_head_idx,
         ctx, P, page_floats, k_lane_base, Hkv * D, L, D) +
         simd_lid * qk_per_thread;
-    const device T* values = rt_paged_kv_fast<T, PT, OFF32>(kv_pool, new_v, block_table, i, kv_head_idx,
+    const device T* values = rt_paged_kv_fast<T, PT>(kv_pool, new_v, block_table, i, kv_head_idx,
         ctx, P, page_floats, v_lane_base, Hkv * D, L, D) +
         simd_lid * v_per_thread;
     @REP{
@@ -572,19 +610,26 @@ const char* kVec2p1Rows = R"METAL(
   }@
 )METAL";
 
-// Replicates every @REP{ ... }@ section n times, substituting @@ with the copy index.
 std::string expand_rep(const std::string& src, int n) {
     std::string out;
     size_t pos = 0;
     for (;;) {
         const size_t a = src.find("@REP{", pos);
-        if (a == std::string::npos) { out += src.substr(pos); break; }
+        if (a == std::string::npos) {
+            out += src.substr(pos);
+            break;
+        }
         const size_t b = src.find("}@", a);
+        if (b == std::string::npos) {
+            throw std::logic_error("paged_sdpa: unmatched @REP{ marker in kernel source");
+        }
         out += src.substr(pos, a - pos);
         const std::string body = src.substr(a + 5, b - a - 5);
         for (int r = 0; r < n; ++r) {
             std::string c = body;
-            for (size_t f; (f = c.find("@@")) != std::string::npos;) c.replace(f, 2, std::to_string(r));
+            for (size_t f; (f = c.find("@@")) != std::string::npos;) {
+                c.replace(f, 2, std::to_string(r));
+            }
             out += c;
         }
         pos = b + 2;
@@ -594,26 +639,34 @@ std::string expand_rep(const std::string& src, int n) {
 
 const mx::fast::CustomKernelFunction& vec1_kernel() {
     static const auto k = mx::fast::metal_kernel(
-        "rt_paged_sdpa_vector", {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"}, {"out"},
-        kVec1, kHeader);
+        "rt_paged_sdpa_vector", {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
+        {"out"}, kVec1, kHeader);
     return k;
 }
+
 const mx::fast::CustomKernelFunction& vec2p1_kernel() {
     static const auto k = mx::fast::metal_kernel(
-        "rt_paged_sdpa_vector_2pass_1", {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
+        "rt_paged_sdpa_vector_2pass_1",
+        {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
         {"partials", "sums", "maxs"}, kVec2p1, kHeader);
     return k;
 }
+
 const mx::fast::CustomKernelFunction& vec2p1_rows_kernel(int rr) {
     static std::map<int, mx::fast::CustomKernelFunction> cache;
     auto it = cache.find(rr);
-    if (it == cache.end())
-        it = cache.emplace(rr, mx::fast::metal_kernel("rt_paged_sdpa_vector_2pass_1_rows_r" + std::to_string(rr),
-                                                      {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
-                                                      {"partials", "sums", "maxs"}, expand_rep(kVec2p1Rows, rr), kHeader))
+    if (it == cache.end()) {
+        it = cache
+                 .emplace(rr, mx::fast::metal_kernel(
+                                  "rt_paged_sdpa_vector_2pass_1_rows_r" + std::to_string(rr),
+                                  {"q", "kv_pool", "new_k", "new_v", "block_table", "meta", "scale"},
+                                  {"partials", "sums", "maxs"}, expand_rep(kVec2p1Rows, rr),
+                                  kHeader))
                  .first;
+    }
     return it->second;
 }
+
 const mx::fast::CustomKernelFunction& vec2p2_kernel() {
     static const auto k = mx::fast::metal_kernel("rt_paged_sdpa_vector_2pass_2",
                                                  {"partials", "sums", "maxs"}, {"out"}, kVec2p2);
@@ -622,129 +675,271 @@ const mx::fast::CustomKernelFunction& vec2p2_kernel() {
 
 }  // namespace
 
-mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array& new_v, const PagedKvView& kv,
-                     float scale, const PagedSdpaSelect& sel, mx::StreamOrDevice s) {
-    if (sel.kind == PagedSdpaSelect::kUnsupported) throw std::invalid_argument("paged_sdpa: unsupported shape");
-    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.shape() != new_k.shape())
-        throw std::invalid_argument("paged_sdpa: q [Hq,L,D], new_k/new_v [Hkv,n_new,D]");
+PagedSdpaSelect paged_sdpa_select(const std::string& arch, int N, int Hq, int Hkv, int L, int D) {
+    bool two_pass = false;
+    int default_blocks = 0;
+    std::string err;
+    if (!validate_vector_shape("paged_sdpa_select", arch, N, Hq, Hkv, L, D, two_pass,
+                               default_blocks, err)) {
+        return unsup(err);
+    }
+    PagedSdpaSelect sel;
+    if (!two_pass) {
+        sel.kind = PagedSdpaSelect::kVector1Pass;
+        sel.blocks = 0;
+    } else {
+        sel.kind = PagedSdpaSelect::kVector2Pass;
+        sel.blocks = default_blocks;
+    }
+    return sel;
+}
+
+PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int N, int Hq, int Hkv,
+                                              int L, int D, int blocks) {
+    if (blocks <= 0 || blocks % 32 != 0) {
+        return unsup("paged_sdpa_select_with_blocks: blocks must be a positive multiple of 32 "
+                     "(blocks=" +
+                     std::to_string(blocks) + ")");
+    }
+    bool two_pass = false;
+    int default_blocks = 0;
+    std::string err;
+    if (!validate_vector_shape("paged_sdpa_select_with_blocks", arch, N, Hq, Hkv, L, D, two_pass,
+                               default_blocks, err)) {
+        return unsup(err);
+    }
+    if (!two_pass) {
+        return unsup("paged_sdpa_select_with_blocks: shape selects 1-pass vector kernel, not "
+                     "2-pass (N=" +
+                     std::to_string(N) + ", Hq=" + std::to_string(Hq) +
+                     ", Hkv=" + std::to_string(Hkv) + ", blocks=" + std::to_string(blocks) + ")");
+    }
+    if (D == 256 && blocks > 96 && arch.back() != 'd' && arch.back() != 's') {
+        return unsup("paged_sdpa_select_with_blocks: blocks > 96 exceeds base GPU kVec2p2 "
+                     "threadgroup limit at D=256 (arch=" +
+                     arch + ", D=" + std::to_string(D) + ", blocks=" + std::to_string(blocks) +
+                     ")");
+    }
+    PagedSdpaSelect sel;
+    sel.kind = PagedSdpaSelect::kVector2Pass;
+    sel.blocks = blocks;
+    return sel;
+}
+
+mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                     const PagedKvView& kv, float scale, const PagedSdpaSelect& sel,
+                     mx::StreamOrDevice s) {
+    if (sel.kind == PagedSdpaSelect::kUnsupported) {
+        throw std::invalid_argument(
+            sel.refusal.empty() ? "paged_sdpa: unsupported selection (kind=kUnsupported)"
+                                : "paged_sdpa: " + sel.refusal);
+    }
+    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.ndim() != 3 || new_v.shape() != new_k.shape()) {
+        throw std::invalid_argument(
+            "paged_sdpa: expected q [Hq,L,D] and matching new_k/new_v [Hkv,n_new,D] (q_ndim=" +
+            std::to_string(q.ndim()) + ", k_ndim=" + std::to_string(new_k.ndim()) +
+            ", v_ndim=" + std::to_string(new_v.ndim()) + ")");
+    }
     const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2);
     const int Hkv = new_k.shape(0), n_new = new_k.shape(1);
-    // The L query rows are the last L of the n_new new tokens (causal offset N - L + row).
-    if (n_new < L || new_k.shape(2) != D || Hkv <= 0 || Hq % Hkv != 0 || L < 1 || L > 8)
-        throw std::invalid_argument("paged_sdpa: shape mismatch");
-    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || kv.pool->dtype() != mx::bfloat16 ||
-        kv.block_table->dtype() != mx::uint32)
-        throw std::invalid_argument("paged_sdpa: bf16 q/k/v/pool and uint32 block table required");
+    if (Hkv <= 0 || Hq <= 0 || Hq % Hkv != 0) {
+        throw std::invalid_argument("paged_sdpa: invalid head counts (Hq=" + std::to_string(Hq) +
+                                    ", Hkv=" + std::to_string(Hkv) + ")");
+    }
+    if (L < 1 || L > 8 || n_new < L) {
+        throw std::invalid_argument("paged_sdpa: invalid query/new lengths (L=" + std::to_string(L) +
+                                    ", n_new=" + std::to_string(n_new) + ")");
+    }
+    if (new_k.shape(2) != D || !(D == 64 || D == 96 || D == 128 || D == 256)) {
+        throw std::invalid_argument(
+            "paged_sdpa: head dim mismatch or unsupported D (q_D=" + std::to_string(D) +
+            ", k_D=" + std::to_string(new_k.shape(2)) + ")");
+    }
+    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 ||
+        new_v.dtype() != mx::bfloat16) {
+        throw std::invalid_argument("paged_sdpa: q, new_k and new_v must all be bfloat16");
+    }
+    validate_kv_view("paged_sdpa", kv, Hkv, D);
+
     const int gqa = Hq / Hkv;
-    const uint32_t N = kv.ctx + uint32_t(n_new);
-    // meta[6] is the new-token row stride of new_k/new_v (n_new); the kernels take the
-    // query-row count from the grid. For S1 calls n_new == L.
-    const uint32_t meta_vals[8] = {N, kv.ctx, kv.page_tokens, kv.page_floats, kv.slot_base,
-                                   uint32_t(Hkv), uint32_t(n_new), uint32_t(gqa)};
+    if (L * gqa > 32) {
+        throw std::invalid_argument("paged_sdpa: L * gqa exceeds 32 (L=" + std::to_string(L) +
+                                    ", gqa=" + std::to_string(gqa) + ")");
+    }
+    const uint32_t N = kv.ctx + static_cast<uint32_t>(n_new);
+    const uint32_t meta_vals[8] = {N,
+                                   kv.ctx,
+                                   kv.page_tokens,
+                                   kv.page_floats,
+                                   kv.slot_base,
+                                   static_cast<uint32_t>(Hkv),
+                                   static_cast<uint32_t>(n_new),
+                                   static_cast<uint32_t>(gqa)};
     mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const bool causal = L > 1;
-    // S1-opt C1 specialisation (integer addressing only): compile-time page size for
-    // power-of-two P <= 256, 32-bit offsets when every pool element index fits in uint32.
     const uint32_t P = kv.page_tokens;
-    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? int(P) : 0;
-    const bool off32 = kv.pool->size() <= size_t(0xFFFFFFFFu);
+    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     if (sel.kind == PagedSdpaSelect::kVector1Pass) {
-        return vec1_kernel()(ins, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1}, {1024, 1, 1},
-                             {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"DO_CAUSAL", causal}, {"PT", pt}, {"OFF32", off32}}, std::nullopt,
-                             false, s)[0];
+        return vec1_kernel()(ins, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1},
+                             {1024, 1, 1},
+                             {{"T", mx::bfloat16},
+                              {"D", D},
+                              {"V", D},
+                              {"DO_CAUSAL", causal},
+                              {"PT", pt}},
+                             std::nullopt, false, s)[0];
     }
     const int blocks = sel.blocks;
-    if (blocks <= 0 || blocks % 32 != 0) throw std::invalid_argument("paged_sdpa: blocks must be a positive multiple of 32");
+    if (blocks <= 0 || blocks % 32 != 0) {
+        throw std::invalid_argument(
+            "paged_sdpa: 2-pass blocks must be a positive multiple of 32 (blocks=" +
+            std::to_string(blocks) + ")");
+    }
     auto p1 = vec2p1_kernel()(
         ins, {mx::Shape{Hq * L * blocks * D}, mx::Shape{Hq * L * blocks}, mx::Shape{Hq * L * blocks}},
         {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa, blocks * L}, {32, gqa, L},
-        {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks}, {"DO_CAUSAL", causal},
-         {"PT", pt}, {"OFF32", off32}},
+        {{"T", mx::bfloat16},
+         {"D", D},
+         {"V", D},
+         {"TK", 4},
+         {"BLOCKS", blocks},
+         {"DO_CAUSAL", causal},
+         {"PT", pt}},
         std::nullopt, false, s);
-    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16}, {Hq * 1024, L, 1},
-                           {1024, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
+    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16},
+                           {Hq * 1024, L, 1}, {1024, 1, 1},
+                           {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
                            s)[0];
 }
 
-int paged_sdpa_group_rows(int Hq, int Hkv) {
-    if (Hkv <= 0 || Hq % Hkv != 0) return 0;
-    return std::min(8, 32 / (Hq / Hkv));
-}
-
-mx::array paged_sdpa_grouped(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
-                             const PagedKvView& kv, float scale, const std::string& arch, mx::StreamOrDevice s) {
-    if (q.ndim() != 3 || new_k.ndim() != 3 || new_k.shape(1) != q.shape(1))
-        throw std::invalid_argument("paged_sdpa_grouped: q [Hq,L,D], new_k/new_v [Hkv,L,D]");
-    const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2), Hkv = new_k.shape(0);
-    const int g = paged_sdpa_group_rows(Hq, Hkv);
-    if (g <= 0) throw std::invalid_argument("paged_sdpa_grouped: bad head counts");
-    std::vector<mx::array> outs;
-    for (int r0 = 0; r0 < L; r0 += g) {
-        const int r1 = std::min(L, r0 + g);
-        const auto sel = paged_sdpa_select(arch, int(kv.ctx) + r1, Hq, Hkv, r1 - r0, D);
-        if (sel.kind == PagedSdpaSelect::kUnsupported)
-            throw std::invalid_argument("paged_sdpa_grouped: unsupported row group");
-        auto qg = mx::slice(q, {0, r0, 0}, {Hq, r1, D}, s);
-        auto kg = mx::slice(new_k, {0, 0, 0}, {Hkv, r1, D}, s);
-        auto vg = mx::slice(new_v, {0, 0, 0}, {Hkv, r1, D}, s);
-        outs.push_back(paged_sdpa(qg, kg, vg, kv, scale, sel, s));
+mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                          const PagedKvView& kv, float scale, const std::string& arch,
+                          const PagedSdpaRowsConfig& cfg, mx::StreamOrDevice s) {
+    if (!is_power_of_two(cfg.rows_per_simdgroup) || cfg.rows_per_simdgroup > 32) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: rows_per_simdgroup must be a power of two in 1..32 "
+            "(rows_per_simdgroup=" +
+            std::to_string(cfg.rows_per_simdgroup) + ")");
     }
-    return outs.size() == 1 ? outs[0] : mx::concatenate(outs, 1, s);
-}
-
-namespace {
-int env_int(const char* name, int dflt) {
-    const char* e = std::getenv(name);
-    return (e && *e) ? std::atoi(e) : dflt;
-}
-}  // namespace
-
-mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::array& new_v, const PagedKvView& kv,
-                          float scale, const std::string& arch, mx::StreamOrDevice s) {
-    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.shape() != new_k.shape())
-        throw std::invalid_argument("paged_sdpa_rows: q [Hq,M,D], new_k/new_v [Hkv,M,D]");
+    if (cfg.tile_k < 1 || cfg.tile_k > 8) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: tile_k must be in 1..8 (tile_k=" + std::to_string(cfg.tile_k) + ")");
+    }
+    if (cfg.blocks < 0 || (cfg.blocks > 0 && cfg.blocks % 32 != 0)) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: blocks must be 0 or a positive multiple of 32 (blocks=" +
+            std::to_string(cfg.blocks) + ")");
+    }
+    if (cfg.max_simdgroups_per_tg < 1 || cfg.max_simdgroups_per_tg > 32) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: max_simdgroups_per_tg must be in 1..32 (max_simdgroups_per_tg=" +
+            std::to_string(cfg.max_simdgroups_per_tg) + ")");
+    }
+    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.ndim() != 3 || new_v.shape() != new_k.shape()) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: expected q [Hq,M,D] and matching new_k/new_v [Hkv,M,D] (q_ndim=" +
+            std::to_string(q.ndim()) + ", k_ndim=" + std::to_string(new_k.ndim()) +
+            ", v_ndim=" + std::to_string(new_v.ndim()) + ")");
+    }
     const int Hq = q.shape(0), M = q.shape(1), D = q.shape(2);
     const int Hkv = new_k.shape(0);
-    if (new_k.shape(1) != M || new_k.shape(2) != D || Hkv <= 0 || Hq % Hkv != 0 || M < 1 || M > 32)
-        throw std::invalid_argument("paged_sdpa_rows: shape mismatch (1 <= M <= 32, n_new == M)");
-    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || kv.pool->dtype() != mx::bfloat16 ||
-        kv.block_table->dtype() != mx::uint32)
-        throw std::invalid_argument("paged_sdpa_rows: bf16 q/k/v/pool and uint32 block table required");
+    if (Hkv <= 0 || Hq <= 0 || Hq % Hkv != 0) {
+        throw std::invalid_argument("paged_sdpa_rows: invalid head counts (Hq=" +
+                                    std::to_string(Hq) + ", Hkv=" + std::to_string(Hkv) + ")");
+    }
+    if (M < 1 || M > 32 || new_k.shape(1) != M) {
+        throw std::invalid_argument("paged_sdpa_rows: require 1 <= M <= 32 and n_new == M (M=" +
+                                    std::to_string(M) +
+                                    ", n_new=" + std::to_string(new_k.shape(1)) + ")");
+    }
+    if (new_k.shape(2) != D || !(D == 64 || D == 96 || D == 128 || D == 256)) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: head dim mismatch or unsupported D (q_D=" + std::to_string(D) +
+            ", k_D=" + std::to_string(new_k.shape(2)) + ")");
+    }
+    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 ||
+        new_v.dtype() != mx::bfloat16) {
+        throw std::invalid_argument("paged_sdpa_rows: q, new_k and new_v must all be bfloat16");
+    }
+    validate_kv_view("paged_sdpa_rows", kv, Hkv, D);
+
     const int gqa = Hq / Hkv;
-    // `blocks` is the split count of the M = 1 decode at the first new token (N = ctx + 1, L = 1): a function of the
-    // context length only, never of M. Every row then reduces over the same split sequence as its M = 1 call.
-    const auto sel = paged_sdpa_select(arch, int(kv.ctx) + 1, Hq, Hkv, 1, D);
-    if (sel.kind != PagedSdpaSelect::kVector2Pass)
-        throw std::invalid_argument("paged_sdpa_rows: M=1 selection is not the 2-pass vector kernel");
+    if (gqa > cfg.max_simdgroups_per_tg) {
+        throw std::invalid_argument(
+            "paged_sdpa_rows: gqa exceeds max_simdgroups_per_tg (gqa=" + std::to_string(gqa) +
+            ", max_simdgroups_per_tg=" + std::to_string(cfg.max_simdgroups_per_tg) + ")");
+    }
+
+    const int n_first = static_cast<int>(kv.ctx) + 1;
+    const int n_last = static_cast<int>(kv.ctx) + M;
+    PagedSdpaSelect sel;
+    if (cfg.blocks > 0) {
+        sel = paged_sdpa_select_with_blocks(arch, n_first, Hq, Hkv, 1, D, cfg.blocks);
+        if (sel.kind != PagedSdpaSelect::kVector2Pass) {
+            throw std::invalid_argument("paged_sdpa_rows: " + sel.refusal);
+        }
+    } else {
+        sel = paged_sdpa_select(arch, n_first, Hq, Hkv, 1, D);
+        if (sel.kind != PagedSdpaSelect::kVector2Pass) {
+            const std::string why = sel.refusal.empty()
+                                        ? "M=1 selection at N=ctx+1 is 1-pass, not 2-pass (N=" +
+                                              std::to_string(n_first) + ")"
+                                        : sel.refusal;
+            throw std::invalid_argument("paged_sdpa_rows: " + why);
+        }
+        // Audit F2: on architectures whose default block count changes with N,
+        // row invariance against M=1 holds only when blocks is constant across
+        // [ctx + 1, ctx + M]. Refuse unless the caller pins cfg.blocks explicitly.
+        const auto sel_last = paged_sdpa_select(arch, n_last, Hq, Hkv, 1, D);
+        if (sel_last.kind != PagedSdpaSelect::kVector2Pass || sel_last.blocks != sel.blocks) {
+            throw std::invalid_argument(
+                "paged_sdpa_rows: arch default blocks changes across [ctx+1, ctx+M]; pass "
+                "explicit cfg.blocks (arch=" +
+                arch + ", n_first=" + std::to_string(n_first) +
+                ", blocks_first=" + std::to_string(sel.blocks) +
+                ", n_last=" + std::to_string(n_last) +
+                ", blocks_last=" + std::to_string(sel_last.blocks) + ")");
+        }
+    }
+
     const int blocks = sel.blocks;
-    // Rows per simdgroup RR (power of two; default 1, RT_ROWS_R to tune) and Mt row slots per threadgroup, limited
-    // to 32 simdgroups (gqa * Mt <= 32); rows beyond that go to further row tiles (grid y) of the same launch.
-    // None of this affects a row's arithmetic: `blocks`, TK and each row's key sequence are fixed above.
     int rr = 1;
-    while (rr < std::min(M, std::max(1, env_int("RT_ROWS_R", 1)))) rr *= 2;
-    if (gqa > 32) throw std::invalid_argument("paged_sdpa_rows: gqa > 32");
-    const int mt = std::min((M + rr - 1) / rr, 32 / gqa);
+    while (rr < std::min(M, cfg.rows_per_simdgroup)) rr *= 2;
+    const int mt = std::min((M + rr - 1) / rr, cfg.max_simdgroups_per_tg / gqa);
     const int tiles = (M + mt * rr - 1) / (mt * rr);
-    const int tk = env_int("RT_ROWS_TK", 4);
-    const uint32_t N = kv.ctx + uint32_t(M);
-    const uint32_t meta_vals[9] = {N, kv.ctx, kv.page_tokens, kv.page_floats, kv.slot_base,
-                                   uint32_t(Hkv), uint32_t(M), uint32_t(gqa), uint32_t(M)};
+    const int tk = cfg.tile_k;
+    const uint32_t N = kv.ctx + static_cast<uint32_t>(M);
+    const uint32_t meta_vals[9] = {N,
+                                   kv.ctx,
+                                   kv.page_tokens,
+                                   kv.page_floats,
+                                   kv.slot_base,
+                                   static_cast<uint32_t>(Hkv),
+                                   static_cast<uint32_t>(M),
+                                   static_cast<uint32_t>(gqa),
+                                   static_cast<uint32_t>(M)};
     mx::array meta(meta_vals, mx::Shape{9}, mx::uint32);
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const uint32_t P = kv.page_tokens;
-    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? int(P) : 0;
-    const bool off32 = kv.pool->size() <= size_t(0xFFFFFFFFu);
+    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     auto p1 = vec2p1_rows_kernel(rr)(
         ins, {mx::Shape{Hq * M * blocks * D}, mx::Shape{Hq * M * blocks}, mx::Shape{Hq * M * blocks}},
-        {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa * tiles, blocks * mt}, {32, gqa, mt},
-        {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", tk}, {"BLOCKS", blocks}, {"RR", rr}, {"ABL", env_int("RT_ROWS_ABL", 0)}, {"PT", pt},
-         {"OFF32", off32}},
+        {mx::bfloat16, mx::float32, mx::float32}, {Hkv * 32, gqa * tiles, blocks * mt},
+        {32, gqa, mt},
+        {{"T", mx::bfloat16},
+         {"D", D},
+         {"V", D},
+         {"TK", tk},
+         {"BLOCKS", blocks},
+         {"RR", rr},
+         {"PT", pt}},
         std::nullopt, false, s);
-    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, M, D}}, {mx::bfloat16}, {Hq * 1024, M, 1},
-                           {1024, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
+    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, M, D}}, {mx::bfloat16},
+                           {Hq * 1024, M, 1}, {1024, 1, 1},
+                           {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt, false,
                            s)[0];
 }
 
