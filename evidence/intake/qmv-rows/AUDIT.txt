@@ -65,3 +65,34 @@ Which path this machine takes, READ of `quantized.cpp`:
 The kernel body stays Metal. It uses `simd_sum` and a threadgroup layout that has to match `qmv_fast` if the bitwise comparison is to mean anything. The host launcher stays C++20 next to MLX. The choice of MR belongs in the typed registry (P2-34), as a function of the band, so it stops being an environment variable. Rewriting the matmul in Rust would drop the reduction order the probe treats as the reference.
 
 I5 to I9 are open. No kernel was registered. No timing was taken.
+
+## 5. I2 to I4 closed on the M1 (2026-12-14)
+
+The reading above was certified on 2026-12-13 without a test run. Stage I2 requires the source tests red or green. This section is that run, plus the severity and the contract the stage text asks for. The findings are not restated.
+
+### I2. Tests and dispositions
+
+Command, from the sandbox copies, MLX 0.32.5 at `baselines/mlx-lm` (not a file of this repo): `probe_row_invariance --smoke --no-cost --rows-only`. The probe includes `rt_paged_sdpa.cpp`, so the link used `sandbox/paged-attention` as well. Exit 0. Log: `evidence/intake/qmv-rows/source_tests.txt`.
+
+Gate lines, all `pass: true`, `Ms_diverging: 0`, `Ms_tested: 32`:
+
+- `qmv_rows` x[M,2048] w4g64[248320,2048]
+- `qmv_rows` x[M,2048] w4g64[2048,2048]
+- `qmv_rows` x[M,2048] w4g64[512,2048]
+- `qmv_rows` x[M,512] w4g64[2048,512]
+
+`paged_sdpa_rows` in the same binary printed `unsupported: true` for the two smoke shapes. That is not a qmv failure. `scripts/bench/row_invariance.sh` was not run. The binary still printed a microsecond sweep after `--no-cost`. Those figures are not admitted and are not a §9 row.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| F1 `RT_QMV_MR` | S2 | Fix in I7: the cap becomes a registry fact. Does not block this intake. |
+| F2 compile-on-first-use static map | S2 | Fix in I7: the map is not a per-device object and a new `mr` compiles inside the call. |
+| F3 bad shapes throw by name; the file is unwired | accept | The throw is the refusal. The missing registry entry is K-R6, not a silent path in this file. |
+
+### I3. Contract
+
+Inputs: x `[M,K]` bf16, w `[N,K/8]` uint32, scales and biases `[N,K/64]` bf16, M in 1..32, K a multiple of 512, N a multiple of 8. Output: the matmul, one row of accumulators per row of x. Invariant claimed by the header: each row equals the M=1 `mx::quantized_matmul` on that row. The smoke run above did not observe a diverging row on this M1. Failure: `invalid_argument` naming the broken constraint. No persistence. The compiled pipeline is process-global state (F2). `RT_QMV_MR` changes which kernel runs (F1).
+
+### I4. Language
+
+Unchanged from §4. Metal for the body, C++20 for the launcher, the cap in the Rust registry when one exists. A Rust matmul would have to reproduce `simd_sum` and the nibble order or the bitwise probe stops meaning the same thing. Python is outside the model boundary and is not a candidate.

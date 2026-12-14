@@ -68,3 +68,25 @@ Nothing in the sources. `rt_metal4_tensorops.mm` does not mention `paged_sdpa`, 
 The S1 path stays C++20 plus the Metal strings, because the reduction and `fast::exp` are the MLX vector kernel it claims to match. The f32 `.metal` file is a different kernel, with a different element type and a different visit order, and it stays unwired until it has its own parity gate. The choice of `blocks` and of the row width belongs in the registry (P2-34), not in environment variables.
 
 I5 to I9 are open. No kernel was registered. No timing was taken.
+
+## 7. I2 to I4 closed on the M1 (2026-12-14)
+
+### I2. Tests and dispositions
+
+Command: `run_paged_decode_tests.sh --quick` in `sandbox/paged-attention`, MLX 0.32.5. Log: `evidence/intake/paged-attention/source_tests.txt`.
+
+The program printed `U-BIT: 120 pass, 0 fail, 15 skipped (unsupported shapes), negative controls ok`. The log has 27 lines marked `[PASS]` and 15 marked `[SKIP]`; the 120 counts cases that are not each given a line (the source prints a line only when the case is unequal or `ctx >= 8192`). Then the process aborted, exit 134, during the grouped-verify loop that starts after that summary. The abort text is `Thread group size (1024) is greater than the maximum allowed threads per threadgroup (704)`. Result of the process: red. The U-BIT counts that were printed are not a finished run.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| F1 the dtype check omits `new_v` while the message names v | S2 | Fix in I7. A wrong `new_v` dtype is not refused. |
+| F2 `blocks` depends on N when the architecture name ends in `s` or `d` | accept on this machine | `applegpu_g13g` ends in `g`, so the header's reason holds here by the select, not by a bit compare. The general claim blocks on `s` and `d` until a run shows it. |
+| F3 `MLX_SDPA_BLOCKS`, `RT_ROWS_R`, `RT_ROWS_TK`, `RT_ROWS_ABL` | S2 | Fix in I7: registry facts, same class as `RT_QMV_MR`. |
+
+### I3. Contract
+
+Inputs: q, new_k, new_v, the paged pool, the block table, `page_tokens`, architecture, head counts, L, D. Output: the attention for those queries. Invariant claimed by the header: a paged layout equals the contiguous MLX vector SDPA on the same values. The printed U-BIT cases that finished had `diff_elems=0`. The run did not finish. Failure: an unsupported shape takes the gather path and the test skips it; a zero `page_tokens` is a division in the address and is not refused in this file (the executor refuses it before the call). The f32 `.metal` kernel is a second contract: varlen, optional window, ascending keys, and it is not called. No persistence. `MLX_SDPA_BLOCKS` and the three `RT_ROWS_` variables change the launch (F3).
+
+### I4. Language
+
+Unchanged from §6. C++20 plus the Metal strings, because `fast::exp` and the strided online softmax are the kernel the bitwise check treats as the reference. The f32 shader stays unwired until it has its own parity gate. Rewriting the softmax in Rust would be a different reduction, and the U-BIT comparison would no longer be against this source. Python is outside the model boundary. The choice of `blocks` and of the row width belongs in the registry (P2-34).

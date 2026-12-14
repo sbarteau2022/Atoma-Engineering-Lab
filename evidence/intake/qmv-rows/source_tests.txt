@@ -1,0 +1,13 @@
+P2-20 source test. 2026-12-14. Apple M1.
+command: probe_row_invariance --smoke --no-cost --rows-only
+built from sandbox/qmv-rows and sandbox/paged-attention (the probe includes both), MLX 0.32.5
+exit: 0
+The binary printed sweep lines with microsecond figures even with --no-cost. Those figures are not a measurement of this packet and are not a §9 row. The gate lines are the result.
+----
+{"schema":"rt-m1-row-invariance-v1","smoke":true,"arch":"applegpu_g13g","mlx_version_numeric":32005}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=256] paged-pool N=1024","unsupported":true}
+{"gate":true,"op":"paged_sdpa_rows","shape":"q[16,M,D=128] paged-pool N=1024","unsupported":true}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[248320,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[2048,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"gate":true,"op":"qmv_rows","shape":"x[M,2048] w4g64[512,2048]","Ms_tested":32,"Ms_diverging":0,"pass":true}
+{"gate":true,"op":"qmv_rows","shape":"x[M,512] w4g64[2048,512]","Ms_tested":32,"Ms_diverging":0,"pass":true}
