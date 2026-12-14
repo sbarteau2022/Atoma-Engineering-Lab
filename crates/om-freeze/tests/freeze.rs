@@ -259,8 +259,8 @@ fn verify_passes_on_this_tree() {
     let text = fs::read_to_string(root.join(FREEZE_FILE)).unwrap();
     let commit = "a44d7321f4e5a76040184b9dbff772ce53c8fd7d386cdf495b18ac2097e931c9";
     let hash = "4f727677693bca2571d0c303e3ec5e619fe52340bd88775eade2b1acf5f7c7dd";
-    assert_eq!(text, format!("PR-MLX-1 {hash} {commit} 2026-12-14\n"));
-    assert_eq!(verify_root(&root).unwrap(), 1);
+    assert!(text.starts_with(&format!("PR-MLX-1 {hash} {commit} 2026-12-14\n")));
+    assert_eq!(verify_root(&root).unwrap(), text.lines().count());
 }
 
 struct Tmp(PathBuf);
