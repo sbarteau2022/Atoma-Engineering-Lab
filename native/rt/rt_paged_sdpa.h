@@ -80,4 +80,15 @@ mlx::core::array paged_sdpa_rows(const mlx::core::array& q, const mlx::core::arr
                                  const std::string& arch, const PagedSdpaRowsConfig& cfg = {},
                                  mlx::core::StreamOrDevice s = {});
 
+// One compiled pipeline. `maximum` is MTLComputePipelineState::maxTotalThreadsPerThreadgroup
+// for that pipeline, read from the pipeline. `kernel` is the Metal function name.
+struct PagedPipelineMax {
+    std::string kernel;
+    int maximum = 0;
+};
+
+// Compiles the pipelines the paged kernels use for the supported head sizes and
+// prints `PIPELINE <kernel> maximum=<n>` for each. The number is not a source constant.
+void paged_sdpa_print_pipeline_maxima();
+
 }  // namespace rt
