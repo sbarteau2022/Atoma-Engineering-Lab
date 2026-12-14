@@ -41,3 +41,10 @@ decoupling-vs-lab-repo-audit-2026-12-14.md
     Equation-by-equation audit of the paper against this repository
     at ceb5bd5 (2026-12-14). Prepared for the owner 2026-12-14; not
     an owner paper and not a result of this repository.
+SUPERPOSITION_HOLDING.md
+HOLDING_UNDER_ARCHITECTURE.md
+    Byte copies from the read-only repository Elle, docs/, at commit
+    7cd7236, taken 2026-12-14 on the owner's direction that these two are
+    the math that regulates the unified loop between MTP and speculative
+    decode. What the build takes from them is ONE_MIND section 3.7.8.
+    Their simulation scripts are not copied; their figures are INHERITED.
