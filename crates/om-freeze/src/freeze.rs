@@ -55,7 +55,7 @@ pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
     };
     let rest = &doc[at + begin.len()..];
     let Some(end_at) = rest.find(&end) else {
-        return Err(format!("missing block {id}"));
+        return Err(format!("unterminated block {id}"));
     };
     if doc.matches(&begin).count() != 1 || doc.matches(&end).count() != 1 {
         return Err(format!("repeated markers for block {id}"));
@@ -88,13 +88,16 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     Err(format!("no {DOCUMENT} found from {}", start.display()))
 }
 
-/// Recompute every entry against the text. Fails on a changed block, a
-/// missing block, repeated markers, or a second entry for one id.
-/// [`verify_root`] also reads the block at each recorded commit, so a block
-/// and its recorded hash changed together are caught. A deleted line is not
-/// caught here: that needs the freeze file of an earlier commit.
+/// Recompute every entry against the text. Fails on an empty freeze file,
+/// a changed block, a missing or unterminated block, repeated markers, or a
+/// second entry for one id. [`verify_root`] also reads the block at each
+/// recorded commit and refuses when an entry recorded in an earlier commit's
+/// freeze file has been removed.
 pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
     let entries = parse_freeze(freeze)?;
+    if entries.is_empty() {
+        return Err(format!("{FREEZE_FILE} is empty"));
+    }
     for entry in &entries {
         let body = block(doc, &entry.id)?;
         let got = sha256_hex(body.as_bytes());
@@ -112,8 +115,10 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
     let doc = read_string(&root.join(DOCUMENT))?;
     let path = root.join(FREEZE_FILE);
     let freeze = read_string(&path)?;
+    let entries = parse_freeze(&freeze)?;
     let n = verify_text(&doc, &freeze)?;
-    for entry in parse_freeze(&freeze)? {
+    check_no_removed_entries(root, &entries)?;
+    for entry in entries {
         let then = document_at(root, &entry.commit)?;
         let body = block(&then, &entry.id)
             .map_err(|e| format!("{e} at the recorded commit {}", entry.commit))?;
@@ -126,6 +131,88 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
         }
     }
     Ok(n)
+}
+
+fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String> {
+    let stdout = git(
+        root,
+        &["log", "--first-parent", "--format=%H", "--", FREEZE_FILE],
+    )?;
+    let log_text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
+    let mut commits: Vec<String> = log_text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if let Some(last) = commits.first().cloned() {
+        let parent_spec = format!("{last}~1");
+        if let Some(parent) = rev_parse_optional(root, &parent_spec)? {
+            if !commits.contains(&parent) {
+                commits.push(parent);
+            }
+        }
+    }
+    let current_map: std::collections::BTreeMap<&str, &Entry> =
+        current.iter().map(|e| (e.id.as_str(), e)).collect();
+    for commit in commits {
+        let Some(old_freeze) = freeze_at_optional(root, &commit)? else {
+            continue;
+        };
+        let old_entries =
+            parse_freeze(&old_freeze).map_err(|e| format!("{FREEZE_FILE} at {commit}: {e}"))?;
+        for old in old_entries {
+            let Some(now) = current_map.get(old.id.as_str()) else {
+                return Err(format!(
+                    "removed entry {}: recorded in {FREEZE_FILE} at {commit} and missing now",
+                    old.id
+                ));
+            };
+            if now.sha256 != old.sha256 || now.commit != old.commit {
+                return Err(format!(
+                    "changed entry {}: recorded in {FREEZE_FILE} at {commit} as {} at {}, now {} at {}",
+                    old.id, old.sha256, old.commit, now.sha256, now.commit
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rev_parse_optional(root: &Path, spec: &str) -> Result<Option<String>, String> {
+    let rev = format!("{spec}^{{commit}}");
+    let out = Command::new("git")
+        .arg("--no-pager")
+        .args(["rev-parse", "--verify", "--quiet", &rev])
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .map_err(|e| format!("git rev-parse {spec}: {e}"))?;
+    if !out.status.success() {
+        return Ok(None);
+    }
+    let sha = String::from_utf8(out.stdout)
+        .map_err(|e| format!("git rev-parse {spec}: {e}"))?
+        .trim()
+        .to_string();
+    check_commit(&sha)?;
+    Ok(Some(sha))
+}
+
+fn freeze_at_optional(root: &Path, commit: &str) -> Result<Option<String>, String> {
+    check_commit(commit)?;
+    let listed = git(root, &["ls-tree", "--name-only", commit, "--", FREEZE_FILE])?;
+    let listed = String::from_utf8(listed).map_err(|e| format!("git ls-tree {commit}: {e}"))?;
+    if listed.trim() != FREEZE_FILE {
+        return Ok(None);
+    }
+    let spec = format!("{commit}:{FREEZE_FILE}");
+    let bytes = git(root, &["show", &spec])?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))
 }
 
 pub fn parse_freeze(text: &str) -> Result<Vec<Entry>, String> {
@@ -166,14 +253,16 @@ fn parse_line(line: &str, n: usize) -> Result<Entry, String> {
     Entry::new(parts[0], parts[1], parts[2], parts[3]).map_err(|e| format!("line {n}: {e}"))
 }
 
-/// Append one id. Writes nothing when the block in the working tree is not
-/// the block at `HEAD`, or when the id is already recorded.
+/// Append one id. Writes nothing when the block does not state it is frozen,
+/// when the block in the working tree is not the block at `HEAD`, or when the
+/// id is already recorded.
 pub fn enter(root: &Path, id: &str, date: &str) -> Result<Entry, String> {
     check_id(id)?;
     check_date(date)?;
     let path = root.join(DOCUMENT);
     let now = read_string(&path)?;
     let body_now = block(&now, id)?;
+    require_frozen_marker(id, body_now)?;
     let commit = freeze_commit(root, id, body_now)?;
     let entry = Entry::new(id, &sha256_hex(body_now.as_bytes()), &commit, date)?;
     let freeze_path = root.join(FREEZE_FILE);
@@ -185,6 +274,33 @@ pub fn enter(root: &Path, id: &str, date: &str) -> Result<Entry, String> {
     let updated = append_entry(&existing, &entry)?;
     fs::write(&freeze_path, updated).map_err(|e| format!("{}: {e}", freeze_path.display()))?;
     Ok(entry)
+}
+
+fn require_frozen_marker(id: &str, body: &str) -> Result<(), String> {
+    let line = first_status_line(body, id)
+        .ok_or_else(|| format!("refuse to enter {id}: block is not frozen (empty block)"))?;
+    if line.starts_with("Status: **FROZEN") || line.starts_with("Frozen ") {
+        Ok(())
+    } else {
+        Err(format!(
+            "refuse to enter {id}: block is not frozen (first line is {line:?}, expected \"Status: **FROZEN\" or \"Frozen \")"
+        ))
+    }
+}
+
+fn first_status_line<'a>(body: &'a str, id: &str) -> Option<&'a str> {
+    let mut lines = body.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next()?;
+    let heading_prefix = format!("### {id}");
+    if first == heading_prefix
+        || first
+            .strip_prefix(&heading_prefix)
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+    {
+        lines.next()
+    } else {
+        Some(first)
+    }
 }
 
 fn append_entry(existing: &str, entry: &Entry) -> Result<String, String> {
