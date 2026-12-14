@@ -13,10 +13,12 @@
 [PASS] L2 octave (2:1) pump: rapidity lift per turn = pi e / 2: e=0.02: 0.03142 (pred 0.03142); e=0.05: 0.07853 (pred 0.07854); e=0.1: 0.15703 (pred 0.15708); det = 1 (area kept)
 [PASS] L2 threshold e = 2 gamma / w0 (= 0.10 here): e=0.08: multiplier 0.9691; e=0.12: multiplier 1.0319
 [PASS] L3 closed form of a_{w+1} = g a_w + c: g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)
-[PASS] L3 derived law against the coded mixture, w in [0,25]: best max |u_derived - u_code| = 0.0231 at ln g = 0.0228, c = 0.0545 (coded u spans 1.304); reported, not a pass criterion
+[PASS] L3 derived law against the coded mixture (fit residual, reported only): 5 turns: max |du| 0.0125 (3.6% of span), max relative 26%, ln g 0.0002, c 0.0870; 25 turns: max |du| 0.0231 (1.8% of span), max relative 31%, ln g 0.0228, c 0.0545; 100 turns: max |du| 0.0467 (1.0% of span), max relative 34%, ln g 0.0406, c 0.0240
 [PASS] W1 TPPE recurrence with the pinned constants: after 100 positions: w = 25.026 turns, u = 1.3553, rho = 0.5900; radius strictly increasing
 [PASS] W1 TPPE phases are locked 2:1 for the whole epoch: detuning D in [-0.050, +0.049], K = 0.16, |D| < K throughout; psi stays in [-0.282, +0.230] rad; step ratio fast/slow 1.982..2.020
-[PASS] W1 the same map in atlas units: coupling K = 0.16 against the gate at K = 1; drive Omega = D/2pi in [-0.0080, +0.0078], inside the 0/1 tongue of half-width K/2pi = 0.0255
+[PASS] W1 the same map as a circle map: coupling K = 0.16; drive D/2pi in [-0.0080, +0.0078], lock range half-width K/2pi = 0.0255
+[PASS] W1 the ratio hovers about 2:1 and the phase samples coarsely: ratio 2.620 at position 0, within 0.90% of 2 from position 15; fast step at position 99 = 1.912 rad (110 deg); undriven fast step reaches pi at position 173
+[PASS] W4 a rising radius keeps every position distinct at a locked ratio: 100 distinct radii over 100 positions (proof: u strictly increasing)
 [PASS] W2 golden rotation: at most 3 gap sizes, largest/smallest bounded: N = 2..1499: gap kinds <= 3, max ratio 2.6180 (proof: <= phi^2 = 2.6180)
 [PASS] W2 a 2:1 rotation closes: 64 steps of rotation number 1/2 visit 2 distinct points
 [PASS] W2 golden ratio is the hardest to approximate by fractions: min q^2|a-p/q|, 100<=q<5000: phi 0.4472, sqrt2 0.3536, e 0.1104, pi 0.0034 (proof: phi -> 1/sqrt5 = 0.4472)

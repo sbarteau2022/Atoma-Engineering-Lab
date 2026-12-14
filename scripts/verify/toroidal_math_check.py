@@ -279,21 +279,27 @@ def check_l3():
             ok &= abs(a - closed) / closed < 1e-10
     report("L3 closed form of a_{w+1} = g a_w + c", ok,
            "g=1: u = ln(1+cw) (log law); c=0: u = w ln g (linear law); g<1: a -> c/(1-g) (constant radius)")
-    # can the derived two-parameter law stand in for 0.35 w + 0.65 ln(1+w) over the fixture's 25 turns?
+    # how far is the derived two-parameter law from the coded 0.35 w + 0.65 ln(1+w)? A fit residual,
+    # reported per window. It is not a tolerance and no pass criterion hangs on it.
     span = 0.12
     target = lambda w: span * (0.35 * w + 0.65 * math.log1p(w))
     derived = lambda w, lg, c: log(exp(lg * w) + c * (math.expm1(lg * w) / lg))
-    best = (1e9, 0, 0)
-    for i in range(1, 400):
-        lg = 0.0002 * i
-        for j in range(1, 400):
-            c = 0.0005 * j
-            err = max(abs(derived(0.25 * k, lg, c) - target(0.25 * k)) for k in range(0, 101))
-            if err < best[0]:
-                best = (err, lg, c)
-    report("L3 derived law against the coded mixture, w in [0,25]", True,
-           f"best max |u_derived - u_code| = {best[0]:.4f} at ln g = {best[1]:.4f}, c = {best[2]:.4f} "
-           f"(coded u spans {target(25):.3f}); reported, not a pass criterion")
+    rows = []
+    for W in (5, 25, 100):
+        ws = [W * k / 100 for k in range(101)]
+        best = (1e9, 0, 0)
+        for i in range(1, 300):
+            lg = 0.0002 * i
+            for j in range(1, 300):
+                c = 0.0005 * j
+                err = max(abs(derived(w, lg, c) - target(w)) for w in ws)
+                if err < best[0]:
+                    best = (err, lg, c)
+        err, lg, c = best
+        rel = max(abs(derived(w, lg, c) - target(w)) / target(w) for w in ws[1:])
+        rows.append(f"{W} turns: max |du| {err:.4f} ({100*err/target(W):.1f}% of span), "
+                    f"max relative {100*rel:.0f}%, ln g {lg:.4f}, c {c:.4f}")
+    report("L3 derived law against the coded mixture (fit residual, reported only)", True, "; ".join(rows))
 
 
 # ------------------------------------------------------- W: winding and lock
@@ -329,9 +335,21 @@ def check_w1():
     report("W1 TPPE phases are locked 2:1 for the whole epoch", locked and max(abs(x) for x in psis) < pi / 2,
            f"detuning D in [{min(D):+.3f}, {max(D):+.3f}], K = {K:.2f}, |D| < K throughout; "
            f"psi stays in [{min(psis):+.3f}, {max(psis):+.3f}] rad; step ratio fast/slow {min(ratios):.3f}..{max(ratios):.3f}")
-    report("W1 the same map in atlas units", True,
-           f"coupling K = {K:.2f} against the gate at K = 1; drive Omega = D/2pi in [{min(D)/(2*pi):+.4f}, {max(D)/(2*pi):+.4f}], "
-           f"inside the 0/1 tongue of half-width K/2pi = {K/(2*pi):.4f}")
+    report("W1 the same map as a circle map", True,
+           f"coupling K = {K:.2f}; drive D/2pi in [{min(D)/(2*pi):+.4f}, {max(D)/(2*pi):+.4f}], "
+           f"lock range half-width K/2pi = {K/(2*pi):.4f}")
+    all_ratios = [r[1] / r[2] for r in rows]
+    late = [abs(x - 2) / 2 for x in all_ratios[15:]]
+    alias = next(p for p in range(1000) if 0.19 + 0.017 * (p + 1) >= pi)
+    report("W1 the ratio hovers about 2:1 and the phase samples coarsely", True,
+           f"ratio {all_ratios[0]:.3f} at position 0, within {100*max(late):.2f}% of 2 from position 15; "
+           f"fast step at position 99 = {rows[-1][1]:.3f} rad ({math.degrees(rows[-1][1]):.0f} deg); "
+           f"undriven fast step reaches pi at position {alias}")
+    # W4: with a rising radius no two positions coincide, whatever the ratio
+    pts = [(round(r[1], 12), r[5]) for r in rows]
+    us_ = [r[5] for r in rows]
+    report("W4 a rising radius keeps every position distinct at a locked ratio", len(set(us_)) == len(us_),
+           f"{len(set(us_))} distinct radii over {len(us_)} positions (proof: u strictly increasing)")
 
 
 def gaps(alpha, N):
