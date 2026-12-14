@@ -40,6 +40,9 @@ pub enum Refuse {
     Overflow,
 }
 
+/// A lift below this fraction of the amplitude is rounding, not a lift (2^-36).
+pub const RESOLUTION: f64 = 1.0 / 68_719_476_736.0;
+
 /// Surprise retired on a committed, checked outcome (L7, M-b, F-6).
 ///
 /// Uninhabited. The regulator does not emit this. There is no constructor.
@@ -60,6 +63,8 @@ pub struct Ledger {
     u: f64,
     prev_lift: Option<f64>,
     lift_ratio: Option<f64>,
+    /// The latest lift was below [`RESOLUTION`] of the amplitude.
+    flat: bool,
     /// Times the balance amplitude reached the threshold.
     crossings: u64,
     /// Restoration log-amplitude. Shifted by `U` at each crossing (F-8, X3).
@@ -111,6 +116,7 @@ impl Ledger {
             u,
             prev_lift: None,
             lift_ratio: None,
+            flat: false,
             crossings: 0,
             u_q,
             supplied_q: u_q,
@@ -133,25 +139,42 @@ impl Ledger {
         let mut u = next.ln();
         let mut a = next;
         let mut extra = 0u64;
-        while a >= self.threshold {
-            let shifted = u - self.octave;
-            // A shift that does not decrease `u` would not terminate.
-            if !shifted.is_finite() || shifted >= u {
-                return Err(Refuse::Octave);
+        if a >= self.threshold {
+            // The number of shifts in one division, not one loop turn each:
+            // a small U under a large gain would otherwise walk for seconds.
+            let whole = ((u - self.threshold.ln()) / self.octave).floor();
+            if !whole.is_finite() || !(0.0..9.0e15).contains(&whole) {
+                return Err(Refuse::Overflow);
             }
-            u = shifted;
-            extra = extra.checked_add(1).ok_or(Refuse::Overflow)?;
+            extra = whole as u64;
+            u -= whole * self.octave;
             a = u.exp();
+            // Rounding leaves at most a few shifts either side of the division.
+            let mut guard = 0u8;
+            while a >= self.threshold {
+                let shifted = u - self.octave;
+                guard += 1;
+                if !shifted.is_finite() || shifted >= u || guard > 4 {
+                    return Err(Refuse::Octave);
+                }
+                u = shifted;
+                extra = extra.checked_add(1).ok_or(Refuse::Overflow)?;
+                a = u.exp();
+            }
             if !a.is_finite() || a <= 0.0 {
                 return Err(Refuse::Amplitude);
             }
         }
         let d = next - a_prev;
-        if let Some(prev) = self.prev_lift {
-            if prev != 0.0 {
-                self.lift_ratio = Some(d / prev);
-            }
-        }
+        // A lift at the rounding floor of the amplitude carries no ratio. On a
+        // plateau the ratio of two such lifts reads 1, which is the reading of
+        // a sustained spiral (L6), so it is withheld and `flat` says why.
+        let resolved = |lift: f64| lift.abs() > RESOLUTION * a_prev.max(next);
+        self.flat = !resolved(d);
+        self.lift_ratio = match self.prev_lift {
+            Some(prev) if resolved(prev) && resolved(d) => Some(d / prev),
+            _ => None,
+        };
         self.prev_lift = Some(d);
         self.u = u;
         self.crossings = self.crossings.checked_add(extra).ok_or(Refuse::Overflow)?;
@@ -198,9 +221,17 @@ impl Ledger {
         self.u.exp()
     }
 
-    /// `d_{w+1} / d_w` from the balance, once two lifts exist (L6). Equals `G`.
+    /// `d_{w+1} / d_w` from the balance, once two resolved lifts exist (L6).
+    /// Equals `G`. `None` when either lift is below [`RESOLUTION`] of the
+    /// amplitude: read [`Self::flat`] then.
     pub fn lift_ratio(&self) -> Option<f64> {
         self.lift_ratio
+    }
+
+    /// The latest turn moved the amplitude by less than [`RESOLUTION`] of it.
+    /// This is the plateau (X-b), not a sustained spiral.
+    pub fn flat(&self) -> bool {
+        self.flat
     }
 
     /// The latest balance lift `a' − a`, before any shift.
@@ -386,6 +417,10 @@ mod tests {
             ledger.log_amplitude()
         );
         assert!((a - c / rho).abs() < 1e-9, "a = {a}");
+        // On the plateau the lifts are rounding. No ratio is offered, so the
+        // flat balance cannot read as a sustained spiral.
+        assert!(ledger.flat());
+        assert_eq!(ledger.lift_ratio(), None);
         assert!(a < start);
         assert!(ledger.log_amplitude() < u0);
         assert_eq!(ledger.crossings(), 0);
@@ -615,6 +650,23 @@ mod tests {
             );
             assert_eq!(crossed, fixed > threshold);
         }
+    }
+
+    /// A small shift under a large gain is one division, not a walk. The
+    /// count equals the shifts a loop would make.
+    #[test]
+    fn many_crossings_in_one_step_are_counted_without_a_walk() {
+        let mut ledger = open(0.0, 0.0, 1.0, 1e-6, 0.5);
+        ledger.step(2.0f64.powi(40)).unwrap();
+        let u = (0.5f64 * 2.0f64.powi(40)).ln();
+        let expect = (u / 1e-6).floor() as u64 + 1;
+        assert!(
+            ledger.crossings().abs_diff(expect) <= 1,
+            "{}",
+            ledger.crossings()
+        );
+        assert!(ledger.amplitude() < 1.0);
+        assert!(ledger.amplitude() >= (-2.0e-6f64).exp());
     }
 
     #[test]

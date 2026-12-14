@@ -12,7 +12,8 @@ use om_ir::regulator::Q32_31;
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refuse {
-    /// `n` was 0. The feature map is empty and K1 starts at 1.
+    /// `n` was 0 or above [`MAX_DEGREE`], or the state was built for another
+    /// kernel than the one passed.
     Degree,
     /// `ε` was not finite and strictly positive. K4 needs that for `Z > 0`.
     Floor,
@@ -27,6 +28,9 @@ pub enum Refuse {
     Overflow,
 }
 
+/// Largest degree accepted. K1 is checked to this degree and no further.
+pub const MAX_DEGREE: u32 = 32;
+
 /// The kernel parameters. Construct only with [`Kernel::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Kernel {
@@ -38,7 +42,7 @@ pub struct Kernel {
 impl Kernel {
     /// `n ≥ 1`, `ε > 0`, `ρ` in `[0, 1)`. Anything else is a refusal.
     pub fn new(n: u32, eps: f64, leak: f64) -> Result<Self, Refuse> {
-        if n == 0 {
+        if n == 0 || n > MAX_DEGREE {
             return Err(Refuse::Degree);
         }
         if !eps.is_finite() || eps <= 0.0 {
@@ -65,6 +69,7 @@ impl Kernel {
     pub fn start(self) -> Running {
         let width = 2 * self.n as usize + 1;
         Running {
+            kernel: self,
             n: self.n,
             z: vec![0.0; width],
             s: vec![0.0; width],
@@ -76,6 +81,7 @@ impl Kernel {
     pub fn start_q(self) -> RunningQ {
         let width = 2 * self.n as usize + 1;
         RunningQ {
+            kernel: self,
             n: self.n,
             z: vec![Q32_31::ZERO; width],
             s: vec![Q32_31::ZERO; width],
@@ -88,6 +94,7 @@ impl Kernel {
 /// f64 running state. Its length is fixed by the degree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Running {
+    kernel: Kernel,
     n: u32,
     z: Vec<f64>,
     s: Vec<f64>,
@@ -108,7 +115,7 @@ impl Running {
         phase: f64,
         value: f64,
     ) -> Result<(), Refuse> {
-        if kernel.n != self.n {
+        if kernel != self.kernel {
             return Err(Refuse::Degree);
         }
         if !weight.is_finite() || weight < 0.0 || !phase.is_finite() || !value.is_finite() {
@@ -135,7 +142,7 @@ impl Running {
 
     /// Normalised readout at `phase`. `None` is not used: an empty state is [`Refuse::Empty`].
     pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
-        if kernel.n != self.n {
+        if kernel != self.kernel {
             return Err(Refuse::Degree);
         }
         if !phase.is_finite() {
@@ -158,6 +165,7 @@ impl Running {
 /// The same recurrence in Q32.31, using [`om_fixed`] `sin` and `cos`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunningQ {
+    kernel: Kernel,
     n: u32,
     z: Vec<Q32_31>,
     s: Vec<Q32_31>,
@@ -179,7 +187,7 @@ impl RunningQ {
         phase: f64,
         value: f64,
     ) -> Result<(), Refuse> {
-        if kernel.n != self.n {
+        if kernel != self.kernel {
             return Err(Refuse::Degree);
         }
         if !weight.is_finite() || weight < 0.0 || !phase.is_finite() || !value.is_finite() {
@@ -206,7 +214,7 @@ impl RunningQ {
     }
 
     pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
-        if kernel.n != self.n {
+        if kernel != self.kernel {
             return Err(Refuse::Degree);
         }
         if !phase.is_finite() {
@@ -254,11 +262,12 @@ fn mul(a: Q32_31, b: Q32_31) -> Result<Q32_31, Refuse> {
 /// `C(n, k)` by the multiplicative formula. Exact for `n ≤ 64`.
 fn binom(n: u32, k: u32) -> u64 {
     let k = k.min(n - k);
-    let mut c = 1u64;
+    let mut c = 1u128;
     for i in 0..k {
-        c = c * (u64::from(n - i)) / u64::from(i + 1);
+        c = c * (u128::from(n - i)) / u128::from(i + 1);
     }
-    c
+    // C(64, 32) is below 2^61, so every value up to n = 64 fits.
+    c as u64
 }
 
 /// `c_0 .. c_n` of K1. `c_0 = C(2n,n) / 2^n`, `c_m = 2 C(2n, n−m) / 2^n`.
@@ -556,6 +565,65 @@ mod tests {
         assert_eq!(q, before);
         assert!(direct(2, 1e-3, &[], &[], &[]) == Err(Refuse::Empty));
         assert!(direct(2, 1e-3, &[0.1], &[], &[1.0]) == Err(Refuse::Input));
+    }
+
+    /// T5 at the phase reversal. There the normaliser is close to `ε W` and
+    /// the CORDIC error of each feature (2e-9) is divided by it, so the flat
+    /// `1e-8` of T5 does not hold. The bound that does is conditioned on `Z`:
+    /// `1.6e-8 · W · 2^n · (max|v| + |r|) / Z`. Both are printed.
+    #[test]
+    fn t5_q32_readout_at_the_reversal_is_bounded_by_its_conditioning() {
+        let eps = 1e-3;
+        for n in [1u32, 2, 4, 8] {
+            let k = Kernel::new(n, eps, 0.0).unwrap();
+            let (mut f, mut q) = (k.start(), k.start_q());
+            let mut phases = Vec::new();
+            let mut weights = Vec::new();
+            let mut values = Vec::new();
+            for t in 0..64 {
+                let phase = 0.01 * (t as f64 - 32.0);
+                let value = 0.2 * ((t % 11) as f64 - 5.0);
+                f.push(k, 0.5, phase, value).unwrap();
+                q.push(k, 0.5, phase, value).unwrap();
+                phases.push(phase);
+                weights.push(0.5);
+                values.push(value);
+            }
+            let at = std::f64::consts::PI;
+            let a = f.readout(k, at).unwrap();
+            let b = q.readout(k, at).unwrap();
+            phases.push(at);
+            weights.push(0.0);
+            values.push(0.0);
+            let (z, _) = direct(n, eps, &phases, &weights, &values).unwrap();
+            let bound = 1.6e-8 * 32.0 * f64::from(1u32 << n) * (1.0 + a.abs()) / z;
+            println!(
+                "T5 reversal n={n}: Z={z:.4e} |Q32.31 − f64| = {:.3e} (conditioned bound {bound:.3e})",
+                (a - b).abs()
+            );
+            assert!((a - b).abs() <= bound);
+            assert!(z > 0.0 && (-1.0..=1.0).contains(&b));
+        }
+    }
+
+    #[test]
+    fn degree_is_bounded_and_the_state_belongs_to_one_kernel() {
+        assert_eq!(Kernel::new(MAX_DEGREE + 1, 1e-3, 0.0), Err(Refuse::Degree));
+        let top = Kernel::new(MAX_DEGREE, 1e-3, 0.0).unwrap();
+        let c = coeffs(top.degree());
+        let total: f64 = c.iter().sum();
+        assert!((total / 2f64.powi(32) - 1.0).abs() < 1e-12, "sum {total}");
+        let a = Kernel::new(2, 1e-3, 0.0).unwrap();
+        let other_leak = Kernel::new(2, 1e-3, 0.5).unwrap();
+        let other_floor = Kernel::new(2, 1e-2, 0.0).unwrap();
+        let mut f = a.start();
+        let mut q = a.start_q();
+        f.push(a, 1.0, 0.1, 1.0).unwrap();
+        q.push(a, 1.0, 0.1, 1.0).unwrap();
+        assert_eq!(f.push(other_leak, 1.0, 0.1, 1.0), Err(Refuse::Degree));
+        assert_eq!(f.readout(other_floor, 0.1), Err(Refuse::Degree));
+        assert_eq!(q.push(other_leak, 1.0, 0.1, 1.0), Err(Refuse::Degree));
+        assert_eq!(q.readout(other_floor, 0.1), Err(Refuse::Degree));
     }
 
     #[test]

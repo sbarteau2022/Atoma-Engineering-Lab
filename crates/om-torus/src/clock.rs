@@ -166,7 +166,9 @@ impl Clock {
             return Err(Refuse::Unlocked);
         }
         let r = 1.0 - (self.coupling * self.coupling - self.detuning * self.detuning).sqrt();
-        if !r.is_finite() || r >= 1.0 {
+        // |r| < 1 is the contraction. Past √(K² − D²) = 2 the fixed point
+        // repels and the width below would be the root of a negative number.
+        if !r.is_finite() || r.abs() >= 1.0 {
             return Err(Refuse::Unlocked);
         }
         Ok(r)
@@ -1219,5 +1221,23 @@ mod tests {
         }
         assert_eq!(held.lock_slips(), 0);
         assert!(held.offset().abs() < 1e-6);
+        // Detuning above the coupling: there is no lock, and ψ runs. Every
+        // turn it runs through is an event. No fast step comes near π.
+        let free = Clock::new(0.2, 0.16, 0.2, 0.0).unwrap();
+        assert_eq!(free.contraction(), Err(Refuse::Unlocked));
+        let mut running = free.start();
+        let mut named = 0u64;
+        for _ in 0..2000 {
+            let ev = running.advance(free, 0.0).unwrap();
+            assert!(!ev.slipped());
+            named += u64::from(ev.lock_slipped());
+        }
+        assert_eq!(named, running.lock_slips());
+        assert_eq!(named, (running.offset() / TAU).round() as u64);
+        assert!(named >= 30, "named {named}");
+        // Coupling past the contracting range is not a lock either.
+        let stiff = Clock::new(0.2, 2.5, 0.0, 0.05).unwrap();
+        assert_eq!(stiff.contraction(), Err(Refuse::Unlocked));
+        assert_eq!(stiff.hover_width(), Err(Refuse::Unlocked));
     }
 }

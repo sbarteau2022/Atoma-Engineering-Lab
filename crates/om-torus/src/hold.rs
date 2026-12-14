@@ -94,16 +94,53 @@ impl Hold {
         self.theta
     }
 
+    /// A held fingerprint is [`Refuse::Duplicate`]. One that has leaked below
+    /// `θ` by the new record's step is not held: it is dropped and replaced.
     pub fn insert(&mut self, record: Record) -> Result<(), Refuse> {
-        if self
+        if let Some(idx) = self
             .records
             .iter()
-            .any(|held| held.fingerprint() == record.fingerprint())
+            .position(|held| held.fingerprint() == record.fingerprint())
         {
-            return Err(Refuse::Duplicate);
+            let held = self.records[idx];
+            let now = record.touched();
+            if now < held.touched() {
+                return Err(Refuse::Step {
+                    now,
+                    touched: held.touched(),
+                });
+            }
+            if self.leaked(held.amplitude(), now - held.touched()) >= self.theta {
+                return Err(Refuse::Duplicate);
+            }
+            self.records.remove(idx);
         }
         self.records.push(record);
         Ok(())
+    }
+
+    /// Records in the store, the forgotten ones not yet dropped included.
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Drop every record that is below `θ` at `now`. Returns how many.
+    pub fn sweep(&mut self, now: u64) -> usize {
+        let before = self.records.len();
+        let kept: Vec<Record> = self
+            .records
+            .iter()
+            .copied()
+            .filter(|r| {
+                now < r.touched() || self.leaked(r.amplitude(), now - r.touched()) >= self.theta
+            })
+            .collect();
+        self.records = kept;
+        before - self.records.len()
     }
 
     /// Amplitude at `now` after `a · (1 − ρ)^Δt`. `Ok(None)` is not held.
@@ -912,6 +949,31 @@ mod tests {
             .unwrap();
         assert_eq!(leaky.query(fp(1), version, u64::MAX).unwrap(), None);
         assert_eq!(leaky.query(fp(1), version, 0).unwrap(), None);
+    }
+
+    /// A record past its lifetime does not block its own fingerprint, under
+    /// the same predictor or a later one, and a sweep drops the forgotten.
+    #[test]
+    fn a_forgotten_record_does_not_block_its_fingerprint() {
+        let old = PredictorVersion(1);
+        let new = PredictorVersion(2);
+        let mut hold = Hold::new(0.05, 0.01).unwrap();
+        hold.insert(Record::new(fp(1), 1.0, old, 0).unwrap())
+            .unwrap();
+        hold.insert(Record::new(fp(2), 1.0, old, 0).unwrap())
+            .unwrap();
+        assert_eq!(
+            hold.insert(Record::new(fp(1), 1.0, new, 10).unwrap()),
+            Err(Refuse::Duplicate)
+        );
+        // ln(1/0.01)/-ln(0.95) is 89.8 steps.
+        hold.insert(Record::new(fp(1), 2.0, new, 200).unwrap())
+            .unwrap();
+        assert_eq!(hold.len(), 2);
+        assert_eq!(hold.query(fp(1), new, 200).unwrap(), Some(2.0));
+        assert_eq!(hold.sweep(200), 1);
+        assert_eq!(hold.len(), 1);
+        assert!(!hold.is_empty());
     }
 
     #[test]
