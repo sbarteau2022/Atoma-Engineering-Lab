@@ -46,5 +46,11 @@
 [PASS] P2 a recall that retires surprise extends the lifetime by s/(-ln(1-rho)): lifetime 90 steps, 104 after one recall worth 0.7 nats at step 20; predicted extension 13.65
 [PASS] P3 bounded free energy alone stalls the amplitude; decay needs rho > 0: budget 2.0 nats: with rho = 0 the amplitude stops at 7.3891 = e^budget and stays; with rho = 0.05 it falls to 2.5e-53
 [PASS] P4 only a scalar decay commutes with rotation; a non-scalar one reorders memories: commutator defect: scalar 5.6e-17, non-scalar 0.220; under the non-scalar decay norms 1.00 and 0.80 become 0.60 and 0.72
+[PASS] X1 the threshold rule is a bounded sawtooth, not the Fibonacci recursion: threshold rule: max 1.120, step ratios range 0.10 to 2.30 (no limit); A(n+1) = A(n) + A(n-1) reaches 4.1e+12 after 60 steps, so it cannot stay under Amax
+[PASS] X2 closest-return times of the golden rotation are the Fibonacci numbers: record returns below 2000 steps at n = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597]
+[PASS] X3 crossing as a shift of log-amplitude with the count kept loses nothing; a reset does: 5000 turns: carried residual 0.1578 + 713 crossings x 0.7 = 499.2578 against 499.2578 supplied; a reset to zero at each crossing has discarded 42.93 of residual in total
+[PASS] X4 under a leak the threshold is reached only if c/(1-G) > Amax: G = 0.9: c = 0.09 plateaus at 0.90 and never crosses; c = 0.11 (fixed point 1.10) crosses
+[PASS] X5 the lemniscate is the plane shadow of the 2:1 lock, and it is a periodic orbit: (cos t, 1/2 sin 2t) satisfies x^4 = x^2 - y^2 to 2.2e-16; the two passes through the crossing have fast-phase gap 0.0e+00 and slow-phase gap 3.1416 (pi); Bernoulli branches cross at 1.5708 rad; both curves repeat exactly after 2 pi
+[PASS] X6 absorption plus a uniform leak drops what the model has learned to predict and keeps what it cannot: recall every 10 steps worth 0.6 nats (break-even 0.513): absorbed item (recall gain x0.7 each time) gone at step 129; unabsorbed item still held after 20000 steps
 
 ALL CHECKS PASS

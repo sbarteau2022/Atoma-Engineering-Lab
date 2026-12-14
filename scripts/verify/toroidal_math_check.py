@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.5.
+"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.6.
 
 Provenance: written in this repository for section 3.7.1; the TPPE constants
 are read from PLE-Harness runtime/globalmind-runtime
@@ -693,10 +693,105 @@ def check_p():
            f"commutator defect: scalar {iso:.1e}, non-scalar {aniso:.3f}; under the non-scalar decay norms 1.00 and 0.80 become {nb:.2f} and {ns:.2f}")
 
 
+def check_x():
+    # 3.7.6 X1: the threshold rule of "The Driving Mechanism" (A' = A + eps below Amax, A' = A - Amax + delta at it)
+    # is first order and bounded; it does not produce A(n+1) = A(n) + A(n-1), which is unbounded
+    amax, delta, eps = 1.0, 0.1, 0.13
+    a, seq = 0.2, []
+    for _ in range(4000):
+        a = a - amax + delta if a >= amax else a + eps
+        seq.append(a)
+    ratios = [seq[i + 1] / seq[i] for i in range(3000, 3999)]
+    f0, f1 = 1.0, 1.0
+    for _ in range(60):
+        f0, f1 = f1, f0 + f1
+    report("X1 the threshold rule is a bounded sawtooth, not the Fibonacci recursion",
+           max(seq) < amax + eps and min(ratios) < 0.5 and max(ratios) > 1.1 and f1 > 1e12,
+           f"threshold rule: max {max(seq):.3f}, step ratios range {min(ratios):.2f} to {max(ratios):.2f} (no limit); "
+           f"A(n+1) = A(n) + A(n-1) reaches {f1:.1e} after 60 steps, so it cannot stay under Amax")
+    # X2: where Fibonacci numbers do follow from golden winding: the times of closest return
+    phi = (1 + sqrt(5)) / 2
+    best, rec = 1.0, []
+    for n in range(1, 2000):
+        d = abs(n * phi - round(n * phi))
+        if d < best:
+            best = d; rec.append(n)
+    fib = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597]
+    report("X2 closest-return times of the golden rotation are the Fibonacci numbers", rec == fib,
+           f"record returns below 2000 steps at n = {rec}")
+    # X3: on log-amplitude the crossing is a constant shift; with the crossing count kept nothing is lost
+    rng = random.Random(20261214 + 6)
+    U, u, k, total, u_reset, lost = 0.7, 0.0, 0, 0.0, 0.0, 0.0
+    for _ in range(5000):
+        g = rng.uniform(0.0, 0.2)
+        total += g
+        u += g; u_reset += g
+        if u >= U:
+            u -= U; k += 1
+        if u_reset >= U:
+            lost += u_reset - U; u_reset = 0.0
+    report("X3 crossing as a shift of log-amplitude with the count kept loses nothing; a reset does",
+           abs(u + k * U - total) < 1e-9 and 0 <= u < U and lost > 1.0,
+           f"5000 turns: carried residual {u:.4f} + {k} crossings x {U} = {u + k * U:.4f} against {total:.4f} supplied; "
+           f"a reset to zero at each crossing has discarded {lost:.2f} of residual in total")
+    # X4: with a leak the crossing is conditional: it happens iff the fixed point c/(1-G) exceeds the threshold
+    def crosses(G, c, amax=1.0):
+        a = 0.0
+        for _ in range(100000):
+            a = G * a + c
+            if a >= amax:
+                return True
+        return False
+    lo, hi = crosses(0.9, 0.09), crosses(0.9, 0.11)
+    report("X4 under a leak the threshold is reached only if c/(1-G) > Amax", (not lo) and hi,
+           f"G = 0.9: c = 0.09 plateaus at {0.09 / 0.1:.2f} and never crosses; c = 0.11 (fixed point {0.11 / 0.1:.2f}) crosses")
+    # X5: the figure-eight is the plane shadow of the 2:1 clock (Gerono's lemniscate); it is periodic;
+    # at the crossing the fast phase agrees and the slow phase differs by pi; Bernoulli's branches cross at pi/2
+    worst = 0.0
+    for i in range(1000):
+        t = 2 * pi * i / 1000
+        x, y = cos(t), 0.5 * sin(2 * t)
+        worst = max(worst, abs(x ** 4 - (x * x - y * y)))
+    t1, t2 = pi / 2, 3 * pi / 2
+    same_point = hypot(cos(t1) - cos(t2), 0.5 * sin(2 * t1) - 0.5 * sin(2 * t2))
+    fast_gap = abs(((2 * t2 - 2 * t1) + pi) % (2 * pi) - pi)
+    slow_gap = t2 - t1
+    def bern(t): return (cos(t) / (1 + sin(t) ** 2), cos(t) * sin(t) / (1 + sin(t) ** 2))
+    def vel(t, h=1e-6):
+        a_, b_ = bern(t - h), bern(t + h)
+        return ((b_[0] - a_[0]) / (2 * h), (b_[1] - a_[1]) / (2 * h))
+    v1, v2 = vel(t1), vel(t2)
+    ang = math.acos((v1[0] * v2[0] + v1[1] * v2[1]) / (hypot(*v1) * hypot(*v2)))
+    per = hypot(bern(0.3)[0] - bern(0.3 + 2 * pi)[0], bern(0.3)[1] - bern(0.3 + 2 * pi)[1])
+    report("X5 the lemniscate is the plane shadow of the 2:1 lock, and it is a periodic orbit",
+           worst < 1e-12 and same_point < 1e-12 and fast_gap < 1e-12 and abs(slow_gap - pi) < 1e-12
+           and abs(ang - pi / 2) < 1e-6 and per < 1e-12,
+           f"(cos t, 1/2 sin 2t) satisfies x^4 = x^2 - y^2 to {worst:.1e}; the two passes through the crossing have fast-phase gap "
+           f"{fast_gap:.1e} and slow-phase gap {slow_gap:.4f} (pi); Bernoulli branches cross at {ang:.4f} rad; both curves repeat exactly after 2 pi")
+    # X6: absorption plus the uniform leak: an item the model learns to predict stops being re-pumped and is
+    # dropped; one it cannot absorb persists, with no rule that tells them apart
+    rho, theta, s0 = 0.05, 0.01, 0.6
+    def life(absorb, steps=20000):
+        a, s = 1.0, s0
+        for n in range(1, steps + 1):
+            a *= (1 - rho)
+            if n % 10 == 0:          # recalled every 10 steps
+                a *= exp(s); s *= absorb
+            if a < theta:
+                return n
+        return None
+    dead, alive = life(0.7), life(1.0)
+    need = -10 * log(1 - rho)
+    report("X6 absorption plus a uniform leak drops what the model has learned to predict and keeps what it cannot",
+           dead is not None and alive is None and s0 > need,
+           f"recall every 10 steps worth {s0} nats (break-even {need:.3f}): absorbed item (recall gain x0.7 each time) gone at step {dead}; "
+           f"unabsorbed item still held after 20000 steps")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h(); check_p()
+    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h(); check_p(); check_x()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 
