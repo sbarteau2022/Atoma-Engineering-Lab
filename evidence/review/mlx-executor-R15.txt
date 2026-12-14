@@ -185,3 +185,25 @@ CACHEDIR.TAG. Reproduced and shown fixed on Linux with such a directory; not yet
 The four tests of the marker rule are removed with it, which is why the count is 1,131.
 The author counted 1,133 on the M1 where Linux gave 1,134 before this change; the one test that
 differs has not been identified.
+
+PART 4, 2026-12-14: what PR-MLX-2 asks to be closed before its first run
+Reviewer: the cloud side. Nothing was built here (macOS-only headers); this part is a reading.
+F1 CLOSED as merged in 90e3451. rt_paged_sdpa.cpp and .h hold no getenv and none of the three
+variable names (grep over native/ and crates/om-engine-sys, main 192d4a9: the only hits are the
+gate in native/rt/tests/run_paged_sdpa_tests.sh that fails the suite if one returns). The executor
+reaches the kernel through paged_sdpa_select (rt_mlx_model_executor.cpp 395 and 891), whose block
+count is a function of the device architecture string and the shape and of nothing else; the
+explicit count exists as paged_sdpa_select_with_blocks and is not used by the executor. So a
+receipt of a paged run binds everything that chose its kernel once it states the architecture
+string. OWED BY THE RUNNER: write that string into the run's text file.
+F2 and F7 were closed in part 3. F3 to F6 stay owed and do not change a logit.
+NOT CHECKED HERE: that the tree compiles and its MLX suites pass at the commit of the run. The
+M1 runs them at that commit before the run and commits their output with it.
+THE SCRIPTS OF PR-MLX-2 (author: the cloud side, so this is the author's record and no review):
+scripts/verify/pr_mlx2.py holds the formulas, the case file and the judge; the reference
+(sandbox/mlx-executor/parity/reference.py, mode mlx2) loads the formulas from it. Tests
+scripts/verify/test_pr_mlx2.py: each of gates 1 to 6 failing alone on constructed logits, gate 7
+changing the width only, seven refusals, and 20 faults planted in the judge's source, each of
+which changes an outcome. The reference mode itself has not run anywhere: the cloud holds no
+weights. Its review, with a dry run on the M1 that uses no logits of ours, is owed by the M1
+side before the run (the block requires it) and is recorded below this part when done.

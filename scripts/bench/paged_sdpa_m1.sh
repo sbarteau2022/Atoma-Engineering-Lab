@@ -102,12 +102,17 @@ record_env "BEFORE" > "$OUT_DIR/env.txt"
 record_env "AFTER" >> "$OUT_DIR/env.txt"
 
 # Post-sitting thermal gate: any CPU or GPU speed limit < 100 voids the sitting.
+# The rule is scripts/bench/therm_gate.sh. Output with no speed-limit line is
+# recorded and does not void (the block says so); an unreadable line stops here.
 THERM_AFTER=$(pmset -g therm)
-if echo "$THERM_AFTER" | grep -E "CPU_Speed_Limit|GPU_Speed_Limit" | awk -F= '{if ($2+0 < 100) exit 1}'; then
-    :
-else
-    echo "VOID SITTING: thermal throttling detected after sitting (speed limit < 100)" >&2
+THERM_RC=0
+printf '%s\n' "$THERM_AFTER" | scripts/bench/therm_gate.sh || THERM_RC=$?
+if [ "$THERM_RC" -eq 1 ]; then
+    echo "VOID SITTING: thermal throttling detected after sitting (speed limit < 100)" | tee "$OUT_DIR/VOID.txt" >&2
     exit 1
+elif [ "$THERM_RC" -ne 0 ]; then
+    echo "REFUSED: the thermal output could not be read (therm_gate exit $THERM_RC); the sitting is neither valid nor void until it is" | tee "$OUT_DIR/REFUSED.txt" >&2
+    exit 2
 fi
 
 python3 scripts/bench/paged_sdpa_summary.py "$OUT_DIR/raw_samples.csv" > "$OUT_DIR/summary.txt"
