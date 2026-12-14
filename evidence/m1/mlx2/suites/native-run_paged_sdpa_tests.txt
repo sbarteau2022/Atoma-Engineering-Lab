@@ -1,0 +1,110 @@
+Device arch: applegpu_g13g
+PASS test_refusals_by_name
+  [PASS] parity ctx=64 L=1 kind=1pass blocks=0 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  oracle parity ctx=64 L=1: mlx_bit_eq=YES cpu_f32_max_abs=1.5026e-05
+  [PASS] parity ctx=64 L=4 kind=1pass blocks=0 explicit_blocks=0 elems=8192 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=512 L=1 kind=1pass blocks=0 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=1 kind=2pass blocks=64 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  oracle parity ctx=4096 L=1: mlx_bit_eq=YES cpu_f32_max_abs=2.5861e-05
+  [PASS] parity ctx=4096 L=4 kind=2pass blocks=64 explicit_blocks=0 elems=8192 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=1 kind=2pass blocks=64 explicit_blocks=64 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=8192 L=1 kind=2pass blocks=64 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+PASS test_mlx_bitwise_and_cpu_oracle_parity
+  [PASS] row_invariance blocks=0 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=32 rows=32 diff_rows=0
+PASS test_row_invariance_bitwise (81 setups: M in {1,2,3,4,5,8,9,16,32}, rr in {1,2,4}, blocks in {default(0),32,64})
+=== Per-PSO Metal threadgroup limits (read from MLX Metal dispatch) ===
+  [PSO] kVec1p D=256 Hq=8 Hkv=2 L=8 (1024t)          -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=128 Hq=8 Hkv=2 L=8 B=64 (1024t)    -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=256 Hq=16 Hkv=2 L=4 B=64 (1024t)   -> MLX_METAL_LIMIT: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (704).
+  [PSO] kVec2p1 D=256 Hq=8 Hkv=2 L=8 B=64 (1024t)    -> MLX_METAL_LIMIT: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (704).
+  [PSO] kVec2p1 D=256 Hq=8 Hkv=2 L=5 B=64 (640t)     -> OK (req_threads=640)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=64 (1024t)    -> OK (req_threads=128)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=96 (1024t)    -> OK (req_threads=128)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=128 (1024t)   -> MLX_METAL_LIMIT: paged_sdpa: paged_sdpa_select_with_blocks: blocks > 96 exceeds base GPU kVec2p2 threadgroup limit at D=256 (arch=applegpu_g13g, D=256, blocks=128)
+  [PSO] kVec2p1Rows D=128 M=8 rr=1 B=64 sg=32        -> OK (req_threads=1024)
+  [PSO] kVec2p1Rows D=256 M=8 rr=1 B=64 sg=32        -> MLX_METAL_LIMIT: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (704).
+  [PSO] kVec2p1Rows D=256 M=16 rr=2 B=64 sg=32       -> MLX_METAL_LIMIT: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (576).
+  [PSO] kVec2p1Rows D=256 M=32 rr=4 B=64 sg=32       -> MLX_METAL_LIMIT: Thread group size (1024) is greater than  the maximum allowed threads per threadgroup (384).
+  [PSO] kVec2p1Rows D=256 M=32 rr=4 B=64 sg=8        -> OK (req_threads=256)
+ALL PAGED_SDPA TESTS PASSED
+exit=0

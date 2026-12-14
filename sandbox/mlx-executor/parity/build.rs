@@ -1,5 +1,8 @@
 //! The run path to MLX's library, which `om-engine-sys` found at build time
-//! and reports to its dependents.
+//! and reports to its dependents; and the one C++ file of this crate, which
+//! asks MLX for the GPU architecture string (PR-MLX-2's `arch` line).
+
+use std::path::PathBuf;
 
 fn main() {
     let lib = std::env::var("DEP_OM_RT_MLX_LIB").unwrap_or_else(|_| {
@@ -9,4 +12,24 @@ fn main() {
         )
     });
     println!("cargo:rustc-link-arg=-Wl,-rpath,{lib}");
+
+    // MLX's headers sit beside its library: <root>/lib and <root>/include.
+    let include = PathBuf::from(&lib)
+        .parent()
+        .map(|root| root.join("include"))
+        .filter(|dir| dir.join("mlx/mlx.h").is_file())
+        .unwrap_or_else(|| {
+            panic!("parity build: no include/mlx/mlx.h beside MLX's library (lib={lib})")
+        });
+    println!("cargo:rerun-if-changed=native/gpu_architecture.cpp");
+    cc::Build::new()
+        .cpp(true)
+        .std("c++20")
+        .flag("-isystem")
+        .flag(include.to_str().expect("the MLX include path is UTF-8"))
+        .warnings(true)
+        .extra_warnings(true)
+        .warnings_into_errors(true)
+        .file("native/gpu_architecture.cpp")
+        .compile("om_parity_gpu_architecture");
 }
