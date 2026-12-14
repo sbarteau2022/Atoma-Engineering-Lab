@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.4.
+"""Numeric checks for the derivations in ONE_MIND.md sections 3.7.1 to 3.7.5.
 
 Provenance: written in this repository for section 3.7.1; the TPPE constants
 are read from PLE-Harness runtime/globalmind-runtime
@@ -14,7 +14,7 @@ Usage: python3 scripts/verify/toroidal_math_check.py
 import math
 import random
 import sys
-from math import comb, cos, sin, pi, log, exp, tanh, sqrt
+from math import comb, cos, sin, pi, log, exp, tanh, sqrt, hypot
 
 FAILS = []
 
@@ -635,10 +635,68 @@ def check_h():
            + ", ".join(f"{o:.2f} rad {100 * v:+.1f}%" for o, v in rows))
 
 
+def check_p():
+    # 3.7.5 P1: a uniform leak plus a floor ranks by initial surprise with no ranking rule
+    rng = random.Random(20261214 + 5)
+    rho, theta = 0.05, 0.01
+    a0 = [exp(rng.uniform(-3.0, 3.0)) for _ in range(200)]
+    life, worst = [], 0.0
+    for a in a0:
+        x, n = a, 0
+        while x >= theta:
+            x *= (1 - rho); n += 1
+        life.append(n)
+        worst = max(worst, abs(n - log(a / theta) / -log(1 - rho)))
+    order_a = sorted(range(200), key=lambda i: a0[i])
+    inversions = sum(1 for i, j in zip(order_a, order_a[1:]) if life[i] > life[j])
+    report("P1 uniform leak with a floor: lifetime = ln(a0/floor)/(-ln(1-rho)), ordered by initial surprise",
+           worst <= 1.0 + 1e-9 and inversions == 0,
+           f"200 items, rho {rho}, floor {theta}: largest gap to the formula {worst:.3f} steps (rounding to a whole step), "
+           f"{inversions} order inversions; lifetimes {min(life)} to {max(life)} steps")
+    # P2: one recall that retires surprise s (gain e^s) extends the lifetime by s/(-ln(1-rho))
+    a, s_gain = 1.0, 0.7
+    def lifetime(pump_at):
+        x, n = a, 0
+        while x >= theta:
+            x *= (1 - rho); n += 1
+            if n == pump_at:
+                x *= exp(s_gain)
+        return n
+    base, pumped = lifetime(-1), lifetime(20)
+    pred = s_gain / -log(1 - rho)
+    report("P2 a recall that retires surprise extends the lifetime by s/(-ln(1-rho))", abs((pumped - base) - pred) <= 1.0,
+           f"lifetime {base} steps, {pumped} after one recall worth {s_gain} nats at step 20; predicted extension {pred:.2f}")
+    # P3: the bound alone gives a stall; decay needs the leak
+    budget = 2.0                       # total surprise that can be retired, F(start) - F(floor)
+    gains = [budget * 0.5 ** (t + 1) for t in range(400)]   # any sequence summing to the budget
+    x0 = x1 = 1.0
+    for gt in gains:
+        x0 = exp(gt) * x0              # rho = 0
+        x1 = (1 - rho) * exp(gt) * x1  # rho > 0
+    for _ in range(2000):
+        x1 *= (1 - rho)
+    report("P3 bounded free energy alone stalls the amplitude; decay needs rho > 0", abs(x0 - exp(budget)) < 1e-9 and x1 < 1e-30,
+           f"budget {budget} nats: with rho = 0 the amplitude stops at {x0:.4f} = e^budget and stays; with rho = {rho} it falls to {x1:.1e}")
+    # P4: a decay that treats every direction alike is a scalar; any other one prefers an axis and reorders
+    c, s_ = cos(0.7), sin(0.7)
+    def rot(v): return (c * v[0] - s_ * v[1], s_ * v[0] + c * v[1])
+    def dec(v, d): return (d[0] * v[0], d[1] * v[1])
+    v = (0.3, 1.1)
+    def defect(d):
+        p, q = dec(rot(v), d), rot(dec(v, d))
+        return hypot(p[0] - q[0], p[1] - q[1])
+    iso, aniso = defect((0.9, 0.9)), defect((0.9, 0.6))
+    big, small = (0.0, 1.0), (0.8, 0.0)          # |big| > |small|
+    nb = hypot(*dec(big, (0.9, 0.6))); ns = hypot(*dec(small, (0.9, 0.6)))
+    report("P4 only a scalar decay commutes with rotation; a non-scalar one reorders memories",
+           iso < 1e-12 and aniso > 0.05 and ns > nb,
+           f"commutator defect: scalar {iso:.1e}, non-scalar {aniso:.3f}; under the non-scalar decay norms 1.00 and 0.80 become {nb:.2f} and {ns:.2f}")
+
+
 def main():
     check_k1(); check_k2(); check_k3_k4(); check_k5(); check_k6()
     check_l1(); check_l2(); check_l3(); check_l6()
-    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h()
+    check_w1(); check_w2(); check_g(); check_d(); check_e(); check_t(); check_f(); check_h(); check_p()
     print(f"\n{'ALL CHECKS PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
     return 1 if FAILS else 0
 

@@ -42,5 +42,9 @@
 [PASS] F2 an uncoupled constant step cannot hold: phase error grows as sqrt(steps): sd after 100 steps 0.480 (proof 0.500), after 1600 steps 1.959 (proof 2.000); no stationary width exists
 [PASS] F3 with no surprise retired the lift is lost; holding it needs gain >= 1/(1 - rho): start 5.0, rho = 0.1, c = 0.02: after 400 turns a = 0.200000 (proof c/rho = 0.200000); break-even gain per turn 1.1111, i.e. 0.1054 nats retired per turn net of cost
 [PASS] H1 two-oscillator kernel is a valid weight only at the 2:1 lock: minimum unlocked -1.000, locked 2:1 +0.0e+00; with an offset mismatch the minimum as a share of the peak is 0.10 rad -0.8%, 0.25 rad -2.4%, 0.50 rad -5.5%, 1.00 rad -11.6%
+[PASS] P1 uniform leak with a floor: lifetime = ln(a0/floor)/(-ln(1-rho)), ordered by initial surprise: 200 items, rho 0.05, floor 0.01: largest gap to the formula 0.999 steps (rounding to a whole step), 0 order inversions; lifetimes 33 to 148 steps
+[PASS] P2 a recall that retires surprise extends the lifetime by s/(-ln(1-rho)): lifetime 90 steps, 104 after one recall worth 0.7 nats at step 20; predicted extension 13.65
+[PASS] P3 bounded free energy alone stalls the amplitude; decay needs rho > 0: budget 2.0 nats: with rho = 0 the amplitude stops at 7.3891 = e^budget and stays; with rho = 0.05 it falls to 2.5e-53
+[PASS] P4 only a scalar decay commutes with rotation; a non-scalar one reorders memories: commutator defect: scalar 5.6e-17, non-scalar 0.220; under the non-scalar decay norms 1.00 and 0.80 become 0.60 and 0.72
 
 ALL CHECKS PASS
