@@ -1,0 +1,18 @@
+P2-27 source test. 2026-12-14. Apple M1. --smoke only. Timings withheld by the binary.
+command: bench_m4_splitkv_vs_sdpa --smoke
+built from sandbox/metal4, MLX 0.32.5, -framework Metal -framework Foundation
+exit: 0
+----
+  [PASS] matmul2d(int4+E8M0) max_err=0.000000 max|ref|=62.7500 (gpu=ok | gpu[0]=6.2500 ref[0]=6.2500 | gpu[0,0]=6.2500 ref=6.2500)
+  [PASS] moe_postfix(int4+E8M0) max_err=0 rel_err=0 max|ref|=5.745 exact_f32_err=0.015645 (gpu=ok)
+  [PASS] splitkv C1 M=16 D=128 ctx=192 splits=3 max_ulp_vs_mimic=1.00 exact_rel=0.00193 max|ref|=4.77 mean_top1_p=0.240 (gpu=ok)
+  [PASS] splitkv C2 M=16 D=128 ctx=150 splits=3 max_ulp_vs_mimic=0.00 exact_rel=0.00313 max|ref|=4.6 mean_top1_p=0.290 (gpu=ok)
+  [PASS] splitkv C3 M=8 D=256 ctx=1 splits=1 max_ulp_vs_mimic=0.00 exact_rel=0 max|ref|=7 mean_top1_p=1.000 (gpu=ok)
+  [PASS] splitkv C4 M=8 D=256 ctx=4100 splits=65 max_ulp_vs_mimic=1.00 exact_rel=0.00313 max|ref|=2.26 mean_top1_p=0.089 (gpu=ok)
+  [PASS] splitkv C5 M=12 D=128 ctx=200 splits=4 max_ulp_vs_mimic=0.00 exact_rel=0.00224 max|ref|=4.03 mean_top1_p=0.186 (gpu=ok)
+  [PASS] splitkv C6 M=40 D=128 ctx=333 splits=6 max_ulp_vs_mimic=0.00 exact_rel=0.00268 max|ref|=5.45 mean_top1_p=0.240 (gpu=ok)
+  [PASS] splitkv C7 M=16 D=96 ctx=130 splits=3 max_ulp_vs_mimic=0.00 exact_rel=0.00209 max|ref|=6.92 mean_top1_p=0.350 (gpu=ok)
+  [PASS] gdn_chunkwise_nax max_err=5.3551e-09 rel_err=4.76e-07 max|ref|=0.0112524 all-zero_err=0.0112524 (gpu=ok)
+{"schema":"rt-m4-splitkv-throughput-v1","smoke":true,"Hq":16,"Hkv":2,"D":256,"chain":32}
+{"ctx":2048,"sanity":{"m4_vs_b0_rel":0.001923,"b1_vs_b0_maxdiff":0,"max_abs_b0":4.062,"valid":true}}
+{"ctx":2048,"smoke":"wiring ok: B0/B1/M4 single and chain32 executed; timings withheld"}

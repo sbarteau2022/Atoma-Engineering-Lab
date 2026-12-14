@@ -43,3 +43,28 @@ The shaders stay Metal 4.1. The host stays Objective-C++ because the pipeline ob
 ## 3. What was not done
 
 No rewrite of the reduce, no in-split accumulation, no full tile. No timing. I5 to I9 are open. The M5 Pro figures in the earlier audit stay INHERITED and are not compared with anything measured here, because nothing was measured here.
+
+## 4. I2 to I4 closed on the M1 (2026-12-14)
+
+### I2. Tests and dispositions
+
+Command: `bench_m4_splitkv_vs_sdpa --smoke`, built from `sandbox/metal4` against MLX 0.32.5 with Metal and Foundation. Exit 0. The binary printed `timings withheld`. Log: `evidence/intake/metal4/source_tests.txt`.
+
+PASS lines: `matmul2d(int4+E8M0)` max_err 0; `moe_postfix` max_err 0; splitkv cases C1 to C7, max_ulp_vs_mimic 0 or 1; `gdn_chunkwise_nax` max_err `5.3551e-09`. The smoke sanity line says `valid: true` at ctx 2048 and `wiring ok`. This is not PR-M4-1. No GB/s is claimed.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| F11 flags set after the first pipeline | S2 | Fix in I7, before a server calls the probe. `supported == 1` stays what R-015 already says it is. |
+| F12 a failed first probe is permanent; two threads can race the static | S2 | Fix in I7. The bench is one thread, so this intake does not block on it. |
+| F13 the bench return is milliseconds or a negative code | accept | It is not a GB/s. Callers must not read it as one. |
+| F14 the tile is 16 by 32; the asked shape is the call | accept | The grid arithmetic is the call shape, not one 16 by 64 tile. |
+| F15 the printed split-KV rate's unit is written in the bench | accept | It is not the return of `rt_metal4_bench_block_scaled_int4`. |
+| F16 the bench's context list and the battery override | accept | PR-M4-1 does not use 512, 131072, or `RT_BENCH_OWNER_OVERRIDE`. |
+
+### I3. Contract
+
+Inputs: the shapes each exported bench function takes (block_k, M, N, K, and the split-KV context). Outputs: a pipeline dispatch, or a negative code (`-1` unsupported, `-2` nil tensor, `-4` block_k not 32, `-5` submit failed). The smoke path also returns a correctness comparison against its own reference. Invariant of the smoke: the GPU value matches that reference inside the tolerance the binary prints. Failure: the negative code, or a smoke line that is not PASS. No persistence. `Metal4State` is process-global (F12). Nothing in this file is shared with `rt_paged_sdpa`.
+
+### I4. Language
+
+Unchanged from §2. Shaders stay Metal 4.1. Host stays Objective-C++ because the pipeline objects are Metal values this file does not hand out. Rust can call the C wrappers and cannot hold the pipeline. Moving the shaders to C++ would drop the Metal 4 tensor ops the file exists to call. Python is outside the model boundary.
