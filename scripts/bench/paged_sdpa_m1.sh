@@ -40,7 +40,7 @@ CXX="${CXX:-clang++}"
 "$CXX" -std=c++20 -O2 -Wall -Wextra -Werror \
     -Inative/rt -isystem "$MLX_ROOT/include" \
     native/rt/tests/bench_paged_sdpa.cpp native/rt/rt_paged_sdpa.cpp \
-    -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" \
+    -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -lobjc \
     -o "$BIN"
 
 if [ "$BUILD_ONLY" -eq 1 ]; then

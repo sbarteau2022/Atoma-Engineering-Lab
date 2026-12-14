@@ -213,8 +213,13 @@ void test_refusals_by_name(const std::string& arch) {
     check_unsup(rt::paged_sdpa_select_with_blocks("applegpu_g13g", 512, 8, 2, 1, 256, 64),
                 "1-pass vector kernel", "with_blocks on 1-pass shape");
 
-    check_unsup(rt::paged_sdpa_select_with_blocks("applegpu_g13g", 4096, 8, 2, 1, 256, 128),
-                "exceeds base GPU kVec2p2 threadgroup limit", "M1 blocks=128 at D=256 (P4)");
+    // Selection does not read the pipeline. blocks=128 at D=256 is a
+    // two-pass shape. The launch refuses it when the second stage's
+    // ordered reduction does not fit the compiled pipeline.
+    const auto sel128 =
+        rt::paged_sdpa_select_with_blocks(arch, 4096, 8, 2, 1, 256, 128);
+    expect_true(sel128.kind == rt::PagedSdpaSelect::kVector2Pass && sel128.blocks == 128,
+                "blocks=128 at D=256 is selected from the shape alone");
 
     const auto ok_sel = rt::paged_sdpa_select_with_blocks(arch, 4096, 8, 2, 1, 256, 64);
     expect_true(ok_sel.kind == rt::PagedSdpaSelect::kVector2Pass && ok_sel.blocks == 64,
@@ -254,6 +259,24 @@ void test_refusals_by_name(const std::string& arch) {
     mx::array nv4 = mx::zeros({2, 4, 256}, mx::bfloat16);
     mx::eval({q4, nk4, nv4});
     rt::PagedKvView kv_4k{&pool, &bt, 4096, 16, 2 * 16 * 2 * 256, 0};
+    {
+        const int page_floats = 2 * 16 * 2 * 256;
+        mx::array pool4k = mx::zeros({261, page_floats}, mx::bfloat16);
+        std::vector<uint32_t> host(256);
+        for (uint32_t i = 0; i < host.size(); ++i) host[i] = i;
+        mx::array bt4k(host.data(), {256}, mx::uint32);
+        mx::eval({pool4k, bt4k});
+        rt::PagedKvView kv_launch{&pool4k, &bt4k, 4096, 16,
+                                  static_cast<uint32_t>(page_floats), 0};
+        const auto launch128 =
+            rt::paged_sdpa_select_with_blocks(arch, 4097, 8, 2, 1, 256, 128);
+        expect_true(launch128.kind == rt::PagedSdpaSelect::kVector2Pass,
+                    "launch blocks=128 is still a two-pass selection");
+        expect_throws_containing(
+            [&]() { rt::paged_sdpa(q, nk, nv, kv_launch, 0.0625f, launch128); },
+            "exceeds base GPU kVec2p2 threadgroup limit",
+            "launch refuses blocks=128 at D=256");
+    }
 
     expect_throws_containing(
         [&]() { rt::paged_sdpa_rows(q4, nk4, nv4, kv_4k, 0.0625f, arch, {3, 4, 64}); },
@@ -536,21 +559,41 @@ void test_row_invariance_bitwise(const RealLayer3Tensors& t, const std::string& 
                 "{8,16,32} at 32 simdgroups; rr in {1,2,4}, blocks in {default(0),32,64})\n");
 }
 
-// gqa = 16 and four rows per simdgroup at D = 256 does not fit one group even
-// at a single row-slot. Heads are split across groups. Each row must still
-// match its one-row call.
-void test_gqa_head_split(const std::string& arch) {
-    const int Hq = 16, Hkv = 1, D = 256, M = 8, rr = 4;
+// gqa = 32 does not fit one group at D = 256: 32 lanes times 32 heads is
+// above the compiled pipeline maximum, so heads are split across groups.
+// Each row must still match its one-row call. K and V are one head of the
+// checkpoint. The 32 query heads are four rotations of the checkpoint's
+// eight query heads, so a wrong head index changes the output.
+void test_gqa_head_split(const RealLayer3Tensors& t, const std::string& arch) {
+    const int Hq = 32, Hkv = 1, D = t.D, M = 4, rr = 4;
     const uint32_t ctx = 4096, P = 16, slot_base = 0;
-    const float scale = 0.0625f;
-    auto shaped = [](int heads, int rows, int dim, float step) {
-        return mx::reshape(mx::astype(mx::arange(heads * rows * dim, mx::float32) * step, mx::bfloat16),
-                           {heads, rows, dim});
-    };
-    auto k_all = shaped(Hkv, static_cast<int>(ctx) + M, D, 0.001f);
-    auto v_all = shaped(Hkv, static_cast<int>(ctx) + M, D, -0.0015f);
-    auto q_all = shaped(Hq, static_cast<int>(ctx) + M, D, 0.0007f);
+    const float scale = t.scale;
+    const int tlen = static_cast<int>(ctx) + M;
+    auto k_all = mx::contiguous(mx::slice(t.k_all, {0, 0, 0}, {Hkv, tlen, D}));
+    auto v_all = mx::contiguous(mx::slice(t.v_all, {0, 0, 0}, {Hkv, tlen, D}));
+    std::vector<mx::array> parts;
+    for (int copy = 0; copy < 4; ++copy) {
+        std::vector<int32_t> ix(8);
+        for (int h = 0; h < 8; ++h) ix[static_cast<size_t>(h)] = (h + copy) % 8;
+        mx::array idx(ix.data(), {8}, mx::int32);
+        parts.push_back(mx::take(t.q_all, idx, 0));
+    }
+    auto q_all = mx::contiguous(mx::slice(mx::concatenate(parts, 0), {0, 0, 0}, {Hq, tlen, D}));
     mx::eval({k_all, v_all, q_all});
+    {
+        const auto qb = to_bf16_bits(q_all);
+        const bool q_differs =
+            std::memcmp(qb.data(), qb.data() + static_cast<size_t>(tlen) * D,
+                        static_cast<size_t>(D) * sizeof(uint16_t)) != 0;
+        expect_true(q_differs, "checkpoint query heads 0 and 1 differ");
+    }
+    {
+        const auto qb = to_bf16_bits(q_all);
+        const bool q_differs =
+            std::memcmp(qb.data(), qb.data() + static_cast<size_t>(tlen) * D,
+                        static_cast<size_t>(D) * sizeof(uint16_t)) != 0;
+        expect_true(q_differs, "checkpoint query heads 0 and 1 differ");
+    }
 
     auto k_ctx = mx::slice(k_all, {0, 0, 0}, {Hkv, static_cast<int>(ctx), D});
     auto v_ctx = mx::slice(v_all, {0, 0, 0}, {Hkv, static_cast<int>(ctx), D});
@@ -680,7 +723,7 @@ int main(int argc, char** argv) {
     const auto tensors = load_real_qwen35_layer3(argv[1], 8192 + 32);
     test_mlx_bitwise_and_cpu_oracle_parity(tensors, arch);
     test_row_invariance_bitwise(tensors, arch);
-    test_gqa_head_split(arch);
+    test_gqa_head_split(tensors, arch);
     report_metal_pso_limits(arch);
 
     if (g_failed != 0) {

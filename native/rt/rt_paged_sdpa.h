@@ -35,6 +35,14 @@ struct PagedSdpaSelect {
 // kind == kUnsupported with `refusal` naming the offending constraint.
 PagedSdpaSelect paged_sdpa_select(const std::string& arch, int N, int Hq, int Hkv, int L, int D);
 
+// `paged_sdpa_select` and `paged_sdpa_select_with_blocks` are functions of
+// the architecture string and the shape, and of the explicit block count
+// for the second. They do not read a pipeline. The thread maximum is not a
+// function of the architecture string: one chip compiles a different
+// maximum for each shader. The launch reads
+// `MTL::ComputePipelineState::maxTotalThreadsPerThreadgroup` and refuses
+// when the ordered reduction does not fit.
+//
 // Same shape validation as paged_sdpa_select, with an explicit typed `blocks`
 // count for the 2-pass vector kernel.
 // Requires `blocks > 0 && blocks % 32 == 0` (no silent rounding) and a shape

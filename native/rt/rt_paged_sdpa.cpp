@@ -35,6 +35,7 @@
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 
+#include "metal_cpp/Metal/MTLComputePipeline.hpp"
 #include "mlx/backend/common/custom_kernel.h"
 
 namespace MTL {
@@ -897,15 +898,14 @@ const char* mlx_metal_utils() {
 }
 
 unsigned long pso_thread_maximum(void* pso) {
-    using Send = unsigned long (*)(void*, void*);
-    using Sel = void* (*)(const char*);
-    static const Send send = reinterpret_cast<Send>(dlsym(RTLD_DEFAULT, "objc_msgSend"));
-    static const Sel sel = reinterpret_cast<Sel>(dlsym(RTLD_DEFAULT, "sel_registerName"));
-    if (send == nullptr || sel == nullptr || pso == nullptr) {
+    if (pso == nullptr) {
         throw std::runtime_error(
-            "paged_sdpa: MTLComputePipelineState::maxTotalThreadsPerThreadgroup is unavailable");
+            "paged_sdpa: MTL::ComputePipelineState::maxTotalThreadsPerThreadgroup is unavailable "
+            "(pipeline is null)");
     }
-    return send(pso, sel("maxTotalThreadsPerThreadgroup"));
+    // Public metal-cpp method. It is the pipeline's own maximum, not a
+    // number taken from the architecture string.
+    return static_cast<MTL::ComputePipelineState*>(pso)->maxTotalThreadsPerThreadgroup();
 }
 
 struct CoutCapture {
@@ -1074,17 +1074,8 @@ PagedSdpaSelect paged_sdpa_select_with_blocks(const std::string& arch, int N, in
                      std::to_string(N) + ", Hq=" + std::to_string(Hq) +
                      ", Hkv=" + std::to_string(Hkv) + ", blocks=" + std::to_string(blocks) + ")");
     }
-    // The second stage's reduction is a fixed simdgroup tree. Its thread count is the
-    // tree's width, and the limit is the compiled pipeline's, not a source constant.
-    try {
-        const int maximum = pass2_maximum(D, blocks);
-        if (kLanes * kPass2Simds > maximum) {
-            return unsup(pass2_order_refusal("paged_sdpa_select_with_blocks", D, blocks, maximum) +
-                         " (arch=" + arch + ")");
-        }
-    } catch (const std::exception& e) {
-        return unsup(std::string("paged_sdpa_select_with_blocks: ") + e.what());
-    }
+    // The pipeline maximum is not consulted here. The launch refuses a
+    // second stage whose ordered reduction does not fit.
     PagedSdpaSelect sel;
     sel.kind = PagedSdpaSelect::kVector2Pass;
     sel.blocks = blocks;
