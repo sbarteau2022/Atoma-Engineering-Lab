@@ -46,7 +46,7 @@ Every claim in this file carries one label.
 
 ### 0.3 How a preregistration is frozen inside a living file
 
-Each preregistration in §6 sits between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->` markers. Freezing means the owner approves, `om-freeze` (task P0-07) writes the SHA-256 of that block to `prereg/FREEZE.fbs.bin` with the commit id, and gate G-DOC-2 fails CI if a frozen block's bytes ever change. Corrections are dated amendments appended after the END marker. An old verdict is never edited. A broken measuring instrument is fixed only by a fresh preregistration committed before the next measurement.
+Each preregistration in §6 sits between `<!-- PREREG:<id>:BEGIN -->` and `<!-- PREREG:<id>:END -->` markers. Freezing means the owner approves, `om-freeze` (task P0-07, built as packet P7-04) appends the id, the SHA-256 of that block, the freeze commit and the date to `preregistrations.freeze` (the freeze commit is the commit that last changed the block's bytes), and gate G-DOC-2 fails CI if a frozen block's bytes ever change. Corrections are dated amendments appended after the END marker. An old verdict is never edited. A broken measuring instrument is fixed only by a fresh preregistration committed before the next measurement.
 
 ### 0.4 What "no synthetic code" means here
 
@@ -1710,7 +1710,7 @@ Written at the owner's request ("fix the packet batch and so i can assign and ge
 
 ### 8.6 Hole registry
 
-Every unbuilt capability that code can reach has a row here and a variant in `om_ir::HoleId`. G-HOLE (checker not built yet, P0-04) keeps the two equal.
+Every unbuilt capability that code can reach has a row here and a variant in `om_ir::HoleId`. G-HOLE (`om-freeze check holes`, packet P7-04) keeps the two equal.
 
 | Hole | Specified in | What is missing | Filled by |
 |---|---|---|---|
@@ -1722,6 +1722,7 @@ Every unbuilt capability that code can reach has a row here and a variant in `om
 | H-CALIB-01 | §3.4.4 | Working memory and step costs measured at attach. An activation with no stated working reserve answers this | Stage 2 of §3.4.4, after the engine link |
 | H-HARNESS-01 | §3.6 | No executor is attached to the harness engine, so no packet can run: every packet is reported, the receipt minted is Escalate, never Pass (G-HAR-1). Also what an MCP or model executor answers until one is built: executors today: a local process, and an MCP server over stdio pinned by file hash (since 2026-12-13). The agent loop (`om_harness::agent`: `run_loop`, `replay_loop`, a chained loop log, typed budgets, stops and faults) and the model edge (`om-harness-model`, an HTTP/1.1 client for an OpenAI-shaped endpoint) are built (v0.6.9) and shown only against our own protocol peer | A run against a real model server (ours, once the MLX executor serves); the judge registry; lanes and missions; the self-improvement ledger |
 | H-REGULATOR-01 | §3.6 | The drift estimator of Amendment A1.5, the only thing allowed to widen the admissible set. No available text gives its formula, its input or its threshold, so `DriftEstimator::estimate` refuses under this id and every decision receipt records a widening of zero | The owner's text for the estimator (with Q19), then PR-REG-1 on real telemetry |
+| H-LEDGER-01 | §3.7.4 | The feed from the regulator to the amplitude ledger. The regulator does not yet emit surprise retired per committed outcome, so `Ledger::from_regulator` refuses under this id and no stored amplitude is restored from regulator data | Packet P7-01 as reissued 2026-12-14 (lemma L7a: the regulator's own predictive, surprise retired in nats, gain `p'/p`) |
 
 ---
 

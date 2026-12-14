@@ -1,10 +1,12 @@
 //! Hash the bytes between a preregistration's markers and record the line.
 //!
-//! The commit on the line is the first commit that added the BEGIN marker.
-//! Entering is refused when the bytes between the markers at that commit are
-//! not the bytes in the working tree: a frozen block that has changed is not
-//! entered. The hash does not cover the markers. Text after END is an
-//! amendment and is not part of the block.
+//! The commit on the line is the freeze commit: the commit that last changed
+//! the bytes between the markers. A block written as a draft and frozen by a
+//! later commit is entered at that later commit. Entering is refused when the
+//! bytes in the working tree are not the bytes at `HEAD`: an uncommitted block
+//! has no freeze commit. The hash does not cover the markers. Text after END
+//! is an amendment and is not part of the block. A document that holds the
+//! markers of one id twice is refused.
 
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -55,6 +57,9 @@ pub fn block<'a>(doc: &'a str, id: &str) -> Result<&'a str, String> {
     let Some(end_at) = rest.find(&end) else {
         return Err(format!("missing block {id}"));
     };
+    if doc.matches(&begin).count() != 1 || doc.matches(&end).count() != 1 {
+        return Err(format!("repeated markers for block {id}"));
+    }
     Ok(&rest[..end_at])
 }
 
@@ -88,7 +93,7 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
 pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
     let entries = parse_freeze(freeze)?;
     for entry in &entries {
-        let body = block(doc, &entry.id).map_err(|_| format!("missing block {}", entry.id))?;
+        let body = block(doc, &entry.id)?;
         let got = sha256_hex(body.as_bytes());
         if got != entry.sha256 {
             return Err(format!(
@@ -145,23 +150,15 @@ fn parse_line(line: &str, n: usize) -> Result<Entry, String> {
     Entry::new(parts[0], parts[1], parts[2], parts[3]).map_err(|e| format!("line {n}: {e}"))
 }
 
-/// Append one id. Writes nothing when the block at its freeze commit differs
-/// from the working tree, or when the id is already recorded.
+/// Append one id. Writes nothing when the block in the working tree is not
+/// the block at `HEAD`, or when the id is already recorded.
 pub fn enter(root: &Path, id: &str, date: &str) -> Result<Entry, String> {
     check_id(id)?;
     check_date(date)?;
     let path = root.join(DOCUMENT);
     let now = read_string(&path)?;
     let body_now = block(&now, id)?;
-    let commit = introducing_commit(root, id)?;
-    let then = document_at(root, &commit)?;
-    let body_then = block(&then, id)
-        .map_err(|_| format!("refuse to enter {id}: the block is missing at {commit}"))?;
-    if body_now != body_then {
-        return Err(format!(
-            "refuse to enter {id}: the block at {commit} differs from the text now"
-        ));
-    }
+    let commit = freeze_commit(root, id, body_now)?;
     let entry = Entry::new(id, &sha256_hex(body_now.as_bytes()), &commit, date)?;
     let freeze_path = root.join(FREEZE_FILE);
     let existing = if freeze_path.is_file() {
@@ -187,6 +184,33 @@ fn append_entry(existing: &str, entry: &Entry) -> Result<String, String> {
     out.push_str(&entry.line());
     out.push('\n');
     Ok(out)
+}
+
+/// The commit that last changed the bytes of this block: the oldest commit in
+/// the unbroken run, back from `HEAD`, of commits to `ONE_MIND.md` whose block
+/// equals `body_now`. Refuses when the block at `HEAD` is not `body_now`.
+pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, String> {
+    check_id(id)?;
+    let head = String::from_utf8(git(root, &["rev-parse", "HEAD"])?)
+        .map_err(|e| format!("git rev-parse: {e}"))?;
+    let head = head.trim().to_string();
+    let at_head = document_at(root, &head)?;
+    if block(&at_head, id).ok() != Some(body_now) {
+        return Err(format!(
+            "refuse to enter {id}: the block at {head} differs from the text now"
+        ));
+    }
+    let stdout = git(root, &["log", "--format=%H", "--", DOCUMENT])?;
+    let text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
+    let mut found = None;
+    for commit in text.lines().map(str::trim) {
+        let then = document_at(root, commit)?;
+        if block(&then, id).ok() != Some(body_now) {
+            break;
+        }
+        found = Some(commit.to_string());
+    }
+    found.ok_or_else(|| format!("no commit of {DOCUMENT} holds the block {id} as it is now"))
 }
 
 /// Oldest commit that changed the number of times this id's BEGIN marker

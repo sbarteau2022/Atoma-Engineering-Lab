@@ -2,8 +2,8 @@
 //! `ONE_MIND.md` or `preregistrations.freeze`.
 
 use om_freeze::{
-    block, document_at, enter, find_root, introducing_commit, sha256_hex, verify_root, verify_text,
-    FREEZE_FILE,
+    block, document_at, enter, find_root, freeze_commit, introducing_commit, sha256_hex,
+    verify_root, verify_text, FREEZE_FILE,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,10 @@ fn the_pr_mlx_1_freeze_commit_is_the_one_that_added_the_block() {
     assert_eq!(
         block(&now, "PR-MLX-1").unwrap(),
         block(&then, "PR-MLX-1").unwrap()
+    );
+    assert_eq!(
+        freeze_commit(&root, "PR-MLX-1", block(&now, "PR-MLX-1").unwrap()).unwrap(),
+        commit
     );
 }
 
@@ -113,6 +117,58 @@ fn refuses_to_enter_a_block_whose_text_at_the_freeze_commit_differs() {
 }
 
 #[test]
+fn a_draft_frozen_by_a_later_commit_is_entered_at_the_later_commit() {
+    let tmp = Tmp::new("draft");
+    let draft = "<!-- PREREG:PR-X:BEGIN -->\ndraft\n<!-- PREREG:PR-X:END -->\n";
+    write_and_commit(tmp.path(), draft);
+    let first = introducing_commit(tmp.path(), "PR-X").unwrap();
+    let frozen = draft.replace("draft", "frozen");
+    commit_again(tmp.path(), &frozen, "freeze");
+    let after = format!("{frozen}\nAmendment outside the block.\n");
+    commit_again(tmp.path(), &after, "amend outside");
+    let entry = enter(tmp.path(), "PR-X", "2026-12-14").unwrap();
+    assert_ne!(entry.commit, first);
+    let then = document_at(tmp.path(), &entry.commit).unwrap();
+    assert_eq!(block(&then, "PR-X").unwrap(), "\nfrozen\n");
+    let parent = format!("{}~1", entry.commit);
+    let out = Command::new("git")
+        .args(["rev-parse", &parent])
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), first);
+    assert_eq!(entry.sha256, sha256_hex(b"\nfrozen\n"));
+}
+
+#[test]
+fn a_block_restored_to_earlier_text_is_entered_at_the_restoring_commit() {
+    let tmp = Tmp::new("restore");
+    let a = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
+    write_and_commit(tmp.path(), a);
+    let first = introducing_commit(tmp.path(), "PR-X").unwrap();
+    commit_again(tmp.path(), &a.replace("alpha", "beta"), "change");
+    commit_again(tmp.path(), a, "restore");
+    let commit = freeze_commit(tmp.path(), "PR-X", "\nalpha\n").unwrap();
+    assert_ne!(commit, first);
+}
+
+#[test]
+fn repeated_markers_for_one_id_are_refused() {
+    let one = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
+    let two = format!("{one}{}", one.replace("alpha", "beta"));
+    let err = block(&two, "PR-X").unwrap_err();
+    assert!(err.contains("repeated markers for block PR-X"), "{err}");
+    let freeze = format!(
+        "PR-X {} {} 2026-12-14\n",
+        sha256_hex(b"\nalpha\n"),
+        "c".repeat(64)
+    );
+    assert_eq!(verify_text(one, &freeze).unwrap(), 1);
+    let err = verify_text(&two, &freeze).unwrap_err();
+    assert!(err.contains("repeated markers"), "{err}");
+}
+
+#[test]
 fn a_matching_block_is_entered_at_the_introducing_commit() {
     let tmp = Tmp::new("enter");
     let doc = "<!-- PREREG:PR-X:BEGIN -->\nalpha\n<!-- PREREG:PR-X:END -->\n";
@@ -182,6 +238,22 @@ fn write_and_commit(dir: &Path, doc: &str) {
             "--no-verify",
             "-m",
             "add block",
+        ],
+    );
+}
+
+fn commit_again(dir: &Path, doc: &str, message: &str) {
+    fs::write(dir.join("ONE_MIND.md"), doc).unwrap();
+    git(dir, &["add", "ONE_MIND.md"]);
+    git(
+        dir,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--no-verify",
+            "-m",
+            message,
         ],
     );
 }
