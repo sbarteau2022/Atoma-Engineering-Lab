@@ -1,7 +1,7 @@
 //! The forward-pass decision in the run record: option classes, probe
-//! and model-facts refusals with their causes, prefill separation, real
-//! regulator consultation in Shadow, and the check that `verify_run` refuses
-//! each altered field.
+//! and model-facts refusals with their causes, prefill separation, the
+//! `H-KERNEL-01` status on `Registry::shipped()`, and the check that
+//! `verify_run` / `verify_run_with` refuses each altered field.
 
 mod common;
 use common::*;
@@ -12,16 +12,13 @@ use om_drive::run::{
     FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR,
 };
 use om_drive::{verify_run, DriveConfig};
-use om_intel::kernels::{needs, Entry, Need, Registry};
-use om_intel::{KernelClass, SubstrateClass};
+use om_intel::kernels::{needs, Machine, Registry};
+use om_intel::resolve::Purpose;
+use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal};
 use om_ir::core::{Fact, Phase};
 use om_ir::harness::Digest32;
-use om_ir::kernel::{
-    ContextSpan, Device, Family, KernelVariant, Operation, RowInvariance, RowSpan, WeightAccept,
-};
-use om_ir::model::{Dtype, WeightFormat};
-use om_ir::regulator::{DecisionPoint, EventBody, Mode, PlanAction};
-use om_ir::substrate::{Arch, Backend, Os};
+use om_ir::model::Dtype;
+use om_ir::regulator::{Mode, PlanAction};
 use om_ir::{HoleId, OmError};
 use om_sched::record::InputEvent;
 use std::fs;
@@ -69,135 +66,12 @@ fn expected_shipped_hole() -> Option<HoleId> {
     }
 }
 
-const LINUX_X86_64: SubstrateClass = SubstrateClass {
-    os: Os::Linux,
-    arch: Arch::X86_64,
-};
-const MACOS_ARM64: SubstrateClass = SubstrateClass {
-    os: Os::Macos,
-    arch: Arch::Arm64,
-};
-const TEST_PARITY: &str = "none: test-only kernel entry in om-drive/tests/forward.rs";
-const TEST_ROW_INV: &str = "none: test-only row-invariance claim in om-drive/tests/forward.rs";
-const MATRICES: &[Operation] = &[
-    Operation::Embed,
-    Operation::Linear,
-    Operation::MoeRoute,
-    Operation::MoeExperts,
-    Operation::Head,
-];
-
-const fn test_entry(
-    variant: KernelVariant,
-    family: Family,
-    operations: &'static [Operation],
-    phases: &'static [Phase],
-    rows: RowSpan,
-    weights: WeightAccept,
-) -> Entry {
-    Entry {
-        variant,
-        family,
-        class: KernelClass::Oracle,
-        backend: Backend::Reference,
-        device: Device::Cpu,
-        operations,
-        phases,
-        rows,
-        context: ContextSpan::ANY,
-        weights,
-        elements: &[Dtype::F32],
-        row_invariance: RowInvariance::Proven {
-            evidence: TEST_ROW_INV,
-        },
-        certified: &[(LINUX_X86_64, TEST_PARITY), (MACOS_ARM64, TEST_PARITY)],
-        costs: &[],
-    }
-}
-
-// Covers verify up to 4 rows (for a single decode sequence: default + drafts 1..=3 = 4 options).
-const VERIFY_4_ENTRIES: &[Entry] = &[
-    test_entry(
-        KernelVariant::ReferenceAttention,
-        Family::Own,
-        &[
-            Operation::Position,
-            Operation::AttentionPaged,
-            Operation::AttentionSliding,
-            Operation::GatedDeltaUpdate,
-            Operation::Mamba2Update,
-        ],
-        Phase::ALL,
-        RowSpan::ANY,
-        WeightAccept::ReadsNone,
-    ),
-    test_entry(
-        KernelVariant::ReferenceAttention,
-        Family::Own,
-        &[Operation::Norm],
-        Phase::ALL,
-        RowSpan::ANY,
-        WeightAccept::Dense(&[Dtype::F32]),
-    ),
-    test_entry(
-        KernelVariant::ReferenceAttention,
-        Family::Own,
-        MATRICES,
-        &[Phase::PrefillChunk, Phase::Decode],
-        RowSpan::ANY,
-        WeightAccept::Dense(&[Dtype::F32]),
-    ),
-    test_entry(
-        KernelVariant::ReferencePosition,
-        Family::EqualTo {
-            variant: KernelVariant::ReferenceAttention,
-            evidence: TEST_ROW_INV,
-        },
-        MATRICES,
-        &[Phase::Verify],
-        RowSpan { min: 1, max: 4 },
-        WeightAccept::Dense(&[Dtype::F32]),
-    ),
-];
-
-// Covers verify up to 32 rows (for a single decode sequence: default + drafts 1..=16 = 17 options).
-const VERIFY_32_ENTRIES: &[Entry] = &[
-    VERIFY_4_ENTRIES[0],
-    VERIFY_4_ENTRIES[1],
-    VERIFY_4_ENTRIES[2],
-    test_entry(
-        KernelVariant::ReferencePosition,
-        Family::EqualTo {
-            variant: KernelVariant::ReferenceAttention,
-            evidence: TEST_ROW_INV,
-        },
-        MATRICES,
-        &[Phase::Verify],
-        RowSpan { min: 1, max: 32 },
-        WeightAccept::Dense(&[Dtype::F32]),
-    ),
-];
-
-fn test_needs_for(f: &Fixture) -> Vec<Need> {
-    let mut model = f.spec.model.facts();
-    model.numerics.weights = Fact::Known(WeightFormat::Dense(Dtype::F32));
-    let mut all = needs(&model).unwrap();
-    for n in &mut all {
-        if n.operation == Operation::Norm {
-            n.weights = Fact::Known(WeightFormat::Dense(Dtype::F32));
-        }
-    }
-    all
-}
-
-fn env_with_entries(f: &Fixture, entries: &'static [Entry]) -> ForwardEnv {
-    ForwardEnv {
-        registry: Registry::new(entries).unwrap(),
-        substrate: om_engine_sys::describe(),
-        // Platform reported no device ("none"), distinct from H-ACCEL-01 ("not looked").
-        accelerator: Ok(None),
-        needs: Some(Ok(test_needs_for(f))),
-    }
+fn shipped_env_no_accel() -> ForwardEnv {
+    let mut env = ForwardEnv::shipped().expect("shipped ForwardEnv");
+    // Platform reported no device ("none"), distinct from H-ACCEL-01 ("not looked"),
+    // so enumeration reaches `needs` and `speculation_options` on `Registry::shipped()`.
+    env.accelerator = Ok(None);
+    env
 }
 
 fn run_env(
@@ -357,56 +231,24 @@ fn seventeen_options_are_classified_and_recorded_as_too_many_to_ask() {
         .to_string();
     assert!(err.contains("acting"), "{err}");
 
-    // Whole driver run with a registry covering 1..=32 verify rows: the
-    // enumerator produces 17 options (16 drafts + default) on decode steps.
-    let f = Fixture::new(false);
-    let env = env_with_entries(&f, VERIFY_32_ENTRIES);
-    // max_new=4: final prefill emits token 1, then 3 decode steps emit tokens 2..=4.
-    let reqs = vec![request(1, prompt(1, 6), 4)];
-    let mut shape = Shape::small();
-    shape.max_running = 1;
-    shape.max_seqs_per_step = 1;
-    let (_dir, run) = run_env(&f, shape, Mode::Shadow, "forward-17", reqs.clone(), &env);
-    let log = log_of_dir(&run.record.dir, run.record.manifest.heads.forward);
-    let recs = log.records();
-    let too_many: Vec<&ForwardRecord> = recs
-        .iter()
-        .filter(|r| r.class == ForwardRecordClass::TooManyToAsk)
-        .collect();
-    assert_eq!(too_many.len(), 3, "3 decode steps: {recs:?}");
-    for r in too_many {
-        assert!(r.enumerated);
-        assert_eq!(r.option_count, 17);
-        assert_eq!(r.option_digest, digest);
-        assert!(r.regulator_answer.is_none());
-        assert!(r.taken_answer.is_none());
-        assert!(r.hole.is_none());
-        assert!(r.cause.is_none());
-    }
-    // No Speculation decision reached the regulator because 17 > MAX_OPTIONS.
-    let l = read_logs(&run.record);
-    assert!(
-        !l.regulator
-            .receipts()
-            .iter()
-            .any(|r| matches!(&r.body().event, EventBody::Decide(b) if b.decision().point() == DecisionPoint::Speculation)),
-        "17 options cannot fit Decision"
-    );
-    verify_run_with(&run.record.dir, run.record.digest, &f.spec, &env).unwrap();
-
-    // Acting in the 17-option run is refused before the engine runs.
-    let acting_dir = Dir::new("forward-17-acting");
-    let err = run_with_env(
-        drive_config(&f, shape, Mode::Acting),
-        &f.spec,
-        f.identity.clone(),
-        reqs,
-        &env,
-        &acting_dir.file("run"),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(err.contains("acting"), "{err}");
+    // The log format preserves TooManyToAsk with its count and digest and
+    // absent answers / hole / cause (policy::tests covers speculation_choice
+    // directly with a live Regulator).
+    let rec = ForwardRecord {
+        plan_id: 1,
+        seq_id: 1,
+        class: ForwardRecordClass::TooManyToAsk,
+        enumerated: true,
+        option_count: count,
+        option_digest: digest,
+        regulator_answer: None,
+        taken_answer: None,
+        hole: None,
+        cause: None,
+    };
+    let log = ForwardLog::from_records(Mode::Shadow, vec![rec.clone()]);
+    let decoded = ForwardLog::decode_verified(&log.encode(), log.head()).unwrap();
+    assert_eq!(decoded.records(), vec![rec]);
 }
 
 #[test]
@@ -414,7 +256,12 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
     let f = Fixture::new(false);
     // max_new=3: 1 prefill step (emits token 1) + 2 decode steps.
     let reqs = vec![request(1, prompt(1, 5), 3)];
-    let base = env_with_entries(&f, VERIFY_4_ENTRIES);
+    let base = shipped_env_no_accel();
+    assert!(
+        base.substrate.is_ok(),
+        "describe() must succeed to isolate downstream failures: {:?}",
+        base.substrate
+    );
 
     // 1. Failure of `describe` goes into the record with its cause.
     let mut bad_sub = base.clone();
@@ -485,12 +332,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
         model: inputs_no_dtype.model.clone(),
         kv_dtype: Dtype::F32,
     };
-    let env_derive_needs = ForwardEnv {
-        registry: Registry::new(VERIFY_4_ENTRIES).unwrap(),
-        substrate: om_engine_sys::describe(),
-        accelerator: Ok(None),
-        needs: None,
-    };
+    let env_derive_needs = shipped_env_no_accel();
     let run_dir = Dir::new("forward-no-dtype-run");
     let r3 = run_with_env(
         DriveConfig {
@@ -548,7 +390,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
     .unwrap();
 
     // 4. Needs failure (PositionNotStated -> H-DISCOVER-01) goes into the record with its cause.
-    let mut bad_needs = base;
+    let mut bad_needs = base.clone();
     let mut unstated_model = f.spec.model.facts();
     unstated_model.layers[0].position = Fact::Unknown;
     let needs_err = needs(&unstated_model).unwrap_err();
@@ -558,7 +400,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
         Shape::small(),
         Mode::Shadow,
         "forward-bad-needs",
-        reqs,
+        reqs.clone(),
         &bad_needs,
     );
     let recs4 = log_of_dir(&r4.record.dir, r4.record.manifest.heads.forward).records();
@@ -577,6 +419,33 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
         );
     }
     verify_run_with(&r4.record.dir, r4.record.digest, &f.spec, &bad_needs).unwrap();
+
+    // 5. With probes Ok and Registry::shipped(), speculation_options refuses
+    // with H-KERNEL-01 and its real cause.
+    let (_d5, r5) = run_env(
+        &f,
+        Shape::small(),
+        Mode::Shadow,
+        "forward-shipped-kernel01",
+        reqs,
+        &base,
+    );
+    let recs5 = log_of_dir(&r5.record.dir, r5.record.manifest.heads.forward).records();
+    let dec5: Vec<_> = recs5
+        .iter()
+        .filter(|r| r.class == ForwardRecordClass::Refused)
+        .collect();
+    assert_eq!(dec5.len(), 2);
+    for r in dec5 {
+        assert_eq!(r.hole, Some(HoleId::Kernel01));
+        assert!(
+            r.cause
+                .as_deref()
+                .is_some_and(|c| c.contains("H-KERNEL-01")),
+            "{r:?}"
+        );
+    }
+    verify_run_with(&r5.record.dir, r5.record.digest, &f.spec, &base).unwrap();
 }
 
 #[test]
@@ -584,10 +453,10 @@ fn prefill_steps_are_not_enumerated_as_decode_steps() {
     // Prompt of 9 tokens with prefill_chunk = 8 yields two prefill chunks
     // (8 tokens, then 1 token, which emits token 1) followed by 2 decode
     // steps (max_new = 3). Even the 1-token final prefill chunk must NOT be
-    // enumerated as a decode step, even when the registry covers
-    // speculation options.
+    // enumerated as a decode step; decode steps reach the enumerator and
+    // record H-KERNEL-01 on Registry::shipped().
     let f = Fixture::new(false);
-    let env = env_with_entries(&f, VERIFY_4_ENTRIES);
+    let env = shipped_env_no_accel();
     let reqs = vec![request(1, prompt(7, 9), 3)];
     let (_dir, run) = run_env(
         &f,
@@ -630,17 +499,59 @@ fn prefill_steps_are_not_enumerated_as_decode_steps() {
         assert!(r.cause.is_none(), "{r:?}");
     }
     for r in &recs[2..] {
-        assert_eq!(r.class, ForwardRecordClass::Ask, "{r:?}");
-        assert!(r.enumerated, "{r:?}");
-        assert_eq!(r.option_count, 4, "{r:?}");
+        assert_eq!(r.class, ForwardRecordClass::Refused, "{r:?}");
+        assert!(!r.enumerated, "{r:?}");
+        assert_eq!(r.hole, Some(HoleId::Kernel01), "{r:?}");
+        assert!(
+            r.cause
+                .as_deref()
+                .is_some_and(|c| c.contains("H-KERNEL-01")),
+            "{r:?}"
+        );
     }
     verify_run_with(&run.record.dir, run.record.digest, &f.spec, &env).unwrap();
 }
 
 #[test]
-fn regulator_is_consulted_on_multiple_options_and_off_equals_shadow_bit_for_bit() {
+fn shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit() {
+    // 1. Directly query Registry::shipped() (the real registered kernels in
+    // native/): no registered kernel covers Phase::Verify or all model
+    // operations today (H-KERNEL-01), so speculation_options cannot offer >= 2
+    // verify options and a full driver run reaching multi-option regulator
+    // consultation is blocked on H-KERNEL-01 rather than faked.
     let f = Fixture::new(false);
-    let env = env_with_entries(&f, VERIFY_4_ENTRIES);
+    let registry = Registry::shipped().unwrap();
+    let substrate = om_engine_sys::describe().unwrap();
+    let model_needs = needs(&f.spec.model.facts()).unwrap();
+    let candidates: Vec<Candidate> = (1..=16u8)
+        .map(|draft_len| Candidate {
+            draft_len,
+            lanes: 0,
+        })
+        .collect();
+    let err = speculation_options(
+        &registry,
+        &Machine {
+            substrate: &substrate,
+            accelerator: None,
+        },
+        &model_needs,
+        &Pass {
+            purpose: Purpose::Verify,
+            context_tokens: 10,
+            other_rows: 0,
+            other_context_tokens: 0,
+        },
+        &candidates,
+    )
+    .unwrap_err();
+    assert!(matches!(err, Refusal::CannotStep(_)), "{err:?}");
+    assert_eq!(err.hole(), Some(HoleId::Kernel01), "{err}");
+
+    // 2. Through a full multi-request driver run on Registry::shipped(),
+    // Off and Shadow produce the exact same executed plans, decision logs,
+    // engine answers, and completions bit for bit, and replay cleanly.
+    let env = shipped_env_no_accel();
     let reqs = vec![
         request(1, prompt(11, 10), 4),
         request(2, prompt(22, 6), 3),
@@ -650,7 +561,7 @@ fn regulator_is_consulted_on_multiple_options_and_off_equals_shadow_bit_for_bit(
         &f,
         Shape::small(),
         Mode::Off,
-        "forward-consult-off",
+        "forward-shipped-off",
         reqs.clone(),
         &env,
     );
@@ -658,14 +569,11 @@ fn regulator_is_consulted_on_multiple_options_and_off_equals_shadow_bit_for_bit(
         &f,
         Shape::small(),
         Mode::Shadow,
-        "forward-consult-shadow",
-        reqs.clone(),
+        "forward-shipped-shadow",
+        reqs,
         &env,
     );
 
-    // Off and Shadow execute the exact same plans bit for bit, write the exact
-    // same scheduler decision log, and get the exact same engine tokens and
-    // receipts (StepResult::encode_ns is wall-clock timing outside G-DET).
     assert!(!off.executed_plans.is_empty());
     assert_eq!(off.executed_plans, shadow.executed_plans);
     assert_eq!(
@@ -691,73 +599,22 @@ fn regulator_is_consulted_on_multiple_options_and_off_equals_shadow_bit_for_bit(
     );
     assert_eq!(off.completions, shadow.completions);
 
-    // Off writes no forward decisions.
     let off_log = log_of_dir(&off.record.dir, off.record.manifest.heads.forward);
     assert_eq!(off_log.mode(), Mode::Off);
     assert!(off_log.is_empty());
 
-    // Shadow really consults the regulator on >= 2 options for every decode step.
     let sh_log = log_of_dir(&shadow.record.dir, shadow.record.manifest.heads.forward);
     assert_eq!(sh_log.mode(), Mode::Shadow);
-    let asks: Vec<_> = sh_log
+    assert!(sh_log
         .records()
         .iter()
-        .filter(|r| r.class == ForwardRecordClass::Ask)
-        .cloned()
-        .collect();
-    assert!(!asks.is_empty());
-    for r in &asks {
-        assert!(r.enumerated);
-        assert!((2..=4).contains(&r.option_count), "{r:?}");
-        assert_ne!(r.option_digest, Digest32::ZERO);
-        // No benefit term exists on drafts, so the regulator proposes the default (0).
-        assert_eq!(r.regulator_answer, Some(0), "{r:?}");
-        assert_eq!(r.taken_answer, Some(0), "{r:?}");
-        assert!(r.hole.is_none());
-        assert!(r.cause.is_none());
-    }
+        .any(|r| r.class == ForwardRecordClass::Refused && r.hole == Some(HoleId::Kernel01)));
 
-    let lshadow = read_logs(&shadow.record);
-    let spec_decides: Vec<_> = lshadow
-        .regulator
-        .receipts()
-        .iter()
-        .filter_map(|r| match &r.body().event {
-            EventBody::Decide(b) if b.decision().point() == DecisionPoint::Speculation => Some(b),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(spec_decides.len(), asks.len());
-    for b in spec_decides {
-        assert!(b.decision().options().len() >= 2);
-        assert_eq!(b.verdict().chosen(), 0);
-        assert_eq!(b.verdict().proposed(), Some(0));
-    }
-
-    // Both replay cleanly through verify_run / verify_run_with.
     verify_run(&off.record.dir, off.record.digest, &f.spec).unwrap();
     verify_run_with(&off.record.dir, off.record.digest, &f.spec, &env).unwrap();
     let verified =
         verify_run_with(&shadow.record.dir, shadow.record.digest, &f.spec, &env).unwrap();
     assert_eq!(verified.forward_records, sh_log.len());
-
-    // verify_run with the shipped registry refuses the custom-env Shadow run
-    // (does not trust forward.log without re-running enumeration).
-    assert!(verify_run(&shadow.record.dir, shadow.record.digest, &f.spec).is_err());
-
-    // Acting with >= 2 options stays refused before the engine runs.
-    let acting_dir = Dir::new("forward-consult-acting");
-    let err = run_with_env(
-        drive_config(&f, Shape::small(), Mode::Acting),
-        &f.spec,
-        f.identity.clone(),
-        reqs,
-        &env,
-        &acting_dir.file("run"),
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(err.contains("acting"), "{err}");
 }
 
 fn forged_dir(
@@ -886,69 +743,86 @@ fn forward_log_refuses_version_1() {
 }
 
 #[test]
-fn verify_run_refuses_altered_fields_on_consulted_and_refused_records() {
+fn verify_run_refuses_altered_fields_on_refused_records() {
     let f = Fixture::new(false);
-    let env = env_with_entries(&f, VERIFY_4_ENTRIES);
+    let env = shipped_env_no_accel();
     let reqs = vec![request(1, prompt(1, 5), 3)];
     let (_d, run) = run_env(
         &f,
         Shape::small(),
         Mode::Shadow,
-        "forward-forge-ask",
+        "forward-forge-refused-kernel",
         reqs.clone(),
         &env,
     );
     let recs = log_of_dir(&run.record.dir, run.record.manifest.heads.forward).records();
-    let ask_idx = recs
+    let ref_idx = recs
         .iter()
-        .position(|r| r.class == ForwardRecordClass::Ask)
-        .expect("at least one Ask record");
-    let e_reg = forged_dir(&f, &run.record, Some(&env), ask_idx, |r| {
-        r.regulator_answer = Some(1);
-    });
-    assert!(
-        e_reg.contains(FILE_FORWARD) && e_reg.contains("regulator answer"),
-        "{e_reg}"
-    );
-    let e_taken = forged_dir(&f, &run.record, Some(&env), ask_idx, |r| {
-        r.taken_answer = Some(1);
-    });
-    assert!(
-        e_taken.contains(FILE_FORWARD) && e_taken.contains("taken answer"),
-        "{e_taken}"
-    );
-    let e_cls = forged_dir(&f, &run.record, Some(&env), ask_idx, |r| {
-        r.class = ForwardRecordClass::TooManyToAsk;
-    });
-    assert!(
-        e_cls.contains(FILE_FORWARD) && e_cls.contains("class"),
-        "{e_cls}"
-    );
+        .position(|r| r.class == ForwardRecordClass::Refused)
+        .expect("at least one Refused record");
+    for (needle, edit) in [
+        (
+            "class",
+            Box::new(|r: &mut ForwardRecord| r.class = ForwardRecordClass::TooManyToAsk)
+                as Box<dyn FnOnce(&mut ForwardRecord)>,
+        ),
+        (
+            "enumeration",
+            Box::new(|r: &mut ForwardRecord| r.enumerated = true),
+        ),
+        (
+            "option count",
+            Box::new(|r: &mut ForwardRecord| r.option_count = 2),
+        ),
+        (
+            "option digest",
+            Box::new(|r: &mut ForwardRecord| r.option_digest = Digest32([7; 32])),
+        ),
+        (
+            "regulator answer",
+            Box::new(|r: &mut ForwardRecord| r.regulator_answer = Some(0)),
+        ),
+        (
+            "taken answer",
+            Box::new(|r: &mut ForwardRecord| r.taken_answer = Some(0)),
+        ),
+        (
+            "hole",
+            Box::new(|r: &mut ForwardRecord| r.hole = Some(HoleId::Accel01)),
+        ),
+        (
+            "cause",
+            Box::new(|r: &mut ForwardRecord| r.cause = Some("altered cause".into())),
+        ),
+    ] {
+        let err = forged_dir(&f, &run.record, Some(&env), ref_idx, edit);
+        assert!(err.contains(FILE_FORWARD) && err.contains(needle), "{err}");
+    }
 
-    // Refused decode record: altering cause or hole from its real value is refused.
+    // Also verify H-ACCEL-01 Refused records refuse altered cause and hole.
     let mut bad_accel = env;
     bad_accel.accelerator = Err(OmError::hole(HoleId::Accel01));
     let (_d2, run2) = run_env(
         &f,
         Shape::small(),
         Mode::Shadow,
-        "forward-forge-refused",
+        "forward-forge-refused-accel",
         reqs,
         &bad_accel,
     );
     let recs2 = log_of_dir(&run2.record.dir, run2.record.manifest.heads.forward).records();
-    let ref_idx = recs2
+    let ref_idx2 = recs2
         .iter()
         .position(|r| r.class == ForwardRecordClass::Refused)
         .expect("at least one Refused record");
-    let e_cause = forged_dir(&f, &run2.record, Some(&bad_accel), ref_idx, |r| {
+    let e_cause = forged_dir(&f, &run2.record, Some(&bad_accel), ref_idx2, |r| {
         r.cause = Some("altered cause".into());
     });
     assert!(
         e_cause.contains(FILE_FORWARD) && e_cause.contains("cause"),
         "{e_cause}"
     );
-    let e_hole = forged_dir(&f, &run2.record, Some(&bad_accel), ref_idx, |r| {
+    let e_hole = forged_dir(&f, &run2.record, Some(&bad_accel), ref_idx2, |r| {
         r.hole = Some(HoleId::Kernel01);
     });
     assert!(

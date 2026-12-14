@@ -67,6 +67,16 @@
 //! benefit term (no expected-acceptance or tokens-per-step gain term), so
 //! the regulator's answer equals the default (index `0`) until an
 //! acceptance term exists; do not invent that term here.
+//!
+//! **Blocked on `H-KERNEL-01` for live multi-option runs.** No real
+//! registered kernel set in `native/` (`om_intel::kernels::Registry::shipped`)
+//! currently offers two or more `Phase::Verify` options (`H-KERNEL-01`), so
+//! a full driver run reaching multi-option `Speculation` regulator
+//! consultation is blocked on `H-KERNEL-01` rather than faked with
+//! invented kernel entries. `speculation_choice` itself is exercised
+//! directly on real `PlanAction`s and a live `Regulator`, and the driver
+//! path will consult the regulator automatically once `native/` registers
+//! verify kernels.
 
 use crate::record::ForwardRecordClass;
 use om_ir::harness::Digest32;
