@@ -1,5 +1,5 @@
 om-server d2 verify
-commit: 745afbe1681f09833c250195a5a43859f3a76db098978f5ba3ea38fbb7f24b82
+commit: 40cddea6dfc32606c4691de4d11db57393b1742853c84538b728236ba8a5fc36
 machine: os=macos arch=arm64 cpu=Apple M1
 [PASS] K1: worst 5.684e-14 over 512 line(s) (bound 1e-9)
 [PASS] CLK: worst 5.551e-16 over 4 line(s) (bound 1e-9)
