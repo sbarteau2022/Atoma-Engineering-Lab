@@ -18,7 +18,9 @@ Second mode, PR-MLX-2 (the successor; the mode above is PR-MLX-1 and is unchange
   python -I -B reference.py mlx2 <checkpoint dir> <cases file> <ours dir of run A> <out dir> <label>
 It reads the 32 ids OURS chose per case from <ours dir>/<label>-ours.txt and never looks at our
 logits. Per case it writes <out dir>/<label>-<case>.R32.f32 (33 x vocab float32: one float32
-pass over the case followed by our 32 ids) and, in <out dir>/<label>-reference2.txt, per
+pass over the case followed by our 32 ids), the two half-precision computations beside it
+(<label>-<case>.S.f32 and .O.f32, same layout, so the judge can recompute every bound) and, in
+<out dir>/<label>-reference2.txt, per
 position e_mean, d, m = 4 d, whether the position is decided, its candidates, and the two
 half-precision computations of mlx-lm (S token by token, O one pass) under gates 1 to 4.
 The formulas are the judge's own: they are loaded from scripts/verify/pr_mlx2.py.
@@ -299,6 +301,9 @@ def main2():
         "PR-MLX-2 reference",
         "checkpoint_label " + label,
         "cases_sha256 " + cases_sha,
+        # The token id file the three new cases were cut from (read_cases has checked that
+        # the case file names this one).
+        "source_ids_sha256 " + g.IDS_SHA256,
         "ours_sha256 " + g.sha256_file(ours_path),
         "mlx %s" % mx.__version__,
         "mlx_lm %s" % mlx_lm.__version__,
@@ -324,6 +329,8 @@ def main2():
         raw_o, no = as_rows(o, vocab)
         raw_r, nr = as_rows(r, vocab)
         open("%s/%s-%s.R32.f32" % (outdir, label, name), "wb").write(raw_r)
+        open("%s/%s-%s.S.f32" % (outdir, label, name), "wb").write(raw_s)
+        open("%s/%s-%s.O.f32" % (outdir, label, name), "wb").write(raw_o)
         body.append("case " + name)
         body.append("fed32 " + " ".join(map(str, fed)))
         body.append("R32_sha256 " + hashlib.sha256(raw_r).hexdigest())

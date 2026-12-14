@@ -1,10 +1,11 @@
 PR-MLX-2 reference
 checkpoint_label 8bit
 cases_sha256 8087acbe00b752814ca42ad04cccc083e2983043a1f716792af94dadad46e0fc
+source_ids_sha256 6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea
 ours_sha256 54e122b3dd918bb0f82d9a3a4f10bda12ae8642c5c7871392e6a9c55439db02d
 mlx 0.32.5
 mlx_lm 0.32.2
-judge_sha256 115fe84b408e60e0d526e24b03cb1e8d5431e856bc71713d4535b0d800ece3eb
+judge_sha256 3412071527ded8bbf4bb9f1caeedb0a64fedae5078d074fd899a59e740d231b3
 vocab 248320
 R32_output_dtype mlx.core.float32
 positions 297
