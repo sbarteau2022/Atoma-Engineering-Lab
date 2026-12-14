@@ -326,6 +326,7 @@ dependencies = [
  "om-core",
  "om-discover",
  "om-engine-sys",
+ "om-intel",
  "om-ir",
  "om-regulator",
  "om-sched",
