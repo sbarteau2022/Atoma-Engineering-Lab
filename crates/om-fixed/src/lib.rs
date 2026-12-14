@@ -1,0 +1,10 @@
+//! Q32.31 arithmetic and CORDIC (ONE_MIND.md §3.3, packet P6-01).
+//!
+//! The data type [`om_ir::regulator::Q32_31`] stays in `om-ir`. The functions
+//! that lived in `om-regulator` moved here with the same bodies. Circular
+//! [`cordic::sin`], [`cordic::cos`] and [`cordic::atan2`] are the source
+//! cordic's pi-unit functions, named in radians. No torus constant lives here.
+
+#![forbid(unsafe_code)]
+
+pub mod cordic;

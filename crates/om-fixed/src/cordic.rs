@@ -1,0 +1,465 @@
+//! The integer Q32.31 arithmetic the conviction projection needs, carried
+//! unchanged from `om-regulator` (packet P6-01). That copy was itself the
+//! source's `src/cordic.rs` at commit `e2ef7dc524` of
+//! `sbarteau2022/Rust-TS-Tokio-Inference-Engine`.
+//!
+//! Provenance: the hyperbolic constants are `src/cordic.rs:9-12` and
+//! `src/cordic_tables.rs` (the `ATANH` table); [`from_f64`] is
+//! `src/cordic.rs:38`, [`saturating_add`] `:53`, [`mul`] `:61`, [`div`] `:66`,
+//! `sat_i64` `:75`, [`cosh_sinh`] `:198`, [`exp_neg`] `:232`. Those bodies are
+//! the source's, as free functions over `om_ir::regulator::Q32_31`.
+//!
+//! Circular [`sin_cos_pi`] and [`atan2_pi`] are the source's pi-unit CORDIC
+//! (`sandbox/scheduler/src/cordic.rs` in this repo, the same tables:
+//! `ATAN_PI`, `CIRCULAR_GAIN`). [`sin`], [`cos`] and [`atan2`] name them in
+//! radians by dividing or multiplying by `from_f64(π)`. No constant of the
+//! torus is stored here.
+
+use om_ir::regulator::Q32_31;
+
+const LIFT: i128 = 1i128 << 29;
+pub const HYP_GAIN_60: i128 = 1_392_149_336_173_756_979;
+pub const LN2_60: i128 = 799_144_290_325_165_979;
+const ONE_60: i128 = 1i128 << 60;
+/// Source `cordic_tables.rs` `CIRCULAR_GAIN`, the circular CORDIC scale.
+const CIRCULAR_GAIN: i128 = 700_114_967_507_363_238;
+
+pub const ATANH: [i64; 48] = [
+    0,
+    633306866415404363,
+    294470923372008553,
+    144872904391515885,
+    72151639547927245,
+    36040532019738386,
+    18015864739771506,
+    9007382513390133,
+    4503622534072458,
+    2251802677003332,
+    1125900264756770,
+    562949998160561,
+    281474982303061,
+    140737489054378,
+    70368744265045,
+    35184372099754,
+    17592186045781,
+    8796093022378,
+    4398046511125,
+    2199023255554,
+    1099511627776,
+    549755813888,
+    274877906944,
+    137438953472,
+    68719476736,
+    34359738368,
+    17179869184,
+    8589934592,
+    4294967296,
+    2147483648,
+    1073741824,
+    536870912,
+    268435456,
+    134217728,
+    67108864,
+    33554432,
+    16777216,
+    8388608,
+    4194304,
+    2097152,
+    1048576,
+    524288,
+    262144,
+    131072,
+    65536,
+    32768,
+    16384,
+    8192,
+];
+
+/// Source `cordic_tables.rs` `ATAN_PI`: `atan(2^-i) / π` in the 60-bit scale.
+const ATAN_PI: [i64; 48] = [
+    288230376151711744,
+    170152326516859148,
+    89903816322610129,
+    45636580940690243,
+    22906848936661853,
+    11464591286504527,
+    5733694560339141,
+    2867022240843861,
+    1433532993509478,
+    716769230984550,
+    358384957273935,
+    179192521359766,
+    89596266020236,
+    44798133677662,
+    22399066922274,
+    11199533471567,
+    5599766737087,
+    2799883368706,
+    1399941684373,
+    699970842189,
+    349985421095,
+    174992710547,
+    87496355273,
+    43748177636,
+    21874088818,
+    10937044409,
+    5468522204,
+    2734261102,
+    1367130551,
+    683565275,
+    341782637,
+    170891318,
+    85445659,
+    42722829,
+    21361414,
+    10680707,
+    5340353,
+    2670176,
+    1335088,
+    667544,
+    333772,
+    166886,
+    83443,
+    41721,
+    20860,
+    10430,
+    5215,
+    2607,
+];
+
+/// `Q32_31::from_f64`, `src/cordic.rs:38`: round half away from zero on the
+/// scaled value, saturating.
+pub fn from_f64(v: f64) -> Q32_31 {
+    let scaled = (v * 2_147_483_648.0).round();
+    if scaled >= i64::MAX as f64 {
+        Q32_31(i64::MAX)
+    } else if scaled <= i64::MIN as f64 {
+        Q32_31(i64::MIN)
+    } else {
+        Q32_31(scaled as i64)
+    }
+}
+
+/// `Q32_31::saturating_add`, `src/cordic.rs:53`.
+pub fn saturating_add(a: Q32_31, rhs: Q32_31) -> Q32_31 {
+    Q32_31(a.0.saturating_add(rhs.0))
+}
+
+/// `Q32_31::div`, `src/cordic.rs:66`.
+pub fn div(a: Q32_31, rhs: Q32_31) -> Q32_31 {
+    if rhs.0 == 0 {
+        return if a.0 >= 0 {
+            Q32_31(i64::MAX)
+        } else {
+            Q32_31(i64::MIN)
+        };
+    }
+    let q = ((a.0 as i128) << 31) / (rhs.0 as i128);
+    Q32_31(q.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+}
+
+/// `Q32_31::mul`, source `src/cordic.rs:61`.
+pub fn mul(a: Q32_31, rhs: Q32_31) -> Q32_31 {
+    let p = ((a.0 as i128) * (rhs.0 as i128)) >> 31;
+    sat_i64(p)
+}
+
+/// `sat_i64`, `src/cordic.rs:75`.
+fn sat_i64(x: i128) -> Q32_31 {
+    Q32_31(x.clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+}
+
+/// Hyperbolic CORDIC with `ln(2)` range reduction: returns `(cosh(u), sinh(u))`
+/// (`src/cordic.rs:198`).
+pub fn cosh_sinh(u: Q32_31) -> (Q32_31, Q32_31) {
+    if u.0 == 0 {
+        return (Q32_31::ONE, Q32_31::ZERO);
+    }
+    let neg = u.0 < 0;
+    let abs_u60 = ((u.0 as i128).abs()) * LIFT;
+    let k = ((abs_u60 + LN2_60 / 2) / LN2_60).min(31) as u32;
+    let mut z = abs_u60 - (k as i128) * LN2_60;
+    let (mut x, mut y) = (HYP_GAIN_60, 0i128);
+    for (i, &step) in ATANH.iter().enumerate().skip(1) {
+        let rep = if i == 4 || i == 13 || i == 40 { 2 } else { 1 };
+        for _ in 0..rep {
+            let (xs, ys) = (x >> i, y >> i);
+            if z >= 0 {
+                x += ys;
+                y += xs;
+                z -= step as i128;
+            } else {
+                x -= ys;
+                y -= xs;
+                z += step as i128;
+            }
+        }
+    }
+    let er = x + y;
+    let emr = x - y;
+    let ep = er << k;
+    let em = emr >> k;
+    let ch = (ep + em) >> 30;
+    let sh = (ep - em) >> 30;
+    (sat_i64(ch), sat_i64(if neg { -sh } else { sh }))
+}
+
+/// Hyperbolic CORDIC `exp(-u)` for `u >= 0` (`src/cordic.rs:232`).
+pub fn exp_neg(u: Q32_31) -> Q32_31 {
+    if u.0 <= 0 {
+        let (ch, sh) = cosh_sinh(Q32_31(-u.0));
+        return saturating_add(ch, sh);
+    }
+    let abs_u60 = (u.0 as i128) * LIFT;
+    let k = (abs_u60 + LN2_60 / 2) / LN2_60;
+    if k >= 60 {
+        return Q32_31::ZERO;
+    }
+    let mut z = abs_u60 - k * LN2_60;
+    let (mut x, mut y) = (HYP_GAIN_60, 0i128);
+    for (i, &step) in ATANH.iter().enumerate().skip(1) {
+        let rep = if i == 4 || i == 13 || i == 40 { 2 } else { 1 };
+        for _ in 0..rep {
+            let (xs, ys) = (x >> i, y >> i);
+            if z >= 0 {
+                x += ys;
+                y += xs;
+                z -= step as i128;
+            } else {
+                x -= ys;
+                y -= xs;
+                z += step as i128;
+            }
+        }
+    }
+    let emr = x - y;
+    sat_i64((emr >> (k as u32)) >> 29)
+}
+
+/// Wrap a pi-unit angle into `[-1, 1)` where `1` means π. Source `wrap_pi`.
+pub fn wrap_pi(angle: Q32_31) -> Q32_31 {
+    let turn = 1i64 << 32;
+    let mut a = angle.0.rem_euclid(turn);
+    if a >= Q32_31::ONE.0 {
+        a -= turn;
+    }
+    Q32_31(a)
+}
+
+/// Pi-unit circular CORDIC: `(sin(π · angle), cos(π · angle))`. Source `sin_cos_pi`.
+pub fn sin_cos_pi(angle: Q32_31) -> (Q32_31, Q32_31) {
+    let a = wrap_pi(angle).0;
+    if a == 0 {
+        return (Q32_31::ZERO, Q32_31::ONE);
+    }
+    if a == -Q32_31::ONE.0 {
+        return (Q32_31::ZERO, Q32_31(-Q32_31::ONE.0));
+    }
+    if a == (1i64 << 30) {
+        return (Q32_31::ONE, Q32_31::ZERO);
+    }
+    if a == -(1i64 << 30) {
+        return (Q32_31(-Q32_31::ONE.0), Q32_31::ZERO);
+    }
+    let mut z = (a as i128) * LIFT;
+    let mut sign = 1i128;
+    if z > ONE_60 / 2 {
+        z -= ONE_60;
+        sign = -1;
+    } else if z < -ONE_60 / 2 {
+        z += ONE_60;
+        sign = -1;
+    }
+    let (mut x, mut y) = (CIRCULAR_GAIN, 0i128);
+    for (i, &step) in ATAN_PI.iter().enumerate() {
+        let (xs, ys) = (x >> i, y >> i);
+        if z >= 0 {
+            x -= ys;
+            y += xs;
+            z -= step as i128;
+        } else {
+            x += ys;
+            y -= xs;
+            z += step as i128;
+        }
+    }
+    (sat_i64((sign * y) >> 29), sat_i64((sign * x) >> 29))
+}
+
+/// Pi-unit `atan2(y, x) / π` in `[-1, 1]`. Source `atan2_pi`.
+/// On the branch cut (`y = 0`, `x < 0`) the source returns `-1` (that is, −π
+/// once scaled back to radians). `f64::atan2` returns `+π` there; they are the
+/// same angle.
+pub fn atan2_pi(y_in: Q32_31, x_in: Q32_31) -> Q32_31 {
+    if y_in.0 == 0 {
+        return if x_in.0 < 0 {
+            Q32_31(-Q32_31::ONE.0)
+        } else {
+            Q32_31::ZERO
+        };
+    }
+    if x_in.0 == 0 {
+        return if y_in.0 > 0 {
+            Q32_31::HALF
+        } else {
+            Q32_31(-Q32_31::HALF.0)
+        };
+    }
+    let mut x = x_in.0 as i128;
+    let mut y = y_in.0 as i128;
+    let mut z = 0i128;
+    let m = x.abs().max(y.abs());
+    let shift = (m.leading_zeros() as i32) - (ONE_60.leading_zeros() as i32) - 2;
+    if shift > 0 {
+        x <<= shift;
+        y <<= shift;
+    } else if shift < 0 {
+        x >>= -shift;
+        y >>= -shift;
+    }
+    if x < 0 {
+        z = if y > 0 { ONE_60 } else { -ONE_60 };
+        x = -x;
+        y = -y;
+    }
+    for (i, &step) in ATAN_PI.iter().enumerate() {
+        let (xs, ys) = (x >> i, y >> i);
+        if y > 0 {
+            x += ys;
+            y -= xs;
+            z += step as i128;
+        } else if y < 0 {
+            x -= ys;
+            y += xs;
+            z -= step as i128;
+        }
+    }
+    if z >= ONE_60 {
+        z -= 2 * ONE_60;
+    }
+    if z < -ONE_60 {
+        z += 2 * ONE_60;
+    }
+    sat_i64(z >> 29)
+}
+
+fn pi_q() -> Q32_31 {
+    from_f64(core::f64::consts::PI)
+}
+
+/// Sine of a radian angle, via [`sin_cos_pi`].
+pub fn sin(radians: Q32_31) -> Q32_31 {
+    sin_cos_pi(div(radians, pi_q())).0
+}
+
+/// Cosine of a radian angle, via [`sin_cos_pi`].
+pub fn cos(radians: Q32_31) -> Q32_31 {
+    sin_cos_pi(div(radians, pi_q())).1
+}
+
+/// `atan2(y, x)` in radians, via [`atan2_pi`].
+pub fn atan2(y: Q32_31, x: Q32_31) -> Q32_31 {
+    mul(atan2_pi(y, x), pi_q())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Source test `q32_31_exp_neg_matches_f64`, `src/cordic.rs` tests module.
+    #[test]
+    fn q32_31_exp_neg_matches_f64() {
+        for u in [0.0, 0.25, 1.0, 5.0, 10.0, 15.0] {
+            let got = exp_neg(from_f64(u)).to_f64();
+            let want = (-u).exp();
+            assert!(
+                (got - want).abs() < 1e-8,
+                "exp(-{u}): got={got} want={want}"
+            );
+        }
+    }
+
+    // Source test `q32_31_hyperbolic_cordic_and_lorentz_stay_on_hyperboloid`,
+    // the cosh and sinh half (the Lorentz half is not carried).
+    #[test]
+    fn q32_31_cosh_sinh_match_f64() {
+        for r in [0.0, 0.1, 0.5, 1.0, 3.5, 7.0, 10.0, 11.0] {
+            let (ch, sh) = cosh_sinh(from_f64(r));
+            assert!(
+                (ch.to_f64() - r.cosh()).abs() <= r.cosh() * 1e-8 + 1e-8,
+                "cosh({r})"
+            );
+            assert!(
+                (sh.to_f64() - r.sinh()).abs() <= r.sinh() * 1e-8 + 1e-8,
+                "sinh({r})"
+            );
+        }
+    }
+
+    #[test]
+    fn the_table_and_constants_are_the_sources() {
+        assert_eq!(ATANH.len(), 48);
+        assert_eq!(ATANH[0], 0);
+        assert_eq!(ATANH[1], 633306866415404363);
+        assert_eq!(ATANH[47], 8192);
+        assert_eq!(HYP_GAIN_60, 1_392_149_336_173_756_979);
+        assert_eq!(LN2_60, 799_144_290_325_165_979);
+        assert_eq!(ATAN_PI.len(), 48);
+        assert_eq!(ATAN_PI[0], 288230376151711744);
+        assert_eq!(ATAN_PI[47], 2607);
+        assert_eq!(CIRCULAR_GAIN, 700_114_967_507_363_238);
+    }
+
+    // Source test `q32_31_circular_cordic_matches_f64_within_few_ulps`.
+    #[test]
+    fn q32_31_circular_cordic_matches_f64_within_few_ulps() {
+        for k in -8..=8 {
+            let pi_frac = (k as f64) * 0.125;
+            let a = from_f64(pi_frac);
+            let (s, c) = sin_cos_pi(a);
+            let want_s = (pi_frac * core::f64::consts::PI).sin();
+            let want_c = (pi_frac * core::f64::consts::PI).cos();
+            assert!((s.to_f64() - want_s).abs() < 1e-8, "sin({pi_frac}*pi)");
+            assert!((c.to_f64() - want_c).abs() < 1e-8, "cos({pi_frac}*pi)");
+        }
+    }
+
+    /// Stated absolute error of [`sin`], [`cos`] and [`atan2`] against f64,
+    /// one full turn and the turns on either side. The bound is the source
+    /// circular test's `1e-8`. The worst error is printed.
+    #[test]
+    fn sin_cos_atan2_error_bound_over_the_circle() {
+        const STEPS: i32 = 4096;
+        const BOUND: f64 = 1e-8;
+        let tau = core::f64::consts::TAU;
+        let mut worst_sin = 0.0f64;
+        let mut worst_cos = 0.0f64;
+        let mut worst_atan2 = 0.0f64;
+        for turn in -1..=1 {
+            for k in 0..STEPS {
+                let theta = (turn as f64) * tau + tau * (k as f64) / (STEPS as f64);
+                let q = from_f64(theta);
+                worst_sin = worst_sin.max((sin(q).to_f64() - theta.sin()).abs());
+                worst_cos = worst_cos.max((cos(q).to_f64() - theta.cos()).abs());
+                let y = from_f64(theta.sin());
+                let x = from_f64(theta.cos());
+                let got = atan2(y, x).to_f64();
+                let want = theta.sin().atan2(theta.cos());
+                let mut err = (got - want).abs();
+                if err > core::f64::consts::PI {
+                    err = tau - err;
+                }
+                worst_atan2 = worst_atan2.max(err);
+            }
+        }
+        println!("sin worst abs error over the circle: {worst_sin} (bound {BOUND})");
+        println!("cos worst abs error over the circle: {worst_cos} (bound {BOUND})");
+        println!("atan2 worst abs error over the circle: {worst_atan2} (bound {BOUND})");
+        assert!(worst_sin < BOUND, "sin worst {worst_sin} bound {BOUND}");
+        assert!(worst_cos < BOUND, "cos worst {worst_cos} bound {BOUND}");
+        assert!(
+            worst_atan2 < BOUND,
+            "atan2 worst {worst_atan2} bound {BOUND}"
+        );
+    }
+}

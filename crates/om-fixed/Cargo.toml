@@ -1,0 +1,13 @@
+[package]
+name = "om-fixed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Q32.31 arithmetic and CORDIC. The type stays in om-ir; the functions that lived in om-regulator moved here unchanged, and circular sin, cos and atan2 are the source cordic."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }

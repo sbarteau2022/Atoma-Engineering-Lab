@@ -341,6 +341,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-fixed"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+]
+
+[[package]]
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
@@ -386,6 +393,7 @@ version = "0.1.0"
 name = "om-regulator"
 version = "0.1.0"
 dependencies = [
+ "om-fixed",
  "om-ir",
  "sha2",
 ]

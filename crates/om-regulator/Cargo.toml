@@ -14,5 +14,6 @@ description = "The regulator: the conviction law carried unchanged, typed events
 unsafe_code = "deny"
 
 [dependencies]
+om-fixed = { path = "../om-fixed" }
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"

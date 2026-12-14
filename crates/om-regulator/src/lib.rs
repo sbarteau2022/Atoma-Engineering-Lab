@@ -49,8 +49,8 @@
 //!   f64 kappa is report-only. `tests/operator_tests.rs` (`p_c5_l9_*`) and
 //!   `tests/pins.rs` check the caps and the status at points where the two
 //!   paths round differently.
-//! - **The Q32.31 arithmetic is a copied subset** of the source's `cordic.rs`
-//!   until intake P1-01 supplies the shared crate.
+//! - **The Q32.31 arithmetic lives in `om-fixed`** and is re-exported from
+//!   [`cordic`]. The bodies are the same subset of the source's `cordic.rs`.
 
 #![forbid(unsafe_code)]
 
