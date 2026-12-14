@@ -13,6 +13,7 @@
 //! `f64`. This module trains nothing and measures no quality.
 
 use crate::graph::Component;
+use sha2::{Digest, Sha256};
 
 /// Batch count for `h`.
 pub const BATCH_COUNT: usize = 20;
@@ -95,22 +96,14 @@ pub fn choose4(n: usize) -> u128 {
     n * (n - 1) * (n - 2) * (n - 3) / 24
 }
 
-/// Run twenty batches on the component with the edge-file digest as part of
-/// each batch's SplitMix64 seed (PR-MEM-3: "seeded from the batch number and
-/// the SHA-256 of the edge file").
+/// Run twenty batches on the component, each seeded by [`batch_seed`].
 pub fn twenty_batches(comp: &Component, edge_file_sha256: &[u8; 32]) -> BatchReading {
     let total = choose4(comp.n);
-
-    let digest_u64 = u64::from_le_bytes(
-        edge_file_sha256[..8]
-            .try_into()
-            .expect("sha256 prefix is 8 bytes"),
-    );
 
     if total <= BATCH_SIZE as u128 {
         enumerated_run(comp, total as u64)
     } else {
-        sampled_run(comp, digest_u64)
+        sampled_run(comp, edge_file_sha256)
     }
 }
 
@@ -141,13 +134,26 @@ fn enumerated_run(comp: &Component, total: u64) -> BatchReading {
     }
 }
 
-fn sampled_run(comp: &Component, digest_u64: u64) -> BatchReading {
+/// The seed of batch `batch` (1 to 20), PR-MEM-3 Amendment 1: the first eight
+/// bytes, little-endian, of SHA-256(the 32 bytes of the edge file's SHA-256
+/// followed by the batch number as eight little-endian bytes).
+pub fn batch_seed(edge_file_sha256: &[u8; 32], batch: u64) -> u64 {
+    let mut h = Sha256::new();
+    h.update(edge_file_sha256);
+    h.update(batch.to_le_bytes());
+    let digest = h.finalize();
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&digest[..8]);
+    u64::from_le_bytes(first)
+}
+
+fn sampled_run(comp: &Component, edge_file_sha256: &[u8; 32]) -> BatchReading {
     let n_u64 = comp.n as u64;
     let mut h = [0.0_f64; BATCH_COUNT];
     let mut largest_doubled: u32 = 0;
     let mean_distance = comp.mean_distance();
     for (batch_idx, h_slot) in h.iter_mut().enumerate() {
-        let seed = digest_u64 ^ (batch_idx as u64 + 1);
+        let seed = batch_seed(edge_file_sha256, batch_idx as u64 + 1);
         let mut rng = SplitMix64::new(seed);
         let mut sum_doubled: u128 = 0;
         for _ in 0..BATCH_SIZE {

@@ -592,3 +592,29 @@ fn mode_boundary_at_choose4_equals_100_000() {
     assert_eq!(reading.per_batch, BATCH_SIZE as u64);
     assert_eq!(reading.h.len(), BATCH_COUNT);
 }
+
+/// PR-MEM-3 Amendment 1 fixes the seed. The expected value is computed here
+/// with `sha2` directly, on a digest that is not all zero, so a seed formed
+/// any other way (the digest's prefix combined with the batch number, say)
+/// does not match.
+#[test]
+fn the_batch_seed_is_the_amendment_s() {
+    use sha2::{Digest, Sha256};
+    let mut file = [0u8; 32];
+    for (i, b) in file.iter_mut().enumerate() {
+        *b = i as u8 + 1;
+    }
+    for batch in [1u64, 2, 20] {
+        let mut input = file.to_vec();
+        input.extend_from_slice(&batch.to_le_bytes());
+        let digest = Sha256::digest(&input);
+        let want = u64::from_le_bytes(digest[..8].try_into().unwrap());
+        assert_eq!(om_bench::hyperbolicity::batch_seed(&file, batch), want);
+        let prefix = u64::from_le_bytes(file[..8].try_into().unwrap());
+        assert_ne!(want, prefix ^ batch);
+    }
+    assert_ne!(
+        om_bench::hyperbolicity::batch_seed(&file, 1),
+        om_bench::hyperbolicity::batch_seed(&file, 2)
+    );
+}
