@@ -122,12 +122,115 @@ fn is_macro_call(code: &str, name: &str) -> usize {
     count
 }
 
+/// Removes `//` comments (to the end of the line, the newline kept) and
+/// nothing else. A `//` inside a string literal, a raw string, a byte or C
+/// string, a character literal or a block comment is text, not a comment, so
+/// the code after it on the line is still scanned: `"a//b"; x.sin()` keeps its
+/// call. Lifetimes (`'a`) are not character literals.
 fn strip_line_comments(source: &str) -> String {
-    source
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < chars.len() {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    out.push_str("/*");
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    out.push_str("*/");
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+        } else if let Some(hashes) = raw_string_open(&chars, i) {
+            // `r"`, `r#"`, `br##"`, ... up to a quote followed by as many `#`.
+            let open_len = chars[i..].iter().take_while(|&&c| c != '"').count() + 1;
+            out.extend(&chars[i..i + open_len]);
+            i += open_len;
+            while i < chars.len() {
+                if chars[i] == '"' && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) {
+                    out.push('"');
+                    out.extend(std::iter::repeat_n('#', hashes));
+                    i += 1 + hashes;
+                    break;
+                }
+                out.push(chars[i]);
+                i += 1;
+            }
+        } else if c == '"' {
+            out.push(c);
+            i += 1;
+            while i < chars.len() {
+                let d = chars[i];
+                out.push(d);
+                i += 1;
+                if d == '\\' {
+                    if let Some(&escaped) = chars.get(i) {
+                        out.push(escaped);
+                        i += 1;
+                    }
+                } else if d == '"' {
+                    break;
+                }
+            }
+        } else if c == '\'' {
+            let len = char_literal_len(&chars, i).unwrap_or(1);
+            out.extend(&chars[i..i + len]);
+            i += len;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// If a raw string literal opens at `at` (`r"`, `r#"`, `br"`, `cr##"`, not in
+/// the middle of an identifier), the number of `#` in its delimiter.
+fn raw_string_open(chars: &[char], at: usize) -> Option<usize> {
+    if at > 0 && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '_') {
+        return None;
+    }
+    let mut j = at;
+    if matches!(chars.get(j), Some('b' | 'c')) {
+        j += 1;
+    }
+    if chars.get(j) != Some(&'r') {
+        return None;
+    }
+    j += 1;
+    let hashes = chars[j..].iter().take_while(|&&c| c == '#').count();
+    (chars.get(j + hashes) == Some(&'"')).then_some(hashes)
+}
+
+/// The length of the character literal that starts at `at` (a `'`), or
+/// `None` when it is a lifetime or a label (`'a`, `'static`, `'outer:`).
+fn char_literal_len(chars: &[char], at: usize) -> Option<usize> {
+    match chars.get(at + 1)? {
+        '\\' => {
+            // `'\n'`, `'\''`, `'\\'`, `'\x41'`, `'\u{1F600}'`: one escaped
+            // character, then up to the closing quote.
+            let close = chars.get(at + 3..)?.iter().position(|&c| c == '\'')?;
+            Some(3 + close + 1)
+        }
+        '\'' => None,
+        _ => (chars.get(at + 2) == Some(&'\'')).then_some(3),
+    }
 }
 
 fn is_f64_path(path: &str) -> bool {
@@ -141,8 +244,7 @@ fn is_f64_path(path: &str) -> bool {
 /// A path that is not `f64` (e.g. CORDIC `sin`) is not a platform import.
 fn aliases(source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in production(source).lines() {
-        let code = line.split("//").next().unwrap_or("");
+    for code in strip_line_comments(production(source)).lines() {
         let mut trimmed = code.trim();
         for vis in ["pub(crate) ", "pub(super) ", "pub "] {
             if let Some(rest) = trimmed.strip_prefix(vis) {
@@ -318,8 +420,7 @@ fn calls_with_macros(source: &str, macros: &[String]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
     let mut owner = String::new();
     let mut function = String::new();
-    for line in production(source).lines() {
-        let code = line.split("//").next().unwrap_or("");
+    for code in strip_line_comments(production(source)).lines() {
         let trimmed = code.trim_start();
         if !code.starts_with(' ') {
             if let Some(rest) = trimmed.strip_prefix("impl ") {
@@ -637,4 +738,99 @@ fn a_platform_f64_enters_the_fixed_point_path_through_from_f64() {
         high.readout(kernel, 0.0).unwrap().to_bits(),
         "RunningQ::push dropped a platform phase"
     );
+}
+
+#[test]
+fn a_line_comment_is_cut_and_a_double_slash_inside_a_literal_is_not() {
+    let cases: [(&str, &str); 14] = [
+        ("x // c\ny", "x \ny"),
+        ("x\n// c\ny\n", "x\n\ny\n"),
+        // Normal strings, with an escaped quote and an escaped backslash.
+        (r#"let s = "a//b"; f(x) // c"#, r#"let s = "a//b"; f(x) "#),
+        (
+            r#"let s = "a\"//b"; f(x) // c"#,
+            r#"let s = "a\"//b"; f(x) "#,
+        ),
+        (r#"let s = "a\\"; // c"#, r#"let s = "a\\"; "#),
+        (r#"let s = b"a//b"; f(x)"#, r#"let s = b"a//b"; f(x)"#),
+        // Raw strings: a quote inside is text, `#` counts matter.
+        (
+            r##"let s = r"a//b"; f(x) // c"##,
+            r##"let s = r"a//b"; f(x) "##,
+        ),
+        (
+            r####"let s = r#"a"//b"#; f(x) // c"####,
+            r####"let s = r#"a"//b"#; f(x) "####,
+        ),
+        (
+            r####"let s = br##"a"#//b"##; f(x) // c"####,
+            r####"let s = br##"a"#//b"##; f(x) "####,
+        ),
+        // Character literals holding a quote or a slash; lifetimes are not literals.
+        (r#"let q = '"'; f(x) // " c"#, r#"let q = '"'; f(x) "#),
+        (r"let q = '\''; f(x) // ' c", r"let q = '\''; f(x) "),
+        (
+            r"let q = '/'; let r = '/'; f(x) // c",
+            r"let q = '/'; let r = '/'; f(x) ",
+        ),
+        (
+            "fn f<'a>(x: &'a str) { g(x) // \" c",
+            "fn f<'a>(x: &'a str) { g(x) ",
+        ),
+        // A string that runs over lines, with a `//` on its second line.
+        (
+            "let s = \"a\n//b\"; f(x)\n// c",
+            "let s = \"a\n//b\"; f(x)\n",
+        ),
+    ];
+    for (input, want) in cases {
+        assert_eq!(strip_line_comments(input), want, "input: {input}");
+    }
+    // `r` inside an identifier does not open a raw string.
+    let ident = "let bar = 1; // \"x\nlet y = 2;";
+    assert_eq!(strip_line_comments(ident), "let bar = 1; \nlet y = 2;");
+    // A block comment is passed through, with its quote, and does not start a string.
+    let block = "/* it's \" // x */ f(x) // c";
+    assert_eq!(strip_line_comments(block), "/* it's \" // x */ f(x) ");
+}
+
+#[test]
+fn the_scanner_sees_a_call_after_a_double_slash_in_a_literal() {
+    let cases = [
+        ("normal string", "fn f(x: f64) -> f64 {\n    let s = \"a//b\"; x.sin()\n}\n"),
+        (
+            "escaped quote",
+            "fn f(x: f64) -> f64 {\n    let s = \"a\\\"//b\"; x.sin()\n}\n",
+        ),
+        (
+            "raw string",
+            "fn f(x: f64) -> f64 {\n    let s = r#\"a\"//b\"#; x.sin()\n}\n",
+        ),
+        (
+            "char literal quote",
+            "fn f(x: f64) -> f64 {\n    let q = '\"'; let s = \"//\"; x.sin()\n}\n",
+        ),
+        (
+            "qualified call",
+            "fn f(x: f64) -> f64 {\n    let s = \"a//b\"; f64::sin(x)\n}\n",
+        ),
+        (
+            "alias after a literal",
+            "use std::primitive::f64 as p;\nfn f(x: f64) -> f64 {\n    let s = \"//\"; p::sin(x)\n}\n",
+        ),
+    ];
+    for (label, src) in cases {
+        assert_eq!(
+            calls(src),
+            vec![("f".to_string(), 1)],
+            "{label}: the call after the literal was cut"
+        );
+    }
+    // The comment that follows a literal is still a comment.
+    let commented = "fn f(x: f64) {\n    let s = \"a//b\"; // x.sin()\n}\n";
+    assert!(calls(commented).is_empty());
+    // A `use` line with a literal-free alias is unchanged by a `//` after it.
+    let alias_commented =
+        "use std::primitive::f64 as p; // \"\nfn f(x: f64) -> f64 {\n    p::sin(x)\n}\n";
+    assert_eq!(calls(alias_commented), vec![("f".to_string(), 1)]);
 }
