@@ -9,7 +9,7 @@
 
 use om_harness::trace::{
     attached, decode_verified, equal_consecutive_outcomes, outcome_digest, read_verified,
-    repeated_tool_call, stopped_falling, Trace, TRACE_MAGIC,
+    repeated_tool_call, stopped_falling, Trace, TRACE_MAGIC, TRACE_VERSION,
 };
 use om_harness::{
     run_loop, DeliverableStore, DirStore, Engine, EnginePort, LoopRun, ModelError, ModelPort,
@@ -22,7 +22,7 @@ use om_ir::harness_loop::{
     ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
     Usage,
 };
-use om_ir::trace::{OutcomeClass, TraceStep};
+use om_ir::trace::{OutcomeClass, TraceStep, STEP_MAGIC};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -252,6 +252,7 @@ struct Driven {
     work: PathBuf,
     store: DirStore,
     run: LoopRun,
+    plan: Digest32,
     head: Digest32,
     path: PathBuf,
     trace: Trace,
@@ -260,12 +261,13 @@ struct Driven {
 fn drive(tag: &str, replies: Vec<ModelReply>) -> Driven {
     let dir = TempDir::new(tag);
     let path = dir.path().join("trace");
-    let (work, store, run, head, trace) = run_at(&dir, &path, Digest32::ZERO, replies);
+    let (work, store, run, plan, head, trace) = run_at(&dir, &path, Digest32::ZERO, replies);
     Driven {
         _dir: dir,
         work,
         store,
         run,
+        plan,
         head,
         path,
         trace,
@@ -277,7 +279,7 @@ fn run_at(
     path: &Path,
     held: Digest32,
     replies: Vec<ModelReply>,
-) -> (PathBuf, DirStore, LoopRun, Digest32, Trace) {
+) -> (PathBuf, DirStore, LoopRun, Digest32, Digest32, Trace) {
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let mut store = DirStore::open(dir.path().join("store")).unwrap();
@@ -296,16 +298,17 @@ fn run_at(
         .filter(|call| call.call.name.as_slice() != b"finish")
         .count() as u32;
     let plan = plan(replies.len() as u32, process_calls);
+    let plan_digest = sha(&plan.encode());
     let mut model = Protocol::new(replies);
     let mut clock = Still;
-    let (run, head) = attached(path, held, || {
+    let (run, head) = attached(path, held, plan_digest, || {
         let mut tools = EnginePort::new(&engine);
         run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
     })
     .unwrap_or_else(|e| panic!("the trace was refused: {e}"));
     let run = run.unwrap_or_else(|e| panic!("the run aborted: {e}"));
     let trace = read_verified(path, head).unwrap();
-    (work, store, run, head, trace)
+    (work, store, run, plan_digest, head, trace)
 }
 
 fn class_of(disposition: &Disposition) -> OutcomeClass {
@@ -328,6 +331,7 @@ fn assert_reads_back(driven: &Driven, expected: &[Expect]) {
     assert_eq!(driven.run.outcome, LoopOutcome::Finished);
     assert_eq!(driven.trace.len(), expected.len());
     assert_eq!(driven.trace.head(), driven.head);
+    assert_eq!(driven.trace.plan(), Some(driven.plan));
     let bytes = std::fs::read(&driven.path).unwrap();
     assert!(bytes.starts_with(TRACE_MAGIC));
     for secret in [
@@ -366,6 +370,7 @@ fn assert_reads_back(driven: &Driven, expected: &[Expect]) {
         let call = &turn.calls[0];
         assert_eq!(step.seq(), i as u64);
         assert_eq!(step.prev(), previous);
+        assert_eq!(step.plan(), driven.plan);
         assert_eq!(step.tool_call(), sha(expect.tool));
         assert_eq!(step.tool_call(), call.name);
         assert_eq!(step.arguments(), expect.arguments);
@@ -557,7 +562,7 @@ fn a_truncated_file_is_refused() {
 
     let cut = driven._dir.path().join("cut");
     std::fs::write(&cut, &bytes[..pos + 1]).unwrap();
-    let err = attached(&cut, driven.head, || {
+    let err = attached(&cut, driven.head, driven.plan, || {
         panic!("a broken trace must not be appended")
     })
     .unwrap_err();
@@ -570,7 +575,7 @@ fn a_truncated_file_is_refused() {
     // head the caller holds can tell that steps are gone.
     let whole = driven._dir.path().join("whole-frames");
     std::fs::write(&whole, &bytes[..pos]).unwrap();
-    let err = attached(&whole, driven.head, || {
+    let err = attached(&whole, driven.head, driven.plan, || {
         panic!("a trace that lost steps must not be appended")
     })
     .unwrap_err();
@@ -580,7 +585,7 @@ fn a_truncated_file_is_refused() {
     assert!(text.contains("not the head the caller holds"), "{text}");
 
     let absent = driven._dir.path().join("absent");
-    let err = attached(&absent, driven.head, || {
+    let err = attached(&absent, driven.head, driven.plan, || {
         panic!("a held head with no file must not start a new chain")
     })
     .unwrap_err();
@@ -652,7 +657,7 @@ fn a_reforged_frame_with_a_valid_digest_is_refused_by_the_chain() {
 fn a_resumed_run_appends_to_the_same_chain() {
     let dir = TempDir::new("resume");
     let path = dir.path().join("trace");
-    let (work, store, run, head, trace) = run_at(
+    let (work, store, run, plan1, head, trace) = run_at(
         &dir,
         &path,
         Digest32::ZERO,
@@ -680,7 +685,7 @@ fn a_resumed_run_appends_to_the_same_chain() {
     drop(work);
     drop(store);
 
-    let (work, store, _, head2, resumed) = run_at(
+    let (work, store, _, plan2, head2, resumed) = run_at(
         &dir,
         &path,
         head,
@@ -689,6 +694,7 @@ fn a_resumed_run_appends_to_the_same_chain() {
             finish_reply(),
         ],
     );
+    assert_eq!(plan1, plan2);
     let whole = std::fs::read(&path).unwrap();
     assert!(
         whole.starts_with(&prefix),
@@ -696,6 +702,8 @@ fn a_resumed_run_appends_to_the_same_chain() {
     );
     assert!(whole.len() > prefix.len());
     assert_eq!(resumed.len(), 4);
+    assert_eq!(resumed.plan(), Some(plan1));
+    assert_eq!(resumed.steps()[2].plan(), plan1);
     assert_eq!(resumed.steps()[2].prev(), head);
     assert_eq!(resumed.steps()[2].seq(), 2);
     assert_eq!(resumed.steps()[0].arguments(), argv_sha(&[b"one"]));
@@ -803,4 +811,300 @@ fn a_supplied_scalar_that_stopped_falling_fires_and_a_falling_one_does_not() {
         text.contains(&format!("steps={n}")) && text.contains("scalars=1"),
         "{text}"
     );
+}
+
+#[test]
+fn a_second_run_with_another_plan_is_refused() {
+    let dir = TempDir::new("other-plan");
+    let path = dir.path().join("trace");
+    let (_, _, _, plan1_digest, head, trace) = run_at(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        vec![
+            calling("call-echo-not-in-trace", "echo", "text", "one"),
+            finish_reply(),
+        ],
+    );
+
+    let mut parts = plan(2, 1).parts().clone();
+    parts.task = b"OTHER-TASK-NOT-IN-TRACE".to_vec();
+    let other_plan = LoopPlan::new(parts).unwrap();
+    let other_digest = sha(&other_plan.encode());
+    assert_ne!(other_digest, plan1_digest);
+
+    // Refused at attach before the closure is called.
+    let err = attached(&path, head, other_digest, || {
+        panic!("an attach for another plan must not run")
+    })
+    .unwrap_err();
+    let OmError::Refused(text) = err else {
+        panic!("not a refusal");
+    };
+    assert!(
+        text.contains("another plan") && text.contains(&path.display().to_string()),
+        "{text}"
+    );
+    assert_eq!(read_verified(&path, head).unwrap(), trace);
+
+    // Refused in record_turn if the loop's Open entry has another plan digest.
+    let work = dir.path().join("work2");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut store = DirStore::open(dir.path().join("store")).unwrap();
+    let engine = Engine::with_executor(
+        ProcessExecutor::new(ProcessConfig {
+            working_dir: work,
+            env: Vec::new(),
+            max_output_bytes: 1 << 20,
+        })
+        .unwrap(),
+    );
+    let mut model = Protocol::new(vec![
+        calling("call-echo-not-in-trace", "echo", "text", "two"),
+        finish_reply(),
+    ]);
+    let mut clock = Still;
+    let (res, _) = attached(&path, head, plan1_digest, || {
+        let mut tools = EnginePort::new(&engine);
+        run_loop(&other_plan, &mut model, &mut tools, &mut clock, &mut store)
+    })
+    .unwrap();
+    let abort = res.unwrap_err();
+    let OmError::Refused(text) = abort.error else {
+        panic!("not a refusal");
+    };
+    assert!(text.contains("differs from the attached trace"), "{text}");
+    assert_eq!(read_verified(&path, head).unwrap(), trace);
+
+    // Refused by the chain reader if a step in the file carries another plan.
+    let bytes = std::fs::read(&path).unwrap();
+    let mut pos = TRACE_MAGIC.len() + 2;
+    let mut last = pos;
+    while pos < bytes.len() {
+        last = pos;
+        let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        pos += 4 + len + 32;
+    }
+    let len = u32::from_le_bytes(bytes[last..last + 4].try_into().unwrap()) as usize;
+    let body = TraceStep::decode(&bytes[last + 4..last + 4 + len], 0).unwrap();
+    let reforged_body = TraceStep {
+        plan: other_digest,
+        ..body
+    }
+    .encode();
+    let reforged_head = sha(&reforged_body);
+    let mut mixed = bytes[..last].to_vec();
+    mixed.extend_from_slice(&u32::try_from(reforged_body.len()).unwrap().to_le_bytes());
+    mixed.extend_from_slice(&reforged_body);
+    mixed.extend_from_slice(&reforged_head.0);
+    let OmError::Refused(text) = decode_verified(&mixed, reforged_head).unwrap_err() else {
+        panic!("not a refusal");
+    };
+    assert!(
+        text.contains("plan digest differs") && text.contains("step=1,"),
+        "{text}"
+    );
+}
+
+struct PausingModel {
+    inner: Protocol,
+    calls: usize,
+    on_second_call: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+}
+
+impl ModelPort for PausingModel {
+    fn identity(&self) -> Digest32 {
+        self.inner.identity()
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        self.inner.context_window()
+    }
+
+    fn complete(&mut self, req: &ModelRequest, wall: u64) -> Result<ModelReply, ModelError> {
+        self.calls += 1;
+        if self.calls == 2 {
+            if let Some((tx, rx)) = self.on_second_call.take() {
+                tx.send(()).unwrap();
+                rx.recv().unwrap();
+            }
+        }
+        self.inner.complete(req, wall)
+    }
+}
+
+#[test]
+fn a_second_writer_on_the_same_file_is_refused_naming_the_path() {
+    let dir = TempDir::new("second-writer");
+    let path = dir.path().join("trace");
+    let (tx_entered, rx_entered) = std::sync::mpsc::channel();
+    let (tx_release, rx_release) = std::sync::mpsc::channel();
+    let path_for_thread = path.clone();
+    let dir_path = dir.path().to_path_buf();
+
+    let the_plan = plan(2, 1);
+    let plan_digest = sha(&the_plan.encode());
+
+    let handle = std::thread::spawn(move || {
+        let work = dir_path.join("work1");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut store = DirStore::open(dir_path.join("store1")).unwrap();
+        let engine = Engine::with_executor(
+            ProcessExecutor::new(ProcessConfig {
+                working_dir: work,
+                env: Vec::new(),
+                max_output_bytes: 1 << 20,
+            })
+            .unwrap(),
+        );
+        let mut model = PausingModel {
+            inner: Protocol::new(vec![
+                calling("call-echo-not-in-trace", "echo", "text", "first"),
+                finish_reply(),
+            ]),
+            calls: 0,
+            on_second_call: Some((tx_entered, rx_release)),
+        };
+        let mut clock = Still;
+        let (res, head) = attached(&path_for_thread, Digest32::ZERO, plan_digest, || {
+            let mut tools = EnginePort::new(&engine);
+            run_loop(&the_plan, &mut model, &mut tools, &mut clock, &mut store)
+        })
+        .unwrap();
+        (res.unwrap(), head)
+    });
+
+    rx_entered.recv().unwrap();
+    let bytes_so_far = std::fs::read(&path).unwrap();
+    let current_head = Digest32(bytes_so_far[bytes_so_far.len() - 32..].try_into().unwrap());
+    let err = attached(&path, current_head, plan_digest, || {
+        panic!("the second writer must not run")
+    })
+    .unwrap_err();
+    let OmError::Refused(text) = err else {
+        panic!("not a refusal");
+    };
+    assert!(
+        text.contains(&path.display().to_string()) && text.contains("already attached"),
+        "{text}"
+    );
+
+    tx_release.send(()).unwrap();
+    let (_, head1) = handle.join().unwrap();
+
+    // Once the first attachment drops, resuming on the same file succeeds.
+    let (_, _, _, _, head2, resumed) = run_at(
+        &dir,
+        &path,
+        head1,
+        vec![
+            calling("call-echo-not-in-trace", "echo", "text", "second"),
+            finish_reply(),
+        ],
+    );
+    assert_ne!(head2, head1);
+    assert_eq!(resumed.len(), 4);
+}
+
+#[test]
+fn a_version_1_trace_file_is_refused_by_name() {
+    let dir = TempDir::new("v1-file");
+    let mut v1_step = Vec::new();
+    v1_step.extend_from_slice(STEP_MAGIC);
+    v1_step.extend_from_slice(&1u16.to_le_bytes());
+    v1_step.extend_from_slice(&Digest32::ZERO.0);
+    v1_step.extend_from_slice(&0u64.to_le_bytes());
+    v1_step.extend_from_slice(&[1; 32]);
+    v1_step.extend_from_slice(&[2; 32]);
+    v1_step.push(0x05); // finished
+    v1_step.push(0x01); // output none
+    v1_step.extend_from_slice(&[3; 32]);
+    v1_step.push(0x01); // regulator none
+
+    let OmError::Refused(text) = TraceStep::decode(&v1_step, 0).unwrap_err() else {
+        panic!("version 1 step was not refused");
+    };
+    assert!(
+        text.contains("version=1") && text.contains("supported=2"),
+        "{text}"
+    );
+
+    let step_digest = sha(&v1_step);
+    let mut v1_file = Vec::new();
+    v1_file.extend_from_slice(TRACE_MAGIC);
+    v1_file.extend_from_slice(&TRACE_VERSION.to_le_bytes());
+    v1_file.extend_from_slice(&u32::try_from(v1_step.len()).unwrap().to_le_bytes());
+    v1_file.extend_from_slice(&v1_step);
+    v1_file.extend_from_slice(&step_digest.0);
+
+    let OmError::Refused(text) = decode_verified(&v1_file, step_digest).unwrap_err() else {
+        panic!("version 1 trace file was not refused");
+    };
+    assert!(
+        text.contains("version=1") && text.contains("supported=2"),
+        "{text}"
+    );
+
+    let v1_path = dir.path().join("v1.trace");
+    std::fs::write(&v1_path, &v1_file).unwrap();
+    let OmError::Refused(text) = attached(&v1_path, step_digest, Digest32([5; 32]), || {
+        panic!("a version 1 trace file must not be attached")
+    })
+    .unwrap_err() else {
+        panic!("version 1 trace attach was not refused");
+    };
+    assert!(
+        text.contains("version=1") && text.contains("supported=2"),
+        "{text}"
+    );
+}
+
+#[test]
+fn recorded_loop_scalars_do_not_fit_stopped_falling() {
+    fn turn_scalars(driven: &Driven) -> (Vec<u64>, Vec<u32>, Vec<u64>) {
+        let mut prev_tokens = 0u64;
+        let mut token_diffs = Vec::new();
+        let mut idle_turns = Vec::new();
+        let mut request_lens = Vec::new();
+        for entry in driven.run.log.entries() {
+            if let EntryKind::Turn(turn) = &entry.body().kind {
+                if !turn.calls.is_empty() {
+                    token_diffs.push(turn.tokens_total - prev_tokens);
+                    prev_tokens = turn.tokens_total;
+                    idle_turns.push(turn.idle_turns);
+                    request_lens.push(turn.request_len);
+                }
+            }
+        }
+        assert_eq!(token_diffs.len(), driven.trace.len());
+        assert!(driven.trace.steps().iter().all(|s| s.regulator().is_none()));
+        (token_diffs, idle_turns, request_lens)
+    }
+
+    let plain = drive("recorded-plain", plain_replies());
+    let (plain_diffs, plain_idle, plain_req) = turn_scalars(&plain);
+    // On a real non-looping run through ProcessExecutor, none of the recorded
+    // scalars fall: stopped_falling false-alarms at step 1 on all three.
+    assert_eq!(plain_diffs, vec![2, 2, 2]);
+    assert_eq!(plain_idle, vec![0, 0, 0]);
+    assert!(plain_req.windows(2).all(|w| w[1] > w[0]));
+    assert_eq!(
+        stopped_falling(&plain.trace, &plain_diffs).unwrap(),
+        Some(1)
+    );
+    assert_eq!(stopped_falling(&plain.trace, &plain_idle).unwrap(), Some(1));
+    assert_eq!(stopped_falling(&plain.trace, &plain_req).unwrap(), Some(1));
+
+    let looping = drive("recorded-loop", looping_replies());
+    assert_eq!(std::fs::read(looping.work.join("marker")).unwrap(), b"xx");
+    let (loop_diffs, loop_idle, loop_req) = turn_scalars(&looping);
+    assert_eq!(
+        stopped_falling(&looping.trace, &loop_diffs).unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        stopped_falling(&looping.trace, &loop_idle).unwrap(),
+        Some(1)
+    );
+    assert_eq!(stopped_falling(&looping.trace, &loop_req).unwrap(), Some(1));
 }

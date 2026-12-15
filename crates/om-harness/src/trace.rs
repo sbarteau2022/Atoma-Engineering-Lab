@@ -17,21 +17,23 @@
 //! frame = body_len:u32 (<= 4096)  body  digest:32
 //! ```
 //!
-//! `body` is [`om_ir::trace::TraceStep::encode`] and `digest` is SHA-256 of
-//! `body`. The head is the last frame's digest, or 32 zero bytes when the
-//! file has no frame. A body carries the tool-call digest, the arguments
-//! digest, the outcome class, the output digest of a call that ran, the
-//! receipt digest and the regulator receipt
-//! head if one is attached. It carries no prompt text.
+//! `body` is [`om_ir::trace::TraceStep::encode`] (step encoding version 2;
+//! version 1 steps are refused by name) and `digest` is SHA-256 of `body`.
+//! The head is the last frame's digest, or 32 zero bytes when the file has no
+//! frame. A body carries the plan digest (run identity), the tool-call digest,
+//! the arguments digest, the outcome class, the output digest of a call that
+//! ran, the receipt digest and the regulator receipt head if one is attached.
+//! It carries no prompt text.
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
-//! unchanged, and a run with nothing attached writes nothing. A later attach
-//! to a file that verifies against the head the caller holds appends the
-//! next steps. The earlier bytes
-//! are not rewritten.
+//! unchanged, and a run with nothing attached writes nothing. [`attached`]
+//! holds an exclusive advisory lock on the file for the duration of the
+//! attachment, so a second writer on the same path is refused. A later attach
+//! whose plan digest matches the file's and that verifies against the head the
+//! caller holds appends the next steps. The earlier bytes are not rewritten.
 //!
-//! # The three detectors
+//! # The detectors
 //!
 //! Plain functions of a verified trace, the comparison arms of batch D-B (a):
 //!
@@ -43,6 +45,19 @@
 //!
 //! The window length and the scalar series are required arguments. Neither
 //! has a default.
+//!
+//! **Withdrawal on [`stopped_falling`]:** no scalar recorded in a `LoopLog`
+//! turn receipt or a `TraceStep` fits [`stopped_falling`]. `run_loop` does
+//! not attach `om-regulator` (`regulator` is always `None`, so no free-energy
+//! series is recorded), `tokens_total` differences are constant or grow with
+//! context rather than falling on non-looping runs, `idle_turns` is `0` on
+//! every non-truncated tool-calling turn, and `request_len` and
+//! `tool_calls_total` are non-decreasing. Until a regulator (or another source
+//! of a progress scalar that falls when advancing and stops falling when
+//! looping) is attached and recorded, the claim that [`stopped_falling`] acts
+//! as an ordinary loop detector on recorded `run_loop` runs is withdrawn; only
+//! [`repeated_tool_call`] and [`equal_consecutive_outcomes`] fire from
+//! recorded trace data alone.
 
 use crate::agent::log::LoopLog;
 use crate::digest::sha256;
@@ -52,7 +67,7 @@ use om_ir::harness_loop::{Disposition, EntryKind};
 use om_ir::trace::{OutcomeClass, TraceStep};
 use om_ir::OmError;
 use std::cell::RefCell;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -93,6 +108,11 @@ impl Step {
 
     pub fn prev(&self) -> Digest32 {
         self.body.prev
+    }
+
+    /// Digest of the loop plan (run identity), as recorded in `Open`.
+    pub fn plan(&self) -> Digest32 {
+        self.body.plan
     }
 
     pub fn tool_call(&self) -> Digest32 {
@@ -147,6 +167,12 @@ impl Trace {
     pub fn head(&self) -> Digest32 {
         self.steps.last().map_or(Digest32::ZERO, |s| s.digest)
     }
+
+    /// The plan digest shared by every step, or `None` when the trace has no
+    /// step.
+    pub fn plan(&self) -> Option<Digest32> {
+        self.steps.first().map(|s| s.body.plan)
+    }
 }
 
 struct OpenFile {
@@ -156,6 +182,14 @@ struct OpenFile {
     prev: Digest32,
     /// Sequence number of the next step.
     next_seq: u64,
+    /// Digest of the loop plan this attachment is bound to.
+    plan: Digest32,
+}
+
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 thread_local! {
@@ -177,18 +211,23 @@ impl Drop for Detach {
 ///
 /// `held` is the head the caller holds for this file: all zero for a run
 /// that starts a file, the head the last attachment returned for a run that
-/// resumes one. The file is created if it is missing, and then `held` must
-/// be zero. If the file exists its chain must verify and end at `held`; the
+/// resumes one. `plan` is the digest of the loop plan (`sha256(&plan.encode())`,
+/// which `Open` records). The file is created if it is missing, and then
+/// `held` must be zero. If the file exists its chain must verify, end at
+/// `held`, and (when it already has steps) carry the same `plan` digest; the
 /// run appends to that chain and the earlier bytes stay as they were. A file
 /// cut at a frame boundary still chains, and is refused here because its
-/// head is not the one held. On any refusal `run` is not called. A second
+/// head is not the one held. An exclusive advisory lock is held on the file
+/// for the duration of the attachment, so a second writer on the same file
+/// is refused naming the path. On any refusal `run` is not called. A second
 /// attachment on the same thread is refused.
 pub fn attached<R>(
     path: &Path,
     held: Digest32,
+    plan: Digest32,
     run: impl FnOnce() -> R,
 ) -> Result<(R, Digest32), OmError> {
-    install(path, held)?;
+    install(path, held, plan)?;
     let _detach = Detach;
     let value = run();
     let head = head_now()?;
@@ -199,6 +238,18 @@ pub fn attached<R>(
         )
     })?;
     let trace = decode_chain(&bytes)?;
+    if let Some(file_plan) = trace.plan() {
+        if file_plan != plan {
+            return Err(refuse_step(
+                0,
+                "the trace file belongs to another plan",
+                format!(
+                    "path={}, file_plan={file_plan}, attach_plan={plan}",
+                    path.display()
+                ),
+            ));
+        }
+    }
     if trace.head() != head {
         return Err(refuse_step(
             trace.len().saturating_sub(1),
@@ -213,7 +264,7 @@ pub fn attached<R>(
     Ok((value, head))
 }
 
-fn install(path: &Path, held: Digest32) -> Result<(), OmError> {
+fn install(path: &Path, held: Digest32, plan: Digest32) -> Result<(), OmError> {
     let busy = OPEN.with(|slot| slot.borrow().is_some());
     if busy {
         return Err(refuse(
@@ -221,27 +272,54 @@ fn install(path: &Path, held: Digest32) -> Result<(), OmError> {
             format!("path={}", path.display()),
         ));
     }
-    let open = open_file(path, held)?;
+    let open = open_file(path, held, plan)?;
     OPEN.with(|slot| *slot.borrow_mut() = Some(open));
     Ok(())
 }
 
-fn open_file(path: &Path, held: Digest32) -> Result<OpenFile, OmError> {
+fn open_file(path: &Path, held: Digest32, plan: Digest32) -> Result<OpenFile, OmError> {
+    if plan == Digest32::ZERO {
+        return Err(refuse(
+            "the plan digest is all zero",
+            format!("path={}", path.display()),
+        ));
+    }
     let io = |what: &str, e: std::io::Error| {
         refuse(what, format!("path={}, error=\"{e}\"", path.display()))
     };
+    let lock = |file: &File| match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(TryLockError::WouldBlock) => Err(refuse(
+            "the trace file is already attached by another writer",
+            format!("path={}", path.display()),
+        )),
+        Err(TryLockError::Error(e)) => Err(io("cannot lock the trace file", e)),
+    };
     if path.exists() {
-        let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
-        let trace = decode_verified(&bytes, held)?;
         let file = OpenOptions::new()
             .append(true)
             .open(path)
             .map_err(|e| io("cannot open the trace file", e))?;
+        lock(&file)?;
+        let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
+        let trace = decode_verified(&bytes, held)?;
+        if let Some(file_plan) = trace.plan() {
+            if file_plan != plan {
+                return Err(refuse(
+                    "the trace file belongs to another plan",
+                    format!(
+                        "path={}, file_plan={file_plan}, attach_plan={plan}",
+                        path.display()
+                    ),
+                ));
+            }
+        }
         return Ok(OpenFile {
             path: path.to_path_buf(),
             file,
             prev: trace.head(),
             next_seq: trace.len() as u64,
+            plan,
         });
     }
     if held != Digest32::ZERO {
@@ -255,6 +333,7 @@ fn open_file(path: &Path, held: Digest32) -> Result<OpenFile, OmError> {
         .create_new(true)
         .open(path)
         .map_err(|e| io("cannot create the trace file", e))?;
+    lock(&file)?;
     file.write_all(&header_bytes())
         .and_then(|()| file.sync_data())
         .map_err(|e| io("cannot write the trace file", e))?;
@@ -263,6 +342,7 @@ fn open_file(path: &Path, held: Digest32) -> Result<OpenFile, OmError> {
         file,
         prev: Digest32::ZERO,
         next_seq: 0,
+        plan,
     })
 }
 
@@ -305,10 +385,34 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
         let Some(open) = guard.as_mut() else {
             return Ok(());
         };
+        let Some(first) = log.entries().first() else {
+            return Err(refuse(
+                "the loop log has no Open entry",
+                format!("index={index}"),
+            ));
+        };
+        let EntryKind::Open { plan, .. } = &first.body().kind else {
+            return Err(refuse(
+                "the loop log's first entry is not Open",
+                format!("index={index}"),
+            ));
+        };
+        let plan = *plan;
+        if plan != open.plan {
+            return Err(refuse(
+                "the loop's plan digest differs from the attached trace's plan",
+                format!(
+                    "path={}, loop_plan={plan}, attached_plan={}",
+                    open.path.display(),
+                    open.plan
+                ),
+            ));
+        }
         for call in &turn.calls {
             let step = TraceStep {
                 prev: open.prev,
                 seq: open.next_seq,
+                plan,
                 tool_call: call.name,
                 arguments: call.args,
                 outcome: class_of(&call.disposition),
@@ -484,6 +588,15 @@ fn decode_chain(bytes: &[u8]) -> Result<Trace, OmError> {
                 format!("prev={}, expected_prev={expected_prev}", body.prev),
             ));
         }
+        if let Some(first) = steps.first() {
+            if body.plan != first.body.plan {
+                return Err(refuse_step(
+                    index,
+                    "a step's plan digest differs from the trace's plan",
+                    format!("plan={}, expected_plan={}", body.plan, first.body.plan),
+                ));
+            }
+        }
         steps.push(Step {
             body,
             digest: stored_digest,
@@ -586,6 +699,10 @@ pub fn equal_consecutive_outcomes(trace: &Trace) -> Option<u64> {
 /// that is not strictly less than the value before it. A series with no
 /// previous value does not fire. A series whose length is not the number of
 /// steps is refused.
+///
+/// Note: no scalar recorded by `run_loop` today fits this function (see the
+/// module-level withdrawal); callers must supply an external decreasing-on-progress
+/// series such as free energy from an attached regulator.
 pub fn stopped_falling<T: Ord>(trace: &Trace, scalars: &[T]) -> Result<Option<u64>, OmError> {
     if scalars.len() != trace.len() {
         return Err(refuse(
