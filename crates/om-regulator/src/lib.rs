@@ -15,6 +15,8 @@
 //!   admissible set;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
 //!   in [`free_energy::argmin_bounded`];
+//! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
+//!   shortens or stops drafting;
 //! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
@@ -60,6 +62,7 @@ pub mod cordic;
 pub mod drift;
 pub mod fixed;
 pub mod free_energy;
+pub mod holding;
 pub mod law;
 pub mod observe;
 pub mod operator;
