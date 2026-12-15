@@ -331,7 +331,7 @@ impl LedgerQ {
     /// with no probability and the balance is unchanged. An absent field is
     /// refused by name and is not read as zero.
     pub fn from_regulator(&mut self, surprise: Surprise) -> Result<bool, OmError> {
-        crate::feed::step(self, surprise)
+        crate::feed::apply(self, surprise)
     }
 }
 
