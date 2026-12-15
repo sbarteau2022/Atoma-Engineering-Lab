@@ -15,6 +15,8 @@ om-ir = { path = "../../../crates/om-ir" }
 om-discover = { path = "../../../crates/om-discover" }
 om-engine-sys = { path = "../../../crates/om-engine-sys", features = ["mlx"] }
 sha2 = "0.10.9"
+# The engine-free part of PR-MLX-2's runner: case file, decode loops, files.
+sandbox-mlx-executor-parity-files = { path = "files" }
 
 # Compiles native/gpu_architecture.cpp (PR-MLX-2's `arch` line). The same
 # crate and version om-engine-sys already builds with; nothing new is fetched.

@@ -352,3 +352,108 @@ WHAT IS STILL OWED BEFORE THE RUN
   A review of the runner by someone other than its author.
   The run itself: nine cases, both checkpoints, both reads, at one commit, then the reference on
   our ids, then the judge. Not started; it waits on the merge and the word to run.
+
+PART 6, 2026-12-15: independent review of the PR-MLX-2 runner, with fixes and tests (packet I-1)
+Reviewer: the cloud side, which did not write the runner (part 5 names its author, the M1 side).
+Read in full at main 5558c70 (after I-2): sandbox/mlx-executor/parity/src/mlx2.rs, the parts of
+src/main.rs it uses (Seq, Runner::step, Runner::new_seq), Cargo.toml, build.rs, reference.py (modes
+mlx2 and mlx2-standin), the head (FILES, READINGS) and read_ours/judge/verdict of
+scripts/verify/pr_mlx2.py (sha256 bf84be6d...e39dc78f), and Engine::run of om-engine-sys, against
+the frozen block PR-MLX-2. Machine: Linux cloud, no MLX headers, no weights. The parity crate
+cannot be built here (build.rs needs MLX's library from om-engine-sys's `mlx` feature); it was
+type-checked here with clippy -D warnings by a scratch manifest that compiles the same src/ against
+om-engine-sys without `mlx` and without build.rs (check only, nothing linked). Nothing was run on
+an engine or a model. Line numbers "was" are of 5558c70, the others of this branch.
+
+VERDICT: the runner as written answers the four questions yes. One hole is closed (a stray line
+inside a case was skipped, not refused). Its engine-free part is moved into a crate of its own,
+files/, so that the contract, the two loops and the writer build and are tested off the M1. The
+stand-in no longer writes "weights_digest none", which the verdict after I-2 refuses.
+
+THE FOUR QUESTIONS
+Q1 Does it write the file contract of the judge's head byte for byte? Yes for every line the
+   contract names, in its order: "PR-MLX-2 ours", checkpoint_label, weights_digest (the digest it
+   computed and checked against the one named, mlx2.rs:186-192), setting (AttnRead::name, mlx2.rs:228),
+   commit, cases_sha256 (sha256 of the case file's bytes as read), vocab; then per case `case`,
+   `fed32` (32 ids), `OURS_sha256` (of the bytes written), `end`, nine times in CASES order; then
+   `joint p1-64 ...` and `joint chat-b02 ...`. Files <label>-<case>.OURS.f32 and .JOINT.f32 are 33
+   rows of vocab little-endian float32, row 0 the case's last position (files/src/lib.rs:318-333,
+   361-407). It also writes four lines the contract does not name (arch, ignored_prefixes,
+   moe_path, page_tokens) after vocab; read_ours puts them in its header and compares nothing
+   with them. The old doc comment named one such line; it now names four. Proved by test
+   the_text_file_is_the_judges_contract_line_for_line (expected text written out from the head)
+   and by test_the_runners_files_are_what_the_judge_reads, which hands a whole run, both settings,
+   to the judge's own read_ours, load_rows and our_token.
+Q2 Is decode free-running on our side? Yes. Row 0 is one step over the case's ids, from the case
+   file only; every later step feeds the engine's own greedy token of the step before
+   (files/src/lib.rs:180; was mlx2.rs:186), which must attain its row's maximum and be finite
+   (check_row, lib.rs:134). Nothing of the reference is read by the runner.
+Q3 Is each attention read its own full run? Yes. One process takes one read (mlx2.rs:146), builds
+   one engine with it, runs all nine cases and the joint run, and files them under that read's name
+   (mlx2.rs:228). `--only` writes <label>-ours.partial.txt, which the judge cannot read. The judge
+   refuses A and B of different settings and the verdict two judgements of different settings, so
+   one verdict covers one read: the PR-MLX-2 run is 2 checkpoints x 2 reads x runs A and B, eight
+   runner processes, then per read the reference on A and the judge, then one verdict per read.
+Q4 Is the joint run the two cases of the criterion? Yes: p1-64 and chat-b02, in the judge's JOINT
+   order, both in every one of the 33 plans, each on its own ids and its own tokens
+   (lib.rs:188-222, mlx2.rs:86-118; was mlx2.rs:194-246). joint_run now refuses any other pair or
+   order. Engine::run already refuses a sequence answered out of plan order or with a non-OK status,
+   so the two answers are paired with the right sequences.
+After I-2: the runner states the computed digest (WEIGHTS_DIGEST holds for the right checkpoint);
+judge_sha256 is the judge's own line; gate 7 reads A and B, and each full run writes its own joint
+lines. reference.py mlx2 needed no change. The stand-in judgements in evidence/m1/mlx2/dryrun/ state
+"weights_digest none" and the verdict now refuses them (exit 2, checked by a test).
+
+FIXES (all beside the runner)
+- files/ (crate sandbox-mlx-executor-parity-files, member of the parity workspace, sha2 only):
+  read_cases, check_row, free_run, joint_run and Run (the writer). mlx2.rs keeps the engine:
+  sequences, plans, the arch query. The writer refuses: a setting not one of the two reads, a
+  digest that is not 64 lowercase hex (so never "none"), a commit not 40/64 hex, a case out of order,
+  rows not 33 x vocab, a fed id that does not attain its row's maximum, joint lines before the nine
+  cases or in another order, and a text file for an incomplete run (was: written unconditionally).
+- The case reader refuses any line inside a case other than ids/end (was mlx2.rs:109, `_ => {}`).
+- weights_digest.py: om-weights-digest-v1 in Python, following crates/om-discover/src/digest.rs;
+  reference.py mlx2-standin writes the digest of the directory it loads (was the word "none").
+Tests: files/tests/contract.rs (6 tests) and test_mlx2_runner.py (6 tests, OK; it runs the Rust
+tests and plants faults). The judge's own tests table/verdict/case_file still pass.
+
+PLANTED FAULTS AND WHAT CAUGHT EACH (each by editing a copy and running the tests)
+ 1 decode feeds the case's last id again ......... decode_is_free_running..., the_joint_run...,
+                                                   the_text_file..., the_writer_refuses...
+ 2 joint: the second sequence re-fed its case .... the_joint_run..., the_text_file..., the_writer...
+ 3 joint run of any pair, any order ............. the_joint_run_is_the_criterions_two_cases...
+ 4 header: commit before setting ................. the_text_file_is_the_judges_contract...
+ 5 setting line fixed to gather-sdpa ............. the_text_file_is_the_judges_contract...
+ 6 32 rows per case .............................. decode_is_free_running..., the_joint_run...,
+                                                   the_writer_refuses...
+ 7 logits written big-endian ..................... the_text_file_is_the_judges_contract...
+ 8 writer takes a non-maximal fed id ............. the_writer_refuses_what_the_judge_would...
+ 9 stray line in a case skipped (the old reader) . the_case_file_reader_refuses_and_does_not_skip
+10 joint lines before the nine cases ............. the_writer_refuses_what_the_judge_would...
+11-14 stand-in digest: no 0x00 after the tag, tensors in file order, a name in two files hashed
+   twice, data length left out .................. om-discover's known value c88f622f...5789c and
+                                                   its refusals (test_mlx2_runner digest scenarios)
+
+THE STAND-IN DRY RUN
+Not run here (no weights, no Metal). Before this part, its verdict is refused: "the 8bit judgement
+is of weights digest none". With the fix the stand-in states the computed digest; under python -I
+the new import path was exercised here up to mlx-lm's load.
+
+WHAT THE M1 MUST RUN BEFORE THE ONE PR-MLX-2 RUN (from the worktree root, this branch merged)
+ a cd sandbox/mlx-executor/parity; OM_MLX_ROOT=<as for part 5> cargo build --release --offline and
+   cargo clippy --offline -- -D warnings: clean. cargo test --offline -p
+   sandbox-mlx-executor-parity-files: 6 passed. python3 -B -m unittest
+   sandbox/mlx-executor/parity/test_mlx2_runner.py: Ran 6 tests, OK.
+ b The Python digest of both checkpoints equals the table: weights_digest.weights_digest on
+   ~/models/Qwen3.5-0.8B-8bit and -4bit gives 7c337305...c509d93 and b4e3f20b...d547e469.
+ c evidence/m1/mlx2/dryrun/dryrun.sh into an empty OUT. Expected last lines:
+     8bit standin-b16-stepwise PASS weights 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+     4bit standin-b16-stepwise PASS weights b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+     judge_sha256 bf84be6d76a64651f5b82fe5afe93a073e56607b60282c14594e0386e39dc78f
+     PR-MLX-2 PASS
+     exit=0
+   Commit that output as the third dry run.
+ d parity mlx2 ... --only one, 8bit, both reads, into scratch: exit 0, 33 rows, and a
+   <label>-ours.partial.txt whose first seven lines are the contract's and next four arch,
+   ignored_prefixes vision_tower., moe_path decode-fast, page_tokens 64. This proves the
+   restructured runner end to end before the eight full runs.

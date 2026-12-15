@@ -1,0 +1,16 @@
+# The part of PR-MLX-2's runner (../src/mlx2.rs) that needs no engine: the case
+# file it reads, the decode loops it drives and the files it writes, which
+# scripts/verify/pr_mlx2.py names in its head. Its own workspace and no MLX, so
+# it builds and its tests run on any machine (review part 6 of
+# evidence/review/mlx-executor-R15.txt). A member of the parity workspace
+# (it is a path dependency of the runner); off the M1, build and test it alone:
+#   cargo test --offline -p sandbox-mlx-executor-parity-files
+
+[package]
+name = "sandbox-mlx-executor-parity-files"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sha2 = "0.10.9"

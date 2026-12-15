@@ -1,0 +1,334 @@
+//! The runner's side of PR-MLX-2's file contract, its decode loops and its
+//! case file reader, on CONSTRUCTED inputs (no engine, no model; no figure
+//! here is a result).
+//!
+//! Provenance: ours, written for review part 6 of
+//! evidence/review/mlx-executor-R15.txt.
+
+use sandbox_mlx_executor_parity_files::*;
+use std::path::PathBuf;
+
+const V: usize = 11;
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(name: &str) -> Dir {
+        let p = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("mlx2-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Dir(p)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Constructed logits that depend on every id fed so far.
+fn constructed(history: &[u32]) -> Answer {
+    let h = history
+        .iter()
+        .fold(5u64, |h, &t| h.wrapping_mul(131).wrapping_add(t as u64 + 3));
+    let row: Vec<f32> = (0..V as u64)
+        .map(|id| ((h + id * 13) % 23) as f32)
+        .collect();
+    let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let t = row.iter().position(|&v| v == max).unwrap() as u32;
+    (row, t)
+}
+
+fn case(name: &str, ids: &[u32]) -> Case {
+    Case {
+        name: name.into(),
+        ids: ids.to_vec(),
+    }
+}
+
+fn cases_text() -> String {
+    let mut t = String::from("PR-MLX-2 cases\nsource_reference_sha256 00\nsource_ids_sha256 11\n");
+    for (i, n) in CASES.iter().enumerate() {
+        t += &format!("case {n}\nids 2 {} {}\nend\n", i + 1, i + 2);
+    }
+    t
+}
+
+fn head<'a>(setting: &'a str, sha: &'a str, none: &'a [String]) -> Head<'a> {
+    Head {
+        label: "8bit",
+        weights_digest: "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
+        setting,
+        commit: "0123456789abcdef0123456789abcdef01234567",
+        cases_sha256: sha,
+        vocab: V,
+        arch: "applegpu_g13g",
+        ignored_prefixes: none,
+        moe_path: "decode-fast",
+        page_tokens: 64,
+    }
+}
+
+/// A full run, written the way mlx2.rs writes it.
+fn full_run(dir: &Dir, setting: &str) -> (String, Vec<(String, Vec<u32>, String)>) {
+    let (cases, sha) = read_cases(cases_text().as_bytes()).unwrap();
+    let prefixes = vec!["vision_tower.".to_string()];
+    let mut run = Run::new(&dir.0, &head(setting, &sha, &prefixes), false).unwrap();
+    let mut seen = Vec::new();
+    for c in &cases {
+        let mut hist = Vec::new();
+        let (rows, fed) = free_run(c, V, |t| {
+            hist.extend_from_slice(t);
+            Ok(constructed(&hist))
+        })
+        .unwrap();
+        run.case(&c.name, &rows, &fed).unwrap();
+        seen.push((c.name.clone(), fed, sha256_hex(&le_bytes(&rows))));
+    }
+    let find = |n: &str| cases.iter().find(|c| c.name == n).unwrap();
+    let mut hist = [Vec::new(), Vec::new()];
+    let both = joint_run(find(JOINT[0]), find(JOINT[1]), V, |t| {
+        hist[0].extend_from_slice(t[0]);
+        hist[1].extend_from_slice(t[1]);
+        Ok([constructed(&hist[0]), constructed(&hist[1])])
+    })
+    .unwrap();
+    for (n, (rows, _)) in JOINT.iter().zip(&both) {
+        run.joint(n, rows).unwrap();
+    }
+    let (path, same) = run.finish().unwrap();
+    assert_eq!(
+        same,
+        vec![("p1-64".into(), true), ("chat-b02".into(), true)]
+    );
+    (std::fs::read_to_string(path).unwrap(), seen)
+}
+
+#[test]
+fn the_text_file_is_the_judges_contract_line_for_line() {
+    let dir = Dir::new("text");
+    let (text, seen) = full_run(&dir, "paged-decode");
+    let sha = sha256_hex(cases_text().as_bytes());
+    // Written out from the head of scripts/verify/pr_mlx2.py (FILES, "ours"),
+    // then the four lines of ours the judge compares with nothing.
+    let mut want = format!(
+        "PR-MLX-2 ours\ncheckpoint_label 8bit\n\
+         weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93\n\
+         setting paged-decode\ncommit 0123456789abcdef0123456789abcdef01234567\n\
+         cases_sha256 {sha}\nvocab {V}\narch applegpu_g13g\nignored_prefixes vision_tower.\n\
+         moe_path decode-fast\npage_tokens 64\n"
+    );
+    for (name, fed, rows_sha) in &seen {
+        let ids: Vec<String> = fed.iter().map(u32::to_string).collect();
+        want += &format!(
+            "case {name}\nfed32 {}\nOURS_sha256 {rows_sha}\nend\n",
+            ids.join(" ")
+        );
+    }
+    for n in JOINT {
+        let s = &seen.iter().find(|(m, _, _)| m == n).unwrap().2;
+        want += &format!("joint {n} JOINT_sha256 {s}\n");
+    }
+    assert_eq!(text, want);
+    for (name, _, rows_sha) in &seen {
+        let raw = std::fs::read(dir.0.join(format!("8bit-{name}.OURS.f32"))).unwrap();
+        assert_eq!(raw.len(), ROWS * V * 4);
+        assert_eq!(&sha256_hex(&raw), rows_sha);
+        // Little-endian float32, row 0 first.
+        let first = f32::from_le_bytes(raw[..4].try_into().unwrap());
+        assert_eq!(first.to_bits(), {
+            let c = read_cases(cases_text().as_bytes()).unwrap().0;
+            let ids = &c.iter().find(|c| &c.name == name).unwrap().ids;
+            constructed(ids).0[0].to_bits()
+        });
+    }
+}
+
+#[test]
+fn decode_is_free_running_each_step_feeds_the_token_chosen_at_the_step_before() {
+    let c = case("one", &[4, 9, 2]);
+    let mut fed_in: Vec<Vec<u32>> = Vec::new();
+    let mut hist = Vec::new();
+    let (rows, fed) = free_run(&c, V, |t| {
+        fed_in.push(t.to_vec());
+        hist.extend_from_slice(t);
+        Ok(constructed(&hist))
+    })
+    .unwrap();
+    assert_eq!(rows.len(), ROWS * V);
+    assert_eq!(fed_in.len(), ROWS);
+    assert_eq!(
+        fed_in[0],
+        vec![4, 9, 2],
+        "row 0 is one step over the whole case"
+    );
+    for j in 0..FED {
+        assert_eq!(
+            fed_in[j + 1],
+            vec![fed[j]],
+            "step {} feeds the id chosen at row {j}",
+            j + 1
+        );
+        let row = &rows[j * V..(j + 1) * V];
+        let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert_eq!(
+            row[fed[j] as usize], max,
+            "the id fed after row {j} is its maximum"
+        );
+    }
+}
+
+#[test]
+fn the_joint_run_is_the_criterions_two_cases_both_in_every_plan() {
+    let a = case("p1-64", &[1, 2, 3, 4]);
+    let b = case("chat-b02", &[7, 8]);
+    let mut plans: Vec<[Vec<u32>; 2]> = Vec::new();
+    let mut hist = [Vec::new(), Vec::new()];
+    let both = joint_run(&a, &b, V, |t| {
+        plans.push([t[0].to_vec(), t[1].to_vec()]);
+        hist[0].extend_from_slice(t[0]);
+        hist[1].extend_from_slice(t[1]);
+        Ok([constructed(&hist[0]), constructed(&hist[1])])
+    })
+    .unwrap();
+    assert_eq!(plans.len(), ROWS, "33 plans, each holding both sequences");
+    assert_eq!(plans[0], [vec![1, 2, 3, 4], vec![7, 8]]);
+    for j in 0..FED {
+        assert_eq!(plans[j + 1], [vec![both[0].1[j]], vec![both[1].1[j]]]);
+    }
+    // Each alone gives the same rows: the joint loop itself adds nothing.
+    for (i, c) in [&a, &b].into_iter().enumerate() {
+        let mut h = Vec::new();
+        let (rows, fed) = free_run(c, V, |t| {
+            h.extend_from_slice(t);
+            Ok(constructed(&h))
+        })
+        .unwrap();
+        assert_eq!(rows, both[i].0);
+        assert_eq!(fed, both[i].1);
+    }
+    // Any other pair, or the pair the other way round, is refused.
+    let swapped = joint_run(&b, &a, V, |_| unreachable!());
+    assert!(swapped.unwrap_err().contains("criterion's two cases"));
+    let other = joint_run(&a, &case("one", &[1]), V, |_| unreachable!());
+    assert!(other.is_err());
+}
+
+#[test]
+fn a_token_that_is_not_the_rows_maximum_or_a_logit_not_finite_is_refused() {
+    let mut row = vec![0.0f32; V];
+    row[3] = 2.0;
+    assert!(check_row(&row, 3, V, "t").is_ok());
+    assert!(check_row(&row, 4, V, "t")
+        .unwrap_err()
+        .contains("does not attain"));
+    assert!(check_row(&row, V as u32, V, "t").is_err());
+    assert!(check_row(&row[..V - 1], 3, V, "t").is_err());
+    row[5] = f32::NAN;
+    assert!(check_row(&row, 3, V, "t")
+        .unwrap_err()
+        .contains("not finite"));
+    // free_run passes the engine's refusal and a non-greedy token on as errors.
+    let c = case("one", &[1]);
+    assert!(free_run(&c, V, |_| Err("refused".into())).is_err());
+    assert!(free_run(&c, V, |_| {
+        let (r, t) = constructed(&[1]);
+        Ok((r, (t + 1) % V as u32))
+    })
+    .is_err());
+}
+
+#[test]
+fn the_writer_refuses_what_the_judge_would_and_writes_a_run_once() {
+    let dir = Dir::new("refuse");
+    let (_, sha) = read_cases(cases_text().as_bytes()).unwrap();
+    let none: Vec<String> = Vec::new();
+    for setting in ["gather", "", "paged-decode "] {
+        assert!(
+            Run::new(&dir.0, &head(setting, &sha, &none), false).is_err(),
+            "{setting:?}"
+        );
+    }
+    let mut bad = head("gather-sdpa", &sha, &none);
+    bad.commit = "0123";
+    assert!(Run::new(&dir.0, &bad, false).is_err());
+    let mut bad = head("gather-sdpa", &sha, &none);
+    bad.weights_digest = "none";
+    assert!(
+        Run::new(&dir.0, &bad, false).is_err(),
+        "a run of ours states a real digest"
+    );
+
+    let mut run = Run::new(&dir.0, &head("gather-sdpa", &sha, &none), false).unwrap();
+    let (rows, fed) = {
+        let mut h = Vec::new();
+        free_run(&case("chat-b04", &[3]), V, |t| {
+            h.extend_from_slice(t);
+            Ok(constructed(&h))
+        })
+        .unwrap()
+    };
+    assert!(run.case("chat-b04", &rows, &fed).is_err(), "out of order");
+    assert!(
+        run.case("chat-b02", &rows[..V * FED], &fed).is_err(),
+        "32 rows"
+    );
+    assert!(
+        run.case("chat-b02", &rows, &fed[..FED - 1]).is_err(),
+        "31 ids"
+    );
+    let mut wrong = fed.clone();
+    wrong[7] = (wrong[7] + 1) % V as u32;
+    assert!(
+        run.case("chat-b02", &rows, &wrong).is_err(),
+        "a fed id not its row's maximum"
+    );
+    assert!(run.joint("p1-64", &rows).is_err(), "joint before the nine");
+    run.case("chat-b02", &rows, &fed).unwrap();
+    assert!(
+        run.finish().is_err(),
+        "a full run with one case writes no text file"
+    );
+    assert!(!dir.0.join("8bit-ours.txt").exists());
+
+    drop(full_run(&dir, "gather-sdpa"));
+    let again = Run::new(&dir.0, &head("gather-sdpa", &sha, &none), false);
+    assert!(again.err().unwrap().contains("written once"));
+    // A partial run goes to a name the judge does not read.
+    let mut part = Run::new(&dir.0, &head("gather-sdpa", &sha, &none), true).unwrap();
+    part.case("one", &rows, &fed).unwrap();
+    assert!(part.joint("p1-64", &rows).is_err());
+    let (path, _) = part.finish().unwrap();
+    assert!(path.ends_with("8bit-ours.partial.txt"));
+}
+
+#[test]
+fn the_case_file_reader_refuses_and_does_not_skip() {
+    let good = cases_text();
+    assert!(read_cases(good.as_bytes()).is_ok());
+    let edits: [(&str, &str); 6] = [
+        ("PR-MLX-2 cases", "PR-MLX-2 case"),
+        (
+            "case one\nids 2 6 7\nend\n",
+            "case one\nids 2 6 7\nidz 1 1\nend\n",
+        ),
+        ("case one\nids 2 6 7\n", "case one\nids 2 6 7\nids 2 6 7\n"),
+        ("ids 2 6 7", "ids 3 6 7"),
+        ("ids 2 6 7", "ids 0"),
+        ("case new-c", "case new-d"),
+    ];
+    for (old, new) in edits {
+        assert_eq!(good.matches(old).count(), 1, "{old}");
+        assert!(
+            read_cases(good.replace(old, new).as_bytes()).is_err(),
+            "{new}"
+        );
+    }
+    let swapped = good
+        .replace("case p1-64", "case X")
+        .replace("case p1-256", "case p1-64")
+        .replace("case X", "case p1-256");
+    assert!(read_cases(swapped.as_bytes()).is_err());
+}

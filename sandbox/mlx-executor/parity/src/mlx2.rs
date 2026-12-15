@@ -23,122 +23,35 @@
 //! judge refuses (its text file is named `<label>-ours.partial.txt`). It is
 //! for proving the path end to end, not for a result.
 //!
-//! The text file carries one line the judge does not compare, `arch <text>`:
-//! MLX's GPU architecture string, which with the shape is all the paged
-//! kernel's selection reads (review part 4).
+//! The text file carries four lines after the judge's seven header lines
+//! that the judge reads and compares with nothing: `arch <text>` (MLX's GPU
+//! architecture string, which with the shape is all the paged kernel's
+//! selection reads, review part 4), `ignored_prefixes`, `moe_path` and
+//! `page_tokens`.
+//!
+//! The case file reader, the two decode loops and every file written live in
+//! `files/` (crate `sandbox-mlx-executor-parity-files`), which needs no MLX and
+//! is tested on any machine (review part 6). This file joins them to the
+//! engine.
 //!
 //! Exit status: 0 when every file is written, 2 on any refusal. A refusal
 //! writes no `<label>-ours.txt`.
 
-use super::{hex, stop, Runner, FED, PAGE_TOKENS};
+use super::{hex, stop, Runner, PAGE_TOKENS};
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
-use sha2::{Digest, Sha256};
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use sandbox_mlx_executor_parity_files::{
+    free_run, joint_run, read_cases, Case, Head, Rows, Run, CASES, FED, JOINT,
+};
+use std::ffi::c_char;
+use std::path::PathBuf;
 
-/// The nine cases, in the order the judge requires.
-const CASES: [&str; 9] = [
-    "chat-b02", "chat-b04", "p1-64", "p1-256", "p1-1024", "one", "new-a", "new-b", "new-c",
-];
-/// The two cases stepped together, in the order the judge reads them.
-const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
-const ROWS: usize = FED + 1;
-
-struct Case {
-    name: String,
-    ids: Vec<u32>,
-}
-
-/// The case file as `pr_mlx2.py cases` writes it: a first line, two source
-/// digests, then `case <name>` / `ids <n> <id ...>` / `end`, nine times.
-fn read_cases(path: &Path) -> (Vec<Case>, String) {
-    let bytes = std::fs::read(path).unwrap_or_else(|e| {
-        stop(&format!(
-            "cannot read the case file ({}: {e})",
-            path.display()
-        ))
-    });
-    let sha = hex(&Sha256::digest(&bytes));
-    let text = String::from_utf8(bytes).unwrap_or_else(|_| stop("the case file is not UTF-8"));
-    let mut lines = text.lines();
-    if lines.next() != Some("PR-MLX-2 cases") {
-        stop("the case file does not start with `PR-MLX-2 cases`");
-    }
-    let mut cases: Vec<Case> = Vec::new();
-    let mut open: Option<String> = None;
-    for line in lines {
-        let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
-        match (head, open.as_deref()) {
-            ("case", None) => open = Some(rest.to_string()),
-            ("case", Some(name)) => stop(&format!("case file: case {name} has no end")),
-            ("ids", Some(name)) => {
-                let mut words = rest.split_whitespace();
-                let n: usize = words
-                    .next()
-                    .and_then(|w| w.parse().ok())
-                    .unwrap_or_else(|| stop(&format!("case file: case {name} states no id count")));
-                let ids: Vec<u32> = words
-                    .map(|w| {
-                        w.parse().unwrap_or_else(|_| {
-                            stop(&format!("case file: case {name} holds a non-number ({w})"))
-                        })
-                    })
-                    .collect();
-                if ids.len() != n || n == 0 {
-                    stop(&format!(
-                        "case file: case {name} states {n} ids and holds {}",
-                        ids.len()
-                    ));
-                }
-                if cases.iter().any(|c| c.name == name) {
-                    stop(&format!("case file: case {name} is repeated"));
-                }
-                cases.push(Case {
-                    name: name.to_string(),
-                    ids,
-                });
-            }
-            ("end", Some(name)) => {
-                if cases.last().map(|c| c.name.as_str()) != Some(name) {
-                    stop(&format!("case file: case {name} holds no ids"));
-                }
-                open = None;
-            }
-            ("end", None) => stop("case file: end without case"),
-            _ => {}
-        }
-    }
-    if let Some(name) = open {
-        stop(&format!("case file: case {name} has no end"));
-    }
-    let names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
-    if names != CASES {
-        stop(&format!(
-            "the case file does not hold the nine cases in order (got={names:?})"
-        ));
-    }
-    (cases, sha)
-}
-
-/// The engine's token must attain the maximum of the row it returned, and
-/// every logit must be finite.
-fn check_row(row: &[f32], token: u32, vocab: usize, site: &str) {
-    if let Some(i) = row.iter().position(|v| !v.is_finite()) {
-        stop(&format!("a logit is not finite ({site}, id={i})"));
-    }
-    let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-    if token as usize >= vocab || row[token as usize] != max {
-        stop(&format!(
-            "the engine's greedy token does not attain the maximum of the logits it returned \
-             ({site}, token={token})"
-        ));
-    }
-}
+// The PR-MLX-1 mode and this one count the same 32 fed ids.
+const _: () = assert!(super::FED == FED);
 
 extern "C" {
     /// `native/gpu_architecture.cpp`: MLX's GPU architecture string.
-    fn om_parity_gpu_architecture(out: *mut std::ffi::c_char, cap: u64) -> i64;
+    fn om_parity_gpu_architecture(out: *mut c_char, cap: u64) -> i64;
 }
 
 /// The string the executor's paged-kernel selection reads, asked of MLX in
@@ -159,95 +72,51 @@ fn gpu_architecture() -> String {
     }
 }
 
-fn ids_text(ids: &[u32]) -> String {
-    ids.iter().map(u32::to_string).collect::<Vec<_>>().join(" ")
-}
-
-fn le_bytes(rows: &[f32]) -> Vec<u8> {
-    rows.iter().flat_map(|v| v.to_le_bytes()).collect()
-}
-
-/// One case alone: 33 rows and the 32 ids ours fed.
-fn solo(run: &mut Runner, case: &Case) -> (Vec<f32>, Vec<u32>) {
+/// One case alone, free-running through the engine: 33 rows and the 32 ids
+/// ours fed (`free_run` holds the loop and its checks).
+fn solo(run: &mut Runner, case: &Case) -> Rows {
     let mut seq = run.new_seq(case.ids.len() + FED);
-    let mut rows = Vec::with_capacity(ROWS * run.vocab);
-    let mut fed = Vec::with_capacity(FED);
-    let mut next: Vec<u32> = case.ids.clone();
-    for row in 0..ROWS {
-        let site = format!("case={}, row={row}", case.name);
-        let (logits, token) = run
-            .step(&mut seq, &next)
-            .unwrap_or_else(|e| stop(&format!("the engine refused a step ({site}): {e}")));
-        check_row(&logits, token, run.vocab, &site);
-        rows.extend_from_slice(&logits);
-        if row < FED {
-            fed.push(token);
-        }
-        next = vec![token];
-    }
+    let out = free_run(case, run.vocab, |tokens| run.step(&mut seq, tokens));
     seq.free(&mut run.engine);
-    (rows, fed)
+    out.unwrap_or_else(|e| stop(&e))
 }
 
-/// Two cases in every plan, each on its own ids: 33 rows and 32 ids for each.
-fn joint(run: &mut Runner, a: &Case, b: &Case) -> [(Vec<f32>, Vec<u32>); 2] {
+/// The two cases of gate 7, both in every plan, each on its own ids
+/// (`joint_run` holds the loop and its checks).
+fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
     let vocab = run.vocab;
     let mut seqs = [
         run.new_seq(a.ids.len() + FED),
         run.new_seq(b.ids.len() + FED),
     ];
-    let names = [a.name.as_str(), b.name.as_str()];
-    let mut next = [a.ids.clone(), b.ids.clone()];
-    let mut out = [
-        (Vec::with_capacity(ROWS * vocab), Vec::with_capacity(FED)),
-        (Vec::with_capacity(ROWS * vocab), Vec::with_capacity(FED)),
-    ];
-    for row in 0..ROWS {
+    let out = joint_run(a, b, vocab, |next| {
         run.plan_id += 1;
         let plan = StepPlan {
             plan_id: run.plan_id,
-            seqs: vec![seqs[0].plan(&next[0]), seqs[1].plan(&next[1])],
+            seqs: vec![seqs[0].plan(next[0]), seqs[1].plan(next[1])],
         };
-        let step = run
-            .engine
-            .run(&plan)
-            .unwrap_or_else(|e| stop(&format!("the engine refused a joint step (row={row}): {e}")));
+        let step = run.engine.run(&plan).map_err(|e| e.to_string())?;
         if step.logits.len() != 2 * vocab
             || step.seqs.len() != 2
             || step.seqs.iter().any(|s| s.tokens.len() != 1)
         {
-            stop(&format!(
-                "a joint step returned another shape (row={row}, logits={}, seqs={})",
+            return Err(format!(
+                "a joint step returned another shape (logits={}, seqs={})",
                 step.logits.len(),
                 step.seqs.len()
             ));
         }
-        for i in 0..2 {
-            let logits = &step.logits[i * vocab..(i + 1) * vocab];
-            let token = step.seqs[i].tokens[0];
-            check_row(
-                logits,
-                token,
-                vocab,
-                &format!("joint case={}, row={row}", names[i]),
-            );
-            out[i].0.extend_from_slice(logits);
-            if row < FED {
-                out[i].1.push(token);
-            }
-            seqs[i].advance(next[i].len());
-            next[i] = vec![token];
-        }
-    }
+        seqs[0].advance(next[0].len());
+        seqs[1].advance(next[1].len());
+        Ok([
+            (step.logits[..vocab].to_vec(), step.seqs[0].tokens[0]),
+            (step.logits[vocab..].to_vec(), step.seqs[1].tokens[0]),
+        ])
+    });
     let [sa, sb] = seqs;
     sa.free(&mut run.engine);
     sb.free(&mut run.engine);
-    out
-}
-
-fn write(path: &Path, bytes: &[u8]) {
-    std::fs::write(path, bytes)
-        .unwrap_or_else(|e| stop(&format!("cannot write {}: {e}", path.display())));
+    out.unwrap_or_else(|e| stop(&e))
 }
 
 pub fn main(args: &[String]) -> ! {
@@ -269,7 +138,9 @@ pub fn main(args: &[String]) -> ! {
     }
     let dir = PathBuf::from(&args[0]);
     let want_digest = &args[1];
-    let (cases, cases_sha) = read_cases(Path::new(&args[2]));
+    let case_bytes = std::fs::read(&args[2])
+        .unwrap_or_else(|e| stop(&format!("cannot read the case file ({}: {e})", args[2])));
+    let (cases, cases_sha) = read_cases(&case_bytes).unwrap_or_else(|e| stop(&e));
     let out_dir = PathBuf::from(&args[3]);
     let label = &args[4];
     let attn_read = match args[5].as_str() {
@@ -299,14 +170,14 @@ pub fn main(args: &[String]) -> ! {
             out_dir.display()
         ));
     }
-    let text_path = out_dir.join(match only {
+    let early = out_dir.join(match only {
         None => format!("{label}-ours.txt"),
         Some(_) => format!("{label}-ours.partial.txt"),
     });
-    if text_path.exists() {
+    if early.exists() {
         stop(&format!(
             "the out dir already holds a run ({}); a run is written once",
-            text_path.display()
+            early.display()
         ));
     }
 
@@ -350,37 +221,24 @@ pub fn main(args: &[String]) -> ! {
         seq_id: 0,
     };
 
-    let mut text = String::new();
-    let _ = writeln!(text, "PR-MLX-2 ours");
-    let _ = writeln!(text, "checkpoint_label {label}");
-    let _ = writeln!(text, "weights_digest {}", hex(&digest));
-    let _ = writeln!(text, "setting {}", attn_read.name());
-    let _ = writeln!(text, "commit {commit}");
-    let _ = writeln!(text, "cases_sha256 {cases_sha}");
-    let _ = writeln!(text, "vocab {vocab}");
-    let _ = writeln!(text, "arch {arch}");
-    let _ = writeln!(
-        text,
-        "ignored_prefixes {}",
-        if ignored.is_empty() {
-            "none".to_string()
-        } else {
-            ignored.join(" ")
-        }
-    );
-    let _ = writeln!(text, "moe_path decode-fast");
-    let _ = writeln!(text, "page_tokens {PAGE_TOKENS}");
+    let digest_hex = hex(&digest);
+    let head = Head {
+        label,
+        weights_digest: &digest_hex,
+        setting: attn_read.name(),
+        commit,
+        cases_sha256: &cases_sha,
+        vocab,
+        arch: &arch,
+        ignored_prefixes: &ignored,
+        moe_path: "decode-fast",
+        page_tokens: PAGE_TOKENS,
+    };
+    let mut out = Run::new(&out_dir, &head, only.is_some()).unwrap_or_else(|e| stop(&e));
     for case in cases.iter().filter(|c| only.is_none_or(|n| n == c.name)) {
         let (rows, fed) = solo(&mut run, case);
-        let raw = le_bytes(&rows);
-        write(
-            &out_dir.join(format!("{label}-{}.OURS.f32", case.name)),
-            &raw,
-        );
-        let _ = writeln!(text, "case {}", case.name);
-        let _ = writeln!(text, "fed32 {}", ids_text(&fed));
-        let _ = writeln!(text, "OURS_sha256 {}", hex(&Sha256::digest(&raw)));
-        let _ = writeln!(text, "end");
+        out.case(&case.name, &rows, &fed)
+            .unwrap_or_else(|e| stop(&e));
         eprintln!("parity mlx2: case {} written", case.name);
     }
     if only.is_none() {
@@ -392,17 +250,21 @@ pub fn main(args: &[String]) -> ! {
         };
         let both = joint(&mut run, find(JOINT[0]), find(JOINT[1]));
         for (name, (rows, _)) in JOINT.iter().zip(&both) {
-            let raw = le_bytes(rows);
-            write(&out_dir.join(format!("{label}-{name}.JOINT.f32")), &raw);
-            let _ = writeln!(
-                text,
-                "joint {name} JOINT_sha256 {}",
-                hex(&Sha256::digest(&raw))
-            );
+            out.joint(name, rows).unwrap_or_else(|e| stop(&e));
         }
         eprintln!("parity mlx2: joint run written");
     }
-    write(&text_path, text.as_bytes());
+    let (text_path, same) = out.finish().unwrap_or_else(|e| stop(&e));
+    for (name, same) in same {
+        eprintln!(
+            "parity mlx2: joint {name} {} its solo rows (gate 7 is the judge's)",
+            if same {
+                "is bit-identical to"
+            } else {
+                "DIFFERS from"
+            }
+        );
+    }
     println!("parity mlx2: wrote {}", text_path.display());
     std::process::exit(0)
 }
