@@ -213,8 +213,16 @@ impl Refusal {
     }
 }
 
-/// Admits or refuses the plan a hold needs.
-pub trait LosslessGate {
+mod sealed {
+    /// The private supertrait: only this crate can name it, so only this
+    /// crate can implement [`super::LosslessGate`].
+    pub trait Sealed {}
+}
+
+/// Admits or refuses the plan a hold needs. Sealed: in a normal build the
+/// only implementation is [`ServedGate`], so no caller can supply a gate that
+/// admits a plan outside the lossless sets.
+pub trait LosslessGate: sealed::Sealed {
     /// `Ok` only if `draft on, width, length, verify_rows 1 + length` is in
     /// every field's lossless set.
     fn admit(&self, width: u8, length: u8) -> Result<(), ForwardRefusal>;
@@ -224,10 +232,30 @@ pub trait LosslessGate {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ServedGate;
 
+impl sealed::Sealed for ServedGate {}
+
 impl LosslessGate for ServedGate {
     fn admit(&self, width: u8, length: u8) -> Result<(), ForwardRefusal> {
         let rows = 1u8.saturating_add(length);
         ForwardPolicy::new(true, width, length, rows, 1, 0).map(|_| ())
+    }
+}
+
+/// A gate that admits every plan: it stands for a future measured widening
+/// of the lossless sets, so the Hold and Collapse paths can be tested. Only
+/// with the off-by-default `test-seam` feature, which only this crate's own
+/// tests turn on (self dev-dependency in `Cargo.toml`).
+#[cfg(feature = "test-seam")]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AssumedWidening;
+
+#[cfg(feature = "test-seam")]
+impl sealed::Sealed for AssumedWidening {}
+
+#[cfg(feature = "test-seam")]
+impl LosslessGate for AssumedWidening {
+    fn admit(&self, _width: u8, _length: u8) -> Result<(), ForwardRefusal> {
+        Ok(())
     }
 }
 

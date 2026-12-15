@@ -3,23 +3,29 @@
 //! set is the default alone, the verifier-prefix rule, losslessness against a
 //! reference decode, and the pinned digest of a replayed receipt. The gate
 //! `AssumedWidening` admits every plan; it stands for a future measured
-//! widening of the lossless sets and exists only in this file. The strain
+//! widening and exists only under the off-by-default `test-seam` feature. The strain
 //! threshold 0.25 is HA line 28 (as in tests/holding.rs), a test input only.
 
 use om_ir::regulator::{ForwardField, ForwardRefusal, LosslessHole, Q32_31};
 use om_regulator::hold::{
-    trigger, DecodedEnding, Emitting, Ending, Held, HoldParams, HoldReceipt, LosslessGate, Refusal,
-    RoundOutcome, ServedGate, State, StepInput, StepOutcome, Trigger,
+    trigger, AssumedWidening, DecodedEnding, Emitting, Ending, Held, HoldParams, HoldReceipt,
+    Refusal, RoundOutcome, ServedGate, State, StepInput, StepOutcome, Trigger,
 };
 use om_regulator::holding::{Governor, HoldingRefusal};
 
 const ONE: i64 = Q32_31::ONE.0;
 const THRESHOLD: Q32_31 = Q32_31(ONE / 4);
 
-struct AssumedWidening;
-impl LosslessGate for AssumedWidening {
-    fn admit(&self, _w: u8, _l: u8) -> Result<(), ForwardRefusal> {
-        Ok(())
+#[test]
+fn test_seam_is_not_a_default_feature() {
+    let toml = include_str!("../Cargo.toml");
+    let features = toml.split("[features]").nth(1).expect("a [features] table");
+    let table = features.split("\n[").next().unwrap_or("");
+    assert!(table.contains("test-seam = []"), "{table}");
+    for line in table.lines() {
+        if line.trim_start().starts_with("default") {
+            assert!(!line.contains("test-seam"), "{line}");
+        }
     }
 }
 
