@@ -1,5 +1,8 @@
 //! `om-bench` binary. Only subcommand so far: `mem3 measure <path>`.
 //!
+//! Provenance: written in this repository (packet P8-01, ONE_MIND.md §6
+//! PR-MEM-3 and §8.4.4). No source file is carried.
+//!
 //! Consumer of [`om_bench`] (packet P8-01, ONE_MIND.md §6, §8.4.4). Every
 //! refusal exits non-zero with the cause named on stderr. A successful run
 //! writes the measurement lines to stdout and exits zero.

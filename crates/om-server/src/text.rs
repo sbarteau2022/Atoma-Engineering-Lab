@@ -2,6 +2,9 @@
 //! the request half (ONE_MIND.md section 3.4.6; packet P2-31). The reply half
 //! is [`crate::reply`].
 //!
+//! Provenance: written in this repository (packet P2-31, ONE_MIND.md §3.4.6).
+//! No source file is carried.
+//!
 //! JSON is read here, once, into typed values (one private body type per route and
 //! [`om_ir::text::ChatRequest`]); the compiled transducer program and the
 //! typed template then make ids and spans, and what reaches the engine is a

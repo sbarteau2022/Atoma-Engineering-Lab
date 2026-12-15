@@ -1,5 +1,11 @@
 //! The two record types of the scheduler, and their canonical encodings.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6). The source
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`) kept no
+//! record of its inputs or its decisions (audit F9 and F10,
+//! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
+//!
 //! An [`InputEvent`] is everything that can change a decision: the opening
 //! configuration, a submit, a cancel, a logical tick, a request for the next
 //! step, the engine's result for a step (or the news that a whole step

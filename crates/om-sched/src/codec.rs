@@ -1,5 +1,11 @@
 //! The byte writer and reader behind every canonical encoding of this crate.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6). The source
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`) kept no
+//! record of its inputs or its decisions (audit F9 and F10,
+//! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
+//!
 //! Integers are fixed width and little endian (`i32` is two's complement, a
 //! float is its IEEE bit pattern as `u32`). A byte string is a `u32` length
 //! and then that many bytes. A list is a `u32` count and then its elements.

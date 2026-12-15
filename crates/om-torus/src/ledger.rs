@@ -1,5 +1,8 @@
 //! Stored amplitude (packet P6-04, finished in P6-08).
 //!
+//! Provenance: written in this repository (packets P6-04 and P6-08,
+//! ONE_MIND.md §3.7.1 Part L). No source file is carried.
+//!
 //! ONE_MIND.md §3.7.1 Part L, §3.7.4 F-3, F-4, F-8, §3.7.6 X-a, X-b.
 //! The balance is `a' = (1 − ρ) g a + c`, held as log-amplitude `u = ln a`.
 //! It is not a function of the turn index, and it can fall. ρ, c, the

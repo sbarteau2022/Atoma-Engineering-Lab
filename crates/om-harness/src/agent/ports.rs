@@ -2,6 +2,12 @@
 //! I/O and reads no clock; everything it learns from outside comes through
 //! these three traits.
 //!
+//! Provenance: written in this repository (the agent loop, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03, a read of
+//! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
+//! carried as a contract; no code of that loop is carried.
+//!
 //! - [`ModelPort`]: typed request in, typed reply out. The one real
 //!   implementation is the HTTP edge crate `om-harness-model`.
 //! - [`ToolPort`]: dispatches the calls the loop has already validated and

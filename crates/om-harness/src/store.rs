@@ -1,5 +1,12 @@
 //! The deliverable store: output bytes, kept under their SHA-256.
 //!
+//! Provenance: written in this repository (packet P5-05, ONE_MIND.md §3.6).
+//! The research-grade harness
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`, record IR-C-HAR-01, audit
+//! `evidence/intake/harness/AUDIT.txt`) met neither G-HAR-1 nor G-HAR-2, and
+//! no code of it is carried.
+//!
 //! A receipt names an output by digest; the store is where the bytes are. It
 //! is addressed only by content, so a stored file either is what its name says
 //! or is refused.

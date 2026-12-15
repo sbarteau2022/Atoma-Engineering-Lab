@@ -1,5 +1,11 @@
 //! The loop's chained receipts and their log file.
 //!
+//! Provenance: written in this repository (the agent loop, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03, a read of
+//! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
+//! carried as a contract; no code of that loop is carried.
+//!
 //! A [`LoopReceipt`] is a [`LoopEntryBody`] and its SHA-256 in a sealed
 //! wrapper: private fields, no public constructor. The one function that turns
 //! a body into a receipt ([`LoopLog::mint`]) is private to the crate and the

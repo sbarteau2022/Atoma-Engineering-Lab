@@ -1,6 +1,11 @@
 //! The checked way to an engine that runs real weights on the MLX executor
 //! (`mlx` feature).
 //!
+//! Provenance: written in this repository (2026-12-13, the checked entry to
+//! the MLX executor of record IR-A-MLX-01, ONE_MIND.md §3.4.5 and §4.6). The
+//! C++ executor it reaches is carried under that record and has its own
+//! provenance there; this Rust file is new. No source file is carried.
+//!
 //! [`om_engine_sys::engine::Engine::mlx`] takes whatever descriptors it is
 //! handed. This entry is the one a caller with an attached [`Identity`] uses:
 //! it refuses unless the checkpoint about to be loaded is the one the

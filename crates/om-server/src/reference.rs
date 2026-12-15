@@ -2,6 +2,10 @@
 //! scheduler driver `om-drive` (ONE_MIND.md sections 3.2, 3.3, 3.4.1, 3.4.5,
 //! 3.6; hole `H-ENGINE-01`).
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.4.1 and
+//! §3.4.5, hole H-ENGINE-01). It drives `om-drive`; the source's driver
+//! (record IR-A-SCHED-01) is not carried. No source file is carried.
+//!
 //! # What this is, and what it is not
 //!
 //! The only engine in this repository is the CPU **reference executor** bound

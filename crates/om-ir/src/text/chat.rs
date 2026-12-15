@@ -1,6 +1,9 @@
 //! A typed chat request: what the edge hands to the renderer
 //! (ONE_MIND.md section 3.4.6, item 3).
 //!
+//! Provenance: written in this repository (packet P2-31, ONE_MIND.md §3.4.6
+//! items 3 and 5). No source file is carried.
+//!
 //! The request carries everything the Qwen3.5 chat template reads, including
 //! the things this build does not render (a tool list, tool calls, a list of
 //! content parts, the thinking switch). They are carried so that the renderer

@@ -1,5 +1,10 @@
 //! The source's `scheduler::tests`, ported.
 //!
+//! Provenance: the tests are the source's `scheduler::tests` in
+//! `sandbox/scheduler/src/rt/scheduler.rs` at `e2ef7dc524` of
+//! `sbarteau2022/Rust-TS-Tokio-Inference-Engine` (record IR-A-SCHED-01),
+//! ported with the changes of form listed below.
+//!
 //! Each test names its source test and line (`sandbox/scheduler/src/rt/
 //! scheduler.rs` at commit e2ef7dc524) and asserts what the source test
 //! asserted, with these changes of form only: the core is driven through a

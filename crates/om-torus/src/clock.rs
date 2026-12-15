@@ -1,5 +1,8 @@
 //! The D-2 clock (ONE_MIND.md §3.7.1 Part W, §3.7.4 F-1, F-2, F-7, F-9).
 //!
+//! Provenance: written in this repository (packet P6-03, ONE_MIND.md §3.7.1
+//! Part W). No source file is carried.
+//!
 //! Two phases and the lock `ψ = θ_f − LOCK · θ_s`. The undisturbed fast
 //! step, the coupling `K`, the detuning `D` and the disturbance size `σ`
 //! are arguments. None has a default. `LOCK` is the ratio this packet

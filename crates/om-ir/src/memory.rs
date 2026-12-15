@@ -1,5 +1,8 @@
 //! A residual record (ONE_MIND.md §3.7.5, §3.7.6 X-d).
 //!
+//! Provenance: written in this repository (packet P6-05, ONE_MIND.md §3.7.5).
+//! No source file is carried.
+//!
 //! The fingerprint is the caller's bytes. They are stored and compared.
 //! Nothing here hashes them or reads them as a number. The amplitude is one
 //! scalar. There is no rate and no leak on the record: forgetting is one

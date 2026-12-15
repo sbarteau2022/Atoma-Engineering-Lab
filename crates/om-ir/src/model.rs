@@ -1,5 +1,9 @@
 //! Model facts: what selection and sizing read from a model (ONE_MIND.md §3.4.4).
 //!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.4). The fields mirror `rt_layer_desc` and `rt_model_desc`
+//! of `native/rt/rt_abi.h` as typed data. No source file is carried.
+//!
 //! These mirror the fields of `rt_layer_desc` and `rt_model_desc` (ABI v3,
 //! `native/rt/rt_abi.h`) that decide memory and kernel choice. They are the
 //! view [`ModelDescription::facts`] gives of a full description, which model

@@ -1,6 +1,10 @@
 //! Tests of the input log, the decision log and replay, and the long random
 //! interleaving test that drives the core through every kind of input.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6), against `evidence/intake/scheduler/AUDIT.txt`. No test
+//! is carried from the source; its ported tests are in `source_tests.rs`.
+//!
 //! The scripted engine answers plans with [`fake_token`]: input data for a
 //! pure state machine, not evidence about any engine. The random generator is
 //! the test's own SplitMix64 stream with documented fixed seeds; nothing here

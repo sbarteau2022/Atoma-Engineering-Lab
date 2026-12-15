@@ -1,6 +1,13 @@
 //! Re-export of the Q32.31 CORDIC that moved to [`om_fixed`] (packet P6-01).
 //! The bodies are unchanged. The tests below are the source anchors and stay
 //! in this crate so its test count does not change.
+//!
+//! Provenance: the two source anchors below, `q32_31_exp_neg_matches_f64` and
+//! the cosh and sinh half of
+//! `q32_31_hyperbolic_cordic_and_lorentz_stay_on_hyperboloid`, are tests of
+//! `src/cordic.rs` in `sbarteau2022/Rust-TS-Tokio-Inference-Engine` at
+//! `e2ef7dc524` (the file's functions are the source's, as `om-fixed`
+//! records); the re-export is written in this repository (packet P6-01).
 
 pub use om_fixed::cordic::{
     cosh_sinh, div, exp_neg, from_f64, saturating_add, ATANH, HYP_GAIN_60, LN2_60,

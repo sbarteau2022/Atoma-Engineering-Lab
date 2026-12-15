@@ -1,5 +1,8 @@
 //! One step of an agent trace (ONE_MIND.md §8.4.3, packet P7-02).
 //!
+//! Provenance: written in this repository (packet P7-02, ONE_MIND.md §8.4.3).
+//! No source file is carried.
+//!
 //! A step names a tool call by the digests the loop already computed, the
 //! class of its outcome, the receipt that recorded it, and the regulator
 //! receipt head when one is attached. It holds no prompt text and no output

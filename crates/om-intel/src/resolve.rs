@@ -1,4 +1,7 @@
 //! The rules (ONE_MIND.md §3.4.4). Every function here is pure.
+//!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.4). No source file is carried.
 
 use crate::registry::{KernelClass, KernelSetId, SubstrateClass, REGISTRY};
 use crate::rule::{Evidence, RuleId};

@@ -1,4 +1,10 @@
 //! The compiled form of one checkpoint's tokenizer, and the compiler.
+//!
+//! Provenance: written in this repository (packets P2-29 and P2-30,
+//! ONE_MIND.md §3.4.6). The source repository has no tokenizer in Rust
+//! (§8.4.1, packet P2-23); the parity reference is
+//! `sandbox/tokenizer/reference/`, not a dependency. No source file is
+//! carried.
 
 use om_ir::text::{ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern, TokenId, Vocabulary};
 use om_ir::{HoleId, OmError};

@@ -1,5 +1,11 @@
 //! The two directions of the admissible set (Amendment A1.5, gate G-REG-2).
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.6). The
+//! source (record IR-C-REG-01, audit `evidence/intake/regulator/AUDIT.txt`)
+//! had no receipts, verdict, F, modes, replay or drift types; the conviction
+//! law it does have is carried in `law.rs`, `fixed.rs`, `observe.rs` and
+//! `operator.rs`. No source file is carried.
+//!
 //! > "WO-E's leaky drift estimator widens when drift falls (more headroom).
 //! > kappa throttles when status is `Strained`. They can never push the same
 //! > direction, so they cannot argue."

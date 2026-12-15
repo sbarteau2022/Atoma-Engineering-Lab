@@ -1,5 +1,10 @@
 //! [`HttpModelPort`]: the one real [`om_harness::ModelPort`].
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! One `complete` call is one HTTP exchange: the request is rendered by
 //! [`crate::wire`], posted to `<base>/v1/chat/completions` within the call's
 //! wall budget, and the answer is read by [`crate::wire`] or becomes a typed

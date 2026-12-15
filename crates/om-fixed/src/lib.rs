@@ -1,5 +1,9 @@
 //! Q32.31 arithmetic and CORDIC (ONE_MIND.md §3.3, packet P6-01).
 //!
+//! Provenance: written in this repository (packet P6-01). The module `cordic`
+//! carries the Q32.31 CORDIC of `sbarteau2022/Rust-TS-Tokio-Inference-Engine`
+//! at `e2ef7dc524` (`src/cordic.rs`); its own Provenance names the lines.
+//!
 //! The data type [`om_ir::regulator::Q32_31`] stays in `om-ir`. The functions
 //! that lived in `om-regulator` moved here with the same bodies. Circular
 //! [`cordic::sin`], [`cordic::cos`] and [`cordic::atan2`] are the source

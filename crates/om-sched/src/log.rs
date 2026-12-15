@@ -1,5 +1,11 @@
 //! Sealed receipts and the chained logs of inputs and decisions.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6). The source
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`) kept no
+//! record of its inputs or its decisions (audit F9 and F10,
+//! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
+//!
 //! The pattern is `om-harness`'s: a receipt is a body and the SHA-256 of the
 //! body's canonical encoding in a sealed wrapper, and a log is receipts
 //! chained by `prev`. Two logs are kept, one of inputs and one of decisions.

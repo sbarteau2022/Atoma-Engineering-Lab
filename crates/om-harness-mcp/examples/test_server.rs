@@ -1,5 +1,11 @@
 //! A real, small MCP server over stdio, used by this crate's tests.
 //!
+//! Provenance: written in this repository (the harness second batch,
+//! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
+//! `evidence/intake/harness/AUDIT-mcp-client.txt` of record IR-C-HAR-01
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`); no code of the source is carried.
+//!
 //! It is an example target and not a shipped binary: a build of the crate or the
 //! workspace does not produce it, and it must not be installed. The tests build it
 //! (`tests/suite/common/mod.rs`) and run the program.

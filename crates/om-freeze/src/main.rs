@@ -1,5 +1,8 @@
 //! `om-freeze`: freeze a marked preregistration, verify the record, check holes.
 //!
+//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
+//! No source file is carried.
+//!
 //! Run from anywhere inside the workspace. The document is `ONE_MIND.md` and
 //! the record is `preregistrations.freeze`, both at the workspace root.
 

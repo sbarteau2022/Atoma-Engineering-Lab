@@ -1,5 +1,11 @@
 //! Replay: an input log in, the state and the decision log out.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6). The source
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`) kept no
+//! record of its inputs or its decisions (audit F9 and F10,
+//! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
+//!
 //! The decision log is a function of the input log and the policy. Replay
 //! opens a core from the log's first record (which must be an `Open`), applies
 //! every later input in order, and checks after each one that the input

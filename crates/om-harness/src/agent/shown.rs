@@ -2,6 +2,12 @@
 //! it. All of it is built from typed facts, never read back from text (C35,
 //! D10): the receipt records the type, the model is shown the sentence.
 //!
+//! Provenance: written in this repository (the agent loop, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03, a read of
+//! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
+//! carried as a contract; no code of that loop is carried.
+//!
 //! The sentences are English and fixed here; the wording of notices the loop
 //! adds on a schedule is plan data instead (C12 b).
 

@@ -1,5 +1,12 @@
 //! Executors: what actually runs a packet's command.
 //!
+//! Provenance: written in this repository (packet P5-05, ONE_MIND.md §3.6).
+//! The research-grade harness
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`, record IR-C-HAR-01, audit
+//! `evidence/intake/harness/AUDIT.txt`) met neither G-HAR-1 nor G-HAR-2, and
+//! no code of it is carried.
+//!
 //! The trait is sealed. An engine's Pass receipt says "an executor ran this
 //! command and the judges accepted what came back"; that is only worth
 //! something if every executor really runs the command. The old harness

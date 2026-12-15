@@ -1,5 +1,9 @@
 //! The seam between the HTTP edge and the engine.
 //!
+//! Provenance: written in this repository (2026-12-12, ONE_MIND.md §3.4.2).
+//! The source engine had no HTTP front (its binary only idles), so this is
+//! new code, not an intake. No source file is carried.
+//!
 //! The edge never calls the engine. It puts a [`Submission`] on a bounded
 //! channel and reads [`Event`]s back on a per-request channel. Three rules
 //! follow from that shape:

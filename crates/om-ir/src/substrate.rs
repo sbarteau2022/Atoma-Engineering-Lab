@@ -1,5 +1,9 @@
 //! The hardware record: what the engine is attached to (ONE_MIND.md §3.4.3).
 //!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.3 and §3.4.4). The fields are what the hardware probe of
+//! `native/rt` reports, as typed data. No source file is carried.
+//!
 //! It is read once at attach by `om-engine-sys` from the native probe
 //! (`rt_substrate_describe`) and is the first input of AtomaIntelligence
 //! (§3.4.4). A value the platform does not report is `None`, never a guess.

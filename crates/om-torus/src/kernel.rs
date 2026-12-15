@@ -1,5 +1,11 @@
 //! Part K as a fixed-size recurrence.
 //!
+//! Provenance: written in this repository (packet P6-02, ONE_MIND.md §3.7.1
+//! Part K). It is not a port of `orchestrator/src/toroidal_attention.rs` of
+//! `sbarteau2022/atoma-rust-runtime` at `d31b11f6fe` (record IR-D-TORUS-01,
+//! `evidence/intake/torus-attn/AUDIT.txt`); that file's rank-5 weight is not
+//! carried.
+//!
 //! `k(Δ) = (1 + cos Δ)^n` is the inner product of a feature map of length
 //! `2n + 1` (K1, K2). A key of weight `w ≥ 0` contributes `w (ε + k(Δ))`
 //! (K4). The running sums are multiplied by `1 − ρ` before the new key is

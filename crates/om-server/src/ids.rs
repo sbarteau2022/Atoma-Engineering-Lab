@@ -2,6 +2,9 @@
 //! little-endian `u32`, for a measurement whose protocol names its inputs
 //! that way (PR-PAGED-1 in `ONE_MIND.md` section 6).
 //!
+//! Provenance: written in this repository (2026-12-14, for PR-PAGED-1 in
+//! ONE_MIND.md §6). No source file is carried.
+//!
 //! The text goes through the checkpoint's compiled transducer as it is: no
 //! chat template, nothing prepended. A file that yields fewer ids than asked
 //! for is refused, so a short input cannot be padded.

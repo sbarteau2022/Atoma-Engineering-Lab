@@ -1,6 +1,12 @@
 //! The MCP stdio client: a pinned child process, a strict handshake, and one
 //! tool call at a time under a deadline.
 //!
+//! Provenance: written in this repository (the harness second batch,
+//! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
+//! `evidence/intake/harness/AUDIT-mcp-client.txt` of record IR-C-HAR-01
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`); no code of the source is carried.
+//!
 //! See the crate documentation for the protocol revision, the identity scheme
 //! and the stated limits. This module is the implementation; everything it
 //! does to the child is in [`McpStdio::start`] (spawn) and the private

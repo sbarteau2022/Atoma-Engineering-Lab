@@ -1,5 +1,11 @@
 //! Byte-pair encoding of one word.
 //!
+//! Provenance: written in this repository (packets P2-29 and P2-30,
+//! ONE_MIND.md §3.4.6). The source repository has no tokenizer in Rust
+//! (§8.4.1, packet P2-23); the parity reference is
+//! `sandbox/tokenizer/reference/`, not a dependency. No source file is
+//! carried.
+//!
 //! The order is the reference's: of all adjacent pairs that have a merge, the
 //! one with the lowest rank is merged first, and of equal ranks the leftmost.
 //! One occurrence is merged at a time, and the pairs it creates with its

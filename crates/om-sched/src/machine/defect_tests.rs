@@ -6,6 +6,10 @@
 //! reproduced a defect (its "run P1" and so on) the test is the same scenario
 //! against this core.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6), against `evidence/intake/scheduler/AUDIT.txt`. No test
+//! is carried from the source; its ported tests are in `source_tests.rs`.
+//!
 //! The scripted engine is input data, not evidence about any engine.
 
 use super::support::*;

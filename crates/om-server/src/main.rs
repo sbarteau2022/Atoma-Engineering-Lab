@@ -1,5 +1,9 @@
 //! `om-server`: the listener binary.
 //!
+//! Provenance: written in this repository (2026-12-12, ONE_MIND.md §3.4.2).
+//! The source engine had no HTTP front (its binary only idles), so this is
+//! new code, not an intake. No source file is carried.
+//!
 //! At start it identifies the machine (the native hardware probe) and lets
 //! AtomaIntelligence size the edge runtime from that record (ONE_MIND.md
 //! §3.4.4). `om-server intel` prints the record and everything resolved from

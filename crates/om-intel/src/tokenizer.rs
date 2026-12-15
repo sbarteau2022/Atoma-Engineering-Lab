@@ -1,5 +1,9 @@
 //! Rules AI-X1 and AI-X2: what tokenizer a checkpoint has, and the transducer
 //! program compiled for it (ONE_MIND.md section 3.4.6, item 4).
+//!
+//! Provenance: written in this repository (packets P2-29 and P2-30,
+//! ONE_MIND.md §3.4.6 item 4 and rules AI-X1 and AI-X2). No source file is
+//! carried.
 
 use std::fmt;
 

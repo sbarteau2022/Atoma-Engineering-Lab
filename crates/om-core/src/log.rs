@@ -1,6 +1,10 @@
 //! The receipt log: steps chained within a request, requests chained within a
 //! session, the whole verified against a head the caller holds.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! # Two chains and a head
 //!
 //! - *Within a request.* Step 0 links (`prev`) to the request's opening

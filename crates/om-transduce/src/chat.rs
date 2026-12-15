@@ -1,6 +1,10 @@
 //! Typed chat messages to ids and typed spans (ONE_MIND.md section 3.4.6,
 //! items 3 and 5).
 //!
+//! Provenance: written in this repository (packet P2-31, ONE_MIND.md §3.4.6).
+//! The parity reference is `sandbox/tokenizer/reference/`, not a dependency.
+//! No source file is carried.
+//!
 //! [`render_text`] applies a [`Template`] to a [`ChatRequest`]: it builds the
 //! text the checkpoint's own template would build, and notes where each turn
 //! starts. [`TransducerProgram::render_chat`] then runs the compiled program

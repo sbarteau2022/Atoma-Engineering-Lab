@@ -1,5 +1,10 @@
 //! The clock and the cancel flag of a real run, as an [`om_harness::RunControl`].
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! The loop reads no clock of its own; this is the clock it is handed. Time
 //! is milliseconds since the control was made, by `std::time::Instant`
 //! (monotonic). The cancel flag is cooperative and file-based, because the

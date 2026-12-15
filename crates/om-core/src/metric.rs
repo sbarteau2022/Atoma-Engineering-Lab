@@ -1,5 +1,9 @@
 //! A derived metric: bytes read per output token, from receipts alone.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! This is the number the plan's kernel-fitness measure is built on (K-R8).
 //! It is computed from what a request receipt states, so it is only as
 //! available as the counters are: when the engine that produced the receipts

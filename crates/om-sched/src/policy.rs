@@ -1,6 +1,12 @@
 //! The decision points of the scheduler, as a typed interface, and the one
 //! policy that implements them.
 //!
+//! Provenance: the rules are the source's (table below;
+//! `sandbox/scheduler/src/rt/scheduler.rs` and `policy.rs` at `e2ef7dc524` of
+//! `sbarteau2022/Rust-TS-Tokio-Inference-Engine`, record IR-A-SCHED-01). The
+//! `Policy` interface, its closed option sets and the policy digest are
+//! written in this repository.
+//!
 //! Each decision the source's scheduler took with a rule written inline is a
 //! method of [`Policy`]: it is given a view of exactly what the rule read, and
 //! it answers with a value from a closed set. The core validates the answer

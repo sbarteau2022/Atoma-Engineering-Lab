@@ -1,5 +1,8 @@
 //! Surprise retired on one committed outcome (ONE_MIND.md §3.7.1 L7a).
 //!
+//! Provenance: written in this repository (packet P7-01, ONE_MIND.md §3.7.1
+//! L7a). No source file is carried.
+//!
 //! Postulate P-S, named here and not derived: the prediction is the
 //! distribution of greatest entropy on the outcomes `A = 0..D` with the
 //! law's location `μ` and scale `b`,

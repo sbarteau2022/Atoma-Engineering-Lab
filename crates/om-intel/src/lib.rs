@@ -1,5 +1,8 @@
 //! AtomaIntelligence (ONE_MIND.md §3.4.4).
 //!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.4). No source file is carried.
+//!
 //! The selection layer between "what machine is this" and "how the engine is
 //! started on it". Three typed inputs go in:
 //!

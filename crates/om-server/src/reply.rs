@@ -1,6 +1,9 @@
 //! The reply half of the text routes: the engine's ids become text, and the
 //! text goes out in the shape OpenAI clients read (ONE_MIND.md section 3.4.6).
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.4.6,
+//! after packet P2-31). No source file is carried.
+//!
 //! # What a reply is made of
 //!
 //! - **Text** is the egress of the generated ids through the checkpoint's

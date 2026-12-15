@@ -1,5 +1,9 @@
 //! Hash the bytes between a preregistration's markers and record the line.
 //!
+//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
+//! The freezer of packet P0-07 was never built, so this is its first
+//! implementation. No source file is carried.
+//!
 //! The commit on the line is the freeze commit: the commit that last changed
 //! the bytes between the markers. A block written as a draft and frozen by a
 //! later commit is entered at that later commit. Entering is refused when the
