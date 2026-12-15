@@ -172,41 +172,78 @@ fn an_isolated_shock_raises_no_strain() {
     assert!(log.iter().all(|t| *t == Throttle::Keep), "{log:?}");
 }
 
+/// θ for finding 4. A test input, as [`THRESHOLD`] is: θ is unmeasured
+/// (`H-REGULATOR-01`). The J-10c increment (`1/sqrt(drafted)`, not
+/// `1/drafted`) raises each step's drift by `sqrt(2)` on drafts of 2 and moves
+/// the window of θ in which finding 4 holds on this trajectory from about
+/// [0.200, 0.352] (J-8) to about [0.306, 0.547]; 0.25 fell below it. The test
+/// derives the window from the losses, which do not depend on θ, asserts it is
+/// not empty, and then checks the finding at a θ inside it.
+const COLLAPSE_THETA: Q32_31 = Q32_31(ONE / 3);
+
 #[test]
 fn a_20_step_collapse_is_caught_by_the_fast_valve_and_not_the_slow() {
     // HA finding 4: 20 steps of runaway alternation. Drafts of 2 alternating
-    // all and none accepted: |v| = 1 / 2 per drafted token.
-    let mut r = Seeded(11);
-    let mut g = gov();
-    let mut log = Vec::new();
-    calm(&mut g, &mut r, 60, &mut log);
-    assert!(log.iter().all(|t| *t == Throttle::Keep));
-    let mut caught_at = None;
-    let mut slow_max = 0;
-    for k in 0..20 {
-        g.step(2, if k % 2 == 0 { 0 } else { 2 }, 2).unwrap();
-        slow_max = slow_max.max(g.slow().loss().0);
-        if caught_at.is_none() && g.throttle().unwrap() == Throttle::Stop {
-            caught_at = Some(k + 1);
+    // all and none accepted: |Δκ| = 1, so the increment is 1/sqrt(2) (J-10c).
+    let run = |theta: Q32_31| {
+        let mut r = Seeded(11);
+        let mut g = Governor::new(Some(theta)).unwrap();
+        let mut log = Vec::new();
+        let mut calm_max = 0i64;
+        for _ in 0..60 {
+            calm(&mut g, &mut r, 1, &mut log);
+            calm_max = calm_max.max(g.slow().loss().0).max(g.fast().loss().0);
         }
-    }
-    // The slow valve alone would have slept through it (the historian).
-    for _ in 0..40 {
-        g.step(2, 2, 2).unwrap();
-        slow_max = slow_max.max(g.slow().loss().0);
-    }
+        let mut caught_at = None;
+        let mut slow_max = 0;
+        let mut fast_first8 = 0;
+        for k in 0..20 {
+            g.step(2, if k % 2 == 0 { 0 } else { 2 }, 2).unwrap();
+            slow_max = slow_max.max(g.slow().loss().0);
+            if k < 8 {
+                fast_first8 = fast_first8.max(g.fast().loss().0);
+            }
+            if caught_at.is_none() && g.throttle().unwrap() == Throttle::Stop {
+                caught_at = Some(k + 1);
+            }
+        }
+        // The slow valve alone would have slept through it (the historian).
+        for _ in 0..40 {
+            g.step(2, 2, 2).unwrap();
+            slow_max = slow_max.max(g.slow().loss().0);
+        }
+        let end = g.slow().loss().0.max(g.fast().loss().0);
+        (log, calm_max, caught_at, slow_max, fast_first8, end, g)
+    };
+    // The window: every θ at or above `low` keeps calm, slow and the release
+    // quiet; every θ below `high` lets the fast valve fire within 8 steps.
+    let (_, calm_max, _, slow_max, fast_first8, end, _) = run(COLLAPSE_THETA);
+    let low = calm_max.max(slow_max).max(end);
+    let high = fast_first8;
+    assert!(
+        low < high,
+        "finding 4 has no θ on this trajectory: low {low} high {high}"
+    );
+    assert!(
+        low <= COLLAPSE_THETA.0 && COLLAPSE_THETA.0 < high,
+        "θ {} is outside the window [{low}, {high})",
+        COLLAPSE_THETA.0
+    );
+    let (log, _, caught_at, slow_max, _, _, g) = run(COLLAPSE_THETA);
+    assert!(log.iter().all(|t| *t == Throttle::Keep));
     let caught_at = caught_at.expect("the fast valve never fired");
     assert!(caught_at <= 8, "caught at {caught_at}");
-    assert!(slow_max <= THRESHOLD.0, "slow max {slow_max}");
+    assert!(slow_max <= COLLAPSE_THETA.0, "slow max {slow_max}");
     // The fast valve releases once the collapse ends.
     assert_eq!(g.throttle().unwrap(), Throttle::Keep);
 }
 
 #[test]
 fn one_threshold_reads_both_valves_and_slow_alone_shortens() {
-    // Sustained drift: share alternates 1 and 3/4 on drafts of 4, so |v| =
-    // 1/16 per drafted token. HA finding 3 (lambda = rho): at steady state
-    // both losses read the same drift, exp(1/16) - 1 ~ 0.0645, whatever rho.
+    // Sustained drift: share alternates 1 and 3/4 on drafts of 4, so the
+    // increment is (1/4)/sqrt(4) = 1/8 (J-10c; it was 1/16 under J-8's
+    // 1/drafted). HA finding 3 (lambda = rho): at steady state both losses
+    // read the same drift, exp(1/8) - 1 ~ 0.133, whatever rho.
     let line = Q32_31(ONE / 20); // 0.05, a test input under that reading
     let mut g = Governor::new(Some(line)).unwrap();
     for k in 0..1000 {

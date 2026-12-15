@@ -50,7 +50,7 @@ use om_ir::regulator::{
     SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
     MAX_OPTIONS,
 };
-use om_ir::OmError;
+use om_ir::{HoleId, OmError};
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
@@ -524,9 +524,17 @@ impl Regulator {
         };
         // θ is not measured, so the estimator refuses and the recorded
         // widening stays zero (H-REGULATOR-01, packet J-10c).
+        // Only the named hole maps to zero: any other answer is a defect in
+        // this call and must not be read as "no widening".
         let widening = match DriftEstimator.estimate(None, None) {
-            Ok(w) => w,
-            Err(_) => Widening::NONE,
+            Err(OmError::Hole {
+                id: HoleId::Regulator01,
+                ..
+            }) => Widening::NONE,
+            other => panic!(
+                "regulator.throttle_record: the drift estimator answered {other:?} without θ; \
+                 only H-REGULATOR-01 is expected until θ is measured"
+            ),
         };
         let used = compose(base, Throttle::from_caps(base, in_force), widening);
         ThrottleRecord {
