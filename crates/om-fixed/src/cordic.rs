@@ -8,6 +8,8 @@
 //! `src/cordic.rs:38`, [`saturating_add`] `:53`, [`mul`] `:61`, [`div`] `:66`,
 //! `sat_i64` `:75`, [`cosh_sinh`] `:198`, [`exp_neg`] `:232`. Those bodies are
 //! the source's, as free functions over `om_ir::regulator::Q32_31`.
+//! [`ln`] is not in the source: packet J-10b, `ln x = 2·atanh((x−1)/(x+1))`
+//! on the same hyperbolic table.
 //!
 //! Circular [`sin_cos_pi`] and [`atan2_pi`] are the source's pi-unit CORDIC
 //! (`sandbox/scheduler/src/cordic.rs` in this repo, the same tables:
@@ -202,6 +204,88 @@ pub fn cosh_sinh(u: Q32_31) -> (Q32_31, Q32_31) {
     let ch = (ep + em) >> 30;
     let sh = (ep - em) >> 30;
     (sat_i64(ch), sat_i64(if neg { -sh } else { sh }))
+}
+
+/// Why [`ln`] refused an input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LnRefusal {
+    /// `x <= 0`, so the logarithm is undefined. Never read as zero.
+    NonPositive { raw: i64 },
+}
+
+impl std::fmt::Display for LnRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            LnRefusal::NonPositive { raw } => {
+                write!(f, "om-fixed.ln: x raw {raw} is not positive")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LnRefusal {}
+
+/// Hyperbolic CORDIC vectoring: `atanh(y/x)` in the 60-bit scale of [`ATANH`].
+/// The same repeated iterations as [`cosh_sinh`] (4, 13, 40). `x` is positive
+/// and `|y/x|` stays inside the convergence radius; the caller reduces first.
+fn atanh_60(mut x: i128, mut y: i128) -> i128 {
+    let mut z = 0i128;
+    for (i, &step) in ATANH.iter().enumerate().skip(1) {
+        let rep = if i == 4 || i == 13 || i == 40 { 2 } else { 1 };
+        for _ in 0..rep {
+            let (xs, ys) = (x >> i, y >> i);
+            // d = -sign(y). sign(0) is taken as +1, so a zero rotates once.
+            if y < 0 {
+                x += ys;
+                y += xs;
+                z -= step as i128;
+            } else {
+                x -= ys;
+                y -= xs;
+                z += step as i128;
+            }
+        }
+    }
+    z
+}
+
+/// `value * 2^60` to Q32.31, half away from zero, saturating.
+fn q60_to_q32(z: i128) -> Q32_31 {
+    let neg = z < 0;
+    let az = if neg { -z } else { z };
+    let mag = (az + (1i128 << 28)) >> 29;
+    sat_i64(if neg { -mag } else { mag })
+}
+
+/// `ln x = 2·atanh((x−1)/(x+1))` by hyperbolic CORDIC (ONE_MIND.md §3.6.2 (4),
+/// packet J-10b), beside [`exp_neg`].
+///
+/// A power-of-two reduction writes `x = m·2^k` with `m ∈ [1, 2)`, so the
+/// argument of `atanh` is in `[0, 1/3]` and inside the convergence radius.
+/// `x <= 0` is refused by name and is not clamped.
+pub fn ln(x: Q32_31) -> Result<Q32_31, LnRefusal> {
+    if x.0 <= 0 {
+        return Err(LnRefusal::NonPositive { raw: x.0 });
+    }
+    let raw = x.0 as u64;
+    // floor(log2(raw)). `raw` is at least 1.
+    let ilog = 63 - raw.leading_zeros();
+    let k = ilog as i32 - 31;
+    let m_raw = if ilog >= 31 {
+        raw >> (ilog - 31)
+    } else {
+        raw << (31 - ilog)
+    };
+    // m = 1: atanh(0) = 0, and the vectoring step would still rotate a zero.
+    let z = if m_raw == 1u64 << 31 {
+        0
+    } else {
+        let num = m_raw as i64 - Q32_31::ONE.0;
+        let den = m_raw as i64 + Q32_31::ONE.0;
+        let y = div(Q32_31(num), Q32_31(den));
+        atanh_60(ONE_60, (y.0 as i128) * LIFT) << 1
+    };
+    Ok(q60_to_q32(z + (k as i128) * LN2_60))
 }
 
 /// Hyperbolic CORDIC `exp(-u)` for `u >= 0` (`src/cordic.rs:232`).
@@ -461,5 +545,17 @@ mod tests {
             worst_atan2 < BOUND,
             "atan2 worst {worst_atan2} bound {BOUND}"
         );
+    }
+
+    /// `x <= 0` is refused by name. One is exactly zero. Two calls match.
+    #[test]
+    fn ln_refuses_non_positive_and_is_exact_at_one() {
+        for raw in [0, -1, i64::MIN] {
+            let err = ln(Q32_31(raw)).unwrap_err();
+            assert!(err.to_string().contains("not positive"), "raw {raw}: {err}");
+        }
+        assert_eq!(ln(Q32_31::ONE).unwrap().0, 0);
+        let x = Q32_31(Q32_31::ONE.0 * 3);
+        assert_eq!(ln(x).unwrap().0, ln(x).unwrap().0);
     }
 }

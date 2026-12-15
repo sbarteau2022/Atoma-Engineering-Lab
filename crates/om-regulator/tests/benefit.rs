@@ -30,6 +30,7 @@ fn cost(tokens: u64, micros: u64) -> PlanCost {
         expected_micros: micros,
         pages: 0,
         predicted_error: Q32_31(0),
+        info_gain: None,
     }
 }
 
@@ -120,10 +121,12 @@ fn refusals_name_the_cause() {
         expected_accepted(Q32_31(ONE / 2), 17),
         Err(BenefitRefusal::DraftTooLong { draft_len: 17 })
     );
-    assert_eq!(
-        per_token(-5, Q32_31(0)),
-        Err(BenefitRefusal::NegativeFreeEnergy { raw: -5 })
-    );
+    // A negative numerator is scored. E[N] = 0 leaves it unchanged.
+    assert_eq!(per_token(-5, Q32_31(0)).unwrap(), -5);
+    // Certifier (J-10a audit): the documented floor holds for a negative F.
+    // -5 / (1 + 1) is -2.5; the floor is -3 (truncation would give -2).
+    assert_eq!(per_token(-5, Q32_31(ONE)).unwrap(), -3);
+    assert_eq!(per_token(5, Q32_31(ONE)).unwrap(), 2);
     assert_eq!(
         per_token(5, Q32_31(16 * ONE + 1)),
         Err(BenefitRefusal::ExpectedOutOfRange { raw: 16 * ONE + 1 })

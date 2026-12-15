@@ -36,6 +36,10 @@ def main():
         qd = Decimal(q)
         p = (qd + (qd * qd + 4 * qd).sqrt()) / 2
         print("kalman q", q, "rho_raw", raw(p / (p + 1)))
+    # Packet J-10c: sqrt(drafted) for the drift increment, as a real square root.
+    # The fixed-point path uses an integer isqrt and is bounded by one ulp of this.
+    for n in range(1, 17):
+        print("sqrt_drafted", n, "raw", raw(Decimal(n).sqrt()))
 
 
 if __name__ == "__main__":

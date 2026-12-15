@@ -13,8 +13,9 @@ mod common;
 use common::*;
 use om_ir::regulator::{Bases, Caps, EventBody, Mode, ThrottleRule, Q32_31};
 use om_ir::HoleId;
-use om_regulator::drift::{compose, DriftEstimator, Throttle, Widening};
+use om_regulator::drift::{compose, DriftEstimator, DriftReading, Throttle, Widening};
 use om_regulator::fixed::{kappa_q, z_q};
+use om_regulator::holding::{NotEstimable, RhoEstimate};
 use om_regulator::operator::caps_for;
 
 /// Draft cap alone of `compose`, the other axis held at a harmless value.
@@ -203,7 +204,9 @@ fn every_decision_receipt_records_a_throttle_and_a_widening_that_do_not_conflict
 
 #[test]
 fn the_drift_estimator_is_a_named_hole_not_a_guess() {
-    let e = DriftEstimator.estimate().expect_err("no estimator exists");
+    let e = DriftEstimator
+        .estimate(None, None)
+        .expect_err("theta is unmeasured");
     let text = e.to_string();
     assert!(text.contains("H-REGULATOR-01"), "{text}");
     assert_eq!(HoleId::Regulator01.code(), "H-REGULATOR-01");
@@ -213,4 +216,43 @@ fn the_drift_estimator_is_a_named_hole_not_a_guess() {
     let _: u8 = Throttle::NONE.draft;
     let _: u8 = Widening::NONE.draft;
     assert_eq!(Q32_31::ZERO.0, 0);
+}
+
+#[test]
+fn the_widening_never_exceeds_the_throttle() {
+    let theta = Q32_31(1 << 20);
+    let rho_yes = RhoEstimate::Estimated(Q32_31::HALF);
+    let rho_no = RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted);
+    for draft in 0..=16u8 {
+        for lanes in 0..=16u8 {
+            for (rho, slow, fast) in [
+                (rho_yes, Q32_31(0), Q32_31(0)),
+                (rho_yes, theta, theta),
+                (rho_yes, Q32_31(theta.0 + 1), Q32_31(0)),
+                (rho_no, Q32_31(0), Q32_31(0)),
+            ] {
+                let throttle = Throttle { draft, lanes };
+                let got = DriftEstimator
+                    .estimate(
+                        Some(theta),
+                        Some(DriftReading {
+                            rho,
+                            slow_loss: slow,
+                            fast_loss: fast,
+                            throttle,
+                        }),
+                    )
+                    .unwrap();
+                assert!(got.draft <= throttle.draft, "{got:?} {throttle:?}");
+                assert!(got.lanes <= throttle.lanes);
+                let both_low = slow.0 <= theta.0 && fast.0 <= theta.0;
+                let persisted = matches!(rho, RhoEstimate::Estimated(_));
+                if both_low && persisted {
+                    assert_eq!((got.draft, got.lanes), (draft, lanes));
+                } else {
+                    assert_eq!((got.draft, got.lanes), (0, 0));
+                }
+            }
+        }
+    }
 }

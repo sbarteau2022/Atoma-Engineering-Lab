@@ -12,7 +12,7 @@ use om_ir::regulator::Q32_31;
 use om_ir::{HoleId, OmError};
 use om_regulator::holding::{
     estimate_rho, kalman_gain, replay, Event, Governor, HoldingRefusal, NotEstimable, RhoEstimate,
-    Throttle, RHO_FAST, RHO_SLOW, SHORTEN_BY,
+    RhoPersistence, Throttle, CALIBRATION_PERSISTENCE, RHO_FAST, RHO_SLOW, SHORTEN_BY,
 };
 use sha2::{Digest, Sha256};
 
@@ -172,41 +172,78 @@ fn an_isolated_shock_raises_no_strain() {
     assert!(log.iter().all(|t| *t == Throttle::Keep), "{log:?}");
 }
 
+/// θ for finding 4. A test input, as [`THRESHOLD`] is: θ is unmeasured
+/// (`H-REGULATOR-01`). The J-10c increment (`1/sqrt(drafted)`, not
+/// `1/drafted`) raises each step's drift by `sqrt(2)` on drafts of 2 and moves
+/// the window of θ in which finding 4 holds on this trajectory from about
+/// [0.200, 0.352] (J-8) to about [0.306, 0.547]; 0.25 fell below it. The test
+/// derives the window from the losses, which do not depend on θ, asserts it is
+/// not empty, and then checks the finding at a θ inside it.
+const COLLAPSE_THETA: Q32_31 = Q32_31(ONE / 3);
+
 #[test]
 fn a_20_step_collapse_is_caught_by_the_fast_valve_and_not_the_slow() {
     // HA finding 4: 20 steps of runaway alternation. Drafts of 2 alternating
-    // all and none accepted: |v| = 1 / 2 per drafted token.
-    let mut r = Seeded(11);
-    let mut g = gov();
-    let mut log = Vec::new();
-    calm(&mut g, &mut r, 60, &mut log);
-    assert!(log.iter().all(|t| *t == Throttle::Keep));
-    let mut caught_at = None;
-    let mut slow_max = 0;
-    for k in 0..20 {
-        g.step(2, if k % 2 == 0 { 0 } else { 2 }, 2).unwrap();
-        slow_max = slow_max.max(g.slow().loss().0);
-        if caught_at.is_none() && g.throttle().unwrap() == Throttle::Stop {
-            caught_at = Some(k + 1);
+    // all and none accepted: |Δκ| = 1, so the increment is 1/sqrt(2) (J-10c).
+    let run = |theta: Q32_31| {
+        let mut r = Seeded(11);
+        let mut g = Governor::new(Some(theta)).unwrap();
+        let mut log = Vec::new();
+        let mut calm_max = 0i64;
+        for _ in 0..60 {
+            calm(&mut g, &mut r, 1, &mut log);
+            calm_max = calm_max.max(g.slow().loss().0).max(g.fast().loss().0);
         }
-    }
-    // The slow valve alone would have slept through it (the historian).
-    for _ in 0..40 {
-        g.step(2, 2, 2).unwrap();
-        slow_max = slow_max.max(g.slow().loss().0);
-    }
+        let mut caught_at = None;
+        let mut slow_max = 0;
+        let mut fast_first8 = 0;
+        for k in 0..20 {
+            g.step(2, if k % 2 == 0 { 0 } else { 2 }, 2).unwrap();
+            slow_max = slow_max.max(g.slow().loss().0);
+            if k < 8 {
+                fast_first8 = fast_first8.max(g.fast().loss().0);
+            }
+            if caught_at.is_none() && g.throttle().unwrap() == Throttle::Stop {
+                caught_at = Some(k + 1);
+            }
+        }
+        // The slow valve alone would have slept through it (the historian).
+        for _ in 0..40 {
+            g.step(2, 2, 2).unwrap();
+            slow_max = slow_max.max(g.slow().loss().0);
+        }
+        let end = g.slow().loss().0.max(g.fast().loss().0);
+        (log, calm_max, caught_at, slow_max, fast_first8, end, g)
+    };
+    // The window: every θ at or above `low` keeps calm, slow and the release
+    // quiet; every θ below `high` lets the fast valve fire within 8 steps.
+    let (_, calm_max, _, slow_max, fast_first8, end, _) = run(COLLAPSE_THETA);
+    let low = calm_max.max(slow_max).max(end);
+    let high = fast_first8;
+    assert!(
+        low < high,
+        "finding 4 has no θ on this trajectory: low {low} high {high}"
+    );
+    assert!(
+        low <= COLLAPSE_THETA.0 && COLLAPSE_THETA.0 < high,
+        "θ {} is outside the window [{low}, {high})",
+        COLLAPSE_THETA.0
+    );
+    let (log, _, caught_at, slow_max, _, _, g) = run(COLLAPSE_THETA);
+    assert!(log.iter().all(|t| *t == Throttle::Keep));
     let caught_at = caught_at.expect("the fast valve never fired");
     assert!(caught_at <= 8, "caught at {caught_at}");
-    assert!(slow_max <= THRESHOLD.0, "slow max {slow_max}");
+    assert!(slow_max <= COLLAPSE_THETA.0, "slow max {slow_max}");
     // The fast valve releases once the collapse ends.
     assert_eq!(g.throttle().unwrap(), Throttle::Keep);
 }
 
 #[test]
 fn one_threshold_reads_both_valves_and_slow_alone_shortens() {
-    // Sustained drift: share alternates 1 and 3/4 on drafts of 4, so |v| =
-    // 1/16 per drafted token. HA finding 3 (lambda = rho): at steady state
-    // both losses read the same drift, exp(1/16) - 1 ~ 0.0645, whatever rho.
+    // Sustained drift: share alternates 1 and 3/4 on drafts of 4, so the
+    // increment is (1/4)/sqrt(4) = 1/8 (J-10c; it was 1/16 under J-8's
+    // 1/drafted). HA finding 3 (lambda = rho): at steady state both losses
+    // read the same drift, exp(1/8) - 1 ~ 0.133, whatever rho.
     let line = Q32_31(ONE / 20); // 0.05, a test input under that reading
     let mut g = Governor::new(Some(line)).unwrap();
     for k in 0..1000 {
@@ -392,12 +429,15 @@ fn replay_of_a_recorded_run_gives_identical_bytes() {
     }
     assert_eq!(live.encode(), a.encode());
     // Bit-exact pin: integer path only, so the digest holds on every platform.
+    // Amendment J-10c: the drift increment is w·min(|Δκ|, 1)/sqrt(drafted)
+    // with w = 1. Re-pinned from the J-8 digest
+    // 851b3d7bbe6352cd765d56bc637e3d858f04e2f437d36ce121d19e0045f98b88.
     let digest = hex(&Sha256::digest(a.encode()));
     assert_eq!(digest, PINNED_REPLAY_SHA256);
 }
 
 const PINNED_REPLAY_SHA256: &str =
-    "851b3d7bbe6352cd765d56bc637e3d858f04e2f437d36ce121d19e0045f98b88";
+    "735788340542007bf950f1fe91330f188d874fee08abd5638057a1de74944233";
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -458,6 +498,70 @@ fn local_level(seed: u64, n: usize, w: i64, v: i64) -> Vec<Q32_31> {
         out.push(Q32_31((level + noise(v)).clamp(0, ONE)));
     }
     out
+}
+
+#[test]
+fn rho_hat_surfaces_only_after_three_non_null_windows() {
+    let window = RhoEstimate::Estimated(Q32_31::HALF);
+    let mut streak = RhoPersistence::default();
+    for _ in 0..usize::from(CALIBRATION_PERSISTENCE - 1) {
+        let got = streak.observe(window);
+        assert!(
+            matches!(got, RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted)),
+            "{got:?}"
+        );
+    }
+    assert_eq!(streak.observe(window), window);
+    let cleared = streak.observe(RhoEstimate::NotYetEstimable(NotEstimable::NoNoise));
+    assert!(matches!(
+        cleared,
+        RhoEstimate::NotYetEstimable(NotEstimable::NoNoise)
+    ));
+    assert_eq!(streak.streak(), 0);
+    assert!(matches!(
+        streak.observe(window),
+        RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted)
+    ));
+}
+
+#[test]
+fn the_square_root_in_the_increment_matches_the_decimal_reference() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new("python3")
+        .arg("-I")
+        .arg("-B")
+        .arg(root.join("scripts/verify/holding_refs.py"))
+        .output()
+        .expect("python3");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut rows = 0u32;
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("sqrt_drafted") {
+            continue;
+        }
+        let drafted: u8 = parts.next().unwrap().parse().unwrap();
+        assert_eq!(parts.next(), Some("raw"));
+        let want: f64 = parts.next().unwrap().parse().unwrap();
+        // Share falls from 1 to 0, so min(|v|, 1) = 1 and the increment is 1/sqrt.
+        // The bound is 2 raw units: the integer isqrt against the 60-digit root.
+        let mut g = Governor::new(None).unwrap();
+        g.step(drafted, drafted, drafted).unwrap();
+        g.step(drafted, 0, drafted).unwrap();
+        let expect = ((1u128 << 62) / (want.round() as u128)) as i64;
+        let got = g.slow().drift().0;
+        assert!(
+            (got - expect).abs() <= 2,
+            "drafted {drafted}: got {got} expect {expect}"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 16);
 }
 
 #[test]

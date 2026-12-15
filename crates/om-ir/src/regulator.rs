@@ -58,6 +58,12 @@
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
 //!            throttle:opt<state reading rule:u8 caps caps caps caps>
+//! decide v2 (receipt version 3; version 2 is the production above and still
+//!            replays). Each cost gains info_gain: 0x01 absent | 0x02 raw:i64.
+//!            After proposed: beta 0x01 raw:i64 (uncalibrated), acceptance
+//!            0x01 absent | 0x02 raw:i64. Each term is admissible, cost:i64,
+//!            info_gain:i64, numer:i128, denom:i128. Absent info_gain is null,
+//!            not zero.
 //! source   = 0x01 drafted:u8 accepted:u8 engine_receipt:digest
 //!          | 0x02 receipt:digest verdict:u8
 //! state    = z:u64  step:u64  dev_scale:u64  mu:opt<u64>
@@ -66,6 +72,7 @@
 //! action   = 0x01 requests:u16 | 0x02 tokens:u32 | 0x03 keep:u32 spill:u32
 //!          | 0x04 draft_len:u8 lanes:u8
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
+//!            (version 3 only) info_gain: 0x01 absent | 0x02 raw:i64
 //! caps     = draft:u8 lanes:u8
 //!
 //! policy   = "om-regulator-policy" (19 bytes) version:u16 (=1)
@@ -89,9 +96,13 @@ use std::fmt;
 
 /// First bytes of a receipt body encoding.
 pub const RECEIPT_MAGIC: &[u8] = b"om-regulator-receipt";
-/// The receipt body encoding version this build writes. Version 1 is still
-/// read: its observe payload has no surprise field.
+/// The receipt body encoding version this build writes for a version-1
+/// decision. Version 1 is still read: its observe payload has no surprise
+/// field. A version-2 decision (the signed objective) is receipt version 3.
 pub const RECEIPT_VERSION: u16 = 2;
+/// Receipt version of a DecideBody v2: cost and information gain are signed
+/// fields, and `g` is the rational in the body.
+pub const RECEIPT_VERSION_V3: u16 = 3;
 /// The receipt body encoding that predates the surprise field.
 pub const RECEIPT_VERSION_V1: u16 = 1;
 /// First bytes of a policy encoding.
@@ -923,8 +934,11 @@ pub struct PlanCost {
     pub expected_tokens: u64,
     pub expected_micros: u64,
     pub pages: u32,
-    /// Expected surprise, Q32.31, not negative.
+    /// Expected surprise, Q32.31, not negative. The version-1 term.
     pub predicted_error: Q32_31,
+    /// Information gain in Q32.31 nats. `None` is null and is not zero.
+    /// A version-1 decision leaves it `None` and does not write the field.
+    pub info_gain: Option<Q32_31>,
 }
 
 /// One option of a decision.
@@ -964,6 +978,11 @@ pub struct Decision {
     len: u8,
     default: u8,
     options: [PlanOption; MAX_OPTIONS],
+    /// `None` is a version-1 decision: F is the old sum and the bytes do not
+    /// change. `Some` is the β of `g`, carried with its calibration.
+    beta: Option<Calibration<Q32_31>>,
+    /// The holding governor's acceptance, read for `E[N]`. `None` is null.
+    acceptance: Option<Q32_31>,
 }
 
 impl Decision {
@@ -1014,7 +1033,25 @@ impl Decision {
             len: options.len() as u8,
             default: default as u8,
             options: arr,
+            beta: None,
+            acceptance: None,
         })
+    }
+
+    /// A version-2 decision: `g = (β·c̄ − I) / (1 + E[N])`. `beta` is required
+    /// and carries its calibration. `acceptance` is the holding governor's
+    /// level, or null. Neither value is invented here.
+    pub fn objective(
+        point: DecisionPoint,
+        options: &[PlanOption],
+        default: usize,
+        beta: Calibration<Q32_31>,
+        acceptance: Option<Q32_31>,
+    ) -> Result<Decision, OmError> {
+        let mut decision = Decision::new(point, options, default)?;
+        decision.beta = Some(beta);
+        decision.acceptance = acceptance;
+        Ok(decision)
     }
     pub fn point(&self) -> DecisionPoint {
         self.point
@@ -1025,6 +1062,12 @@ impl Decision {
     pub fn default_index(&self) -> usize {
         self.default as usize
     }
+    pub fn beta(&self) -> Option<Calibration<Q32_31>> {
+        self.beta
+    }
+    pub fn acceptance(&self) -> Option<Q32_31> {
+        self.acceptance
+    }
 }
 
 impl PartialEq for Decision {
@@ -1032,6 +1075,8 @@ impl PartialEq for Decision {
         self.point == other.point
             && self.default == other.default
             && self.options() == other.options()
+            && self.beta == other.beta
+            && self.acceptance == other.acceptance
     }
 }
 impl Eq for Decision {}
@@ -1041,7 +1086,7 @@ impl Eq for Decision {}
 /// include it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FreeEnergyTerms {
-    /// Weighted expected surprise.
+    /// Weighted expected surprise. The version-1 term.
     pub surprise: i64,
     /// Weighted expected tokens.
     pub tokens: i64,
@@ -1049,12 +1094,35 @@ pub struct FreeEnergyTerms {
     pub micros: i64,
     /// Weighted pages.
     pub pages: i64,
-    /// The sum of the four.
+    /// The sum of the four, on a version-1 term.
     pub total: i64,
+    /// Signed cost `β·c̄`, on a version-2 term. Zero on version 1.
+    pub cost: i64,
+    /// Signed information gain, on a version-2 term. Zero on version 1.
+    pub info_gain: i64,
+    /// Numerator of `g = (β·c̄ − I) / (1 + E[N])`. Zero on version 1.
+    pub numer: i128,
+    /// Denominator of `g`. Zero on version 1, so a version-1 term is not a rational.
+    pub denom: i128,
 }
 
 impl FreeEnergyTerms {
+    /// A version-2 term: `g` is the rational `numer/denom`, and `denom > 0`.
+    pub fn is_objective(&self) -> bool {
+        self.denom != 0
+    }
+
     fn check(&self) -> Result<(), OmError> {
+        if self.denom != 0 {
+            if self.denom < 0 {
+                return Err(refuse(
+                    "regulator.terms",
+                    "the denominator of g is not positive",
+                    format!("denom={}", self.denom),
+                ));
+            }
+            return Ok(());
+        }
         let sum = self
             .surprise
             .checked_add(self.tokens)
@@ -1086,6 +1154,10 @@ const NO_TERMS: OptionTerms = OptionTerms {
         micros: 0,
         pages: 0,
         total: 0,
+        cost: 0,
+        info_gain: 0,
+        numer: 0,
+        denom: 0,
     },
 };
 
@@ -1130,8 +1202,34 @@ impl Verdict {
                 format!("terms={}, expected={want_terms}", terms.len()),
             ));
         }
-        for t in terms {
+        let objective = decision.beta().is_some();
+        for (i, t) in terms.iter().enumerate() {
             t.terms.check()?;
+            // The encoder writes each term by its own kind and the decoder
+            // reads every term by the receipt version, so a term of the other
+            // kind would encode to bytes that decode to something else.
+            if t.terms.is_objective() != objective {
+                return Err(refuse(
+                    site,
+                    "a term is not of the decision's version",
+                    format!("option={i}, objective_decision={objective}"),
+                ));
+            }
+        }
+        if !objective {
+            // A version-1 receipt has no info_gain field: a value here would
+            // be dropped from the receipt without a trace.
+            if let Some(i) = decision
+                .options()
+                .iter()
+                .position(|o| o.cost().info_gain.is_some())
+            {
+                return Err(refuse(
+                    site,
+                    "a version-1 decision carries an information gain it cannot record",
+                    format!("option={i}"),
+                ));
+            }
         }
         match mode {
             Mode::Off | Mode::Shadow => {
@@ -1527,7 +1625,11 @@ impl ReceiptBody {
     /// any sink and allocates nothing itself.
     pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
         s.put(RECEIPT_MAGIC);
-        p16(s, RECEIPT_VERSION);
+        let version = match &self.event {
+            EventBody::Decide(b) if b.decision().beta().is_some() => RECEIPT_VERSION_V3,
+            _ => RECEIPT_VERSION,
+        };
+        p16(s, version);
         p8(s, self.event.kind().tag());
         p8(s, self.conv_def.tag());
         p8(s, self.obs_def.tag());
@@ -1631,6 +1733,15 @@ impl ReceiptBody {
                     p64(s, o.cost.expected_micros);
                     p32(s, o.cost.pages);
                     pi64(s, o.cost.predicted_error.0);
+                    if b.decision().beta().is_some() {
+                        match o.cost.info_gain {
+                            None => p8(s, 0x01),
+                            Some(g) => {
+                                p8(s, 0x02);
+                                pi64(s, g.0);
+                            }
+                        }
+                    }
                 }
                 p8(s, b.decision.default);
                 p8(s, b.verdict.chosen);
@@ -1641,13 +1752,32 @@ impl ReceiptBody {
                         p8(s, p);
                     }
                 }
+                if let Some(beta) = b.decision().beta() {
+                    let Calibration::Uncalibrated { value } = beta;
+                    p8(s, 0x01);
+                    pi64(s, value.0);
+                    match b.decision().acceptance() {
+                        None => p8(s, 0x01),
+                        Some(a) => {
+                            p8(s, 0x02);
+                            pi64(s, a.0);
+                        }
+                    }
+                }
                 for t in b.verdict.terms() {
                     p8(s, if t.admissible { 0x02 } else { 0x01 });
-                    pi64(s, t.terms.surprise);
-                    pi64(s, t.terms.tokens);
-                    pi64(s, t.terms.micros);
-                    pi64(s, t.terms.pages);
-                    pi64(s, t.terms.total);
+                    if t.terms.is_objective() {
+                        pi64(s, t.terms.cost);
+                        pi64(s, t.terms.info_gain);
+                        s.put(&t.terms.numer.to_le_bytes());
+                        s.put(&t.terms.denom.to_le_bytes());
+                    } else {
+                        pi64(s, t.terms.surprise);
+                        pi64(s, t.terms.tokens);
+                        pi64(s, t.terms.micros);
+                        pi64(s, t.terms.pages);
+                        pi64(s, t.terms.total);
+                    }
                 }
                 match &b.throttle {
                     None => p8(s, 0x01),
@@ -1679,7 +1809,7 @@ impl ReceiptBody {
         let mut r = Reader::new(bytes, base);
         let version = r.header_one_of(
             RECEIPT_MAGIC,
-            &[RECEIPT_VERSION_V1, RECEIPT_VERSION],
+            &[RECEIPT_VERSION_V1, RECEIPT_VERSION, RECEIPT_VERSION_V3],
             "receipt",
         )?;
         let kind_at = r.at();
@@ -1782,7 +1912,7 @@ impl ReceiptBody {
                 let keys = r.keys()?;
                 EventBody::Release(ReleaseBody { seq, keys })
             }
-            5 => EventBody::Decide(r.decide()?),
+            5 => EventBody::Decide(r.decide(version)?),
             tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
         };
         r.finish("receipt")?;
@@ -2266,6 +2396,12 @@ impl<'a> Reader<'a> {
     fn i64(&mut self, field: &str) -> Result<i64, OmError> {
         Ok(self.u64(field)? as i64)
     }
+    fn i128(&mut self, field: &str) -> Result<i128, OmError> {
+        let b = self.take(16, field)?;
+        let mut a = [0u8; 16];
+        a.copy_from_slice(b);
+        Ok(i128::from_le_bytes(a))
+    }
     fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
         let b = self.take(32, field)?;
         let mut a = [0u8; 32];
@@ -2416,7 +2552,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn decide(&mut self) -> Result<DecideBody, OmError> {
+    fn decide(&mut self, version: u16) -> Result<DecideBody, OmError> {
         let mode_at = self.at();
         let mode = self.tagged::<Mode>("mode")?;
         if mode == Mode::Off {
@@ -2461,17 +2597,30 @@ impl<'a> Reader<'a> {
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };
+            let expected_tokens = self.u64("expected tokens")?;
+            let expected_micros = self.u64("expected microseconds")?;
+            let pages = self.u32("pages")?;
+            let predicted_error = Q32_31(self.i64("predicted error")?);
+            let info_gain = if version == RECEIPT_VERSION_V3 {
+                let at = self.at();
+                match self.u8("info_gain tag")? {
+                    0x01 => None,
+                    0x02 => Some(Q32_31(self.i64("info_gain")?)),
+                    tag => return Err(self.unknown_tag("info_gain tag", at, tag)),
+                }
+            } else {
+                None
+            };
             let cost = PlanCost {
-                expected_tokens: self.u64("expected tokens")?,
-                expected_micros: self.u64("expected microseconds")?,
-                pages: self.u32("pages")?,
-                predicted_error: Q32_31(self.i64("predicted error")?),
+                expected_tokens,
+                expected_micros,
+                pages,
+                predicted_error,
+                info_gain,
             };
             options.push(PlanOption::new(action, cost).map_err(|e| self.wrap(at, e))?);
         }
-        let at = self.at();
         let default = self.u8("default")? as usize;
-        let decision = Decision::new(point, &options, default).map_err(|e| self.wrap(at, e))?;
         let chosen = self.u8("returned")? as usize;
         let at = self.at();
         let proposed = match self.u8("proposed flag")? {
@@ -2479,6 +2628,29 @@ impl<'a> Reader<'a> {
             0x02 => Some(self.u8("proposed")? as usize),
             tag => return Err(self.unknown_tag("proposed flag", at, tag)),
         };
+        let (beta, acceptance) = if version == RECEIPT_VERSION_V3 {
+            let at = self.at();
+            let beta = match self.u8("beta calibration")? {
+                0x01 => Calibration::Uncalibrated {
+                    value: Q32_31(self.i64("beta")?),
+                },
+                tag => return Err(self.unknown_tag("beta calibration", at, tag)),
+            };
+            let at = self.at();
+            let acceptance = match self.u8("acceptance tag")? {
+                0x01 => None,
+                0x02 => Some(Q32_31(self.i64("acceptance")?)),
+                tag => return Err(self.unknown_tag("acceptance tag", at, tag)),
+            };
+            (Some(beta), acceptance)
+        } else {
+            (None, None)
+        };
+        let decision = match beta {
+            None => Decision::new(point, &options, default),
+            Some(beta) => Decision::objective(point, &options, default, beta, acceptance),
+        }
+        .map_err(|e| self.wrap(at, e))?;
         let mut terms = Vec::with_capacity(n);
         for _ in 0..n {
             let at = self.at();
@@ -2487,15 +2659,34 @@ impl<'a> Reader<'a> {
                 0x02 => true,
                 tag => return Err(self.unknown_tag("admissible", at, tag)),
             };
-            terms.push(OptionTerms {
-                admissible,
-                terms: FreeEnergyTerms {
+            let decoded = if version == RECEIPT_VERSION_V3 {
+                FreeEnergyTerms {
+                    surprise: 0,
+                    tokens: 0,
+                    micros: 0,
+                    pages: 0,
+                    total: 0,
+                    cost: self.i64("cost")?,
+                    info_gain: self.i64("info_gain term")?,
+                    numer: self.i128("numer")?,
+                    denom: self.i128("denom")?,
+                }
+            } else {
+                FreeEnergyTerms {
                     surprise: self.i64("surprise term")?,
                     tokens: self.i64("token term")?,
                     micros: self.i64("microsecond term")?,
                     pages: self.i64("page term")?,
                     total: self.i64("total")?,
-                },
+                    cost: 0,
+                    info_gain: 0,
+                    numer: 0,
+                    denom: 0,
+                }
+            };
+            terms.push(OptionTerms {
+                admissible,
+                terms: decoded,
             });
         }
         let at = self.at();
@@ -2555,6 +2746,7 @@ mod tests {
             expected_micros: 2 * t,
             pages: 1,
             predicted_error: Q32_31(1 << 20),
+            info_gain: None,
         }
     }
 
@@ -2597,6 +2789,10 @@ mod tests {
                 micros: 0,
                 pages: 0,
                 total,
+                cost: 0,
+                info_gain: 0,
+                numer: 0,
+                denom: 0,
             },
         }
     }
@@ -2839,7 +3035,8 @@ mod tests {
         bad[0] = b'x';
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=0"));
         let mut bad = bytes.clone();
-        bad[20] = 3;
+        // 3 is receipt version of a DecideBody v2. 4 is not a version.
+        bad[20] = 4;
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=20"));
         let mut bad = bytes.clone();
         bad[22] = 9;
@@ -2991,6 +3188,10 @@ mod tests {
                 micros: 0,
                 pages: 0,
                 total: 3,
+                cost: 0,
+                info_gain: 0,
+                numer: 0,
+                denom: 0,
             },
         };
         assert!(Verdict::new(&decision, Mode::Shadow, 0, Some(1), &[bad_sum, t[1]]).is_err());

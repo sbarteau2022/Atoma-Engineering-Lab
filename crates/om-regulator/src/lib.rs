@@ -15,6 +15,8 @@
 //!   admissible set;
 //! - [`benefit`]: the benefit of a draft in Shadow (packet J-5), F per
 //!   emitted token, derived in §3.6; read-only, never in a receipt;
+//! - [`epistemic`]: the information gain `I_L` of a draft (packet J-10b),
+//!   `½·ln(1 + P⁻·J_L(a))`, refused when `a` or ρ̂ is null;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
 //!   in [`free_energy::argmin_bounded`];
 //! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
@@ -40,8 +42,9 @@
 //!   type ([`om_ir::regulator::Calibration`]); the costs of an option are the
 //!   caller's measurements and cannot be checked here. Rho is recorded and
 //!   never read by the law; there is no rho estimator (PR-REG-1).
-//! - **The drift estimator is not built** (`H-REGULATOR-01`, [`drift`]).
-//!   Decision receipts record a widening of zero.
+//! - **The drift estimator's θ is unmeasured** (`H-REGULATOR-01`, [`drift`]).
+//!   The formula is built (J-10c). Without θ, `estimate` refuses and decision
+//!   receipts record a widening of zero.
 //! - **A verifier verdict becomes one trial** (Pass is one
 //!   accepted of one drafted, Fail none accepted of one) through the same adapter. That mapping is this crate's choice,
 //!   uncalibrated.
@@ -65,6 +68,7 @@
 pub mod benefit;
 pub mod cordic;
 pub mod drift;
+pub mod epistemic;
 pub mod fixed;
 pub mod free_energy;
 pub mod hold;
