@@ -1,5 +1,11 @@
 //! The split rules, written out as matchers over character classes.
 //!
+//! Provenance: written in this repository (packets P2-29 and P2-30,
+//! ONE_MIND.md §3.4.6). The source repository has no tokenizer in Rust
+//! (§8.4.1, packet P2-23); the parity reference is
+//! `sandbox/tokenizer/reference/`, not a dependency. No source file is
+//! carried.
+//!
 //! A rule is leftmost-first: at each position the alternatives are tried in
 //! their stated order and the first that matches is taken, as a backtracking
 //! regular-expression engine does. Each alternative below is the closed form

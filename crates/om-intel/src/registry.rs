@@ -1,5 +1,8 @@
 //! The kernel sets this source tree contains, and what each one is proven on.
 //!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.4). No source file is carried.
+//!
 //! A row is added only when the kernels are in this repository and hold a
 //! parity receipt in ONE_MIND.md §9 for the substrate class named. Kernels
 //! that exist only in a source repository are not rows here: selecting

@@ -1,5 +1,9 @@
 //! Replay: a recorded log compared with the log a fresh run recomputed.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! [`compare`] answers one question: did the second run reproduce the
 //! deterministic part of the first, entry for entry? It names the first entry
 //! that differs and the first deterministic field of that entry that differs

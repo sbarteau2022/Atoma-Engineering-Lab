@@ -1,5 +1,8 @@
 //! The typed chat template (ONE_MIND.md section 3.4.6, item 3).
 //!
+//! Provenance: written in this repository (packet P2-31, ONE_MIND.md §3.4.6
+//! items 3 and 5). No source file is carried.
+//!
 //! A chat template is a program in a string. Inside the boundary it is this:
 //! for each kind of turn, a layout of literal text and slots, and the span
 //! kind the turn opens, plus the few marks the template's rules read. The edge

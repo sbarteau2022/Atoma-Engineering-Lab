@@ -1,5 +1,9 @@
 //! Errors and holes.
 //!
+//! Provenance: written in this repository (2026-12-12, with `om-server`;
+//! ONE_MIND.md §0.4 and the hole registry of §8.6). No source file is
+//! carried.
+//!
 //! A hole is functionality that ONE_MIND.md specifies and nobody has built
 //! yet. It is never a stub: code that reaches a hole returns
 //! [`OmError::Hole`], which names the hole and the section that specifies it,

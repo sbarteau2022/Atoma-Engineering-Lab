@@ -2,6 +2,10 @@
 //! items 1 and 2), and the typed chat template, chat request and spans
 //! (items 3 and 5; the submodules `template`, `chat` and `span`).
 //!
+//! Provenance: written in this repository (packets P2-29 and P2-30,
+//! ONE_MIND.md §3.4.6; the spans and chat submodules by packet P2-31). No
+//! source file is carried.
+//!
 //! A [`Vocabulary`] is what the edge (`om-discover`) produces from a
 //! checkpoint's own tokenizer files, once. It is a description: the compiler
 //! in `om-transduce` turns it into the program that runs. Nothing here is a

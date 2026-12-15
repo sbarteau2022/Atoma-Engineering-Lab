@@ -1,6 +1,11 @@
 //! With the `mlx` feature, the run path to MLX's library, which
 //! `om-engine-sys` found at build time and reports to its dependents. Without
 //! it this does nothing.
+//!
+//! Provenance: written in this repository (2026-12-13, the checked entry to
+//! the MLX executor of record IR-A-MLX-01, ONE_MIND.md §3.4.5 and §4.6). The
+//! C++ executor it reaches is carried under that record and has its own
+//! provenance there; this Rust file is new. No source file is carried.
 
 fn main() {
     if std::env::var_os("CARGO_FEATURE_MLX").is_none() {

@@ -1,6 +1,10 @@
 //! The digests of the persistent core, all SHA-256, each under its own
 //! domain string so that no two kinds of digest can collide.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! `om-ir` defines the bytes; this module hashes them. Every preimage starts
 //! with the scheme tag and one 0x00 byte. Integers are little-endian.
 //!

@@ -1,6 +1,9 @@
 //! The numeric facts of a model that the layer shapes do not carry
 //! (ONE_MIND.md §3.4.5, item 2, the identity record; hole `H-DISCOVER-01`).
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.4.5
+//! item 2, after packet P2-37). No source file is carried.
+//!
 //! Every type here is a closed enum or plain data. Nothing is a string and
 //! nothing is a default: a value is either stated, typed as absent where the
 //! model has no such part, or [`Fact::Unknown`], which makes an identity

@@ -1,5 +1,9 @@
 //! Sealed receipts.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! A [`StepReceipt`] or a [`RequestReceipt`] is a body, its measured part,
 //! its digest and its log link in a sealed wrapper. The fields are private
 //! and there is no public constructor. In this crate only the log mints one

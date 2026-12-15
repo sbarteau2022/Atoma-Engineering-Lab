@@ -1,5 +1,10 @@
 //! Rule ids and evidence labels. One row per rule in ONE_MIND.md §3.4.4;
 //! gate G-AI-2 keeps the two lists equal.
+//!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! ONE_MIND.md §3.4.4). No source file is carried. Values labelled `Carried`
+//! are numbers taken from `sbarteau2022/Rust-TS-Tokio-Inference-Engine` at
+//! `e2ef7dc524`, not code.
 
 use std::fmt;
 

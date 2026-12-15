@@ -1,6 +1,10 @@
 //! The identity of an attached model, computed from bytes, never accepted from
 //! a caller (audit findings H1 to H3, H5, H7; ONE_MIND.md §3.4.5).
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! [`Identity`] has private fields and no constructor that takes a digest.
 //! [`Identity::attach`] builds the record from the typed inputs and hashes it;
 //! [`Identity::decode`] reads a record from a log, recomputes the geometry

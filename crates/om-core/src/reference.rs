@@ -1,6 +1,10 @@
 //! The reference-engine adapter: real steps of `native/rt`'s CPU reference
 //! executor, recorded as receipts from what the engine returned.
 //!
+//! Provenance: written in this repository (packet P2-37, specification
+//! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
+//! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
+//!
 //! [`ReferenceCore`] owns an [`om_engine_sys::engine::Engine`], an
 //! [`Identity`] and a [`CoreLog`]. [`ReferenceCore::step`] batches the next
 //! step of one or more open requests into one engine plan, reads the pages
