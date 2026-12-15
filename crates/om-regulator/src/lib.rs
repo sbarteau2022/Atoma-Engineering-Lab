@@ -13,6 +13,8 @@
 //! - [`operator`]: per-(sequence, key) state and the caps;
 //! - [`free_energy`], [`drift`]: F, the choice, and the two directions of the
 //!   admissible set;
+//! - [`benefit`]: the benefit of a draft in Shadow (packet J-5), F per
+//!   emitted token, derived in §3.6; read-only, never in a receipt;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
 //!   in [`free_energy::argmin_bounded`];
 //! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
@@ -60,6 +62,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod benefit;
 pub mod cordic;
 pub mod drift;
 pub mod fixed;

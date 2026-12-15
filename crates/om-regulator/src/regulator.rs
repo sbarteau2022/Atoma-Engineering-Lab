@@ -34,6 +34,7 @@
 //! other four events are receipted in every mode: state tracking does not
 //! depend on the mode.
 
+use crate::benefit::{score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, Throttle, Widening};
 use crate::free_energy::{argmin, terms_of};
 use crate::law::Status;
@@ -398,6 +399,71 @@ impl Regulator {
             verdict,
             receipt: Some(receipt),
         })
+    }
+
+    /// The Shadow benefit report of a speculation decision (§3.6, packet
+    /// J-5): F per emitted token of each option, with the stream's level
+    /// `mu` as the acceptance (POSTULATE M) and the throttle's caps as the
+    /// admissible set. Read-only: no receipt, no state change, and `decide`
+    /// does not read it, so Off and every recorded receipt are unchanged and
+    /// Acting still chooses on F alone. It is a pure function of the state
+    /// the log replays to and the decision, so a replayed regulator gives the
+    /// same report.
+    pub fn score_drafts(
+        &self,
+        subject: Subject,
+        decision: &Decision,
+    ) -> Result<DraftScores, BenefitRefusal> {
+        if self.policy.mode() == Mode::Off {
+            return Err(BenefitRefusal::ModeOff);
+        }
+        if decision.point() != om_ir::regulator::DecisionPoint::Speculation {
+            return Err(BenefitRefusal::NotSpeculation { option: 0 });
+        }
+        let Subject::Stream { seq, key } = subject else {
+            return Err(BenefitRefusal::Refused(refuse(
+                "regulator.benefit",
+                "a speculation decision is about one stream",
+                "subject=Engine",
+            )));
+        };
+        let state = *self
+            .op
+            .state_of(seq, key)
+            .ok_or_else(|| BenefitRefusal::Refused(not_admitted("regulator.benefit", seq, key)))?;
+        let mu = state.mu().ok_or(BenefitRefusal::NoAcceptanceEstimate)?;
+        let acceptance = crate::cordic::from_f64(mu);
+        let caps = self.throttle_record(state).caps_used;
+        let options = decision.options();
+        let filler = Scored {
+            action: PlanAction::Speculate {
+                draft_len: 0,
+                lanes: 0,
+            },
+            cost: options[0].cost(),
+            acceptance,
+            admissible: false,
+        };
+        let mut items = [filler; MAX_OPTIONS];
+        for (slot, o) in items.iter_mut().zip(options) {
+            let admissible = match o.action() {
+                PlanAction::Speculate { draft_len, lanes } => {
+                    draft_len <= caps.draft && lanes <= caps.lanes
+                }
+                _ => false,
+            };
+            *slot = Scored {
+                action: o.action(),
+                cost: o.cost(),
+                acceptance,
+                admissible,
+            };
+        }
+        score(
+            &self.policy.weights().value_uncalibrated(),
+            &items[..options.len()],
+            decision.default_index(),
+        )
     }
 
     /// What kappa does to the caps of one stream. Kappa only subtracts
