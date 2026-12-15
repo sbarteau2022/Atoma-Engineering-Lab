@@ -5946,6 +5946,383 @@ These are observations across the sources, offered as input to stage I6. They ar
 
 ---
 
+## A-SERVE — Server engineering read from source (the frontier server audit)
+
+Aspect added 2026-12-15 (ONE_MIND §4.0.1). It covers how shipping inference servers are built, read from their source at pinned commits: the step loop, K/V and recurrent-state memory, execution model, hardware identification and kernel selection, quantised kernels, speculative verify, determinism and failure behaviour. Papers on these topics stay in A-SCHED, A-ATTN, A-KERN, A-PREFIX, A-SPEC, A-DET and A-ADAPT; this section holds one summary per server. The full per-server notes (twelve dimensions each, every claim with `path:line` at the pin) and the comparison with Atoma are in `evidence/intake/server-frontier/` (record IR-A-SRVF-01). Every claim below is EXTERNAL; "READ" means seen in the server's source at the pin, never run by us.
+
+### A-SERVE.0 Search record
+
+- Asked by the owner 2026-12-15 (twenty servers named; mlx-lm named twice). Mooncake added because Dynamo, LMCache and SGLang depend on it; llm-d read with its inference scheduler; TabbyAPI with ExLlamaV3; SGLang's MLX backend and mlx.distributed read inside their parents.
+- 22 repositories cloned shallow at HEAD on 2026-12-15; pins in `evidence/intake/server-frontier/PINS.txt`. Read with grep and file reads only; nothing built, installed or run.
+- Six readers in parallel, one brief (`evidence/intake/server-frontier/METHOD.md`). Citations checked by script: 1,330 of 1,336 `path:line` references resolve at the pins; the six that do not are ranges a few lines past a file end. The claims decisions rest on were re-read by hand (list in AUDIT.md §0).
+- Not read: MAX's MLIR compiler and remote KV connectors; TRT-LLM kernels beyond dispatch; vLLM ReplaySSM kernels; SGLang canary kernels. No vendor blog or paper was used in this section.
+
+### A-SERVE.1 The frontier at a glance (EXTERNAL, READ in source)
+
+| Question | Converged answer | Outliers |
+|---|---|---|
+| Host overhead | Overlap the CPU's plan of step N+1 with the device's step N; next-step tokens stay on the device (SGLang FutureMap, vLLM depth-2 queue, TRT-LLM, MAX) | Apple servers overlap only by MLX `async_eval` |
+| Step program | CUDA: captured graphs keyed by a shape key; host inputs replayed through a pinned ring (TRT-LLM) or patched graph nodes (ExLlamaV3) | **No Apple server encodes a step once and replays it**; rapid-mlx compiles one model's decode step |
+| Prefix identity | Chained hashes, SHA-256 in vLLM, oMLX, MAX, TRT-LLM V2 | LMDeploy compares tokens on every hit |
+| Hybrid recurrent models | Prefix hit = min over layer groups; recurrent groups hit only at a stored checkpoint (vLLM, MAX, Dynamo, Parallax, ExLlamaV3) | Checkpoint sources differ: block-keyed slabs, forced chunk cuts, strides, agent divergence points |
+| Hardware key | Architecture string: `applegpu_gNN`, `sm_XX[a]`, `gfxNNNN` | exo, Parallax: chip-name tables |
+| Kernel choice | Per-arch tables or compile-time specialisation; newest designs attach a contract per kernel (requirements, numerics bound, reference, certified cells) | KTransformers: YAML rules |
+| Unsupported case | Mixed: TRT-LLM, MAX, ExLlamaV3, LMDeploy refuse | llama.cpp, SGLang, MLX, Parallax, Mooncake, LMCache fall back silently |
+| Decode = verify bits | oMLX row-exact qmv, MAX row-invariant matmul | everyone else: verify width can change greedy argmax |
+| Determinism | vLLM batch-invariant mode and trace replay; SGLang KV canary | no server chains step receipts |
+
+### A-SERVE.2 Summaries
+
+```text
+id            LIT-A-SERVE-01
+aspect        A-SERVE, A-MLX, A-PREFIX, A-SPEC
+title         mlx-lm (server, server_v2, BatchGenerator, prompt cache) source audit
+authors       ml-explore contributors
+venue         source code, github.com/ml-explore/mlx-lm
+date          pinned c99e51b51c29 (2026-12-14)
+links         https://github.com/ml-explore/mlx-lm ; notes: evidence/intake/server-frontier/notes/mlx-lm.md
+evidence      code only
+claims        One engine thread owns all GPU work (server_v2 engine/core.py:70-325). Lazy graph rebuilt each step; one-step async_eval lookahead (generate.py:1505-1519). Contiguous padded K/V, no paging. server_v2 re-renders the chat with placeholder next turns to find where the next agent request diverges and stores a deep-copied cache snapshot there when any layer cannot be trimmed (chat/rendering.py:239-309, core.py:759-823); typed LRU keeps system > user > assistant entries (models/cache.py:1611-1641). Speculative decoding refuses caches that cannot be trimmed; MTP weights are dropped at load. Bitwise-pinned gated-delta kernel against an explicit-tree reference with an env kill switch (kernels/gated_delta.py).
+value_to_us   The reference baseline on the M1 (R-011). Divergence-point snapshots are the cheapest correct source of recurrent restore points for agent traffic (SV-2).
+disposition   baseline (PR-INF-1 reference arm); idea only for the divergence-point snapshot
+repro         code public; baseline runs R-009/R-011 are ours (0.32.2); this pin not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-02
+aspect        A-SERVE, A-KERN, A-MLX, A-DET
+title         MLX core: Metal backend, compile, quantized kernels, fast SDPA, mlx.distributed (ring, MPI, JACCL)
+authors       ml-explore contributors
+venue         source code, github.com/ml-explore/mlx
+date          pinned 533858608d37 (2026-12-15)
+links         https://github.com/ml-explore/mlx ; notes: evidence/intake/server-frontier/notes/mlx.md
+evidence      code only
+claims        Affine qmv keeps dequantisation out of the inner product: x is pre-divided by bit-position powers, packed weights are masked without shifting, result is scale*accum + sum(x)*bias per group (backend/metal/kernels/quantized.h:76-85, 225-234); qmm dequantises tiles into threadgroup memory. Hardware key: architecture string parsed to (generation, class) (device.cpp:727-767), feeding hand tables for command-buffer size and qmv/qmm row limits (quantized.cpp:89-147); int8 "NAX" matmul needs generation >= 17 and macOS >= 26.2 (device.cpp:1109-1110). No command-buffer capture, indirect command buffers or binary archives; mx.compile caches a traced tape but dispatches a fresh graph per call (compile/compile.cpp:298-374). SDPA availability returns (bool, reason) but falls back silently unless force_fused. JACCL: RDMA over Thunderbolt 5, UC queue pairs, mesh with fixed reduction order; collectives run on a CPU stream.
+value_to_us   Answers K-E2 by reading (form (a) of §3.4.5 is already MLX's decode kernel). The arch-string key and the (bool, reason) shape are templates for SV-1. Confirms the persistent step program (N1) is not provided by MLX.
+disposition   baseline (the substrate of every Apple arm); idea only for the key and availability shape
+repro         code public; not run at this pin
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-03
+aspect        A-SERVE, A-MLX, A-PREFIX, A-SPEC
+title         vllm-metal: vLLM v1 platform plugin on MLX with custom Metal paged attention and GDN primitives
+authors       vLLM project contributors
+venue         source code, github.com/vllm-project/vllm-metal
+date          pinned 1340078cc53f (2026-12-15)
+links         https://github.com/vllm-project/vllm-metal ; notes: evidence/intake/server-frontier/notes/vllm-metal.md
+evidence      code only
+claims        Gated-delta state lives in slabs indexed by the scheduler's block id; before each step the state is copied forward into the new block's slab and old slabs stay immutable as checkpoints (attention/state/align.py:1-24). Hybrid spec verify parks the span-final state, re-scans only the accepted prefix on partial accept, caps drafts at state-block boundaries, and refuses other hybrid families because a partial accept "would silently corrupt" them (attention/impls/gdn_spec.py:1-15, platform.py:847-875). Scheduler blocks are large and hybrid-aligned while kernels see 16-token blocks by zero-copy reshape (platform.py:1324-1388). Unified-memory hygiene: lazy K/V pool without zero-fill, a dedicated residency set on first request, MLX wired limit set to the rest, a commit probe before serving (storage.py:65-80, kv_residency.cpp, cache_policy.py:1179-1215). Metallibs built at install, stamped by SHA-256 of source and toolchain; "loading must not invoke xcrun" (metal/build.py:164-260). Typed fallback-reason enum per dispatch (metal/ops_internal.h:40-94).
+value_to_us   The cleanest design read for our snapshot store (SV-2) and memory rules on 8 GB (SV-6). Its 16-token kernel block equals our page size.
+disposition   adopt the slab design into SV-2 and the memory rules into SV-6; baseline for PR-INF-1
+repro         code public; not run at this pin
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-04
+aspect        A-SERVE, A-MLX
+title         vllm-mlx: continuous batching over mlx-lm
+authors       waybarrios and contributors
+venue         source code, github.com/waybarrios/vllm-mlx
+date          pinned 214eeb3e0ea5 (2026-12-01)
+links         https://github.com/waybarrios/vllm-mlx ; notes: evidence/intake/server-frontier/notes/vllm-mlx.md
+evidence      code only
+claims        Monkey-patches mlx-lm's batch generator (pinned below 0.32). "Paged KV" is a block-hashed prefix store, off by default; decode K/V stays contiguous. SSD tier with an SQLite index and safetensors files; K/V saved at message boundaries found by tokenising with a dummy last user message. MTP acceptance is all-or-nothing across the batch (scheduler.py:1100) and an "optimistic" mode accepts drafts unchecked (:1068); errors in the step loop are swallowed. Notes that Metal runs out of buffer handles before bytes (scheduler.py:2786-2788).
+value_to_us   Mostly negative lessons; the live-buffer-count cap goes into SV-6.
+disposition   reject as a design; idea only for the buffer-count rule
+repro         code public; not run
+conflicts     README "Paged KV" against code (decode K/V contiguous)
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-05
+aspect        A-SERVE, A-MLX, A-ADAPT, A-SPEC
+title         rapid-mlx: compiled decode step, Lattice tuner, reproducible MTP depth
+authors       raullenchai and contributors
+venue         source code, github.com/raullenchai/Rapid-MLX
+date          pinned 51322ad78270 (2026-12-15)
+links         https://github.com/raullenchai/Rapid-MLX ; notes: evidence/intake/server-frontier/notes/rapid-mlx.md
+evidence      code only
+claims        Whole decode step under mx.compile with cache arrays as explicit inputs and outputs, shape-stable K/V buckets, at most 8 variants, any failure poisons the step (compiled_decode.py:40-73, 283-457); qualification is fail-closed with named reasons and counts the fused modules installed; today one model qualifies. A precision-opaque sigmoid keeps compiled output byte-equal to eager (compiled_precision.py:2-12). Lattice maps (hardware, model, context) profiles to knob cells that must carry provenance; env overrides cannot bypass ISA requirements (lattice/profiles.py:51-184); hardware key applegpu_gNN, unknown chips not extrapolated. Deterministic per-request MTP depth schedule because verify width changes argmax (spec_decode/mtp/reproducible_depth.py). Recurrent checkpoints: at most 4 at stride 2048, thinned.
+value_to_us   Closest existing design to AtomaIntelligence's labelled values (SV-1, SV-8); the compiled step is the nearest Apple attempt at N1.
+disposition   idea only (Lattice and qualification shape); baseline candidate for PR-INF-1
+repro         code public; not run
+conflicts     verify determinism by depth schedule here, by row-exact kernels in oMLX (LIT-A-SERVE-06)
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-06
+aspect        A-SERVE, A-MLX, A-SPEC, A-DET, A-PREFIX
+title         oMLX: paged SSD prefix cache, row-exact verify, M1 verify MMA, deferred GDN commit
+authors       jundot and contributors
+venue         source code, github.com/jundot/omlx
+date          pinned 21d750ab8ff4 (2026-12-15)
+links         https://github.com/jundot/omlx ; notes: evidence/intake/server-frontier/notes/omlx.md
+evidence      code only
+claims        Row-exact verify: every verify row runs MLX's one-row qmv traversal, so row r of an M-row call equals the one-row call bit for bit, and each weight block is decoded once for all rows (patches/row_exact_qmv.py:1-22). M1-only simdgroup 8x8 verify matmul with weights as operand A, enabled when the GPU generation is 13 (patches/m1_verify_mma.py:33-45, 340-352). Gated-delta verify defers the state commit and fuses it into the next launch (patches/qwen35_gdn_verify_fused.py:5-25). Prefix blocks chained by SHA-256 salted with the model name, persisted to SSD with a compatibility signature that includes a numerics revision (paged_ssd_cache.py:295-450); live K/V is contiguous. Recurrent snapshot codecs bf16, int8 row-wise, randomized-Hadamard int8/int16. Time-based prefill chunking with decode debt. Soft fallbacks throughout; ~100 monkey-patch files.
+value_to_us   The nearest prior art to K-9's 1 + L block on our exact machine (M1, Qwen3.5). Its numerics-revision salt is what our identity record must fold into page keys.
+disposition   challenger arm (its verify kernels are the M1 bar for K-9); baseline (second speed figure, R-011)
+repro         code public; oMLX 0.8.5 run by us (R-010, R-011); this pin not run
+conflicts     LIT-A-SERVE-05 (determinism by depth schedule)
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-07
+aspect        A-SERVE, A-ADAPT
+title         exo: multi-device Apple clusters, placement by memory
+authors       exo-explore contributors
+venue         source code, github.com/exo-explore/exo
+date          pinned a60b95698ca8 (2026-11-06)
+links         https://github.com/exo-explore/exo ; notes: evidence/intake/server-frontier/notes/exo.md
+evidence      code only
+claims        Layers are split across devices in proportion to usable memory = min(free RAM, Metal recommended working set), largest-remainder rounding, per-node fit check (placement.py:223-236, placement_utils.py:47-122); K/V is not budgeted; FLOPS profiling is a TODO (profiling.py:74). Refusals are loud and named. Recurrent snapshot per 4096-token chunk. Records in code that lazily updated cache metadata must be force-evaluated each step or Qwen3.5 MLX runs leak Metal buffers and crash within an hour (engines/mlx/patches/opt_batch_gen.py:58-81). One generation stream to avoid cross-stream deadlock under fast-synch.
+value_to_us   The usable-memory rule (min of RAM and working set) for AI-M0; the Qwen3.5 leak warning for any MLX baseline on the M1.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-08
+aspect        A-SERVE, A-ADAPT, A-PREFIX
+title         Parallax: heterogeneous pipeline serving with a measured latency model
+authors       GradientHQ contributors
+venue         source code, github.com/GradientHQ/parallax
+date          pinned 162354a03234 (2026-07-01)
+links         https://github.com/GradientHQ/parallax ; notes: evidence/intake/server-frontier/notes/parallax.md
+evidence      code only
+claims        Per-node latency starts as a roofline prior from (TFLOPS, bandwidth, layer FLOPs and bytes) and is replaced by a measured EWMA per-layer latency once the node runs (node.py:354-386). Water-filling layer allocation capped by memory, largest remainder. One cache pool budgets 16-token K/V blocks and GDN state slots; prefix reuse only to the deepest radix node holding a state snapshot (cache_manager.py:332-420, 760-790). Hardware tables default silently: unknown NVIDIA GPU = 50 TFLOPS and 600 GB/s, every Apple chip = 100 GB/s.
+value_to_us   The prior-then-measured labelling is the shape of stage 2 calibration (SV-8); its silent defaults are what our resolver refuses.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-09
+aspect        A-SERVE, A-SCHED, A-PREFIX, A-DET, A-ADAPT
+title         vLLM v1 engine: EngineCore, async scheduling, hybrid KV coordinator, Model Runner V2, platforms, batch invariance
+authors       vLLM project contributors
+venue         source code, github.com/vllm-project/vllm
+date          pinned ce21d7a1b7a1 (2026-12-15)
+links         https://github.com/vllm-project/vllm ; notes: evidence/intake/server-frontier/notes/vllm.md
+evidence      code only
+claims        Forward and sampling are separate calls with a depth-2 batch queue; the scheduler plans step N+1 with placeholder tokens (v1/engine/core.py:761-890, async_scheduler.py). Hybrid coordinator finds the longest hit across layer types by fixed-point iteration (v1/core/kv_cache_coordinator.py:744-830) and clips prefill chunks to Mamba block edges (scheduler.py:646). ReplaySSM keeps a ring of the last 16 SSM inputs (config/cache.py:343-363). Model Runner V2 precomputes CUDA-graph dispatch tables keyed by (uniform query length, LoRA count, ubatches) with an eager fallback (v1/worker/gpu/cudagraph_utils.py:285-601); host writes staged once per step. Platforms: out-of-tree plugins override built-ins; macOS is the CPU platform (platforms/__init__.py:193). Backend selection names its reasons and refuses a forced backend (platforms/cuda.py:462-517); CUDA-graph mode downgraded with a warning. Batch-invariant mode fixes K-split per shape and replaces all-reduce with all-gather plus a fixed-order sum (model_executor/determinism/batch_invariant.py); sampling keyed by (seed, position); trace replay. Disk tier namespaced by sha256 of layout fields (kv_offload/file_mapper.py).
+value_to_us   The CUDA reference engine and the upstream of vllm-metal. Its async scheduling and hybrid coordinator are the shapes for SV-4 and SV-2.
+disposition   baseline (PR-INF-1 CUDA arm)
+repro         code public; not run at this pin
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-10
+aspect        A-SERVE, A-SCHED, A-PREFIX, A-DET, A-ADAPT, A-MLX
+title         SGLang: overlap scheduler, HiCache, MonoSpec, KV canary, MLX backend, Rust frontend
+authors       SGLang project contributors
+venue         source code, github.com/sgl-project/sglang
+date          pinned 7aa3c2d61724 (2026-12-16 commit date)
+links         https://github.com/sgl-project/sglang ; notes: evidence/intake/server-frontier/notes/sglang.md
+evidence      code only
+claims        FutureMap gathers the next step's input ids on the device by request slot, so the CPU never handles token values (managers/overlap_utils.py:129-345). MLX backend (opt-in) keeps two lazy graphs in flight via mx.async_eval but rebuilds the graph and pads and concatenates K/V per request per layer every step (hardware_backend/mlx/scheduler_mixin.py:100-270, kv_cache/attention_wrapper.py:300-335). MonoSpec: per-model, per-ISA kernel plugin with widths, features, requirements, numerics bound (bitwise or tolerance) and a graph-capturable forward; server refuses at startup listing every reason (kernels/plugin_kernels/amd/spec.py). declare_resolution(source, field=value) records the rule behind each derived config value (arg_groups/overrides.py:112-197). KV canary: chained per-slot digest of (token, position, previous slot) stamped on write and checked on read, with a token oracle and fault injection (srt/kv_canary/). Cached GDN states stored int8 per (head, k-channel), evicted by rebuild cost. L3 key over a versioned namespace including dtype and byte layout. Rust is the HTTP/gRPC frontend embedded in the scheduler process; the loop stays in Python. Silent fallbacks: fused-op dispatch to native, CPU platform on probe exception.
+value_to_us   MonoSpec + declare_resolution is the nearest shape to the registry contract of SV-1/K-R1; the canary is SV-7; FutureMap is SV-4. Its MLX backend is a second Apple baseline that shows the per-step costs N1 removes.
+disposition   baseline (PR-INF-1 CUDA arm); adopt the contract shape (SV-1) and canary (SV-7)
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-11
+aspect        A-SERVE, A-SCHED, A-KERN, A-SPEC, A-ADAPT
+title         TensorRT-LLM: batch manager, PyTorch executor, Modeling V2 router, op catalog, steady-state replay
+authors       NVIDIA
+venue         source code, github.com/NVIDIA/TensorRT-LLM
+date          pinned bdae57e7c09f (2026-12-15)
+links         https://github.com/NVIDIA/TensorRT-LLM ; notes: evidence/intake/server-frontier/notes/tensorrt-llm.md
+evidence      code only
+claims        route() over (checkpoint config, engine args, compute capability) returns one implementation or NoTarget(why); require mode forbids fallback (_torch/modeling_v2/_router_index.py). Op catalog entries carry reference, is_valid, certified CELLS and ARCHS; CI drives every cell against the reference (catalog/_op.py:1-35). Steady decode steps replay a recorded input preparation by writing a few integers to a pinned ring that one kernel scatters into all device inputs (_torch/pyexecutor/steady_spec_prepare.py). Prefill chunks forced to end at recurrent snapshot points (batch_manager/microBatchScheduler.cpp:265-312). GDN verify kernel over a 16-token history (kernels/gdnVerifyKernels.h). KV manager V2 takes a chained SHA-256 digest alone as identity and documents the no-reverify invariant (kv_cache_manager_v2/blockRadixTree.h:65-81). Attention backend selection falls back with a warning (_torch/attention/backends/utils.py:60).
+value_to_us   The catalog is the contract K-R1 should become (reference = our CPU oracle); steady replay is the CUDA shape of N1.
+disposition   baseline (PR-INF-1 CUDA arm); adopt the catalog shape into SV-1
+repro         code public; not run
+conflicts     LIT-A-SERVE-12 on digest-only identity
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-12
+aspect        A-SERVE, A-SCHED, A-KERN, A-PREFIX
+title         LMDeploy: TurboMind engine (BatchOp phases, transactional scheduler, GEMM cost model) and PyTorch engine
+authors       InternLM / Shanghai AI Laboratory contributors
+venue         source code, github.com/InternLM/lmdeploy
+date          pinned f6f2bd09a0fc (2026-12-15)
+links         https://github.com/InternLM/lmdeploy ; notes: evidence/intake/server-frontier/notes/lmdeploy.md
+evidence      code only
+claims        Engine thread and executor thread split by typed BatchOp phases; the engine thread may resolve cache addresses but never dereference them (src/turbomind/engine README contracts). Scheduler is an atomic transaction with plan and commit and two-tier admission, required and optional (scheduler.cc:1018-1313). K/V and gated-delta checkpoints share one slab and one eviction sweep (checkpoint interval 4096). Hash is an index, never identity: exact token compare on every trie hit (prefix_trie.h:22-32). GEMM kernels filtered by arch, then an analytic cost model with a persisted dispatch cache (kernels/gemm/gemm.cu:127-252); weights repacked at load into kernel tiles. No CUDA graphs in TurboMind; host overhead hidden by the two-phase pipeline. Unregistered kernel cases refuse with TM_CHECK naming the request (delta_rule.cu:78-88).
+value_to_us   The BatchOp split and the never-dereference rule match our Rust/C++ boundary (Rust owns policy, C++ owns bytes); the cost model is a template for the roofline prior (SV-8).
+disposition   idea only; baseline candidate for the CUDA arm
+repro         code public; not run
+conflicts     LIT-A-SERVE-11 (token compare vs digest identity)
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-13
+aspect        A-SERVE, A-ADAPT, A-KERN, A-PREFIX, A-SPEC, A-DET
+title         Modular MAX: HAL driver plugins, arch-specialised Mojo kernels, Rust KV core, gated-delta rollback
+authors       Modular Inc.
+venue         source code, github.com/modular/modular
+date          pinned 8d17e033b587 (2026-12-15)
+links         https://github.com/modular/modular ; notes: evidence/intake/server-frontier/notes/modular-max.md
+evidence      code only
+claims        HAL driver plugins (CPU, CUDA, HIP, Metal) report a "<vendor>:<arch>" string (MLRT .../AcceleratorArch.cpp); CUDA arch sm_<major><minor> with "a" for cc >= 90; Metal M1..M6 by device-name match, unknown name is an error (Target/lib/Metal/Device.cpp:132-154). Mojo kernels are specialised per arch at compile time; an unknown arch is a comptime assert (std/_gpu/host/info.mojo). M1-M4 use an 8x8 simdgroup GEMM requiring k % 16 == 0; M5 has its own GEMV and tiled paths (linalg/matmul/gpu/__init__.mojo:1225-1330). Joint prefix hit over Full, SlidingWindow, Recurrent and Scratch groups, Recurrent = deepest stored boundary (rust_kv/kv-core/src/prefix_hit.rs:142-196); SHA-256 chained block hash with salted root (kv-core/src/hash.rs). Recurrent state published and moved at page boundaries instead of separate snapshots (recurrent_coordinator.py). Gated-delta spec verify never writes live state; per-token updates go to a ring and accepted ones are folded in one launch (pipelines/speculative/gated_delta_rollback.py). Single-row decode runs the multi-row kernel so decode equals verify; deterministic defaults to True. Compiled artifacts named after their contents to prevent silent recompiles.
+value_to_us   The most hardware-agnostic design read: the key (SV-1), the recurrent rollback (SV-3), the joint hit rule (SV-2). Resolves hardware at compile time; ours resolves at load time with receipts.
+disposition   idea only (design reference for SV-1, SV-2, SV-3); baseline candidate
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-14
+aspect        A-SERVE, A-SCHED, A-PREFIX
+title         NVIDIA Dynamo: Rust KV router, conditional disaggregation, hybrid-aware index (KVBM removed)
+authors       NVIDIA
+venue         source code, github.com/ai-dynamo/dynamo
+date          pinned 340f6d59f051 (2026-12-15)
+links         https://github.com/ai-dynamo/dynamo ; notes: evidence/intake/server-frontier/notes/dynamo.md
+evidence      code only
+claims        KV router cost in blocks: prefill load + incoming prompt − cache credit weighted by tier (device 1.0, host 0.75, disk 0.25) + decode load; cheapest worker or softmax sampling, every term logged (lib/router/scheduler/src/selector/reference.rs). Index cuts a prefix match at the last boundary where every recurrent group holds a checkpoint (kv_cache_groups.rs:4-18, hybrid_prefix.rs). Prefill runs locally when uncached tokens are under 2048 and under 70% of the prompt (conditional_disagg.rs:17-23, 235-246). KVBM (G1-G4 tiers) removed; configuring it raises with migration text (components/src/dynamo/vllm/args.py:743-763). Supersedes the documentation-level reading in LIT-A-SCHED-40.
+value_to_us   The tiered cost line is an admission score for a single node; the hybrid index rule matches SV-2.
+disposition   idea only
+repro         code public; not run
+conflicts     LIT-A-SCHED-40 (v0.9.0 docs) described KVBM as current; the code at this pin has removed it
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-15
+aspect        A-SERVE, A-PREFIX, A-SCHED
+title         llm-d and llm-d inference scheduler (endpoint picker, prefix and load scorers, P/D decider)
+authors       llm-d project contributors
+venue         source code, github.com/llm-d/llm-d and github.com/llm-d/llm-d-inference-scheduler
+date          pinned 3ad35e52af26 (2026-12-14) and 8e6ab2ff87b8 (2026-12-15)
+links         https://github.com/llm-d/llm-d ; https://github.com/llm-d/llm-d-inference-scheduler ; notes: evidence/intake/server-frontier/notes/llm-d.md
+evidence      code only
+claims        Score = weighted sum of scorers clamped to [0,1]; prefix scorer is match ratio, load scorer 0.5*(1 − queue/128). The precise prefix index reproduces vLLM's block hash bit for bit (cbor-fnv or xxh64 seeded like PYTHONHASHSEED) and inserts speculative TTL hints at dispatch before the engine's events arrive. P/D split only when uncached tokens on the chosen endpoint reach a threshold, declined for endpoints whose NIXL transfers keep failing. Docs state decode endpoints of hybrid GDN/Mamba models cannot reuse a prefix received over P/D transfer.
+value_to_us   If a router ever sits above our engine, the hash spec must be part of the ABI so it need not guess.
+disposition   idea only
+repro         code public; not run
+conflicts     LIT-A-SERVE-14 models hybrid checkpoints in its index; llm-d excludes hybrid reuse after transfer
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-16
+aspect        A-SERVE, A-PREFIX
+title         LMCache: multiprocess KV cache server, tiers, CacheBlend
+authors       LMCache contributors
+venue         source code, github.com/LMCache/LMCache
+date          pinned ec126cea6a00 (2026-12-15)
+links         https://github.com/LMCache/LMCache ; notes: evidence/intake/server-frontier/notes/lmcache.md
+evidence      code only
+claims        Now a multiprocess cache server; 256-token chunks, blake3 rolling hash; if neither blake3 nor vLLM's hash loads it falls back to Python's builtin hash with only a warning (token_hasher.py:145-160). Four L1 media (DRAM, CXL, GPUDirect Storage, peer) and about 25 L2 adapters. On-disk files are raw tensor bytes with no header, reversible filenames, tmp-then-rename. Hybrid models: one key row per (object group x rank); an option stores the tail chunk because recurrent layers resume only where state was saved. CacheBlend works at token granularity with K-only re-RoPE. Storage-boundary compression K16/V8.
+value_to_us   The unfull-chunk rule (store the state at prompt end) applies to SV-2. Headerless files are what SV-9 avoids.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-17
+aspect        A-SERVE, A-PREFIX
+title         Mooncake: Transfer Engine (topology-aware, sliced) and Mooncake Store
+authors       Moonshot AI / kvcache-ai contributors
+venue         source code, github.com/kvcache-ai/Mooncake
+date          pinned 5bd74bcbf1d1 (2026-12-15)
+links         https://github.com/kvcache-ai/Mooncake ; notes: evidence/intake/server-frontier/notes/mooncake.md
+evidence      code only
+claims        Topology matrix from sysfs PCIe distance and NUMA with preferred and available NIC sets (topology.cpp:518-735); transfers cut into 64 KiB slices across NICs with per-slice retry; with no RDMA device TCP is installed without a log line in the default branch (transfer_engine_impl.cpp:607-614). Store: two-phase put, readers see only COMPLETE replicas; eviction by lease, soft and hard pin and group at a 0.90 watermark. On-disk records carry a sequence number and CRC-32C with 4 KiB-aligned values; older metadata formats refused on load (storage_backend.h:285-292, 1734-1770).
+value_to_us   The record format and group eviction (evict an attention-page run and its recurrent checkpoint together) are templates for SV-9 and SV-2.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-18
+aspect        A-SERVE, A-MLX, A-KERN, A-SPEC, A-PREFIX
+title         llama.cpp: server slots, ggml backend scheduler, ggml-metal, recurrent replay
+authors       ggml-org contributors
+venue         source code, github.com/ggml-org/llama.cpp
+date          pinned 08c00f2becc8 (2026-12-15)
+links         https://github.com/ggml-org/llama.cpp ; notes: evidence/intake/server-frontier/notes/llama.cpp.md
+evidence      code only
+claims        Graph object reused while every input reports can_reuse, n_kv padded to 256 (src/llama-context.cpp:2026-2092, llama-graph.h:938-980); Metal command buffers re-encoded each step, pipelines cached per function-constant variant, no indirect command buffers. Offline tuning tables per GPU family with bucketed shape keys (ggml-metal-tuning.*). Metal 4 tensor API and bf16 detected by compiling a dummy kernel at init (ggml-metal-device.m:1183-1280). Few-row MMA kernels for 2-16 rows (ggml-metal-common.cpp:52-165). Recurrent rollback by replay: one state plus the last ubatch's inputs (src/llama-memory-recurrent.cpp:107-130, 234-257). Checkpoints at chat-turn boundaries with thinning (tools/server/server-context.cpp:2727-2802). Any op a backend cannot run goes to the CPU silently (ggml/src/ggml-backend.cpp:1769-1773). RPC caches graph ids per device.
+value_to_us   Probe by compile is the capability method for SV-1; replay rollback is one SV-3 arm; the silent CPU fallback is the counter-example.
+disposition   baseline (PR-INF-1 Apple and CUDA arms); idea only for probe by compile
+repro         code public; not run at this pin
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-19
+aspect        A-SERVE, A-ADAPT, A-KERN
+title         KTransformers: CPU/GPU heterogeneous MoE, injection rules, AMX kernels, kvc2
+authors       kvcache-ai contributors
+venue         source code, github.com/kvcache-ai/ktransformers
+date          pinned 7090f7c1be00 (2026-12-15)
+links         https://github.com/kvcache-ai/ktransformers ; notes: evidence/intake/server-frontier/notes/ktransformers.md
+evidence      code only
+claims        YAML rules, first match wins, map modules to an operator and device, with separate prefill and decode choices (archive/ktransformers/optimize/optimize.py:63-107); unmatched modules take a default silently. GEMM switch by closed form: mat_mul when qlen > 4*E/k, else vec_mul (operators/amx/moe.hpp:238-262). CPU work enqueued on the GPU stream as host callbacks so it joins stream order and graph capture (cpuinfer.h:84-120). W4A8/W8A8 on CPU with scales applied once per output tile; weights repacked at load. kvc2 prefix keys: chained XXH64 seeded with (model, quant, K/V, layer), binary search over page counts; disk K/V with O_DIRECT and persisted allocator metadata. "Deferred experts" merge output one layer late (inexact).
+value_to_us   Prior art for per-phase rules in AtomaIntelligence, without provenance or refusal; the closed-form switch is the kind of rule our resolver should state.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+```text
+id            LIT-A-SERVE-20
+aspect        A-SERVE, A-KERN, A-SPEC, A-PREFIX
+title         ExLlamaV3 (EXL3) and TabbyAPI
+authors       turboderp and contributors; theroyallab contributors
+venue         source code, github.com/turboderp-org/exllamav3 and github.com/theroyallab/tabbyAPI
+date          pinned 813d9d3f1337 (2026-12-13) and 9c6010884402 (2026-12-13)
+links         https://github.com/turboderp-org/exllamav3 ; https://github.com/theroyallab/tabbyAPI ; notes: evidence/intake/server-frontier/notes/exllamav3-tabbyapi.md
+evidence      code only
+claims        CUDA graphs captured per module; pointer-parameter sites recorded; each launch patches only changed nodes (exllamav3_ext/graph.cu:196-254). Gated-delta state kept in two rows per slot with a parity bit: full accept flips parity, partial accept replays the scan (gated_delta_net.py:48-140). KV hit usable only to the last recurrent checkpoint (pagetable.py:587-640), checkpoint interval a page multiple. 256-token pages, chained blake2b with optional tenant salt, leaf-first eviction. Disk cache fingerprint includes sampled weight bytes, format version, layout and K/V bits, records carry magic and crc32 (disk_cache.py:56-118). GEMM autotune persisted by device fingerprint, versioned, stale rejected (exl3_gemm.cu:57-115). Attention dispatch: ordered candidates, none → ValueError with a report. Trellis codes decoded in registers inside the GEMM. CUDA and ROCm only. Seed documented as "determinism is not guaranteed". TabbyAPI recreates the generator only after an engine-wide failure.
+value_to_us   Patched graph nodes are the CUDA form of N1; the parity-row rollback is the simplest SV-3 arm; the persisted autotune rule is SV-8.
+disposition   idea only
+repro         code public; not run
+conflicts     none
+read_by       Claude (cloud session), 2026-12-15
+```
+
+### A-SERVE.3 What the summaries say when read together
+
+Four things hold across the twenty. (1) The servers that lead on throughput do not make the host faster; they remove it from the step: the next step's tokens stay on the device and the host's inputs are replayed or patched rather than rebuilt. On Apple no one has done this yet. (2) Hybrid recurrent models force one rule on every cache: a prefix is usable only where every recurrent group holds a checkpoint, so where checkpoints come from (block-keyed slabs, forced chunk cuts, strides, agent divergence points) decides reuse. (3) The hardware key has converged on the platform's own architecture string, and the newest kernel selectors attach a contract to each kernel and refuse with reasons. (4) Bit identity between decode and verify is achievable inside one kernel family on one machine (oMLX, MAX); nobody claims it across machines, and nobody chains step receipts. Decisions drawn from this are in ONE_MIND §3.4.4 and §8.4.9, not here.
+
+### A-SERVE.4 Gaps
+
+Listed in `evidence/intake/server-frontier/AUDIT.md` §7. No measurement of ours; every number in the notes is EXTERNAL. Shallow clones only; released wheels at older versions may behave differently.
+
+---
+
 ## C-HAR — Long-horizon agent harnesses
 
 Scope (ONE_MIND.md §4.0.1): long-horizon agent harnesses: planning, tool protocols, replay, self-improvement, receipts and audit. Source components: research-grade-harness, PLE-Harness, Elle harness. This section holds only the first deepdive of the aspect, packet A-2 (ONE_MIND.md §8.4.7), called A-HAR-2 below: which public task sets can serve PR-HAR-1 on the owner's machine. The packet text says A-HAR; the aspect id in §4.0.1 is C-HAR, so LIT ids read `LIT-C-HAR-nn`. Harness protocols, roster and replay are not covered here; a later deepdive of the aspect adds them as `C-HAR.1` and on.
