@@ -139,6 +139,14 @@ dependencies = [
  "om-discover",
  "om-engine-sys",
  "om-ir",
+ "sandbox-mlx-executor-parity-files",
+ "sha2",
+]
+
+[[package]]
+name = "sandbox-mlx-executor-parity-files"
+version = "0.0.0"
+dependencies = [
  "sha2",
 ]
 

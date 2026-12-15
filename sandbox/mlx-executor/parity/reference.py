@@ -29,7 +29,9 @@ Dry run of that mode without any logits of ours:
   python -I -B reference.py mlx2-standin <checkpoint dir> <cases file> <out dir> <label>
 writes, in the layout of a run of ours, mlx-lm's own token-by-token half-precision computation
 choosing its 32 ids greedily. Its setting line reads standin-b16-stepwise, which every judgement
-made from it carries, so it cannot be read as a run of ours.
+made from it carries, so it cannot be read as a run of ours. Its weights_digest line is computed
+from the checkpoint directory by weights_digest.py (om-weights-digest-v1), so the verdict, which
+binds each label to its checkpoint's digest, can be reached by a stand-in of the real checkpoints.
 """
 import hashlib
 import sys
@@ -240,15 +242,31 @@ def load_judge():
     return g, judge_path
 
 
+def load_weights_digest():
+    """weights_digest.py beside this file (python -I puts no script directory on the path)."""
+    import importlib.util
+    import os
+
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights_digest.py")
+    spec = importlib.util.spec_from_file_location("weights_digest", path)
+    w = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(w)
+    return w
+
+
 def standin():
     ckpt, cases_path, outdir, label = sys.argv[2:6]
     g, _ = load_judge()
     cases = g.read_cases(cases_path)
+    # The digest of the directory loaded below, computed, never stated: the verdict refuses a
+    # judgement whose digest is not its checkpoint's (pr_mlx2.py WEIGHTS_DIGEST), and the
+    # stand-in judgements of 2026-12-14 that wrote "none" are refused by it (review part 6).
+    digest = load_weights_digest().weights_digest(ckpt)
     model, _ = load(ckpt)
     lines = [
         "PR-MLX-2 ours",
         "checkpoint_label " + label,
-        "weights_digest none",
+        "weights_digest " + digest,
         "setting standin-b16-stepwise",
         "commit none",
         "cases_sha256 " + g.sha256_file(cases_path),
