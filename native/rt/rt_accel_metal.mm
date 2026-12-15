@@ -85,6 +85,12 @@ extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
 // language-version values, 1117-1280 for the probe). The kernel texts below
 // were written here; the tensor-op one has the shape of llama.cpp's
 // dummy_kernel (one 16x16 matmul2d with four simdgroups).
+// Changed 2026-12-15 (SV-1 fix): the first text passed the two slices to run()
+// as temporaries. run() takes `thread LeftOperandType &`, so on the owner's M1
+// (macOS 27.2.1) the kernel could not compile: "no matching member function for
+// call to 'run'", "expects an lvalue for 1st argument". The probe then answered
+// no on a GPU that has tensor ops. The slices are now named before the call;
+// the operation, its size and the language version are the same.
 //
 // Nothing here uses @available (see the note at the top of this file). The
 // architecture is read by key-value coding behind respondsToSelector:, so the
@@ -141,7 +147,9 @@ const char* const kProbeTensorOps =
     "    auto tb = b.slice((int)tg.x, 0);\n"
     "    matmul2d<matmul2d_descriptor(16, 16, dynamic_extent), execution_simdgroups<4>> mm;\n"
     "    auto acc = mm.get_destination_cooperative_tensor<decltype(ta), decltype(tb), float>();\n"
-    "    mm.run(tb.slice(0, 0), ta.slice(0, 0), acc);\n"
+    "    auto l = tb.slice(0, 0);\n"
+    "    auto r = ta.slice(0, 0);\n"
+    "    mm.run(l, r, acc);\n"
     "    auto out = tensor<device float, dextents<int32_t, 2>, tensor_inline>(c, dextents<int32_t, 2>(16, 16));\n"
     "    acc.store(out);\n"
     "}\n";

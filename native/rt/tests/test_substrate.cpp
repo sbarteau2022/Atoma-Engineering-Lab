@@ -111,6 +111,10 @@ RT_TEST(accelerator_arch_is_reported_or_named_as_unprobed) {
 #if defined(__aarch64__)
     // Every Apple Silicon Mac is Apple7 or later.
     if (a.kind == RT_ACCEL_METAL) CHECK(a.families & RT_GPU_FAMILY_APPLE7);
+    // An M1 whose OS offers the Metal 4 family builds tensor-op pipelines (R-015),
+    // so a no here is a probe kernel that does not compile, not a missing feature.
+    if (std::strncmp(a.arch_id, "applegpu_g13", 12) == 0 && (a.families & RT_GPU_FAMILY_METAL4))
+        CHECK(a.features & RT_ACCEL_FEATURE_TENSOR_OPS);
 #endif
 #else
     CHECK(status == RT_UNSUPPORTED);
