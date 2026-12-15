@@ -46,3 +46,25 @@ KILL/BUILD gate pattern (S4). Not lex2 (F1), not the raw reserve (F4), not the
 higher differences (F5). In the lab, kappa (paper sense) = holding accepted share per
 step; reserve = J-8 leaky estimator; velocity's leaky absolute sum = drift ledger
 (ONE_MIND 3.6.2). No code copied.
+
+ADDENDUM 2026-12-15 (M1 pass: 56 existing tests pass at 58b1ee9; 7 probes in a scratch
+copy calling the shipped functions; F8, F9 also confirmed here by reading journal.ts)
+F8 SECURITY: journalWrite checks only that a thread exists, never that the caller owns
+   it, and takes role ('elle'|'reader') from the request body (journal.ts 387-398;
+   handler passes body through). Probe: user B wrote a role 'elle' entry into user A's
+   thread, 200, embedded under A's id.
+F9 SECURITY: journalAnnotate takes no user at all (journal.ts 490-500; handler passes
+   body only). Probe: annotate on another user's entry, 200.
+F10 member-feed.ts:64 and arrival.ts:94 read all users' on-record entries, no owner or
+   role filter (by reading on the M1).
+F11 Repeat gate uses trigram Jaccard at 0.25, which falls as the new entry grows. Probe:
+   one third of a prior copied verbatim scores 0.197, passes; a whole prior inside a
+   longer entry 0.249, passes. Containment (shared / prior trigrams) is the fix.
+F12 Off-record kappa stays in the series the next on-record entry is differenced
+   against. Probe: next on-record velocity -0.82 set by an off-record entry.
+F13 Correspondence threads alternate reader and Elle, so velocity differences two
+   authors' texts. Reader requests are read once and dropped; nothing closes a thread.
+F5 probe on lex2: marker word salad 0.988, false confident sentence 0.903, true careful
+   sentence 0.268. Confirms F1: kappa is not a measurement.
+Lab rule from this: open-thread records (question, claim, request) are a usable harness
+memory shape; the gate must use containment; nothing derived from lex2 drives anything.
