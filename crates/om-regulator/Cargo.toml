@@ -13,10 +13,18 @@ description = "The regulator: the conviction law carried unchanged, typed events
 [lints.rust]
 unsafe_code = "deny"
 
+[features]
+# Off by default. Exposes `hold::AssumedWidening`, a gate that admits every
+# plan, for the Hold and Collapse tests. The served build never has it; this
+# crate's own tests turn it on through the dev-dependency below.
+test-seam = []
+
 [dependencies]
 om-fixed = { path = "../om-fixed" }
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
+# Self-dependency: only builds of this crate's tests get `test-seam`.
+om-regulator = { path = ".", features = ["test-seam"] }
 om-torus = { path = "../om-torus" }

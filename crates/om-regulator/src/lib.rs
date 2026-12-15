@@ -17,6 +17,8 @@
 //!   in [`free_energy::argmin_bounded`];
 //! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
 //!   shortens or stops drafting;
+//! - [`hold`]: the hold state machine of §3.7.8 (packet J-9), Emit, Hold,
+//!   Collapse and FailClosed, which consumes the governor's throttle;
 //! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
@@ -62,6 +64,7 @@ pub mod cordic;
 pub mod drift;
 pub mod fixed;
 pub mod free_energy;
+pub mod hold;
 pub mod holding;
 pub mod law;
 pub mod observe;
