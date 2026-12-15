@@ -1,0 +1,22 @@
+# Owner artifacts intake, 2026-12-15. Columns: name | slug | version | sha256 of saved file | what the build can use
+# Channel note: read_artifact returns the HTML into the agent's context only; there is no export-to-disk path.
+# A saved file is written back out by the agent from that text, so byte-exactness is asserted, not machine-verified.
+atlas-paper.html | 77f0203e-9af5-407b-a63a-ff0df75c0be9 | 1784298349-4cfd | 59269f6f0b087b0d3aade04792bf386a35299c84048f3d17724ceb166081ce3d | Section 05 method: one locked spec file, renderer draws verbatim and re-derives nothing, toggleable layers; section 07 claims ledger (demonstrated vs proposed) as a reporting format.
+# NOT SAVED. All eleven below were readable. Reason: size. Each is 158-1162 lines, some with large inline data
+# (Phase-Eight carries thousands of numeric points); re-emitting them through the agent cannot be done byte-exact.
+# Needs an export path (owner download from claude.ai, or a tool that writes artifact files to disk).
+phase-eight | b2c92031-496a-47ff-bc46-5397b2c94a42 | 1784218669-90da | - | skipped (158 lines, large inline arrays); describes phase_eight.py, a 2:1 phase-lock test with a circular-shift null (PLV, p), usable as a falsification-gate pattern.
+lemniscate-lattice | e268eab1-2128-4eb6-ad23-9081990bcfb4 | 1784217657-196d | - | skipped (370 lines)
+belt-cut | 2659d74b-9e76-47ca-aaf1-55e450fcdd06 | 1788923679-bec5 | - | skipped (313 lines)
+scaffold-hourglass | f3b21824-a83f-44fc-b512-bd71e6320c0c | 1788927518-3ea6 | - | skipped (402 lines)
+elle-roadmap | b7ea642c-b2f9-47ea-84f2-fafd3dc0ac52 | 1783248165-7f94 | - | skipped (453 lines)
+what-we-built-for-elle | fe3419da-2dec-4a41-87c6-b04d1450e443 | 1784134044-abd9 | - | skipped (531 lines)
+spindle | ac196cda-e374-4397-a8cb-f58662cc258b | 1784153467-d80c | - | skipped (259 lines)
+mind-map-replay | 114678db-9aff-47d7-8091-abcec914f08d | 1784144699-de58 | - | skipped (371 lines)
+kv-cache-64k-swarm-plan | ed252827-a464-4822-81cb-94f317bb9aeb | 1788392059-7d76 | - | skipped (192 lines)
+sovereign-harness-audit | 2b892625-e19b-486e-9a19-15fc51b0dbb8 | 1788095612-d4e5 | - | skipped (1162 lines)
+phase-space-memory | 5d92b3c3-c8f0-4e44-b757-16f3b8423cb8 | 1788345442-7cba | - | skipped (660 lines)
+# Owner paper copied from a repo (byte-exact, verified by sha256 against source): ../owner-papers/distillation-protocol/SOURCE.txt
+distillation-protocol/ | repo MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a | - | per file in SOURCE.txt | teacher-agnostic minting rules; see ../distillation/CARRY.txt "OWNER ANSWER 2026-12-15".
+
+CERTIFIER NOTE 2026-12-15: atlas-paper.html was removed before merge. It had been retyped from tool output, not copied byte for byte, so it could not be reproduced. The artifacts stay listed by slug and version only, until an exact export exists.

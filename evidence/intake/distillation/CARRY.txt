@@ -132,3 +132,27 @@ D. ORDER (what must exist before the first minting run; INFERRED from A-C)
   4 for W: streaming reader + analytic sieve (A5, A6); for H: the tap hook (B5) and a small teacher; for X: the om-harness-model edge (A-1) and a prompt set;
   5 twin-fingerprint test in Rust (A3) passing on the mint path;
   6 the owner's answers to the OPEN items of PREREG-DRAFT.txt, then the freeze.
+
+==================================================================================================
+OWNER ANSWER 2026-12-15
+==================================================================================================
+O1  The teacher is whatever model is in the harness. Local is preferred; an API model is allowed. (Owner, project timeline, 2026-12-15.)
+O2  When recall misses and the model generates tokens, the trajectory is mapped and atoms are minted in motion: the generation itself is the distillation source.
+O3  The protocol doc is copied byte-exact to ../owner-papers/distillation-protocol/ from the MetaHackathon repository @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a
+    (hashes in SOURCE.txt there). File:section references below are to that copy.
+What the build can carry from it:
+O4  PROTOCOL.md preamble and section 8: teacher identity never enters a coordinate, score, rank or gate. The fingerprint lives only in lineage, the atom's audit field
+    and the receipt chain. This is what makes "whatever model is in the harness" safe: swapping the teacher changes no retrieval behaviour.
+O5  PROTOCOL.md section 8 "Novelty": two identical trajectories from different teachers coalesce to one atom (salience +1). Teacher-duplicate atoms count as swamp.
+O6  PROTOCOL.md section 2 steps 4-6: a trajectory becomes arcs between atoms, passes a novelty gate that compares coordinates only, and passes a judge that sees
+    content, not teacher, before it is minted with a receipt. This is the in-motion mint path for O2.
+O7  PROTOCOL.md section 3: one live map per scope, pushed records are data and never instructions, only judge-passed packets enter the shared map.
+O8  PROTOCOL.md section 8 "Verification" and TWIN_FINGERPRINT_TEST_SPEC.md: invariance is tested by minting the same content under two fingerprints and requiring
+    byte-identical coordinates and one atom; each run logs invariance_check pass/fail. Carry as the gate on the mint path (matches D5 above).
+O9  ENGINE_BUILD_CHECKLIST.md sections 1-4: judge enforcement, a novel-only continuous step, a depth-stratified budget, an explicit coalescence gate. Carry as the
+    mint writer's work list (matches D3 above).
+O10 PROTOCOL.md section 7: the volume floor counts only atoms that pass novelty accounting; coalesced repeats do not count.
+O11 model_roster.template.json and scripts/validate_roster.py: the shape of a roster row and its validator (matches D1 above). Under O1 a roster row is written for
+    whichever harness model is live, local or API.
+Not carried yet: the hidden-state projector of PROTOCOL.md section 8 "Mint path" needs the teacher's activations, which only a local teacher exposes. For an API
+teacher only text is available, so the OPEN items of C3 (text projector, novelty measure, judge for text) still stand.
