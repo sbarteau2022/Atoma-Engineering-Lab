@@ -405,3 +405,89 @@ GATE (Darwin arm64, rustc 1.100.1)
     5 tests, OK, exit 0
 
 G2 stands. G3 stands. The HLD figure is still 6.836e-10 against 1e-9.
+
+================================================================================
+PART 5. PARITY REVIEW REMAINING HOLES (2026-12-14)
+================================================================================
+Packet G-4 (submit/g4-parity). Host: Darwin arm64, rustc and clippy 1.100.1,
+python 3 stdlib. Zero synthetic code, zero stubs.
+
+WHAT WAS FIXED AND TESTED
+  (a) Libm scanner (crates/om-torus/tests/platform_math.rs).
+      - CALLS extended from 22 to 26 entries to include .sin_cos(, .hypot(,
+        .cbrt(, and .log( alongside .ln(. Test:
+        the_scanner_catches_sin_cos_hypot_cbrt_ln_and_log (10 cases: method and
+        qualified forms of sin_cos, hypot, cbrt, ln, log).
+      - Replaced is_ident_call (which required '(' after the name) with
+        is_ident (two-sided identifier boundaries) across both direct scans and
+        macro bodies, catching functions used as values (.map(f64::sin),
+        f64::hypot, etc., and aliased paths such as pf::sin). Test:
+        the_scanner_catches_functions_used_as_values.
+      - Added tainted_macros_in_sources across all 7 production files in
+        SOURCES (kernel.rs, clock.rs, ledger.rs, hold.rs, om-torus/src/lib.rs,
+        om-fixed/src/cordic.rs, om-fixed/src/lib.rs), with // comment stripping,
+        {/(/[ macro delimiter matching, is_macro_call (recognizing ! after the
+        macro name), and transitive macro propagation to a fixed point. Added
+        check("torus_lib.rs", include_str!("../src/lib.rs")). Test:
+        the_scanner_catches_a_macro_defined_in_another_file.
+  (b) Compiling use alias fixture (crates/om-torus/tests/platform_math.rs).
+      - Pre-fix fixture "use std::f64::sin as platform_sin;" failed rustc with
+        E0432 (unresolved import std::f64::sin).
+      - Replaced with compiling aliases: use std::primitive::f64 as platform_f64,
+        use f64 as platform_f64, use std::primitive::{f64 as platform_f64}, and
+        type PlatformF64 = f64, parsed by aliases() and checked via
+        is_ident(code, "{alias}::{name}"). All fixtures verified to compile with
+        rustc --edition 2024. Test:
+        the_scanner_rejects_a_qualified_call_a_use_alias_and_a_macro.
+  (c) hold_q_tail refusal reporting (crates/om-server/src/d2.rs).
+      - Pre-fix hold_q_tail swallowed Record::new and Hold::insert refusals
+        via .ok().and_then(...).unwrap_or(0), returning "{eager} {lazy} 0".
+      - hold_q_tail now returns "refused {refusal}" for Hold::new, Record::new,
+        and Hold::insert errors. Test:
+        d2::tests::hold_q_tail_reports_a_refusal_as_a_refusal.
+      - Replay digest impact: none of the five Hold-family lines in
+        scripts/verify/d2_vectors.txt refuse, so REPLAY_SHA256
+        (dfa52bb82a7cf350dd071f3084153ba71d2c9e377412804d703089e498d0532c) and
+        VECTORS_SHA256
+        (d1cc5d3df88fe4fd9be7cd76643128a084d3cbe7a1595f0400df857d03e540a3) are
+        unchanged. Note: evidence/d2-attention/macos-arm64/d2-verify.txt still
+        records Part 3's a7169ca2... digest, so the M1 re-run requested in
+        Part 4 for dfa52bb8... remains owed.
+  (d) KRUN decimal rounding coverage (scripts/verify/test_decimal_rounding.py).
+      - Added DecimalLayer.test_krun_readouts_and_bounds_match_independent_sin_cos
+        covering all 3 KRUN vectors in scripts/verify/d2_vectors.txt using the
+        80-digit Machin-pi _sin_cos, _nearest, and Decimal.sqrt, asserting exact
+        bit-for-bit hex equality of both readout (col 8) and q_bound (col 9).
+
+PLANTED FAULTS (one at a time, each reverted immediately)
+  1. self.rho.hypot(1.0) in Hold::leak (crates/om-torus/src/hold.rs)
+     -> caught by platform_math::the_hold_calls_no_platform_math ("Hold::leak", 1).
+  2. [self.rho].map(f64::sin) in Hold::leak (crates/om-torus/src/hold.rs)
+     -> caught by platform_math::the_hold_calls_no_platform_math ("Hold::leak", 1).
+  3. #[macro_export] macro_rules! sneak_sin in kernel_value
+     (crates/om-torus/src/kernel.rs, total 2 calls in kernel_value) invoked via
+     crate::sneak_sin!(self.rho) in Hold::leak (crates/om-torus/src/hold.rs)
+     -> the_kernel_calls_platform_math_only_in_its_reference_functions passed;
+        caught by platform_math::the_hold_calls_no_platform_math ("Hold::leak", 1).
+  4. use std::primitive::f64 as pf; pf::sin(self.rho) in Hold::leak
+     (crates/om-torus/src/hold.rs)
+     -> compiled and caught by platform_math::the_hold_calls_no_platform_math.
+  5. Reverted hold_q_tail in crates/om-server/src/d2.rs to .ok().and_then(...).unwrap_or(0)
+     -> caught by d2::tests::hold_q_tail_reports_a_refusal_as_a_refusal
+        (returned "ffffffffb35c9683 ffffffffb35c9683 0").
+  6. Flipped 1 ULP bit in KRUN[2] readout (3fc29005d5369824 -> 3fc29005d5369825)
+     in scripts/verify/d2_vectors.txt
+     -> caught by DecimalLayer.test_krun_readouts_and_bounds_match_independent_sin_cos.
+
+GATE (Darwin arm64, rustc 1.100.1)
+  cargo fmt --all --check                                        exit 0
+  cargo clippy --workspace --all-targets -- -D warnings          exit 0
+  cargo test --workspace                                         exit 0 (1255 passed, 0 failed, 22 ignored;
+                                                                 om-server 89 passed + 5 ignored, om-torus 54 passed)
+  python3 -B -m unittest scripts/verify/test_decimal_rounding.py exit 0 (6 tests, OK)
+  python3 -B scripts/verify/toroidal_math_check.py               exit 0 (55 checks incl. V1, ALL CHECKS PASS)
+  cargo run -p om-freeze -- verify                               exit 0 (4 entries ok)
+  cargo run -p om-freeze -- check holes                          exit 0 (ok)
+  cargo run -p om-server -- d2 verify --vectors scripts/verify/d2_vectors.txt --receipt /tmp/g4-d2-verify.txt
+    K1 8.527e-14 / 259, CLK 5.551e-16 / 3, LED 5.551e-17 / 2, HLD 6.836e-10 / 5,
+    REPLAY dfa52bb82a7cf350dd071f3084153ba71d2c9e377412804d703089e498d0532c over 269 line(s) PASS.

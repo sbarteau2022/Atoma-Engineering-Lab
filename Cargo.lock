@@ -332,6 +332,7 @@ version = "0.1.0"
 dependencies = [
  "om-core",
  "om-discover",
+ "om-drive",
  "om-engine-sys",
  "om-intel",
  "om-ir",

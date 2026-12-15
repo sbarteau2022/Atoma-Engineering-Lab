@@ -9,10 +9,45 @@
 //!
 //! Provenance: written for the cross-machine parity rule, ONE_MIND.md §8.4.2.
 
-const CALLS: [&str; 22] = [
-    ".sin(", ".cos(", ".tan(", ".asin(", ".acos(", ".atan(", ".atan2(", ".sinh(", ".cosh(",
-    ".tanh(", ".asinh(", ".acosh(", ".atanh(", ".exp(", ".exp2(", ".exp_m1(", ".ln(", ".ln_1p(",
-    ".log2(", ".log10(", ".powf(", ".powi(",
+const CALLS: [&str; 26] = [
+    ".sin(",
+    ".cos(",
+    ".tan(",
+    ".asin(",
+    ".acos(",
+    ".atan(",
+    ".atan2(",
+    ".sin_cos(",
+    ".sinh(",
+    ".cosh(",
+    ".tanh(",
+    ".asinh(",
+    ".acosh(",
+    ".atanh(",
+    ".exp(",
+    ".exp2(",
+    ".exp_m1(",
+    ".ln(",
+    ".ln_1p(",
+    ".log(",
+    ".log2(",
+    ".log10(",
+    ".powf(",
+    ".powi(",
+    ".hypot(",
+    ".cbrt(",
+];
+
+/// Every production source file across `om-torus` and `om-fixed`, so a macro
+/// defined in one file and invoked in another is visible to the scanner.
+const SOURCES: [(&str, &str); 7] = [
+    ("kernel.rs", include_str!("../src/kernel.rs")),
+    ("clock.rs", include_str!("../src/clock.rs")),
+    ("ledger.rs", include_str!("../src/ledger.rs")),
+    ("hold.rs", include_str!("../src/hold.rs")),
+    ("torus_lib.rs", include_str!("../src/lib.rs")),
+    ("cordic.rs", include_str!("../../om-fixed/src/cordic.rs")),
+    ("lib.rs", include_str!("../../om-fixed/src/lib.rs")),
 ];
 
 /// `(file, function, calls)`: the f64 reference functions and how many
@@ -44,110 +79,348 @@ fn platform_names() -> Vec<&'static str> {
         .collect()
 }
 
-fn is_ident_call(code: &str, name: &str) -> usize {
-    let pat = format!("{name}(");
+fn is_ident(code: &str, name: &str) -> usize {
+    let bytes = code.as_bytes();
     let mut count = 0;
-    let mut rest = code;
-    while let Some(at) = rest.find(&pat) {
-        let boundary = if at == 0 {
-            true
-        } else {
-            let prev = rest.as_bytes()[at - 1];
+    let mut offset = 0;
+    while let Some(rel) = code[offset..].find(name) {
+        let start = offset + rel;
+        let end = start + name.len();
+        let left_ok = start == 0 || {
+            let prev = bytes[start - 1];
             !prev.is_ascii_alphanumeric() && prev != b'_'
         };
-        if boundary {
+        let right_ok = end == bytes.len() || {
+            let next = bytes[end];
+            !next.is_ascii_alphanumeric() && next != b'_'
+        };
+        if left_ok && right_ok {
             count += 1;
         }
-        rest = &rest[at + pat.len()..];
+        offset = end;
     }
     count
 }
 
-/// `use f64::sin as alias` and `use std::f64::{sin as alias}`. A path that
-/// is not `f64` (the CORDIC `sin`) is not a platform import.
+fn is_macro_call(code: &str, name: &str) -> usize {
+    let bytes = code.as_bytes();
+    let mut count = 0;
+    let mut offset = 0;
+    while let Some(rel) = code[offset..].find(name) {
+        let start = offset + rel;
+        let end = start + name.len();
+        let left_ok = start == 0 || {
+            let prev = bytes[start - 1];
+            !prev.is_ascii_alphanumeric() && prev != b'_'
+        };
+        let after = code[end..].trim_start();
+        if left_ok && after.starts_with('!') {
+            count += 1;
+        }
+        offset = end;
+    }
+    count
+}
+
+/// Removes `//` comments (to the end of the line, the newline kept) and
+/// nothing else. A `//` inside a string literal, a raw string, a byte or C
+/// string, a character literal or a block comment is text, not a comment, so
+/// the code after it on the line is still scanned: `"a//b"; x.sin()` keeps its
+/// call. Lifetimes (`'a`) are not character literals.
+fn strip_line_comments(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < chars.len() {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    out.push_str("/*");
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    out.push_str("*/");
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+        } else if let Some(hashes) = raw_string_open(&chars, i) {
+            // `r"`, `r#"`, `br##"`, ... up to a quote followed by as many `#`.
+            let open_len = chars[i..].iter().take_while(|&&c| c != '"').count() + 1;
+            out.extend(&chars[i..i + open_len]);
+            i += open_len;
+            while i < chars.len() {
+                if chars[i] == '"' && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#')) {
+                    out.push('"');
+                    out.extend(std::iter::repeat_n('#', hashes));
+                    i += 1 + hashes;
+                    break;
+                }
+                out.push(chars[i]);
+                i += 1;
+            }
+        } else if c == '"' {
+            out.push(c);
+            i += 1;
+            while i < chars.len() {
+                let d = chars[i];
+                out.push(d);
+                i += 1;
+                if d == '\\' {
+                    if let Some(&escaped) = chars.get(i) {
+                        out.push(escaped);
+                        i += 1;
+                    }
+                } else if d == '"' {
+                    break;
+                }
+            }
+        } else if c == '\'' {
+            let len = char_literal_len(&chars, i).unwrap_or(1);
+            out.extend(&chars[i..i + len]);
+            i += len;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// If a raw string literal opens at `at` (`r"`, `r#"`, `br"`, `cr##"`, not in
+/// the middle of an identifier), the number of `#` in its delimiter.
+fn raw_string_open(chars: &[char], at: usize) -> Option<usize> {
+    if at > 0 && (chars[at - 1].is_alphanumeric() || chars[at - 1] == '_') {
+        return None;
+    }
+    let mut j = at;
+    if matches!(chars.get(j), Some('b' | 'c')) {
+        j += 1;
+    }
+    if chars.get(j) != Some(&'r') {
+        return None;
+    }
+    j += 1;
+    let hashes = chars[j..].iter().take_while(|&&c| c == '#').count();
+    (chars.get(j + hashes) == Some(&'"')).then_some(hashes)
+}
+
+/// The length of the character literal that starts at `at` (a `'`), or
+/// `None` when it is a lifetime or a label (`'a`, `'static`, `'outer:`).
+fn char_literal_len(chars: &[char], at: usize) -> Option<usize> {
+    match chars.get(at + 1)? {
+        '\\' => {
+            // `'\n'`, `'\''`, `'\\'`, `'\x41'`, `'\u{1F600}'`: one escaped
+            // character, then up to the closing quote.
+            let close = chars.get(at + 3..)?.iter().position(|&c| c == '\'')?;
+            Some(3 + close + 1)
+        }
+        '\'' => None,
+        _ => (chars.get(at + 2) == Some(&'\'')).then_some(3),
+    }
+}
+
+fn is_f64_path(path: &str) -> bool {
+    matches!(
+        path.trim(),
+        "f64" | "std::primitive::f64" | "core::primitive::f64"
+    )
+}
+
+/// `use f64 as alias`, `use std::primitive::f64 as alias`, and `type alias = f64`.
+/// A path that is not `f64` (e.g. CORDIC `sin`) is not a platform import.
 fn aliases(source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let names = platform_names();
-    for line in production(source).lines() {
-        let code = line.split("//").next().unwrap_or("");
-        let trimmed = code.trim();
-        if !trimmed.starts_with("use ") || !trimmed.contains("f64::") {
-            continue;
+    for code in strip_line_comments(production(source)).lines() {
+        let mut trimmed = code.trim();
+        for vis in ["pub(crate) ", "pub(super) ", "pub "] {
+            if let Some(rest) = trimmed.strip_prefix(vis) {
+                trimmed = rest.trim_start();
+                break;
+            }
         }
-        let item = trimmed
-            .trim_start_matches("use ")
-            .trim_end_matches(';')
-            .trim();
-        let parts: Vec<&str> = if let Some(open) = item.find('{') {
-            let close = item.find('}').unwrap_or(item.len());
-            item[open + 1..close].split(',').map(str::trim).collect()
-        } else {
-            vec![item.rsplit("::").next().unwrap_or("")]
-        };
-        for part in parts {
-            let (name, alias) = part
-                .split_once(" as ")
-                .map(|(name, alias)| (name.trim(), alias.trim()))
-                .unwrap_or((part, part.rsplit("::").next().unwrap_or(part)));
-            let name = name.rsplit("::").next().unwrap_or(name);
-            if names.contains(&name) {
-                out.push(alias.to_string());
+        if let Some(rest) = trimmed.strip_prefix("use ") {
+            let item = rest.trim_end_matches(';').trim();
+            if let Some(open) = item.find('{') {
+                let prefix = item[..open].trim();
+                let close = item.find('}').unwrap_or(item.len());
+                if matches!(prefix, "std::primitive::" | "core::primitive::") {
+                    for part in item[open + 1..close].split(',') {
+                        if let Some((target, alias)) = part.split_once(" as ") {
+                            if target.trim() == "f64" {
+                                let alias = alias.trim();
+                                if !alias.is_empty() && !out.iter().any(|a| a == alias) {
+                                    out.push(alias.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if let Some((target, alias)) = item.split_once(" as ") {
+                if is_f64_path(target) {
+                    let alias = alias.trim();
+                    if !alias.is_empty() && !out.iter().any(|a| a == alias) {
+                        out.push(alias.to_string());
+                    }
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("type ") {
+            let item = rest.trim_end_matches(';').trim();
+            if let Some((lhs, rhs)) = item.split_once('=') {
+                if is_f64_path(rhs) {
+                    let alias = lhs.trim();
+                    if !alias.is_empty() && !out.iter().any(|a| a == alias) {
+                        out.push(alias.to_string());
+                    }
+                }
             }
         }
     }
     out
 }
 
-/// `macro_rules!` whose body calls platform math. An invocation of it is a
-/// call, including when the body hides the call from a method-pattern scan.
-fn tainted_macros(source: &str, aliases: &[String]) -> Vec<String> {
-    let text = production(source);
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find("macro_rules!") {
-        let after = rest[at + "macro_rules!".len()..].trim_start();
-        let name: String = after
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        let Some(open) = after.find('{') else { break };
-        let mut depth = 0;
-        let mut end = open;
-        for (i, c) in after[open..].char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' => {
+fn has_direct_platform_ref(body: &str, type_aliases: &[String]) -> bool {
+    if CALLS.iter().any(|call| body.contains(call)) {
+        return true;
+    }
+    let names = platform_names();
+    for ty in std::iter::once("f64").chain(type_aliases.iter().map(String::as_str)) {
+        if names
+            .iter()
+            .any(|name| is_ident(body, &format!("{ty}::{name}")) > 0)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// `macro_rules!` across a set of source files whose body calls platform math
+/// directly or via another tainted macro. An invocation of it in any file is
+/// a call, including when the body hides the call from a method-pattern scan.
+fn tainted_macros_in_sources(sources: &[&str]) -> Vec<String> {
+    struct MacroDef {
+        name: String,
+        body: String,
+        source_idx: usize,
+    }
+
+    let aliases_per_source: Vec<Vec<String>> = sources.iter().map(|s| aliases(s)).collect();
+    let mut defs = Vec::new();
+
+    for (source_idx, source) in sources.iter().enumerate() {
+        let text = strip_line_comments(production(source));
+        let mut offset = 0;
+        while let Some(rel) = text[offset..].find("macro_rules!") {
+            let at = offset + rel;
+            let left_ok = at == 0 || {
+                let prev = text.as_bytes()[at - 1];
+                !prev.is_ascii_alphanumeric() && prev != b'_'
+            };
+            let after_kw = at + "macro_rules!".len();
+            if !left_ok {
+                offset = after_kw;
+                continue;
+            }
+            let after = text[after_kw..].trim_start();
+            let name: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let after_name = after[name.len()..].trim_start();
+            let Some(open_ch) = after_name.chars().next() else {
+                break;
+            };
+            let close_ch = match open_ch {
+                '{' => '}',
+                '(' => ')',
+                '[' => ']',
+                _ => {
+                    offset = after_kw;
+                    continue;
+                }
+            };
+            let mut depth = 0usize;
+            let mut end = 0usize;
+            for (i, c) in after_name.char_indices() {
+                if c == open_ch {
+                    depth += 1;
+                } else if c == close_ch {
                     depth -= 1;
                     if depth == 0 {
-                        end = open + i;
+                        end = i;
                         break;
                     }
                 }
-                _ => {}
+            }
+            if end == 0 {
+                break;
+            }
+            let body = after_name[..=end].to_string();
+            if !name.is_empty() {
+                defs.push(MacroDef {
+                    name,
+                    body,
+                    source_idx,
+                });
+            }
+            let consumed = text.len() - after_name.len() + end + 1;
+            offset = consumed;
+        }
+    }
+
+    let mut tainted: Vec<String> = Vec::new();
+    for def in &defs {
+        if has_direct_platform_ref(&def.body, &aliases_per_source[def.source_idx])
+            && !tainted.contains(&def.name)
+        {
+            tainted.push(def.name.clone());
+        }
+    }
+
+    loop {
+        let mut added = false;
+        for def in &defs {
+            if !tainted.contains(&def.name)
+                && tainted.iter().any(|t| is_macro_call(&def.body, t) > 0)
+            {
+                tainted.push(def.name.clone());
+                added = true;
             }
         }
-        let body = &after[open..=end];
-        let qualified = platform_names()
-            .iter()
-            .any(|name| body.contains(&format!("f64::{name}(")));
-        let method = CALLS.iter().any(|call| body.contains(call));
-        let alias = aliases.iter().any(|alias| is_ident_call(body, alias) > 0);
-        if qualified || method || alias {
-            out.push(name);
+        if !added {
+            break;
         }
-        rest = &after[end + 1..];
     }
-    out
+
+    tainted
 }
 
 fn calls(source: &str) -> Vec<(String, usize)> {
+    let macros = tainted_macros_in_sources(&[source]);
+    calls_with_macros(source, &macros)
+}
+
+fn calls_with_macros(source: &str, macros: &[String]) -> Vec<(String, usize)> {
     let alias = aliases(source);
-    let macros = tainted_macros(source, &alias);
+    let names = platform_names();
     let mut out: Vec<(String, usize)> = Vec::new();
     let mut owner = String::new();
     let mut function = String::new();
-    for line in production(source).lines() {
-        let code = line.split("//").next().unwrap_or("");
+    for code in strip_line_comments(production(source)).lines() {
         let trimmed = code.trim_start();
         if !code.starts_with(' ') {
             if let Some(rest) = trimmed.strip_prefix("impl ") {
@@ -156,7 +429,10 @@ fn calls(source: &str) -> Vec<(String, usize)> {
                     .next()
                     .unwrap_or("")
                     .to_string();
-            } else if trimmed.starts_with("fn ") || trimmed.starts_with("pub fn ") {
+            } else if trimmed.starts_with("fn ")
+                || trimmed.starts_with("pub fn ")
+                || trimmed.starts_with("pub(crate) fn ")
+            {
                 owner.clear();
             }
         }
@@ -175,14 +451,13 @@ fn calls(source: &str) -> Vec<(String, usize)> {
             }
         }
         let mut count: usize = CALLS.iter().map(|call| code.matches(call).count()).sum();
-        for name in platform_names() {
-            count += is_ident_call(code, &format!("f64::{name}"));
+        for ty in std::iter::once("f64").chain(alias.iter().map(String::as_str)) {
+            for name in &names {
+                count += is_ident(code, &format!("{ty}::{name}"));
+            }
         }
-        for name in &alias {
-            count += is_ident_call(code, name);
-        }
-        for name in &macros {
-            count += is_ident_call(code, &format!("{name}!"));
+        for name in macros {
+            count += is_macro_call(code, name);
         }
         if count > 0 {
             match out.iter_mut().find(|(name, _)| *name == function) {
@@ -205,7 +480,9 @@ fn expected(file: &str) -> Vec<(String, usize)> {
 }
 
 fn check(file: &str, source: &str) {
-    let mut got = calls(source);
+    let crate_sources: Vec<&str> = SOURCES.iter().map(|(_, s)| *s).collect();
+    let macros = tainted_macros_in_sources(&crate_sources);
+    let mut got = calls_with_macros(source, &macros);
     got.sort();
     assert_eq!(
         got,
@@ -238,6 +515,7 @@ fn the_hold_calls_no_platform_math() {
 
 #[test]
 fn the_fixed_point_crate_calls_no_platform_math() {
+    check("torus_lib.rs", include_str!("../src/lib.rs"));
     check("cordic.rs", include_str!("../../om-fixed/src/cordic.rs"));
     check("lib.rs", include_str!("../../om-fixed/src/lib.rs"));
 }
@@ -253,15 +531,28 @@ fn the_scanner_sees_a_planted_call() {
     assert!(calls(test_only).is_empty());
 }
 
-/// `f64::sin(x)`, a `use` alias, and a macro. The method pattern `.sin(`
-/// sees none of these. Fixture text only: the crate sources stay clean.
+/// `f64::sin(x)`, compiling `use` / `type` aliases, and a macro. The method
+/// pattern `.sin(` sees none of these. Fixture text only: the crate sources
+/// stay clean.
 #[test]
 fn the_scanner_rejects_a_qualified_call_a_use_alias_and_a_macro() {
     let qualified = "fn f(x: f64) -> f64 {\n    f64::sin(x)\n}\n";
-    let alias =
-        "use std::f64::sin as platform_sin;\nfn f(x: f64) -> f64 {\n    platform_sin(x)\n}\n";
+    let alias_primitive =
+        "use std::primitive::f64 as platform_f64;\nfn f(x: f64) -> f64 {\n    platform_f64::sin(x)\n}\n";
+    let alias_bare =
+        "use f64 as platform_f64;\nfn f(x: f64) -> f64 {\n    platform_f64::sin(x)\n}\n";
+    let alias_braced =
+        "use std::primitive::{f64 as platform_f64};\nfn f(x: f64) -> f64 {\n    platform_f64::sin(x)\n}\n";
+    let type_alias = "type PlatformF64 = f64;\nfn f(x: f64) -> f64 {\n    PlatformF64::sin(x)\n}\n";
     let mac = "macro_rules! hide {\n    ($x:expr) => {\n        f64::sin($x)\n    };\n}\nfn f(x: f64) -> f64 {\n    hide!(x)\n}\n";
-    for src in [qualified, alias, mac] {
+    for src in [
+        qualified,
+        alias_primitive,
+        alias_bare,
+        alias_braced,
+        type_alias,
+        mac,
+    ] {
         let got = calls(src);
         assert!(
             got.iter().any(|(name, count)| name == "f" && *count >= 1),
@@ -269,6 +560,114 @@ fn the_scanner_rejects_a_qualified_call_a_use_alias_and_a_macro() {
         );
         assert_ne!(got, expected("fixture.rs"));
     }
+}
+
+#[test]
+fn the_scanner_catches_sin_cos_hypot_cbrt_ln_and_log() {
+    let cases = [
+        (
+            "method sin_cos",
+            "fn f(x: f64) -> (f64, f64) { x.sin_cos() }",
+        ),
+        ("method hypot", "fn f(x: f64, y: f64) -> f64 { x.hypot(y) }"),
+        ("method cbrt", "fn f(x: f64) -> f64 { x.cbrt() }"),
+        ("method ln", "fn f(x: f64) -> f64 { x.ln() }"),
+        ("method log", "fn f(x: f64) -> f64 { x.log(2.0) }"),
+        (
+            "fn sin_cos",
+            "fn f(x: f64) -> (f64, f64) { f64::sin_cos(x) }",
+        ),
+        (
+            "fn hypot",
+            "fn f(x: f64, y: f64) -> f64 { f64::hypot(x, y) }",
+        ),
+        ("fn cbrt", "fn f(x: f64) -> f64 { f64::cbrt(x) }"),
+        ("fn ln", "fn f(x: f64) -> f64 { f64::ln(x) }"),
+        ("fn log", "fn f(x: f64) -> f64 { f64::log(x, 2.0) }"),
+    ];
+    for (label, src) in cases {
+        let got = calls(src);
+        assert_eq!(
+            got,
+            vec![("f".to_string(), 1)],
+            "{label}: scanner saw {got:?}"
+        );
+    }
+}
+
+#[test]
+fn the_scanner_catches_functions_used_as_values() {
+    let cases = [
+        (
+            "map f64::sin",
+            "fn f(xs: [f64; 2]) -> [f64; 2] { xs.map(f64::sin) }",
+        ),
+        (
+            "map f64::sin_cos",
+            "fn f(xs: [f64; 2]) -> [(f64, f64); 2] { xs.map(f64::sin_cos) }",
+        ),
+        (
+            "map f64::cbrt",
+            "fn f(xs: [f64; 2]) -> [f64; 2] { xs.map(f64::cbrt) }",
+        ),
+        (
+            "map f64::ln",
+            "fn f(xs: [f64; 2]) -> [f64; 2] { xs.map(f64::ln) }",
+        ),
+        (
+            "value f64::hypot",
+            "fn f() -> fn(f64, f64) -> f64 { f64::hypot }",
+        ),
+        (
+            "value f64::log",
+            "fn f() -> fn(f64, f64) -> f64 { f64::log }",
+        ),
+        (
+            "map std::primitive::f64 alias",
+            "use std::primitive::f64 as pf;\nfn f(xs: [f64; 2]) -> [f64; 2] { xs.map(pf::sin) }",
+        ),
+    ];
+    for (label, src) in cases {
+        let got = calls(src);
+        assert_eq!(
+            got,
+            vec![("f".to_string(), 1)],
+            "{label}: scanner saw {got:?}"
+        );
+    }
+}
+
+#[test]
+fn the_scanner_catches_a_macro_defined_in_another_file() {
+    let def_file = "\
+        #[macro_export]\n\
+        macro_rules! hide_sin {\n\
+            ($x:expr) => {\n\
+                f64::sin($x)\n\
+            };\n\
+        }\n\
+        macro_rules! hide_value (\n\
+            ($xs:expr) => {\n\
+                $xs.map(f64::ln)\n\
+            };\n\
+        );\n";
+    let relay_file = "\
+        macro_rules! hide_relay {\n\
+            ($x:expr) => {\n\
+                hide_sin!($x)\n\
+            };\n\
+        }\n";
+    let caller_file = "\
+        fn f(x: f64, xs: [f64; 1]) -> f64 {\n\
+            let _ = hide_value!(xs);\n\
+            hide_sin!(x) + hide_relay!(x)\n\
+        }\n";
+    let macros = tainted_macros_in_sources(&[def_file, relay_file, caller_file]);
+    assert!(macros.contains(&"hide_sin".to_string()), "{macros:?}");
+    assert!(macros.contains(&"hide_value".to_string()), "{macros:?}");
+    assert!(macros.contains(&"hide_relay".to_string()), "{macros:?}");
+    let got = calls_with_macros(caller_file, &macros);
+    assert_eq!(got, vec![("f".to_string(), 3)]);
 }
 
 /// A platform-computed `f64` is what `from_f64` quantizes. Two values one
@@ -339,4 +738,99 @@ fn a_platform_f64_enters_the_fixed_point_path_through_from_f64() {
         high.readout(kernel, 0.0).unwrap().to_bits(),
         "RunningQ::push dropped a platform phase"
     );
+}
+
+#[test]
+fn a_line_comment_is_cut_and_a_double_slash_inside_a_literal_is_not() {
+    let cases: [(&str, &str); 14] = [
+        ("x // c\ny", "x \ny"),
+        ("x\n// c\ny\n", "x\n\ny\n"),
+        // Normal strings, with an escaped quote and an escaped backslash.
+        (r#"let s = "a//b"; f(x) // c"#, r#"let s = "a//b"; f(x) "#),
+        (
+            r#"let s = "a\"//b"; f(x) // c"#,
+            r#"let s = "a\"//b"; f(x) "#,
+        ),
+        (r#"let s = "a\\"; // c"#, r#"let s = "a\\"; "#),
+        (r#"let s = b"a//b"; f(x)"#, r#"let s = b"a//b"; f(x)"#),
+        // Raw strings: a quote inside is text, `#` counts matter.
+        (
+            r##"let s = r"a//b"; f(x) // c"##,
+            r##"let s = r"a//b"; f(x) "##,
+        ),
+        (
+            r####"let s = r#"a"//b"#; f(x) // c"####,
+            r####"let s = r#"a"//b"#; f(x) "####,
+        ),
+        (
+            r####"let s = br##"a"#//b"##; f(x) // c"####,
+            r####"let s = br##"a"#//b"##; f(x) "####,
+        ),
+        // Character literals holding a quote or a slash; lifetimes are not literals.
+        (r#"let q = '"'; f(x) // " c"#, r#"let q = '"'; f(x) "#),
+        (r"let q = '\''; f(x) // ' c", r"let q = '\''; f(x) "),
+        (
+            r"let q = '/'; let r = '/'; f(x) // c",
+            r"let q = '/'; let r = '/'; f(x) ",
+        ),
+        (
+            "fn f<'a>(x: &'a str) { g(x) // \" c",
+            "fn f<'a>(x: &'a str) { g(x) ",
+        ),
+        // A string that runs over lines, with a `//` on its second line.
+        (
+            "let s = \"a\n//b\"; f(x)\n// c",
+            "let s = \"a\n//b\"; f(x)\n",
+        ),
+    ];
+    for (input, want) in cases {
+        assert_eq!(strip_line_comments(input), want, "input: {input}");
+    }
+    // `r` inside an identifier does not open a raw string.
+    let ident = "let bar = 1; // \"x\nlet y = 2;";
+    assert_eq!(strip_line_comments(ident), "let bar = 1; \nlet y = 2;");
+    // A block comment is passed through, with its quote, and does not start a string.
+    let block = "/* it's \" // x */ f(x) // c";
+    assert_eq!(strip_line_comments(block), "/* it's \" // x */ f(x) ");
+}
+
+#[test]
+fn the_scanner_sees_a_call_after_a_double_slash_in_a_literal() {
+    let cases = [
+        ("normal string", "fn f(x: f64) -> f64 {\n    let s = \"a//b\"; x.sin()\n}\n"),
+        (
+            "escaped quote",
+            "fn f(x: f64) -> f64 {\n    let s = \"a\\\"//b\"; x.sin()\n}\n",
+        ),
+        (
+            "raw string",
+            "fn f(x: f64) -> f64 {\n    let s = r#\"a\"//b\"#; x.sin()\n}\n",
+        ),
+        (
+            "char literal quote",
+            "fn f(x: f64) -> f64 {\n    let q = '\"'; let s = \"//\"; x.sin()\n}\n",
+        ),
+        (
+            "qualified call",
+            "fn f(x: f64) -> f64 {\n    let s = \"a//b\"; f64::sin(x)\n}\n",
+        ),
+        (
+            "alias after a literal",
+            "use std::primitive::f64 as p;\nfn f(x: f64) -> f64 {\n    let s = \"//\"; p::sin(x)\n}\n",
+        ),
+    ];
+    for (label, src) in cases {
+        assert_eq!(
+            calls(src),
+            vec![("f".to_string(), 1)],
+            "{label}: the call after the literal was cut"
+        );
+    }
+    // The comment that follows a literal is still a comment.
+    let commented = "fn f(x: f64) {\n    let s = \"a//b\"; // x.sin()\n}\n";
+    assert!(calls(commented).is_empty());
+    // A `use` line with a literal-free alias is unchanged by a `//` after it.
+    let alias_commented =
+        "use std::primitive::f64 as p; // \"\nfn f(x: f64) -> f64 {\n    p::sin(x)\n}\n";
+    assert_eq!(calls(alias_commented), vec![("f".to_string(), 1)]);
 }
