@@ -250,6 +250,7 @@ fn plan(turns: u32, process_calls: u32) -> LoopPlan {
         notices: Vec::new(),
         result_clip_bytes: 256,
         capabilities: om_ir::harness::CapabilitySet::empty(),
+        archive: None,
     })
     .unwrap_or_else(|e| panic!("the plan is not valid: {e}"))
 }
@@ -325,6 +326,7 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Ran { ended, .. } => OutcomeClass::Ran(*ended),
         Disposition::ExecutorFailed { .. } => OutcomeClass::ExecutorFailed,
         Disposition::Finished { .. } => OutcomeClass::Finished,
+        Disposition::Recalled { .. } => OutcomeClass::Recalled,
     }
 }
 
@@ -1505,6 +1507,7 @@ fn version_2_bytes(step: &om_harness::trace::Step) -> Vec<u8> {
         OutcomeClass::ExecutorFailed => out.push(0x04),
         OutcomeClass::Finished => out.push(0x05),
         OutcomeClass::Answered => panic!("a tokenless trace has no answered step"),
+        OutcomeClass::Recalled => panic!("the case has no recall"),
     }
     match step.output() {
         None => out.push(0x01),

@@ -23,9 +23,12 @@
 //!
 //! # Not built here
 //!
-//! The context archive and recall (C60 to C70) need the store of Pillar B and
-//! are not built: the loop stops at a share of the window instead of eliding
-//! history (outcome `ContextWindow`). The verifier call after `finish` (C19,
+//! The context archive and recall (C60 to C70) are built as packet PH-1
+//! (2026-12-15) for a plan that carries an [`om_ir::harness_loop::ArchivePolicy`]:
+//! the history is archived, unchanged, into the content-addressed store and
+//! recalled by pointer, and a plan without a policy still stops at a share
+//! of the window (outcome `ContextWindow`). Items a model asks to pin are
+//! not built. The verifier call after `finish` (C19,
 //! C41) is not built: `Finished` is a claim and nothing here verifies it. The
 //! outer loop, stages and brigade (C85 to C99) and skills (C105) are not
 //! built. Nothing in this module edits code (owner decision Q16).

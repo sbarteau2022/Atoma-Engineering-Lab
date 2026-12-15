@@ -39,6 +39,7 @@ fn kinds(run: &LoopRun) -> Vec<&'static str> {
             EntryKind::Input { .. } => "input",
             EntryKind::Intent { .. } => "intent",
             EntryKind::Turn(_) => "turn",
+            EntryKind::Archive { .. } => "archive",
             EntryKind::Close { .. } => "close",
         })
         .collect()

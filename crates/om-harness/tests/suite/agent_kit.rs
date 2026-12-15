@@ -378,6 +378,7 @@ pub fn parts() -> LoopPlanParts {
         notices: Vec::new(),
         result_clip_bytes: 4096,
         capabilities: CapabilitySet::empty(),
+        archive: None,
     }
 }
 

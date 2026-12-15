@@ -315,7 +315,11 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                 }
                             }
                         }
-                        Disposition::Refused(_) | Disposition::Finished { .. } => {}
+                        // The loop answers these itself, from the plan and
+                        // the store: no port is asked.
+                        Disposition::Refused(_)
+                        | Disposition::Finished { .. }
+                        | Disposition::Recalled { .. } => {}
                     }
                 }
             }

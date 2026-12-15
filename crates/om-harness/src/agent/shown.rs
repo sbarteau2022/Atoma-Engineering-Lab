@@ -12,7 +12,7 @@
 //! adds on a schedule is plan data instead (C12 b).
 
 use om_ir::harness::{Ended, RefusalKind};
-use om_ir::harness_loop::{ArgFault, ArgValue, ParamType, SchemaWhy, ToolOffer};
+use om_ir::harness_loop::{ArgFault, ArgValue, Message, ParamType, SchemaWhy, ToolOffer};
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -156,6 +156,104 @@ pub(crate) fn gated_text(kind: RefusalKind) -> &'static str {
         RefusalKind::ToolNotOffered => "refused: the attached executor does not offer this tool",
         RefusalKind::ExecutorFailed => "error: the executor could not make the call",
     }
+}
+
+/// The pointer notice that takes the place of an archived span (packet
+/// PH-1). The plan's wording first (C12 b), then typed facts only: the
+/// archive's number, how many messages it holds, the names of the tools
+/// called in it (in order, each once, at most 16) and how to recall one.
+/// Nothing in it is a summary of what the span said.
+pub(crate) fn pointer_text(
+    wording: &[u8],
+    recall_tool: &[u8],
+    index: u32,
+    span: &[Message],
+) -> Vec<u8> {
+    let mut names: Vec<&[u8]> = Vec::new();
+    for m in span {
+        if let Message::Assistant { calls, .. } = m {
+            for c in calls {
+                if names.len() < 16 && !names.contains(&c.name.as_slice()) {
+                    names.push(&c.name);
+                }
+            }
+        }
+    }
+    let tools = names
+        .iter()
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut out = wording.to_vec();
+    out.extend_from_slice(
+        format!(
+            " (archive={index}, messages={}, tools_called=[{tools}]; recall one with {}(archive={index}, message=0..={}))",
+            span.len(),
+            String::from_utf8_lossy(recall_tool),
+            span.len() - 1,
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// One archived message as the model is shown it on recall: its kind and
+/// its words exactly as they were in the history.
+pub(crate) fn recall_bytes(message: &Message) -> Vec<u8> {
+    let mut out = Vec::new();
+    match message {
+        Message::System(t) => {
+            out.extend_from_slice(b"[system] ");
+            out.extend_from_slice(t);
+        }
+        Message::User(t) => {
+            out.extend_from_slice(b"[user] ");
+            out.extend_from_slice(t);
+        }
+        Message::Notice { text, .. } => {
+            out.extend_from_slice(b"[notice] ");
+            out.extend_from_slice(text);
+        }
+        Message::Assistant { text, calls } => {
+            out.extend_from_slice(b"[assistant] ");
+            out.extend_from_slice(text);
+            for c in calls {
+                out.extend_from_slice(b"\n[call id=");
+                out.extend_from_slice(&c.id);
+                out.extend_from_slice(b" name=");
+                out.extend_from_slice(&c.name);
+                out.extend_from_slice(b"] ");
+                out.extend_from_slice(&c.raw_arguments);
+            }
+        }
+        Message::ToolResult { call_id, text } => {
+            out.extend_from_slice(b"[tool_result id=");
+            out.extend_from_slice(call_id);
+            out.extend_from_slice(b"] ");
+            out.extend_from_slice(text);
+        }
+    }
+    out
+}
+
+/// The recall text: the message as it was, or a description when its bytes
+/// are not text (described, never repaired, F-3).
+pub(crate) fn recall_text(message: &Message) -> String {
+    let bytes = recall_bytes(message);
+    match String::from_utf8(bytes) {
+        Ok(t) => t,
+        Err(e) => format!(
+            "error: the archived message is not valid UTF-8 (len={}, valid_up_to={})",
+            e.as_bytes().len(),
+            e.utf8_error().valid_up_to()
+        ),
+    }
+}
+
+pub(crate) fn no_archive_text(archive: i64, message: i64, archives: usize) -> String {
+    format!(
+        "refused: no such archived message in this run (archive={archive}, message={message}, archives={archives})"
+    )
 }
 
 /// Keeps the head and the tail of `text` when it is longer than `limit`

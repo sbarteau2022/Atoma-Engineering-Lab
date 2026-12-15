@@ -1,0 +1,120 @@
+PH-1 context archive and recall: build record (engine thread, 2026-12-15)
+=========================================================================
+
+Packet: PH-1, ONE_MIND.md section 8.4.8 (contract C60 to C70; LIT-C-HAR-33/34).
+Base: main c83dbf8. Owner's go: decision card 2026-12-15 "Go, in that order".
+Built by the engine thread itself (no outside agent). Rust only; no Python and
+no JSON inside the model boundary.
+
+1. What is built
+----------------
+om-ir (crates/om-ir/src/harness_loop.rs):
+- ArchivePolicy { trigger_permille, keep_recent_turns, pointer_text } as an
+  optional field of LoopPlanParts. Plan encoding version 2 = version 1 with
+  the policy appended; a plan without a policy keeps version 1, byte for
+  byte (every existing plan digest is unchanged).
+- ToolTarget::Recall (target tag 0x04): exactly two required integers,
+  archive and message. A plan with a policy declares exactly one recall
+  tool; a plan without one declares none. Trigger within 1 ..=
+  window_stop_permille, floor within 1 ..= 1000, pointer text 1 ..= 4096
+  bytes of UTF-8.
+- encode_span / decode_span ("om-loop-span" v1): the canonical encoding of a
+  run of messages (an archived span, and the pinned head whose digest is
+  checked).
+- NoticeRole::Archived(n) (role 0x07), Disposition::Recalled { span, message }
+  (0x06), CallRefusal::NoSuchArchive (0x0a), EntryKind::Archive (0x06: turn,
+  index, span digest, span length, message count, pinned-head digest).
+- om-ir trace: OutcomeClass::Recalled (0x07).
+
+om-harness (crates/om-harness/src/agent/):
+- run.rs: at the start of a turn, past the trigger, every message between the
+  pinned head and the oldest of the last keep_recent_turns assistant messages
+  (with the notices just before it) is stored unchanged as one span; a
+  pointer notice joins the pinned head; an Archive entry is minted. Nothing
+  is summarised and nothing is deleted. With nothing above the floor, the
+  run stops at window_stop_permille (outcome ContextWindow) as before. The
+  window check is skipped for the one turn after an archive (the loop counts
+  no tokens of its own; the endpoint reports the new size).
+- The pinned head (system, task, pointers) is checked against its digest
+  before every request. The new digest is computed from the old head plus
+  the pointer before the history is touched, so a step that disturbs the
+  head fails the check. A difference stops the run with
+  "the pinned head of the history is not the one its digest names".
+- Recall is answered by the loop from the store: the span is read back by
+  digest (DirStore hashes on read), decoded, and the message shown as it was
+  ("[tool_result id=..] <text>" etc.), clipped like any result past
+  result_clip_bytes with the span digest in the marker.
+- shown.rs: pointer text = plan wording + typed facts only (archive number,
+  message count, tool names called in the span, how to recall).
+- log.rs: an Archive entry must belong to the turn in progress and be the
+  next archive number. replay.rs: recall needs no recorded port.
+
+2. Done-when, as tested
+-----------------------
+(a) a run past the threshold continues and replays to the same chain:
+    agent_archive::past_the_trigger_the_loop_archives_instead_of_stopping_and_recall_is_exact,
+    agent_archive::an_archived_run_replays_to_the_same_chain_and_a_changed_span_is_refused.
+(b) recall returns the original bytes: the stored span decodes to exactly
+    the four messages the fourth request held, its encoding is byte-equal,
+    and the recalled result is "[tool_result id=e1] " + the exact text
+    "exit_code=0\nalpha\n" a real /bin/echo produced.
+(c) a standing rule in the task survives every archive round (at least five
+    asserted, keep_recent_turns=1); every request starts with the system text
+    and the task unchanged and the pointers 1..k in order; each Archive
+    entry's pinned digest equals the head the next request carries:
+    agent_archive::the_pinned_head_and_a_standing_rule_survive_five_archive_rounds.
+    Tampering refused: a hand-set change of the system text or the task in
+    memory stops the run before the model is asked
+    (agent::run::tests::a_changed_pinned_head_stops_the_run_loudly_before_the_model_is_asked);
+    a changed span file is refused on read; a re-chained log with the Archive
+    entry's pinned digest, span or count changed, or the entry dropped, is
+    refused by replay naming the entry
+    (agent_archive::an_archive_entry_changed_in_the_log_is_refused).
+(d) the paired case, as a protocol case (hand-built replies, real tool
+    results): same replies under the same window,
+    PAIRED without_policy outcome=ContextWindow turns=4 | with_policy outcome=Finished turns=6 archives=1
+    both chains replay. The measured pair (a real model on a real task, full
+    history against archived context) is OWED on the M1 (packet A-3).
+
+Tests added: 8 in om-harness tests/suite/agent_archive.rs, 1 unit test in
+run.rs, 5 in om-ir harness_loop (plan v2 round trip and damage, archive
+rules, span round trip and damage, archive entry field rules; Archive,
+Recalled, NoSuchArchive and Archived(n) added to the existing round-trip and
+damage sets).
+
+3. Planted faults (three, each run alone on this tree, then reverted)
+----------------------------------------------------------------------
+F1 the archive splice starts one message early (eats the task):
+   6 of 8 archive tests fail; the run stops with "the pinned head of the
+   history is not the one its digest names (... turn=5, pinned_len=3 ...)".
+F2 recall answers the message after the one asked for:
+   2 of 8 fail (exact recall; five rounds).
+F3 the carving floor is ignored (keeps only the last assistant message):
+   2 of 8 fail (exact recall; past the end).
+All three caught. A first version computed the new pinned digest from the
+history after the splice, so F1 would have passed the pinned check; fixed
+before the faults were run (the digest is now built from the old head plus
+the pointer).
+
+4. Workspace gate on this tree
+------------------------------
+cargo fmt --all: clean. cargo clippy --workspace --all-targets -D warnings:
+clean. cargo test --workspace -- --skip real_endpoint: 1587 passed, 0
+failed (writable TMPDIR). om-freeze: check doc, check intake parity, check
+claims, check prov syn, check holes, check boundary: ok; verify: 5 entries
+ok.
+
+5. Stated limits
+----------------
+- The archive is opt-in per plan (a deviation from the packet's "default"):
+  the plan digest must bind which behaviour ran, and existing plans keep
+  their digests. New harness plans set a policy.
+- Items a model asks to pin are not built.
+- The trigger acts on the token counts the endpoint reported for the last
+  call; after an archive step the next request's size is unknown until the
+  endpoint reports it. A request that still overruns comes back as a typed
+  ContextLength failure.
+- The store is the local DirStore behind DeliverableStore; the embedded mind
+  of PH-4 comes later behind the same port.
+- Every case here uses hand-built replies; nothing here shows a model using
+  recall well. That is the M1 measurement in (d).

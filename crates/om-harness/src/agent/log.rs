@@ -263,6 +263,7 @@ impl LoopLog {
         let mut log = LoopLog::empty();
         let mut pos = header;
         let mut turn_seen: u32 = 0;
+        let mut archives_seen: u32 = 0;
         while pos < bytes.len() {
             let index = log.entries.len();
             let frame_at = pos;
@@ -342,6 +343,17 @@ impl LoopLog {
                         return Err(place("a turn receipt that is not the next turn"));
                     }
                     turn_seen = t.turn;
+                }
+                EntryKind::Archive { turn, index, .. } => {
+                    if *turn != turn_seen + 1 {
+                        return Err(place(
+                            "an archive step that does not belong to the turn in progress",
+                        ));
+                    }
+                    if *index != archives_seen + 1 {
+                        return Err(place("an archive step that is not the next archive"));
+                    }
+                    archives_seen = *index;
                 }
                 EntryKind::Close { .. } => {}
             }

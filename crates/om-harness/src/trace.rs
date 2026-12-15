@@ -676,6 +676,7 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 outcome: class_of(&call.disposition),
                 output: match &call.disposition {
                     Disposition::Ran { output, .. } => Some(*output),
+                    Disposition::Recalled { span, .. } => Some(*span),
                     _ => None,
                 },
                 receipt,
@@ -695,6 +696,7 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Ran { ended, .. } => OutcomeClass::Ran(*ended),
         Disposition::ExecutorFailed { .. } => OutcomeClass::ExecutorFailed,
         Disposition::Finished { .. } => OutcomeClass::Finished,
+        Disposition::Recalled { .. } => OutcomeClass::Recalled,
     }
 }
 

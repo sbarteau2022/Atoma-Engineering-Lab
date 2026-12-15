@@ -11,6 +11,7 @@
 
 mod common;
 
+mod agent_archive;
 mod agent_kit;
 mod agent_loop;
 mod agent_replay;

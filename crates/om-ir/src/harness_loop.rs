@@ -29,10 +29,11 @@
 //! - [`ModelReply`]: the text, the native typed tool calls, the stop reason,
 //!   the truncated flag, the token counts as the endpoint reported them and
 //!   the raw reply bytes verbatim (C9 b, C59).
-//! - [`LoopEntryBody`]: the chain. One kind of body, five kinds of entry:
+//! - [`LoopEntryBody`]: the chain. One kind of body, six kinds of entry:
 //!   `Open`, `Input` (a recorded clock and cancel reading), `Intent` (written
-//!   before a call that has a side effect), `Turn` (the turn receipt) and
-//!   `Close` (the one typed outcome).
+//!   before a call that has a side effect), `Turn` (the turn receipt),
+//!   `Archive` (one step of the context archive, packet PH-1) and `Close`
+//!   (the one typed outcome).
 //!
 //! # What each constructor checks
 //!
@@ -54,7 +55,7 @@
 //! below add their own magic.
 //!
 //! ```text
-//! plan      = "om-loop-plan" (12 bytes)  version:u16 (=1)
+//! plan      = "om-loop-plan" (12 bytes)  version:u16 (=1, or =2 with an archive policy)
 //!             system:bytes (<= 1 MiB)  task:bytes (<= 1 MiB)
 //!             tool_count:u32 (1 ..= 64)  tool*
 //!             sampling  budget  retry
@@ -63,6 +64,9 @@
 //!             notice_count:u32 (<= 16)  (when text:bytes)*
 //!             result_clip_bytes:u32 (256 ..= 4 MiB)
 //!             capability_count:u32 (<= 256)  capability*  (strictly ascending by tool)
+//!             archive (version 2 only)
+//! archive   = trigger_permille:u16 (1 ..= window_stop_permille)  keep_recent_turns:u32 (1 ..= 1000)
+//!             pointer_text:bytes (1 ..= 4096, UTF-8)
 //! tool      = name:bytes (1 ..= 64)  description:bytes (<= 1024, UTF-8)
 //!             param_count:u32 (<= 32)  param*  (strictly ascending by name)  target
 //! param     = name:bytes (1 ..= 64)  type  description:bytes (<= 512, UTF-8)  required:bool
@@ -75,6 +79,7 @@
 //!             fixed_count:u32 (<= 64) fixed:bytes (<= 4096)*  confinement
 //!             max_calls:u32 (1 ..= 1_000_000)  wall_millis:u64 (1 ..= 86_400_000)
 //!             max_output_bytes:u64 (1 ..= 1 GiB)
+//!           | 0x04 recall (params exactly archive:int, message:int, both required)
 //! confinement = 0x01 unconfined | 0x02 deny count:u32 (1 ..= 32) needle:bytes (1 ..= 256)*
 //! when      = 0x01 turns_remaining:u32 (>= 1) | 0x02 turns_used_permille:u16 (1 ..= 1000)
 //! sampling  = temperature_milli:u16 (<= 2000)  top_p_milli:u16 (1 ..= 1000)
@@ -97,6 +102,7 @@
 //!           | 0x05 tool_result id:bytes text:bytes
 //! role      = 0x01 time_warning | 0x02 time_up | 0x03 schedule index:u32
 //!           | 0x04 idle_continue | 0x05 repeat_warning | 0x06 truncated
+//!           | 0x07 archived index:u32 (>= 1)
 //!
 //! reply     = "om-loop-reply" (13 bytes)  version:u16 (=1)
 //!             text:bytes (<= 8 MiB)  call_count:u32 (<= 32)  call*
@@ -113,7 +119,7 @@
 //!             prev:digest  seq:u64  kind:u8  payload
 //! ```
 //!
-//! The payloads of the five kinds are stated on [`EntryKind`]. `decode(encode(x))
+//! The payloads of the six kinds are stated on [`EntryKind`]. `decode(encode(x))
 //! == x` and `encode(decode(b)) == b` for every accepted `b`.
 //!
 //! Time never enters a decision except through an [`EntryKind::Input`] entry:
@@ -131,8 +137,16 @@ use std::fmt;
 
 /// First bytes of a loop plan encoding.
 pub const LOOP_PLAN_MAGIC: &[u8; 12] = b"om-loop-plan";
-/// The loop plan encoding version this build writes and reads.
+/// The loop plan encoding version this build writes for a plan with no
+/// archive policy (and reads).
 pub const LOOP_PLAN_VERSION: u16 = 1;
+/// The loop plan encoding version of a plan that carries an archive policy
+/// (packet PH-1): version 1 with the `archive` production appended.
+pub const LOOP_PLAN_VERSION_ARCHIVE: u16 = 2;
+/// First bytes of an archived span encoding (packet PH-1).
+pub const SPAN_MAGIC: &[u8; 12] = b"om-loop-span";
+/// The archived span encoding version this build writes and reads.
+pub const SPAN_VERSION: u16 = 1;
 /// First bytes of a model request encoding.
 pub const REQUEST_MAGIC: &[u8; 15] = b"om-loop-request";
 /// The request encoding version this build writes and reads.
@@ -398,6 +412,11 @@ pub enum ToolTarget {
     Tool(ToolId),
     /// A process the plan names.
     Process(ProcessTool),
+    /// The loop's own recall of an archived message (packet PH-1). It takes
+    /// exactly two required integers, `archive` (from 1) and `message` (from
+    /// 0), and answers with the message as the model was shown it, read back
+    /// from the store by digest. No executor is asked.
+    Recall,
 }
 
 /// A tool as the plan declares it: the offer and what a call does.
@@ -494,6 +513,30 @@ pub struct LoopTexts {
     pub truncated: Vec<u8>,
 }
 
+/// How the loop archives the history instead of stopping at the window
+/// (packet PH-1, contract C60 to C70; ONE_MIND.md section 8.4.8).
+///
+/// Archiving is mechanical: when the last reported context plus the next
+/// reply's output limit passes `trigger_permille` of the window, every
+/// message between the pinned head and the oldest of the last
+/// `keep_recent_turns` assistant messages (with the notices just before it)
+/// is moved, whole and unchanged, into the store as one span. A pointer
+/// notice takes its place in the pinned head. Nothing is summarised and
+/// nothing is deleted. When there is nothing left to archive the run stops
+/// at `window_stop_permille` as before (outcome `ContextWindow`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArchivePolicy {
+    /// Archive when the next request could pass this share of the window,
+    /// in thousandths, 1 ..= `window_stop_permille`.
+    pub trigger_permille: u16,
+    /// The carving floor: the most recent assistant messages (each with its
+    /// calls' results) that always stay whole in the history, 1 ..= 1000.
+    pub keep_recent_turns: u32,
+    /// The wording at the head of each pointer notice (data, C12 b), 1 ..=
+    /// 4096 bytes of UTF-8. The loop adds the typed facts after it.
+    pub pointer_text: Vec<u8>,
+}
+
 /// The fields of a plan, before they are checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopPlanParts {
@@ -511,6 +554,11 @@ pub struct LoopPlanParts {
     /// head and tail (C34); the whole result is in the store.
     pub result_clip_bytes: u32,
     pub capabilities: CapabilitySet,
+    /// Archive instead of stopping at the window (packet PH-1). `None` keeps
+    /// the stop (outcome `ContextWindow`) and the version 1 encoding. A plan
+    /// with a policy declares exactly one recall tool; a plan without one
+    /// declares none.
+    pub archive: Option<ArchivePolicy>,
 }
 
 /// A plan that has passed every rule in the module documentation. Private
@@ -552,7 +600,11 @@ impl LoopPlan {
         let p = &self.parts;
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
-        out.extend_from_slice(&LOOP_PLAN_VERSION.to_le_bytes());
+        let version = match p.archive {
+            None => LOOP_PLAN_VERSION,
+            Some(_) => LOOP_PLAN_VERSION_ARCHIVE,
+        };
+        out.extend_from_slice(&version.to_le_bytes());
         put_bytes(&mut out, &p.system);
         put_bytes(&mut out, &p.task);
         put_u32(&mut out, p.tools.len());
@@ -592,6 +644,11 @@ impl LoopPlan {
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
         }
+        if let Some(a) = &p.archive {
+            out.extend_from_slice(&a.trigger_permille.to_le_bytes());
+            out.extend_from_slice(&a.keep_recent_turns.to_le_bytes());
+            put_bytes(&mut out, &a.pointer_text);
+        }
         out
     }
 
@@ -599,7 +656,7 @@ impl LoopPlan {
     /// with the byte offset, anything malformed.
     pub fn decode(bytes: &[u8]) -> Result<LoopPlan, OmError> {
         let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
-        r.header(LOOP_PLAN_MAGIC, LOOP_PLAN_VERSION, "loop plan")?;
+        let version = plan_header(&mut r)?;
         let system = r.text("system", 0, MAX_PLAN_TEXT_BYTES)?;
         let task = r.text("task", 0, MAX_PLAN_TEXT_BYTES)?;
         let tool_count = r.count("tools", MAX_TOOLS)?;
@@ -682,6 +739,20 @@ impl LoopPlan {
                 format!("cause=\"{cause}\""),
             )
         })?;
+        let archive = if version == LOOP_PLAN_VERSION_ARCHIVE {
+            let trigger_permille = r.u16("archive trigger permille")?;
+            let keep_recent_turns = r.u32("archive keep recent turns")?;
+            let at = r.at();
+            let pointer_text = r.text("archive pointer text", 0, MAX_WORDING_BYTES)?;
+            need_utf8(&r, at, "archive pointer text", &pointer_text)?;
+            Some(ArchivePolicy {
+                trigger_permille,
+                keep_recent_turns,
+                pointer_text,
+            })
+        } else {
+            None
+        };
         let parts = LoopPlanParts {
             system,
             task,
@@ -693,6 +764,7 @@ impl LoopPlan {
             notices,
             result_clip_bytes,
             capabilities,
+            archive,
         };
         // Offsets cannot be kept for rules over a whole plan; the first one
         // broken is named at the start of the plan body.
@@ -701,6 +773,29 @@ impl LoopPlan {
         r.finish("loop plan")?;
         Ok(LoopPlan { parts })
     }
+}
+
+/// Reads the plan's magic and version: version 1 (no archive policy) or
+/// version 2 (an archive policy follows the capabilities).
+fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
+    let at = r.at();
+    if r.take(LOOP_PLAN_MAGIC.len(), "kind tag")? != LOOP_PLAN_MAGIC {
+        return Err(r.refuse_at(
+            at,
+            "the input is not a loop plan encoding",
+            format!("expected={}", String::from_utf8_lossy(LOOP_PLAN_MAGIC)),
+        ));
+    }
+    let at = r.at();
+    let found = r.u16("version")?;
+    if found != LOOP_PLAN_VERSION && found != LOOP_PLAN_VERSION_ARCHIVE {
+        return Err(r.refuse_at(
+            at,
+            "unknown loop plan encoding version",
+            format!("version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE}"),
+        ));
+    }
+    Ok(found)
 }
 
 type Broken = (String, String);
@@ -798,6 +893,21 @@ fn check_tool(index: usize, tool: &ToolDecl) -> Result<(), Broken> {
             }
         }
         ToolTarget::Tool(_) => {}
+        ToolTarget::Recall => {
+            let int_named = |p: &ParamDecl, name: &[u8]| {
+                p.name == name && matches!(p.ty, ParamType::Int { .. }) && p.required
+            };
+            let ok = match tool.offer.params.as_slice() {
+                [a, m] => int_named(a, b"archive") && int_named(m, b"message"),
+                _ => false,
+            };
+            if !ok {
+                return Err(broken(
+                    "the recall tool takes exactly two required integer parameters, archive and message",
+                    format!("tool={index}, params={}", tool.offer.params.len()),
+                ));
+            }
+        }
         ToolTarget::Process(p) => {
             // Arguments are positional: the n-th parameter is the n-th
             // argument after the fixed ones. An optional parameter left out
@@ -885,6 +995,7 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
         ));
     }
     let mut finish = 0usize;
+    let mut recall = 0usize;
     for (at, tool) in p.tools.iter().enumerate() {
         check_tool(at, tool)?;
         if p.tools[..at]
@@ -899,12 +1010,48 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
         if matches!(tool.target, ToolTarget::Finish) {
             finish += 1;
         }
+        if matches!(tool.target, ToolTarget::Recall) {
+            recall += 1;
+        }
     }
     if finish != 1 {
         return Err(broken(
             "a plan needs exactly one finish tool",
             format!("finish_tools={finish}"),
         ));
+    }
+    let wanted = usize::from(p.archive.is_some());
+    if recall != wanted {
+        return Err(broken(
+            "a plan with an archive policy declares exactly one recall tool, and a plan without one declares none",
+            format!("recall_tools={recall}, archive_policy={}", p.archive.is_some()),
+        ));
+    }
+    if let Some(a) = &p.archive {
+        if a.trigger_permille == 0 || a.trigger_permille > p.budget.window_stop_permille {
+            return Err(broken(
+                "the archive trigger is outside 1 ..= window_stop_permille",
+                format!(
+                    "trigger_permille={}, window_stop_permille={}",
+                    a.trigger_permille, p.budget.window_stop_permille
+                ),
+            ));
+        }
+        if a.keep_recent_turns == 0 || a.keep_recent_turns > 1000 {
+            return Err(broken(
+                "the archive carving floor is outside 1 ..= 1000",
+                format!("keep_recent_turns={}", a.keep_recent_turns),
+            ));
+        }
+        if a.pointer_text.is_empty()
+            || a.pointer_text.len() > MAX_WORDING_BYTES
+            || !is_utf8(&a.pointer_text)
+        {
+            return Err(broken(
+                "the archive pointer text is empty, too long or not UTF-8",
+                format!("len={}, max={MAX_WORDING_BYTES}", a.pointer_text.len()),
+            ));
+        }
     }
     let s = &p.sampling;
     if s.temperature_milli > 2000
@@ -1093,6 +1240,7 @@ fn put_tool_decl(out: &mut Vec<u8>, tool: &ToolDecl) {
             out.extend_from_slice(&p.wall_millis.to_le_bytes());
             out.extend_from_slice(&p.max_output_bytes.to_le_bytes());
         }
+        ToolTarget::Recall => put_u8(out, 0x04),
     }
 }
 
@@ -1207,6 +1355,7 @@ fn read_tool_decl(r: &mut Reader<'_>) -> Result<ToolDecl, OmError> {
                 max_output_bytes: r.u64("process max output bytes")?,
             })
         }
+        0x04 => ToolTarget::Recall,
         other => return Err(r.unknown_tag("tool target", at, other)),
     };
     Ok(ToolDecl { offer, target })
@@ -1271,6 +1420,9 @@ pub enum NoticeRole {
     RepeatWarning,
     /// The last reply was cut by the output limit (C23 a, D14).
     Truncated,
+    /// The pointer to archive number `n` (from 1) of the run (packet PH-1).
+    /// It stays in the pinned head of the history for the rest of the run.
+    Archived(u32),
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -1337,6 +1489,10 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
         NoticeRole::IdleContinue => put_u8(out, 0x04),
         NoticeRole::RepeatWarning => put_u8(out, 0x05),
         NoticeRole::Truncated => put_u8(out, 0x06),
+        NoticeRole::Archived(n) => {
+            put_u8(out, 0x07);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
     }
 }
 
@@ -1349,6 +1505,14 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
         0x04 => NoticeRole::IdleContinue,
         0x05 => NoticeRole::RepeatWarning,
         0x06 => NoticeRole::Truncated,
+        0x07 => {
+            let nat = r.at();
+            let n = r.u32("archive number")?;
+            if n == 0 {
+                return Err(r.refuse_at(nat, "an archive pointer names archive 0", "archive=0"));
+            }
+            NoticeRole::Archived(n)
+        }
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
 }
@@ -1401,7 +1565,11 @@ fn check_request(q: &ModelRequest) -> Result<(), Broken> {
     for (at, offer) in q.tools.iter().enumerate() {
         check_offer(at, offer)?;
     }
-    for (at, m) in q.messages.iter().enumerate() {
+    check_messages(&q.messages)
+}
+
+fn check_messages(messages: &[Message]) -> Result<(), Broken> {
+    for (at, m) in messages.iter().enumerate() {
         let (texts, calls): (Vec<&Vec<u8>>, &[CallRef]) = match m {
             Message::System(t) | Message::User(t) => (vec![t], &[]),
             Message::Notice { text, .. } => (vec![text], &[]),
@@ -1445,34 +1613,7 @@ impl ModelRequest {
         }
         put_u32(&mut out, self.messages.len());
         for m in &self.messages {
-            match m {
-                Message::System(t) => {
-                    put_u8(&mut out, 0x01);
-                    put_bytes(&mut out, t);
-                }
-                Message::User(t) => {
-                    put_u8(&mut out, 0x02);
-                    put_bytes(&mut out, t);
-                }
-                Message::Notice { role, text } => {
-                    put_u8(&mut out, 0x03);
-                    put_role(&mut out, *role);
-                    put_bytes(&mut out, text);
-                }
-                Message::Assistant { text, calls } => {
-                    put_u8(&mut out, 0x04);
-                    put_bytes(&mut out, text);
-                    put_u32(&mut out, calls.len());
-                    for c in calls {
-                        put_call_ref(&mut out, c);
-                    }
-                }
-                Message::ToolResult { call_id, text } => {
-                    put_u8(&mut out, 0x05);
-                    put_bytes(&mut out, call_id);
-                    put_bytes(&mut out, text);
-                }
-            }
+            put_message(&mut out, m);
         }
         Ok(out)
     }
@@ -1491,32 +1632,7 @@ impl ModelRequest {
         let n = r.count("messages", MAX_MESSAGES)?;
         let mut messages = Vec::with_capacity(n.min(1024));
         for _ in 0..n {
-            let (at, tag) = r.tag("message")?;
-            messages.push(match tag {
-                0x01 => Message::System(r.text("system text", 0, MAX_MESSAGE_BYTES)?),
-                0x02 => Message::User(r.text("user text", 0, MAX_MESSAGE_BYTES)?),
-                0x03 => {
-                    let role = read_role(&mut r)?;
-                    Message::Notice {
-                        role,
-                        text: r.text("notice text", 0, MAX_MESSAGE_BYTES)?,
-                    }
-                }
-                0x04 => {
-                    let text = r.text("assistant text", 0, MAX_MESSAGE_BYTES)?;
-                    let k = r.count("assistant calls", MAX_MESSAGE_CALLS)?;
-                    let mut calls = Vec::with_capacity(k);
-                    for _ in 0..k {
-                        calls.push(read_call_ref(&mut r)?);
-                    }
-                    Message::Assistant { text, calls }
-                }
-                0x05 => Message::ToolResult {
-                    call_id: r.text("call id", 0, MAX_CALL_ID_BYTES)?,
-                    text: r.text("tool result text", 0, MAX_MESSAGE_BYTES)?,
-                },
-                other => return Err(r.unknown_tag("message", at, other)),
-            });
+            messages.push(read_message(&mut r)?);
         }
         r.finish("model request")?;
         let request = ModelRequest {
@@ -1527,6 +1643,111 @@ impl ModelRequest {
         check_request(&request).map_err(|(what, detail)| r.refuse_at(0, &what, detail))?;
         Ok(request)
     }
+}
+
+fn put_message(out: &mut Vec<u8>, m: &Message) {
+    match m {
+        Message::System(t) => {
+            put_u8(out, 0x01);
+            put_bytes(out, t);
+        }
+        Message::User(t) => {
+            put_u8(out, 0x02);
+            put_bytes(out, t);
+        }
+        Message::Notice { role, text } => {
+            put_u8(out, 0x03);
+            put_role(out, *role);
+            put_bytes(out, text);
+        }
+        Message::Assistant { text, calls } => {
+            put_u8(out, 0x04);
+            put_bytes(out, text);
+            put_u32(out, calls.len());
+            for c in calls {
+                put_call_ref(out, c);
+            }
+        }
+        Message::ToolResult { call_id, text } => {
+            put_u8(out, 0x05);
+            put_bytes(out, call_id);
+            put_bytes(out, text);
+        }
+    }
+}
+
+fn read_message(r: &mut Reader<'_>) -> Result<Message, OmError> {
+    let (at, tag) = r.tag("message")?;
+    Ok(match tag {
+        0x01 => Message::System(r.text("system text", 0, MAX_MESSAGE_BYTES)?),
+        0x02 => Message::User(r.text("user text", 0, MAX_MESSAGE_BYTES)?),
+        0x03 => {
+            let role = read_role(r)?;
+            Message::Notice {
+                role,
+                text: r.text("notice text", 0, MAX_MESSAGE_BYTES)?,
+            }
+        }
+        0x04 => {
+            let text = r.text("assistant text", 0, MAX_MESSAGE_BYTES)?;
+            let k = r.count("assistant calls", MAX_MESSAGE_CALLS)?;
+            let mut calls = Vec::with_capacity(k);
+            for _ in 0..k {
+                calls.push(read_call_ref(r)?);
+            }
+            Message::Assistant { text, calls }
+        }
+        0x05 => Message::ToolResult {
+            call_id: r.text("call id", 0, MAX_CALL_ID_BYTES)?,
+            text: r.text("tool result text", 0, MAX_MESSAGE_BYTES)?,
+        },
+        other => return Err(r.unknown_tag("message", at, other)),
+    })
+}
+
+/// The canonical encoding of a run of messages: an archived span, or the
+/// pinned head whose digest the loop checks every turn (packet PH-1).
+///
+/// ```text
+/// span = "om-loop-span" (12 bytes)  version:u16 (=1)
+///        message_count:u32 (1 ..= 65536)  message*
+/// ```
+///
+/// Refuses what [`decode_span`] would refuse.
+pub fn encode_span(messages: &[Message]) -> Result<Vec<u8>, OmError> {
+    if messages.is_empty() || messages.len() > MAX_MESSAGES {
+        return Err(site_refuse(
+            "the number of messages of a span is outside 1 ..= 65536",
+            format!("count={}", messages.len()),
+        ));
+    }
+    check_messages(messages).map_err(|(what, detail)| site_refuse(&what, detail))?;
+    let mut out = Vec::new();
+    out.extend_from_slice(SPAN_MAGIC);
+    out.extend_from_slice(&SPAN_VERSION.to_le_bytes());
+    put_u32(&mut out, messages.len());
+    for m in messages {
+        put_message(&mut out, m);
+    }
+    Ok(out)
+}
+
+/// Reads a span back. `decode_span(encode_span(x)) == x`.
+pub fn decode_span(bytes: &[u8]) -> Result<Vec<Message>, OmError> {
+    let mut r = Reader::for_site(bytes, 0, "harness.loop.decode");
+    r.header(SPAN_MAGIC, SPAN_VERSION, "message span")?;
+    let at = r.at();
+    let n = r.count("messages", MAX_MESSAGES)?;
+    if n == 0 {
+        return Err(r.refuse_at(at, "a span holds no message", "count=0"));
+    }
+    let mut messages = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        messages.push(read_message(&mut r)?);
+    }
+    r.finish("message span")?;
+    check_messages(&messages).map_err(|(what, detail)| r.refuse_at(0, &what, detail))?;
+    Ok(messages)
 }
 
 // --------------------------------------------------------------- the reply
@@ -1959,6 +2180,9 @@ pub enum CallRefusal {
         argument: u32,
     },
     Skipped(SkipCause),
+    /// A recall named an archive this run has not made, or a message past
+    /// the end of that archive (packet PH-1).
+    NoSuchArchive,
 }
 
 /// What became of one call of a turn.
@@ -1988,6 +2212,9 @@ pub enum Disposition {
     },
     /// The accepted `finish`: a claim, never a verdict (C41 b).
     Finished { summary: Digest32 },
+    /// A recall answered from the store (packet PH-1): `span` is the digest
+    /// of the archived span read back, `message` the index in it.
+    Recalled { span: Digest32, message: u32 },
 }
 
 /// One call of a turn, by digest. `shown` is the digest of the text the model
@@ -2102,7 +2329,7 @@ pub enum InputPoint {
     AfterWait(u32),
 }
 
-/// The five kinds of entry of the chain.
+/// The six kinds of entry of the chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     /// First entry. `plan` is SHA-256 of the plan's encoding; `model` the
@@ -2159,13 +2386,37 @@ pub enum EntryKind {
     ///             | 0x03 ran dispatch executor:digest ended output:digest output_len:u64
     ///             | 0x04 executor_failed dispatch executor:digest
     ///             | 0x05 finished summary:digest
+    ///             | 0x06 recalled span:digest message:u32
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
+    ///        | 0x0a no_such_archive
     /// ended = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out | 0x04 output_limit
     ///       | 0x05 tool_returned | 0x06 tool_failed
     /// ```
     Turn(TurnBody),
+    /// One archive step (packet PH-1): the messages between the pinned head
+    /// and the carving floor were moved, unchanged, into the store as one
+    /// span, and a pointer notice was added to the pinned head. Minted at
+    /// the start of turn `turn`, before its request is built.
+    ///
+    /// ```text
+    /// 0x06 turn:u32 (>= 1) index:u32 (>= 1) span:digest span_len:u64
+    ///      messages:u32 (>= 1) pinned:digest
+    /// ```
+    ///
+    /// `span` and `span_len` are the digest and length of the span's
+    /// encoding ([`encode_span`]); `messages` is how many it holds; `pinned`
+    /// is the digest of the encoding of the pinned head after the step (the
+    /// system text, the task and every pointer notice so far).
+    Archive {
+        turn: u32,
+        index: u32,
+        span: Digest32,
+        span_len: u64,
+        messages: u32,
+        pinned: Digest32,
+    },
     /// The one typed outcome, last in the chain.
     ///
     /// ```text
@@ -2300,6 +2551,7 @@ fn put_reason(out: &mut Vec<u8>, reason: &CallRefusal) {
                 },
             );
         }
+        CallRefusal::NoSuchArchive => put_u8(out, 0x0a),
     }
 }
 
@@ -2348,6 +2600,7 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                 other => return Err(r.unknown_tag("skip cause", cat, other)),
             })
         }
+        0x0a => CallRefusal::NoSuchArchive,
         other => return Err(r.unknown_tag("call refusal", at, other)),
     })
 }
@@ -2385,6 +2638,11 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
         Disposition::Finished { summary } => {
             put_u8(out, 0x05);
             put_digest(out, summary);
+        }
+        Disposition::Recalled { span, message } => {
+            put_u8(out, 0x06);
+            put_digest(out, span);
+            out.extend_from_slice(&message.to_le_bytes());
         }
     }
 }
@@ -2441,6 +2699,10 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
         }
         0x05 => Disposition::Finished {
             summary: r.digest("summary digest")?,
+        },
+        0x06 => Disposition::Recalled {
+            span: r.digest("recalled span digest")?,
+            message: r.u32("recalled message index")?,
         },
         other => return Err(r.unknown_tag("disposition", at, other)),
     })
@@ -2586,6 +2848,22 @@ impl LoopEntryBody {
                 out.extend_from_slice(&tool_calls.to_le_bytes());
                 out.extend_from_slice(&tokens.to_le_bytes());
                 put_summary(&mut out, summary);
+            }
+            EntryKind::Archive {
+                turn,
+                index,
+                span,
+                span_len,
+                messages,
+                pinned,
+            } => {
+                put_u8(&mut out, 0x06);
+                out.extend_from_slice(&turn.to_le_bytes());
+                out.extend_from_slice(&index.to_le_bytes());
+                put_digest(&mut out, span);
+                out.extend_from_slice(&span_len.to_le_bytes());
+                out.extend_from_slice(&messages.to_le_bytes());
+                put_digest(&mut out, pinned);
             }
         }
         out
@@ -2782,11 +3060,40 @@ impl LoopEntryBody {
                     summary,
                 }
             }
+            0x06 => {
+                let turn = nonzero_u32(&mut r, "turn", "an archive step names turn 0")?;
+                let index =
+                    nonzero_u32(&mut r, "archive index", "an archive step names archive 0")?;
+                let span = r.digest("span digest")?;
+                let span_len = r.u64("span length")?;
+                let messages = nonzero_u32(
+                    &mut r,
+                    "archived messages",
+                    "an archive step moves no message",
+                )?;
+                EntryKind::Archive {
+                    turn,
+                    index,
+                    span,
+                    span_len,
+                    messages,
+                    pinned: r.digest("pinned head digest")?,
+                }
+            }
             other => return Err(r.unknown_tag("entry kind", kat, other)),
         };
         r.finish("loop entry")?;
         Ok(LoopEntryBody { prev, seq, kind })
     }
+}
+
+fn nonzero_u32(r: &mut Reader<'_>, field: &str, what: &str) -> Result<u32, OmError> {
+    let at = r.at();
+    let n = r.u32(field)?;
+    if n == 0 {
+        return Err(r.refuse_at(at, what, format!("{field}=0")));
+    }
+    Ok(n)
 }
 
 /// A dispatch of a call the loop hands to an executor, bound by digest. Kept
@@ -2942,6 +3249,7 @@ mod tests {
                 max_output_bytes: 100,
             }])
             .unwrap(),
+            archive: None,
         }
     }
 
@@ -3006,6 +3314,127 @@ mod tests {
         bytes[12] = 9;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
+    }
+
+    /// A plan with an archive policy and its recall tool (packet PH-1).
+    fn archive_parts() -> LoopPlanParts {
+        let mut p = parts();
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "recall",
+                vec![
+                    param("archive", ParamType::Int { lo: 1, hi: 1000 }, true),
+                    param("message", ParamType::Int { lo: 0, hi: 65535 }, true),
+                ],
+            ),
+            target: ToolTarget::Recall,
+        });
+        p.archive = Some(ArchivePolicy {
+            trigger_permille: p.budget.window_stop_permille,
+            keep_recent_turns: 2,
+            pointer_text: b"archived".to_vec(),
+        });
+        p
+    }
+
+    #[test]
+    fn a_plan_with_an_archive_policy_is_version_2_round_trips_and_resists_damage() {
+        let plan = LoopPlan::new(archive_parts()).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &[2, 0]);
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+        // A version 1 plan is unchanged by the second version: same bytes.
+        let v1 = LoopPlan::new(parts()).unwrap().encode();
+        assert_eq!(&v1[12..14], &[1, 0]);
+        // Version 2 bytes relabelled 1 carry trailing bytes: refused.
+        let mut relabelled = bytes.clone();
+        relabelled[12] = 1;
+        assert!(LoopPlan::decode(&relabelled).is_err());
+        // Version 1 bytes relabelled 2 lack the policy: refused.
+        let mut relabelled = v1.clone();
+        relabelled[12] = 2;
+        assert!(LoopPlan::decode(&relabelled).is_err());
+    }
+
+    #[test]
+    fn the_archive_rules_are_refused_naming_the_rule() {
+        let refused = |p: LoopPlanParts, needle: &str| {
+            let e = message(LoopPlan::new(p).unwrap_err());
+            assert!(e.contains(needle), "{needle}: {e}");
+        };
+        let mut p = archive_parts();
+        p.archive = None;
+        refused(p, "exactly one recall tool");
+        let mut p = parts();
+        p.archive = archive_parts().archive;
+        refused(p, "exactly one recall tool");
+        let mut p = archive_parts();
+        p.tools.push(ToolDecl {
+            offer: offer(
+                "recall2",
+                archive_parts().tools.last().unwrap().offer.params.clone(),
+            ),
+            target: ToolTarget::Recall,
+        });
+        refused(p, "exactly one recall tool");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().trigger_permille = p.budget.window_stop_permille + 1;
+        refused(p, "archive trigger");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().trigger_permille = 0;
+        refused(p, "archive trigger");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().keep_recent_turns = 0;
+        refused(p, "carving floor");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().keep_recent_turns = 1001;
+        refused(p, "carving floor");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().pointer_text = Vec::new();
+        refused(p, "pointer text");
+        let mut p = archive_parts();
+        p.archive.as_mut().unwrap().pointer_text = vec![0xff];
+        refused(p, "pointer text");
+        // The recall tool's parameters are exactly archive and message.
+        for params in [
+            vec![param("archive", ParamType::Int { lo: 1, hi: 9 }, true)],
+            vec![
+                param("archive", ParamType::Int { lo: 1, hi: 9 }, false),
+                param("message", ParamType::Int { lo: 0, hi: 9 }, true),
+            ],
+            vec![
+                param("archive", ParamType::Str { max_bytes: 9 }, true),
+                param("message", ParamType::Int { lo: 0, hi: 9 }, true),
+            ],
+            vec![
+                param("archive", ParamType::Int { lo: 1, hi: 9 }, true),
+                param("messages", ParamType::Int { lo: 0, hi: 9 }, true),
+            ],
+        ] {
+            let mut p = archive_parts();
+            p.tools.last_mut().unwrap().offer.params = params;
+            refused(p, "the recall tool takes exactly two");
+        }
+    }
+
+    #[test]
+    fn a_span_round_trips_is_canonical_and_resists_damage() {
+        let messages = request().messages;
+        let bytes = encode_span(&messages).unwrap();
+        assert_eq!(&bytes[..12], b"om-loop-span");
+        let back = decode_span(&bytes).unwrap();
+        assert_eq!(back, messages);
+        assert_eq!(encode_span(&back).unwrap(), bytes);
+        hostile(&bytes, decode_span, |m| encode_span(m).unwrap());
+        assert!(message(encode_span(&[]).unwrap_err()).contains("outside 1 ..= 65536"));
+        let mut empty = bytes[..14].to_vec();
+        empty.extend_from_slice(&0u32.to_le_bytes());
+        assert!(message(decode_span(&empty).unwrap_err()).contains("holds no message"));
+        let too_long = vec![Message::User(vec![b'x'; MAX_MESSAGE_BYTES + 1])];
+        assert!(encode_span(&too_long).is_err());
     }
 
     #[test]
@@ -3381,6 +3810,10 @@ mod tests {
                     role: NoticeRole::TimeUp,
                     text: b"u".to_vec(),
                 },
+                Message::Notice {
+                    role: NoticeRole::Archived(3),
+                    text: b"a".to_vec(),
+                },
             ],
             tools: vec![offer(
                 "remote",
@@ -3693,6 +4126,11 @@ mod tests {
                 output_len: 12,
             }));
         }
+        out.push(record(Disposition::Recalled {
+            span: d(8),
+            message: 4,
+        }));
+        out.push(record(Disposition::Refused(CallRefusal::NoSuchArchive)));
         out
     }
 
@@ -3744,6 +4182,14 @@ mod tests {
                 args: d(6),
             }),
             entry(EntryKind::Turn(turn())),
+            entry(EntryKind::Archive {
+                turn: 4,
+                index: 2,
+                span: d(7),
+                span_len: 300,
+                messages: 9,
+                pinned: d(8),
+            }),
         ];
         for point in [
             InputPoint::TurnStart,
@@ -3907,6 +4353,40 @@ mod tests {
                 e.contains("a call that reached an executor names none"),
                 "{e}"
             );
+        }
+    }
+
+    #[test]
+    fn an_archive_entry_with_a_zero_turn_index_or_count_is_refused() {
+        let base = EntryKind::Archive {
+            turn: 4,
+            index: 2,
+            span: d(7),
+            span_len: 300,
+            messages: 9,
+            pinned: d(8),
+        };
+        for (field, needle) in [
+            ("turn", "names turn 0"),
+            ("index", "names archive 0"),
+            ("messages", "moves no message"),
+        ] {
+            let mut kind = base.clone();
+            if let EntryKind::Archive {
+                turn,
+                index,
+                messages,
+                ..
+            } = &mut kind
+            {
+                match field {
+                    "turn" => *turn = 0,
+                    "index" => *index = 0,
+                    _ => *messages = 0,
+                }
+            }
+            let e = message(LoopEntryBody::decode(&entry(kind).encode(), 0).unwrap_err());
+            assert!(e.contains(needle), "{field}: {e}");
         }
     }
 
