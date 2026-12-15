@@ -224,10 +224,17 @@ impl fmt::Display for Accelerator {
 // parity receipt is recorded under (rule AI-S2 in om-intel).
 // ---------------------------------------------------------------------------
 
-/// An architecture identifier as the platform states it, or `cpu:<isa>` for
-/// the CPU reference oracle. Printable ASCII letters, digits and `_ . : -`,
-/// 1 to 63 bytes (the C record holds 64 with its NUL). Never derived from a
-/// display name.
+/// An architecture identifier as the platform states it, or
+/// `cpu:<os>-<isa>` for the CPU reference oracle. Printable ASCII letters,
+/// digits and `_ . : -`, 1 to 63 bytes (the C record holds 64 with its NUL).
+/// Never derived from a display name.
+///
+/// The `cpu:` prefix is reserved for [`ArchId::cpu`]: a device-reported
+/// string that starts with it is refused, so a device can never claim the
+/// oracle's receipts. The oracle's key keeps the operating system (certifier
+/// fix, SV-1 audit): its float32 output differs between platforms (the R-001
+/// and R-003 traces have different digests), so a receipt read on macOS arm64
+/// does not certify Linux arm64.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ArchId(String);
 
@@ -236,19 +243,23 @@ impl ArchId {
 
     pub fn new(text: &str) -> Result<Self, OmError> {
         let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-');
-        if text.is_empty() || text.len() > Self::MAX_BYTES || !text.chars().all(ok) {
+        if text.is_empty()
+            || text.len() > Self::MAX_BYTES
+            || !text.chars().all(ok)
+            || text.starts_with("cpu:")
+        {
             return Err(OmError::Refused(format!(
                 "arch_id: not an architecture identifier (got={text:?}; want 1 to {} bytes of \
-                 ASCII letters, digits and _ . : -)",
+                 ASCII letters, digits and _ . : -, not starting with the oracle's cpu:)",
                 Self::MAX_BYTES
             )));
         }
         Ok(ArchId(text.to_owned()))
     }
 
-    /// The CPU reference oracle's key: `cpu:<isa>`.
-    pub fn cpu(arch: Arch) -> Self {
-        ArchId(format!("cpu:{}", arch.name()))
+    /// The CPU reference oracle's key: `cpu:<os>-<isa>`.
+    pub fn cpu(os: Os, arch: Arch) -> Self {
+        ArchId(format!("cpu:{}-{}", os.name(), arch.name()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -493,12 +504,22 @@ mod tests {
 
     #[test]
     fn an_arch_id_is_validated_and_the_cpu_key_is_named_by_isa() {
-        assert_eq!(ArchId::new("applegpu_g13s").unwrap().as_str(), "applegpu_g13s");
+        assert_eq!(
+            ArchId::new("applegpu_g13s").unwrap().as_str(),
+            "applegpu_g13s"
+        );
         assert_eq!(ArchId::new("sm_90a").unwrap().as_str(), "sm_90a");
-        assert_eq!(ArchId::cpu(Arch::Arm64).as_str(), "cpu:arm64");
-        for bad in ["", "Apple M1", "a/b", &"x".repeat(64)] {
+        assert_eq!(
+            ArchId::cpu(Os::Macos, Arch::Arm64).as_str(),
+            "cpu:macos-arm64"
+        );
+        // A device cannot name itself the oracle.
+        for bad in ["", "Apple M1", "a/b", &"x".repeat(64), "cpu:macos-arm64"] {
             let e = ArchId::new(bad).unwrap_err().to_string();
-            assert!(e.starts_with("arch_id: not an architecture identifier"), "{e}");
+            assert!(
+                e.starts_with("arch_id: not an architecture identifier"),
+                "{e}"
+            );
         }
     }
 
@@ -547,9 +568,9 @@ mod tests {
     fn a_cert_key_prints_as_backend_at_arch() {
         let k = CertKey {
             backend: Backend::Reference,
-            arch_id: ArchId::cpu(Arch::X86_64),
+            arch_id: ArchId::cpu(Os::Linux, Arch::X86_64),
         };
-        assert_eq!(k.to_string(), "reference@cpu:x86_64");
+        assert_eq!(k.to_string(), "reference@cpu:linux-x86_64");
     }
 
     #[test]

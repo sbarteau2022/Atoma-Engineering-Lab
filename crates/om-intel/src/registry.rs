@@ -10,8 +10,8 @@
 
 use om_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
 use om_ir::substrate::{AcceleratorArch, Arch, ArchId, Backend, CertKey, Os, Substrate};
-use om_ir::OmError;
 use om_ir::HoleId;
+use om_ir::OmError;
 use std::fmt;
 
 /// Operating system and CPU architecture: the key certification is recorded
@@ -220,32 +220,33 @@ pub const REGISTRY: &[KernelSet] = &[KernelSet {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchReceipt {
     pub set: KernelSetId,
-    /// The arch id as `ArchId` prints it.
+    /// The arch id as `ArchId` prints it (`cpu:<os>-<isa>` for the oracle).
     pub arch_id: &'static str,
     /// The §9 ledger row.
     pub row: &'static str,
 }
 
 /// Every receipt under rule AI-S2. The reference oracle's two rows are its
-/// AI-S1 receipts re-keyed by CPU ISA: R-001 was read on Linux x86_64 and
-/// R-003 on macOS arm64, and the oracle is CPU code with no device path.
+/// AI-S1 receipts under the oracle key: R-001 was read on Linux x86_64 and
+/// R-003 on macOS arm64. The key keeps the operating system because the
+/// oracle's float32 traces differ by platform (see `ArchId`).
 pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
     ArchReceipt {
         set: KernelSetId::ReferenceOracle,
-        arch_id: "cpu:x86_64",
+        arch_id: "cpu:linux-x86_64",
         row: "R-001",
     },
     ArchReceipt {
         set: KernelSetId::ReferenceOracle,
-        arch_id: "cpu:arm64",
+        arch_id: "cpu:macos-arm64",
         row: "R-003",
     },
 ];
 
 /// Rule AI-S2: the certification key of `backend` on this machine.
 ///
-/// The reference oracle runs on the CPU, so its key is `cpu:<isa>` from the
-/// substrate record. A device backend (MLX) is keyed by the accelerator's
+/// The reference oracle runs on the CPU, so its key is `cpu:<os>-<isa>` from
+/// the substrate record. A device backend (MLX) is keyed by the accelerator's
 /// own architecture string; a probe that was not run, a platform that
 /// reported no device, or a device that stated no arch id gives no key, and
 /// the refusal says which.
@@ -255,7 +256,7 @@ pub fn cert_key(
     arch: &Result<Option<AcceleratorArch>, OmError>,
 ) -> Result<CertKey, OmError> {
     let arch_id = match backend {
-        Backend::Reference => ArchId::cpu(substrate.arch),
+        Backend::Reference => ArchId::cpu(substrate.os, substrate.arch),
         Backend::Mlx => match arch {
             Err(e) => return Err(e.clone()),
             Ok(None) => {
@@ -318,9 +319,9 @@ mod arch_key_tests {
     use om_ir::substrate::{AcceleratorKind, Backends};
     use om_ir::HoleId;
 
-    fn machine(arch: Arch) -> Substrate {
+    fn machine(os: Os, arch: Arch) -> Substrate {
         Substrate {
-            os: Os::Macos,
+            os,
             arch,
             logical_cores: 8,
             perf_cores: Some(4),
@@ -346,19 +347,39 @@ mod arch_key_tests {
 
     #[test]
     fn every_arch_receipt_names_a_registered_set_and_a_valid_id() {
+        let oracle_keys: Vec<ArchId> = [Os::Linux, Os::Macos]
+            .iter()
+            .flat_map(|os| [Arch::X86_64, Arch::Arm64].map(|a| ArchId::cpu(*os, a)))
+            .collect();
         for r in ARCH_RECEIPTS {
             assert!(REGISTRY.iter().any(|s| s.id == r.set), "{r:?}");
-            assert_eq!(ArchId::new(r.arch_id).unwrap().as_str(), r.arch_id);
+            if r.arch_id.starts_with("cpu:") {
+                assert!(oracle_keys.iter().any(|k| k.as_str() == r.arch_id), "{r:?}");
+            } else {
+                assert_eq!(ArchId::new(r.arch_id).unwrap().as_str(), r.arch_id);
+            }
         }
     }
 
     #[test]
     fn the_reference_oracle_is_keyed_by_cpu_isa_and_keeps_its_rows() {
         let oracle = &REGISTRY[0];
-        for (arch, row) in [(Arch::X86_64, "R-001"), (Arch::Arm64, "R-003")] {
-            let key = cert_key(Backend::Reference, &machine(arch), &metal(None)).unwrap();
-            assert_eq!(key.arch_id, ArchId::cpu(arch));
+        for (os, arch, row) in [
+            (Os::Linux, Arch::X86_64, "R-001"),
+            (Os::Macos, Arch::Arm64, "R-003"),
+        ] {
+            let key = cert_key(Backend::Reference, &machine(os, arch), &metal(None)).unwrap();
+            assert_eq!(key.arch_id, ArchId::cpu(os, arch));
             assert_eq!(oracle.arch_receipt(&key), Ok(row));
+        }
+        // Certifier (SV-1 audit): the same ISA on another OS, and the other
+        // way round, are not certified by either row. Each key is the same
+        // length as a certified one, so a receipt lookup that compared
+        // anything less than the whole string would pass them.
+        for (os, arch) in [(Os::Linux, Arch::Arm64), (Os::Macos, Arch::X86_64)] {
+            let key = cert_key(Backend::Reference, &machine(os, arch), &metal(None)).unwrap();
+            let e = oracle.arch_receipt(&key).unwrap_err().to_string();
+            assert!(e.contains("no parity receipt for reference@cpu:"), "{e}");
         }
     }
 
@@ -367,15 +388,19 @@ mod arch_key_tests {
         let oracle = &REGISTRY[0];
         let key = CertKey {
             backend: Backend::Reference,
-            arch_id: ArchId::new("cpu:riscv64").unwrap(),
+            arch_id: ArchId::cpu(Os::Linux, Arch::Arm64),
         };
         assert_eq!(
             oracle.arch_receipt(&key).unwrap_err().to_string(),
-            "kernel set reference-oracle: no parity receipt for reference@cpu:riscv64 \
-             (receipts: reference@cpu:x86_64 R-001, reference@cpu:arm64 R-003)"
+            "kernel set reference-oracle: no parity receipt for reference@cpu:linux-arm64 \
+             (receipts: reference@cpu:linux-x86_64 R-001, reference@cpu:macos-arm64 R-003)"
         );
-        let mlx = cert_key(Backend::Mlx, &machine(Arch::Arm64), &metal(Some("applegpu_g13s")))
-            .unwrap();
+        let mlx = cert_key(
+            Backend::Mlx,
+            &machine(Os::Macos, Arch::Arm64),
+            &metal(Some("applegpu_g13s")),
+        )
+        .unwrap();
         assert_eq!(mlx.to_string(), "mlx@applegpu_g13s");
         assert_eq!(
             oracle.arch_receipt(&mlx).unwrap_err().to_string(),
@@ -386,17 +411,21 @@ mod arch_key_tests {
 
     #[test]
     fn a_device_backend_without_an_arch_id_gives_no_key() {
-        let m = machine(Arch::Arm64);
+        let m = machine(Os::Macos, Arch::Arm64);
         assert_eq!(
             cert_key(Backend::Mlx, &m, &Err(OmError::hole(HoleId::Accel01))),
             Err(OmError::hole(HoleId::Accel01))
         );
         assert_eq!(
-            cert_key(Backend::Mlx, &m, &Ok(None)).unwrap_err().to_string(),
+            cert_key(Backend::Mlx, &m, &Ok(None))
+                .unwrap_err()
+                .to_string(),
             "cert_key: backend mlx runs on the accelerator and the platform reported no device"
         );
         assert_eq!(
-            cert_key(Backend::Mlx, &m, &metal(None)).unwrap_err().to_string(),
+            cert_key(Backend::Mlx, &m, &metal(None))
+                .unwrap_err()
+                .to_string(),
             "cert_key: backend mlx needs the accelerator's arch id and the metal device did not \
              report one (Metal reports it from macOS 14)"
         );

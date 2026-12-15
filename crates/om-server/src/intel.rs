@@ -922,12 +922,20 @@ mod tests {
         let arch = om_engine_sys::describe_accelerator_arch();
         let text = arch_report(&machine, &arch);
         println!("{text}");
-        let key = format!("reference@cpu:{}", machine.arch.name());
+        let key = format!(
+            "reference@cpu:{}-{}",
+            machine.os.name(),
+            machine.arch.name()
+        );
         assert!(text.contains(&key), "{text}");
         assert!(text.contains("reference-oracle  receipt R-00"), "{text}");
         #[cfg(not(target_os = "macos"))]
         assert!(text.contains(&format!("not read: {}", OmError::hole(HoleId::Accel01))));
-        assert_eq!(arch_report(&machine, &arch), text, "a function of the record");
+        assert_eq!(
+            arch_report(&machine, &arch),
+            text,
+            "a function of the record"
+        );
     }
 
     #[test]

@@ -119,7 +119,7 @@ impl RuleId {
     pub const fn statement(self) -> &'static str {
         match self {
             RuleId::S1 => "The substrate class is the operating system and CPU architecture the probe read; kernel certification is keyed by it.",
-            RuleId::S2 => "The certification key is (backend, arch id): the accelerator's own architecture string for a device backend, cpu:<isa> for the reference oracle; a key with no parity receipt is refused naming it, and a device that reports no arch id gives no key.",
+            RuleId::S2 => "The certification key is (backend, arch id): the accelerator's own architecture string for a device backend, cpu:<os>-<isa> for the reference oracle (its float output differs by platform, so the operating system stays in its key); a key with no parity receipt is refused naming it, and a device that reports no arch id gives no key.",
             RuleId::A1 => "The attention style is the set of mixers the layers use (global attention, sliding attention, gated-delta, Mamba2) and whether any feed-forward is a sparse MoE.",
             RuleId::K1 => "A kernel set is eligible when its backend is compiled in, it accepts every layer and feed-forward kind in the model, every attention layer states its query heads, attention scale and position scheme, and it holds a parity receipt for this substrate class.",
             RuleId::K2 => "Verifying may use the oracle. Serving needs a throughput-class set; with none eligible the answer is hole H-KERNEL-01, never the oracle.",

@@ -315,8 +315,31 @@ pub fn describe_accelerator() -> Result<Option<Accelerator>, OmError> {
 }
 
 fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmError> {
+    // Certifier (SV-1 audit): a record the probe filled in a way the header
+    // does not allow is refused with its values, never read past.
+    if raw.known & !ACCEL_ARCH_KNOWN_ID != 0 {
+        return Err(OmError::Refused(format!(
+            "accelerator_arch: the probe set a known bit this crate does not know (known={:#x})",
+            raw.known
+        )));
+    }
     let kind = match raw.kind {
-        0 => return Ok(None),
+        0 => {
+            let empty = raw.known == 0
+                && raw.families_asked == 0
+                && raw.families == 0
+                && raw.features_probed == 0
+                && raw.features == 0
+                && raw.arch_id.is_empty()
+                && raw.note.is_empty();
+            if !empty {
+                return Err(OmError::Refused(format!(
+                    "accelerator_arch: the probe said no device and filled the record anyway \
+                     ({raw:?})"
+                )));
+            }
+            return Ok(None);
+        }
         1 => AcceleratorKind::Metal,
         other => {
             return Err(OmError::Refused(format!(
@@ -563,9 +586,41 @@ mod tests {
             ..unread_id.clone()
         };
         assert_eq!(
-            typed_accel_arch(&good).unwrap().unwrap().arch_id.unwrap().as_str(),
+            typed_accel_arch(&good)
+                .unwrap()
+                .unwrap()
+                .arch_id
+                .unwrap()
+                .as_str(),
             "applegpu_g13s"
         );
+        let unknown_bit = RawAccelArch {
+            known: 2,
+            ..unread_id.clone()
+        };
+        assert_eq!(
+            typed_accel_arch(&unknown_bit).unwrap_err().to_string(),
+            "accelerator_arch: the probe set a known bit this crate does not know (known=0x2)"
+        );
+        let filled_no_device = RawAccelArch {
+            families_asked: 1,
+            ..none.clone()
+        };
+        assert!(typed_accel_arch(&filled_no_device)
+            .unwrap_err()
+            .to_string()
+            .starts_with(
+                "accelerator_arch: the probe said no device and filled the record anyway"
+            ));
+        let device_claims_oracle = RawAccelArch {
+            known: ACCEL_ARCH_KNOWN_ID,
+            arch_id: "cpu:macos-arm64".into(),
+            ..unread_id.clone()
+        };
+        assert!(typed_accel_arch(&device_claims_oracle)
+            .unwrap_err()
+            .to_string()
+            .starts_with("arch_id: not an architecture identifier (got=\"cpu:macos-arm64\""));
         let unknown = RawAccelArch { kind: 9, ..none };
         assert_eq!(
             typed_accel_arch(&unknown).unwrap_err().to_string(),
