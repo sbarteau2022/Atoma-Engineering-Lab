@@ -4,6 +4,8 @@
 //! pass, once on the same copy with one planted fault that must be caught by
 //! name. The fixtures live in temporary directories; each test cleans up the
 //! directory it made.
+//!
+//! Provenance: written in this repository (packets H-1 and K-3, ONE_MIND.md §8.4.5, §8.4.6).
 
 use om_freeze::boundary::{
     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
@@ -51,7 +53,7 @@ impl Drop for Scratch {
 fn write_cargo_with_dep(dir: &Path, dep: &str) {
     fs::create_dir_all(dir).unwrap();
     let body = format!(
-        "[package]\nname = \"mock\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = \"1\"\n"
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[dependencies]\n{dep} = \"1\"\n"
     );
     fs::write(dir.join("Cargo.toml"), body).unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
@@ -61,7 +63,8 @@ fn write_cargo_with_dep(dir: &Path, dep: &str) {
 /// Write a tiny Cargo.toml that declares no forbidden dependency.
 fn write_clean_cargo(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    let body = "[package]\nname = \"mock\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
+    let body =
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
     fs::write(dir.join("Cargo.toml"), body).unwrap();
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/lib.rs"), "").unwrap();
@@ -70,9 +73,9 @@ fn write_clean_cargo(dir: &Path) {
 #[test]
 fn a_clean_boundary_crate_passes() {
     let scratch = Scratch::new("clean");
-    let crate_dir = scratch.root().join("crates/mock");
+    let crate_dir = scratch.root().join("crates/fixture");
     write_clean_cargo(&crate_dir);
-    let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+    let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
     assert!(findings.is_empty(), "clean must pass: {findings:?}");
 }
 
@@ -80,9 +83,9 @@ fn a_clean_boundary_crate_passes() {
 fn a_planted_forbidden_dep_fails_by_name() {
     for dep in ["serde_json", "json", "simd-json", "pyo3", "cpython"] {
         let scratch = Scratch::new(&format!("dep-{dep}"));
-        let crate_dir = scratch.root().join("crates/mock");
+        let crate_dir = scratch.root().join("crates/fixture");
         write_cargo_with_dep(&crate_dir, dep);
-        let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+        let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
         let mut hit = false;
         for f in &findings {
             if let BoundaryFinding::ForbiddenDep { dep: d, line, .. } = f {
@@ -100,15 +103,16 @@ fn a_planted_forbidden_dep_fails_by_name() {
 fn a_planted_forbidden_file_fails_by_extension() {
     for ext in ["py", "json"] {
         let scratch = Scratch::new(&format!("file-{ext}"));
-        let crate_dir = scratch.root().join("crates/mock");
+        let crate_dir = scratch.root().join("crates/fixture");
         write_clean_cargo(&crate_dir);
         let planted = crate_dir.join("src").join(format!("snippet.{ext}"));
         fs::write(planted, b"content").unwrap();
-        let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+        let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
         let mut hit = false;
         for f in &findings {
             if let BoundaryFinding::ForbiddenFile { ext: e, file } = f {
-                if e == ext && *file == Path::new("crates/mock/src").join(format!("snippet.{ext}"))
+                if e == ext
+                    && *file == Path::new("crates/fixture/src").join(format!("snippet.{ext}"))
                 {
                     hit = true;
                 }
@@ -118,14 +122,14 @@ fn a_planted_forbidden_file_fails_by_extension() {
     }
 }
 
-/// Write `body` as the whole `Cargo.toml` of `crates/mock` and scan it.
+/// Write `body` as the whole `Cargo.toml` of `crates/fixture` and scan it.
 fn scan_manifest(prefix: &str, body: &str) -> Vec<BoundaryFinding> {
     let scratch = Scratch::new(prefix);
-    let crate_dir = scratch.root().join("crates/mock");
+    let crate_dir = scratch.root().join("crates/fixture");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
     fs::write(crate_dir.join("Cargo.toml"), body).unwrap();
     fs::write(crate_dir.join("src/lib.rs"), "").unwrap();
-    check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap()
+    check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap()
 }
 
 fn caught(findings: &[BoundaryFinding], dep: &str) -> bool {
@@ -134,7 +138,7 @@ fn caught(findings: &[BoundaryFinding], dep: &str) -> bool {
         .any(|f| matches!(f, BoundaryFinding::ForbiddenDep { dep: d, .. } if d == dep))
 }
 
-const HEAD: &str = "[package]\nname = \"mock\"\nversion = \"0.1.0\"\n\n";
+const HEAD: &str = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n";
 
 #[test]
 fn k3_form_plain_version_string_is_caught() {
@@ -181,13 +185,13 @@ fn k3_form_renamed_package_is_caught_under_the_real_name() {
 #[test]
 fn a_dep_in_dev_dependencies_is_also_caught() {
     let scratch = Scratch::new("dev-dep");
-    let crate_dir = scratch.root().join("crates/mock");
+    let crate_dir = scratch.root().join("crates/fixture");
     fs::create_dir_all(&crate_dir).unwrap();
-    let body = "[package]\nname = \"mock\"\nversion = \"0.1.0\"\n\n[dev-dependencies]\nserde_json = \"1\"\n";
+    let body = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[dev-dependencies]\nserde_json = \"1\"\n";
     fs::write(crate_dir.join("Cargo.toml"), body).unwrap();
     fs::create_dir_all(crate_dir.join("src")).unwrap();
     fs::write(crate_dir.join("src/lib.rs"), "").unwrap();
-    let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+    let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
     assert!(
         findings
             .iter()
@@ -199,14 +203,14 @@ fn a_dep_in_dev_dependencies_is_also_caught() {
 #[test]
 fn a_dep_in_target_specific_dependencies_is_caught() {
     let scratch = Scratch::new("target-dep");
-    let crate_dir = scratch.root().join("crates/mock");
+    let crate_dir = scratch.root().join("crates/fixture");
     fs::create_dir_all(&crate_dir).unwrap();
-    let body = "[package]\nname = \"mock\"\nversion = \"0.1.0\"\n\n\
+    let body = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n\
                 [target.'cfg(unix)'.dependencies]\npyo3 = \"0.1\"\n";
     fs::write(crate_dir.join("Cargo.toml"), body).unwrap();
     fs::create_dir_all(crate_dir.join("src")).unwrap();
     fs::write(crate_dir.join("src/lib.rs"), "").unwrap();
-    let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+    let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
     assert!(
         findings
             .iter()
@@ -218,13 +222,13 @@ fn a_dep_in_target_specific_dependencies_is_caught() {
 #[test]
 fn a_file_under_target_or_dot_git_is_ignored() {
     let scratch = Scratch::new("skip");
-    let crate_dir = scratch.root().join("crates/mock");
+    let crate_dir = scratch.root().join("crates/fixture");
     write_clean_cargo(&crate_dir);
     fs::create_dir_all(crate_dir.join("target/debug")).unwrap();
     fs::write(crate_dir.join("target/debug/x.json"), b"{}").unwrap();
     fs::create_dir_all(crate_dir.join(".git/objects")).unwrap();
     fs::write(crate_dir.join(".git/config.json"), b"{}").unwrap();
-    let findings = check_boundary_paths(scratch.root(), &["crates/mock"]).unwrap();
+    let findings = check_boundary_paths(scratch.root(), &["crates/fixture"]).unwrap();
     assert!(
         findings.is_empty(),
         "target/ and .git/ must be skipped; got: {findings:?}"

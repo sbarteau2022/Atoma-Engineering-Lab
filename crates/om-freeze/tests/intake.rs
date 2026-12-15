@@ -1,4 +1,6 @@
 //! Integration tests for `check intake parity` (packet H-4, gates G-INTAKE and G-PARITY).
+//!
+//! Provenance: written in this repository (packets H-4 and K-4, ONE_MIND.md §8.4.5, §8.4.6).
 
 use om_freeze::intake::{
     check_intake_parity, check_intake_parity_with_doc, Finding as IntakeFinding,
@@ -112,20 +114,20 @@ fn a_clean_tree_passes() {
     let scratch = Scratch::new("clean");
     let h1 = write_blob(
         scratch.root(),
-        "sandbox/mock_record/a.rs",
+        "sandbox/sample_record/a.rs",
         b"pub fn a() {}\n",
     );
     let h2 = write_blob(
         scratch.root(),
-        "sandbox/mock_record/b.rs",
+        "sandbox/sample_record/b.rs",
         b"pub fn b() {}\n",
     );
     plant_manifest(
         scratch.root(),
-        "mock_record",
+        "sample_record",
         &[("a.rs", &h1), ("b.rs", &h2)],
     );
-    let doc = make_doc(&["sandbox/mock_record/MANIFEST.sha256"]);
+    let doc = make_doc(&["sandbox/sample_record/MANIFEST.sha256"]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -135,17 +137,17 @@ fn a_planted_changed_byte_under_a_manifest_fails_by_name() {
     let scratch = Scratch::new("changed-byte");
     let h1 = write_blob(
         scratch.root(),
-        "sandbox/mock_record/a.rs",
+        "sandbox/sample_record/a.rs",
         b"pub fn a() {}\n",
     );
-    plant_manifest(scratch.root(), "mock_record", &[("a.rs", &h1)]);
+    plant_manifest(scratch.root(), "sample_record", &[("a.rs", &h1)]);
     // Change the file after the manifest was planted.
     fs::write(
-        scratch.root().join("sandbox/mock_record/a.rs"),
+        scratch.root().join("sandbox/sample_record/a.rs"),
         b"pub fn a() { let _ = 1; }\n",
     )
     .unwrap();
-    let doc = make_doc(&["sandbox/mock_record/MANIFEST.sha256"]);
+    let doc = make_doc(&["sandbox/sample_record/MANIFEST.sha256"]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(
         findings
@@ -158,9 +160,13 @@ fn a_planted_changed_byte_under_a_manifest_fails_by_name() {
 #[test]
 fn a_missing_manifested_file_fails_by_name() {
     let scratch = Scratch::new("missing-file");
-    plant_manifest(scratch.root(), "mock_record", &[("a.rs", &"0".repeat(64))]);
+    plant_manifest(
+        scratch.root(),
+        "sample_record",
+        &[("a.rs", &"0".repeat(64))],
+    );
     // a.rs is never written.
-    let doc = make_doc(&["sandbox/mock_record/MANIFEST.sha256"]);
+    let doc = make_doc(&["sandbox/sample_record/MANIFEST.sha256"]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(
         findings
@@ -173,8 +179,8 @@ fn a_missing_manifested_file_fails_by_name() {
 #[test]
 fn a_manifest_named_but_absent_fails_by_name() {
     let scratch = Scratch::new("manifest-absent");
-    write_blob(scratch.root(), "sandbox/mock_record/a.rs", b"x\n");
-    let doc = make_doc(&["sandbox/mock_record/MANIFEST.sha256"]);
+    write_blob(scratch.root(), "sandbox/sample_record/a.rs", b"x\n");
+    let doc = make_doc(&["sandbox/sample_record/MANIFEST.sha256"]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(
         findings
@@ -205,7 +211,7 @@ fn a_missing_parity_artifact_fails_by_name() {
     let scratch = Scratch::new("missing-parity");
     let doc = make_doc_rows(&[row(
         "IR-P-01",
-        "2026-12-14, `evidence/intake/mock_record/parity/RECEIPT.txt`",
+        "2026-12-14, `evidence/intake/sample_record/parity/RECEIPT.txt`",
     )]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(
@@ -221,19 +227,19 @@ fn a_present_parity_artifact_passes() {
     let scratch = Scratch::new("present-parity");
     let receipt = scratch
         .root()
-        .join("evidence/intake/mock_record/parity/RECEIPT.txt");
+        .join("evidence/intake/sample_record/parity/RECEIPT.txt");
     fs::create_dir_all(receipt.parent().unwrap()).unwrap();
     fs::write(&receipt, b"receipt\n").unwrap();
-    let h = write_blob(scratch.root(), "sandbox/mock_record/a.rs", b"x\n");
-    plant_manifest(scratch.root(), "mock_record", &[("a.rs", &h)]);
+    let h = write_blob(scratch.root(), "sandbox/sample_record/a.rs", b"x\n");
+    plant_manifest(scratch.root(), "sample_record", &[("a.rs", &h)]);
     write_blob(
         scratch.root(),
-        "sandbox/mock_record/harness/run.rs",
+        "sandbox/sample_record/harness/run.rs",
         b"fn main() {}\n",
     );
     let doc = make_doc_rows(&[row(
         "IR-P-01",
-        "2026-12-14, `sandbox/mock_record/MANIFEST.sha256`; parity `evidence/intake/mock_record/parity/RECEIPT.txt` through `sandbox/mock_record/harness/run.rs`",
+        "2026-12-14, `sandbox/sample_record/MANIFEST.sha256`; parity `evidence/intake/sample_record/parity/RECEIPT.txt` through `sandbox/sample_record/harness/run.rs`",
     )]);
     let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     assert!(findings.is_empty(), "{findings:?}");

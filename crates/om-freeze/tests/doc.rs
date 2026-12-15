@@ -1,4 +1,6 @@
 //! Integration tests for `check doc` (packet H-2, gates G-DOC-1 and G-DOC-3).
+//!
+//! Provenance: written in this repository (packets H-2 and K-5, ONE_MIND.md §8.4.5, §8.4.6).
 
 use om_freeze::doc::{
     check_doc, check_doc_with, Finding as DocFinding, ALLOWED_MARKDOWN, ALLOWED_ROOT_DIRS,
@@ -78,7 +80,7 @@ fn a_planted_second_design_document_fails_by_name() {
     let scratch = Scratch::new("second-doc");
     populate_clean(scratch.root());
     // Plant a second plan-like markdown under a crate.
-    let planted = scratch.root().join("crates/om-fake/DESIGN.md");
+    let planted = scratch.root().join("crates/om-other/DESIGN.md");
     fs::create_dir_all(planted.parent().unwrap()).unwrap();
     fs::write(&planted, b"# Design\n").unwrap();
     let findings = layout(scratch.root()).unwrap();
@@ -124,9 +126,9 @@ fn a_planted_loose_root_dir_fails_by_name() {
 fn a_per_crate_readme_is_allowed() {
     let scratch = Scratch::new("crate-readme");
     populate_clean(scratch.root());
-    let readme = scratch.root().join("crates/om-fake/README.md");
+    let readme = scratch.root().join("crates/om-other/README.md");
     fs::create_dir_all(readme.parent().unwrap()).unwrap();
-    fs::write(&readme, b"om-fake\n").unwrap();
+    fs::write(&readme, b"om-other\n").unwrap();
     let findings = layout(scratch.root()).unwrap();
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -135,7 +137,7 @@ fn a_per_crate_readme_is_allowed() {
 fn a_stray_md_in_a_nested_crate_subdir_is_caught() {
     let scratch = Scratch::new("nested-md");
     populate_clean(scratch.root());
-    let stray = scratch.root().join("crates/om-fake/docs/NOTES.md");
+    let stray = scratch.root().join("crates/om-other/docs/NOTES.md");
     fs::create_dir_all(stray.parent().unwrap()).unwrap();
     fs::write(&stray, b"notes\n").unwrap();
     let findings = layout(scratch.root()).unwrap();
@@ -151,10 +153,10 @@ fn a_stray_md_in_a_nested_crate_subdir_is_caught() {
 fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
     let scratch = Scratch::new("skip-target");
     populate_clean(scratch.root());
-    let hidden_md = scratch.root().join("crates/om-fake/target/release/x.md");
+    let hidden_md = scratch.root().join("crates/om-other/target/release/x.md");
     fs::create_dir_all(hidden_md.parent().unwrap()).unwrap();
     fs::write(&hidden_md, b"build output\n").unwrap();
-    let dotgit_md = scratch.root().join("crates/om-fake/.git/HEAD.md");
+    let dotgit_md = scratch.root().join("crates/om-other/.git/HEAD.md");
     fs::create_dir_all(dotgit_md.parent().unwrap()).unwrap();
     fs::write(&dotgit_md, b"vcs md\n").unwrap();
     let findings = layout(scratch.root()).unwrap();

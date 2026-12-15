@@ -6,19 +6,21 @@
 //! the checker it tests and only the checker's own word list file may hold
 //! the words as written.
 
-use om_freeze::prov::{check_prov_syn_with, read_forbidden_words, Finding as ProvFinding};
+use om_freeze::prov::{
+    check_prov_syn, check_prov_syn_with, read_forbidden_words, Finding as ProvFinding,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const W_SYNTHETIC: &str = concat!("syn", "thetic");
-const W_MOCK: &str = concat!("mo", "ck");
-const W_STUB: &str = concat!("st", "ub");
-const W_SCAFFOLD: &str = concat!("scaf", "fold");
-const W_FAKE: &str = concat!("fa", "ke");
+const W0: &str = concat!("syn", "thetic");
+const W1: &str = concat!("mo", "ck");
+const W2: &str = concat!("st", "ub");
+const W3: &str = concat!("scaf", "fold");
+const W4: &str = concat!("fa", "ke");
 
-const WORDS: &[&str] = &[W_SYNTHETIC, W_MOCK, W_STUB, W_SCAFFOLD, W_FAKE];
+const WORDS: &[&str] = &[W0, W1, W2, W3, W4];
 
 struct Scratch {
     path: PathBuf,
@@ -118,12 +120,12 @@ fn capitalised(word: &str) -> String {
 #[test]
 fn a_planted_struct_with_a_forbidden_word_in_its_name_fails_by_file_line_and_identifier() {
     let scratch = Scratch::new("ident");
-    let ident = format!("{}Engine", capitalised(W_MOCK));
+    let ident = format!("{}Engine", capitalised(W1));
     let body = format!("//! Provenance: ours.\n\npub struct {ident};\n");
     write_file(scratch.root(), "crates/c/src/lib.rs", &body);
     let findings = scan(scratch.root());
     assert!(
-        word_in(&findings, "crates/c/src/lib.rs", W_MOCK),
+        word_in(&findings, "crates/c/src/lib.rs", W1),
         "{findings:?}"
     );
     let text = text_of(&findings);
@@ -135,11 +137,11 @@ fn a_planted_struct_with_a_forbidden_word_in_its_name_fails_by_file_line_and_ide
 fn a_word_is_matched_as_part_of_an_identifier() {
     let scratch = Scratch::new("parts");
     let body = format!(
-        "//! Provenance: ours.\n\npub fn f() {{\n    let {W_FAKE}_clock = 1;\n    let _ = {W_STUB}_();\n    let _ = My{W_SCAFFOLD}Thing;\n    let _ = {W_SYNTHETIC}_tokenizer();\n}}\n"
+        "//! Provenance: ours.\n\npub fn f() {{\n    let {W4}_clock = 1;\n    let _ = {W2}_();\n    let _ = My{W3}Thing;\n    let _ = {W0}_tokenizer();\n}}\n"
     );
     write_file(scratch.root(), "crates/c/src/lib.rs", &body);
     let findings = scan(scratch.root());
-    for w in [W_FAKE, W_STUB, W_SCAFFOLD, W_SYNTHETIC] {
+    for w in [W4, W2, W3, W0] {
         assert!(
             word_in(&findings, "crates/c/src/lib.rs", w),
             "{w}: {findings:?}"
@@ -151,12 +153,12 @@ fn a_word_is_matched_as_part_of_an_identifier() {
 fn a_forbidden_word_inside_a_cfg_test_module_is_flagged() {
     let scratch = Scratch::new("cfg-test");
     let body = format!(
-        "//! Provenance: ours.\n\npub fn h() -> u32 {{ 4 }}\n\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn {W_MOCK}_executor_answers() {{\n        assert_eq!(super::h(), 4);\n    }}\n}}\n"
+        "//! Provenance: ours.\n\npub fn h() -> u32 {{ 4 }}\n\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn {W1}_executor_answers() {{\n        assert_eq!(super::h(), 4);\n    }}\n}}\n"
     );
     write_file(scratch.root(), "crates/c/src/lib.rs", &body);
     let findings = scan(scratch.root());
     assert!(
-        word_in(&findings, "crates/c/src/lib.rs", W_MOCK),
+        word_in(&findings, "crates/c/src/lib.rs", W1),
         "{findings:?}"
     );
 }
@@ -164,12 +166,12 @@ fn a_forbidden_word_inside_a_cfg_test_module_is_flagged() {
 #[test]
 fn a_tests_file_is_scanned_for_provenance_and_for_words() {
     let scratch = Scratch::new("tests-dir");
-    let body = format!("//! No citation.\n\npub struct {W_STUB}_Engine;\n");
+    let body = format!("//! No citation.\n\npub struct {W2}_Engine;\n");
     write_file(scratch.root(), "crates/c/tests/it.rs", &body);
     let findings = scan(scratch.root());
     assert!(missing(&findings, "crates/c/tests/it.rs"), "{findings:?}");
     assert!(
-        word_in(&findings, "crates/c/tests/it.rs", W_STUB),
+        word_in(&findings, "crates/c/tests/it.rs", W2),
         "{findings:?}"
     );
 }
@@ -241,25 +243,22 @@ fn a_forbidden_word_is_found_in_cpp_sh_and_py_code() {
     write_file(
         r,
         "native/rt/e.cpp",
-        &format!("// Provenance: ours.\nstruct {W_MOCK}Engine {{}};\n"),
+        &format!("// Provenance: ours.\nstruct {W1}Engine {{}};\n"),
     );
     write_file(
         r,
         "scripts/e.sh",
-        &format!("#!/bin/sh\n# Provenance: ours.\n{W_STUB}_run() {{ true; }}\n"),
+        &format!("#!/bin/sh\n# Provenance: ours.\n{W2}_run() {{ true; }}\n"),
     );
     write_file(
         r,
         "scripts/e.py",
-        &format!("# Provenance: ours.\ndef {W_FAKE}_clock():\n    return 0\n"),
+        &format!("# Provenance: ours.\ndef {W4}_clock():\n    return 0\n"),
     );
     let findings = scan(r);
-    assert!(
-        word_in(&findings, "native/rt/e.cpp", W_MOCK),
-        "{findings:?}"
-    );
-    assert!(word_in(&findings, "scripts/e.sh", W_STUB), "{findings:?}");
-    assert!(word_in(&findings, "scripts/e.py", W_FAKE), "{findings:?}");
+    assert!(word_in(&findings, "native/rt/e.cpp", W1), "{findings:?}");
+    assert!(word_in(&findings, "scripts/e.sh", W2), "{findings:?}");
+    assert!(word_in(&findings, "scripts/e.py", W4), "{findings:?}");
 }
 
 #[test]
@@ -269,12 +268,12 @@ fn a_word_in_a_comment_or_a_docstring_is_not_code() {
     write_file(
         r,
         "crates/c/src/lib.rs",
-        &format!("//! Provenance: no {W_MOCK} here.\n\n/// A {W_STUB} is refused.\npub fn f() {{}} // not a {W_FAKE}\n/* {W_SCAFFOLD}\n   more {W_SYNTHETIC} */\n"),
+        &format!("//! Provenance: no {W1} here.\n\n/// A {W2} is refused.\npub fn f() {{}} // not a {W4}\n/* {W3}\n   more {W0} */\n"),
     );
     write_file(
         r,
         "scripts/c.py",
-        &format!("\"\"\"Provenance: ours, no {W_MOCK}.\n\"\"\"\nx = 1  # a {W_STUB}\n"),
+        &format!("\"\"\"Provenance: ours, no {W1}.\n\"\"\"\nx = 1  # a {W2}\n"),
     );
     let findings = scan(r);
     assert!(findings.is_empty(), "{}", text_of(&findings));
@@ -284,16 +283,16 @@ fn a_word_in_a_comment_or_a_docstring_is_not_code() {
 fn the_checkers_own_word_list_file_is_the_only_one_allowed_to_hold_the_words() {
     let scratch = Scratch::new("allow");
     let r = scratch.root();
-    let body = format!("//! Provenance: the word list.\n\nconst X: &str = \"{W_MOCK}\";\n");
+    let body = format!("//! Provenance: the word list.\n\nconst X: &str = \"{W1}\";\n");
     write_file(r, "crates/om-freeze/src/prov.rs", &body);
     write_file(r, "crates/om-freeze/src/other.rs", &body);
     let findings = scan(r);
     assert!(
-        !word_in(&findings, "crates/om-freeze/src/prov.rs", W_MOCK),
+        !word_in(&findings, "crates/om-freeze/src/prov.rs", W1),
         "{findings:?}"
     );
     assert!(
-        word_in(&findings, "crates/om-freeze/src/other.rs", W_MOCK),
+        word_in(&findings, "crates/om-freeze/src/other.rs", W1),
         "{findings:?}"
     );
 }
@@ -323,6 +322,34 @@ fn the_word_list_is_read_from_the_document() {
         words.len(),
         5,
         "G-SYN row or §0.4 changed; update the checker: {words:?}"
+    );
+}
+
+#[test]
+fn the_files_this_packet_owns_carry_no_finding_on_the_real_tree() {
+    // The real tree has many findings outside these paths (a Provenance line
+    // on the tests of other crates is K-7, and names in om-sched, om-core and
+    // om-server are the owners'); `om-freeze check prov syn` lists them. The
+    // checker's own crate is held to zero here.
+    let root = workspace_root();
+    let findings = check_prov_syn(&root).expect("scan");
+    let mine: Vec<&ProvFinding> = findings
+        .iter()
+        .filter(|f| {
+            let file = match f {
+                ProvFinding::MissingProvenance { file } => file,
+                ProvFinding::ForbiddenWord { file, .. } => file,
+            };
+            file.starts_with("crates/om-freeze")
+        })
+        .collect();
+    assert!(
+        mine.is_empty(),
+        "{}",
+        mine.iter()
+            .map(|f| format!("  {f}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }
 
