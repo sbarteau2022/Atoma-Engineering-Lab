@@ -1223,6 +1223,7 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 | G-PARITY | Every closed I8 cell points to a parity receipt whose criterion was committed before the run | tier of the row |
 | G-DOC-2 | Every frozen preregistration block hashes to its recorded value | T-M1 |
 | G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists | T-M1 |
+| G-CLAIM | Every sentence in §9.1's claims table names a row of §9 that exists, whose label begins MEASURED, with the machine tier §9 records | T-M1 |
 | G-HOLE | The set of `OmError::Hole` ids in code equals the set in §8.6 | T-M1 |
 | G-BND-1 | No crate inside the boundary depends on `serde_json` or any Python binding; no `.py` file under `crates/` or `native/`; no `String`-typed id or op in `om-ir` | T-M1 |
 | G-BND-2 | ts-rs output is regenerated and identical to the committed `bindings/` | T-M1 |
@@ -2427,6 +2428,15 @@ Append only. Only **MEASURED** rows count as results of this system.
 | R-023 | 2026-12-15 | K-10 first reading: order-0 entropy of the packed weight codes of Qwen3.5-0.8B (the 187 uint32 tensors of the language model, 751,894,528 codes; digests match the PR-MLX-2 checkpoints). 8-bit: 7.674 bits per code, floor 721,254,868 B of 751,894,528 B stored (95.93%, a 4.1% saving). 4-bit: 3.695 bits per code, floor 347,288,864 B of 375,947,264 B (92.38%, 7.6%). One table per tensor changes the floor by under 0.01 point. Not measured: a coder conditioned on neighbours or group, the 507 float tensors (47,990,976 B), the vision tower, K/V pages. **The published 2x to 10x (LIT-A-SPEC-39) does not hold for these checkpoints at order 0.** | MEASURED | T-M1 (Apple M1 8 GB; mlx 0.32.5, mlx-lm 0.32.2) | `cff9bfd` | `evidence/m1/bytes/` (`SHA256SUMS`; totals recomputed from the per-tensor histograms by the certifier) | `evidence/m1/bytes/weight_entropy.py` (command in `README.txt`) |
 
 Inherited results that shaped the design are listed in §4 and §10 and are not results of this system.
+
+### 9.1 Claims table (packet R-1, 2026-12-15)
+
+Every sentence that an abstract, release note or the project website may say is a row here. Each row names the row of §9 that supplies its number, with the machine tier §9 records. `om-freeze check claims` (gate G-CLAIM, §5.1) fails when a row names a row id that does not exist in §9, a row whose label does not begin `MEASURED`, or a tier that differs from the one §9 records. A sentence with no row is deleted or reworded as a hypothesis; it does not enter this table.
+
+The table is initially empty. Later packets (wave 7 R-2, R-4) add rows as abstracts and release notes are written.
+
+| Claim | Row | Tier |
+|---|---|---|
 
 ---
 
