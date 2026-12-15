@@ -610,18 +610,24 @@ fn ledger_replay(
 
 /// Eager oracle, lazy oracle, and how many records [`Hold::sweep`] drops.
 /// The amplitude is a pinned vector double, quantized with the same rounding
-/// as `om_fixed::from_f64`.
+/// as `om_fixed::from_f64`. Any refusal from [`Hold::new`], [`Record::new`],
+/// or [`Hold::insert`] is returned by name instead of becoming `"0"`.
 fn hold_q_tail(rho: f64, theta: f64, amplitude: f64, steps: u64) -> String {
-    let Ok(mut hold) = Hold::new(rho, theta) else {
-        return "refused".into();
+    let mut hold = match Hold::new(rho, theta) {
+        Ok(hold) => hold,
+        Err(refusal) => return format!("refused {refusal}"),
     };
+    let record = match Record::new(Fingerprint([9u8; 32]), amplitude, PredictorVersion(1), 0) {
+        Ok(record) => record,
+        Err(refusal) => return format!("refused {refusal}"),
+    };
+    if let Err(refusal) = hold.insert(record) {
+        return format!("refused {refusal}");
+    }
     let q = q32_of(amplitude);
     let eager = hold.leak_eager(q, steps);
     let lazy = hold.leak_lazy(q, steps);
-    let swept = Record::new(Fingerprint([9u8; 32]), amplitude, PredictorVersion(1), 0)
-        .ok()
-        .and_then(|record| hold.insert(record).ok().map(|()| hold.sweep(steps)))
-        .unwrap_or(0);
+    let swept = hold.sweep(steps);
     format!("{:016x} {:016x} {swept}", eager.0, lazy.0)
 }
 
@@ -1182,5 +1188,20 @@ mod tests {
         assert!(lines
             .iter()
             .any(|line| { line.starts_with("LED ") && line.ends_with(&bits(ledger.amplitude())) }));
+    }
+
+    #[test]
+    fn hold_q_tail_reports_a_refusal_as_a_refusal() {
+        let bad_hold = hold_q_tail(1.0, 0.01, 1.0, 10);
+        assert!(bad_hold.starts_with("refused "), "{bad_hold}");
+        assert!(bad_hold.contains("leak"), "{bad_hold}");
+
+        let bad_record = hold_q_tail(0.05, 0.01, -1.0, 10);
+        assert!(bad_record.starts_with("refused "), "{bad_record}");
+        assert!(bad_record.contains("amplitude"), "{bad_record}");
+
+        let overflow = hold_q_tail(0.05, 0.01, 5_000_000_000.0, 10);
+        assert!(overflow.starts_with("refused "), "{overflow}");
+        assert!(overflow.contains("overflow"), "{overflow}");
     }
 }
