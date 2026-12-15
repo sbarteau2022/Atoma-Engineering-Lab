@@ -1192,6 +1192,7 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 | G-PARITY | Every closed I8 cell points to a parity receipt whose criterion was committed before the run | tier of the row |
 | G-DOC-2 | Every frozen preregistration block hashes to its recorded value | T-M1 |
 | G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists | T-M1 |
+| G-CLAIM | Every sentence in §9.1's claims table names a row of §9 that exists, whose label begins MEASURED, with the machine tier §9 records | T-M1 |
 | G-HOLE | The set of `OmError::Hole` ids in code equals the set in §8.6 | T-M1 |
 | G-BND-1 | No crate inside the boundary depends on `serde_json` or any Python binding; no `.py` file under `crates/` or `native/`; no `String`-typed id or op in `om-ir` | T-M1 |
 | G-BND-2 | ts-rs output is regenerated and identical to the committed `bindings/` | T-M1 |
@@ -2380,6 +2381,15 @@ Append only. Only **MEASURED** rows count as results of this system.
 | R-022 | 2026-12-15 | PR-MLX-2 (frozen), MLX model executor against a float32 pass, Qwen3.5-0.8B 8-bit and 4-bit, both reads (gather-sdpa, paged-decode), 297 compared positions per checkpoint, taken once. **FAIL.** 8-bit fails gate 1 (mean error) at one position: case `new-a`, decode position 16, a near tie, mean 0.03500 against its bound 0.02988 (1.17 times; the smallest bound of the 297); gates 2 to 6 pass, gate 7 bit-identical to solo. 4-bit passes every gate. Every chosen token and top-ten check holds at all 594 positions. By the kill rule the executor is not linked into `om-server`; next is a diagnosis of that position against the two half-precision reference arms, then an executor fix and a full rerun under the same bytes (changing a bound is a new preregistration). | MEASURED | T-M1 (Apple M1 8 GB, AC power, no thermal warning) | `f26ac00` | `evidence/m1/mlx2/run/` (`SHA256SUMS`; raw logits on the M1, hashes committed) | `evidence/m1/mlx2/run/run.sh`, then `scripts/verify/pr_mlx2.py` |
 
 Inherited results that shaped the design are listed in §4 and §10 and are not results of this system.
+
+### 9.1 Claims table (packet R-1, 2026-12-15)
+
+Every sentence that an abstract, release note or the project website may say is a row here. Each row names the row of §9 that supplies its number, with the machine tier §9 records. `om-freeze check claims` (gate G-CLAIM, §5.1) fails when a row names a row id that does not exist in §9, a row whose label does not begin `MEASURED`, or a tier that differs from the one §9 records. A sentence with no row is deleted or reworded as a hypothesis; it does not enter this table.
+
+The table is initially empty. Later packets (wave 7 R-2, R-4) add rows as abstracts and release notes are written.
+
+| Claim | Row | Tier |
+|---|---|---|
 
 ---
 
