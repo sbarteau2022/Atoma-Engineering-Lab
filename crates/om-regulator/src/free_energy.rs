@@ -18,6 +18,7 @@
 //! are the caller's measurements; this crate cannot tell a measured figure
 //! from an invented one.
 
+use crate::select::{self, Candidate, Request, SelectRefusal};
 use om_ir::regulator::{FreeEnergyTerms, OptionTerms, PlanCost, Weights};
 use om_ir::OmError;
 
@@ -62,6 +63,11 @@ pub fn terms_of(w: &Weights, cost: &PlanCost) -> Result<FreeEnergyTerms, OmError
 
 /// The admissible option with the least F. Ties break to the lowest index.
 /// `None` when no option is admissible.
+///
+/// This is what `Regulator::decide` calls. Its options carry no cost bound,
+/// information gain or quality, so it keeps the lowest index and every
+/// receipt already recorded verifies unchanged; [`argmin_bounded`] is the
+/// tie-break of §3.7.7 for a caller that holds those bounds.
 pub fn argmin(terms: &[OptionTerms]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, t) in terms.iter().enumerate() {
@@ -74,4 +80,41 @@ pub fn argmin(terms: &[OptionTerms]) -> Option<usize> {
         }
     }
     best
+}
+
+/// The least-F choice with the bounded selector as its tie-break (ONE_MIND.md
+/// §3.7.7, packet J-7). `candidates[i]` holds the caller's bounds of option
+/// `i`. An option is admissible when the throttle admits it
+/// (`terms[i].admissible`) and the selector's filters do; among the
+/// admissible options with the least F total, the least
+/// `(cost, -information_gain, -quality_lower_bound, id)` is chosen. Returns
+/// the option's index.
+///
+/// Refuses a count mismatch, every range break of [`select::validate`], and
+/// an empty admissible set. Integer comparison only.
+pub fn argmin_bounded(
+    terms: &[OptionTerms],
+    request: &Request,
+    candidates: &[Candidate],
+) -> Result<usize, SelectRefusal> {
+    if terms.len() != candidates.len() {
+        return Err(SelectRefusal::CountMismatch {
+            options: terms.len(),
+            candidates: candidates.len(),
+        });
+    }
+    select::validate(request, candidates)?;
+    let ok = |i: usize| terms[i].admissible && select::admissible(request, &candidates[i]);
+    let least_f = (0..terms.len())
+        .filter(|&i| ok(i))
+        .map(|i| terms[i].terms.total)
+        .min();
+    let throttled = terms.iter().filter(|t| !t.admissible).count();
+    let Some(least_f) = least_f else {
+        return Err(select::empty(request, candidates, throttled));
+    };
+    // The option that gave `least_f` is eligible, so the `None` arm is not
+    // reached; it stays the typed empty-set refusal rather than a panic.
+    select::least_by_key(candidates, |i| ok(i) && terms[i].terms.total == least_f)?
+        .ok_or_else(|| select::empty(request, candidates, throttled))
 }
