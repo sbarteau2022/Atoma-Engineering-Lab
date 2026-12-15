@@ -2473,6 +2473,33 @@ Owner, 2026-12-15: "i need batches to assigns so we can stop expanding and start
 
 **Next, once S-1 passes** (written above, assigned then, not now): S-2; then S-3, S-8, S-9, S-10 and A-1 together; A-3; U-1 to U-4; M-2 and M-8; S-6 with B-8.
 
+### 8.4.11 The batches after V1 to V3 (2026-12-15)
+
+Owner, 2026-12-15 23:05Z: "Identify the next set of batches". Same rule as §8.4.10: no new scope, every packet below is already written in §8.4.7 to §8.4.9, and the rules of §8.4.7 ("How to work the week without the certifier") apply unchanged. A packet is listed here only when everything it depends on is merged or is in V1 to V3.
+
+**State at writing.** V1 is submitted whole (PR #48, in audit). V2 has V2-5 submitted (PR #47); V2-1 to V2-4 are not yet submitted. V3 is running on the M1; K-11 and J-2 wait for a quiet machine. The P8-05 run of V1 read K-CODE as undetermined because only 1 of the 10 pinned repositories was a git checkout on the machine that ran it (`evidence/mem3/graphs/NOT-RUN.txt` on `submit/v1-batch`). All ten are public or reachable GitHub repositories at pinned commits, so the cloud can read them.
+
+**Batch V4: cloud, ready now.**
+
+| # | Packet | Why now | Depends on |
+|---|---|---|---|
+| V4-1 | M-1 on K-CODE: P8-05 re-run in the cloud with all ten pins checked out at the commits the frozen block names (shallow fetch of each pinned commit; a pin that cannot be fetched is named, not skipped). Raw lines, receipt and ledger row as P8-05 wrote them. | turns "K-CODE undetermined, 1 of 10" into the block's verdict on the code graph | V1 merged |
+| V4-2 | M-9 curvature signature on the K-CODE graphs, only if V4-1 gives a verdict the block lets a geometry be fitted on; otherwise recorded as not run with the reason | the owner's mixed-curvature bet is tested before any geometry is built | V4-1 |
+| V4-3 | PH-3 skills and the frontier loop (`om-frontier`), stage approvals given by test | next step of the harness migration; independent of the served model | PH-2 (in V1) |
+| V4-4 | Certifier, not an agent: audit V2 as it lands and freeze PR-DECOUPLE-1 from V2-2 (its author may not freeze it) | V3-6, V5-2 and V5-3 wait on T-2 and on that freeze | V2-1, V2-2 submitted |
+
+**Batch V5: the M1, after V3, one job at a time.**
+
+| # | Packet | Why now | Depends on |
+|---|---|---|---|
+| V5-1 | SV-6 unified-memory rules for 8 GB (usable memory from working set and free memory, residency set, wired limit, commit probe before serving, cap on live Metal buffers) | every M1 sitting after this one runs under it | SV-1 (merged, M1 run in V3) |
+| V5-2 | T-4 the Metal kernel for D-2 with `om-torus` as its oracle | part 1 of the end state on the machine | T-2 (V2-1) |
+| V5-3 | T-6 stage (a) if V3-6 could not run in V3 | the kill line of §3.7.10 | PR-DECOUPLE-1 frozen |
+| V5-4 | T-5 PR-ARCH-1 (TPPE against RoPE) at the size the M1 allows | geometry of pages and atoms decided by measurement | T-2 |
+| V5-5 | P8-04 K-MIND edges, retried once the owner's stored mind is on local disk and its database is running (V3 found an iCloud placeholder and no database on port 8000); then M-1 on K-MIND | the second graph of PR-MEM-3 | owner: data on disk |
+
+**Batch W: everything the served model unlocks, assigned the day S-1 passes.** The owner's PR-MLX-3 choice is the only gate. In order: S-2; then S-3, S-8, S-9, S-10 and A-1 together; then S-4, A-3, M-2, M-8 and U-1; then A-4, A-5, M-3, U-2 and U-3. Nothing in W is started before S-1 passes, so V4 and V5 are the work until then.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
