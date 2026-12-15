@@ -68,4 +68,11 @@ Readings:
 Noted, not changed: om-sched orig_prompt_len ... unwrap_or(0) is a silent
 default; owed to a later refactor under fail-loud.
 
-RE-TIMED ON THE M1 WITH THE FIX: see the end of this file.
+RE-TIMED ON THE M1 WITH THE FIX (evidence/m1/v1-audit/retime/, fix e6cfd09 against
+main c7d5699, same parity program and inputs as digest-cost/, 3 alternating
+rounds): main 21.281 ms, fix 21.213 ms a step, fix/main 0.997, same tokens in
+every round. Native suites with MLX 15 passed; om-engine-sys 26 passed. The
+slowdown is gone with the check off. Not re-timed: the check switched on
+(before the fix it cost 222.6 ms a step); audit and replay runs that turn it
+on pay that until it is made cheaper (hash only written pages, or sample).
+Verdict: CERTIFIED with the certifier fixes above.
