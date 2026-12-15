@@ -1,0 +1,36 @@
+R15 review: V2-5, U-1 gate text PR-VERIFY-M-1 (PR #47, submit/v2-5-u1-gate @ 8eac74f)
+Certifier: engine thread, 2026-12-15. Author is not reviewer.
+
+Scope: ONE_MIND.md only (40 lines, one DRAFT prereg block). No code.
+
+Read for: semantics of the M-row verify, the accept rule, the reject arms, the
+pass and kill rules, and whether each property can be observed.
+
+Checked and holds:
+- Reject arm: D_k[k] = (id_k + 1) mod V differs from id_k, so if property 1
+  holds the first mismatch is exactly at k and k' = k; E_k = (id_0..id_k).
+- Digest windows: K_i covers [0, P+i+1), matching the k+1 positions the
+  accept rule advances.
+- Pass rule refuses failing widths by name; kill only when every M fails.
+
+Findings, fixed by the certifier in this merge:
+1. Position P was undefined. The prefix has P ids (positions 0..P-1) but row 0
+   is "the output at position P", so the input at P was unnamed (off by one
+   between solo and verify). Fixed: the prefill's own emitted id t_P is the
+   input at P in every arm; the verify pass consumes t_P, draft[0..L-1] at
+   positions P..P+L.
+2. The rejected tail named positions P+k+1 .. P+L-1 and so left out the last
+   written position P+L. Fixed: P+k+1 through P+L inclusive.
+3. Rollback was observed only through digests of live bytes, which by their
+   own definition cannot see a leaked length counter, page-table entry or
+   write outside the live window. Fixed: after each reject arm, M-k-1 solo
+   steps continue from the rolled-back state and their logits must equal
+   solo's L_{k+1}..L_{M-1} byte for byte.
+4. Scope said "if PR-MLX-2 does not pass" while R-022 has 8-bit failing gate 1
+   and the owner's PR-MLX-3 choice is open. Fixed: read under that choice.
+
+Status after merge: still DRAFT. It is frozen by someone other than its author
+when S-1 passes, before any number is read (U-1 build waits on S-1).
+
+Gates on the merge tree: om-freeze check doc ok, check holes ok, check claims
+ok, verify 5 entries ok.
