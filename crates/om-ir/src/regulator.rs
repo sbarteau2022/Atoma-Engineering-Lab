@@ -1799,6 +1799,386 @@ impl ReceiptBody {
     }
 }
 
+// --------------------------------------------------------- forward policy
+
+/// First bytes of a forward-policy encoding.
+pub const FORWARD_POLICY_MAGIC: &[u8] = b"om-forward-policy";
+/// The forward-policy encoding version this build writes and reads.
+pub const FORWARD_POLICY_VERSION: u16 = 1;
+/// The most sequences one plan may step together: the row-invariant decode
+/// limit of K-R2 ([`crate::kernel::ROW_INVARIANT_MAX_ROWS`]).
+pub const MAX_BATCH: u16 = crate::kernel::ROW_INVARIANT_MAX_ROWS as u16;
+/// The widest verify pass of one sequence: one row and [`MAX_DRAFTS`] drafts.
+pub const MAX_VERIFY_ROWS: u8 = 1 + MAX_DRAFTS;
+
+/// The lossless set of each field (ONE_MIND.md §3.6, packet S-7). A value
+/// enters only on a PROVED or MEASURED fact; where the fact is OPEN the set
+/// is the default alone. Widening one is a change to §3.6 and here together.
+pub const LOSSLESS_DRAFT: &[u32] = &[0];
+pub const LOSSLESS_WIDTH: &[u32] = &[0];
+pub const LOSSLESS_LENGTH: &[u32] = &[0];
+pub const LOSSLESS_VERIFY_ROWS: &[u32] = &[1];
+/// MEASURED: R-020, gate 9 of PR-MLX-1 (two sequences, bit-identical
+/// last-position logits to each run alone).
+pub const LOSSLESS_BATCH: &[u32] = &[1, 2];
+/// Depth is encoded as the layers cut from the full stack; 0 is full depth.
+pub const LOSSLESS_DEPTH_CUT: &[u32] = &[0];
+
+/// The fields of a [`ForwardPolicy`], in encoding order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ForwardField {
+    Draft,
+    Width,
+    Length,
+    VerifyRows,
+    Batch,
+    Depth,
+}
+
+/// How a field's lossless set is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LosslessBasis {
+    /// The set is the default alone; the default is `π₀` by definition.
+    Proved,
+    /// A measured ledger row puts the other values in.
+    Measured { row: &'static str },
+}
+
+impl ForwardField {
+    pub const ALL: &'static [ForwardField] = &[
+        ForwardField::Draft,
+        ForwardField::Width,
+        ForwardField::Length,
+        ForwardField::VerifyRows,
+        ForwardField::Batch,
+        ForwardField::Depth,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ForwardField::Draft => "draft",
+            ForwardField::Width => "width",
+            ForwardField::Length => "length",
+            ForwardField::VerifyRows => "verify_rows",
+            ForwardField::Batch => "batch",
+            ForwardField::Depth => "depth_cut",
+        }
+    }
+
+    /// The values (as `u32`; draft off is 0, on is 1) that keep the output
+    /// byte-identical to the default plan.
+    pub const fn lossless(self) -> &'static [u32] {
+        match self {
+            ForwardField::Draft => LOSSLESS_DRAFT,
+            ForwardField::Width => LOSSLESS_WIDTH,
+            ForwardField::Length => LOSSLESS_LENGTH,
+            ForwardField::VerifyRows => LOSSLESS_VERIFY_ROWS,
+            ForwardField::Batch => LOSSLESS_BATCH,
+            ForwardField::Depth => LOSSLESS_DEPTH_CUT,
+        }
+    }
+
+    pub const fn basis(self) -> LosslessBasis {
+        match self {
+            ForwardField::Batch => LosslessBasis::Measured { row: "R-020" },
+            _ => LosslessBasis::Proved,
+        }
+    }
+
+    /// The open fact that keeps every value outside the set out.
+    pub const fn hole(self) -> LosslessHole {
+        match self {
+            ForwardField::Draft | ForwardField::Length | ForwardField::VerifyRows => {
+                LosslessHole::VerifyEqualsSolo
+            }
+            ForwardField::Width => LosslessHole::LaneRowsUndefined,
+            ForwardField::Batch => LosslessHole::BatchWiderThanMeasured,
+            ForwardField::Depth => LosslessHole::LossyClassClosed,
+        }
+    }
+
+    /// The largest value the field can express at all.
+    pub const fn max(self) -> u32 {
+        match self {
+            ForwardField::Draft => 1,
+            ForwardField::Width | ForwardField::Length => MAX_DRAFTS as u32,
+            ForwardField::VerifyRows => MAX_VERIFY_ROWS as u32,
+            ForwardField::Batch => MAX_BATCH as u32,
+            ForwardField::Depth => u16::MAX as u32,
+        }
+    }
+}
+
+/// An open fact that bounds a lossless set (ONE_MIND.md §3.6, the S-7 table).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LosslessHole {
+    /// U-1 / G-INF-3: a verify pass of `1 + L` rows is not yet shown
+    /// bit-identical to solo decode on the served executor, nor a rejected
+    /// draft's rollback bitwise.
+    VerifyEqualsSolo,
+    /// A lane's rows are defined nowhere: no multi-token head in the model
+    /// facts and no lane in the step plan.
+    LaneRowsUndefined,
+    /// Batch-equals-solo is measured at two sequences only (R-020).
+    BatchWiderThanMeasured,
+    /// Q12: the lossy class `Π_ε` (skipping layers) stays closed until
+    /// PR-REG-2.
+    LossyClassClosed,
+}
+
+impl LosslessHole {
+    pub const fn code(self) -> &'static str {
+        match self {
+            LosslessHole::VerifyEqualsSolo => "U-1/G-INF-3 verify-equals-solo",
+            LosslessHole::LaneRowsUndefined => "lane-rows-undefined",
+            LosslessHole::BatchWiderThanMeasured => "R-020 batch-equals-solo at 2 only",
+            LosslessHole::LossyClassClosed => "Q12 lossy class closed",
+        }
+    }
+}
+
+/// Why a [`ForwardPolicy`] was refused. Every variant names the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForwardRefusal {
+    /// The value cannot be expressed by the field at all.
+    OutOfDomain { field: ForwardField, value: u32 },
+    /// The value is expressible but outside the lossless set; `hole` is the
+    /// open fact that keeps it out.
+    NotLossless {
+        field: ForwardField,
+        value: u32,
+        hole: LosslessHole,
+    },
+    /// The value contradicts another field (draft off with a length, or a
+    /// verify band that is not `1 + length`).
+    Inconsistent {
+        field: ForwardField,
+        value: u32,
+        with: ForwardField,
+    },
+}
+
+impl ForwardRefusal {
+    pub const fn field(self) -> ForwardField {
+        match self {
+            ForwardRefusal::OutOfDomain { field, .. }
+            | ForwardRefusal::NotLossless { field, .. }
+            | ForwardRefusal::Inconsistent { field, .. } => field,
+        }
+    }
+}
+
+impl fmt::Display for ForwardRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            ForwardRefusal::OutOfDomain { field, value } => write!(
+                f,
+                "regulator.forward: value outside the field's domain (field={}, value={value}, max={})",
+                field.name(),
+                field.max()
+            ),
+            ForwardRefusal::NotLossless { field, value, hole } => write!(
+                f,
+                "regulator.forward: value outside the lossless set (field={}, value={value}, hole={})",
+                field.name(),
+                hole.code()
+            ),
+            ForwardRefusal::Inconsistent { field, value, with } => write!(
+                f,
+                "regulator.forward: value contradicts another field (field={}, value={value}, with={})",
+                field.name(),
+                with.name()
+            ),
+        }
+    }
+}
+
+impl From<ForwardRefusal> for OmError {
+    fn from(r: ForwardRefusal) -> OmError {
+        OmError::Refused(r.to_string())
+    }
+}
+
+/// What the regulator may set in the forward pass (ONE_MIND.md §3.6, S-7).
+/// Plain data, no behaviour. Every value that can be built is in the
+/// lossless set of each field, so G-REG-5 holds for any choice among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForwardPolicy {
+    draft: bool,
+    width: u8,
+    length: u8,
+    verify_rows: u8,
+    batch: u16,
+    depth_cut: u16,
+}
+
+impl ForwardPolicy {
+    /// The default plan `π₀`: no draft, solo verify band, one sequence, full
+    /// depth.
+    pub const DEFAULT: ForwardPolicy = ForwardPolicy {
+        draft: false,
+        width: 0,
+        length: 0,
+        verify_rows: 1,
+        batch: 1,
+        depth_cut: 0,
+    };
+
+    /// Checks each field's domain, then its lossless set, then the
+    /// consistency rules, in field order; the first broken rule is returned.
+    pub fn new(
+        draft: bool,
+        width: u8,
+        length: u8,
+        verify_rows: u8,
+        batch: u16,
+        depth_cut: u16,
+    ) -> Result<ForwardPolicy, ForwardRefusal> {
+        let values = [
+            (ForwardField::Draft, u32::from(draft)),
+            (ForwardField::Width, u32::from(width)),
+            (ForwardField::Length, u32::from(length)),
+            (ForwardField::VerifyRows, u32::from(verify_rows)),
+            (ForwardField::Batch, u32::from(batch)),
+            (ForwardField::Depth, u32::from(depth_cut)),
+        ];
+        for (field, value) in values {
+            let floor = match field {
+                ForwardField::VerifyRows | ForwardField::Batch => 1,
+                _ => 0,
+            };
+            if value < floor || value > field.max() {
+                return Err(ForwardRefusal::OutOfDomain { field, value });
+            }
+            if !field.lossless().contains(&value) {
+                return Err(ForwardRefusal::NotLossless {
+                    field,
+                    value,
+                    hole: field.hole(),
+                });
+            }
+        }
+        forward_consistent(draft, width, length, verify_rows)?;
+        Ok(ForwardPolicy {
+            draft,
+            width,
+            length,
+            verify_rows,
+            batch,
+            depth_cut,
+        })
+    }
+
+    pub fn draft(&self) -> bool {
+        self.draft
+    }
+    pub fn width(&self) -> u8 {
+        self.width
+    }
+    pub fn length(&self) -> u8 {
+        self.length
+    }
+    pub fn verify_rows(&self) -> u8 {
+        self.verify_rows
+    }
+    pub fn batch(&self) -> u16 {
+        self.batch
+    }
+    pub fn depth_cut(&self) -> u16 {
+        self.depth_cut
+    }
+
+    /// The canonical encoding:
+    ///
+    /// ```text
+    /// forward = "om-forward-policy" (17 bytes)  version:u16 (=1)
+    ///           draft:u8 (0x01 off | 0x02 on)  width:u8  length:u8
+    ///           verify_rows:u8  batch:u16  depth_cut:u16
+    /// ```
+    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(FORWARD_POLICY_MAGIC);
+        p16(s, FORWARD_POLICY_VERSION);
+        p8(s, if self.draft { 0x02 } else { 0x01 });
+        p8(s, self.width);
+        p8(s, self.length);
+        p8(s, self.verify_rows);
+        p16(s, self.batch);
+        p16(s, self.depth_cut);
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// Reads a record back through [`ForwardPolicy::new`]. `base` is the
+    /// offset of `bytes[0]` in the stream that holds it.
+    pub fn decode(bytes: &[u8], base: usize) -> Result<ForwardPolicy, OmError> {
+        let mut r = Reader::new(bytes, base);
+        r.header(
+            FORWARD_POLICY_MAGIC,
+            FORWARD_POLICY_VERSION,
+            "forward policy",
+        )?;
+        let at = r.at();
+        let draft = match r.u8("draft")? {
+            0x01 => false,
+            0x02 => true,
+            tag => return Err(r.unknown_tag("draft", at, tag)),
+        };
+        let width = r.u8("width")?;
+        let length = r.u8("length")?;
+        let verify_rows = r.u8("verify_rows")?;
+        let batch = r.u16("batch")?;
+        let depth_cut = r.u16("depth_cut")?;
+        r.finish("forward policy")?;
+        ForwardPolicy::new(draft, width, length, verify_rows, batch, depth_cut)
+            .map_err(|e| r.wrap(at, e.into()))
+    }
+}
+
+/// The rules across fields: draft off has no width and no length, draft on
+/// has a length, and one sequence's verify band is `1 + length`. Checked
+/// after the lossless sets; today those sets make it unreachable, and it
+/// holds the moment a set widens.
+fn forward_consistent(
+    draft: bool,
+    width: u8,
+    length: u8,
+    verify_rows: u8,
+) -> Result<(), ForwardRefusal> {
+    if !draft && length != 0 {
+        return Err(ForwardRefusal::Inconsistent {
+            field: ForwardField::Length,
+            value: u32::from(length),
+            with: ForwardField::Draft,
+        });
+    }
+    if !draft && width != 0 {
+        return Err(ForwardRefusal::Inconsistent {
+            field: ForwardField::Width,
+            value: u32::from(width),
+            with: ForwardField::Draft,
+        });
+    }
+    if draft && length == 0 {
+        return Err(ForwardRefusal::Inconsistent {
+            field: ForwardField::Length,
+            value: 0,
+            with: ForwardField::Draft,
+        });
+    }
+    if u32::from(verify_rows) != 1 + u32::from(length) {
+        return Err(ForwardRefusal::Inconsistent {
+            field: ForwardField::VerifyRows,
+            value: u32::from(verify_rows),
+            with: ForwardField::Length,
+        });
+    }
+    Ok(())
+}
+
 // -------------------------------------------------------------------- read
 
 struct Reader<'a> {
@@ -2736,5 +3116,248 @@ mod tests {
         let bytes = all_bodies()[0].encode();
         let text = message(ReceiptBody::decode(&bytes[..10], 100).unwrap_err());
         assert!(text.contains("offset=100"), "{text}");
+    }
+
+    // ------------------------------------------------- forward policy (S-7)
+
+    /// A policy with one field set to `value` and the rest at the default.
+    fn forward_with(field: ForwardField, value: u32) -> Result<ForwardPolicy, ForwardRefusal> {
+        let p = ForwardPolicy::DEFAULT;
+        let (mut dr, mut w, mut l, mut v, mut b, mut c) = (
+            p.draft(),
+            p.width(),
+            p.length(),
+            p.verify_rows(),
+            p.batch(),
+            p.depth_cut(),
+        );
+        match field {
+            ForwardField::Draft => dr = value != 0,
+            ForwardField::Width => w = value as u8,
+            ForwardField::Length => l = value as u8,
+            ForwardField::VerifyRows => v = value as u8,
+            ForwardField::Batch => b = value as u16,
+            ForwardField::Depth => c = value as u16,
+        }
+        ForwardPolicy::new(dr, w, l, v, b, c)
+    }
+
+    #[test]
+    fn forward_default_is_in_every_lossless_set_and_builds() {
+        let p = ForwardPolicy::DEFAULT;
+        assert_eq!(
+            ForwardPolicy::new(false, 0, 0, 1, 1, 0).unwrap(),
+            p,
+            "the default is pi_0"
+        );
+        let vals = [
+            u32::from(p.draft()),
+            u32::from(p.width()),
+            u32::from(p.length()),
+            u32::from(p.verify_rows()),
+            u32::from(p.batch()),
+            u32::from(p.depth_cut()),
+        ];
+        for (f, v) in ForwardField::ALL.iter().zip(vals) {
+            assert!(f.lossless().contains(&v), "{f:?}");
+            assert!(!f.lossless().is_empty());
+        }
+    }
+
+    #[test]
+    fn forward_every_lossless_value_builds_alone() {
+        for &f in ForwardField::ALL {
+            for &v in f.lossless() {
+                assert!(forward_with(f, v).is_ok(), "{f:?}={v}");
+            }
+        }
+    }
+
+    #[test]
+    fn forward_every_value_outside_each_lossless_set_is_refused_naming_field_and_hole() {
+        for &f in ForwardField::ALL {
+            let floor = u32::from(matches!(f, ForwardField::VerifyRows | ForwardField::Batch));
+            // Every expressible value of the small fields, and a sample of depth.
+            let top = f.max().min(64);
+            for v in floor..=top {
+                if f.lossless().contains(&v) {
+                    continue;
+                }
+                let e = forward_with(f, v).unwrap_err();
+                assert_eq!(
+                    e,
+                    ForwardRefusal::NotLossless {
+                        field: f,
+                        value: v,
+                        hole: f.hole()
+                    },
+                    "{f:?}={v}"
+                );
+                let text = OmError::from(e).to_string();
+                assert!(text.contains(&format!("field={}", f.name())), "{text}");
+                assert!(text.contains(f.hole().code()), "{text}");
+            }
+        }
+        let e = forward_with(ForwardField::Depth, u32::from(u16::MAX)).unwrap_err();
+        assert_eq!(e.field(), ForwardField::Depth);
+    }
+
+    #[test]
+    fn forward_named_holes_and_bases() {
+        assert_eq!(ForwardField::Draft.hole(), LosslessHole::VerifyEqualsSolo);
+        assert_eq!(ForwardField::Length.hole(), LosslessHole::VerifyEqualsSolo);
+        assert_eq!(
+            ForwardField::VerifyRows.hole(),
+            LosslessHole::VerifyEqualsSolo
+        );
+        assert_eq!(ForwardField::Width.hole(), LosslessHole::LaneRowsUndefined);
+        assert_eq!(
+            ForwardField::Batch.hole(),
+            LosslessHole::BatchWiderThanMeasured
+        );
+        assert_eq!(ForwardField::Depth.hole(), LosslessHole::LossyClassClosed);
+        assert_eq!(
+            ForwardField::Batch.basis(),
+            LosslessBasis::Measured { row: "R-020" }
+        );
+        assert_eq!(LOSSLESS_BATCH, &[1, 2]);
+        for &f in ForwardField::ALL {
+            if f != ForwardField::Batch {
+                assert_eq!(f.basis(), LosslessBasis::Proved);
+                assert_eq!(
+                    f.lossless().len(),
+                    1,
+                    "an OPEN fact leaves the default alone"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn forward_out_of_domain_values_are_refused() {
+        assert_eq!(
+            forward_with(ForwardField::Batch, 0).unwrap_err(),
+            ForwardRefusal::OutOfDomain {
+                field: ForwardField::Batch,
+                value: 0
+            }
+        );
+        assert_eq!(
+            forward_with(ForwardField::Batch, 33).unwrap_err(),
+            ForwardRefusal::OutOfDomain {
+                field: ForwardField::Batch,
+                value: 33
+            }
+        );
+        assert_eq!(
+            forward_with(ForwardField::VerifyRows, 0)
+                .unwrap_err()
+                .field(),
+            ForwardField::VerifyRows
+        );
+        assert_eq!(
+            forward_with(ForwardField::Length, 17).unwrap_err(),
+            ForwardRefusal::OutOfDomain {
+                field: ForwardField::Length,
+                value: 17
+            }
+        );
+        assert_eq!(
+            forward_with(ForwardField::Width, 200).unwrap_err().field(),
+            ForwardField::Width
+        );
+    }
+
+    #[test]
+    fn forward_batch_two_builds_and_round_trips() {
+        let p = ForwardPolicy::new(false, 0, 0, 1, 2, 0).unwrap();
+        assert_eq!(p.batch(), 2);
+        let b = p.encode();
+        assert_eq!(ForwardPolicy::decode(&b, 0).unwrap(), p);
+        assert_eq!(ForwardPolicy::decode(&b, 0).unwrap().encode(), b);
+    }
+
+    #[test]
+    fn forward_encoding_is_canonical() {
+        let b = ForwardPolicy::DEFAULT.encode();
+        let mut want = b"om-forward-policy".to_vec();
+        want.extend_from_slice(&[1, 0, 0x01, 0, 0, 1, 1, 0, 0, 0]);
+        assert_eq!(b, want);
+        assert_eq!(
+            ForwardPolicy::decode(&b, 0).unwrap(),
+            ForwardPolicy::DEFAULT
+        );
+    }
+
+    #[test]
+    fn forward_decode_refuses_out_of_set_bytes_and_bad_framing() {
+        let good = ForwardPolicy::DEFAULT.encode();
+        let n = FORWARD_POLICY_MAGIC.len() + 2;
+        // draft on, length 1, verify 2: outside the lossless sets.
+        let mut on = good.clone();
+        on[n] = 0x02;
+        on[n + 2] = 1;
+        on[n + 3] = 2;
+        let t = message(ForwardPolicy::decode(&on, 0).unwrap_err());
+        assert!(t.contains("field=draft") && t.contains("U-1"), "{t}");
+        // batch 3.
+        let mut b3 = good.clone();
+        b3[n + 4] = 3;
+        let t = message(ForwardPolicy::decode(&b3, 0).unwrap_err());
+        assert!(t.contains("field=batch") && t.contains("R-020"), "{t}");
+        // depth cut 1.
+        let mut d1 = good.clone();
+        d1[n + 6] = 1;
+        let t = message(ForwardPolicy::decode(&d1, 0).unwrap_err());
+        assert!(t.contains("field=depth_cut") && t.contains("Q12"), "{t}");
+        // draft tag 0 is never used.
+        let mut z = good.clone();
+        z[n] = 0;
+        assert!(message(ForwardPolicy::decode(&z, 0).unwrap_err()).contains("unknown draft tag"));
+        // truncated, trailing, wrong version, wrong magic.
+        assert!(ForwardPolicy::decode(&good[..good.len() - 1], 0).is_err());
+        let mut long = good.clone();
+        long.push(0);
+        assert!(ForwardPolicy::decode(&long, 0).is_err());
+        let mut v2 = good.clone();
+        v2[n - 2] = 2;
+        assert!(ForwardPolicy::decode(&v2, 0).is_err());
+        assert!(ForwardPolicy::decode(&Policy::encode(&policy()), 0).is_err());
+    }
+
+    #[test]
+    fn forward_inconsistent_fields_are_refused() {
+        assert!(forward_consistent(false, 0, 0, 1).is_ok());
+        assert!(forward_consistent(true, 0, 3, 4).is_ok());
+        let e = forward_consistent(false, 0, 2, 3).unwrap_err();
+        assert_eq!(
+            e,
+            ForwardRefusal::Inconsistent {
+                field: ForwardField::Length,
+                value: 2,
+                with: ForwardField::Draft
+            }
+        );
+        let e = forward_consistent(false, 1, 0, 1).unwrap_err();
+        assert_eq!(e.field(), ForwardField::Width);
+        let e = forward_consistent(true, 0, 0, 1).unwrap_err();
+        assert_eq!(
+            e,
+            ForwardRefusal::Inconsistent {
+                field: ForwardField::Length,
+                value: 0,
+                with: ForwardField::Draft
+            }
+        );
+        let e = forward_consistent(true, 0, 2, 2).unwrap_err();
+        assert_eq!(
+            e,
+            ForwardRefusal::Inconsistent {
+                field: ForwardField::VerifyRows,
+                value: 2,
+                with: ForwardField::Length
+            }
+        );
+        assert!(OmError::from(e).to_string().contains("with=length"));
     }
 }
