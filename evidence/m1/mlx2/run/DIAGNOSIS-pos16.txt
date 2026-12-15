@@ -1,0 +1,33 @@
+PR-MLX-2 8bit gate 1 FAIL, case new-a decode position 16: diagnosis from the committed
+text files only (judgement, reference2, ours-A at 56f9e7f). Raw logits stay on the M1.
+
+FIGURES (mean |error| against the float32 pass R32)
+  ours             0.03500  (both reads identical: gather-sdpa and paged-decode)
+  arm S            0.01492  (half-precision reference arm)
+  arm O            0.01494  (half-precision reference arm)
+  bound = 2 x max(S,O) = 0.02988, the smallest of the 297 bounds
+  ours at neighbours, same case: pos 13 0.0139, 14 0.0195, 15 0.0177, 17 0.0196
+  4bit, same case and position: 0.0227 within bound 0.0558
+  Position is a near tie over ten digit tokens (ids 15..24), top-1 22 vs top-2 23 gap 0.016;
+  fed context is a run of digits. Every gate other than 1 passes here.
+
+READING
+D1 Not only a tight bound. The two reference arms are unusually close to float32 at
+   this position (0.0149, against about 0.020 to 0.026 nearby), which halves the bound;
+   but ours rises at the same time to about 1.8x its own neighbours and 2.3x the arms.
+   Both effects are present; ours is a real local excursion.
+D2 Not the attention read. gather-sdpa and paged-decode give the same figure to every
+   digit, so the paged path is ruled out; the difference sits in the shared part of the
+   step (quantised matmuls, norms, MoE decode-fast path, LM head).
+D3 Points at the 8-bit path. The 4-bit checkpoint at the same position is well inside its
+   bound, so a fault common to both would show there too.
+
+NEXT, on the M1 with the raw .f32 rows (no new run)
+N1 Row new-a/16: ours minus R32, S minus R32, O minus R32, elementwise. Is ours's excess
+   spread over the vocabulary (a scale or accumulation error) or concentrated (a few rows
+   of the 8-bit LM head or embedding, e.g. the digit ids 15..24)?
+N2 If concentrated: dequantise those rows of the 8-bit head with the executor's kernel and
+   with mlx's own, compare bit for bit.
+N3 If spread: compare the final-norm input at that step between ours and mlx-lm.
+Any fix is followed by a full rerun under the same frozen bytes; a bound change would be a
+new preregistration.
