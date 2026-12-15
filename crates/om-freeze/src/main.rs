@@ -9,8 +9,8 @@
 #![forbid(unsafe_code)]
 
 use om_freeze::{
-    check_boundary, check_doc, check_holes, check_intake_parity, check_prov_syn, enter, find_root,
-    hole_codes, utc_date, verify_root, DOCUMENT,
+    check_boundary, check_claims, check_doc, check_holes, check_intake_parity, check_prov_syn,
+    enter, find_root, hole_codes, utc_date, verify_root, DOCUMENT,
 };
 use std::env;
 use std::fs;
@@ -24,6 +24,7 @@ usage: om-freeze freeze <ID>
        om-freeze check doc
        om-freeze check prov syn
        om-freeze check intake parity
+       om-freeze check claims
   freeze <ID>    hash the bytes between <!-- PREREG:<ID>:BEGIN --> and
                  <!-- PREREG:<ID>:END --> in ONE_MIND.md and append
                  id, SHA-256, commit and date to preregistrations.freeze.
@@ -48,6 +49,10 @@ usage: om-freeze freeze <ID>
                  fail when a manifest named in §4 is missing or disagrees with
                  a file (G-INTAKE), a parity artifact named in §4 is missing
                  (G-PARITY), or a manifest on disk is not named in §4. H-4.
+  check claims   fail when a row in §9.1's claims table names a row id that
+                 is not in §9, a row whose label does not begin MEASURED,
+                 or a tier that differs from the one §9 records. G-CLAIM
+                 (§5.1, packet R-1).
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +65,7 @@ enum Command {
     CheckDoc,
     CheckProvSyn,
     CheckIntakeParity,
+    CheckClaims,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -93,6 +99,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 "holes" => Command::CheckHoles,
                 "boundary" => Command::CheckBoundary,
                 "doc" => Command::CheckDoc,
+                "claims" => Command::CheckClaims,
                 "prov" => second_word(&mut args, "prov", "syn", Command::CheckProvSyn)?,
                 "intake" => second_word(&mut args, "intake", "parity", Command::CheckIntakeParity)?,
                 other => {
@@ -108,7 +115,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     }
 }
 
-const SUBCOMMANDS: &str = "holes, boundary, doc, prov syn, intake parity";
+const SUBCOMMANDS: &str = "holes, boundary, doc, prov syn, intake parity, claims";
 
 /// A two-word check: `check <first> <second>`.
 fn second_word(
@@ -161,6 +168,7 @@ fn dispatch(command: Command) -> Result<String, String> {
         Command::CheckDoc => findings("doc", check_doc(&root)?),
         Command::CheckProvSyn => findings("prov syn", check_prov_syn(&root)?),
         Command::CheckIntakeParity => findings("intake parity", check_intake_parity(&root)?),
+        Command::CheckClaims => findings("claims", check_claims(&root)?),
     }
 }
 
@@ -219,6 +227,7 @@ mod tests {
             parse(&["check", "intake", "parity"]).unwrap(),
             Command::CheckIntakeParity
         );
+        assert_eq!(parse(&["check", "claims"]).unwrap(), Command::CheckClaims);
         assert!(parse(&["check", "prov"])
             .unwrap_err()
             .contains("second word"));

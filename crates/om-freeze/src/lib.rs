@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod boundary;
+pub mod claims;
 pub mod doc;
 mod freeze;
 mod holes;
@@ -23,6 +24,10 @@ pub mod prov;
 pub use boundary::{
     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
     Finding as BoundaryFinding, Layout as BoundaryLayout, FORBIDDEN_DEPS, FORBIDDEN_EXTS,
+};
+pub use claims::{
+    check_claims, check_claims_from_doc, extract_claims, extract_ledger, Claim,
+    Finding as ClaimsFinding, LedgerRow,
 };
 pub use doc::{
     check_doc, check_doc_with, Finding as DocFinding, ALLOWED_MARKDOWN, ALLOWED_ROOT_DIRS,

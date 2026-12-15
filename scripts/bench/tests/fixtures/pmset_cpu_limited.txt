@@ -1,0 +1,4 @@
+CPU_Scheduler_Limit 	= 100
+CPU_Available_CPUs 	= 8
+CPU_Speed_Limit 	= 60
+GPU_Speed_Limit 	= 100

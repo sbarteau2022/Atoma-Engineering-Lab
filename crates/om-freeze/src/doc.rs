@@ -363,7 +363,12 @@ fn has_reason(cell: &str) -> bool {
 pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
     let labels = read_labels(doc)?;
     let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
-    let mut table = section.iter().filter(|l| l.starts_with('|'));
+    // The ledger is the first contiguous table of §9. Later tables in §9
+    // (such as §9.1 Claims, packet R-1) are read by their own gate.
+    let mut table = section
+        .iter()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'));
     let header = cells(table.next().ok_or("§9 has no ledger table")?);
     let col = |name: &str| -> Result<usize, String> {
         header
