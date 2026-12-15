@@ -3798,6 +3798,424 @@ read_by       Claude cloud session, 2026-12-12 (abs + HTML, partial)
 
 ---
 
+## A-SPEC — Speculative decoding, retrieval drafting and lookup memory
+
+Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance governors. This pass was asked by the owner on 2026-12-15 ("Does this method exist in preprints today? ... see what's been proven so we don't rework things that have been solved") about one method: draft the next tokens by looking up a store of earlier text (n-grams, suffixes, stored hidden states), check every drafted token in one pass of the model, and move lookups off the accelerator. It therefore also covers the neighbouring question of lookup tables inside the model (n-gram memory) and nearest-neighbour language models, which belong partly to B-RET and D-ARCH.
+
+### A-SPEC.0 Search record
+
+| Field | Value |
+|---|---|
+| Date of search | 2026-12-15 |
+| Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
+| Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
+| Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
+| Entries | 31 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-31 |
+| Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
+| Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
+
+Named but not read: prompt lookup decoding (Saxena 2023, a GitHub repository, no paper; the reference baseline in 08); Inference with Reference (arXiv:2304.04487); adaptive n-gram parallel decoding (arXiv:2404.08698); EAGLE-2/3 (arXiv:2406.16858, 2503.01840); Hydra; DSpark and DFlash; Speculative Decoding and Beyond survey (arXiv:2502.19732); NucEngram and the other Engram follow-ups listed in the search (2603.10087, 2610.21810, 2610.35985, 2611.37738, 2606.08347, 2609.03426, 2611.23386, 2609.35578, 2609.15126).
+
+### A-SPEC.1 The frontier at a glance (EXTERNAL claims only)
+
+| Question | What the literature reports | Entries |
+|---|---|---|
+| Can a lookup store replace a draft model? | Yes, and it is old news. Retrieval drafting from a datastore (REST, 2023), from the prompt and session (prompt lookup, session drafters), from suffix trees or automata over all earlier output (SuffixDecoding, SAM), and from tokens the verifier already scored (Token Recycling). All keep the output identical to the model's, because every drafted token is checked by the model. | 01–05, 08 |
+| Does it pay on agent work? | This is where it pays most. Agents repeat code, logs, tool calls and earlier attempts. Reported speedups: up to 5.3× on SWE-Bench and Text-to-SQL (SuffixDecoding §), 4.37× at batch 1 for coding agents (AgSpec §), 4.4× on API-Bank (Oilbird §). | 03, 06, 07 |
+| Can hidden states be the lookup key? | Yes, as a second key over the same store, keyed by hidden states the verifier already computed. About half of what exact matching misses on tool-call traffic was in the store but unreachable by exact match; the semantic key lifts accepted length 24–29%. Output stays the model's because drafts are still verified. | 06 |
+| Can the lookup replace the model's answer (no verify)? | Only lossily. kNN-LM interpolates a nearest-neighbour distribution with the model's: lower perplexity, no gain in open-ended generation quality, and failure on reasoning even with perfect retrieval. NEST accepts retrieved spans by an approximate rule. | 24–28 |
+| One pass for verify and the next draft? | Established. MTP or Medusa heads on the last hidden state draft the next block while the model verifies the current one; lookahead decoding runs a draft branch and a verify branch in one step, exact and with no store. | 11–15 |
+| Is verification itself optimal? | Token-by-token verification is not; block verification is provably optimal in expected tokens per step, never worse, and gave 5–8% wall clock. | 10 |
+| What about Apple Silicon, batch 1? | Mostly negative. One MLX study: on a 4-bit Qwen3-4B every method tested (draft model, n-gram, cascade, EAGLE-3, DFlash, DDTree) lowered decode throughput on M2 Pro and M3 Ultra; n-gram was closest to break-even, and some configurations gained (n-gram +13% decode on M3 Max). A second study shows why: llama.cpp's quantized Metal path runs a 2-to-7-token verify as one matrix-vector product per token, so verify cost grows linearly, while a matrix-matrix path verified 5 tokens for 1.20× the cost of 1. Quantized Metal logits were not batch-invariant. | 16, 17 |
+| Lookup tables inside the model, off the accelerator? | Established and in production at DeepSeek. Engram: hashed n-gram tables with deterministic addresses, so rows are prefetched from host memory while earlier layers run; a 100B-parameter table in host DRAM cost under 3% throughput; gains on knowledge and reasoning. Needs training. Training-free variants: COUNT (n-gram counts on host weight the model's own unembeddings), NGM (pretrained token embeddings as memory). Serving: tables on NVMe at ≤1.4% time per token, bit-exact with the original gather. | 18–23 |
+| Risks | Draft acceptance patterns leak through timing and packet sizes: query fingerprinting up to 100% for REST and datastore contents at over 25 tokens/s. Relaxed (lossy) verification rewrites the output distribution and can degrade quality badly. | 29–31 |
+
+Gaps the literature leaves open (observations about the sources, not decisions): no published system drafts from a typed, persistent, cross-session store (a typed DAG or graph) rather than flat token text; no paper reports retrieval drafting with a verify path proven bit-identical to width-1 decode (08 reports 94% token-identical, every divergence at a numerical near-tie); no measurement on an 8 GB M1; no paper combines a model's native MTP layer with store drafts in one verified block; no paper prices drafting in energy and time together on Apple hardware except 08 and 09 (on other consumer machines).
+
+### A-SPEC.2 Retrieval and n-gram drafting (lossless)
+
+```text
+id            LIT-A-SPEC-01
+title         REST: Retrieval-Based Speculative Decoding
+authors       Zhenyu He, Zexuan Zhong, Tianle Cai, et al.
+date          arXiv:2311.08252, 2023-11-14
+links         https://github.com/FasterDecoding/REST
+claims        § Drafts come from exact matches of the current suffix in a datastore of existing text; no draft model, no training. 1.62× to 2.36× on code and text generation, 7B and 13B models, batch 1.
+value_to_us   The original "log the answer and look it up" drafter. The datastore is flat text; our store is the GlobalMind.
+disposition   baseline (control arm for any store drafter of ours)
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-02
+title         CREST: Effectively Compacting a Datastore For Retrieval-Based Speculative Decoding
+authors       Sophia Ho, Jinsol Park, Patrick Wang
+date          arXiv:2408.04678, 2024-08-08
+claims        § Keeping only the smallest and most common n-grams matches REST's accepted length with 10.6–13.5× less storage, and gives 16.5–17.1% higher accepted length at equal storage (HumanEval, MT-Bench).
+value_to_us   A store for drafting should be small and frequency-pruned; size is not quality.
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-03
+title         SuffixDecoding: Extreme Speculative Decoding for Emerging AI Applications
+authors       Gabriele Oliaro, Zhihao Jia, Daniel Campos, Aurick Qiao (Snowflake, CMU)
+date          arXiv:2411.04975 v3, 2025-10-07
+links         https://github.com/snowflakedb/ArcticInference
+claims        § Suffix trees over prompts and previous outputs; speculates more tokens when acceptance is likely and fewer when not. Up to 5.3× on SWE-Bench and Text-to-SQL agent work; 2.8× faster than EAGLE-2/3 and 1.9× faster than Token Recycling.
+value_to_us   The strongest published case for our workload (long-horizon agents that repeat themselves). Shipping in ArcticInference on vLLM. Its adaptive length is a governor of the kind PR-SPEC-1 specifies.
+disposition   baseline and challenger: the store drafter to beat on agent traces
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract (full-text passages returned only references)
+```
+
+```text
+id            LIT-A-SPEC-04
+title         SAM Decoding: Speculative Decoding via Suffix Automaton
+authors       Yuxuan Hu, Ke Wang, Xiaokang Zhang, et al.
+date          arXiv:2411.10666, 2024-11-16
+claims        § Exact longest suffix match in O(1) amortized per step over a corpus plus the running text; 18% faster than other retrieval drafters on Spec-Bench; 3.28–11.13% extra on top of EAGLE-2.
+value_to_us   The cheapest exact lookup structure for "what followed this suffix before".
+disposition   adopt as the lookup structure candidate (deterministic, exact)
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-05
+title         Turning Trash into Treasure: Accelerating Inference of LLMs with Token Recycling
+authors       Xianzhen Luo, Yixuan Wang, Qingfu Zhu, et al.
+date          arXiv:2408.08696, 2024-08-16
+claims        § Stores the candidate tokens each verify pass already scored in an adjacency matrix (2 MB) and builds a draft tree from it; about 2× across model sizes; beats other training-free methods by 30%.
+value_to_us   The verify pass's rejected top-k is free draft material; keep it.
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-06
+title         Oilbird: Training-Free Speculative Decoding with Keys the Verifier Already Computes
+authors       Tao Jin, Phuong Minh Nguyen, Zhenzhu Yan, et al.
+date          arXiv:2608.03839, 2026-08-04
+claims        One store, two keys: a longest-suffix index over tokens and a cosine index over the hidden states the verifier computed at committed positions; rejected tree nodes' states are kept too. On tool-calling traffic about half of what the best exact-match drafter misses is in the store but unreachable by exact match. § The semantic key lifts accepted length 24–29% in three drafters; 4.4× on API-Bank against 3.9× for the best training-free baseline and 2.0× for EAGLE-3. Retrieval skips traces from the same prompt.
+value_to_us   Answers the owner's "embed them" directly: hidden states work as lookup keys for drafts, and losslessness is kept because drafts are still verified. Exact key first, semantic key second.
+disposition   challenger arm (after the exact store drafter)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; full-text passages on the store and retrieval design
+```
+
+```text
+id            LIT-A-SPEC-07
+title         AgSpec: Pushing the Limits of Retrieval-Based Speculative Decoding in Coding Agent Pipelines
+authors       Sumin Lee, Sukmin Cho, Seungjae Lim, et al.
+date          arXiv:2610.01108, 2026-10-01
+claims        § Session, workspace and global corpora, indexed in the agent's emission format; per-agent draft-length cap profiled offline and adapted online from verify feedback. Up to 4.37× at batch 1 and 4.76× at batch 16 over plain decoding on two multi-agent coding benchmarks; beats five retrieval drafters and EAGLE-3 in most settings.
+value_to_us   Three store tiers (session, workspace, global) map onto ours (session, harness-local copy, GlobalMind). Format matters: store text as the agent will emit it.
+disposition   idea only (tiering and format rule)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-08
+title         Text Speeding Itself Up: Recency and Restraint in Session-Local Drafting
+authors       Antal van den Bosch
+date          arXiv:2611.19455, 2026-11-14
+claims        § Mistral-7B verifier. Copying from the most recent earlier match beats the earliest match; weighting and backoff add nothing at 30–40× the drafting cost. Drafters that abstain on weak evidence save 3–4 J per 100 tokens; unselective ones are 14% faster but use as much energy per token. A three-token minimum match matches the gated session memory. Outputs token-identical to greedy in 94% of generations, every divergence at a numerical near-tie. Under a repetition penalty, speedups fall from 1.4–1.7× to 1.1–1.2×.
+value_to_us   Three rules for our first arm: most-recent match, minimum match length, abstain when weak. The 94% figure is the A-DET point: a lossless drafter is only bit-exact if the verify pass is batch-invariant (G-INF-3).
+disposition   baseline (prompt lookup as reference form) and adopt the three rules
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-09
+title         Towards Green Text Generation: Memory-Based Speculative Decoding
+authors       Antal van den Bosch
+date          arXiv:2611.16714, 2026-11-12
+claims        § A memory-based classifier drafts from a four-token window in under 0.3 ms on CPU, no accelerator memory. With a KV-cached verifier it still gives 1.25× throughput and the lowest energy in the study (93 J per 100 tokens). Verifying longer drafts raises power draw, so the energy-optimal draft length is below the speed-optimal one.
+value_to_us   Drafting belongs on the CPU; and the governor should price joules as well as time (R-2 measures both).
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-10
+title         Block Verification Accelerates Speculative Decoding
+authors       Ziteng Sun, Uri Mendlovic, Yaniv Leviathan, et al.
+date          arXiv:2403.10444, 2024-03-15
+claims        § Verifying the block jointly is optimal in expected tokens per iteration and never worse than token-by-token verification, keeps the lossless guarantee; 5–8% wall clock.
+value_to_us   For sampling (temperature above 0) the accept rule should be block verification. Under greedy (our serving rule today) both rules reduce to "accept while argmax matches".
+disposition   adopt when sampling is admitted
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+### A-SPEC.3 One pass for verify and draft: MTP, Medusa, lookahead
+
+```text
+id            LIT-A-SPEC-11
+title         Break the Sequential Dependency of LLM Inference Using Lookahead Decoding
+authors       Yichao Fu, Peter Bailis, Ion Stoica, Hao Zhang
+date          arXiv:2402.02057, 2024-02-03
+links         https://github.com/hao-ai-lab/LookaheadDecoding
+claims        § Exact parallel decoding with no draft model and no datastore: each step spends extra FLOPs (log scale) to cut the number of steps. Up to 1.8× on MT-Bench, 4× with strong scaling on multiple GPUs for code completion.
+value_to_us   Proof that one target pass can both generate n-gram candidates and verify earlier ones, exactly. The extra rows are free only where the pass is memory-bound (see 16, 17).
+disposition   baseline (store-free control arm)
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-12
+title         Medusa: Simple LLM Inference Acceleration Framework with Multiple Decoding Heads
+authors       Tianle Cai, Yuhong Li, Zhengyang Geng, Hongwu Peng, Jason D. Lee, Deming Chen, Tri Dao
+date          arXiv:2401.10774 v3
+claims        Extra heads on the last hidden state predict tokens t+1..t+K; their top predictions form a candidate tree verified in one pass with a tree mask (only ancestors visible, positions adjusted). Medusa-1 trains the heads on a frozen backbone; Medusa-2 trains jointly. 2.3–2.8× at batch 1 (Vicuna 7B/13B/33B, Zephyr-7B).
+value_to_us   The 1 + L block with MTP heads is this design; with a frozen backbone (Medusa-1) the model's own output is unchanged.
+disposition   baseline
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; full-text passages on heads, tree attention and training
+```
+
+```text
+id            LIT-A-SPEC-13
+title         Better & Faster Large Language Models via Multi-token Prediction
+authors       Fabian Gloeckle, Badr Youbi Idrissi, Baptiste Rozière, David Lopez-Paz, Gabriel Synnaeve
+date          arXiv:2404.19737 (ICML 2024)
+claims        § Training with n independent heads on a shared trunk improves sample efficiency (13B: +12% HumanEval, +17% MBPP); 4-token models are up to 3× faster at inference with self-speculative decoding, even at large batch.
+value_to_us   MTP as a training objective helps the model, not only speed. Bears on D-2 training scope.
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-14
+title         Your LLM Knows the Future: Uncovering Its Multi-Token Prediction Potential
+authors       Mohammad Samragh, Arnav Kundu, David Harrison, et al. (Apple)
+date          arXiv:2507.11851, 2025-07-16
+claims        § Masked future-token inputs, gated LoRA that leaves the base model's next-token output unchanged, a small sampler, consistency loss; code and math nearly 5× faster, chat about 2.5×, no quality loss.
+value_to_us   A way to add MTP to a model without native MTP layers while keeping its next-token output identical (the gate). Fallback if the checkpoint's own MTP layer is absent.
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-15
+title         Adaptive Multi-Token Prediction: How far should we go?
+authors       Emile Anand, Mohammed Rehan Parwani, Xinyuan Cao, et al.
+date          arXiv:2610.28619, 2026-10-20
+claims        § MTP must fix the horizon before drafting. Horizon choice as online control from verify feedback, via acceptance survival (probability a draft prefix is fully accepted); picks the horizon with the highest expected tokens per second; sublinear regret with online gradient descent; exact verifier unchanged.
+value_to_us   The same quantity as our acceptance estimator and E[N] (J-5, §3.7.8). A published regret bound for the draft-length governor.
+disposition   adopt as the reference for the length governor's analysis
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+### A-SPEC.4 Consumer and Apple hardware
+
+```text
+id            LIT-A-SPEC-16
+title         Lossless but Not Free: An Empirical Anatomy of Speculative Decoding on Consumer Hardware
+authors       Param Chordiya (UC San Diego)
+date          arXiv:2607.17283 v1, 2026-07-19
+claims        Apple M3-class laptop, 18 GB, Qwen2.5 0.5B to 7B, llama.cpp Metal and PyTorch MPS. Best configuration 1.61× at K=6; three of five configurations slow down. llama.cpp's quantized Metal path at verify widths 2–7 runs a matrix-vector product per position: 51.0 ms for 2 tokens, 74.7 for 3, 164.9 for 5, 218.5 for 7, then a flat 141–142 ms at 9–13 tokens when a matrix-matrix kernel takes over. MPS extends the cache with 5 tokens in 42.3 ms against 35.2 ms for 1 (1.20×). Quantized Metal logits are not batch-invariant, so bit-exact greedy equivalence on that backend is unattainable when baseline and verifier use different batch shapes. Recommends reporting the draft-to-target step ratio and a verify-batch scaling curve.
+value_to_us   The precondition for the 1 + L block: the whole layer, not only attention, must read the weights once at widths 2–8. R-021 measured attention only.
+disposition   adopt the two reporting rules
+repro         code described; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; full-text passages §1, §5, §6.1, §6.4, §6.5, §7
+```
+
+```text
+id            LIT-A-SPEC-17
+title         Evaluating the Applicability of LLM Inference Optimizations on Apple Silicon
+authors       Kyrylo Yemets, Andrii Yaroshevych, Victor Muryn, et al. (MacPaw)
+date          arXiv:2610.31479, 2026-10-22
+claims        MLX, single request, Qwen3-4B 4-bit and BF16, 100 prompts averaging 1,776 tokens with about 60-token replies. With the 4-bit target every method (draft model, n-gram, cascade n-gram, EAGLE-3, DFlash, DDTree) lowered decode throughput: by 25.2–69.8% on M2 Pro, 8.9–61.7% on M3 Ultra; n-gram was closest to end-to-end break-even (−5.5%, −3.3%). Positive cases: n-gram +13% decode on M3 Max (4-bit), DDTree +40% decode on M3 Pro (BF16). Prefill caps the end-to-end gain (S ≤ 1/f_pre). Marlin-style weight reuse pays only at M > 1, "useful for batching and draft verification". Authors do not isolate a kernel cause.
+value_to_us   The honest prior for the M1: on MLX's present paths, speculation loses more often than it wins, and n-gram (near-free drafting) is the least bad. Our win has to come from a verify block whose cost is flat in width, measured end to end.
+disposition   baseline (the prior to beat)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; full-text passages §1, §2.2, §2.3, §3
+```
+
+### A-SPEC.5 Lookup tables inside the model, held off the accelerator
+
+```text
+id            LIT-A-SPEC-18
+title         Conditional Memory via Scalable Lookup: A New Axis of Sparsity for Large Language Models (Engram)
+authors       Xin Cheng, Rui Tian, Wangding Zeng, et al. (DeepSeek)
+date          arXiv:2601.07372 v2, 2026-07-12
+claims        Suffix n-grams of canonicalized token ids (vocabulary collapsed 23% by normalization) are hashed by K multiplicative-XOR heads into prime-size tables; the retrieved vector is gated by the hidden state (sigmoid of normalized dot product) and added to the residual at chosen layers. Addresses depend only on token ids, so rows are prefetched from host memory while earlier layers run. A 100B-parameter table in host DRAM costs 1.9% (4B dense) and 2.8% (8B dense) throughput on H800. § Engram-27B beats an iso-parameter, iso-FLOPs MoE: MMLU +3.4, BBH +5.0, HumanEval +3.0, Multi-Query NIAH 84.2 to 97.0; U-shaped law for splitting sparse capacity between MoE and memory.
+value_to_us   The owner's "n-gram lookup instead of brute-force multiplying, off the GPU" exists at production scale, but as a trained module inside the model, not as a store outside a frozen one. Directly relevant to D-2 (knowledge in memory, attention for what memory cannot supply). On the M1, host memory is the same memory, so the prefetch problem disappears and only the lookup cost remains.
+disposition   idea only for the served model (needs training); reference design for D-2
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; full-text passages §2.1–2.5, §6.4, §6.5
+```
+
+```text
+id            LIT-A-SPEC-19
+title         Scaling Embedding Layers in Language Models (SCONE)
+authors       Da Yu, Edith Cohen, Badih Ghazi, et al. (Google)
+date          arXiv:2502.01637, 2025-02-03
+claims        § Embeddings for frequent n-grams, learned by a separate model, precomputed and stored off-accelerator; a model with 1B accelerator-resident parameters beats a 1.9B baseline at about half the FLOPs and accelerator memory.
+disposition   idea only (D-2)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-20
+title         The COUNT: Counting N-grams Unlocks Scaling on Host Memory and Training-Free Adaptation
+authors       Ian Magnusson, Noah A. Smith, Pang Wei Koh, et al.
+date          arXiv:2610.20456, 2026-10-14
+claims        § No learned n-gram parameters: n-gram counts on host weight the model's own unembeddings of the tokens that most often follow. As an extra input embedding in pretraining 1B models it matches 57% more compute; a domain count table can be swapped in at inference with no training.
+value_to_us   A count table is a store the mind can mint into and swap, which is the shape of "knowledge lives outside the weights". Still a training-time input.
+disposition   idea only (D-2)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-21
+title         NGM: A Plug-and-Play Training-Free Memory Module for LLMs
+authors       Yuwen Qu, Wenhui Dong, Camil Hamami, et al.
+date          arXiv:2605.16893, 2026-10-26
+claims        § Training-free: n-gram vectors built from the model's own token embeddings, injected through a cosine gate; improves the ten-task average on Qwen3 0.6B to 8B and Llama-3.2 1B/3B (HumanEval +4.26, GPQA-Diamond +6.56 points).
+value_to_us   The one lookup-in-model method that applies to a frozen small Qwen. It changes the model's outputs, so under Q12 it is a lossy arm judged on task quality.
+disposition   challenger, lossy class
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-22
+title         Placing LLM Lookup Tables by Per-Layer Prefetch Deadlines (SlackTier)
+authors       Wen Huang, Jack Liu
+date          arXiv:2611.13413, 2026-11-10
+claims        § DeepSeek-V4.1's 203 GB of Engram tables: lookups issued at step start, short-deadline layer read first, small GPU row cache; bit-exact with the original gather; with both tables on four NVMe disks time per output token rises at most 1.4% and host memory falls from 212 to 34 GiB. Agent and chat traffic reuse rows within sessions; static hot sets transfer poorly.
+disposition   idea only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-23
+title         Many Sites, Rich Gates: Scaling LLMs with Per-Layer N-gram Embeddings (N-gram PLE)
+authors       David Tarjan
+date          arXiv:2612.13575, 2026-12-08
+claims        § Per-layer n-gram tables read through channel-wise, hidden-state-dependent gates: +5.4 points on an 11-task average over a dense 1B base against +0.7 for an equal-size Engram; tables can live on SSD, lookups overlap the first layers.
+disposition   idea only (D-2)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+### A-SPEC.6 Nearest-neighbour language models (lookup that changes the answer)
+
+```text
+id            LIT-A-SPEC-24
+title         Generalization through Memorization: Nearest Neighbor Language Models (kNN-LM)
+authors       Urvashi Khandelwal, Omer Levy, Dan Jurafsky, et al.
+date          arXiv:1911.00172, 2019-11-01
+claims        § Interpolating an LM with a kNN distribution over stored hidden-state keys gives Wikitext-103 perplexity 15.79 (−2.9) with no training; datastore swap adapts domain.
+disposition   reference
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-25
+title         Efficient Nearest Neighbor Language Models
+authors       Junxian He, Graham Neubig, Taylor Berg-Kirkpatrick
+date          arXiv:2109.04212, 2021-09-09
+claims        § Up to 6× faster kNN-LM inference at comparable perplexity; retrieval cost is the obstacle to deployment.
+disposition   reference
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-26
+title         KNN-LM Does Not Improve Open-ended Text Generation
+authors       Shufan Wang, Yixiao Song, Andrew Drozdov, et al.
+date          arXiv:2305.14625, 2023-05-24
+claims        § Lower perplexity does not carry to generation quality (MAUVE, human ratings); interpolation worsens most tokens; retrieval entropy rises faster than the LM's as generated text becomes the query (exposure bias).
+value_to_us   Lookups keyed on the model's own generated text degrade over long generations. Verification avoids this; interpolation does not.
+disposition   reference (why the lossless route is drafts plus verify)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-27
+title         Great Memory, Shallow Reasoning: Limits of kNN-LMs
+authors       Shangyi Geng, Wenting Zhao, Alexander M. Rush
+date          arXiv:2408.11815, 2024-08-21
+claims        § kNN-LMs help memory-heavy tasks and fail multi-hop reasoning even with perfect (oracle) retrieval.
+value_to_us   Recall can supply facts and repeated spans; it cannot supply the reasoning step. That is the boundary R-1 (recall share) will find.
+disposition   reference
+repro         code and datastores public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-28
+title         Nearest Neighbor Speculative Decoding for LLM Generation and Attribution (NEST)
+authors       Minghan Li, Xilun Chen, Ari Holtzman, et al. (Meta)
+date          arXiv:2405.19325, 2024-05-29
+claims        § Token-level retrieval each step, a semi-parametric mixture, and an approximate speculative rule that accepts a prefix of a retrieved span; better quality and attribution than kNN-LM; 1.8× on Llama-2-Chat 70B.
+value_to_us   Attribution: an accepted span carries its source, which is what atom provenance needs. Its accept rule is approximate (lossy class).
+disposition   idea only (attribution), lossy class for the rule
+repro         code announced; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+### A-SPEC.7 Risks: lossy acceptance and side channels
+
+```text
+id            LIT-A-SPEC-29
+title         Revisiting Lossy Verification in Speculative Decoding: Mechanisms, Trade-offs, and Failure Modes
+authors       Tianyu Wang, Yuxuan Zhou, Heng Li, et al.
+date          arXiv:2607.26627, 2026-07-29
+claims        § Lossy verification schemes reduce to truncation-based and collaborative families; truncation-based ones can degrade well below true truncation sampling through distributional distortion.
+disposition   reference (keeps relaxed acceptance out of the lossless class)
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-30
+title         When, What, and How: Rethinking Retrieval-Enhanced Speculative Decoding (ReSpec)
+authors       Min Fang, Zhihui Fu, Qibin Zhao, et al.
+date          arXiv:2511.01282, 2025-11-03
+claims        § Entropy-gated retrieval trigger, feedback-driven candidate selection, and relaxed verification for retrieved drafts; beats EAGLE-2 by 33% and SAM-Decoding by 25% on Spec-Bench.
+value_to_us   The entropy trigger is usable losslessly; the relaxed verification is not.
+disposition   adopt the trigger only
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-31
+title         When Speculation Spills Secrets: Side Channels via Speculative Decoding in LLMs
+authors       Jiankun Wei, Abdulrahman Abdulrazzag, Tianchen Zhang, Adel Muursepp
+date          arXiv:2411.01076, 2024-11-01
+claims        § Per-iteration token counts or packet sizes reveal acceptance patterns: query fingerprinting (50 prompts, T=0.3) at 100% for REST, 91.6% lookahead, 95.2% BiLD, 77.6% EAGLE; datastore contents leaked at over 25 tokens/s. Mitigations: packet padding, iteration-wise aggregation.
+value_to_us   A shared, aggregated store (the planned hosted MCP) used for drafting leaks its contents and its users' queries through timing unless streaming is padded or aggregated. A design constraint before any shared store drafts for more than one user.
+disposition   adopt as a constraint
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+---
+
+
 ## A-DET — Determinism and batch invariance
 
 Scope (ONE_MIND.md §4.0.1): row-invariant kernels, reproducible reductions, exact verify paths; plus replay and reproducibility where they depend on the engine. Our source components: engine determinism gates and lesson L13.
