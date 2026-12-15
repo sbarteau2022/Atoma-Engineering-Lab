@@ -10,20 +10,44 @@
 //! an edit, a truncation or a reordering relative to the head the caller
 //! holds, and nothing more.
 //!
-//! # The file, `om-harness-trace` version 1
+//! # The file, `om-harness-trace` versions 1 and 2
 //!
 //! ```text
-//! trace = "om-harness-trace" (16 bytes)  version:u16 (=1)  frame*
-//! frame = body_len:u32 (<= 4096)  body  digest:32
+//! trace  = "om-harness-trace" (16 bytes)  header  frame*
+//! header = version:u16 (=1)
+//!        | version:u16 (=2)  vocab:digest  vocab_size:u32
+//! frame  = body_len:u32  body  digest:32
 //! ```
 //!
-//! `body` is [`om_ir::trace::TraceStep::encode`] (step encoding version 2;
-//! version 1 steps are refused by name) and `digest` is SHA-256 of `body`.
-//! The head is the last frame's digest, or 32 zero bytes when the file has no
-//! frame. A body carries the plan digest (run identity), the tool-call digest,
-//! the arguments digest, the outcome class, the output digest of a call that
-//! ran, the receipt digest and the regulator receipt head if one is attached.
-//! It carries no prompt text.
+//! `body` is [`om_ir::trace::TraceStep::encode`] and `digest` is SHA-256 of
+//! `body`. The head is the last frame's digest, or 32 zero bytes when the
+//! file has no frame. A body carries the plan digest (run identity), the
+//! tool-call digest, the arguments digest, the outcome class, the output
+//! digest of a call that ran, the receipt digest and the regulator receipt
+//! head if one is attached. It carries no prompt text.
+//!
+//! **Version 1** is the file that records no tokens: every body is a step of
+//! encoding version 2 (version 1 steps are refused by name), `body_len` is at
+//! most 4096, and the first step's `prev` is all zero. Plain [`attached`]
+//! writes it, byte for byte as it always did, so every digest of a run that
+//! records no tokens is unchanged by packet A-0.
+//!
+//! **Version 2** (packet A-0) is the file that records tokens, written by
+//! [`attached_with_tokens`]. It binds, once, the vocabulary the token ids
+//! belong to ([`om_ir::trace::Vocab`]: digest and size). Every body is a step
+//! of encoding version 3 (a token record, possibly empty), `body_len` is at
+//! most [`om_ir::trace::MAX_TOKEN_STEP_BODY_BYTES`], and the first step's
+//! `prev` is the SHA-256 of the 54 header bytes, so the head commits to the
+//! vocabulary and a header edited afterwards fails the chain. A token id not
+//! below the bound size is refused on writing and on reading. A version 1
+//! file is never upgraded and never given tokens: attaching one with tokens,
+//! or a version 2 file without, is refused by name.
+//!
+//! A step's tokens are those noted ([`note_tokens`]) since the previous step
+//! was written: the first call of a turn takes the turn's tokens, and the
+//! other calls of that turn hold an empty record. A turn with no call writes
+//! no step, so its tokens ride on the next step; tokens noted after the last
+//! step make the attachment end in a refusal.
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
@@ -64,7 +88,10 @@ use crate::digest::sha256;
 use crate::receipt::MAX_BODY_BYTES;
 use om_ir::harness::Digest32;
 use om_ir::harness_loop::{Disposition, EntryKind};
-use om_ir::trace::{OutcomeClass, TraceStep};
+use om_ir::trace::{
+    check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
+    MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
+};
 use om_ir::OmError;
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -73,8 +100,12 @@ use std::path::{Path, PathBuf};
 
 /// First bytes of a trace file.
 pub const TRACE_MAGIC: &[u8; 16] = b"om-harness-trace";
-/// The trace file version this build writes and reads.
+/// The trace file version that records no tokens: what [`attached`] writes,
+/// and read.
 pub const TRACE_VERSION: u16 = 1;
+/// The trace file version that records tokens and binds a vocabulary: what
+/// [`attached_with_tokens`] writes, and read.
+pub const TRACE_VERSION_TOKENS: u16 = 2;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.trace: {what} ({detail})"))
@@ -140,6 +171,24 @@ impl Step {
     pub fn regulator(&self) -> Option<Digest32> {
         self.body.regulator
     }
+
+    /// The tokens emitted since the previous step with their sources, or
+    /// `None` in a trace that records no tokens.
+    pub fn tokens(&self) -> Option<&[TokenEntry]> {
+        self.body.tokens.as_deref()
+    }
+}
+
+/// One gap record read from a trace: a recall read that was asked at
+/// `position` of the step whose digest is `step`, and missed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GapAt {
+    /// The digest of the step that holds the gap.
+    pub step: Digest32,
+    /// The index of the token in that step's list.
+    pub position: u32,
+    /// The kind asked and why it missed.
+    pub record: GapRecord,
 }
 
 /// A trace whose chain has been checked. Obtained only from
@@ -147,6 +196,7 @@ impl Step {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trace {
     steps: Vec<Step>,
+    vocab: Option<Vocab>,
 }
 
 impl Trace {
@@ -173,6 +223,30 @@ impl Trace {
     pub fn plan(&self) -> Option<Digest32> {
         self.steps.first().map(|s| s.body.plan)
     }
+
+    /// The vocabulary the token ids belong to, or `None` for a trace file
+    /// that records no tokens (version 1).
+    pub fn vocab(&self) -> Option<Vocab> {
+        self.vocab
+    }
+
+    /// Every gap record, in step then position order: the misses R-1 of
+    /// PR-RECALL-1 counts.
+    pub fn gaps(&self) -> Vec<GapAt> {
+        let mut out = Vec::new();
+        for step in &self.steps {
+            for (position, entry) in step.tokens().unwrap_or(&[]).iter().enumerate() {
+                if let TokenSource::Gap(record) = entry.source {
+                    out.push(GapAt {
+                        step: step.digest,
+                        position: position as u32,
+                        record,
+                    });
+                }
+            }
+        }
+        out
+    }
 }
 
 struct OpenFile {
@@ -184,6 +258,10 @@ struct OpenFile {
     next_seq: u64,
     /// Digest of the loop plan this attachment is bound to.
     plan: Digest32,
+    /// The vocabulary of a file that records tokens (version 2).
+    vocab: Option<Vocab>,
+    /// Tokens noted and not yet placed on a step.
+    pending: Vec<TokenEntry>,
 }
 
 impl Drop for OpenFile {
@@ -227,10 +305,43 @@ pub fn attached<R>(
     plan: Digest32,
     run: impl FnOnce() -> R,
 ) -> Result<(R, Digest32), OmError> {
-    install(path, held, plan)?;
+    attach(path, held, plan, None, run)
+}
+
+/// [`attached`] for a file that records tokens (version 2, packet A-0). The
+/// file binds `vocab` once; every step carries the tokens noted with
+/// [`note_tokens`] since the step before. A new file is created version 2; an
+/// existing file must be version 2, bound to the same `vocab`. A version 1
+/// file is refused by name, not upgraded, so that no step of a trace is
+/// silently without tokens. Everything else is as for [`attached`].
+pub fn attached_with_tokens<R>(
+    path: &Path,
+    held: Digest32,
+    plan: Digest32,
+    vocab: Vocab,
+    run: impl FnOnce() -> R,
+) -> Result<(R, Digest32), OmError> {
+    attach(path, held, plan, Some(vocab), run)
+}
+
+fn attach<R>(
+    path: &Path,
+    held: Digest32,
+    plan: Digest32,
+    vocab: Option<Vocab>,
+    run: impl FnOnce() -> R,
+) -> Result<(R, Digest32), OmError> {
+    install(path, held, plan, vocab)?;
     let _detach = Detach;
     let value = run();
     let head = head_now()?;
+    let unplaced = pending_now()?;
+    if unplaced != 0 {
+        return Err(refuse(
+            "tokens were noted after the last step and no step carries them",
+            format!("path={}, tokens={unplaced}", path.display()),
+        ));
+    }
     let bytes = fs::read(path).map_err(|e| {
         refuse(
             "cannot read the trace file",
@@ -264,7 +375,12 @@ pub fn attached<R>(
     Ok((value, head))
 }
 
-fn install(path: &Path, held: Digest32, plan: Digest32) -> Result<(), OmError> {
+fn install(
+    path: &Path,
+    held: Digest32,
+    plan: Digest32,
+    vocab: Option<Vocab>,
+) -> Result<(), OmError> {
     let busy = OPEN.with(|slot| slot.borrow().is_some());
     if busy {
         return Err(refuse(
@@ -272,12 +388,17 @@ fn install(path: &Path, held: Digest32, plan: Digest32) -> Result<(), OmError> {
             format!("path={}", path.display()),
         ));
     }
-    let open = open_file(path, held, plan)?;
+    let open = open_file(path, held, plan, vocab)?;
     OPEN.with(|slot| *slot.borrow_mut() = Some(open));
     Ok(())
 }
 
-fn open_file(path: &Path, held: Digest32, plan: Digest32) -> Result<OpenFile, OmError> {
+fn open_file(
+    path: &Path,
+    held: Digest32,
+    plan: Digest32,
+    vocab: Option<Vocab>,
+) -> Result<OpenFile, OmError> {
     if plan == Digest32::ZERO {
         return Err(refuse(
             "the plan digest is all zero",
@@ -303,6 +424,38 @@ fn open_file(path: &Path, held: Digest32, plan: Digest32) -> Result<OpenFile, Om
         lock(&file)?;
         let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
         let trace = decode_verified(&bytes, held)?;
+        match (vocab, trace.vocab()) {
+            (None, None) => {}
+            (Some(want), Some(have)) if want == have => {}
+            (None, Some(_)) => {
+                return Err(refuse(
+                    "the trace file records tokens and is attached without a vocabulary",
+                    format!(
+                        "path={}, file_version={TRACE_VERSION_TOKENS}",
+                        path.display()
+                    ),
+                ))
+            }
+            (Some(_), None) => {
+                return Err(refuse(
+                    "the trace file records no tokens and cannot be given any",
+                    format!("path={}, file_version={TRACE_VERSION}", path.display()),
+                ))
+            }
+            (Some(want), Some(have)) => {
+                return Err(refuse(
+                    "the trace file binds another vocabulary",
+                    format!(
+                        "path={}, file_vocab={}, file_size={}, attach_vocab={}, attach_size={}",
+                        path.display(),
+                        have.digest,
+                        have.size,
+                        want.digest,
+                        want.size
+                    ),
+                ))
+            }
+        }
         if let Some(file_plan) = trace.plan() {
             if file_plan != plan {
                 return Err(refuse(
@@ -317,9 +470,15 @@ fn open_file(path: &Path, held: Digest32, plan: Digest32) -> Result<OpenFile, Om
         return Ok(OpenFile {
             path: path.to_path_buf(),
             file,
-            prev: trace.head(),
+            prev: if trace.is_empty() {
+                genesis(vocab)
+            } else {
+                trace.head()
+            },
             next_seq: trace.len() as u64,
             plan,
+            vocab,
+            pending: Vec::new(),
         });
     }
     if held != Digest32::ZERO {
@@ -334,31 +493,102 @@ fn open_file(path: &Path, held: Digest32, plan: Digest32) -> Result<OpenFile, Om
         .open(path)
         .map_err(|e| io("cannot create the trace file", e))?;
     lock(&file)?;
-    file.write_all(&header_bytes())
+    file.write_all(&header_bytes(vocab))
         .and_then(|()| file.sync_data())
         .map_err(|e| io("cannot write the trace file", e))?;
     Ok(OpenFile {
         path: path.to_path_buf(),
         file,
-        prev: Digest32::ZERO,
+        prev: genesis(vocab),
         next_seq: 0,
         plan,
+        vocab,
+        pending: Vec::new(),
     })
 }
 
-fn header_bytes() -> Vec<u8> {
+/// The header of a file: version 1 for no vocabulary, else version 2 with the
+/// vocabulary bound.
+fn header_bytes(vocab: Option<Vocab>) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(TRACE_MAGIC);
-    out.extend_from_slice(&TRACE_VERSION.to_le_bytes());
+    match vocab {
+        None => out.extend_from_slice(&TRACE_VERSION.to_le_bytes()),
+        Some(vocab) => {
+            out.extend_from_slice(&TRACE_VERSION_TOKENS.to_le_bytes());
+            out.extend_from_slice(&vocab.encode());
+        }
+    }
     out
+}
+
+/// What the first step's `prev` must be: zero for a file that records no
+/// tokens, the SHA-256 of the header for one that does, so that the chain
+/// commits to the vocabulary.
+fn genesis(vocab: Option<Vocab>) -> Digest32 {
+    match vocab {
+        None => Digest32::ZERO,
+        Some(_) => sha256(&header_bytes(vocab)),
+    }
 }
 
 fn head_now() -> Result<Digest32, OmError> {
     OPEN.with(|slot| {
         slot.borrow()
             .as_ref()
-            .map(|open| open.prev)
+            .map(|open| {
+                if open.next_seq == 0 {
+                    Digest32::ZERO
+                } else {
+                    open.prev
+                }
+            })
             .ok_or_else(|| refuse("the trace attachment is gone", "attached=none"))
+    })
+}
+
+fn pending_now() -> Result<usize, OmError> {
+    OPEN.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|open| open.pending.len())
+            .ok_or_else(|| refuse("the trace attachment is gone", "attached=none"))
+    })
+}
+
+/// Notes the tokens one model call emitted, with their sources, for the next
+/// step to carry. Called by the model port from inside `complete`, on the
+/// thread that runs the loop, once per reply it returns.
+///
+/// Returns `Ok(true)` when they were kept, and `Ok(false)` when nothing is
+/// attached on this thread or the attached file records no tokens: a run that
+/// does not record tokens is unchanged by calling this. Every id must be below
+/// the bound vocabulary size and a recalled token must name a record, else the
+/// call is refused and nothing is kept. At most [`MAX_STEP_TOKENS`] may wait
+/// for one step.
+pub fn note_tokens(tokens: &[TokenEntry]) -> Result<bool, OmError> {
+    OPEN.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        let Some(open) = guard.as_mut() else {
+            return Ok(false);
+        };
+        let Some(vocab) = open.vocab else {
+            return Ok(false);
+        };
+        check_entries(tokens, vocab)?;
+        if open.pending.len() + tokens.len() > MAX_STEP_TOKENS {
+            return Err(refuse(
+                "more tokens are waiting for one step than the limit",
+                format!(
+                    "path={}, waiting={}, noted={}, max={MAX_STEP_TOKENS}",
+                    open.path.display(),
+                    open.pending.len(),
+                    tokens.len()
+                ),
+            ));
+        }
+        open.pending.extend_from_slice(tokens);
+        Ok(true)
     })
 }
 
@@ -408,6 +638,13 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 ),
             ));
         }
+        // A turn with no call writes no step and leaves its tokens for the
+        // next one. Otherwise the first step takes every token waiting and the
+        // later calls of the turn hold an empty record.
+        if turn.calls.is_empty() {
+            return Ok(());
+        }
+        let mut waiting = std::mem::take(&mut open.pending);
         for call in &turn.calls {
             let step = TraceStep {
                 prev: open.prev,
@@ -422,6 +659,7 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 },
                 receipt,
                 regulator: None,
+                tokens: open.vocab.map(|_| std::mem::take(&mut waiting)),
             };
             write_step(open, &step)?;
         }
@@ -439,22 +677,55 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
     }
 }
 
-fn write_step(open: &mut OpenFile, step: &TraceStep) -> Result<(), OmError> {
-    let body = step.encode();
-    if body.len() > MAX_BODY_BYTES {
-        return Err(refuse_step(
-            open.next_seq as usize,
-            "a step body is longer than the limit",
-            format!("len={}, max={MAX_BODY_BYTES}", body.len()),
-        ));
+/// The longest body a file of this kind may hold.
+fn body_limit(vocab: Option<Vocab>) -> usize {
+    match vocab {
+        None => MAX_BODY_BYTES,
+        Some(_) => MAX_TOKEN_STEP_BODY_BYTES,
     }
-    let len = u32::try_from(body.len()).map_err(|_| {
+}
+
+fn write_step(open: &mut OpenFile, step: &TraceStep) -> Result<(), OmError> {
+    match open.vocab {
+        Some(vocab) => {
+            if step.tokens.is_none() {
+                return Err(refuse_step(
+                    open.next_seq as usize,
+                    "a step written to a token trace holds no token record",
+                    format!("path={}", open.path.display()),
+                ));
+            }
+            step.check_tokens(vocab).map_err(|cause| {
+                refuse_step(
+                    open.next_seq as usize,
+                    "a step's tokens cannot be written",
+                    format!("cause=\"{cause}\""),
+                )
+            })?;
+        }
+        None => {
+            if step.tokens.is_some() {
+                return Err(refuse_step(
+                    open.next_seq as usize,
+                    "a step with tokens was written to a trace that records none",
+                    format!("path={}", open.path.display()),
+                ));
+            }
+        }
+    }
+    let body = step.encode();
+    let max = body_limit(open.vocab);
+    let too_long = || {
         refuse_step(
             open.next_seq as usize,
             "a step body is longer than the limit",
-            format!("len={}, max={MAX_BODY_BYTES}", body.len()),
+            format!("len={}, max={max}", body.len()),
         )
-    })?;
+    };
+    if body.len() > max {
+        return Err(too_long());
+    }
+    let len = u32::try_from(body.len()).map_err(|_| too_long())?;
     let digest = sha256(&body);
     let mut frame = Vec::with_capacity(body.len() + 36);
     frame.extend_from_slice(&len.to_le_bytes());
@@ -522,16 +793,42 @@ fn decode_chain(bytes: &[u8]) -> Result<Trace, OmError> {
         ));
     }
     let version = u16::from_le_bytes([bytes[TRACE_MAGIC.len()], bytes[TRACE_MAGIC.len() + 1]]);
-    if version != TRACE_VERSION {
-        return Err(refuse_step(
-            0,
-            "unknown trace version",
-            format!(
-                "offset={}, version={version}, supported={TRACE_VERSION}",
-                TRACE_MAGIC.len()
-            ),
-        ));
-    }
+    let (vocab, header) = match version {
+        TRACE_VERSION => (None, header),
+        TRACE_VERSION_TOKENS => {
+            let end = header + Vocab::ENCODED_LEN;
+            let Some(binding) = bytes.get(header..end) else {
+                return Err(refuse_step(
+                    0,
+                    "input ends inside the header",
+                    format!(
+                        "offset={header}, field=vocabulary, needed={}, available={}",
+                        Vocab::ENCODED_LEN,
+                        bytes.len() - header
+                    ),
+                ));
+            };
+            let vocab = Vocab::decode(binding, header).map_err(|cause| {
+                refuse_step(
+                    0,
+                    "the vocabulary the trace binds is malformed",
+                    format!("cause=\"{cause}\""),
+                )
+            })?;
+            (Some(vocab), end)
+        }
+        _ => {
+            return Err(refuse_step(
+                0,
+                "unknown trace version",
+                format!(
+                    "offset={}, version={version}, supported={TRACE_VERSION},{TRACE_VERSION_TOKENS}",
+                    TRACE_MAGIC.len()
+                ),
+            ));
+        }
+    };
+    let max_body = body_limit(vocab);
 
     let mut steps: Vec<Step> = Vec::new();
     let mut pos = header;
@@ -541,11 +838,11 @@ fn decode_chain(bytes: &[u8]) -> Result<Trace, OmError> {
         let len_bytes = take_frame(bytes, index, pos, 4, "body length")?;
         let body_len =
             u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
-        if body_len > MAX_BODY_BYTES {
+        if body_len > max_body {
             return Err(refuse_step(
                 index,
                 "a step body is longer than the limit",
-                format!("offset={frame_at}, len={body_len}, max={MAX_BODY_BYTES}"),
+                format!("offset={frame_at}, len={body_len}, max={max_body}"),
             ));
         }
         let body_at = pos + 4;
@@ -563,15 +860,22 @@ fn decode_chain(bytes: &[u8]) -> Result<Trace, OmError> {
                 format!("offset={body_at}, stored={stored_digest}, computed={computed}"),
             ));
         }
-        let body = TraceStep::decode(body_bytes, body_at).map_err(|cause| {
+        let body = TraceStep::decode_bound(body_bytes, body_at, vocab).map_err(|cause| {
             refuse_step(
                 index,
                 "a step body is malformed",
                 format!("cause=\"{cause}\""),
             )
         })?;
+        if vocab.is_some() && body.tokens.is_none() {
+            return Err(refuse_step(
+                index,
+                "a step in a trace that records tokens holds no token record",
+                format!("offset={body_at}, file_version={TRACE_VERSION_TOKENS}"),
+            ));
+        }
         let expected_prev = match steps.last() {
-            None => Digest32::ZERO,
+            None => genesis(vocab),
             Some(step) => step.digest,
         };
         if body.seq != index as u64 {
@@ -603,7 +907,7 @@ fn decode_chain(bytes: &[u8]) -> Result<Trace, OmError> {
         });
         pos = digest_at + 32;
     }
-    Ok(Trace { steps })
+    Ok(Trace { steps, vocab })
 }
 
 /// Reads a trace back, and accepts it only if the chain verifies and the last

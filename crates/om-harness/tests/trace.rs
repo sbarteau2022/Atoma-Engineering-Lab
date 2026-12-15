@@ -11,8 +11,9 @@
 //! 2026-12-14, "P7-02: chained trace of each agent-loop step.").
 
 use om_harness::trace::{
-    attached, decode_verified, equal_consecutive_outcomes, outcome_digest, read_verified,
-    repeated_tool_call, stopped_falling, Trace, TRACE_MAGIC, TRACE_VERSION,
+    attached, attached_with_tokens, decode_verified, equal_consecutive_outcomes, note_tokens,
+    outcome_digest, read_verified, repeated_tool_call, stopped_falling, GapAt, Trace, TRACE_MAGIC,
+    TRACE_VERSION, TRACE_VERSION_TOKENS,
 };
 use om_harness::{
     run_loop, DeliverableStore, DirStore, Engine, EnginePort, LoopRun, ModelError, ModelPort,
@@ -25,7 +26,10 @@ use om_ir::harness_loop::{
     ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
     Usage,
 };
-use om_ir::trace::{OutcomeClass, TraceStep, STEP_MAGIC};
+use om_ir::trace::{
+    GapReason, GapRecord, OutcomeClass, RecallKind, TokenEntry, TokenSource, TraceStep, Vocab,
+    STEP_MAGIC,
+};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
@@ -627,13 +631,13 @@ fn a_reforged_frame_with_a_valid_digest_is_refused_by_the_chain() {
         (out, digest)
     };
 
-    let (same, head) = reforge(body);
+    let (same, head) = reforge(body.clone());
     assert_eq!(same, bytes);
     assert_eq!(decode_verified(&same, head).unwrap(), driven.trace);
 
     let (unlinked, head) = reforge(TraceStep {
         prev: Digest32::ZERO,
-        ..body
+        ..body.clone()
     });
     let OmError::Refused(text) = decode_verified(&unlinked, head).unwrap_err() else {
         panic!("not a refusal");
@@ -1110,4 +1114,664 @@ fn recorded_loop_scalars_do_not_fit_stopped_falling() {
         Some(1)
     );
     assert_eq!(stopped_falling(&looping.trace, &loop_req).unwrap(), Some(1));
+}
+
+// ------------------------------------------------------------------ tokens
+// Packet A-0: the recorder keeps the token ids of each step, where each came
+// from, and the gap records of recall misses (ONE_MIND.md section 6,
+// PR-RECALL-1, precondition (b) and (c)).
+
+const VOCAB_SIZE: u32 = 1000;
+
+fn vocab() -> Vocab {
+    Vocab::new(sha(b"test vocabulary, 1000 ids"), VOCAB_SIZE).unwrap()
+}
+
+fn rec(n: u8) -> Digest32 {
+    Digest32([n; 32])
+}
+
+fn generated(id: u32) -> TokenEntry {
+    TokenEntry {
+        id,
+        source: TokenSource::Generated,
+    }
+}
+
+fn recalled(id: u32, kind: RecallKind, record: u8) -> TokenEntry {
+    TokenEntry {
+        id,
+        source: TokenSource::Recalled {
+            kind,
+            record: rec(record),
+        },
+    }
+}
+
+fn gap(id: u32, asked: RecallKind, reason: GapReason) -> TokenEntry {
+    TokenEntry {
+        id,
+        source: TokenSource::Gap(GapRecord { asked, reason }),
+    }
+}
+
+/// The scripted tokens of the three-turn case of `plain_replies`.
+fn plain_tokens() -> Vec<Vec<TokenEntry>> {
+    vec![
+        vec![
+            generated(5),
+            recalled(17, RecallKind::ExactPrefix, 0xa1),
+            gap(18, RecallKind::DagPath, GapReason::Empty),
+        ],
+        vec![
+            gap(999, RecallKind::ExactPrefix, GapReason::Rejected),
+            recalled(3, RecallKind::HeldBridged, 0xb2),
+        ],
+        vec![generated(1)],
+    ]
+}
+
+/// A hand-built model that notes, inside `complete`, the tokens it is
+/// scripted to have emitted with each reply, as a real port will.
+struct TokenProtocol {
+    inner: Protocol,
+    tokens: VecDeque<Vec<TokenEntry>>,
+    recorded: Vec<bool>,
+}
+
+impl ModelPort for TokenProtocol {
+    fn identity(&self) -> Digest32 {
+        self.inner.identity()
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        self.inner.context_window()
+    }
+
+    fn complete(&mut self, req: &ModelRequest, wall: u64) -> Result<ModelReply, ModelError> {
+        let reply = self.inner.complete(req, wall)?;
+        let tokens = self.tokens.pop_front().expect("no scripted tokens left");
+        self.recorded.push(note_tokens(&tokens).unwrap());
+        Ok(reply)
+    }
+}
+
+struct TokenRun {
+    run: LoopRun,
+    plan: Digest32,
+    head: Digest32,
+    trace: Trace,
+    recorded: Vec<bool>,
+    _store: DirStore,
+    _work: PathBuf,
+}
+
+/// `run_at` with a model that notes tokens. `vocab` `Some` attaches the file
+/// with tokens, `None` attaches it plain, and the model notes them anyway.
+fn run_tokens_at(
+    dir: &TempDir,
+    path: &Path,
+    held: Digest32,
+    vocab: Option<Vocab>,
+    replies: Vec<ModelReply>,
+    tokens: Vec<Vec<TokenEntry>>,
+) -> TokenRun {
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let mut store = DirStore::open(dir.path().join("store")).unwrap();
+    let engine = Engine::with_executor(
+        ProcessExecutor::new(ProcessConfig {
+            working_dir: work.clone(),
+            env: Vec::new(),
+            max_output_bytes: 1 << 20,
+        })
+        .unwrap(),
+    );
+    let process_calls = replies
+        .iter()
+        .flat_map(|reply| &reply.calls)
+        .filter(|call| call.call.name.as_slice() != b"finish")
+        .count() as u32;
+    let plan = plan(replies.len() as u32, process_calls);
+    let plan_digest = sha(&plan.encode());
+    let mut model = TokenProtocol {
+        inner: Protocol::new(replies),
+        tokens: tokens.into(),
+        recorded: Vec::new(),
+    };
+    let mut clock = Still;
+    let work_run = || {
+        let mut tools = EnginePort::new(&engine);
+        run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
+    };
+    let (run, head) = match vocab {
+        Some(vocab) => attached_with_tokens(path, held, plan_digest, vocab, work_run),
+        None => attached(path, held, plan_digest, work_run),
+    }
+    .unwrap_or_else(|e| panic!("the trace was refused: {e}"));
+    let run = run.unwrap_or_else(|e| panic!("the run aborted: {e}"));
+    let trace = read_verified(path, head).unwrap();
+    TokenRun {
+        run,
+        plan: plan_digest,
+        head,
+        trace,
+        recorded: model.recorded,
+        _store: store,
+        _work: work,
+    }
+}
+
+fn token_header(vocab: Vocab) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(TRACE_MAGIC);
+    out.extend_from_slice(&TRACE_VERSION_TOKENS.to_le_bytes());
+    out.extend_from_slice(&vocab.encode());
+    out
+}
+
+fn frame(body: &[u8]) -> (Vec<u8>, Digest32) {
+    let digest = sha(body);
+    let mut out = Vec::new();
+    out.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(body);
+    out.extend_from_slice(&digest.0);
+    (out, digest)
+}
+
+fn forged_step(prev: Digest32, tokens: Option<Vec<TokenEntry>>) -> TraceStep {
+    TraceStep {
+        prev,
+        seq: 0,
+        plan: rec(5),
+        tool_call: rec(1),
+        arguments: rec(2),
+        outcome: OutcomeClass::Finished,
+        output: None,
+        receipt: rec(3),
+        regulator: None,
+        tokens,
+    }
+}
+
+/// A token file of one hand-made body, with a valid frame digest and a first
+/// `prev` that is the header's hash, so that only the reader's own rules can
+/// refuse it. `patch` edits the body before it is sealed.
+fn forged_token_file(
+    vocab: Vocab,
+    tokens: Option<Vec<TokenEntry>>,
+    patch: impl FnOnce(&mut Vec<u8>),
+) -> (Vec<u8>, Digest32) {
+    let header = token_header(vocab);
+    let mut body = forged_step(sha(&header), tokens).encode();
+    patch(&mut body);
+    let (frame, digest) = frame(&body);
+    let mut file = header;
+    file.extend_from_slice(&frame);
+    (file, digest)
+}
+
+fn refusal(result: Result<Trace, OmError>) -> String {
+    let OmError::Refused(text) = result.unwrap_err() else {
+        panic!("not a refusal");
+    };
+    text
+}
+
+fn refused_text<T>(result: Result<T, OmError>) -> String {
+    match result {
+        Err(OmError::Refused(text)) => text,
+        Err(other) => panic!("not a refusal: {other}"),
+        Ok(_) => panic!("not refused"),
+    }
+}
+
+#[test]
+fn a_recorded_process_run_carries_tokens_end_to_end() {
+    let dir = TempDir::new("tokens-e2e");
+    let path = dir.path().join("trace");
+    let mut replies = plain_replies();
+    // The middle turn dispatches two process calls: the first step of a turn
+    // holds its tokens, the second an empty record.
+    replies[1] = ModelReply {
+        calls: vec![
+            call("call-shell-not-in-trace", "shell", "script", "exit 1"),
+            call("call-echo-not-in-trace", "echo", "text", "beta"),
+        ],
+        ..replies[1].clone()
+    };
+    let run = run_tokens_at(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        Some(vocab()),
+        replies,
+        plain_tokens(),
+    );
+    assert_eq!(run.run.outcome, LoopOutcome::Finished);
+    assert_eq!(run.recorded, vec![true, true, true]);
+
+    let trace = &run.trace;
+    assert_eq!(trace.vocab(), Some(vocab()));
+    assert_eq!(trace.len(), 4);
+    assert_eq!(trace.head(), run.head);
+    assert_eq!(trace.plan(), Some(run.plan));
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(&token_header(vocab())));
+
+    // The tokens are on the steps they were emitted for, in order.
+    let scripted = plain_tokens();
+    let steps = trace.steps();
+    assert_eq!(steps[0].tokens().unwrap(), &scripted[0][..]);
+    assert_eq!(steps[1].tokens().unwrap(), &scripted[1][..]);
+    assert_eq!(steps[2].tokens().unwrap(), &[][..]);
+    assert_eq!(steps[3].tokens().unwrap(), &scripted[2][..]);
+
+    // The rest of the step is what a tokenless trace holds for the same run.
+    assert_eq!(steps[0].tool_call(), sha(b"echo"));
+    assert_eq!(steps[1].tool_call(), sha(b"shell"));
+    assert_eq!(steps[2].tool_call(), sha(b"echo"));
+    assert_eq!(steps[3].tool_call(), sha(b"finish"));
+    assert_eq!(steps[1].outcome(), OutcomeClass::Ran(Ended::Exited(1)));
+    assert_eq!(steps[1].receipt(), steps[2].receipt());
+    assert_ne!(steps[0].receipt(), steps[1].receipt());
+
+    // The chain starts at the hash of the header and every digest is the hash
+    // of the step's bytes.
+    assert_eq!(steps[0].prev(), sha(&token_header(vocab())));
+    let mut previous = steps[0].prev();
+    for (i, step) in steps.iter().enumerate() {
+        assert_eq!(step.seq(), i as u64);
+        assert_eq!(step.prev(), previous);
+        assert_eq!(step.digest(), sha(&step.body().encode()));
+        previous = step.digest();
+    }
+
+    // The gap records are the two misses, with the step each is on.
+    assert_eq!(
+        trace.gaps(),
+        vec![
+            GapAt {
+                step: steps[0].digest(),
+                position: 2,
+                record: GapRecord {
+                    asked: RecallKind::DagPath,
+                    reason: GapReason::Empty
+                },
+            },
+            GapAt {
+                step: steps[1].digest(),
+                position: 0,
+                record: GapRecord {
+                    asked: RecallKind::ExactPrefix,
+                    reason: GapReason::Rejected
+                },
+            },
+        ]
+    );
+    let all: Vec<&TokenEntry> = steps.iter().flat_map(|s| s.tokens().unwrap()).collect();
+    assert_eq!(all.len(), 6);
+    let recalls = all
+        .iter()
+        .filter(|t| matches!(t.source, TokenSource::Recalled { .. }))
+        .count();
+    assert_eq!(recalls, 2);
+
+    // No prompt text is in the file.
+    for secret in [SYSTEM, TASK, CLAIM, MARK] {
+        assert!(
+            !bytes
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes()),
+            "{secret} is in the trace file"
+        );
+    }
+    assert_eq!(read_verified(&path, run.head).unwrap(), run.trace);
+}
+
+#[test]
+fn a_resumed_token_run_appends_and_keeps_the_vocabulary() {
+    let dir = TempDir::new("tokens-resume");
+    let path = dir.path().join("trace");
+    let first = run_tokens_at(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        Some(vocab()),
+        vec![
+            calling("call-echo-not-in-trace", "echo", "text", "one"),
+            finish_reply(),
+        ],
+        vec![vec![generated(1), generated(2)], vec![generated(3)]],
+    );
+    let prefix = std::fs::read(&path).unwrap();
+    let second = run_tokens_at(
+        &dir,
+        &path,
+        first.head,
+        Some(vocab()),
+        vec![
+            calling("call-echo-not-in-trace", "echo", "text", "two"),
+            finish_reply(),
+        ],
+        vec![vec![generated(4)], vec![generated(5), generated(6)]],
+    );
+    assert!(std::fs::read(&path).unwrap().starts_with(&prefix));
+    assert_eq!(second.trace.len(), 4);
+    assert_eq!(second.trace.steps()[2].prev(), first.head);
+    assert_eq!(second.trace.vocab(), Some(vocab()));
+    assert_eq!(
+        second.trace.steps()[3].tokens().unwrap(),
+        &[generated(5), generated(6)][..]
+    );
+}
+
+/// The version 2 step layout of packet G-2, written out field by field from
+/// its documentation and not from the encoder under test.
+fn version_2_bytes(step: &om_harness::trace::Step) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"om-trace-step");
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&step.prev().0);
+    out.extend_from_slice(&step.seq().to_le_bytes());
+    out.extend_from_slice(&step.plan().0);
+    out.extend_from_slice(&step.tool_call().0);
+    out.extend_from_slice(&step.arguments().0);
+    match step.outcome() {
+        OutcomeClass::Refused => out.push(0x01),
+        OutcomeClass::Gated(_) => panic!("the case has no gated call"),
+        OutcomeClass::Ran(ended) => {
+            out.push(0x03);
+            match ended {
+                Ended::Exited(code) => {
+                    out.push(0x01);
+                    out.extend_from_slice(&code.to_le_bytes());
+                }
+                other => panic!("the case does not end as {other:?}"),
+            }
+        }
+        OutcomeClass::ExecutorFailed => out.push(0x04),
+        OutcomeClass::Finished => out.push(0x05),
+    }
+    match step.output() {
+        None => out.push(0x01),
+        Some(output) => {
+            out.push(0x02);
+            out.extend_from_slice(&output.0);
+        }
+    }
+    out.extend_from_slice(&step.receipt().0);
+    match step.regulator() {
+        None => out.push(0x01),
+        Some(head) => {
+            out.push(0x02);
+            out.extend_from_slice(&head.0);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_run_that_records_no_tokens_keeps_every_digest_it_had_before() {
+    // Plain: a model that notes tokens into a trace that records none.
+    let dir = TempDir::new("tokens-none");
+    let path = dir.path().join("trace");
+    let run = run_tokens_at(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        None,
+        plain_replies(),
+        plain_tokens(),
+    );
+    assert_eq!(run.recorded, vec![false, false, false]);
+    assert_eq!(run.trace.vocab(), None);
+    // Every step is the version 2 bytes of packet G-2, its digest the hash of
+    // those bytes, and the first `prev` is zero: the digests are the ones the
+    // recorder wrote before packet A-0.
+    let mut previous = Digest32::ZERO;
+    for step in run.trace.steps() {
+        assert_eq!(step.tokens(), None);
+        let old = version_2_bytes(step);
+        assert_eq!(step.body().encode(), old);
+        assert_eq!(step.digest(), sha(&old));
+        assert_eq!(step.prev(), previous);
+        previous = step.digest();
+    }
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(bytes[TRACE_MAGIC.len()..][..2], TRACE_VERSION.to_le_bytes());
+    assert_eq!(
+        bytes.len(),
+        TRACE_MAGIC.len()
+            + 2
+            + run
+                .trace
+                .steps()
+                .iter()
+                .map(|s| 4 + s.body().encode().len() + 32)
+                .sum::<usize>()
+    );
+    assert!(run.trace.gaps().is_empty());
+
+    // A model that notes nothing leaves the same shape of file.
+    let driven = drive("tokens-none-plain", plain_replies());
+    assert_eq!(std::fs::read(&driven.path).unwrap().len(), bytes.len());
+    assert_eq!(driven.trace.len(), run.trace.len());
+
+    // Recording tokens changes every step digest of the same run.
+    let dir2 = TempDir::new("tokens-some");
+    let with = run_tokens_at(
+        &dir2,
+        &dir2.path().join("trace"),
+        Digest32::ZERO,
+        Some(vocab()),
+        plain_replies(),
+        plain_tokens(),
+    );
+    for (before, after) in run.trace.steps().iter().zip(with.trace.steps()) {
+        assert_ne!(before.digest(), after.digest());
+    }
+}
+
+#[test]
+fn a_token_id_not_below_the_vocabulary_size_is_refused_when_noted_and_when_read() {
+    let dir = TempDir::new("tokens-bound");
+    let path = dir.path().join("trace");
+    let (noted, head) = attached_with_tokens(&path, Digest32::ZERO, rec(5), vocab(), || {
+        let ok = note_tokens(&[]);
+        let bad = note_tokens(&[generated(0), generated(VOCAB_SIZE)]);
+        let zero = note_tokens(&[recalled(1, RecallKind::DagPath, 0)]);
+        (ok, bad, zero)
+    })
+    .unwrap();
+    assert_eq!(head, Digest32::ZERO);
+    assert!(noted.0.unwrap());
+    let text = refused_text(noted.1);
+    assert!(
+        text.contains("not below the vocabulary size")
+            && text.contains("position=1, id=1000, vocab_size=1000"),
+        "{text}"
+    );
+    let text = refused_text(noted.2);
+    assert!(text.contains("names no record"), "{text}");
+
+    // A file whose frame digest is right and whose chain is right, but whose
+    // step holds an id at the bound, is refused by the reader at step 0.
+    let (inside, head) = forged_token_file(vocab(), Some(vec![generated(VOCAB_SIZE - 1)]), |_| {});
+    let trace = decode_verified(&inside, head).unwrap();
+    assert_eq!(trace.steps()[0].tokens().unwrap()[0].id, VOCAB_SIZE - 1);
+    let (outside, head) = forged_token_file(vocab(), Some(vec![generated(VOCAB_SIZE)]), |_| {});
+    let text = refusal(decode_verified(&outside, head));
+    assert!(
+        text.contains("step=0,")
+            && text.contains("not below the vocabulary size")
+            && text.contains("id=1000, vocab_size=1000"),
+        "{text}"
+    );
+    // The bound is the header's, so it cannot be widened without breaking the
+    // chain that starts at the header's hash.
+    let wide = Vocab::new(vocab().digest, VOCAB_SIZE + 1).unwrap();
+    let mut widened = outside.clone();
+    widened[TRACE_MAGIC.len() + 2 + 32..][..4].copy_from_slice(&wide.size.to_le_bytes());
+    let text = refusal(decode_verified(&widened, head));
+    assert!(text.contains("does not link"), "{text}");
+}
+
+#[test]
+fn a_gap_without_a_reason_in_a_trace_file_is_refused() {
+    let tokens = Some(vec![
+        generated(1),
+        gap(2, RecallKind::DagPath, GapReason::Empty),
+    ]);
+    let (good, head) = forged_token_file(vocab(), tokens.clone(), |_| {});
+    let trace = decode_verified(&good, head).unwrap();
+    assert_eq!(trace.gaps().len(), 1);
+    let (bad, head) = forged_token_file(vocab(), tokens, |body| {
+        let last = body.len() - 1;
+        assert_eq!(body[last], 0x01);
+        body[last] = 0x00;
+    });
+    let text = refusal(decode_verified(&bad, head));
+    assert!(
+        text.contains("step=0,") && text.contains("a gap record names no reason"),
+        "{text}"
+    );
+}
+
+#[test]
+fn old_and_new_trace_versions_are_read_and_refused_by_name() {
+    // Version 1 file, version 2 steps: reads as before, no tokens, no
+    // vocabulary.
+    let driven = drive("tokens-old", plain_replies());
+    assert_eq!(driven.trace.vocab(), None);
+    assert!(driven.trace.steps().iter().all(|s| s.tokens().is_none()));
+    assert!(driven.trace.gaps().is_empty());
+
+    // A version 1 file holding a step with tokens is refused by name.
+    let step = forged_step(Digest32::ZERO, Some(vec![generated(1)])).encode();
+    let (frame_bytes, head) = frame(&step);
+    let mut v1_with_tokens = Vec::new();
+    v1_with_tokens.extend_from_slice(TRACE_MAGIC);
+    v1_with_tokens.extend_from_slice(&TRACE_VERSION.to_le_bytes());
+    v1_with_tokens.extend_from_slice(&frame_bytes);
+    let text = refusal(decode_verified(&v1_with_tokens, head));
+    assert!(
+        text.contains("step=0,") && text.contains("with the vocabulary its trace binds"),
+        "{text}"
+    );
+
+    // A version 2 file holding a step with no token record is refused.
+    let header = token_header(vocab());
+    let step = forged_step(sha(&header), None).encode();
+    let (frame_bytes, head) = frame(&step);
+    let mut v2_without = header;
+    v2_without.extend_from_slice(&frame_bytes);
+    let text = refusal(decode_verified(&v2_without, head));
+    assert!(
+        text.contains("step=0,") && text.contains("holds no token record"),
+        "{text}"
+    );
+
+    // A file of a version this build does not know.
+    let mut v3 = token_header(vocab());
+    v3[TRACE_MAGIC.len()..][..2].copy_from_slice(&3u16.to_le_bytes());
+    let text = refusal(decode_verified(&v3, Digest32::ZERO));
+    assert!(
+        text.contains("version=3") && text.contains("supported=1,2"),
+        "{text}"
+    );
+    // A version 2 header cut inside the vocabulary binding.
+    let cut = token_header(vocab());
+    let text = refusal(decode_verified(&cut[..cut.len() - 1], Digest32::ZERO));
+    assert!(text.contains("field=vocabulary"), "{text}");
+    // A version 2 header that binds an all-zero vocabulary digest.
+    let mut zero = token_header(vocab());
+    zero[TRACE_MAGIC.len() + 2..][..32].fill(0);
+    let text = refusal(decode_verified(&zero, Digest32::ZERO));
+    assert!(text.contains("all zero"), "{text}");
+    // An empty version 2 file reads, with its vocabulary and no steps.
+    let empty = decode_verified(&token_header(vocab()), Digest32::ZERO).unwrap();
+    assert_eq!(empty.vocab(), Some(vocab()));
+    assert!(empty.is_empty());
+
+    // Attaching: a plain attach of a token file, a token attach of a plain
+    // file, and a token attach under another vocabulary are each refused.
+    let dir = TempDir::new("tokens-attach");
+    let token_path = dir.path().join("token-trace");
+    let (_, head) =
+        attached_with_tokens(&token_path, Digest32::ZERO, rec(5), vocab(), || ()).unwrap();
+    assert_eq!(head, Digest32::ZERO);
+    let text = refused_text(attached(&token_path, head, rec(5), || {
+        panic!("must not run")
+    }));
+    assert!(
+        text.contains("records tokens and is attached without a vocabulary"),
+        "{text}"
+    );
+    let other = Vocab::new(rec(77), VOCAB_SIZE).unwrap();
+    let text = refused_text(attached_with_tokens(
+        &token_path,
+        head,
+        rec(5),
+        other,
+        || panic!("must not run"),
+    ));
+    assert!(text.contains("binds another vocabulary"), "{text}");
+    let text = refused_text(attached_with_tokens(
+        &driven.path,
+        driven.head,
+        driven.plan,
+        vocab(),
+        || panic!("must not run"),
+    ));
+    assert!(
+        text.contains("records no tokens and cannot be given any"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_edited_vocabulary_binding_breaks_the_chain() {
+    let dir = TempDir::new("tokens-rebind");
+    let path = dir.path().join("trace");
+    let run = run_tokens_at(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        Some(vocab()),
+        plain_replies(),
+        plain_tokens(),
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(decode_verified(&bytes, run.head).unwrap(), run.trace);
+    for at in [TRACE_MAGIC.len() + 2, TRACE_MAGIC.len() + 2 + 32] {
+        let mut edited = bytes.clone();
+        edited[at] ^= 1;
+        let text = refusal(decode_verified(&edited, run.head));
+        assert!(
+            text.contains("step=0,") && text.contains("does not link"),
+            "at={at}: {text}"
+        );
+    }
+}
+
+#[test]
+fn tokens_noted_after_the_last_step_end_the_attachment_in_a_refusal() {
+    let dir = TempDir::new("tokens-left");
+    let path = dir.path().join("trace");
+    let text = refused_text(attached_with_tokens(
+        &path,
+        Digest32::ZERO,
+        rec(5),
+        vocab(),
+        || {
+            assert!(note_tokens(&[generated(1)]).unwrap());
+        },
+    ));
+    assert!(
+        text.contains("no step carries them") && text.contains("tokens=1"),
+        "{text}"
+    );
+    // Outside any attachment nothing is kept and nothing fails.
+    assert!(!note_tokens(&[generated(1)]).unwrap());
 }
