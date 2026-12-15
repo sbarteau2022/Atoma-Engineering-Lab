@@ -152,6 +152,23 @@ pub fn batch_seed(edge_file_sha256: &[u8; 32], batch: u64) -> u64 {
     u64::from_le_bytes(first)
 }
 
+/// The seed of control realisation `r` (1 to 20), PR-MEM-3 Amendment 1: the
+/// hashed input of [`batch_seed`] with the ASCII bytes `control` and `r` as
+/// eight little-endian bytes added. A control has no batch number, so the
+/// input is the 32 bytes of the edge file's SHA-256, then `control`, then `r`;
+/// the seed is the first eight bytes of its SHA-256, little-endian. This is
+/// the one seed function of the controls (packet P8-02 uses it and no other).
+pub fn control_seed(edge_file_sha256: &[u8; 32], r: u64) -> u64 {
+    let mut h = Sha256::new();
+    h.update(edge_file_sha256);
+    h.update(b"control");
+    h.update(r.to_le_bytes());
+    let digest = h.finalize();
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&digest[..8]);
+    u64::from_le_bytes(first)
+}
+
 fn sampled_run(comp: &Component, edge_file_sha256: &[u8; 32]) -> BatchReading {
     let n_u64 = comp.n as u64;
     let mut h = [0.0_f64; BATCH_COUNT];

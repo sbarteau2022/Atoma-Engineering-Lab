@@ -84,8 +84,16 @@ pub enum Refuse {
     EdgeOutOfOrder(usize),
     /// Two edge lines held the same `(u, v)` (line is 1-based of the second).
     EdgeDuplicate(usize),
-    /// A byte after the magic/nodes/edge lines could not be parsed.
+    /// A blank line stands between the lines of the file.
     TrailingGarbage,
+    /// A carriage return (byte 0x0D) is in the file; the number is its 1-based line.
+    /// The file's only line separator is `\n`.
+    CarriageReturn(usize),
+    /// The file does not end in a newline. One graph has one byte form, so
+    /// one digest and one set of seeds: the file ends in exactly one `\n`.
+    MissingFinalNewline,
+    /// The file ends in two or more newlines. See [`Refuse::MissingFinalNewline`].
+    ExtraFinalNewline,
     /// The file declared `0` nodes; no component can be taken.
     ZeroNodes,
     /// The declared node count exceeds [`MAX_COMPONENT_NODES`], the ceiling
@@ -121,7 +129,25 @@ impl fmt::Display for Refuse {
                 )
             }
             Refuse::TrailingGarbage => {
-                write!(f, "malformed edge file: trailing bytes after the edges")
+                write!(f, "malformed edge file: a blank line between the lines")
+            }
+            Refuse::CarriageReturn(k) => {
+                write!(
+                    f,
+                    "malformed edge file: line {k} holds a carriage return; the separator is `\\n` only"
+                )
+            }
+            Refuse::MissingFinalNewline => {
+                write!(
+                    f,
+                    "malformed edge file: the file must end in exactly one newline, it ends in none"
+                )
+            }
+            Refuse::ExtraFinalNewline => {
+                write!(
+                    f,
+                    "malformed edge file: the file must end in exactly one newline, it ends in two or more"
+                )
             }
             Refuse::ZeroNodes => write!(f, "malformed edge file: `nodes 0`"),
             Refuse::ComponentCeilingExceeded(n) => {
@@ -141,11 +167,26 @@ impl std::error::Error for Refuse {}
 
 /// Parse an edge file.
 ///
-/// The format is strict: `\n` line separator, no blank lines, no trailing
-/// bytes. Line 1 is exactly `om-edges 1`. Line 2 is `nodes N` with `N` a
-/// decimal `usize`. Each remaining line is `u v` with `u < v`, decimal
+/// The format is strict: `\n` line separator, no blank lines, and the file
+/// ends in exactly one `\n` (none, two or more, and any `\r` are refused by a
+/// named error), so one graph has one byte form and one SHA-256. Line 1 is
+/// exactly `om-edges 1`. Line 2 is `nodes N` with `N` a decimal `usize`. Each remaining line is `u v` with `u < v`, decimal
 /// integers in `0..N`, in ascending `(u, v)` order, no duplicates.
 pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
+    if let Some(at) = bytes.iter().position(|&b| b == b'\r') {
+        let line = 1 + bytes[..at].iter().filter(|&&b| b == b'\n').count();
+        return Err(Refuse::CarriageReturn(line));
+    }
+    if bytes.last() != Some(&b'\n') {
+        // An empty file has no magic line either; name that one.
+        if bytes.is_empty() {
+            return Err(Refuse::MissingMagic);
+        }
+        return Err(Refuse::MissingFinalNewline);
+    }
+    if bytes.ends_with(b"\n\n") {
+        return Err(Refuse::ExtraFinalNewline);
+    }
     let mut lines = bytes.split(|&b| b == b'\n');
 
     let first = lines.next().ok_or(Refuse::MissingMagic)?;
@@ -170,9 +211,6 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
             // one is the only empty permitted, and only as the final piece.
             // We check this by refusing on any later non-empty line.
             continue;
-        }
-        if raw.contains(&b'\r') {
-            return Err(Refuse::EdgeMalformed(line_no));
         }
         let (u, v) = parse_edge(raw).ok_or(Refuse::EdgeMalformed(line_no))?;
         if u >= v {
