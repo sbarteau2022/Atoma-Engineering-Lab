@@ -130,6 +130,47 @@ fn extract_claims_reads_the_single_row() {
     assert_eq!(claims[0].tier, "T-CPU");
 }
 
+/// Packet R-1 audit: a claim row whose Row cell is not a ledger id cites
+/// nothing. It must fail by name, not be skipped as if it were not a row.
+#[test]
+fn a_claim_citing_no_row_id_fails_by_name() {
+    for bad in ["", "R1", "see R-001", "TBD"] {
+        let doc = CLEAN_DOC.replace("| R-001 | T-CPU |", &format!("| {bad} | T-CPU |"));
+        let findings = check_claims_from_doc(&doc).unwrap();
+        assert!(
+            findings
+                .iter()
+                .any(|f| matches!(f, ClaimsFinding::RowMissing { claim } if claim.row_id == bad)),
+            "Row cell `{bad}`: {findings:?}"
+        );
+    }
+}
+
+/// Packet R-1 audit: a `### 9.2` after the claims table ends it, even when a
+/// `## 10.` follows further down. Rows under §9.2 are not claims.
+#[test]
+fn a_later_subsection_ends_the_claims_table() {
+    let doc = CLEAN_DOC.replace(
+        "\n## 10. What we learned",
+        "\n### 9.2 Notes\n\n| Note | Row | Tier |\n|---|---|---|\n| not a claim | R-404 | T-CPU |\n\n## 10. What we learned",
+    );
+    let claims = extract_claims(&doc).unwrap();
+    assert_eq!(claims.len(), 1, "{claims:?}");
+    assert!(check_claims_from_doc(&doc).unwrap().is_empty());
+}
+
+/// Packet R-1 audit: the ledger is only the first table of §9; a claims row
+/// whose text is itself an id is never read as a ledger row.
+#[test]
+fn the_claims_table_is_never_read_as_ledger() {
+    let doc = CLEAN_DOC.replace(
+        "| We measured a real claim on the cloud. | R-001 | T-CPU |",
+        "| R-009 | R-001 | T-CPU | x | y |",
+    );
+    let rows = extract_ledger(&doc).unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+}
+
 #[test]
 fn check_claims_on_the_real_workspace_passes_today() {
     let root = workspace_root();

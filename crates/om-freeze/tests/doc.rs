@@ -708,6 +708,43 @@ fn k5_a_constructed_ledger_with_short_rows_reports_exactly_those_rows() {
     );
 }
 
+/// Packet R-1 audit: §9.1 adds a second table to §9. G-DOC-3 reads only the
+/// first contiguous table, so the claims table is not read as ledger rows,
+/// and a malformed ledger row (an id that is not `R-###`) is still checked
+/// instead of being filtered out.
+#[test]
+fn k5_the_claims_table_is_not_ledger_and_a_malformed_row_is_still_checked() {
+    let scratch = Scratch::new("k5-claims-table");
+    let short = ledger_root(&scratch);
+    let mut doc = String::from(LEDGER_HEAD);
+    doc.push_str(&ledger_row(
+        "R-001",
+        "MEASURED",
+        &format!("`{short}`"),
+        GOOD_EVIDENCE,
+        GOOD_COMMAND,
+    ));
+    doc.push_str(&ledger_row(
+        "R7",
+        "GUESSED",
+        &format!("`{short}`"),
+        GOOD_EVIDENCE,
+        GOOD_COMMAND,
+    ));
+    doc.push_str("\n### 9.1 Claims table\n\n| Claim | Row | Tier |\n|---|---|---|\n| a claim | R-001 | T-CPU |\n");
+    doc.push_str("\n## 10. What we learned\n");
+    fs::write(scratch.root().join("ONE_MIND.md"), doc).unwrap();
+    let findings = check_doc(scratch.root()).unwrap();
+    let text = texts(&findings);
+    assert!(text.contains("R7") && text.contains("GUESSED"), "{text}");
+    assert!(!text.contains("a claim | R-001"), "{text}");
+    assert!(
+        !text.contains("Claim"),
+        "the claims header was read as a ledger row: {text}"
+    );
+    assert_eq!(findings.len(), 1, "{text}");
+}
+
 /// The live checker runs on the live ledger and reports in the right form. It
 /// asserts nothing about which rows are open. It needs the full history, so it
 /// stays silent in a shallow clone.

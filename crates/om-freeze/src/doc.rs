@@ -363,7 +363,12 @@ fn has_reason(cell: &str) -> bool {
 pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
     let labels = read_labels(doc)?;
     let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
-    let mut table = section.iter().filter(|l| l.starts_with('|'));
+    // The ledger is the first contiguous table of §9. Later tables in §9
+    // (such as §9.1 Claims, packet R-1) are read by their own gate.
+    let mut table = section
+        .iter()
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'));
     let header = cells(table.next().ok_or("§9 has no ledger table")?);
     let col = |name: &str| -> Result<usize, String> {
         header
@@ -377,23 +382,9 @@ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
         col("Evidence")?,
         col("Reproduce")?,
     );
-    // Only ledger rows (first cell `R-###`) are read. §9 subsections (such
-    // as §9.1 Claims, added by packet R-1) have their own tables and are
-    // scanned by their own gate; this filter keeps them out of G-DOC-3.
     let rows: Vec<Vec<String>> = table
         .map(|l| cells(l))
-        .filter(|c| {
-            if c.is_empty() {
-                return false;
-            }
-            if c[0].chars().all(|ch| ch == '-' || ch == ':') {
-                return false;
-            }
-            let first = c[0].trim_matches('`');
-            first.starts_with("R-")
-                && first.len() > 2
-                && first[2..].chars().all(|ch| ch.is_ascii_digit())
-        })
+        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
         .collect();
     if rows.is_empty() {
         return Err("§9 has no ledger row".into());

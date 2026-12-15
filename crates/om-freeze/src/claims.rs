@@ -120,7 +120,14 @@ pub fn check_claims_from_doc(doc: &str) -> Result<Vec<Finding>, String> {
 pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
     let (section, start_line) = extract_section_body(doc, "## 9. ", 9)?;
     let mut rows: Vec<LedgerRow> = Vec::new();
-    for (idx, raw) in section.lines().enumerate() {
+    // Only the first contiguous table of §9 is the ledger (same bound as
+    // G-DOC-3 in doc.rs); §9.1's claims table must never be read as ledger.
+    let ledger_lines = section
+        .lines()
+        .enumerate()
+        .skip_while(|(_, l)| !l.starts_with('|'))
+        .take_while(|(_, l)| l.starts_with('|'));
+    for (idx, raw) in ledger_lines {
         let line_no = start_line + idx;
         let cells = parse_table_row(raw);
         if cells.len() < 5 {
@@ -164,7 +171,11 @@ pub fn extract_claims(doc: &str) -> Result<Vec<Claim>, String> {
             continue;
         }
         let row_id = cells[1].trim();
-        if !is_row_id(row_id) {
+        // The header row is the only row allowed to name no ledger row. Any
+        // other row whose Row cell is not `R-###` is a claim that cites
+        // nothing: it is kept, and the ledger lookup reports it as
+        // RowMissing, so it fails loud instead of being skipped.
+        if cells[0].trim() == "Claim" && row_id == "Row" {
             continue;
         }
         let text = cells[0].trim().to_string();
@@ -236,7 +247,12 @@ fn find_next_toplevel_header(text: &str) -> Option<usize> {
 /// Find the next `##` or `###` header at the start of a line (either ends a
 /// subsection).
 fn find_next_subsection_header(text: &str) -> Option<usize> {
-    text.find("\n## ").or_else(|| text.find("\n### "))
+    // The nearer of the two; `or_else` would skip a `###` that comes before
+    // a later `##`.
+    match (text.find("\n## "), text.find("\n### ")) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 fn line_of_offset(doc: &str, offset: usize) -> usize {
