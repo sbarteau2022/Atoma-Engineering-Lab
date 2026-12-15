@@ -1,0 +1,184 @@
+Device arch: applegpu_g13g
+=== Per-pipeline maximum (MTLComputePipelineState::maxTotalThreadsPerThreadgroup) ===
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_64_64_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_64_64_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_128_128_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_128_128_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_256_256_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_bfloat16_t_256_256_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_32_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_32_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_128_32_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_64_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_64_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_128_64_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_96_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_96_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_128_96_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_128_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_128_128_4_128_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_128_128_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_32_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_32_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_256_32_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_64_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_64_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_256_64_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_96_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_96_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_256_96_bfloat16_t_float_float_bfloat16_t maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_128_f_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_bfloat16_t_256_256_4_128_t_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_2_bfloat16_t_256_128_bfloat16_t_float_float_bfloat16_t maximum=896
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r1_bfloat16_t_128_128_4_64_1_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=1024
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r2_bfloat16_t_128_128_4_64_2_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=832
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r4_bfloat16_t_128_128_4_64_4_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=576
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r8_bfloat16_t_128_128_4_64_8_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r16_bfloat16_t_128_128_4_64_16_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r32_bfloat16_t_128_128_4_64_32_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r1_bfloat16_t_256_256_4_64_1_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=704
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r2_bfloat16_t_256_256_4_64_2_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=576
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r4_bfloat16_t_256_256_4_64_4_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r8_bfloat16_t_256_256_4_64_8_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r16_bfloat16_t_256_256_4_64_16_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PIPELINE kernel=custom_kernel_rt_paged_sdpa_vector_2pass_1_rows_r32_bfloat16_t_256_256_4_64_32_16_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t_uint32_t_uint32_t_floatc_bfloat16_t_float_float maximum=384
+PASS test_refusals_by_name
+  [PASS] parity ctx=64 L=1 kind=1pass blocks=0 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  oracle parity ctx=64 L=1: mlx_bit_eq=YES cpu_f32_max_abs=1.5026e-05
+  [PASS] parity ctx=64 L=4 kind=1pass blocks=0 explicit_blocks=0 elems=8192 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=512 L=1 kind=1pass blocks=0 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=1 kind=2pass blocks=64 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  oracle parity ctx=4096 L=1: mlx_bit_eq=YES cpu_f32_max_abs=2.5861e-05
+  [PASS] parity ctx=4096 L=4 kind=2pass blocks=64 explicit_blocks=0 elems=8192 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=6 kind=2pass blocks=64 explicit_blocks=0 elems=12288 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=8 kind=2pass blocks=64 explicit_blocks=0 elems=16384 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=4096 L=1 kind=2pass blocks=64 explicit_blocks=64 elems=2048 diff_elems=0 mlx_bit_eq=YES
+  [PASS] parity ctx=8192 L=1 kind=2pass blocks=64 explicit_blocks=0 elems=2048 diff_elems=0 mlx_bit_eq=YES
+PASS test_mlx_bitwise_and_cpu_oracle_parity
+  [PASS] row_invariance blocks=0 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=0 rr=4 M=32 rows=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=1 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=1 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=1 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=2 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=2 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=2 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=4 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=4 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=0 rr=4 M=32 sg=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=32 rr=4 M=32 rows=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=1 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=1 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=1 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=2 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=2 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=2 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=4 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=4 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=32 rr=4 M=32 sg=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=1 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=2 M=32 rows=32 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=1 rows=1 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=2 rows=2 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=3 rows=3 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=4 rows=4 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=5 rows=5 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=8 rows=8 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=9 rows=9 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=16 rows=16 diff_rows=0
+  [PASS] row_invariance blocks=64 rr=4 M=32 rows=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=1 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=1 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=1 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=2 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=2 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=2 M=32 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=4 M=8 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=4 M=16 sg=32 diff_rows=0
+  [PASS] wide_row_invariance blocks=64 rr=4 M=32 sg=32 diff_rows=0
+PASS test_row_invariance_bitwise (81 setups at 8 simdgroups, plus M in {8,16,32} at 32 simdgroups; rr in {1,2,4}, blocks in {default(0),32,64})
+  [PASS] gqa_head_split Hq=32 M=4 rr=4 diff_rows=0
+PASS test_gqa_head_split
+=== Launch check against the pipeline maxima ===
+  [PSO] kVec1p D=256 Hq=8 Hkv=2 L=8 (1024t)          -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=128 Hq=8 Hkv=2 L=8 B=64 (1024t)    -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=256 Hq=16 Hkv=2 L=4 B=64 (1024t)   -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=256 Hq=8 Hkv=2 L=8 B=64 (1024t)    -> OK (req_threads=1024)
+  [PSO] kVec2p1 D=256 Hq=8 Hkv=2 L=5 B=64 (640t)     -> OK (req_threads=640)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=64 (1024t)    -> OK (req_threads=128)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=96 (1024t)    -> OK (req_threads=128)
+  [PSO] kVec2p2 D=256 Hq=8 Hkv=2 L=1 B=128 (1024t)   -> MLX_METAL_LIMIT: paged_sdpa: launch exceeds base GPU kVec2p2 threadgroup limit (kernel=rt_paged_sdpa_vector_2pass_2, D=256, blocks=128, pipeline_maximum=896, lanes=32, simdgroups=32). The second-stage reduction is one ordered reduction across those simdgroups; splitting it would change the reduction order
+  [PSO] kVec2p1Rows D=128 M=8 rr=1 B=64 sg=32        -> OK (req_threads=1024)
+  [PSO] kVec2p1Rows D=256 M=8 rr=1 B=64 sg=32        -> OK (req_threads=1024)
+  [PSO] kVec2p1Rows D=256 M=16 rr=2 B=64 sg=32       -> OK (req_threads=1024)
+  [PSO] kVec2p1Rows D=256 M=32 rr=4 B=64 sg=32       -> OK (req_threads=1024)
+  [PSO] kVec2p1Rows D=256 M=32 rr=4 B=64 sg=8        -> OK (req_threads=256)
+ALL PAGED_SDPA TESTS PASSED
+exit=0

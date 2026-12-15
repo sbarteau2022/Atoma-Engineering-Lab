@@ -1,0 +1,466 @@
+   Compiling om-fixed v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-fixed)
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-core)
+   Compiling om-engine-sys v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-engine-sys)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-sched)
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-transduce)
+   Compiling om-harness v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-harness)
+   Compiling om-freeze v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-freeze)
+   Compiling om-bench v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-bench)
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-regulator)
+   Compiling om-torus v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-torus)
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-intel)
+   Compiling om-harness-mcp v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-harness-mcp)
+   Compiling om-harness-model v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-harness-model)
+   Compiling om-ir v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-ir)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-discover)
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-drive)
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-server)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.63s
+     Running unittests src/lib.rs (target/debug/build/om-bench/ad43f43f5bf82201/out/om_bench-ad43f43f5bf82201)
+
+running 1 test
+test tests::hex_lower_round_trip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/om-bench/385ff58e4bc3d281/out/om_bench-385ff58e4bc3d281)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/byte_form_seed_pin.rs (target/debug/build/om-bench/7b9aee5feac93009/out/byte_form_seed_pin-7b9aee5feac93009)
+
+running 11 tests
+test no_final_newline_is_refused_by_name ... ok
+test a_carriage_return_is_refused_by_name_with_its_line ... ok
+test an_empty_file_is_still_a_missing_magic ... ok
+test a_file_ending_in_exactly_one_newline_is_accepted ... ok
+test a_second_trailing_newline_is_refused_by_name ... ok
+test the_refusals_are_loud_in_the_measure_entry_point_and_say_what_they_are ... ok
+test control_seeds_differ_from_each_other_and_from_batch_seeds ... ok
+test the_control_seed_is_the_amendment_s ... ok
+test the_committed_files_match_their_hashes ... ok
+test the_pinned_reading_is_what_the_tool_prints ... ok
+test the_committed_graph_is_its_rule_and_is_larger_than_32_nodes ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/known_graphs.rs (target/debug/build/om-bench/f9de9c29bf71e708/out/known_graphs-f9de9c29bf71e708)
+
+running 27 tests
+test choose4_basics ... ok
+test a_node_draw_is_the_top_bits_drawn_again_when_out_of_range ... ok
+test cycle_of_8_has_largest_fp_2 ... ok
+test cycle_of_4_has_largest_fp_1 ... ok
+test k4_gives_zero ... ok
+test balanced_binary_tree_gives_zero ... ok
+test k5_gives_zero ... ok
+test k6_gives_zero ... ok
+test cycle_of_12_has_largest_fp_3 ... ok
+test malformed_bad_magic_refused_by_name ... ok
+test malformed_bad_node_header_refused_by_name ... ok
+test malformed_blank_interior_line_refused ... ok
+test malformed_edge_duplicate_refused_by_name ... ok
+test malformed_edge_not_ascending_refused_by_name ... ok
+test cycle_of_16_has_largest_fp_4 ... ok
+test malformed_edge_out_of_order_refused_by_name ... ok
+test malformed_edge_out_of_range_refused_by_name ... ok
+test mean_distance_is_over_the_component_not_the_whole_graph ... ok
+test path_of_6_gives_zero ... ok
+test star_of_6_gives_zero ... ok
+test the_batch_seed_is_the_amendment_s ... ok
+test small_graphs_match_reference ... ok
+test component_over_ceiling_refused_by_name ... ok
+test sampled_quadruples_have_four_distinct_nodes ... ok
+test the_ceiling_is_on_the_component_not_on_the_file ... ok
+test mode_boundary_at_choose4_equals_100_000 ... ok
+test same_file_gives_same_bytes_twice ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running unittests src/lib.rs (target/debug/build/om-core/7c481ea4bb35a9bc/out/om_core-7c481ea4bb35a9bc)
+
+running 5 tests
+test digest::tests::a_length_prefix_separates_one_input_from_the_next ... ok
+test digest::tests::the_unreachable_digests_match_an_independent_statement_of_the_layout ... ok
+test digest::tests::log_start_depends_on_every_bit_of_the_identity ... ok
+test digest::tests::log_link_depends_on_every_bit_of_every_input ... ok
+test digest::tests::page_and_state_digests_depend_on_every_bit_of_both_inputs ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/digests.rs (target/debug/build/om-core/42ffe83cb9b26770/out/digests-42ffe83cb9b26770)
+
+running 22 tests
+test content_digests_match_an_independent_statement_of_the_layout ... ok
+test an_odd_expert_count_and_top_k_survive_encode_decode_and_the_digest ... ok
+test content_digests_depend_on_the_length_not_only_the_bytes ... ok
+test geometry_digest_matches_an_independent_statement_of_the_layout ... ok
+test logits_digest_depends_on_the_shape_and_the_order_of_the_rows ... ok
+test logits_digest_depends_on_every_bit_of_every_float ... ok
+test logits_digest_refuses_a_count_that_is_not_rows_times_vocab ... ok
+test outputs_digest_depends_on_count_order_and_a_trailing_zero ... ok
+test logits_digest_matches_an_independent_statement_of_the_layout ... ok
+test identity_digest_matches_an_independent_statement_of_the_layout ... ok
+test request_open_digest_depends_on_each_count_and_on_order ... ok
+test outputs_digest_matches_an_independent_statement_of_the_layout ... ok
+test outputs_digest_depends_on_every_bit_of_every_token ... ok
+test geometry_digest_depends_on_every_field_the_record_states ... ok
+test request_open_digest_matches_an_independent_statement_of_the_layout ... ok
+test the_page_and_state_digests_are_different_kinds_of_digest ... ok
+test request_open_digest_depends_on_where_one_list_ends_and_the_next_begins ... ok
+test identity_digest_depends_on_each_component_and_on_which_slot_it_fills ... ok
+test content_digests_depend_on_every_bit_of_every_byte ... ok
+test request_open_digest_depends_on_every_bit_of_every_input ... ok
+test geometry_digest_depends_on_every_decodable_bit_of_the_encoding ... ok
+test identity_digest_depends_on_every_bit_of_every_component ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/engine_replay.rs (target/debug/build/om-core/dabe746c0ffb9f31/out/engine_replay-dabe746c0ffb9f31)
+
+running 9 tests
+test the_documented_scheme_reassembles_the_log_the_writer_made ... ok
+test a_different_identity_is_a_refusal_naming_the_component_not_a_comparison ... ok
+test two_requests_in_the_other_order_are_named_in_the_first_entry ... ok
+test two_steps_of_one_request_swapped_in_the_file_are_named_by_frame ... ok
+test at_least_sixty_four_real_decode_steps_over_two_sequences_are_recorded ... ok
+test one_corrupted_page_is_named_at_the_step_that_reads_it ... ok
+test one_changed_prompt_token_is_named ... ok
+test the_log_is_written_read_back_against_its_head_and_replayed_equal ... ok
+test every_bit_flip_and_every_truncation_of_a_log_file_is_refused_against_the_held_head ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.79s
+
+     Running tests/fields.rs (target/debug/build/om-core/ca77eadfa5333e7f/out/fields-ca77eadfa5333e7f)
+
+running 4 tests
+test a_reported_zero_and_a_missing_value_have_different_digests ... ok
+test every_deterministic_step_field_changes_the_digest_alone ... ok
+test every_deterministic_request_field_changes_the_digest_alone ... ok
+test no_measured_field_changes_a_digest_though_each_changes_the_log_link ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/identity.rs (target/debug/build/om-core/355bc931023fa58f/out/identity-355bc931023fa58f)
+
+running 7 tests
+test not_applicable_at_model_level_is_only_for_the_reference_kernel_family ... ok
+test a_real_attach_is_stable_and_its_record_round_trips ... ok
+test a_stored_geometry_digest_that_is_not_the_stored_geometry_s_is_refused ... ok
+test an_attach_from_the_typed_facts_alone_is_refused_naming_the_first_hole ... ok
+test a_vocabulary_the_model_cannot_embed_is_refused ... ok
+test a_page_belongs_to_the_identity_it_was_written_under ... ok
+test another_component_is_named_by_check ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/log.rs (target/debug/build/om-core/35e6eafb4740d15a/out/log-35e6eafb4740d15a)
+
+running 12 tests
+test a_request_receipt_is_derived_from_its_steps_and_chains_to_the_one_before ... ok
+test a_counter_the_engine_did_not_report_makes_the_request_total_not_reported ... ok
+test a_prefill_chunk_with_no_output_derives_no_token ... ok
+test an_unforged_reassembly_reads_back ... ok
+test recording_refuses_what_breaks_a_rule_and_changes_nothing ... ok
+test a_digest_that_is_not_the_digest_of_its_body_is_named_by_frame ... ok
+test bytes_read_per_output_token_is_exact_when_reported_and_says_why_when_not ... ok
+test forged_frame_structure_is_refused ... ok
+test forged_steps_are_refused_by_the_rule_they_break ... ok
+test a_forged_request_receipt_that_is_not_what_its_steps_derive_is_refused_naming_the_field ... ok
+test the_log_round_trips_through_bytes_and_a_file_against_its_head ... ok
+test replay_names_a_kind_a_length_and_a_request_difference ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/om-discover/6b4602746d8b3782/out/om_discover-6b4602746d8b3782)
+
+running 7 tests
+test family::tests::every_entry_cites_where_it_was_read_and_no_type_is_listed_twice ... ok
+test family::tests::the_numeric_table_and_the_weights_descriptor_defaults_say_one_thing ... ok
+test family::tests::the_text_type_is_tried_first_and_the_root_type_when_it_adds_nothing ... ok
+test family::tests::every_numeric_entry_cites_where_it_was_read_and_no_type_is_listed_twice ... ok
+test vocabulary::tests::a_missing_tokenizer_file_is_refused_with_its_path ... ok
+test template::tests::the_known_digest_is_the_one_in_the_packet_in_hex ... ok
+test vocabulary::tests::the_byte_level_alphabet_covers_every_byte_once ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/checkpoint_dir.rs (target/debug/build/om-discover/6b2099c9cecf2248/out/checkpoint_dir-6b2099c9cecf2248)
+
+running 10 tests
+test an_identity_is_64_hexadecimal_characters ... ok
+test an_entry_named_as_a_weight_file_that_is_not_a_file_is_refused ... ok
+test a_configuration_that_cannot_be_read_is_refused_with_its_path ... ok
+test d24_a_weight_file_reached_through_a_symbolic_link_is_counted ... ok
+test a_directory_with_no_weight_file_describes_the_model_and_has_no_weights ... ok
+test the_weights_descriptor_of_a_directory_without_an_index_reads_every_header ... ok
+test a_directory_reads_as_description_weight_files_and_fingerprint ... ok
+test the_weights_descriptor_of_a_directory_with_an_index_follows_the_index ... ok
+test d12_a_header_is_checked_before_a_tensor_name_is_trusted ... ok
+test d13_the_fingerprint_is_of_the_manifest_and_not_of_the_weights ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/digest.rs (target/debug/build/om-discover/93b3568553cce280/out/digest-93b3568553cce280)
+
+running 9 tests
+test a_checkpoint_with_no_weight_file_is_refused_not_given_the_hash_of_nothing ... ok
+test the_digest_of_a_known_checkpoint_is_the_value_the_scheme_gives ... ok
+test a_weight_file_replaced_after_discovery_is_refused ... ok
+test a_header_edited_in_place_is_refused_and_a_changed_byte_is_not ... ok
+test a_tensor_name_in_two_files_is_refused ... ok
+test a_weight_file_with_no_tensor_is_refused ... ok
+test the_same_weights_have_one_digest_however_the_files_lay_them_out ... ok
+test the_checkpoint_dir_format_cases_move_the_digest_and_not_the_manifest ... ok
+test the_digest_changes_with_a_name_a_type_a_shape_a_boundary_or_a_byte ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/headers.rs (target/debug/build/om-discover/57b2ec469340a5ff/out/headers-57b2ec469340a5ff)
+
+running 10 tests
+test the_overrides_digest_matches_an_independent_statement_of_its_layout ... ok
+test a_module_that_states_the_blocks_own_values_is_not_an_override ... ok
+test modules_that_state_their_own_bits_make_an_overridden_format_with_a_named_digest ... ok
+test a_mode_absent_from_the_block_is_affine_and_says_so ... ok
+test without_a_weight_file_the_format_and_the_tying_are_not_known ... ok
+test an_unquantized_checkpoint_reads_the_one_element_type_of_its_matrices ... ok
+test a_quantization_block_this_build_cannot_read_is_refused_when_the_configuration_is_read ... ok
+test tying_follows_the_configuration_then_the_headers_then_the_family_rule ... ok
+test an_affine_checkpoint_reads_its_bits_group_and_the_element_types_of_its_scales_and_biases ... ok
+test headers_that_disagree_with_the_quantization_block_are_refused_naming_what_disagrees ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/real_configs.rs (target/debug/build/om-discover/a5cc000da8565cbe/out/real_configs-a5cc000da8565cbe)
+
+running 8 tests
+test nemotron_h_is_a_mamba2_hybrid_with_position_free_attention ... ok
+test qwq_is_a_dense_stack_whose_family_is_not_listed ... ok
+test qwen3_6_is_a_gated_delta_hybrid_with_sparse_experts ... ok
+test an_encoder_is_refused ... ok
+test gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation ... ok
+test muse_glimmer_has_position_free_global_layers_a_stated_query_scale_and_no_stated_dtype ... ok
+test the_family_note_names_the_type_and_where_its_entry_was_read ... ok
+test discovery_reads_exactly_the_facts_the_resolver_is_tested_on ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/real_facts.rs (target/debug/build/om-discover/be1520038dd3b444/out/real_facts-be1520038dd3b444)
+
+running 13 tests
+test muse_glimmer_facts_are_the_ones_its_configuration_states ... ok
+test gemma4_facts_are_the_ones_its_configuration_states ... ok
+test nemotron_h_facts_are_the_ones_its_configuration_states ... ok
+test a_key_of_another_family_is_not_the_key_the_family_reads ... ok
+test qwen3_6_facts_are_the_ones_its_configuration_states ... ok
+test qwq_facts_are_the_ones_its_configuration_states ... ok
+test removing_the_expert_count_of_a_sparse_class_is_refused_not_read_as_dense ... ok
+test each_stated_rotary_type_is_read_as_its_own_kind_and_nothing_else_moves ... ok
+test a_family_with_no_rule_has_no_default_for_an_absent_key ... ok
+test spellings_of_one_number_are_one_record_and_two_numbers_are_two ... ok
+test a_stated_number_that_is_out_of_its_domain_or_of_the_wrong_type_is_refused_naming_the_key ... ok
+test a_stated_numeric_key_is_read_and_its_absence_is_the_named_rule ... ok
+test every_key_of_every_real_extract_has_a_stated_outcome_when_removed ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/real_model.rs (target/debug/build/om-discover/2a4bd210bd60dabc/out/real_model-2a4bd210bd60dabc)
+
+running 8 tests
+test the_real_tokenizer_and_a_real_config_and_a_quantized_header_attach_end_to_end ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test the_real_tokenizer_and_a_real_config_without_weights_are_refused_naming_exactly_the_weight_format ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test a_configuration_that_states_no_element_type_is_refused_by_name ... ok
+test a_real_config_without_weights_is_refused_naming_exactly_the_weight_format ... ok
+test a_real_config_and_a_quantized_header_attach_end_to_end ... ok
+test a_caller_statement_fills_a_hole_agrees_with_a_fact_or_is_refused ... ok
+test two_spellings_of_one_epsilon_are_one_identity ... ok
+test two_configs_that_differ_in_one_fact_have_different_geometry_digests_and_diff_names_the_field ... ok
+
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/real_tokenizer.rs (target/debug/build/om-discover/e2bddc487536546e/out/real_tokenizer-e2bddc487536546e)
+
+running 3 tests
+test a_config_that_disagrees_with_the_tokenizer_file_is_refused ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test each_step_the_build_does_not_implement_is_refused_by_name ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test the_real_files_read_to_the_counts_roles_and_digest_of_the_checkpoint ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refusals.rs (target/debug/build/om-discover/c607c643db45bb2e/out/refusals-c607c643db45bb2e)
+
+running 16 tests
+test d21_a_configuration_that_names_no_family_is_refused ... ok
+test d1_a_mistyped_expert_count_is_refused ... ok
+test d2_a_bad_dense_layer_list_is_refused ... ok
+test d4_a_mistyped_flag_is_refused ... ok
+test d23_a_state_size_that_does_not_fit_is_refused ... ok
+test d3_a_mistyped_block_list_is_refused_and_never_becomes_full_attention ... ok
+test d6_a_mistyped_rotary_variant_is_refused ... ok
+test d9_a_position_scheme_is_never_invented ... ok
+test d8_each_geometry_fault_names_its_own_field ... ok
+test d7_a_position_free_marker_is_0_1_true_or_false ... ok
+test d22_a_per_layer_rotary_base_is_position_free_at_zero_and_otherwise_must_agree ... ok
+test d5_an_element_type_is_stated_known_or_absent_and_never_assumed ... ok
+test the_shape_of_the_file_itself_is_checked ... ok
+test rotary_parameters_are_refused_where_they_cannot_be_represented ... ok
+test what_the_engine_cannot_represent_is_refused_by_name ... ok
+test the_layer_pattern_is_refused_where_it_is_unknown_short_or_ambiguous ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/template.rs (target/debug/build/om-discover/564fbbbe5b1d2bd3/out/template-564fbbbe5b1d2bd3)
+
+running 8 tests
+test the_real_template_file_is_recognised_and_gives_the_known_template ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test the_real_template_with_one_character_changed_is_refused_with_its_new_digest ... ignored, needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)
+test the_known_digest_gives_the_qwen35_layouts_the_parity_set_proves ... ok
+test a_folder_without_the_template_file_is_refused_with_its_path ... ok
+test the_digest_of_a_text_is_its_sha256 ... ok
+test an_unknown_digest_is_refused_the_same_way_whatever_reaches_it ... ok
+test an_unknown_template_text_is_refused_naming_its_digest_and_the_hole ... ok
+test a_folder_with_an_unknown_template_file_is_refused_with_the_digest_of_the_file ... ok
+
+test result: ok. 6 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/weights.rs (target/debug/build/om-discover/5adf4ff2ff23ed4b/out/weights-5adf4ff2ff23ed4b)
+
+running 9 tests
+test the_descriptor_carries_every_value_and_where_it_came_from ... ok
+test the_gated_delta_geometry_gives_the_state_size_discovery_computed ... ok
+test a_family_or_layout_this_build_cannot_read_is_refused ... ok
+test the_real_extract_states_no_quantization_and_is_refused ... ok
+test a_stated_value_is_marked_stated_and_the_reference_default_follows_the_family ... ok
+test the_header_s_rules_stop_a_descriptor_the_engine_could_not_load ... ok
+test the_prefix_comes_from_the_tensor_names ... ok
+test d10_geometry_stated_in_part_is_refused_and_never_written_as_zero ... ok
+test quantization_is_read_strictly ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/om-drive/54b51664fe6116c0/out/om_drive-54b51664fe6116c0)
+
+running 10 tests
+test policy::tests::off_writes_no_forward_class_of_decision ... ok
+test policy::tests::one_option_is_a_count_and_not_a_choice ... ok
+test policy::tests::acting_on_two_options_is_refused_and_names_no_option ... ok
+test front::tests::a_full_ingress_is_a_typed_refusal_that_sends_nothing ... ok
+test policy::tests::shadow_keeps_the_default_when_the_regulator_proposes_another ... ok
+test policy::tests::every_error_a_policy_meets_during_an_input_is_kept_in_order ... ok
+test policy::tests::shadow_records_the_regulator_answer_beside_the_default ... ok
+test policy::tests::seventeen_options_is_too_many_to_ask_not_no_choice ... ok
+test policy::tests::the_option_set_digest_does_not_depend_on_order ... ok
+test front::tests::a_panicked_driver_thread_is_a_refusal_that_carries_the_panic ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cancel.rs (target/debug/build/om-drive/1203ab70e0164294/out/cancel-1203ab70e0164294)
+
+running 5 tests
+test a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves ... ok
+test a_deadline_is_a_tick_and_ends_the_request_typed ... ok
+test a_running_request_cancels_and_its_pages_return_at_once ... ok
+test a_queued_request_cancels_without_touching_the_pool ... ok
+test cancels_scattered_through_a_workload_never_break_the_accounting ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+     Running tests/forward.rs (target/debug/build/om-drive/f23a1f8b92ff020d/out/forward-f23a1f8b92ff020d)
+
+running 21 tests
+test forward_log_refuses_version_1 ... ok
+test one_option_is_recorded_by_count_and_is_not_a_choice ... ok
+test seventeen_options_are_classified_and_recorded_as_too_many_to_ask ... ok
+test a_cause_over_the_limit_is_refused_by_name_and_never_shortened ... ok
+test the_option_set_digest_is_independent_of_order ... ok
+test a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut ... ok
+test prefill_steps_are_not_enumerated_as_decode_steps ... ok
+test off_records_no_decision_and_says_off ... ok
+test shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit ... ok
+test a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice ... ok
+test verify_run_refuses_an_altered_cause ... ok
+test acting_on_a_speculation_option_is_refused ... ok
+test probe_and_model_facts_failures_go_into_the_record_with_their_cause ... ok
+test verify_run_refuses_altered_fields_on_refused_records ... ok
+test verify_run_refuses_an_altered_enumerated ... ok
+test verify_run_refuses_an_altered_class ... ok
+test verify_run_refuses_an_altered_hole ... ok
+test verify_run_refuses_an_altered_option_digest ... ok
+test verify_run_refuses_an_altered_taken_answer ... ok
+test verify_run_refuses_an_altered_option_count ... ok
+test verify_run_refuses_an_altered_regulator_answer ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/g3_status.rs (target/debug/build/om-drive/662904b4544716d1/out/g3_status-662904b4544716d1)
+
+running 2 tests
+test the_g3_row_is_outside_every_preregistration_block ... ok
+test the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/greg5.rs (target/debug/build/om-drive/206cade22465c728/out/greg5-206cade22465c728)
+
+running 2 tests
+test recurrent_model_runs_and_verifies_in_shadow ... ok
+test g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+
+     Running tests/isolation.rs (target/debug/build/om-drive/d94d008da52cccc2/out/isolation-d94d008da52cccc2)
+
+running 6 tests
+test the_plan_mapping_refuses_what_the_binding_has_no_field_for ... ok
+test a_sequence_status_stays_that_sequences_and_ends_only_it ... ok
+test a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome ... ok
+test in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause ... ok
+test a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone ... ok
+test a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/reasons.rs (target/debug/build/om-drive/c1f61b0d02d8170d/out/reasons-c1f61b0d02d8170d)
+
+running 3 tests
+test work_the_driver_has_no_store_for_is_refused_when_the_driver_opens ... ok
+test the_text_of_every_refused_plan_is_kept_not_only_the_last ... ok
+test only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/records.rs (target/debug/build/om-drive/764d8dda05196d5e/out/records-764d8dda05196d5e)
+
+running 3 tests
+test a_hold_a_cancel_and_a_finish_are_records_with_their_reasons ... ok
+test a_refused_input_is_a_decision_before_it_is_an_error ... ok
+test every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/seam.rs (target/debug/build/om-drive/32fd0c0905611074/out/seam-32fd0c0905611074)
+
+running 3 tests
+test the_feature_exists_and_is_not_a_default ... ok
+test every_public_item_of_the_seam_is_behind_the_feature_in_the_source ... ok
+test no_other_manifest_in_the_workspace_enables_the_seam ... FAILED
+
+failures:
+
+---- no_other_manifest_in_the_workspace_enables_the_seam stdout ----
+
+thread 'no_other_manifest_in_the_workspace_enables_the_seam' (3136077) panicked at crates/om-drive/tests/seam.rs:69:9:
+~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-drive/../om-regulator/Cargo.toml mentions test-seam
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    no_other_manifest_in_the_workspace_enables_the_seam
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p om-drive --test seam`
+exit=101
