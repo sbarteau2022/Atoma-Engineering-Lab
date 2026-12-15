@@ -1,0 +1,12 @@
+checkpoint Qwen3.5-0.8B-8bit
+weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+mlx 0.32.5 mlx_lm 0.32.2 numpy 2.5.5
+bits 8
+counted_tensors 187 (uint32, the packed codes)
+not_counted_float_tensors 507 bytes 47990976 (scales, biases, norms and the like)
+skipped_tensors_under_vision_tower. 153
+codes 751894528 stored_bytes 751894528
+entropy_one_table_all_tensors 7.674000 bits_per_code bytes 721254868 share_of_stored 0.9593
+entropy_one_table_per_tensor 7.673410 bits_per_code bytes 721199376 share_of_stored 0.9592
+lowest_tensor 7.5075 language_model.model.layers.23.self_attn.o_proj.weight
+highest_tensor 7.6985 language_model.model.layers.0.linear_attn.in_proj_a.weight
