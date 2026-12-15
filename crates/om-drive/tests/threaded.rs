@@ -1,5 +1,7 @@
 //! The thread front: clients on four threads, one driver thread, one ordered
-//! ingress. Every test runs under a 60 second watchdog.
+//! ingress. Every test runs under a watchdog (`WATCHDOG`, three minutes). The
+//! watchdog catches deadlocks; it is not a speed bound, because the full
+//! workspace suite runs these tests beside every other test binary.
 //!
 //! Provenance: written in this repository (first added in commit b9b5552,
 //! 2026-12-13, "om-drive: the scheduler driver, with the regulator in shadow
@@ -18,9 +20,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Runs `body` on a thread and fails the test if it takes over a minute (a
-/// deadlock would otherwise hang the suite).
-fn within_a_minute<T: Send + 'static>(name: &str, body: impl FnOnce() -> T + Send + 'static) -> T {
+/// How long a test body may run before it is called a deadlock. The whole
+/// twenty-round test took 46 to 55 s on a loaded box, so a 60 s bound per test
+/// sat too close to a slow but correct run.
+const WATCHDOG: Duration = Duration::from_secs(180);
+
+/// Runs `body` on a thread and fails the test if it takes longer than
+/// `WATCHDOG` (a deadlock would otherwise hang the suite).
+fn under_watchdog<T: Send + 'static>(name: &str, body: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     let h = std::thread::Builder::new()
         .name(name.to_string())
@@ -28,13 +35,13 @@ fn within_a_minute<T: Send + 'static>(name: &str, body: impl FnOnce() -> T + Sen
             let _ = tx.send(body());
         })
         .unwrap();
-    match rx.recv_timeout(Duration::from_secs(60)) {
+    match rx.recv_timeout(WATCHDOG) {
         Ok(v) => {
             h.join().unwrap();
             v
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            panic!("{name}: no result within 60 s (a deadlock?)")
+            panic!("{name}: no result within {WATCHDOG:?} (a deadlock?)")
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             h.join().unwrap();
@@ -238,7 +245,7 @@ fn four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times() {
     let t = std::time::Instant::now();
     for round in 0..20 {
         let f = f.clone();
-        let r = within_a_minute("round", move || {
+        let r = under_watchdog("round", move || {
             // Fixture holds an Identity, Send; the round runs on its own thread.
             one_round(&f, round, round % 5 == 0)
         });
@@ -255,59 +262,104 @@ fn four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times() {
     assert!(cancels > 0, "dropped streams cancelled");
 }
 
+/// One attempt at the dropped-stream case. `Some(true)` when the drop raced
+/// ahead of the driver and a Cancel was logged; `Some(false)` when the driver
+/// finished all 100 tokens first (then the drop owes no Cancel). Either way the
+/// run is checked whole.
+fn drop_once(f: &Fixture, attempt: usize) -> bool {
+    let mut shape = big();
+    shape.pages = 64;
+    let svc = service(f, shape, 4);
+    let h = svc.handle();
+    let mut stream = h.submit(spec(7, 8, 100)).unwrap();
+    let ticket = stream.ticket();
+    assert!(stream.next_token().is_some());
+    drop(stream);
+    let dir = Dir::new(&format!("thr-drop-{attempt}"));
+    let end = svc
+        .shutdown(ShutdownMode::Drain, Some(&dir.file("run")))
+        .unwrap();
+    assert_eq!(end.stats.submitted, 1);
+    assert_eq!(end.stats.ended, 1, "one outcome, cancelled or not");
+    let rec = end.record.unwrap();
+    let l = read_logs(&rec);
+    let events: Vec<_> = l
+        .inputs
+        .receipts()
+        .iter()
+        .map(|r| r.body().event.clone())
+        .collect();
+    let submit = events
+        .iter()
+        .position(|e| matches!(e, InputEvent::Submit(r) if r.id == ticket))
+        .expect("the submit is in the input log");
+    let cancels: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| matches!(e, InputEvent::Cancel { request } if *request == ticket))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        cancels.len() <= 1,
+        "a dropped stream sends one Cancel at most"
+    );
+    let reason = l
+        .decisions
+        .receipts()
+        .iter()
+        .find_map(|r| match &r.body().decision {
+            Decision::Finished {
+                request, reason, ..
+            } if *request == ticket => Some(*reason),
+            _ => None,
+        });
+    // The input log replays and the pages went back, in both cases.
+    om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    match cancels.first() {
+        Some(&cancel) => {
+            assert!(submit < cancel, "the cancel follows the submit it answers");
+            // The Cancel reached the scheduler either before the request ended
+            // (it ends Cancelled) or after it ran out (the scheduler refuses it
+            // as unknown and the request ended by Length).
+            match reason {
+                Some(FinishReason::Cancelled) => true,
+                Some(FinishReason::Length) => false,
+                other => panic!("attempt {attempt}: {other:?}"),
+            }
+        }
+        None => {
+            assert_eq!(
+                reason,
+                Some(FinishReason::Length),
+                "attempt {attempt}: no Cancel was sent, so the request ran to its length"
+            );
+            false
+        }
+    }
+}
+
+// Under load the driver can finish all 100 tokens before the client's drop
+// runs, and then no Cancel is owed: the test used to unwrap the Cancel's
+// position and failed. Each attempt now checks whichever case happened, and the
+// test asks that the cancel path be seen within a bounded number of attempts.
 #[test]
 fn a_dropped_stream_sends_a_cancel_down_the_same_ingress() {
     let f = Fixture::new(false);
-    within_a_minute("drop", move || {
-        let mut shape = big();
-        shape.pages = 64;
-        let svc = service(&f, shape, 4);
-        let h = svc.handle();
-        let mut stream = h.submit(spec(7, 8, 100)).unwrap();
-        let ticket = stream.ticket();
-        assert!(stream.next_token().is_some());
-        drop(stream);
-        let dir = Dir::new("thr-drop");
-        let end = svc
-            .shutdown(ShutdownMode::Drain, Some(&dir.file("run")))
-            .unwrap();
-        let rec = end.record.unwrap();
-        let l = read_logs(&rec);
-        let events: Vec<_> = l
-            .inputs
-            .receipts()
-            .iter()
-            .map(|r| r.body().event.clone())
-            .collect();
-        let submit = events
-            .iter()
-            .position(|e| matches!(e, InputEvent::Submit(r) if r.id == ticket))
-            .unwrap();
-        let cancel = events
-            .iter()
-            .position(|e| matches!(e, InputEvent::Cancel { request } if *request == ticket))
-            .unwrap();
-        assert!(submit < cancel, "the cancel follows the submit it answers");
-        let reason = l
-            .decisions
-            .receipts()
-            .iter()
-            .find_map(|r| match &r.body().decision {
-                Decision::Finished {
-                    request, reason, ..
-                } if *request == ticket => Some(*reason),
-                _ => None,
-            });
-        assert_eq!(reason, Some(FinishReason::Cancelled));
-        // It never ran to its 100 tokens, and its pages went back.
-        om_drive::verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    let attempts = under_watchdog("drop", move || {
+        for attempt in 0..25 {
+            if drop_once(&f, attempt) {
+                return attempt + 1;
+            }
+        }
+        panic!("no dropped stream raced ahead of its driver in 25 attempts");
     });
+    println!("dropped-stream cancel seen on attempt {attempts}");
 }
 
 #[test]
 fn cancel_shutdown_settles_every_live_stream_and_closes_the_door() {
     let f = Fixture::new(false);
-    within_a_minute("shutdown", move || {
+    under_watchdog("shutdown", move || {
         let svc = service(&f, big(), 4);
         let h = svc.handle();
         let streams: Vec<_> = (0..12)
@@ -341,7 +393,7 @@ fn cancel_shutdown_settles_every_live_stream_and_closes_the_door() {
 #[test]
 fn a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients() {
     let f = Fixture::new(false);
-    within_a_minute("drop-service", move || {
+    under_watchdog("drop-service", move || {
         let svc = service(&f, big(), 4);
         let h = svc.handle();
         let streams: Vec<_> = (0..6)
@@ -362,46 +414,73 @@ fn a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients() {
     });
 }
 
+// Under full-suite load the six clients could spend all their attempts on a
+// one-slot ingress the driver thread had no CPU to drain, and the scheduler's
+// queue bound was never reached (QueueFull = 0, seen once). The clients now
+// yield on IngressFull, as a real client would, and keep submitting until both
+// refusals have been seen or a deadline passes. Every refusal is still checked
+// for its type, and the stats must balance.
 #[test]
 fn backpressure_is_typed_at_the_ingress_and_at_the_queue() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     let f = Fixture::new(false);
-    let (full, queue_full, accepted) = within_a_minute("backpressure", move || {
+    let (full, queue_full, accepted) = under_watchdog("backpressure", move || {
         let mut shape = big();
         shape.max_waiting = 4;
         let svc = service(&f, shape, 1);
+        let seen_full = Arc::new(AtomicUsize::new(0));
+        let seen_queue_full = Arc::new(AtomicUsize::new(0));
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let threads: Vec<_> = (0..6u32)
             .map(|c| {
                 let h = svc.handle();
+                let (seen_full, seen_queue_full) = (seen_full.clone(), seen_queue_full.clone());
                 std::thread::spawn(move || {
-                    let (mut full, mut queue_full, mut kept) = (0usize, 0usize, Vec::new());
-                    for i in 0..60u32 {
-                        match h.submit(spec(c * 100 + i + 1, 24, 12)) {
+                    let mut kept = Vec::new();
+                    let mut i = 0u32;
+                    while seen_full.load(Ordering::SeqCst) == 0
+                        || seen_queue_full.load(Ordering::SeqCst) == 0
+                    {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "client {c}: both refusals not seen within 60 s \
+                             (IngressFull={}, QueueFull={})",
+                            seen_full.load(Ordering::SeqCst),
+                            seen_queue_full.load(Ordering::SeqCst)
+                        );
+                        i += 1;
+                        match h.submit(spec(c * 100_000 + i, 24, 12)) {
                             Ok(s) => kept.push(s),
-                            Err(SubmitError::IngressFull) => full += 1,
-                            Err(SubmitError::Rejected(DriveError::Refused(r))) => {
-                                assert_eq!(r.kind, RefusalKind::QueueFull);
-                                queue_full += 1;
+                            Err(SubmitError::IngressFull) => {
+                                seen_full.fetch_add(1, Ordering::SeqCst);
+                                std::thread::yield_now();
                             }
-                            Err(e) => panic!("{e}"),
+                            Err(SubmitError::Rejected(DriveError::Refused(r))) => {
+                                assert_eq!(r.kind, RefusalKind::QueueFull, "{r:?}");
+                                seen_queue_full.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Err(e) => panic!("client {c}: {e}"),
                         }
                     }
-                    (full, queue_full, kept)
+                    kept
                 })
             })
             .collect();
-        let (mut full, mut queue_full, mut kept) = (0, 0, Vec::new());
+        let mut kept = Vec::new();
         for t in threads {
-            let (a, b, k) = t.join().unwrap();
-            full += a;
-            queue_full += b;
-            kept.extend(k);
+            kept.extend(t.join().unwrap());
         }
         let accepted = kept.len();
         drop(kept); // every stream cancels
         let end = svc.shutdown(ShutdownMode::Cancel, None).unwrap();
         assert_eq!(end.stats.submitted as usize, accepted);
         assert_eq!(end.stats.ended as usize, accepted);
-        (full, queue_full, accepted)
+        (
+            seen_full.load(Ordering::SeqCst),
+            seen_queue_full.load(Ordering::SeqCst),
+            accepted,
+        )
     });
     println!("backpressure: IngressFull={full} QueueFull={queue_full} accepted={accepted}");
     assert!(full > 0, "the one-slot ingress was full at least once");
@@ -417,7 +496,7 @@ fn backpressure_is_typed_at_the_ingress_and_at_the_queue() {
 #[test]
 fn a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal() {
     let f = Fixture::new(false);
-    within_a_minute("cancel-answer", move || {
+    under_watchdog("cancel-answer", move || {
         let svc = service(&f, big(), 4);
         let h = svc.handle();
         let live = h.submit(spec(1, 10, 120)).unwrap();
@@ -465,7 +544,7 @@ fn a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal() {
 #[test]
 fn a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed() {
     let f = Fixture::new(false);
-    within_a_minute("deadline", move || {
+    under_watchdog("deadline", move || {
         let svc = service(&f, big(), 4);
         let h = svc.handle();
         let mut slow = spec(2, 10, 120);
