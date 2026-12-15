@@ -1,0 +1,31 @@
+# Intake IR-C-PLE-01, stage I1. Unchanged copies; evidence, not code we own (ONE_MIND 4.0).
+# source: sbarteau2022/PLE-Harness
+# commit: 6596cad9907e24f982b3f97f638c6aac7475ffd7
+# scope: the frontier loop (frontier/*.py: stages, gates, brigade, N3 archive, SurrealDB mind, Qdrant Edge RAG),
+#   agent.py (inner loop, carving), engineering_verify.py (first verifier), ablations/receipts.py (campaign judges),
+#   and the two test files that exercise them. Not copied: frontier/*.md (plan-like markdown, G-DOC-1; read from the pin),
+#   runtime/ (M wave, own intake), serve*.py, taskbridge.py (P5-03 covered, not carried).
+# verify: cd sandbox/ple-harness && grep -v '^#' MANIFEST.sha256 | sha256sum -c
+b0dadd01694a875ce2d6b5d1c058976e30bcfb66f6744934f16887bdc86e16fe  ablations/receipts.py
+97f01130ee93ca189eedacfc89973207ae383e415158ef0d8cc290b4938e00bd  agent.py
+7d350ca6c64b9c227e23a78d8ff591cb3c11198dc22f778449c800b896f06060  engineering_verify.py
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  frontier/__init__.py
+f8d284eaa3d6d2e215816e7b2a0176229a8d653fc1198846355dab2c7c4fb305  frontier/artifacts.py
+4537f5773466e6b164de6c1af48306ca53bb4beb78e3ddbb8c88270b90ee9f3d  frontier/chat.py
+6aa0666f8ca980072c279fcdcc81f8e29492d104038e434f1ff8a4b38027061b  frontier/checkpoints.py
+8ed09bf6c0ed4cb7e79193a30755e89a0e6d6603ffdc553e6ea9c872f9a3bdfa  frontier/core.py
+62b9a09580227c626fc9a18b7c6cecacbf324788e62195e5fb49ec0fa4175b93  frontier/drivers.py
+5e0ca4c0149a10f51387cbfddbfbb9cef5402d8388ef027059ea22aefbc7d6c4  frontier/kv_assembly.py
+1f6575f061ef31a70cd4a7d8922e701aadd0758b1090d328410bfb3c7c043399  frontier/kv_contract.py
+b11b95a2aea3ddd5733a16c67eeab7118b6c466ce49829ef3377cc204bde9425  frontier/local_chat.py
+85b5aec7a9f1147ef3b75804ae6a0fbce15f2807f70d678f59821f104e4cad45  frontier/loop.py
+aa7daa8ae813b68945728c32415fb6b721a722c7a1e0f583a75628278d022a7b  frontier/n3.py
+2a5761ef54fed952463151a5b6fa841bd3cb63243ed38bec093a0de5d0f981ed  frontier/nested_kv.py
+4dc43d664c718967f24dd97c681a51b8c26881522e19ce87c89eb87f1a34aedd  frontier/pipeline.py
+89ab02858bee7e54f834493d335079557adae85a65ad47a734e6154912853ee2  frontier/research.py
+be35d6506d2e32e8b2d93c297ae144336b85904dbb7bab7b75df156592d305e0  frontier/runtime_registry.py
+3966665382fb687fc264af03af6048e80385a6b73365cb17afa0203619bbfafb  frontier/skills.py
+61d4a60eaffb2c0f5906fa14255db9f6945effd66245becd208ecfa839add877  frontier/surreal.py
+d121748a5954e6d536fc828fe9a2641b819cd086a947c13af6e87a88fa90bc4d  frontier/tppe_pages.py
+d70c1c43e4bd3a189f034e09d387f0b51e70a75792b31ffae11cb56ac1d653ba  tests/test_ablation_receipts.py
+ed545c3fd33e623ae85b560ed4b0a2ac350adc599c025a2b2d8eca78e3b54843  tests/test_frontier.py
