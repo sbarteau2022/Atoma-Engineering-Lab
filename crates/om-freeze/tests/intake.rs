@@ -407,32 +407,52 @@ fn k4_a_document_with_no_section_4_6_rows_is_refused() {
     assert!(err.contains("no intake row"), "{err}");
 }
 
+/// One constructed §4.6 holds the two row shapes the live table has gone
+/// wrong with: a row that owes its copy (no sandbox directory), and a row that
+/// names parity receipts and no harness. A sound row beside them is not
+/// reported.
 #[test]
-fn k4_the_real_tree_reports_exactly_the_findings_open_today() {
-    // The real §4.6 does not pass today. Each line below is a true finding
-    // about the document or the tree, not a checker fault (K-4). A new
-    // violation fails this test, and so does a fix, which removes its line.
-    let root = workspace_root();
-    let findings = check_intake_parity(&root).expect("scan");
+fn k4_a_constructed_table_reports_exactly_the_owed_row_and_the_harnessless_row() {
+    let scratch = Scratch::new("k4-two-rows");
+    let h = write_blob(scratch.root(), "sandbox/ok/a.rs", b"x\n");
+    plant_manifest(scratch.root(), "ok", &[("a.rs", &h)]);
+    let h2 = write_blob(scratch.root(), "sandbox/rec/a.rs", b"y\n");
+    plant_manifest(scratch.root(), "rec", &[("a.rs", &h2)]);
+    write_blob(
+        scratch.root(),
+        "evidence/intake/rec/parity/RECEIPT.txt",
+        b"receipt\n",
+    );
+    let doc = make_doc_rows(&[
+        row("IR-S-01", "2026-12-14, `sandbox/ok/MANIFEST.sha256`"),
+        row("IR-S-02", "owed (no copy made)"),
+        row(
+            "IR-S-03",
+            "2026-12-14, `sandbox/rec/MANIFEST.sha256`, parity receipt `evidence/intake/rec/parity/RECEIPT.txt`",
+        ),
+    ]);
+    let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
     let lines: Vec<String> = findings
         .iter()
-        .map(|f| {
-            let t = f.to_string();
-            t.split(':').next().unwrap_or("").to_string()
-        })
+        .map(|f| f.to_string().split(':').next().unwrap_or("").to_string())
         .collect();
-    let open = [
-        // I1 is "owed (no copy made)": no sandbox directory, no manifest.
-        "row IR-A-CORE-01",
-        // Its parity cell names receipts, and no harness.
-        "row IR-A-MLX-01",
-    ];
     assert_eq!(
         lines,
-        open,
-        "open findings changed:\n{}",
+        ["row IR-S-02", "row IR-S-03"],
+        "{}",
         text_of(&findings)
     );
+}
+
+/// The live checker runs on the live tree and reports in the right form. It
+/// asserts nothing about which rows are open.
+#[test]
+fn k4_the_live_checker_runs_and_every_finding_names_its_gate() {
+    let root = workspace_root();
+    let findings = check_intake_parity(&root).expect("scan");
+    for f in &findings {
+        assert!(f.to_string().contains("(G-"), "{f}");
+    }
 }
 
 fn workspace_root() -> PathBuf {

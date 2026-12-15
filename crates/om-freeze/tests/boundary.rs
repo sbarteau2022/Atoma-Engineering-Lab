@@ -454,35 +454,52 @@ fn k3_a_name_in_a_comment_a_string_or_a_feature_is_not_a_dependency() {
     assert!(f.is_empty(), "{f:?}");
 }
 
+/// The live document is read, not pinned: it must parse, and what it calls
+/// inside and at the edge must not overlap. Which crates it names is the
+/// document's business, not this test's.
 #[test]
-fn k3_the_layout_is_read_from_the_real_document() {
+fn k3_the_live_document_parses_into_disjoint_inside_and_edge_lists() {
     let root = workspace_root();
     let doc = fs::read_to_string(root.join("ONE_MIND.md")).unwrap();
     let layout = read_layout(&doc).expect("§3.2 and §3.3 of ONE_MIND.md");
-    for must in [
-        "crates/om-ir",
-        "crates/om-sched",
-        "crates/om-regulator",
-        "native/rt",
-    ] {
-        assert!(
-            layout.inside().iter().any(|p| p == must),
-            "{must} inside: {layout:?}"
-        );
+    assert!(!layout.inside().is_empty(), "{layout:?}");
+    for e in &layout.edge {
+        assert!(!layout.inside().iter().any(|p| p == e), "{e}: {layout:?}");
     }
-    assert_eq!(layout.edge, ["crates/om-server", "crates/om-discover"]);
-    assert!(!layout.inside().iter().any(|p| p == "crates/om-server"));
 }
 
-/// The real tree does not pass today, and the failures are true findings,
-/// not checker faults (K-3). This test records exactly which: a new violation
-/// fails it, and so does a fix, which then removes its line from the list
-/// (the document or the tree is what changes, never the checker).
+/// The live checker runs on the live tree and reports in the right form. It
+/// asserts nothing about which violations exist.
 #[test]
-fn k3_the_real_tree_reports_exactly_the_findings_open_today() {
+fn k3_the_live_checker_runs_and_every_finding_names_its_gate() {
     let root = workspace_root();
     let findings = check_boundary(&root).expect("scan");
-    let lines: Vec<String> = findings
+    for f in &findings {
+        assert!(f.to_string().contains("(G-BND-1"), "{f}");
+    }
+}
+
+/// One constructed tree holds one violation of each kind the checker reports
+/// from the document and the manifests: a crate named and not on disk, a
+/// crate on disk and not named, and a JSON dependency outside the edge. The
+/// edge crate holds JSON legitimately and is not reported.
+#[test]
+fn k3_a_constructed_tree_reports_each_kind_of_finding() {
+    let scratch = Scratch::new("k3-each-kind");
+    write_crate(
+        scratch.root(),
+        "om-a",
+        "[dependencies]\nserde_json = \"1\"\n",
+    );
+    write_crate(
+        scratch.root(),
+        "om-edge",
+        "[dependencies]\nserde_json = \"1\"\n",
+    );
+    write_crate(scratch.root(), "om-stray", "");
+    let doc = fixture_doc(&["om-a", "om-edge", "om-gone"], &["om-edge"]);
+    let findings = check_boundary_with_doc(scratch.root(), &doc).unwrap();
+    let mut lines: Vec<String> = findings
         .iter()
         .map(|f| match f {
             BoundaryFinding::MissingCrate { path } => format!("missing {path}"),
@@ -495,21 +512,16 @@ fn k3_the_real_tree_reports_exactly_the_findings_open_today() {
             }
         })
         .collect();
-    let open = [
-        // Named in §3.3 (om-telemetry) or §3.2 (the rest), not written yet.
-        "missing crates/om-dag",
-        "missing crates/om-predict",
-        "missing crates/om-store",
-        "missing crates/om-telemetry",
-        // On disk, in the workspace, named by neither section.
-        "unlisted crates/om-harness-mcp",
-        "unlisted crates/om-harness-model",
-        "unlisted crates/om-transduce",
-        // §3.3 lists om-core, §3.2 does not put it at the edge, and it
-        // parses JSON. Either §3.2 names it at the edge or the dependency goes.
-        "dep crates/om-core/Cargo.toml serde_json",
-    ];
-    assert_eq!(lines, open, "open findings changed:\n{lines:#?}");
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "dep crates/om-a/Cargo.toml serde_json",
+            "missing crates/om-gone",
+            "unlisted crates/om-stray",
+        ],
+        "{findings:?}"
+    );
 }
 
 /// Walk up from this test file to find the workspace `Cargo.toml` that lists

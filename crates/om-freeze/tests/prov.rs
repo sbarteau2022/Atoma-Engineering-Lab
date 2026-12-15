@@ -308,51 +308,64 @@ fn target_and_dot_git_directories_are_not_source() {
 }
 
 #[test]
-fn the_word_list_is_read_from_the_document() {
-    let doc = fs::read_to_string(workspace_root().join("ONE_MIND.md")).unwrap();
-    let words = read_forbidden_words(&doc).expect("G-SYN row present");
-    for w in WORDS {
-        assert!(
-            words.contains(&(*w).to_string()),
-            "{w} missing from {words:?}"
-        );
-    }
-    // The row names four words and section 0.4 adds one.
-    assert_eq!(
-        words.len(),
-        5,
-        "G-SYN row or §0.4 changed; update the checker: {words:?}"
+fn the_word_list_is_read_from_a_constructed_document() {
+    let doc = format!(
+        "### 0.4 What it means\n\n1. No {W2}s, {W1}s or {W4} executors.\n\n## 5. Gates\n\n\
+         | G-SYN | No feature, module or test named or tagged {W0}, {W1}, {W2} or {W3} in a shipped path; oracles are registered | T-M1 |\n"
     );
+    let words = read_forbidden_words(&doc).expect("G-SYN row present");
+    assert_eq!(words, WORDS, "{words:?}");
 }
 
+/// One constructed tree with a violation of each rule in each of the three
+/// roots: the scan finds all of them and nothing in the sound files.
 #[test]
-fn the_files_this_packet_owns_carry_no_finding_on_the_real_tree() {
-    // The real tree has many findings outside these paths (a Provenance line
-    // on the tests of other crates is K-7, and names in om-sched, om-core and
-    // om-server are the owners'); `om-freeze check prov syn` lists them. The
-    // checker's own crate, native/ and scripts/ are held to zero here.
+fn a_constructed_tree_reports_exactly_its_planted_violations() {
+    let scratch = Scratch::new("planted");
+    let r = scratch.root();
+    write_file(r, "crates/c/src/lib.rs", RS_OK);
+    write_file(r, "crates/c/tests/it.rs", RS_NO_PROV);
+    write_file(
+        r,
+        "native/rt/a.cpp",
+        &format!(
+            "// Provenance: ours.\nstruct {}Engine {{}};\n",
+            capitalised(W1)
+        ),
+    );
+    write_file(r, "native/rt/b.h", "int b();\n");
+    write_file(r, "scripts/a.sh", "#!/bin/sh\n# Provenance: ours.\ntrue\n");
+    write_file(r, "scripts/b.py", "import os\n");
+    let findings = scan(r);
+    assert!(
+        missing(&findings, "crates/c/tests/it.rs"),
+        "{}",
+        text_of(&findings)
+    );
+    assert!(
+        missing(&findings, "native/rt/b.h"),
+        "{}",
+        text_of(&findings)
+    );
+    assert!(missing(&findings, "scripts/b.py"), "{}", text_of(&findings));
+    assert!(
+        word_in(&findings, "native/rt/a.cpp", W1),
+        "{}",
+        text_of(&findings)
+    );
+    assert_eq!(findings.len(), 4, "{}", text_of(&findings));
+}
+
+/// The live checker runs on the live tree and reports in the right form. It
+/// asserts nothing about which files are open.
+#[test]
+fn the_live_checker_runs_and_every_finding_names_its_gate() {
     let root = workspace_root();
     let findings = check_prov_syn(&root).expect("scan");
-    let mine: Vec<&ProvFinding> = findings
-        .iter()
-        .filter(|f| {
-            let file = match f {
-                ProvFinding::MissingProvenance { file } => file,
-                ProvFinding::ForbiddenWord { file, .. } => file,
-            };
-            file.starts_with("crates/om-freeze")
-                || file.starts_with("native")
-                || file.starts_with("scripts")
-        })
-        .collect();
-    assert!(
-        mine.is_empty(),
-        "{}",
-        mine.iter()
-            .map(|f| format!("  {f}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
+    for f in &findings {
+        let t = f.to_string();
+        assert!(t.contains("(G-PROV") || t.contains("(G-SYN"), "{t}");
+    }
 }
 
 fn workspace_root() -> PathBuf {

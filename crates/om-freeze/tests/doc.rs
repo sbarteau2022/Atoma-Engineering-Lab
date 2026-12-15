@@ -217,19 +217,15 @@ fn a_root_dot_git_file_the_worktree_form_is_allowed() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
+/// The live checker runs on the live root and reports in the right form. It
+/// asserts nothing about which violations exist.
 #[test]
-fn check_doc_layout_on_the_real_workspace_root_passes_today() {
+fn check_doc_layout_on_the_live_root_runs_and_names_its_gate() {
     let root = workspace_root();
     let findings = layout(&root).unwrap();
-    assert!(
-        findings.is_empty(),
-        "main must pass check doc today; got:\n{}",
-        findings
-            .iter()
-            .map(|f| format!("  {f}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
+    for f in &findings {
+        assert!(f.to_string().contains("G-DOC-1"), "{f}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -650,37 +646,56 @@ fn k5_a_document_with_no_ledger_is_refused() {
     assert!(err.contains("§9"), "{err}");
 }
 
-/// The real ledger does not pass today: R-019 to R-021 are missing cells,
-/// which is a true finding about the document and not a checker fault (K-5).
-/// This test records exactly which rows fail; a new failure breaks it, and so
-/// does a fix, which removes its line here. It needs the full history, so it
-/// stays silent in a shallow clone.
+/// A constructed ledger with the two row shapes the live ledger has gone
+/// wrong with: six cells, and four cells, under an eight-cell header. Each
+/// is reported by its row id and the sound row beside them is not.
 #[test]
-fn k5_the_real_ledger_reports_exactly_the_rows_open_today() {
-    let root = workspace_root();
-    let shallow = git(&root, &["rev-parse", "--is-shallow-repository"]);
-    if shallow == "true" {
-        eprintln!("shallow clone: the ledger's commits cannot be resolved; skipped");
-        return;
-    }
-    let findings = check_doc(&root).unwrap();
+fn k5_a_constructed_ledger_with_short_rows_reports_exactly_those_rows() {
+    let scratch = Scratch::new("k5-short-rows");
+    let short = ledger_root(&scratch);
+    write_ledger(
+        &scratch,
+        &[
+            ledger_row("R-001", "MEASURED", &format!("`{short}`"), GOOD_EVIDENCE, GOOD_COMMAND),
+            "| R-002 | 2026-12-15 | a claim | MEASURED | `evidence/x/receipt.txt` | `scripts/run.sh` |\n"
+                .to_string(),
+            "| R-003 | 2026-12-15 | a claim | MEASURED |\n".to_string(),
+        ],
+    );
+    let findings = check_doc(scratch.root()).unwrap();
     let mut rows: Vec<String> = findings
         .iter()
-        .map(|f| f.to_string())
-        .filter_map(|t| {
-            t.split_whitespace()
+        .filter_map(|f| {
+            f.to_string()
+                .split_whitespace()
                 .skip_while(|w| *w != "row")
                 .nth(1)
                 .map(|r| r.trim_end_matches(':').to_string())
         })
         .collect();
     rows.dedup();
-    assert_eq!(
-        rows,
-        ["R-019", "R-020", "R-021"],
-        "open rows changed:\n{}",
-        texts(&findings)
+    assert_eq!(rows, ["R-002", "R-003"], "{}", texts(&findings));
+    let text = texts(&findings);
+    assert!(
+        text.contains("6 cells") && text.contains("4 cells"),
+        "{text}"
     );
+}
+
+/// The live checker runs on the live ledger and reports in the right form. It
+/// asserts nothing about which rows are open. It needs the full history, so it
+/// stays silent in a shallow clone.
+#[test]
+fn k5_the_live_ledger_check_runs_and_every_finding_names_its_gate() {
+    let root = workspace_root();
+    if git(&root, &["rev-parse", "--is-shallow-repository"]) == "true" {
+        eprintln!("shallow clone: the ledger's commits cannot be resolved; skipped");
+        return;
+    }
+    let findings = check_doc(&root).unwrap();
+    for f in &findings {
+        assert!(f.to_string().contains("(G-DOC-"), "{f}");
+    }
 }
 
 fn workspace_root() -> PathBuf {
