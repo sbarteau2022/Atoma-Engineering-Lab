@@ -1,0 +1,7 @@
+2026-12-15T20:51:43Z REFUSED load 4.87 is not under 3.0; GPU at 17 percent; 
+2026-12-15T20:52:13Z REFUSED load 6.22 is not under 3.0; GPU at 17 percent; 
+2026-12-15T20:52:43Z REFUSED load 8.13 is not under 3.0; GPU at 16 percent; 
+2026-12-15T20:53:14Z REFUSED load 5.70 is not under 3.0; GPU at 16 percent; 
+2026-12-15T23:05:27Z NOTE display turned off with pmset displaysleepnow (nobody at the Mac for over 10 minutes); no app quit, limits unchanged
+2026-12-15T23:08:30Z REFUSED GPU at 93 percent; 
+2026-12-15T23:09:00Z PASSED load=2.12 gpu=1

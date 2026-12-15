@@ -19,6 +19,8 @@
 //!
 //! Second mode, PR-MLX-2: `parity mlx2 ...`, in `mlx2.rs`. It shares the
 //! sequence and step code below and none of the gates.
+//!
+//! Third mode, K-10 and K-11: `parity decode ...`, in `decode_loop.rs`.
 
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{
@@ -30,6 +32,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+mod decode_loop;
 mod mlx2;
 
 const PAGE_TOKENS: u32 = 64;
@@ -393,6 +396,9 @@ fn main() {
     // this branch is PR-MLX-1, unchanged.
     if args.get(1).map(String::as_str) == Some("mlx2") {
         mlx2::main(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("decode") {
+        decode_loop::main(&args[2..]);
     }
     if args.len() < 8 {
         stop(

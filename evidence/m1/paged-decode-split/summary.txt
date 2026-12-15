@@ -1,0 +1,52 @@
+ctx=4096  medians of 30, us
+  arm           wall    build   encode    queue      gpu     tail
+  A_paged      647.3     19.5     45.7    116.1    283.1     33.7
+  A_ident      644.0     18.5     43.1    115.4    280.5     28.9
+  C_contig     509.9      8.7     44.2    123.0    173.2     37.3
+  C_tk1        502.6      8.8     44.8    111.3    173.2     36.9
+  L_null       361.5     20.0     45.0    113.0     26.4     19.7
+  B_mlx        532.1      2.9     42.1    114.9    192.2     31.0
+  split: launch 361.5 (55.8%)  kernel 146.9 (22.7%)  gather 109.9 (17.0%)
+  sum 618.3 against step 647.3: -4.5% (within the packet's 5%)
+  gather, of which page order 2.6, address arithmetic 107.2
+  against MLX: step ratio 1.217, gpu ratio 1.473; gap 115.2 = gpu 90.9 + host 24.4
+  flat kernel against MLX's: gpu ratio 0.901 with the 4-key loop, 0.901 with one key
+ctx=8192  medians of 30, us
+  arm           wall    build   encode    queue      gpu     tail
+  A_paged     1781.3     20.2     51.9    152.3   1374.2     40.2
+  A_ident     1727.7     19.7     49.1    157.2   1329.1     40.7
+  C_contig    1047.8      9.3     46.5    147.9    664.5     39.7
+  C_tk1       1102.1      9.3     50.4    149.6    703.4     39.8
+  L_null       449.3     20.5     51.8    147.0     63.4     33.9
+  B_mlx       1020.2      2.8     46.6    138.3    645.9     38.5
+  split: launch 449.3 (25.2%)  kernel 601.1 (33.7%)  gather 709.7 (39.8%)
+  sum 1760.1 against step 1781.3: -1.2% (within the packet's 5%)
+  gather, of which page order 45.1, address arithmetic 664.6
+  against MLX: step ratio 1.746, gpu ratio 2.128; gap 761.0 = gpu 728.3 + host 32.7
+  flat kernel against MLX's: gpu ratio 1.029 with the 4-key loop, 1.089 with one key
+ctx=16384  medians of 30, us
+  arm           wall    build   encode    queue      gpu     tail
+  A_paged     2219.7     21.2     50.7    152.1   1825.3     40.4
+  A_ident     2203.0     20.1     52.6    144.5   1821.2     43.2
+  C_contig    1311.9     10.2     49.5    144.9    943.0     41.0
+  C_tk1       1391.7      9.8     49.6    138.1   1018.4     43.3
+  L_null       436.7     20.8     48.6    144.8     47.7     34.3
+  B_mlx       1280.9      3.0     45.4    133.0    917.2     43.7
+  split: launch 436.7 (19.7%)  kernel 895.3 (40.3%)  gather 882.3 (39.7%)
+  sum 2214.4 against step 2219.7: -0.2% (within the packet's 5%)
+  gather, of which page order 4.1, address arithmetic 878.2
+  against MLX: step ratio 1.733, gpu ratio 1.990; gap 938.8 = gpu 908.1 + host 30.7
+  flat kernel against MLX's: gpu ratio 1.028 with the 4-key loop, 1.110 with one key
+ctx=32768  medians of 30, us
+  arm           wall    build   encode    queue      gpu     tail
+  A_paged     2677.8     60.3    133.6    165.8   2030.7     55.4
+  A_ident     2685.5     64.7    144.6    174.0   2064.7     54.4
+  C_contig    2090.0     35.8    151.7    187.4   1520.1     51.1
+  C_tk1       2105.5     29.8    117.5    158.1   1585.8     48.1
+  L_null       586.1     60.9    141.8    180.2     23.6     47.7
+  B_mlx       1928.7     10.2    131.4    164.8   1358.1     48.4
+  split: launch 586.1 (21.9%)  kernel 1496.5 (55.9%)  gather 510.6 (19.1%)
+  sum 2593.2 against step 2677.8: -3.2% (within the packet's 5%)
+  gather, of which page order -34.0, address arithmetic 544.6
+  against MLX: step ratio 1.388, gpu ratio 1.495; gap 749.2 = gpu 672.6 + host 76.6
+  flat kernel against MLX's: gpu ratio 1.119 with the 4-key loop, 1.168 with one key

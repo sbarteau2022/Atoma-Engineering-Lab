@@ -1,0 +1,30 @@
+$ bash native/rt/tests/run_parity.sh v1-audit-m1
+commit eb89d3f1aa708d70631144bcc2faf6ee9005c2185e1cd15249a4d9288243ef93 (submit/v1-batch, PR 48)
+2026-12-15T23:13:56Z
+== P1 sandbox manifest
+P1 PASS: 29 files match the manifest
+== P2 source suites against refactored sources
+PASS test_plan_validator
+PASS test_pools
+PASS test_sha256
+PASS test_attention
+PASS test_position
+PASS test_reference_executor
+PASS test_engine
+PASS test_rope_tppe_ab
+P2 PASS: 8 of 8 source suites
+== P3 parity trace, source against refactored
+P3 PASS: 286 trace lines identical, sha256 56524f2050727faaf114bd6d2c40584cdd54a605e295935ebad97d86842265f2
+intake: IR-A-ENG-01  stage: I8 parity
+date_utc: 2026-12-15T23:15:06Z
+repo_commit: eb89d3f1aa708d70631144bcc2faf6ee9005c2185e1cd15249a4d9288243ef93 (tree may hold uncommitted changes; see refactored_tree_sha256)
+source: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55
+manifest_sha256: 61a03166efd6e9790047690e1348928eec97e1db5c1be975269d879f4f63644d
+refactored_tree_sha256: 5f0ead1d8b89f9b177cc947f512fc113a68caaadd98ed91d1415479a9fbba2ef
+compiler: Apple clang version 21.0.0 (clang-2100.4.1.1)
+host: Darwin 27.2.0 arm64
+flags: -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING
+P1: PASS
+P2: PASS 8/8
+P3: PASS trace_lines=286 trace_sha256=56524f2050727faaf114bd6d2c40584cdd54a605e295935ebad97d86842265f2
+exit status: 0

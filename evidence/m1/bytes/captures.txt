@@ -1,0 +1,12 @@
+8bit p1-1024 prompt=1024 new=64 pages 17 page_bytes 786432 snapshot_bytes 20201472
+aa855d7b6bef60f90527397468fe678888c3a11e5af7eefeb51118799938645b  8bit-p1-1024.pages
+8bit text-8192 prompt=8128 new=64 pages 128 page_bytes 786432 snapshot_bytes 20201472
+25b1d388df902ac0f485ed997452467901b52694a330664200898dab4ab29b71  8bit-text-8192.pages
+8bit text-32768 prompt=32704 new=64 pages 512 page_bytes 786432 snapshot_bytes 20201472
+3176f08c424a3905de0a9505a61206dbddd3840e3391fdd11e5701e948d3c19e  8bit-text-32768.pages
+4bit p1-1024 prompt=1024 new=64 pages 17 page_bytes 786432 snapshot_bytes 20201472
+02be7042b5fb83e172cba093f25d3f59025d0ee3b5c27ed4320c1ee589eda321  4bit-p1-1024.pages
+4bit text-8192 prompt=8128 new=64 pages 128 page_bytes 786432 snapshot_bytes 20201472
+6e50715aadaa86ffa13a5a4522e363806150a560182fe84c100142d574f90a85  4bit-text-8192.pages
+4bit text-32768 prompt=32704 new=64 pages 512 page_bytes 786432 snapshot_bytes 20201472
+db8fd1de3b860a9d9a50699159e9617758f85e7589c1317caa3e05012a425c8b  4bit-text-32768.pages
