@@ -1,0 +1,4 @@
+round 1: main 21.281 ms, v1 21.837 ms a step (median of steps 16 to 63, n=48 and 48), same tokens yes
+round 2: main 21.494 ms, v1 21.213 ms a step (median of steps 16 to 63, n=48 and 48), same tokens yes
+round 3: main 21.227 ms, v1 20.702 ms a step (median of steps 16 to 63, n=48 and 48), same tokens yes
+median of the rounds: main 21.281 ms, v1 21.213 ms, difference -0.067 ms, v1/main 0.997
