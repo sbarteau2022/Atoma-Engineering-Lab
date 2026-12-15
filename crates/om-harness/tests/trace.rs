@@ -1216,6 +1216,24 @@ fn run_tokens_at(
     replies: Vec<ModelReply>,
     tokens: Vec<Vec<TokenEntry>>,
 ) -> TokenRun {
+    let process_calls = replies
+        .iter()
+        .flat_map(|reply| &reply.calls)
+        .filter(|call| call.call.name.as_slice() != b"finish")
+        .count() as u32;
+    let loop_plan = plan(replies.len() as u32, process_calls);
+    run_tokens_plan(dir, path, held, vocab, loop_plan, replies, tokens)
+}
+
+fn run_tokens_plan(
+    dir: &TempDir,
+    path: &Path,
+    held: Digest32,
+    vocab: Option<Vocab>,
+    plan: LoopPlan,
+    replies: Vec<ModelReply>,
+    tokens: Vec<Vec<TokenEntry>>,
+) -> TokenRun {
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let mut store = DirStore::open(dir.path().join("store")).unwrap();
@@ -1227,12 +1245,6 @@ fn run_tokens_at(
         })
         .unwrap(),
     );
-    let process_calls = replies
-        .iter()
-        .flat_map(|reply| &reply.calls)
-        .filter(|call| call.call.name.as_slice() != b"finish")
-        .count() as u32;
-    let plan = plan(replies.len() as u32, process_calls);
     let plan_digest = sha(&plan.encode());
     let mut model = TokenProtocol {
         inner: Protocol::new(replies),
@@ -1492,6 +1504,7 @@ fn version_2_bytes(step: &om_harness::trace::Step) -> Vec<u8> {
         }
         OutcomeClass::ExecutorFailed => out.push(0x04),
         OutcomeClass::Finished => out.push(0x05),
+        OutcomeClass::Answered => panic!("a tokenless trace has no answered step"),
     }
     match step.output() {
         None => out.push(0x01),
@@ -1774,4 +1787,144 @@ fn tokens_noted_after_the_last_step_end_the_attachment_in_a_refusal() {
     );
     // Outside any attachment nothing is kept and nothing fails.
     assert!(!note_tokens(&[generated(1)]).unwrap());
+}
+
+/// A reply that makes no tool call: an answer.
+fn answer(text: &str) -> ModelReply {
+    ModelReply {
+        text: text.as_bytes().to_vec(),
+        calls: Vec::new(),
+        stop: StopReason::Stop,
+        truncated: false,
+        usage: Usage {
+            prompt_tokens: 1,
+            completion_tokens: 1,
+        },
+        raw: Vec::new(),
+    }
+}
+
+fn plan_with_idle_limit(replies: &[ModelReply], idle_turn_limit: u32) -> LoopPlan {
+    let process_calls = replies
+        .iter()
+        .flat_map(|reply| &reply.calls)
+        .filter(|call| call.call.name.as_slice() != b"finish")
+        .count() as u32;
+    let mut parts = plan(replies.len() as u32, process_calls).parts().clone();
+    parts.budget.idle_turn_limit = idle_turn_limit;
+    LoopPlan::new(parts).unwrap()
+}
+
+#[test]
+fn a_run_whose_last_turn_has_no_tool_call_records_all_its_tokens() {
+    let dir = TempDir::new("tokens-answer-last");
+    let path = dir.path().join("trace");
+    let replies = vec![
+        calling("call-echo-not-in-trace", "echo", "text", "alpha"),
+        answer("FINAL-ANSWER-NOT-IN-TRACE"),
+    ];
+    let loop_plan = plan_with_idle_limit(&replies, 1);
+    let tokens = vec![
+        vec![generated(5), recalled(17, RecallKind::ExactPrefix, 0xa1)],
+        vec![
+            generated(40),
+            recalled(41, RecallKind::DagPath, 0xc3),
+            gap(42, RecallKind::HeldBridged, GapReason::Rejected),
+        ],
+    ];
+    let run = run_tokens_plan(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        Some(vocab()),
+        loop_plan,
+        replies,
+        tokens.clone(),
+    );
+    assert_eq!(run.run.outcome, LoopOutcome::IdleLimit);
+    assert_eq!(run.recorded, vec![true, true]);
+    let steps = run.trace.steps();
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].outcome(), OutcomeClass::Ran(Ended::Exited(0)));
+    assert_eq!(steps[1].outcome(), OutcomeClass::Answered);
+    assert_eq!(steps[1].tool_call(), Digest32::ZERO);
+    assert_eq!(steps[1].arguments(), Digest32::ZERO);
+    assert_eq!(steps[1].output(), None);
+    assert_eq!(steps[0].tokens().unwrap(), &tokens[0][..]);
+    assert_eq!(steps[1].tokens().unwrap(), &tokens[1][..]);
+    // Its receipt is its own turn's, and its gap is counted.
+    assert_ne!(steps[0].receipt(), steps[1].receipt());
+    assert_eq!(run.trace.gaps().len(), 1);
+    assert_eq!(run.trace.gaps()[0].step, steps[1].digest());
+    assert_eq!(run.trace.gaps()[0].position, 2);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(!bytes
+        .windows(b"FINAL-ANSWER-NOT-IN-TRACE".len())
+        .any(|w| w == b"FINAL-ANSWER-NOT-IN-TRACE"));
+    assert_eq!(read_verified(&path, run.head).unwrap(), run.trace);
+
+    // The same run recorded without tokens writes no step for the answer
+    // turn, as before.
+    let dir2 = TempDir::new("tokens-answer-last-plain");
+    let replies = vec![
+        calling("call-echo-not-in-trace", "echo", "text", "alpha"),
+        answer("FINAL-ANSWER-NOT-IN-TRACE"),
+    ];
+    let loop_plan = plan_with_idle_limit(&replies, 1);
+    let plain = run_tokens_plan(
+        &dir2,
+        &dir2.path().join("trace"),
+        Digest32::ZERO,
+        None,
+        loop_plan,
+        replies,
+        tokens,
+    );
+    assert_eq!(plain.trace.len(), 1);
+}
+
+#[test]
+fn a_middle_turn_with_no_tool_call_keeps_its_own_tokens() {
+    let dir = TempDir::new("tokens-answer-middle");
+    let path = dir.path().join("trace");
+    let replies = vec![
+        calling("call-echo-not-in-trace", "echo", "text", "alpha"),
+        answer("MIDDLE-NOT-IN-TRACE"),
+        finish_reply(),
+    ];
+    let loop_plan = plan_with_idle_limit(&replies, 2);
+    let tokens = vec![
+        vec![generated(1), generated(2)],
+        vec![gap(3, RecallKind::DagPath, GapReason::Empty)],
+        vec![generated(4)],
+    ];
+    let run = run_tokens_plan(
+        &dir,
+        &path,
+        Digest32::ZERO,
+        Some(vocab()),
+        loop_plan,
+        replies,
+        tokens.clone(),
+    );
+    assert_eq!(run.run.outcome, LoopOutcome::Finished);
+    let steps = run.trace.steps();
+    assert_eq!(steps.len(), 3);
+    let classes: Vec<OutcomeClass> = steps.iter().map(|s| s.outcome()).collect();
+    assert_eq!(
+        classes,
+        vec![
+            OutcomeClass::Ran(Ended::Exited(0)),
+            OutcomeClass::Answered,
+            OutcomeClass::Finished
+        ]
+    );
+    // Each turn's tokens are on that turn's step, under that turn's receipt.
+    for (step, expected) in steps.iter().zip(&tokens) {
+        assert_eq!(step.tokens().unwrap(), &expected[..]);
+    }
+    assert_ne!(steps[0].receipt(), steps[1].receipt());
+    assert_ne!(steps[1].receipt(), steps[2].receipt());
+    assert_eq!(run.trace.gaps().len(), 1);
+    assert_eq!(run.trace.gaps()[0].step, steps[1].digest());
 }

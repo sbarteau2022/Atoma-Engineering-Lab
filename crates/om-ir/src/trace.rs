@@ -23,6 +23,7 @@
 //!         | 0x03 ran ended
 //!         | 0x04 executor_failed
 //!         | 0x05 finished
+//!         | 0x06 answered          (version 3 only)
 //! kind    = 0x01 no_grant | 0x02 grant_exhausted | 0x03 executor_not_attached
 //!         | 0x04 tool_not_offered | 0x05 executor_failed
 //! ended   = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out
@@ -55,6 +56,20 @@
 //! kind   = 0x01 exact_prefix | 0x02 dag_path | 0x03 held_bridged
 //! reason = 0x01 empty | 0x02 rejected
 //! ```
+//!
+//! *Answered.* A turn whose reply made no tool call has no call to hang a step
+//! on, and its tokens are the ones recall most needs (the final answer). In a
+//! trace that records tokens such a turn writes one step of outcome `answered`
+//! (tag 0x06): its `tool_call` and `arguments` are all zero, its `output` is
+//! none, its `receipt` is the turn's, and its token record holds the turn's
+//! tokens. `answered` exists only in version 3: a version 2 step with tag 0x06
+//! is refused, so a trace that records no tokens is not changed by it.
+//!
+//! *Turns.* The turn boundary is the `receipt` field: the steps of one turn
+//! share one receipt digest (the loop receipt of that turn), the first step of
+//! the turn holds the turn's tokens, and the later calls of the same turn hold
+//! an empty record. A turn's tokens are never carried onto another turn's
+//! step.
 //!
 //! A step carries tokens when `TraceStep::tokens` is `Some`. The writer picks
 //! the version from that field: `None` is encoded as version 2 exactly as
@@ -118,6 +133,10 @@ pub enum OutcomeClass {
     ExecutorFailed,
     /// The finish claim was accepted. A claim, not a verdict.
     Finished,
+    /// The turn's reply made no tool call (an answer, an idle or a truncated
+    /// turn). Only a step with a token record can have it (version 3), and
+    /// such a step names no tool call.
+    Answered,
 }
 
 impl OutcomeClass {
@@ -358,8 +377,32 @@ impl TraceStep {
         }
         let tool_call = r.digest("tool-call digest")?;
         let arguments = r.digest("arguments digest")?;
+        let outcome_at = r.at();
         let outcome = read_outcome(&mut r)?;
+        if outcome == OutcomeClass::Answered {
+            if version != STEP_VERSION_TOKENS {
+                return Err(r.refuse_at(
+                    outcome_at,
+                    "an answered step is only in a step with tokens",
+                    format!("version={version}"),
+                ));
+            }
+            if tool_call != Digest32::ZERO || arguments != Digest32::ZERO {
+                return Err(r.refuse_at(
+                    outcome_at,
+                    "an answered step names a tool call",
+                    "tool_call_or_arguments=nonzero",
+                ));
+            }
+        }
         let output = read_optional(&mut r, "output", "output digest")?;
+        if output.is_some() && outcome == OutcomeClass::Answered {
+            return Err(r.refuse_at(
+                outcome_at,
+                "an answered step holds an output digest",
+                "output=some",
+            ));
+        }
         let receipt = r.digest("receipt digest")?;
         let regulator = read_optional(&mut r, "regulator receipt", "regulator receipt head")?;
         let tokens = match vocab {
@@ -533,6 +576,7 @@ fn put_outcome(out: &mut Vec<u8>, class: &OutcomeClass) {
         }
         OutcomeClass::ExecutorFailed => out.push(0x04),
         OutcomeClass::Finished => out.push(0x05),
+        OutcomeClass::Answered => out.push(0x06),
     }
 }
 
@@ -549,6 +593,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<OutcomeClass, OmError> {
         0x03 => OutcomeClass::Ran(read_ended(r)?),
         0x04 => OutcomeClass::ExecutorFailed,
         0x05 => OutcomeClass::Finished,
+        0x06 => OutcomeClass::Answered,
         other => return Err(r.unknown_tag("outcome", at, other)),
     })
 }
@@ -1022,5 +1067,52 @@ mod tests {
         let mut long = bound.encode().to_vec();
         long.push(0);
         assert!(Vocab::decode(&long, 0).is_err());
+    }
+
+    #[test]
+    fn an_answered_step_roundtrips_and_is_refused_where_it_cannot_be() {
+        let bound = vocab(100);
+        let answered = TraceStep {
+            tool_call: Digest32::ZERO,
+            arguments: Digest32::ZERO,
+            outcome: OutcomeClass::Answered,
+            output: None,
+            tokens: Some(vec![entry(4, TokenSource::Generated)]),
+            ..sample(OutcomeClass::Finished, None)
+        };
+        let bytes = answered.encode();
+        assert_eq!(
+            TraceStep::decode_bound(&bytes, 0, Some(bound)).unwrap(),
+            answered
+        );
+        assert_eq!(OutcomeClass::Answered.encode(), vec![0x06]);
+
+        // Tag 0x06 in a version 2 step is refused: no step without tokens
+        // changes.
+        let v2 = TraceStep {
+            tokens: None,
+            ..answered.clone()
+        }
+        .encode();
+        assert_eq!(u16::from_le_bytes([v2[13], v2[14]]), STEP_VERSION);
+        let text = refused(TraceStep::decode(&v2, 0));
+        assert!(text.contains("only in a step with tokens"), "{text}");
+
+        let named = TraceStep {
+            tool_call: Digest32([1; 32]),
+            ..answered.clone()
+        };
+        let text = refused(TraceStep::decode_bound(&named.encode(), 0, Some(bound)));
+        assert!(text.contains("names a tool call"), "{text}");
+        let with_output = TraceStep {
+            output: Some(Digest32([4; 32])),
+            ..answered
+        };
+        let text = refused(TraceStep::decode_bound(
+            &with_output.encode(),
+            0,
+            Some(bound),
+        ));
+        assert!(text.contains("holds an output digest"), "{text}");
     }
 }

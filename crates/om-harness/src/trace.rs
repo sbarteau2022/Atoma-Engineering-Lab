@@ -43,11 +43,15 @@
 //! file is never upgraded and never given tokens: attaching one with tokens,
 //! or a version 2 file without, is refused by name.
 //!
-//! A step's tokens are those noted ([`note_tokens`]) since the previous step
-//! was written: the first call of a turn takes the turn's tokens, and the
-//! other calls of that turn hold an empty record. A turn with no call writes
-//! no step, so its tokens ride on the next step; tokens noted after the last
-//! step make the attachment end in a refusal.
+//! A step's tokens are those a model port noted ([`note_tokens`]) for its
+//! turn. The first step of a turn takes the turn's tokens and the other calls
+//! of that turn hold an empty record; the steps of one turn share the turn's
+//! receipt digest, which is the turn boundary. A turn whose reply made no tool
+//! call (the final answer, an idle or a truncated turn) writes one step of
+//! outcome `answered` that holds its tokens, so no turn's tokens are lost and
+//! none is attributed to another turn. Turns with no reply (a model failure, a
+//! cancel) write nothing. A file that records no tokens writes no step for a
+//! turn with no call, as before.
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
@@ -338,7 +342,7 @@ fn attach<R>(
     let unplaced = pending_now()?;
     if unplaced != 0 {
         return Err(refuse(
-            "tokens were noted after the last step and no step carries them",
+            "tokens were noted for no turn that was recorded and no step carries them",
             format!("path={}, tokens={unplaced}", path.display()),
         ));
     }
@@ -556,8 +560,9 @@ fn pending_now() -> Result<usize, OmError> {
     })
 }
 
-/// Notes the tokens one model call emitted, with their sources, for the next
-/// step to carry. Called by the model port from inside `complete`, on the
+/// Notes the tokens one model call emitted, with their sources, for the turn
+/// that call belongs to: the turn's first step (or its `answered` step, when
+/// the reply made no tool call) carries them. Called by the model port from inside `complete`, on the
 /// thread that runs the loop, once per reply it returns.
 ///
 /// Returns `Ok(true)` when they were kept, and `Ok(false)` when nothing is
@@ -638,10 +643,26 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 ),
             ));
         }
-        // A turn with no call writes no step and leaves its tokens for the
-        // next one. Otherwise the first step takes every token waiting and the
-        // later calls of the turn hold an empty record.
+        // The first step of a turn takes the turn's tokens and the later calls
+        // of the turn hold an empty record. A turn with a reply and no call, in
+        // a file that records tokens, writes one `answered` step to hold them;
+        // in a file that records none it writes nothing, as it always did.
         if turn.calls.is_empty() {
+            if open.vocab.is_some() && turn.reply.is_some() {
+                let step = TraceStep {
+                    prev: open.prev,
+                    seq: open.next_seq,
+                    plan,
+                    tool_call: Digest32::ZERO,
+                    arguments: Digest32::ZERO,
+                    outcome: OutcomeClass::Answered,
+                    output: None,
+                    receipt,
+                    regulator: None,
+                    tokens: Some(std::mem::take(&mut open.pending)),
+                };
+                write_step(open, &step)?;
+            }
             return Ok(());
         }
         let mut waiting = std::mem::take(&mut open.pending);
