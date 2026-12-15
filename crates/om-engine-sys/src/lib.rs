@@ -11,7 +11,9 @@
 //! The hardware probe (§3.4.3): `rt_substrate_describe` and
 //! `rt_accel_describe`. [`describe`] and [`describe_accelerator`] run them on
 //! the machine the process is on and return the typed records
-//! AtomaIntelligence reads (§3.4.4).
+//! AtomaIntelligence reads (§3.4.4). [`describe_accelerator_arch`] binds
+//! `rt_accel_arch_describe` (packet SV-1, 2026-12-15): the architecture
+//! string, GPU families and compile probes a certification key is built from.
 //!
 //! The descriptors a model is attached with: [`abi`] mirrors the header's
 //! model and weights structs, [`raw`] builds the C model descriptor from a
@@ -31,7 +33,9 @@ pub mod engine;
 pub mod raw;
 pub mod weights;
 
-use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backends, Os, Substrate};
+use om_ir::substrate::{
+    Accelerator, AcceleratorArch, AcceleratorKind, Arch, ArchId, Backends, Os, Substrate,
+};
 use om_ir::{HoleId, OmError};
 
 /// `RT_SUBSTRATE_KNOWN_*` in `rt_abi.h`.
@@ -61,6 +65,22 @@ const ACCEL_KNOWN_NAME: u32 = 1;
 const ACCEL_KNOWN_WORKING_SET: u32 = 2;
 const ACCEL_KNOWN_MAX_BUFFER: u32 = 4;
 
+/// `RT_ACCEL_ARCH_KNOWN_ID` in `rt_abi.h`.
+const ACCEL_ARCH_KNOWN_ID: u32 = 1;
+
+/// The architecture probe's record with its text copied out of the C buffers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawAccelArch {
+    kind: u32,
+    known: u32,
+    families_asked: u32,
+    families: u32,
+    features_probed: u32,
+    features: u32,
+    arch_id: String,
+    note: String,
+}
+
 /// The accelerator probe's record with its text copied out of the C buffer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RawAccel {
@@ -75,7 +95,7 @@ struct RawAccel {
 mod ffi {
     #![allow(unsafe_code)]
 
-    use super::{Raw, RawAccel};
+    use super::{Raw, RawAccel, RawAccelArch};
     use std::ffi::{c_char, CStr};
 
     /// `rt_error`, 260 bytes.
@@ -112,6 +132,10 @@ mod ffi {
         name: [c_char; 96],
     }
 
+    /// `rt_accel_arch` is the checked mirror in `crate::abi` (its offsets are
+    /// compared with the header's by `abi::verify_layout`).
+    use crate::abi::rt_accel_arch as RtAccelArch;
+
     // The header pins the same sizes with static assertions.
     const _: () = assert!(std::mem::size_of::<RtError>() == 260);
     const _: () = assert!(std::mem::size_of::<RtSubstrate>() == 136);
@@ -120,6 +144,7 @@ mod ffi {
     extern "C" {
         fn rt_substrate_describe(out: *mut RtSubstrate, err: *mut RtError) -> i32;
         fn rt_accel_describe(out: *mut RtAccel, err: *mut RtError) -> i32;
+        fn rt_accel_arch_describe(out: *mut RtAccelArch, err: *mut RtError) -> i32;
         /// `native/abi_layout.cpp`.
         fn om_abi_layout(out: *mut u32, capacity: u32, version: *mut u32) -> u32;
     }
@@ -219,6 +244,41 @@ mod ffi {
             name: text(&out.name),
         })
     }
+
+    /// Runs the native architecture probe. On failure returns the native
+    /// status and text.
+    pub(super) fn describe_accelerator_arch() -> Result<RawAccelArch, (i32, String)> {
+        let mut out = RtAccelArch {
+            kind: 0,
+            known: 0,
+            families_asked: 0,
+            families: 0,
+            features_probed: 0,
+            features: 0,
+            arch_id: [0; 64],
+            note: [0; 128],
+        };
+        let mut err = RtError {
+            status: 0,
+            message: [0; 256],
+        };
+        // SAFETY: as in `describe`: two live, writable, correctly sized and
+        // aligned structs; the callee writes within them and keeps neither.
+        let status = unsafe { rt_accel_arch_describe(&mut out, &mut err) };
+        if status != 0 {
+            return Err((status, text(&err.message)));
+        }
+        Ok(RawAccelArch {
+            kind: out.kind,
+            known: out.known,
+            families_asked: out.families_asked,
+            families: out.families,
+            features_probed: out.features_probed,
+            features: out.features,
+            arch_id: text(&out.arch_id),
+            note: text(&out.note),
+        })
+    }
 }
 
 fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
@@ -249,6 +309,50 @@ fn typed_accel(raw: &RawAccel) -> Result<Option<Accelerator>, OmError> {
 pub fn describe_accelerator() -> Result<Option<Accelerator>, OmError> {
     match ffi::describe_accelerator() {
         Ok(raw) => typed_accel(&raw),
+        Err((RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
+        Err((status, text)) => Err(OmError::Refused(format!("{text} (native_status={status})"))),
+    }
+}
+
+fn typed_accel_arch(raw: &RawAccelArch) -> Result<Option<AcceleratorArch>, OmError> {
+    let kind = match raw.kind {
+        0 => return Ok(None),
+        1 => AcceleratorKind::Metal,
+        other => {
+            return Err(OmError::Refused(format!(
+                "accelerator_arch: the probe named a kind this crate does not know (kind={other})"
+            )))
+        }
+    };
+    let arch_id = if raw.known & ACCEL_ARCH_KNOWN_ID != 0 {
+        // The probe said it read one; text that is not an identifier is
+        // refused with the text, never dropped.
+        Some(ArchId::new(&raw.arch_id)?)
+    } else {
+        None
+    };
+    let note = (!raw.note.is_empty()).then(|| raw.note.clone());
+    AcceleratorArch::from_masks(
+        kind,
+        arch_id,
+        raw.families_asked,
+        raw.families,
+        raw.features_probed,
+        raw.features,
+        note,
+    )
+    .map(Some)
+}
+
+/// The accelerator's architecture string, GPU families and compile probes
+/// (packet SV-1). `Ok(None)`: the platform was asked and reported no device.
+/// A platform with no probe answers hole `H-ACCEL-01`.
+pub fn describe_accelerator_arch() -> Result<Option<AcceleratorArch>, OmError> {
+    // The layout check covers `rt_accel_arch`; it runs before the struct
+    // crosses, so a mirror that drifted from the header is refused by field.
+    abi::verify_layout()?;
+    match ffi::describe_accelerator_arch() {
+        Ok(raw) => typed_accel_arch(&raw),
         Err((RT_UNSUPPORTED, _)) => Err(OmError::hole(HoleId::Accel01)),
         Err((status, text)) => Err(OmError::Refused(format!("{text} (native_status={status})"))),
     }
@@ -393,6 +497,79 @@ mod tests {
         assert_eq!(
             typed_accel(&unknown).unwrap_err().to_string(),
             "accelerator: the probe named a kind this crate does not know (kind=7, known=0x0)"
+        );
+    }
+
+    #[test]
+    fn this_machine_s_accelerator_arch_is_reported_or_named_as_unprobed() {
+        let found = describe_accelerator_arch();
+        match &found {
+            Ok(Some(a)) => println!("  accelerator_arch {a}"),
+            Ok(None) => println!("  accelerator_arch: the platform reported no device"),
+            Err(e) => println!("  accelerator_arch: {e}"),
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let found = found.expect("macOS has an architecture probe");
+            #[cfg(target_arch = "aarch64")]
+            {
+                let a = found.expect("every Apple Silicon Mac has a Metal device");
+                assert_eq!(
+                    a.family(om_ir::substrate::GpuFamily::Apple7),
+                    om_ir::substrate::Probed::Yes,
+                    "every Apple Silicon GPU is Apple7 or later"
+                );
+            }
+            #[cfg(not(target_arch = "aarch64"))]
+            let _ = found;
+        }
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(found, Err(OmError::hole(HoleId::Accel01)));
+    }
+
+    #[test]
+    fn an_arch_record_with_a_bad_id_or_unknown_kind_is_refused_by_value() {
+        let none = RawAccelArch {
+            kind: 0,
+            known: 0,
+            families_asked: 0,
+            families: 0,
+            features_probed: 0,
+            features: 0,
+            arch_id: String::new(),
+            note: String::new(),
+        };
+        assert_eq!(typed_accel_arch(&none), Ok(None));
+        let unread_id = RawAccelArch {
+            kind: 1,
+            families_asked: 0b111111,
+            families: 1,
+            ..none.clone()
+        };
+        let a = typed_accel_arch(&unread_id).unwrap().unwrap();
+        assert_eq!(a.arch_id, None, "known bit clear: no id, never a guess");
+        let bad_id = RawAccelArch {
+            known: ACCEL_ARCH_KNOWN_ID,
+            arch_id: "Apple M1".into(),
+            ..unread_id.clone()
+        };
+        assert!(typed_accel_arch(&bad_id)
+            .unwrap_err()
+            .to_string()
+            .starts_with("arch_id: not an architecture identifier (got=\"Apple M1\""));
+        let good = RawAccelArch {
+            known: ACCEL_ARCH_KNOWN_ID,
+            arch_id: "applegpu_g13s".into(),
+            ..unread_id.clone()
+        };
+        assert_eq!(
+            typed_accel_arch(&good).unwrap().unwrap().arch_id.unwrap().as_str(),
+            "applegpu_g13s"
+        );
+        let unknown = RawAccelArch { kind: 9, ..none };
+        assert_eq!(
+            typed_accel_arch(&unknown).unwrap_err().to_string(),
+            "accelerator_arch: the probe named a kind this crate does not know (kind=9)"
         );
     }
 

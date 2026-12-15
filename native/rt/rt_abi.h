@@ -739,6 +739,48 @@ typedef struct rt_accel {
 
 int32_t rt_accel_describe(rt_accel* out, rt_error* err);
 
+/* The accelerator's architecture, its GPU families and what its shader
+ * compiler accepts: the certification half of hardware identification
+ * (ONE_MIND.md 3.4.4 "Hardware-agnostic identification", packet SV-1,
+ * record IR-A-SRVF-01). Added beside rt_accel; no existing struct changed,
+ * so RT_ABI_VERSION stays 3 (an addition, stated here and in ONE_MIND 8.4.9).
+ *   arch_id: the device's own architecture string (Metal: MTLDevice
+ *     .architecture.name, e.g. "applegpu_g13s"); the key kernels are certified
+ *     against. Empty with RT_ACCEL_ARCH_KNOWN_ID clear when not reported.
+ *   families_asked / families: RT_GPU_FAMILY_* bits this build asked about,
+ *     and those the device answered yes to.
+ *   features_probed / features: RT_ACCEL_FEATURE_* bits for which a probe
+ *     kernel was compiled into a pipeline, and those whose probe succeeded.
+ *     A feature not probed is neither present nor absent.
+ *   note: the first probe failure as the compiler stated it, truncated; empty
+ *     when every probe that ran succeeded.
+ * Return codes follow rt_accel_describe: RT_UNSUPPORTED on a platform with no
+ * probe (a hole, H-ACCEL-01), RT_OK with kind RT_ACCEL_NONE when there is no
+ * device. */
+#define RT_ACCEL_ARCH_KNOWN_ID 1u
+#define RT_GPU_FAMILY_APPLE7 1u
+#define RT_GPU_FAMILY_APPLE8 2u
+#define RT_GPU_FAMILY_APPLE9 4u
+#define RT_GPU_FAMILY_APPLE10 8u
+#define RT_GPU_FAMILY_METAL3 16u
+#define RT_GPU_FAMILY_METAL4 32u
+#define RT_ACCEL_FEATURE_SIMDGROUP_MATRIX 1u
+#define RT_ACCEL_FEATURE_BF16 2u
+#define RT_ACCEL_FEATURE_TENSOR_OPS 4u
+
+typedef struct rt_accel_arch {
+    uint32_t kind;            /* RT_ACCEL_* */
+    uint32_t known;           /* RT_ACCEL_ARCH_KNOWN_* */
+    uint32_t families_asked;  /* RT_GPU_FAMILY_* */
+    uint32_t families;        /* RT_GPU_FAMILY_*, a subset of families_asked */
+    uint32_t features_probed; /* RT_ACCEL_FEATURE_* */
+    uint32_t features;        /* RT_ACCEL_FEATURE_*, a subset of features_probed */
+    char arch_id[64];         /* NUL-terminated; empty if not reported */
+    char note[128];           /* NUL-terminated first probe failure; empty if none */
+} rt_accel_arch; /* 216 bytes */
+
+int32_t rt_accel_arch_describe(rt_accel_arch* out, rt_error* err);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
@@ -775,5 +817,6 @@ RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_substrate) == 136, "rt_substrate layout");
 RT_STATIC_ASSERT(sizeof(rt_accel) == 128, "rt_accel layout");
+RT_STATIC_ASSERT(sizeof(rt_accel_arch) == 216, "rt_accel_arch layout");
 
 #endif /* RT_ABI_H */

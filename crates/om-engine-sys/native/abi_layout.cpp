@@ -245,6 +245,17 @@ const uint32_t kLayout[] = {
     O(rt_step_detail, failure),
     O(rt_step_detail, reserved),
     S(rt_step_detail),
+
+    // Packet SV-1 (2026-12-15): an addition; RT_ABI_VERSION is unchanged.
+    O(rt_accel_arch, kind),
+    O(rt_accel_arch, known),
+    O(rt_accel_arch, families_asked),
+    O(rt_accel_arch, families),
+    O(rt_accel_arch, features_probed),
+    O(rt_accel_arch, features),
+    O(rt_accel_arch, arch_id),
+    O(rt_accel_arch, note),
+    S(rt_accel_arch),
 };
 
 } // namespace

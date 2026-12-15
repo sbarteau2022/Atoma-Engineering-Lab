@@ -351,6 +351,22 @@ pub struct rt_step_result {
     pub receipt_sha256: [u8; 32],
 }
 
+/// `rt_accel_arch` (packet SV-1, 2026-12-15): the accelerator's
+/// architecture string, GPU families and compile probes. An addition beside
+/// `rt_accel`; `RT_ABI_VERSION` is unchanged.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_accel_arch {
+    pub kind: u32,
+    pub known: u32,
+    pub families_asked: u32,
+    pub families: u32,
+    pub features_probed: u32,
+    pub features: u32,
+    pub arch_id: [c_char; 64],
+    pub note: [c_char; 128],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rt_step_detail {
@@ -396,6 +412,7 @@ const _: () = {
     assert!(size_of::<rt_seq_result>() == 32);
     assert!(size_of::<rt_step_result>() == 120);
     assert!(size_of::<rt_step_detail>() == 376);
+    assert!(size_of::<rt_accel_arch>() == 216);
 };
 
 macro_rules! layout {
@@ -467,6 +484,9 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         prev_callback_ns, submit_cost_ns, receipt_ns, gpu_ns, seq_count, failed_seqs, tokens_out,
         queue_depth, failure, reserved,
     }
+    rt_accel_arch {
+        kind, known, families_asked, families, features_probed, features, arch_id, note,
+    }
 };
 
 fn compare(header: &[u32]) -> Result<(), OmError> {
@@ -512,7 +532,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 208, "184 fields and 24 struct sizes");
+        assert_eq!(header.len(), 217, "192 fields and 25 struct sizes");
     }
 
     #[test]
@@ -530,7 +550,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=208, header=207)"
+             (rust=217, header=216)"
         );
     }
 }

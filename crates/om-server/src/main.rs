@@ -562,6 +562,8 @@ fn main() -> ExitCode {
         }
         Command::Intel(None) => {
             print!("{}", intel::report(&machine, &accelerator));
+            let arch = om_engine_sys::describe_accelerator_arch();
+            print!("\n{}", intel::arch_report(&machine, &arch));
             return ExitCode::SUCCESS;
         }
         Command::Intel(Some(request)) => {

@@ -212,6 +212,272 @@ impl fmt::Display for Accelerator {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The certification key (packet SV-1, record IR-A-SRVF-01, ONE_MIND.md §3.4.4
+// "Hardware-agnostic identification"). Added 2026-12-15 beside the records
+// above; nothing above changed.
+//
+// The frontier keys kernels on the platform's own architecture string (MLX:
+// `applegpu_gNN`, CUDA: `sm_XX[a]`, ROCm: `gfxNNNN`), not on the operating
+// system and CPU. `ArchId` is that string, `AcceleratorArch` is what the
+// native probe `rt_accel_arch_describe` stated, and `CertKey` is the pair a
+// parity receipt is recorded under (rule AI-S2 in om-intel).
+// ---------------------------------------------------------------------------
+
+/// An architecture identifier as the platform states it, or `cpu:<isa>` for
+/// the CPU reference oracle. Printable ASCII letters, digits and `_ . : -`,
+/// 1 to 63 bytes (the C record holds 64 with its NUL). Never derived from a
+/// display name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ArchId(String);
+
+impl ArchId {
+    pub const MAX_BYTES: usize = 63;
+
+    pub fn new(text: &str) -> Result<Self, OmError> {
+        let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-');
+        if text.is_empty() || text.len() > Self::MAX_BYTES || !text.chars().all(ok) {
+            return Err(OmError::Refused(format!(
+                "arch_id: not an architecture identifier (got={text:?}; want 1 to {} bytes of \
+                 ASCII letters, digits and _ . : -)",
+                Self::MAX_BYTES
+            )));
+        }
+        Ok(ArchId(text.to_owned()))
+    }
+
+    /// The CPU reference oracle's key: `cpu:<isa>`.
+    pub fn cpu(arch: Arch) -> Self {
+        ArchId(format!("cpu:{}", arch.name()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ArchId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A GPU family the native probe asks about (`RT_GPU_FAMILY_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GpuFamily {
+    Apple7,
+    Apple8,
+    Apple9,
+    Apple10,
+    Metal3,
+    Metal4,
+}
+
+impl GpuFamily {
+    pub const ALL: &'static [GpuFamily] = &[
+        GpuFamily::Apple7,
+        GpuFamily::Apple8,
+        GpuFamily::Apple9,
+        GpuFamily::Apple10,
+        GpuFamily::Metal3,
+        GpuFamily::Metal4,
+    ];
+
+    pub const fn bit(self) -> u32 {
+        match self {
+            GpuFamily::Apple7 => 1,
+            GpuFamily::Apple8 => 2,
+            GpuFamily::Apple9 => 4,
+            GpuFamily::Apple10 => 8,
+            GpuFamily::Metal3 => 16,
+            GpuFamily::Metal4 => 32,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            GpuFamily::Apple7 => "apple7",
+            GpuFamily::Apple8 => "apple8",
+            GpuFamily::Apple9 => "apple9",
+            GpuFamily::Apple10 => "apple10",
+            GpuFamily::Metal3 => "metal3",
+            GpuFamily::Metal4 => "metal4",
+        }
+    }
+}
+
+/// A capability the native probe establishes by compiling a kernel that uses
+/// it into a pipeline (`RT_ACCEL_FEATURE_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AccelFeature {
+    SimdgroupMatrix,
+    Bf16,
+    TensorOps,
+}
+
+impl AccelFeature {
+    pub const ALL: &'static [AccelFeature] = &[
+        AccelFeature::SimdgroupMatrix,
+        AccelFeature::Bf16,
+        AccelFeature::TensorOps,
+    ];
+
+    pub const fn bit(self) -> u32 {
+        match self {
+            AccelFeature::SimdgroupMatrix => 1,
+            AccelFeature::Bf16 => 2,
+            AccelFeature::TensorOps => 4,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            AccelFeature::SimdgroupMatrix => "simdgroup_matrix",
+            AccelFeature::Bf16 => "bf16",
+            AccelFeature::TensorOps => "tensor_ops",
+        }
+    }
+}
+
+/// The answer to one question the probe may or may not have asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Probed {
+    Yes,
+    No,
+    /// The question was not asked (an older SDK, or a precondition failed).
+    /// Neither present nor absent.
+    NotAsked,
+}
+
+impl Probed {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Probed::Yes => "yes",
+            Probed::No => "no",
+            Probed::NotAsked => "not-probed",
+        }
+    }
+}
+
+/// What `rt_accel_arch_describe` stated about the device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceleratorArch {
+    pub kind: AcceleratorKind,
+    /// `None`: the platform did not report one (Metal before macOS 14).
+    pub arch_id: Option<ArchId>,
+    families_asked: u32,
+    families: u32,
+    features_probed: u32,
+    features: u32,
+    /// The first probe failure as the compiler stated it.
+    pub note: Option<String>,
+}
+
+impl AcceleratorArch {
+    /// From the probe's masks. A bit this crate does not know, or an answer
+    /// outside what was asked, is refused: it would be read as a guess.
+    pub fn from_masks(
+        kind: AcceleratorKind,
+        arch_id: Option<ArchId>,
+        families_asked: u32,
+        families: u32,
+        features_probed: u32,
+        features: u32,
+        note: Option<String>,
+    ) -> Result<Self, OmError> {
+        let family_bits = GpuFamily::ALL.iter().fold(0, |m, f| m | f.bit());
+        let feature_bits = AccelFeature::ALL.iter().fold(0, |m, f| m | f.bit());
+        let refuse = |what: &str| {
+            OmError::Refused(format!(
+                "accelerator_arch: {what} (families_asked={families_asked:#x}, \
+                 families={families:#x}, features_probed={features_probed:#x}, \
+                 features={features:#x}, known_families={family_bits:#x}, \
+                 known_features={feature_bits:#x})"
+            ))
+        };
+        if (families_asked | families) & !family_bits != 0 {
+            return Err(refuse("unknown GPU family bit"));
+        }
+        if (features_probed | features) & !feature_bits != 0 {
+            return Err(refuse("unknown feature bit"));
+        }
+        if families & !families_asked != 0 {
+            return Err(refuse("a family answered that was not asked"));
+        }
+        if features & !features_probed != 0 {
+            return Err(refuse("a feature passed that was not probed"));
+        }
+        Ok(Self {
+            kind,
+            arch_id,
+            families_asked,
+            families,
+            features_probed,
+            features,
+            note,
+        })
+    }
+
+    pub const fn family(&self, f: GpuFamily) -> Probed {
+        if self.families_asked & f.bit() == 0 {
+            Probed::NotAsked
+        } else if self.families & f.bit() != 0 {
+            Probed::Yes
+        } else {
+            Probed::No
+        }
+    }
+
+    pub const fn feature(&self, f: AccelFeature) -> Probed {
+        if self.features_probed & f.bit() == 0 {
+            Probed::NotAsked
+        } else if self.features & f.bit() != 0 {
+            Probed::Yes
+        } else {
+            Probed::No
+        }
+    }
+}
+
+impl fmt::Display for AcceleratorArch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "kind={}", self.kind.name())?;
+        match &self.arch_id {
+            Some(a) => write!(f, " arch_id={a}")?,
+            None => f.write_str(" arch_id=not-reported")?,
+        }
+        f.write_str(" families=[")?;
+        for (i, fam) in GpuFamily::ALL.iter().enumerate() {
+            let sep = if i == 0 { "" } else { " " };
+            write!(f, "{sep}{}={}", fam.name(), self.family(*fam).name())?;
+        }
+        f.write_str("] features=[")?;
+        for (i, feat) in AccelFeature::ALL.iter().enumerate() {
+            let sep = if i == 0 { "" } else { " " };
+            write!(f, "{sep}{}={}", feat.name(), self.feature(*feat).name())?;
+        }
+        f.write_str("]")?;
+        if let Some(n) = &self.note {
+            write!(f, " note=\"{n}\"")?;
+        }
+        Ok(())
+    }
+}
+
+/// The key a parity receipt is recorded under: which backend, on which
+/// architecture (rule AI-S2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CertKey {
+    pub backend: Backend,
+    pub arch_id: ArchId,
+}
+
+impl fmt::Display for CertKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}@{}", self.backend.name(), self.arch_id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +489,67 @@ mod tests {
             e.to_string(),
             "substrate.backends: unknown backend bit (got=0x5, known=0x3)"
         );
+    }
+
+    #[test]
+    fn an_arch_id_is_validated_and_the_cpu_key_is_named_by_isa() {
+        assert_eq!(ArchId::new("applegpu_g13s").unwrap().as_str(), "applegpu_g13s");
+        assert_eq!(ArchId::new("sm_90a").unwrap().as_str(), "sm_90a");
+        assert_eq!(ArchId::cpu(Arch::Arm64).as_str(), "cpu:arm64");
+        for bad in ["", "Apple M1", "a/b", &"x".repeat(64)] {
+            let e = ArchId::new(bad).unwrap_err().to_string();
+            assert!(e.starts_with("arch_id: not an architecture identifier"), "{e}");
+        }
+    }
+
+    #[test]
+    fn an_arch_record_separates_no_from_not_probed_and_refuses_inconsistent_masks() {
+        let a = AcceleratorArch::from_masks(
+            AcceleratorKind::Metal,
+            Some(ArchId::new("applegpu_g13s").unwrap()),
+            0b111111,
+            GpuFamily::Apple7.bit() | GpuFamily::Metal3.bit(),
+            AccelFeature::SimdgroupMatrix.bit() | AccelFeature::Bf16.bit(),
+            AccelFeature::SimdgroupMatrix.bit(),
+            Some("bf16: example".into()),
+        )
+        .unwrap();
+        assert_eq!(a.family(GpuFamily::Apple7), Probed::Yes);
+        assert_eq!(a.family(GpuFamily::Apple9), Probed::No);
+        assert_eq!(a.feature(AccelFeature::Bf16), Probed::No);
+        assert_eq!(a.feature(AccelFeature::TensorOps), Probed::NotAsked);
+        assert_eq!(
+            a.to_string(),
+            "kind=metal arch_id=applegpu_g13s families=[apple7=yes apple8=no apple9=no \
+             apple10=no metal3=yes metal4=no] features=[simdgroup_matrix=yes bf16=no \
+             tensor_ops=not-probed] note=\"bf16: example\""
+        );
+        let answered_unasked =
+            AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 1, 3, 0, 0, None);
+        assert!(answered_unasked
+            .unwrap_err()
+            .to_string()
+            .starts_with("accelerator_arch: a family answered that was not asked"));
+        let unknown = AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 64, 0, 0, 0, None);
+        assert!(unknown
+            .unwrap_err()
+            .to_string()
+            .starts_with("accelerator_arch: unknown GPU family bit"));
+        let passed_unprobed =
+            AcceleratorArch::from_masks(AcceleratorKind::Metal, None, 0, 0, 1, 3, None);
+        assert!(passed_unprobed
+            .unwrap_err()
+            .to_string()
+            .starts_with("accelerator_arch: a feature passed that was not probed"));
+    }
+
+    #[test]
+    fn a_cert_key_prints_as_backend_at_arch() {
+        let k = CertKey {
+            backend: Backend::Reference,
+            arch_id: ArchId::cpu(Arch::X86_64),
+        };
+        assert_eq!(k.to_string(), "reference@cpu:x86_64");
     }
 
     #[test]
