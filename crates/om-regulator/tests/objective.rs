@@ -179,3 +179,82 @@ fn a_version_two_decision_replays_and_a_version_one_stays_version_two() {
     log.append(second.receipt.unwrap()).unwrap();
     replay(&log).unwrap();
 }
+
+/// Certifier (J-10a audit): `I < 0` and `β < 0` are refused by name. A
+/// negative gain would make an option look informative for nothing, and a
+/// negative β would reward cost.
+#[test]
+fn a_negative_information_gain_or_beta_is_refused() {
+    let mut reg = shadow();
+    let o = rows(PlanAction::StepBudget { tokens: 1 }, 4, Some(Q32_31(-1)));
+    let d = Decision::objective(DecisionPoint::StepBudget, &[o], 0, beta(), None).unwrap();
+    let err = reg.decide(Subject::Engine, &d).unwrap_err().to_string();
+    assert!(err.contains("information gain is negative"), "{err}");
+    let o = rows(PlanAction::StepBudget { tokens: 1 }, 4, Some(Q32_31::ZERO));
+    let neg = Calibration::Uncalibrated { value: Q32_31(-1) };
+    let d = Decision::objective(DecisionPoint::StepBudget, &[o], 0, neg, None).unwrap();
+    let err = reg.decide(Subject::Engine, &d).unwrap_err().to_string();
+    assert!(err.contains("beta is negative"), "{err}");
+}
+
+/// Certifier (J-10a audit): a version-1 decision cannot carry an
+/// information gain, because its receipt has no field for it and the value
+/// would vanish from the record.
+#[test]
+fn a_version_one_decision_with_an_information_gain_is_refused() {
+    let mut reg = shadow();
+    let o = rows(PlanAction::StepBudget { tokens: 1 }, 4, Some(Q32_31::ONE));
+    let d = Decision::new(DecisionPoint::StepBudget, &[o], 0).unwrap();
+    let err = reg.decide(Subject::Engine, &d).unwrap_err().to_string();
+    assert!(err.contains("cannot record"), "{err}");
+}
+
+/// Certifier (J-10a audit): the encoder writes each term by its own kind and
+/// the decoder reads every term by the receipt version, so a verdict that
+/// mixes kinds is refused where it is built.
+#[test]
+fn a_verdict_whose_terms_are_not_of_the_decisions_version_is_refused() {
+    use om_ir::regulator::{FreeEnergyTerms, OptionTerms, Verdict};
+    let v1_term = FreeEnergyTerms {
+        surprise: 0,
+        tokens: 4,
+        micros: 0,
+        pages: 0,
+        total: 4,
+        cost: 0,
+        info_gain: 0,
+        numer: 0,
+        denom: 0,
+    };
+    let v2_term = FreeEnergyTerms {
+        surprise: 0,
+        tokens: 0,
+        micros: 0,
+        pages: 0,
+        total: 0,
+        cost: 4,
+        info_gain: 0,
+        numer: 4,
+        denom: 1,
+    };
+    let o = rows(PlanAction::StepBudget { tokens: 1 }, 4, Some(Q32_31::ZERO));
+    let v2 = Decision::objective(DecisionPoint::StepBudget, &[o], 0, beta(), None).unwrap();
+    let t = [OptionTerms {
+        admissible: true,
+        terms: v1_term,
+    }];
+    let err = Verdict::new(&v2, Mode::Shadow, 0, Some(0), &t)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not of the decision's version"), "{err}");
+    let o = rows(PlanAction::StepBudget { tokens: 1 }, 4, None);
+    let v1 = Decision::new(DecisionPoint::StepBudget, &[o], 0).unwrap();
+    let t = [OptionTerms {
+        admissible: true,
+        terms: v2_term,
+    }];
+    let err = Verdict::new(&v1, Mode::Shadow, 0, Some(0), &t)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not of the decision's version"), "{err}");
+}

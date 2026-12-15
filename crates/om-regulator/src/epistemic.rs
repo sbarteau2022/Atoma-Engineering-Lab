@@ -33,6 +33,8 @@ pub enum EpistemicRefusal {
     LnArgument { raw: i64 },
     /// A product or a sum does not fit in Q32.31. Not clamped.
     Overflow { term: &'static str },
+    /// `P⁻` is a variance and is below zero. Not clamped to zero.
+    VarianceNegative { raw: i64 },
 }
 
 impl std::fmt::Display for EpistemicRefusal {
@@ -60,6 +62,9 @@ impl std::fmt::Display for EpistemicRefusal {
             }
             EpistemicRefusal::Overflow { term } => {
                 write!(f, "{site}: the {term} term overflows")
+            }
+            EpistemicRefusal::VarianceNegative { raw } => {
+                write!(f, "{site}: the predictive variance is negative (raw={raw})")
             }
         }
     }
@@ -121,6 +126,13 @@ pub fn information_gain(
         return Err(EpistemicRefusal::DraftTooLong { length: draft_len });
     }
     let a = acceptance.ok_or(EpistemicRefusal::AcceptanceNull)?;
+    // A negative variance would give `I < 0`, a gain that lowers knowledge,
+    // or an `ln` argument below one; it is refused, never clamped.
+    if predictive_variance.0 < 0 {
+        return Err(EpistemicRefusal::VarianceNegative {
+            raw: predictive_variance.0,
+        });
+    }
     if let RhoEstimate::NotYetEstimable(why) = rho {
         return Err(EpistemicRefusal::RhoNull { why });
     }
@@ -228,6 +240,10 @@ mod tests {
             (
                 information_gain(Some(Q32_31::HALF), 17, rho_present(), Q32_31::ONE),
                 "above 16",
+            ),
+            (
+                information_gain(Some(Q32_31::HALF), 2, rho_present(), Q32_31(-1)),
+                "variance is negative",
             ),
         ];
         for (got, needle) in cases {
