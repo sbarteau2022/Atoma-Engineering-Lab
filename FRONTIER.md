@@ -3810,7 +3810,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 37 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-37 (32 to 37 in the addendum, A-SPEC.8) |
+| Entries | 44 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-44 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -4285,6 +4285,92 @@ date          arXiv:2608.27460, 2026-07-01
 claims        § The output projection plus top-k becomes a maximum inner product search over token embeddings with an HNSW index; only a candidate set is scored. CPU, batch 1, Gemma 3, Llama 3.2, Qwen 3: up to 82% higher end-to-end decode throughput for Gemma 3 270M, generation quality preserved under AlpacaEval.
 value_to_us   The "skip the big head multiply by search" idea, published and approximate (it can miss the true top token). K-9's pruning differs: a proven bound plus exact rescoring, so the greedy token is always the full multiply's. Their gain is largest for small models with large vocabularies, which is our 0.8B with 248,320 tokens.
 disposition   lossy reference; K-9 keeps the exact form
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+
+### A-SPEC.9 Addendum (same day): lossless byte reduction for weights and KV (also A-KERN, A-PREFIX)
+
+Found while answering the owner's question of what a lossless, fewer-bytes accelerator needs. Abstract level (§ throughout).
+
+```text
+id            LIT-A-SPEC-38
+title         70% Size, 100% Accuracy: Lossless LLM Compression via Dynamic-Length Float (DFloat11)
+authors       Tianyi Zhang, Mohsen Hariri, Shaochen Zhong, et al.
+date          arXiv:2504.11651, 2025-04-15
+claims        § BF16 weights entropy-coded (low-entropy exponents) to about 70% of size, bit-for-bit identical outputs; GPU decoding through hierarchical lookup tables in SRAM, decompressed per transformer block.
+disposition   baseline (lossless weight coding)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-39
+title         Approaching Shannon Bound with Lossless LLM Weight Compression
+authors       Hongshi Tan, Yao Chen, Gustavo Alonso, Weng-Fai Wong, Bingsheng He
+date          arXiv:2606.15789, 2026-06-14
+claims        § Across 1.5B to 405B models and formats from bf16 to int4 and AWQ/SQ8, effective weight entropy is 2x to 10x below the stored width. Tile-level ANS decoding aligned to GEMM tiles comes within 0.01 to 0.1 bits of the Shannon limit; up to 11x the throughput of NeuZip and DFloat11.
+value_to_us   The floor for "fewer bytes, lossless" is the entropy of the weights. Checked on our MLX group-affine checkpoints (M1, 2026-12-15, order-0, codes only; ONE_MIND K-10): 4.1% (8-bit) and 7.6% (4-bit) above the floor, so the paper's ratio does not carry over to them at order 0.
+disposition   adopt as the bound to measure our checkpoints against
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-40
+title         MINE: Entropy-coded Memory-efficient Inference for Large Language Models
+authors       Emil Schätzle, Markus Püschel
+date          arXiv:2611.09424, 2026-11-09
+claims        § Single-stream decode is memory-bound, so entropy-coded weights decoded on the GPU pay: on a 2.1-bit Llama 3.1 8B checkpoint, 2.52x (RTX 4060 Ti) and 1.48x (RTX 5090) over the fastest baseline at 2.24 and 3.43 effective bits per weight. Non-uniform weight distributions persist after quantization. Per-tensor tuning of ratio against decode cost.
+value_to_us   The closest published regime to ours (batch 1, consumer GPU, quantized weights). The larger gain on the slower-memory card is the M1's direction.
+disposition   baseline for a coded-weight kernel
+repro         open source; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-41
+title         ZipServ: Fast and Memory-Efficient LLM Inference with Hardware-Aware Lossless Compression
+authors       Ruibo Fan, Xiangrui Yu, Xinglin Pan, et al.
+date          arXiv:2603.17435, 2026-03-18
+claims        § Fixed-length triple-bitmap encoding for constant-time parallel decode, fused into the GEMM so weights are decompressed straight into tensor-core registers ("load compressed, compute decompressed"); up to 30% smaller, 2.21x kernel speedup over cuBLAS, 1.22x end to end over vLLM.
+disposition   idea only (the fusion pattern)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-42
+title         To Compress or Not? Lossless GenAI Weight Compression with Exponent Concentration (ECF8)
+authors       Zeyu Yang, Tianyi Zhang, Jianwen Xie, et al.
+date          arXiv:2510.02676, 2025-10-03
+claims        § Exponents of trained weights have low entropy, argued from alpha-stable distributions induced by SGD, with tight bounds; a compression limit near FP4.67; lossless FP8 format with up to 26.9% memory saving and 177.1% throughput gain, no output deviation.
+disposition   reference (why weights are compressible)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-43
+title         GAAC: Lossless KV Compression for Bandwidth-Efficient LLM Inference on Personal Devices
+authors       Yipin Guo, Arun M George, Siddharth Joshi
+date          arXiv:2610.38210, 2026-10-28
+claims        § BF16 KV exponents coded per channel (base plus offset), bit-for-bit; 1.405x KV compression; fused attention reconstructs tiles on the fly; 1.19x to 1.27x decode attention at 64K on DGX Spark, and 1.02x to 1.25x attention on Apple M4.
+value_to_us   The one lossless byte reduction in this pass measured on Apple silicon.
+disposition   challenger for the paged K/V read
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-44
+title         LEXI: Lossless Exponent Coding for Efficient Inter-Chiplet Communication in Hybrid LLMs
+authors       Miao Sun, Alish Kanani, Kaushik Shroff, Umit Ogras
+date          arXiv:2603.15589, 2026-03-16
+claims        § BF16 exponent streams carry under 3 bits of entropy; Huffman codecs at network-on-chip router ports cost 0.09% area and energy (GF 22 nm) and cut end-to-end latency 30% to 35% on Jamba, Zamba and Qwen.
+value_to_us   Evidence that lossless coding belongs in hardware at the data-movement boundary, at negligible silicon cost.
+disposition   reference (accelerator design)
 repro         not reproduced by us
 read_by       Claude cloud session, 2026-12-15; abstract only
 ```
