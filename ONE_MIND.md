@@ -556,7 +556,7 @@ Three consistency rules hold across fields: draft off forces width 0, length 0 a
 1. PROVED (G-REG-5, the formal statement above). Every offered option is in `Π_exact(s)`, so every option emits the same token ids. The request's length `n` in tokens is therefore the same whichever option runs; options differ only in how many steps reach `n`.
 2. PROVED (definition of F). The free-energy bound of the request is the sum of the per-step `F` over its steps: surprise and cost are both additive over steps in §3.6's `F`.
 3. PROVED (greedy verification, G-INF-3). A step with a draft of length `L` emits `T = 1 + N` tokens, `N` the accepted prefix, `0 <= N <= L`; the target always contributes its own token. `L = 0` gives `T = 1`.
-4. POSTULATE S (stationarity). Over the horizon compared, the option's `F` and its acceptance do not drift. With 1 to 3 and S, the steps are i.i.d. renewals, and the renewal-reward theorem (PROVED) gives the expected bound of the request as `n · F / E[T]`. Minimising the bound at fixed `n` is minimising `F_tok = F / (1 + E[N])`. The benefit is what the draft removes from the step's `F`: `B = F − F_tok = F · E[N] / (1 + E[N])`.
+4. POSTULATE S (stationarity), **superseded by POSTULATE R** (§3.6.2 (5), packet J-10d). Over the horizon compared, the option's `F` and its acceptance do not drift. With 1 to 3 and S, the steps are i.i.d. renewals, and the renewal-reward theorem (PROVED) gives the expected bound of the request as `n · F / E[T]`. Minimising the bound at fixed `n` is minimising `F_tok = F / (1 + E[N])`. The benefit is what the draft removes from the step's `F`: `B = F − F_tok = F · E[N] / (1 + E[N])`.
 5. POSTULATE G (geometric acceptance). Each drafted position is accepted with one probability `a`, given the ones before it were. Then `P(N >= i) = a^i` and `E[N] = a + a² + … + a^L`.
 6. POSTULATE M (plug-in). `a` is the stream's Wilder level `μ` of the accepted share, quantised with `from_f64`. The share is not `a` under G when a draft is cut short; it is the estimate the state carries.
 
@@ -1403,6 +1403,10 @@ Status: written 2026-12-15 by the engine thread before any corpus graph of PR-ME
 
 *Amendment (2026-12-15, packet J-8; text only, the block above is unchanged).* The loop has two governors (§3.7.8). The holding governor (`om_regulator::holding`) supplies the acceptance estimate `a`, the strain of a slow and a fast valve on one threshold, and a throttle that can only shorten or stop drafting. The gain equation chooses the length inside what the throttle leaves: for a draft of `L` tokens at per-token acceptance `a`, the expected tokens per target call are `E(L) = (1 - a^(L+1)) / (1 - a)` (the independent-acceptance model of speculative decoding, Leviathan et al. 2023), and `L` is the least length maximising `E(L) / C(L)`, with `C(L)` the measured cost of verifying `1 + L` rows (the KV re-read term of the bound above). The threshold of the strain is measured in this experiment, not chosen. Neither equation is gated on until its arm here has run.
 
+*Amendment (2026-12-15, packet J-10d; text only, the block above is unchanged).* Two tests, each read on the traces of this block, neither a change to the block.
+- **POSTULATE V** (the √-normalisation, §3.6.2 (6)). On these traces, the slow valve's loss on long-draft stretches is no higher than on short-draft stretches when the drafts have equal acceptance. The ratio the normalisation has to beat is the owner's 2.7× residual in tool loops. If the long-draft loss is higher by more than that, V is killed.
+- **POSTULATE W** (widening is all or nothing, §3.6.2 (6)). Options admitted only by the widening realise per-token cost inside the confidence interval of their predicted `g`. If they do not, W is withdrawn and the widening stays 0.
+
 <!-- PREREG:PR-ARCH-1:BEGIN -->
 ### PR-ARCH-1 — TPPE against RoPE as page and atom geometry
 
@@ -1820,6 +1824,14 @@ Status: written 2026-12-15 before any trace with the kernel on exists and before
 
 **Labels.** Not frozen. Cannot run until P0 (U-1 and the S-7 widening) and P1–P3 hold; MEASURED on the machine named in the receipt at a commit containing the frozen block once it does; every outcome published, the kill line included.
 <!-- PREREG:PR-REG-ACT-1:END -->
+
+*Amendment (2026-12-15, packet J-10d; text only, the block above is unchanged).*
+- **Cost-only arm.** `β → ∞`, so `I` is not read. This is PR-REG-2's F0 arm in the lossless class. If this arm is not worse than the finite-β arm at equal output, the epistemic term is withdrawn (§3.6.2 (3)).
+- **The value of β.** β is nats per unit of the one metered cost. §3.6.2 states no finite number, and this amendment does not invent one. A run of the finite-β arm waits on a later amendment that names that number. The cost-only arm does not: its value is the limit.
+- **POSTULATE C.** If Acting with `g` does not beat Off at equal output, preferences are not captured by metered cost alone and C is killed.
+- **POSTULATE R.** On the traces of PR-SPEC-1, the realised per-token cost of the one-step choice is compared with a two-step lookahead. If the lookahead wins outside the confidence interval, R is killed.
+- **POSTULATE LG.** On recorded logs, the mean realised surprise retired per drafting step lies within a bound of `I_L` stated before the run. If it does not, the Gaussian belief is wrong and `I` is withdrawn.
+- **POSTULATE B.** On Shadow logs, options the band admits and the proportional rule does not realise cost inside the confidence interval of their predicted `g`. If they do not, the throttle rule switches to `ThrottleRule::Proportional` by a further amendment.
 
 <!-- PREREG:PR-DB-1:BEGIN -->
 ### PR-DB-1 — Do the stall and lift signals of the D-2 state warn of a thrash earlier than the three plain loop detectors, at equal false-alarm rate? (text only, not frozen; written by packet J-3)
