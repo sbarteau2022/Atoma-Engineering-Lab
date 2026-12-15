@@ -43,6 +43,19 @@ public:
     void copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint32_t page_id);
     // Packet SV-7, ONE_MIND.md §8.4.9. See PagePool::commit_open_digests.
     void commit_open_digests();
+    // Content checking (packet SV-7, ONE_MIND.md §8.4.9) is off until the
+    // engine turns it on with rt_engine_set_content_check. Off: no digest is
+    // computed or checked, and every slot's digest is marked absent. On: the
+    // bytes of every allocated slot are digested now and every later write is
+    // digested. Certifier, R15 (PR #48): hashing the recurrent state on every
+    // step made M1 decode 11 times slower, so it is an audit switch, not the
+    // price of a deterministic step.
+    void set_content_check(bool on);
+    bool content_check() const { return content_check_; }
+#ifdef RT_TESTING
+    // Digests computed since the pool was made. Test-only.
+    uint64_t debug_digests_computed() const { return digests_computed_; }
+#endif
 
     uint64_t floats_per_snapshot() const;
     uint32_t count() const;
@@ -100,6 +113,8 @@ private:
 
     uint64_t floats_;
     bool use_bf16_ = false;
+    bool content_check_ = false;
+    uint64_t digests_computed_ = 0;
     std::vector<Slot> slots_;
 #ifdef RT_HAVE_MLX_EXECUTOR
     mlx::core::array device_pool_ = mlx::core::zeros({0}, mlx::core::float32);

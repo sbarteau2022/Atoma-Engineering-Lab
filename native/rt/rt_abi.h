@@ -686,6 +686,16 @@ typedef struct rt_completion_stats {
 } rt_completion_stats; /* 64 bytes */
 
 int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err);
+
+/* Packet SV-7, ONE_MIND.md §8.4.9. Content digests of pages and snapshots:
+ * on = 1 digests every allocated slot now and every later write, and a
+ * RT_MODE_DETERMINISTIC step then checks each slot it reads against its
+ * digest and refuses a mismatch by name. on = 0 (the default) computes and
+ * checks nothing. Only before the first rt_submit; RT_BUSY after. It is an
+ * audit and replay switch: on the M1 it costs a software SHA-256 of the
+ * recurrent state on every step (PR #48 audit: 19.9 to 222.6 ms per step).
+ * Added without a struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* err);
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to

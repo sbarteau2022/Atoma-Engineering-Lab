@@ -4334,6 +4334,19 @@ mod tests {
     }
 
     fn all_entries() -> Vec<LoopEntryBody> {
+        // Every disposition, over two turns: one turn holds at most
+        // MAX_REPLY_CALLS records, and PH-2's two finish forms passed it
+        // (certifier, R15, PR #48).
+        let every = calls();
+        let cut = MAX_REPLY_CALLS.min(every.len());
+        let mut first_turn = turn();
+        first_turn.calls = every[..cut].to_vec();
+        let mut second_turn = turn();
+        second_turn.calls = every[cut..].to_vec();
+        assert!(
+            !second_turn.calls.is_empty(),
+            "the split is needed only past the limit"
+        );
         let mut out = vec![
             entry(EntryKind::Open {
                 plan: d(1),
@@ -4347,7 +4360,8 @@ mod tests {
                 dispatch: Dispatch::Process,
                 args: d(6),
             }),
-            entry(EntryKind::Turn(turn())),
+            entry(EntryKind::Turn(first_turn)),
+            entry(EntryKind::Turn(second_turn)),
             entry(EntryKind::Archive {
                 turn: 4,
                 index: 2,

@@ -517,6 +517,7 @@ RT_TEST(debug_hook_rejects_live_slots) {
 // digests, in hex.
 RT_TEST(corrupt_page_byte_is_refused_on_the_next_checked_read) {
     rt::PagePool pool(2, 0, 4);
+    pool.set_content_check(true);
     auto a = pool.alloc(1);
     float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
     pool.write_floats(a[0], in, 4);
@@ -565,6 +566,7 @@ RT_TEST(corrupt_page_byte_is_refused_on_the_next_checked_read) {
 
 RT_TEST(corrupt_snapshot_byte_is_refused_on_the_next_checked_read) {
     rt::SnapshotStore store(1, 4);
+    store.set_content_check(true);
     auto s = store.alloc(1);
     float in[4] = {9.0f, 8.0f, 7.0f, 6.0f};
     store.write_floats(s[0], in, 4);
@@ -584,6 +586,47 @@ RT_TEST(corrupt_snapshot_byte_is_refused_on_the_next_checked_read) {
     }
     CHECK(threw);
     rt::digest_check_enabled() = false;
+}
+
+// Certifier, R15 (PR #48 audit). With content checking off, the default, no
+// digest is computed on alloc, write or step commit, and a checked read does
+// not hash: a corrupted byte is not seen. This is what keeps SV-7 off the
+// decode path. Turning it on digests what is allocated, so the next
+// corruption is refused.
+RT_TEST(content_check_off_computes_no_digest_and_on_digests_what_is_live) {
+    rt::PagePool pool(2, 0, 4);
+    rt::SnapshotStore store(1, 4);
+    auto a = pool.alloc(1);
+    auto s = store.alloc(1);
+    float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    pool.write_floats(a[0], in, 4);
+    store.write_floats(s[0], in, 4);
+    (void)pool.data(a[0]);
+    (void)store.data(s[0]);
+    pool.commit_open_digests();
+    store.commit_open_digests();
+    CHECK(pool.debug_digests_computed() == 0);
+    CHECK(store.debug_digests_computed() == 0);
+    pool.debug_corrupt_byte(a[0].index);
+    store.debug_corrupt_byte(s[0].index);
+    rt::digest_check_enabled() = true;
+    rt::digest_check_ns() = 0;
+    float out[4] = {};
+    pool.read_floats(a[0], out, 4);
+    store.read_floats(s[0], out, 4);
+    CHECK(rt::digest_check_ns() == 0);
+    pool.set_content_check(true);
+    store.set_content_check(true);
+    CHECK(pool.debug_digests_computed() == 1);
+    CHECK(store.debug_digests_computed() == 1);
+    pool.read_floats(a[0], out, 4);
+    store.read_floats(s[0], out, 4);
+    pool.debug_corrupt_byte(a[0].index);
+    store.debug_corrupt_byte(s[0].index);
+    CHECK_FAILS(pool.read_floats(a[0], out, 4), RT_INTERNAL);
+    CHECK_FAILS(store.read_floats(s[0], out, 4), RT_INTERNAL);
+    rt::digest_check_enabled() = false;
+    rt::digest_check_ns() = 0;
 }
 
 // Packet SV-2, ONE_MIND.md §8.4.9. The source slab is immutable after the copy.

@@ -591,10 +591,11 @@ struct rt_engine {
 
     void run_ticket(uint64_t id, Ticket& t) noexcept {
         bool threw = true;  // cleared once execute() and its shape check pass
-        // Packet SV-7, ONE_MIND.md §8.4.9. Check only in deterministic mode.
-        // The flag is thread-local, so a fast step and every other thread
-        // leave it off. The default on a thread that never sets it is off.
-        const bool check = t.plan.mode == RT_MODE_DETERMINISTIC;
+        // Packet SV-7, ONE_MIND.md §8.4.9. Check only in deterministic mode,
+        // and only when content checking was turned on before the first
+        // submit (rt_engine_set_content_check). The flag is thread-local, so
+        // a fast step and every other thread leave it off.
+        const bool check = pages.content_check() && t.plan.mode == RT_MODE_DETERMINISTIC;
         rt::digest_check_enabled() = check;
         rt::digest_check_ns() = 0;
         try {
@@ -638,6 +639,8 @@ struct rt_engine {
         // In-place writes (data(), host_row) do not pass through write_*.
         // Record the digest of every slot this step opened, in both modes,
         // so a later deterministic read checks the bytes that were written.
+        // With content checking off this computes nothing (the pools mark
+        // the digests absent).
         try {
             pages.commit_open_digests();
             snapshots.commit_open_digests();
@@ -934,6 +937,22 @@ int32_t rt_engine_fault_get(const rt_engine* engine, rt_error* out) {
         rt::write_error(out, RT_INTERNAL, engine->fault.c_str());
     }
     return RT_OK;
+}
+
+int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_content_check";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("content checking is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", on));
+        engine->pages.set_content_check(on == 1u);
+        engine->snapshots.set_content_check(on == 1u);
+    });
 }
 
 int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err) {

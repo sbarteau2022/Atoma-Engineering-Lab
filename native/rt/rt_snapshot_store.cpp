@@ -311,6 +311,12 @@ uint8_t* SnapshotStore::slot_bytes_mut(uint32_t index) {
 }
 
 void SnapshotStore::record_digest(Slot& slot, uint32_t index) {
+    if (!content_check_) {
+        slot.digest_recorded = false;
+        slot.write_open = false;
+        return;
+    }
+    ++digests_computed_;
     const uint64_t n = slot_bytes_len();
     const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
     slot.content_digest = sha256(p, static_cast<size_t>(n));
@@ -319,6 +325,7 @@ void SnapshotStore::record_digest(Slot& slot, uint32_t index) {
 }
 
 void SnapshotStore::check_digest(const Slot& slot, uint32_t index, uint32_t generation) const {
+    if (!content_check_) return;
     const uint64_t n = slot_bytes_len();
     const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
     check_content_digest(slot.write_open, slot.digest_recorded, slot.content_digest, p,
@@ -360,6 +367,19 @@ void SnapshotStore::copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint3
     sp->immutable = true;
     sp->has_page_id = true;
     sp->page_id = page_id;
+}
+
+void SnapshotStore::set_content_check(bool on) {
+    content_check_ = on;
+    for (uint32_t i = 0; i < slots_.size(); ++i) {
+        Slot& s = slots_[i];
+        if (on && s.allocated) {
+            record_digest(s, i);
+        } else {
+            s.digest_recorded = false;
+            s.write_open = false;
+        }
+    }
 }
 
 void SnapshotStore::commit_open_digests() {

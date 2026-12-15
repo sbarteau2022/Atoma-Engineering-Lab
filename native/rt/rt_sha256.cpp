@@ -159,7 +159,13 @@ void check_content_digest(bool write_open, bool recorded, const std::array<uint8
     digest_check_ns() += static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     if (recorded && got == stored) return;
-    const std::string recorded_hex = recorded ? sha256_hex(stored) : std::string(64, '0');
+    if (!recorded)
+        fail(RT_INTERNAL, Diag(std::string(kind) + " has no content digest: it was written before content "
+                               "checking was on (rt_engine_set_content_check)")
+                              .kv("index", index)
+                              .kv("generation", generation)
+                              .kv("read", sha256_hex(got)));
+    const std::string recorded_hex = sha256_hex(stored);
     fail(RT_INTERNAL, Diag(std::string(kind) + " content digest mismatch")
                           .kv("index", index)
                           .kv("generation", generation)

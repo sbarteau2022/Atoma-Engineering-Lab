@@ -2084,7 +2084,8 @@ impl SchedulerCore {
                 let page_tokens = self.cfg.page_tokens;
                 let chunk = stride.saturating_mul(page_tokens);
                 let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
-                let unfull = self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
+                let unfull =
+                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
                 if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
                 {
                     let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
