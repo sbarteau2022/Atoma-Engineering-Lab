@@ -64,6 +64,10 @@ pub fn terms_of(w: &Weights, cost: &PlanCost) -> Result<FreeEnergyTerms, OmError
         micros,
         pages,
         total,
+        cost: 0,
+        info_gain: 0,
+        numer: 0,
+        denom: 0,
     })
 }
 
@@ -74,6 +78,48 @@ pub fn terms_of(w: &Weights, cost: &PlanCost) -> Result<FreeEnergyTerms, OmError
 /// information gain or quality, so it keeps the lowest index and every
 /// receipt already recorded verifies unchanged; [`argmin_bounded`] is the
 /// tie-break of §3.7.7 for a caller that holds those bounds.
+/// The admissible option with the least `g`, ties to the lowest index.
+/// Every term is a version-2 rational. A product that does not fit is a refusal.
+pub fn argmin_g(terms: &[OptionTerms]) -> Result<Option<usize>, OmError> {
+    let mut best: Option<usize> = None;
+    for (i, t) in terms.iter().enumerate() {
+        if !t.admissible {
+            continue;
+        }
+        if !t.terms.is_objective() {
+            return Err(OmError::Refused(format!(
+                "regulator.free_energy: a version-1 term is in an objective decision (option={i})"
+            )));
+        }
+        let replace = match best {
+            None => true,
+            Some(b) => {
+                let left = t
+                    .terms
+                    .numer
+                    .checked_mul(terms[b].terms.denom)
+                    .ok_or_else(|| {
+                        OmError::Refused(format!("regulator.free_energy: g overflows (option={i})"))
+                    })?;
+                let right = terms[b]
+                    .terms
+                    .numer
+                    .checked_mul(t.terms.denom)
+                    .ok_or_else(|| {
+                        OmError::Refused(format!("regulator.free_energy: g overflows (option={i})"))
+                    })?;
+                left < right
+            }
+        };
+        if replace {
+            best = Some(i);
+        }
+    }
+    Ok(best)
+}
+
+/// The admissible option with the least F. Ties break to the lowest index.
+/// `None` when no option is admissible. Version-1 decisions only.
 pub fn argmin(terms: &[OptionTerms]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, t) in terms.iter().enumerate() {

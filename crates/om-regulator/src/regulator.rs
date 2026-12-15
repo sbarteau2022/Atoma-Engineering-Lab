@@ -34,9 +34,9 @@
 //! other four events are receipted in every mode: state tracking does not
 //! depend on the mode.
 
-use crate::benefit::{score, BenefitRefusal, DraftScores, Scored};
+use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, Throttle, Widening};
-use crate::free_energy::{argmin, terms_of};
+use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::law::Status;
 use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
@@ -44,9 +44,9 @@ use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
 use crate::retired::{self, Level};
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
-    AdmitBody, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody, FreeEnergyTerms,
-    KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource, ObserveBody, OpDef,
-    OptionTerms, PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId,
+    AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
+    FreeEnergyTerms, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource, ObserveBody,
+    OpDef, OptionTerms, PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId,
     SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
     MAX_OPTIONS,
 };
@@ -364,6 +364,10 @@ impl Regulator {
                 micros: 0,
                 pages: 0,
                 total: 0,
+                cost: 0,
+                info_gain: 0,
+                numer: 0,
+                denom: 0,
             },
         };
         let mut terms = [filler; MAX_OPTIONS];
@@ -374,14 +378,41 @@ impl Regulator {
                 }
                 _ => true,
             };
-            *slot = OptionTerms {
-                admissible,
-                terms: terms_of(&weights, &option.cost())?,
+            let terms = if let Some(beta) = decision.beta() {
+                let Calibration::Uncalibrated { value: beta } = beta;
+                benefit::objective(
+                    &weights,
+                    beta,
+                    option.action(),
+                    &option.cost(),
+                    decision.acceptance(),
+                )
+                .map_err(|e| match e {
+                    BenefitRefusal::Refused(err) => err,
+                    other => OmError::Refused(other.to_string()),
+                })?
+            } else {
+                terms_of(&weights, &option.cost())?
             };
+            *slot = OptionTerms { admissible, terms };
         }
         let terms = &terms[..options.len()];
-        let proposed = argmin(terms);
         let mode = self.policy.mode();
+        if mode == Mode::Acting
+            && decision.beta().is_some()
+            && uncalibrated(self.policy.weights(), decision.beta())
+        {
+            return Err(refuse(
+                "regulator.decide",
+                "acting refuses an uncalibrated weight or beta",
+                "calibration=uncalibrated",
+            ));
+        }
+        let proposed = if decision.beta().is_some() {
+            argmin_g(terms)?
+        } else {
+            argmin(terms)
+        };
         let chosen = match mode {
             Mode::Shadow | Mode::Off => decision.default_index(),
             Mode::Acting => proposed.ok_or_else(|| {
@@ -524,6 +555,18 @@ impl Regulator {
             }
         }
     }
+}
+
+/// Acting on a version-2 decision is closed while the weights or β are
+/// uncalibrated. `Calibration` has no measured variant, so this is closed
+/// today; a measured variant has to be named in this match.
+fn uncalibrated(
+    weights: Calibration<om_ir::regulator::Weights>,
+    beta: Option<Calibration<om_ir::regulator::Q32_31>>,
+) -> bool {
+    let weights_closed = matches!(weights, Calibration::Uncalibrated { .. });
+    let beta_closed = matches!(beta, Some(Calibration::Uncalibrated { .. }));
+    weights_closed || beta_closed
 }
 
 /// Rebuilds a regulator from a verified log by running every recorded event

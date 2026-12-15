@@ -60,6 +60,7 @@ fn speculate(draft_len: u8, lanes: u8, tokens: u64) -> PlanOption {
             expected_micros: 0,
             pages: 0,
             predicted_error: Q32_31(0),
+            info_gain: None,
         },
     )
     .unwrap()
@@ -788,6 +789,7 @@ fn acting_returns_the_lowest_f_option_and_ties_go_to_the_lowest_index() {
                 expected_micros: 0,
                 pages: 0,
                 predicted_error: Q32_31(0),
+                info_gain: None,
             },
         )
         .unwrap()
@@ -848,14 +850,23 @@ fn kappa_is_not_a_term_of_f() {
         micros,
         pages,
         total,
+        cost,
+        info_gain,
+        numer,
+        denom,
     } = FreeEnergyTerms {
         surprise: 1,
         tokens: 2,
         micros: 3,
         pages: 4,
         total: 10,
+        cost: 0,
+        info_gain: 0,
+        numer: 0,
+        denom: 0,
     };
     assert_eq!(surprise + tokens + micros + pages, total);
+    assert_eq!((cost, info_gain, numer, denom), (0, 0, 0, 0));
 
     // Two regulators with very different kappa compute the same F for the
     // same options; only admissibility may differ.
@@ -1060,6 +1071,7 @@ fn an_overflow_is_a_refusal_never_a_wrap() {
             expected_micros: 1,
             pages: 1,
             predicted_error: Q32_31(0),
+            info_gain: None,
         },
     )
     .unwrap();
@@ -1091,6 +1103,7 @@ fn an_overflow_is_a_refusal_never_a_wrap() {
             expected_micros: 1,
             pages: 0,
             predicted_error: Q32_31(0),
+            info_gain: None,
         },
     )
     .unwrap();
@@ -1109,6 +1122,7 @@ fn a_decision_only_names_an_option_it_was_given() {
             expected_micros: 0,
             pages: 0,
             predicted_error: Q32_31(0),
+            info_gain: None,
         },
     )
     .unwrap();

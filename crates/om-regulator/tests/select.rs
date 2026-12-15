@@ -51,6 +51,10 @@ fn ft(total: i64, admissible: bool) -> OptionTerms {
             micros: 0,
             pages: 0,
             total,
+            cost: 0,
+            info_gain: 0,
+            numer: 0,
+            denom: 0,
         },
     }
 }

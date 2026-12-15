@@ -46,7 +46,9 @@
 //!   `(1 + L)` times the default's never wins (PROVED in §3.6).
 
 use om_fixed::cordic::mul;
-use om_ir::regulator::{PlanAction, PlanCost, Weights, MAX_DRAFTS, MAX_OPTIONS, Q32_31};
+use om_ir::regulator::{
+    FreeEnergyTerms, PlanAction, PlanCost, Weights, MAX_DRAFTS, MAX_OPTIONS, Q32_31,
+};
 use om_ir::OmError;
 use std::fmt;
 
@@ -61,14 +63,16 @@ pub enum BenefitRefusal {
     LanesUndefined { option: usize, lanes: u8 },
     /// An option of another decision point than speculation.
     NotSpeculation { option: usize },
-    /// F below zero (the weights and costs of `om_ir` cannot give one).
-    NegativeFreeEnergy { raw: i64 },
     /// An expected accepted count outside `[0, MAX_DRAFTS]`.
     ExpectedOutOfRange { raw: i64 },
     /// No option, or more than `MAX_OPTIONS`, or the default past the end.
     BadCount { options: usize, default: usize },
     /// The stream has no acceptance level yet: not looked is not zero.
     NoAcceptanceEstimate,
+    /// The objective's information gain is null. Not scored as zero.
+    InformationGainNull,
+    /// A draft needs the holding governor's acceptance, and none was given.
+    AcceptanceNull,
     /// Mode Off computes nothing.
     ModeOff,
     /// A sum left its range.
@@ -95,7 +99,6 @@ impl fmt::Display for BenefitRefusal {
             Self::NotSpeculation { option } => {
                 write!(f, "{s}: the option is not a speculation (option={option})")
             }
-            Self::NegativeFreeEnergy { raw } => write!(f, "{s}: F is negative (raw={raw})"),
             Self::ExpectedOutOfRange { raw } => write!(
                 f,
                 "{s}: the expected accepted count is outside [0, {MAX_DRAFTS}] (raw={raw})"
@@ -107,6 +110,12 @@ impl fmt::Display for BenefitRefusal {
             ),
             Self::NoAcceptanceEstimate => {
                 write!(f, "{s}: the stream has no acceptance level yet")
+            }
+            Self::InformationGainNull => {
+                write!(f, "{s}: information gain is null")
+            }
+            Self::AcceptanceNull => {
+                write!(f, "{s}: acceptance is null")
             }
             Self::ModeOff => write!(f, "{s}: mode Off computes nothing"),
             Self::Overflow { what } => write!(f, "{s}: {what} overflows"),
@@ -145,10 +154,9 @@ pub fn expected_accepted(a: Q32_31, draft_len: u8) -> Result<Q32_31, BenefitRefu
 }
 
 /// F per emitted token, `floor(F * 2^31 / (2^31 + E[N]))`.
+/// A negative F is a value, not a refusal: with `−I` in the objective, `g`
+/// can be negative (packet J-10a). Overflow is still a refusal.
 pub fn per_token(f_total: i64, expected: Q32_31) -> Result<i64, BenefitRefusal> {
-    if f_total < 0 {
-        return Err(BenefitRefusal::NegativeFreeEnergy { raw: f_total });
-    }
     let max = i64::from(MAX_DRAFTS) * Q32_31::ONE.0;
     if expected.0 < 0 || expected.0 > max {
         return Err(BenefitRefusal::ExpectedOutOfRange { raw: expected.0 });
@@ -157,6 +165,84 @@ pub fn per_token(f_total: i64, expected: Q32_31) -> Result<i64, BenefitRefusal> 
     let q = (i128::from(f_total) << 31) / g;
     i64::try_from(q).map_err(|_| BenefitRefusal::Overflow {
         what: "F per token",
+    })
+}
+
+/// `g = (β·c̄ − I) / (1 + E[N])` as an unreduced signed rational
+/// (packet J-10a, §3.6.2 (5)).
+///
+/// `c̄` counts rows, microseconds and pages. It does not add the tokens the
+/// step emits. `I` null is refused. `acceptance` is
+/// [`crate::holding::Governor::acceptance`]; a draft of length at least 1
+/// refuses a null level. `β` is the caller's value, with no default.
+pub fn objective(
+    weights: &Weights,
+    beta: Q32_31,
+    action: PlanAction,
+    cost: &PlanCost,
+    acceptance: Option<Q32_31>,
+) -> Result<FreeEnergyTerms, BenefitRefusal> {
+    let draft_len = match action {
+        PlanAction::Speculate { draft_len, lanes } => {
+            if lanes > 0 {
+                return Err(BenefitRefusal::LanesUndefined { option: 0, lanes });
+            }
+            draft_len
+        }
+        _ => 0,
+    };
+    let info = cost.info_gain.ok_or(BenefitRefusal::InformationGainNull)?;
+    let level = if draft_len == 0 {
+        Q32_31::ZERO
+    } else {
+        acceptance.ok_or(BenefitRefusal::AcceptanceNull)?
+    };
+    let expected = expected_accepted(level, draft_len)?;
+    let part = |w: Q32_31, n: u64| -> Result<i128, BenefitRefusal> {
+        let n = i128::from(n);
+        i128::from(w.0)
+            .checked_mul(n)
+            .ok_or(BenefitRefusal::Overflow {
+                what: "a weighted cost",
+            })
+    };
+    let rows = part(weights.per_token(), cost.expected_tokens)?;
+    let micros = part(weights.per_micro(), cost.expected_micros)?;
+    let pages = part(weights.per_page(), u64::from(cost.pages))?;
+    let cost_raw = rows
+        .checked_add(micros)
+        .and_then(|s| s.checked_add(pages))
+        .ok_or(BenefitRefusal::Overflow { what: "the cost" })?;
+    let cost_i =
+        i64::try_from(cost_raw).map_err(|_| BenefitRefusal::Overflow { what: "the cost" })?;
+    let beta_c = i128::from(beta.0)
+        .checked_mul(cost_raw)
+        .ok_or(BenefitRefusal::Overflow {
+            what: "beta times cost",
+        })?;
+    let i_scaled = i128::from(info.0)
+        .checked_shl(31)
+        .ok_or(BenefitRefusal::Overflow {
+            what: "the information gain",
+        })?;
+    let numer = beta_c
+        .checked_sub(i_scaled)
+        .ok_or(BenefitRefusal::Overflow { what: "g" })?;
+    let denom = i128::from(Q32_31::ONE.0)
+        .checked_mul(i128::from(Q32_31::ONE.0) + i128::from(expected.0))
+        .ok_or(BenefitRefusal::Overflow {
+            what: "the denominator of g",
+        })?;
+    Ok(FreeEnergyTerms {
+        surprise: 0,
+        tokens: 0,
+        micros: 0,
+        pages: 0,
+        total: 0,
+        cost: cost_i,
+        info_gain: info.0,
+        numer,
+        denom,
     })
 }
 
