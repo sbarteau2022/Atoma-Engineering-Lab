@@ -859,6 +859,21 @@ The holding governor (the Elle papers) then sits over this machine: rejected dra
 
 **As built (packet J-8, 2026-12-15).** `crates/om-regulator/src/holding.rs`. Every constant cites this section or a paper line in its doc comment: 0.02 and 0.10 (above), `tau = 60 s` and the one-step floor (first paper §7), the Bartlett factor 3 (first paper §3.3), the window cap `2^14` (forced by `i128` headroom). One constant is not forced, and is named here: **POSTULATE: the slow valve strained alone shortens the draft by one token** (`SHORTEN_BY`); the papers give the slow valve no action, only a price, and one token is the least shortening that is not keep. The fast valve strained stops drafting. With no measured threshold the throttle refuses under `H-REGULATOR-01`. The rho estimate is a readout beside the defaults, as in the first paper; the valves run on the defaults. All paths are integer and bit-exact; the 60th roots of `1 - rho`, a replayed run's state digest and the Kalman gains are pinned in `crates/om-regulator/tests/holding.rs` and bounded against `scripts/verify/holding_refs.py`.
 
+**Step rule (packet J-9, 2026-12-15).** `crates/om-regulator/src/hold.rs`. One decode step records, in `StepInput`: `verified` (the target's token from the verify step), `stored` (the count of continuations recall found, §3.7.7; null when the store was not consulted) and `options` (the `OptionTerms.terms.total` of each admissible option of the regulator's `Verdict`; empty in mode Off, where nothing is computed). Let `F_(1) <= F_(2)` be the two least of `options` and `x` the request's emitted tokens followed by `verified`, `n = |x|`. The triggers, checked in this order, the first recorded:
+
+| Trigger | Formula | Recorded field |
+|---|---|---|
+| no continuation | `stored = 0` | `StepInput.stored` |
+| cycle | least `p` in `1..=P` with `x[n-p..n] = x[n-2p..n-p]` | `StepInput.verified` and the emitted tokens the receipt carries |
+| ambiguous | `|options| >= 2` and `F_(2) - F_(1) < margin` | `OptionTerms.terms.total` |
+| over the line | `|options| >= 1` and `F_(1) > line` | `OptionTerms.terms.total` |
+
+No trigger: Emit the verified token. A trigger: the hold's length is `H' = Throttle::apply(H)` from the J-8 governor and its width `M' = M` (0 when `H' = 0`); the governor's acceptance estimate is written to the receipt and not otherwise read (the gain equation is not built). The hold needs the plan `draft on, width M', length H', verify rows 1 + H'`, which must be admitted by `ForwardPolicy::new`. A Hold round takes up to `M'` options of up to `H'` tokens each with its F; the least F at or below the line is chosen once it leads every other by `margin`, or at round K; with none at or below the line at round K the hold fails closed. Collapse emits the chosen option's tokens cut at the verifier's accepted count, nothing else; zero accepted, or more than held, fails closed. Collapse and FailClosed end the request: Emit is reached again only by a new request with a greater id. There is no retry state, and a round whose held set repeats the previous round byte for byte is refused. Every hold leaves a versioned receipt (`om-hold-receipt` v1) listing each round's held set and the collapse or the named refusal. All decisions are integer comparisons of raw Q32.31.
+
+**While every lossless set is the default alone (S-7, today), the plan a hold needs is refused** (`NotLossless`, field `draft`, hole `U-1/G-INF-3 verify-equals-solo`): every trigger ends in FailClosed with that refusal in the receipt, and the machine emits exactly the verified tokens up to the first trigger. It never requests a value outside a lossless set. The parameters M, H, K, margin, line and P are PR-HOLD-1's, not numbers in code.
+
+Three choices are not forced by the runtime document or the repository, and are named: **POSTULATE: a cycle is the repeat of the last `p` emitted tokens, `p <= P`** (the P7-02 detector is over the plan DAG, not tokens, so the token form is this packet's). **POSTULATE: ties at the least F go to the lowest held index** (the bounded selector of J-7 needs per-option candidates that no recorder yet writes). **POSTULATE: an F trigger fires only when the verdict computed terms** (mode Off records none, and the runtime document has no Off).
+
 ### 3.8 Hardware tiers (R13)
 
 | Tier | Machine | What may be gated here |
@@ -1640,6 +1655,19 @@ Status: written 2026-12-15 before any trace with the kernel on exists and before
 
 **Labels.** MEASURED on the M1 named in the receipt at a commit containing the frozen block; recorder and readers in Rust; every outcome published, the kill line included.
 <!-- PREREG:PR-RECALL-1:END -->
+
+<!-- PREREG:PR-HOLD-1:BEGIN -->
+### PR-HOLD-1 — Does holding pay against fixed-width drafting and plain decode?
+
+- **Arms.** (A) plain decode, no draft. (B) fixed-width drafting: width `M`, length `H` every step, no hold. (C) the hold machine of §3.7.8 (`om_regulator::hold`) under the J-8 governor, same `M` and `H` as caps. One draft source for B and C, the same prompts, model, quantization, machine and order, interleaved.
+- **Parameters, stated before any run.** `M` (width) and `H` (length) in `1..=16`, `K` (rounds), `margin` and `line` (raw Q32.31 in the units of `OptionTerms.terms.total`), `P` (cycle period), and the governor's strain threshold (measured by PR-SPEC-1). Their values are fixed in an amendment committed before the first run and before this block is frozen; none is chosen after a result is seen.
+- **Precondition.** G-INF-3 and U-1: the lossless sets of `draft`, `width`, `length` and `verify_rows` must include the plan of arms B and C on the served executor. Until then arm C fails closed at every trigger by construction and the experiment is not run.
+- **Measures.** Accepted tokens per target call (accepted drafted tokens plus one, over target calls) and verified NLL of the output under the target, per request. Lossless check: the output bytes of B and C equal A's on every request; one difference ends the experiment as a failure of the arm that differs.
+- **Rule.** C passes only if, at byte-equal output, its accepted tokens per target call exceed B's by at least the effect size fixed with the parameters, with verified NLL not higher, and the share of requests that end in FailClosed is reported beside it.
+- **Kill line.** If C does not beat B on accepted tokens per target call at equal output, holding is removed from the loop and the machine stays a refusal path only (§3.7.8 limit 4).
+
+**Labels.** MEASURED on the machine named in the receipt at a commit containing the frozen block; every outcome published, the kill line included.
+<!-- PREREG:PR-HOLD-1:END -->
 
 ---
 
