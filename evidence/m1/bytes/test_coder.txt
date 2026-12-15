@@ -1,0 +1,12 @@
+ok    noise is 8 bits (closed 7.999, coded 8.000)
+ok    a constant is 0 bits (closed -0.000, coded 0.000)
+ok    a walk is 8 bits at order 0 (closed 7.999, coded 8.000)
+ok    a walk is 2.09 bits given the previous code (closed 2.091, coded 2.091)
+ok    codes near the group's value are 3 bits given it (closed 2.995, coded 2.995)
+ok    4-bit codes (closed 3.999, coded 4.000)
+ok    one code changed after the count is refused
+ok    planted: decoder loses a bit of the state is caught
+ok    planted: encoder looks ahead for its context is caught
+ok    planted: encoder drops a word is caught
+ok    a table is 2 bytes a used cell and a bit a cell
+ok    4-bit codes come out low half first
