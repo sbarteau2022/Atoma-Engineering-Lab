@@ -1,0 +1,16 @@
+# PLE-Harness @ 6596cad offline suite, run 2026-12-15 on Linux x86_64, Python 3.13.18, venv from requirements.txt + pytest
+# command: .venv/bin/python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_harness2_ple_adapter.py
+...................................................................s.... [ 85%]
+......................................                                   [100%]
+252 passed, 2 skipped in 6.37s
+
+# command: .venv/bin/python -m pytest tests/test_harness2_ple_adapter.py -q -p no:cacheprovider
+ImportError while importing test module '<scratch copy>/tests/test_harness2_ple_adapter.py'.
+E   ModuleNotFoundError: No module named 'harness2'
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+
+# command: .venv/bin/python tests/protocol_smoke.py
+final_message: Wrote output/answer.txt with 42.
+answer.txt: 42
+model calls: 3 | tools offered: ['bash', 'read_file', 'write_file', 'engineering_verify', 'finish']
+PROTOCOL SMOKE: PASS

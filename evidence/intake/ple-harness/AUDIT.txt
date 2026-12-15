@@ -1,0 +1,207 @@
+IR-C-PLE-01  PLE-Harness as a whole: review before migration into this repository
+====================================================================================================
+Asked by the owner, 2026-12-15: "this will be atomas long horizon agentic harness ... pull the harness
+into the cloud for review before we migrate it into the lab's repo." Stages I2 to I4 for the parts of the
+repository no earlier record covers, plus a run of every test suite that runs on Linux. NOTHING IS
+MIGRATED BY THIS RECORD: no file was copied to sandbox/ or crates/. Migration waits on the owner.
+R15 (independent review) is owed; the author of this file wrote none of the sources.
+
+SOURCE
+  sbarteau2022/PLE-Harness @ 6596cad9907e24f982b3f97f638c6aac7475ffd7 (2026-12-13, merge of PR #1).
+  Earlier records pinned 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72. The two commits between them are
+  section 2. The clone was read only; tests ran on `git archive HEAD` copies in a scratch folder.
+
+LABELS  READ = seen in the file at the cited line.  RUN = executed here, output committed beside this
+        file.  INFERRED = follows from READ lines, not executed.  Citations are PATH:LINE at 6596cad.
+
+BUILT ON, NOT REPEATED
+  evidence/intake/harness/PLE_LOOP_CONTRACT.txt (P5-03): agent.py, serve.py, taskbridge.py, frontier/*,
+    read into 110 rules (52 carried, 11 not, 47 ruled in ONE_MIND 3.6) and 52 defects D1-D52.
+  evidence/intake/hypercore/AUDIT.txt (IR-A-CORE-01): runtime/core_lm in full; globalmind-runtime
+    store.rs, kv_identity.rs, replay/ at survey depth.
+  evidence/intake/mindstore/AUDIT.txt (M-6): hypermind-schema listed only; PLE out of its scope.
+
+====================================================================================================
+1. INVENTORY AND COVERAGE (437 tracked files at 6596cad; `git ls-files`, `wc -l`)
+====================================================================================================
+  area                        files   lines   covered before this record      this record
+  agent.py serve*.py taskbridge   5    2,464   P5-03 (serve_generic, harness2 not)   delta, serve_*
+  frontier/                      22    5,304   P5-03                                  -
+  engineering_verify.py           1      187   no                                     READ in full
+  runtime/core_lm                77   13,378   IR-A-CORE-01                           -
+  runtime/globalmind-runtime    110   43,370   survey of 3 modules                    survey + RUN
+  runtime/hypermind-schema       13    1,118   listing (M-6)                          listing
+  native-kv-bridge                8      742   no                                     RUN
+  ablations/ (incl. probes)     106   18,227   no                                     READ: prereg,
+                                                                                      failures, receipts
+  scripts/ docs/ skills/ goals/  43    3,450   no                                     READ: heads
+  tests/                         26    3,691   no                                     RUN
+  reports/                       19    3,124   no                                     carving numbers
+                                                                                      checked vs raw
+
+====================================================================================================
+2. DRIFT SINCE THE EARLIER PIN (8dc2ff0 -> 6596cad)
+====================================================================================================
+  RUN `git diff --stat 8dc2ff0 HEAD`: two files, agent.py (+76 -14), ablations/harness2_ple.py (+15 -2),
+  from commit 8bad5bc (2026-11-22, author "qwen.ai[bot]", message "task snapshot 6a069a05-...") merged
+  by the owner as PR #1 on 2026-12-13.
+  D-1  Config.from_env now validates every variable and names the bad one (agent.py:197-243). Narrows
+       P5-03 defect D1 (silent int/float crash). Still env-driven; the Rust ruling (typed config,
+       refusal names the field) is unchanged.
+  D-2  hash() replaced by sha256 for the text-call id (agent.py:337) and the repeat fingerprint
+       (agent.py:731-734). Closes P5-03 D4 (per-process salted hash). The text-call path itself stays
+       refused in Rust (ruling C20 a).
+  D-3  An unreadable transcript is now logged before a fresh start (agent.py:616-618). Narrows the
+       "silently starts fresh" half of the C15 defect; Rust ruling (resume is replay) unchanged.
+  D-4  A remote base URL without a key refuses at construction (agent.py:392-396). Fail-loud; matches.
+  D-5  engineering_verify runs off the event loop and its exceptions become a tool error string
+       (agent.py:519-527).
+  Verdict: no rule of P5-03 changes disposition. Rows that cite 8dc2ff0 stay valid; this record pins
+  6596cad for everything it reads.
+
+====================================================================================================
+3. WHAT WAS RUN (MEASURED on Linux x86_64, 2026-12-15)
+====================================================================================================
+  R-1  Python offline suite (python_tests.txt): 252 passed, 2 skipped; tests/test_harness2_ple_adapter.py
+       does not collect: it imports `harness2`, a vendored checkout under ablations/vendor/, which
+       .gitignore:12 excludes. So the suite cannot be fully reproduced from the repository alone.
+  R-2  tests/protocol_smoke.py (python_tests.txt): PASS, 3 model calls against the mock endpoint.
+  R-3  globalmind-runtime `cargo build --lib`: builds on Linux (no Apple dependency in the library).
+       `cargo test --lib` needs the core_lm dev-dependency, which links Apple frameworks and fails on
+       Linux (E0455). With that one dev-dependency line removed in the scratch copy: 100 passed,
+       17 failed, 3 ignored (rust_tests.txt). All 17 failures are environmental and fail loud:
+       6 "spawn isolated surrealdb (binary must be installed)", 11 "no model manifest ... has all its
+       artifacts on this machine; set GLOBALMIND_MODEL_MANIFEST". None is a wrong answer.
+  R-4  native-kv-bridge `cargo test`: 5 passed (rust_tests.txt).
+  Not run: integration tests of globalmind-runtime (tests/*.rs, 12 files) need SurrealDB and model
+  files; core_lm (prior record: does not build on Linux); any live model probe.
+
+====================================================================================================
+4. FINDINGS
+====================================================================================================
+  PLE-F1  The headline carving number reproduces from the raw file. README "435,634 to 129,781" equals
+          reports/live-bench-2026-11-16-nemotron-3arm.json summary.prompt_tokens of the arms
+          regular_append_only and ple_carve_every_call (RUN, read with a script). One run per arm, a
+          replay of 15 recorded steps with no tools executed: descriptive only, as the README says.
+  PLE-F2  The same carving gives no saving in two other committed runs. live-bench-...-local-qwen-tuned:
+          append 423,374 against carved 423,419 (carving never triggered at that floor);
+          live-bench-...-cold: carved arm 283,440 (prefix-stable). INFERRED: the gain depends on the
+          floor and the provider cache; PR-HAR-1 must re-measure it, and the default floor is a
+          preregistered parameter (ruling C67 a already says so).
+  PLE-F3  Character-based token estimates under-count. In all 182 calls of the committed live-bench files
+          that carry both fields, est_prompt_tokens is below the provider's prompt_tokens, by 12 to 62
+          percent (RUN, script over reports/live-bench-2026-11-16*.json; call 0: 2,443 against 2,967). Supports ruling C59: never estimate tokens from characters.
+  PLE-F4  README figures point into reports/attention-economics/, which .gitignore:18 excludes ("separate
+          published repository nested under the harness workspace"). The three figures and their
+          README are not in the repository, so the README's evidence links are dead on GitHub.
+  PLE-F5  globalmind-mcp (runtime/globalmind-runtime/src/bin/globalmind_mcp.rs) is a stdio MCP server,
+          protocol "2024-11-05" (:37), five tools: mind.db_status, mind.recall, mind.recall_scoped,
+          mind.kv_exact, mind.automaton_decide (:64-92). Good fail-closed habits: recall text is
+          hydrated only after its SHA-256 matches and is capped at 16 KiB; kv_exact returns digests
+          instead of truncating above 256 KiB (:15-19); each result carries a sha256 binding of tool,
+          arguments and content. INCOMPATIBLE with our client: om-harness-mcp accepts only "2025-11-25"
+          and "2025-06-18" (crates/om-harness-mcp/src/stdio.rs:32-36). As written, our harness would
+          refuse this server at initialize.
+  PLE-F6  Scoped recall is a hole upstream: CARVED-MCP-RECALL-DESIGN.md says the governor-issued,
+          expiring well capability that authorizes a scope does not exist yet, and the child must not
+          be exposed until it does. Our capability gate (om-harness-mcp) is the natural issuer.
+  PLE-F7  holding_session.rs + holding.rs: a Rust "globalmind-holding-v1" controller that classifies
+          recall signals (direct trajectory found, cycle, ambiguous branches, precision-weighted error
+          against a threshold) into a hold, persists each iteration and one terminal resolution, and
+          writes no atom directly (:1-30). This is a second implementation of the owner's holding idea
+          beside Elle src/lib/holding.ts (the canonical one for J-8/J-10). Not compared here.
+  PLE-F8  The cross-harness preregistration (ablations/PREREGISTRATION.md) defines nine deterministic
+          judges: source_receipt, manifest_parity, run_closed, task_passed, telemetry_complete,
+          mind_closed, final_table_closed, mind_ab_parity, mind_rescue; plus a causal-trace rule (a
+          recall earns credit only if it names the atom, its read step, the changed action and the judge
+          it helped pass). ablations/receipts.py implements the admission half (validate_receipt,
+          assert_parity, assert_mind_ab). This is the most reusable part of the repository for PR-HAR-1,
+          PR-MEM-4 and PR-SYS-1, and nothing in ONE_MIND states these judges yet.
+  PLE-F9  The campaign never ran: ablations/api/results.json holds only incomplete / "UNMET: no attempt"
+          cells (FAILURES.md "Autonomous API campaign orchestration stop"). Pinned roster from the
+          preregistration: google-research/harness2 @ 6868817518876de8fd170c6a8354daca273b6191
+          (Apache-2.0) and deepseek-ai/deepseek-harness @ 39163dd30f703a79079e2d2446545cff3c453738
+          (MIT). Candidates for the 7.3 roster; neither has a PLE adapter upstream.
+  PLE-F10 ablations/FAILURES.md is an append-only exclusion ledger (each failed attempt kept, reason,
+          re-approach, never in the admitted table). Same practice as this repository's ledger; carry the
+          rule that a failed run is recorded before it is retried.
+  PLE-F11 goals/harness-quality/GOAL.md is a self-improvement goal that edits agent.py to raise the
+          dev-set score, with a held-out score gate. Editing harness code is outside Q16 (skills,
+          policies and memory only). The held-out gate shape is what A-2/A-3/A-6 already require.
+  PLE-F12 skills/ple-artifacts/SKILL.md uses name + description front matter and plain instructions.
+          Matches ruling C105 (skills are digest-pinned capability descriptions). The artifact renderer it
+          calls is out of the loop by ruling C106 b.
+  PLE-F13 engineering_verify.py (187 lines) is a bounded, deterministic checker (finite-number bound
+          1e9, at most 200 items, 250,000-byte manifest, typed refusal, manifest hash in the report,
+          exit codes 0/1/2). It is domain-specific (3D boxes, routes, clearances, flow balance). It is
+          the one worked example in the source of the "external verifier" the loop needs (C19 b, C41 b).
+  PLE-F14 globalmind-runtime is Pillar B more than Pillar C: 38k lines of store, retrieval (H3 x T2,
+          hyperbolic and flat metrics, deterministic tie break, budget overrun refuses), distillation,
+          trace/replay, capability atlas, Whitehead geometry. Only its MCP server, retrieval read path,
+          holding session and replay touch the harness. It deserves its own intake under the M wave,
+          not this one.
+  PLE-F15 serve_generic.py (18 lines) and serve_harness2.py (98) are entry points for the comparison
+          arms. The generic arm (ablations/generic/agent.py, 163 lines) is the "plain harness"
+          baseline; it is the shape a fair same-model baseline needs in PR-HAR-1.
+  PLE-F16 No credentials in tracked files (RUN: grep for sk-, nvapi-, AKIA patterns: none). Absolute
+          paths of the owner's machine appear in docs and reports (e.g. /Users/stewartbarteau/...);
+          they must not cross into this repository's code.
+
+====================================================================================================
+5. CARRY MAP (what migrates, where, and whether this repository already has it)
+====================================================================================================
+  Already on main and not to be ported again:
+    loop state machine, typed native tool calls, finish-beside-call refusal, budgets, repeat warning,
+    receipts and replay of the loop (crates/om-harness/src/agent, from the P5-03 contract);
+    MCP client and capability gate (om-harness-mcp); model edge (om-harness-model).
+
+  CARRY (rule or algorithm crosses, written in Rust here, Provenance line naming file and 6596cad):
+    C-1  Context archive and carving (frontier/pipeline.py:237-267 Carved, n3 archive pages): floor,
+         hysteresis, archive pointer, recall by id. Lands as the C60-C70 work om-harness/src/agent/mod.rs
+         lists as not built. Parameters preregistered (PLE-F2). Needs a store: first an in-repo record
+         store, the Pillar B store later behind MCP.
+    C-2  The nine judges and the causal-trace rule (PLE-F8) as PR-HAR-1 admission rules and an
+         om-harness verifier module; receipts.py's admission checks as typed checks over our receipts.
+    C-3  The external verifier call after finish (C19 b, C41 b) with engineering_verify (PLE-F13) as its
+         first MCP verifier, rewritten in Rust behind MCP; JSON only at that edge.
+    C-4  Skills (C105): SKILL.md front matter as a digest-pinned capability description in the registry.
+    C-5  Outer loop: stages, lessons, plan-before-execution (frontier/pipeline.py phases, C85-C99), as a
+         mission with lanes; held-out gate from GOAL.md; no code editing (Q16).
+    C-6  The append-only failure ledger rule (PLE-F10).
+  REFERENCE (read for its design, not ported):
+    globalmind-mcp tool contracts and caps (PLE-F5): our mind MCP server speaks 2025-11-25; the tool
+    names and the refuse-not-truncate caps are the reference. holding_session (PLE-F7), compared
+    against Elle holding.ts before J-10 code lands. Scoped recall design (PLE-F6). The harness2 and
+    deepseek-harness pins (PLE-F9).
+  TO THE M WAVE (separate intake): globalmind-runtime store, retrieval, distillation, capability atlas;
+    hypermind-schema 0001-0012; native-kv-bridge.
+  NOT CARRIED: all Python (rule R10/R11); the text tool protocol (C20 a); the artifact renderer in the
+    loop (C106 b); env-variable configuration; the code-editing goal (Q16); the vendored harnesses.
+
+====================================================================================================
+6. GAPS (what the PLE harness does not have that a long-horizon harness needs)
+====================================================================================================
+  G-1  No durable mission object: state is JSON transcripts and a loop state file (frontier/checkpoints.py,
+       core.py). Long horizon here means resume-as-replay from the receipt ledger, which om-harness has
+       and PLE lacks.
+  G-2  No regulator in the loop: control is step/time/token budgets only. The FEP regulator (3.6.1-3.6.2)
+       is ours to attach, in Shadow first.
+  G-3  No replay of model calls: API replies are not recorded in a form that re-runs to the same
+       decisions. om-harness records model replies as port readings; PLE does not.
+  G-4  No long-horizon evidence: the longest committed probe is one 27-step task per model; the campaign
+       never ran (PLE-F9). There is no multi-session or multi-day run to inherit.
+  G-5  No token-level trace: usage is provider totals per call. A-0 (token records per step) is needed
+       for PR-RECALL-1 and has no source here.
+  G-6  The verifier is domain-specific (PLE-F13); a general task verifier is not in the source.
+  G-7  The mind tools speak an MCP revision our client refuses (PLE-F5).
+  G-8  The test suite is not fully reproducible from the repository (R-1: vendored harness2 missing).
+
+====================================================================================================
+7. PROPOSED MIGRATION ORDER (not started; for the owner to approve)
+====================================================================================================
+  1. C-1 context archive with an in-repo store, gate: a 15-step replay where carving changes prompt
+     tokens and every archived item is recalled by id bit-exact.
+  2. C-3 verifier after finish, with C-2 judges; gate: a finish with a failing verifier is not a success.
+  3. C-4 skills, C-5 outer loop with held-out gate; gate G-HAR-5 on a reverted skill change.
+  4. PR-HAR-1 amended with the nine judges and the roster of PLE-F9 before any run.
+  Each step is a packet with a done condition; nothing above changes the loop already on main.
