@@ -4,7 +4,7 @@
 //!
 //! What is real and what is not, since it decides what these tests prove:
 //!
-//! - the configuration is the real extract in `om-discover/testdata`; it is
+//! - the configuration is the real extract in `testdata/`; it is
 //!   architecture fields only (no `rms_norm_eps`, `tie_word_embeddings` or
 //!   `final_logit_softcapping`), so those three come from the family's named
 //!   rules;
@@ -23,8 +23,12 @@
 //!
 //! Provenance: written in this repository (first added in commit 5235e16,
 //! 2026-12-13, "Carry numeric, geometry and element-type facts from real
-//! files into the model identity").
+//! files into the model identity", as `crates/om-core/tests/real_model.rs`;
+//! moved to this crate by packet K-8 so that `om-core` holds no `serde_json`).
 
+// The fixtures are the ones `om-core`'s own tests use; this file is here
+// because it builds JSON, which only an edge crate may (ONE_MIND.md §3.2).
+#[path = "../../om-core/tests/common/mod.rs"]
 mod common;
 
 use common::Dir;
@@ -40,9 +44,9 @@ use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::PathBuf;
 
-const QWEN36: &str = include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json");
-const GEMMA4: &str = include_str!("../../om-discover/testdata/gemma4_e4b.json");
-const MUSE: &str = include_str!("../../om-discover/testdata/muse_glimmer.json");
+const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
+const GEMMA4: &str = include_str!("../testdata/gemma4_e4b.json");
+const MUSE: &str = include_str!("../testdata/muse_glimmer.json");
 
 /// A real kernel family: the executor computes and stores what these say,
 /// and `NotApplicable` is not accepted for any model-level fact under it.

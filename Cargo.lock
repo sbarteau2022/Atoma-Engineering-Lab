@@ -311,7 +311,6 @@ dependencies = [
  "om-discover",
  "om-engine-sys",
  "om-ir",
- "serde_json",
  "sha2",
 ]
 
@@ -319,6 +318,7 @@ dependencies = [
 name = "om-discover"
 version = "0.1.0"
 dependencies = [
+ "om-core",
  "om-engine-sys",
  "om-ir",
  "serde",

@@ -155,6 +155,7 @@ Rules inside it:
 Allowed at the edge, decoded exactly once into typed IR:
 
 - HTTP and MCP JSON in `om-server`.
+- MCP JSON-RPC over stdio in `om-harness-mcp`, and the model endpoint's HTTP/JSON in `om-harness-model`, the two edge crates of the harness (§3.6). Each reads and writes JSON with a strict hand-written reader and writer, and `om-harness-model` reuses the one in `om-harness-mcp`; `serde_json` appears in each only as a dev-dependency, to check that reader and writer against an independent one.
 - `config.json` and the safetensors header at model load in `om-discover`. These formats are JSON by their own definition. They are read once and become a typed model description.
 - `tokenizer.json` and the chat template, at model load, by the same edge crate. They are read once and become a typed vocabulary and a typed template (§3.4.6). The transducer that uses them is inside the boundary and sees neither file.
 
@@ -179,14 +180,17 @@ Atoma-Engineering-Lab/
     om-sched             Tokio scheduler, admission, batching, governors, unified spec loop
     om-drive             scheduler driver: runs om-sched plans on the engine, regulator at the four decision points, one run record
     om-core              persistent core records: identity at attach, step and request receipts, replay (§3.4.5)
-    om-dag               recurrent context-relational typed IR DAG and its storage policy
-    om-store             KV tiers, embedded graph store, receipt store
+    om-dag               (planned) recurrent context-relational typed IR DAG and its storage policy
+    om-store             (planned) KV tiers, embedded graph store, receipt store
     om-regulator         FEP regulator: F objective, kappa state, active-inference policy
     om-torus             D-2 state: toroidal kernel, 2:1 clock, stored amplitude and restoration, leak (§3.7, batch D-A)
-    om-predict           prediction operator
+    om-predict           (planned) prediction operator
     om-harness           agent loop, tools, MCP client, lanes, missions, replay, self-improvement
-    om-telemetry         receipts, traces, audit export
+    om-telemetry         (planned) receipts, traces, audit export
     om-server            process edge
+    om-harness-mcp       MCP edge of the harness: JSON-RPC 2.0 over stdio to a program pinned by file hash, strict hand-written JSON
+    om-harness-model     model edge of the harness: HTTP/1.1 client for an OpenAI-compatible endpoint behind `ModelPort`, strict hand-written JSON
+    om-transduce         boundary transducer: one program compiled per vocabulary, text in and typed spans of ids out, no JSON (§3.4.6)
     om-bench             battery runner, external-baseline drivers, statistics
     om-freeze            preregistration freezer and document gates
   native/rt/             execution engine and its tests
@@ -198,7 +202,7 @@ Atoma-Engineering-Lab/
   prereg/                not a home for freeze hashes; those are preregistrations.freeze
 ```
 
-Crates and folders in this tree that do not exist yet are the planned layout, not broken paths; a packet in §8 creates each one.
+Crates and folders in this tree that do not exist yet are the planned layout, not broken paths; a packet in §8 creates each one. A crate that is named here and not built has `(planned)` first in its description; `om-freeze check boundary` fails on a crate that is marked planned and present on disk, and on an unmarked crate that is missing, so the packet that builds a crate removes its marker in the same change (K-8).
 
 **Where things go (owner's standing order 2026-12-13: the repository stays organised; nothing lands that does not fit this).** The root holds only the files listed above. Every submission, by any agent, is checked against these rules before it is counted as in, and whoever integrates it fixes what does not fit in the same change.
 

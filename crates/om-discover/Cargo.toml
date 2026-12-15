@@ -17,3 +17,8 @@ serde = "1"
 # text, which is rule F32-1 of om_ir::model (the default parser is best effort).
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10.9"
+
+[dev-dependencies]
+# The identity tests of `tests/real_model.rs` build JSON, which `om-core` may
+# not hold (ONE_MIND.md §3.2); they live here and attach through `om-core`.
+om-core = { path = "../om-core" }
