@@ -1,0 +1,91 @@
+# The CI gate (ONE_MIND.md §8.4.5, packet H-5 restated): format check, clippy
+# with warnings denied, the workspace tests, and the om-freeze checks that are
+# certified: verify, check holes, check boundary, check doc, check prov syn.
+# Linux only; nothing here needs the M1. A step that fails fails the job, and
+# the steps run in this order so the first red step names the cause.
+#
+# `check intake parity` is in the job in a stated form, not as a plain step:
+# it has one true open finding today (row IR-A-CORE-01, which names no
+# sandbox/<record>/ directory). Its step passes only when the checker is clean,
+# or when the one finding it reports is exactly that row. Any other finding,
+# any second finding, or a failure of the checker itself fails the step. When
+# IR-A-CORE-01 is closed the allowance is deleted from the step.
+
+name: gate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: fmt / clippy / test / freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # This repository's objects are SHA-256 (`git init --object-format=sha256`).
+      # actions/checkout before v7 fetches as SHA-1 and the server refuses
+      # ("mismatched algorithms: client sha1; server sha256"); v7 takes the
+      # object format from the remote. Full history: `om-freeze verify` and
+      # `check doc` read git log and the commits named in the freeze file.
+      - name: Check out the full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install the stable Rust toolchain with rustfmt and clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache the Cargo registry and the target directory
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check (cargo fmt --all -- --check)
+        run: cargo fmt --all -- --check
+
+      - name: Clippy, warnings denied
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Workspace tests
+        run: cargo test --workspace
+
+      - name: om-freeze verify
+        run: cargo run --quiet --package om-freeze -- verify
+
+      - name: om-freeze check holes
+        run: cargo run --quiet --package om-freeze -- check holes
+
+      - name: om-freeze check boundary
+        run: cargo run --quiet --package om-freeze -- check boundary
+
+      - name: om-freeze check doc
+        run: cargo run --quiet --package om-freeze -- check doc
+
+      - name: om-freeze check prov syn
+        run: cargo run --quiet --package om-freeze -- check prov syn
+
+      - name: om-freeze check intake parity (one known open finding, IR-A-CORE-01)
+        run: |
+          status=0
+          out=$(cargo run --quiet --package om-freeze -- check intake parity 2>&1) || status=$?
+          printf '%s\n' "$out"
+          if [ "$status" -eq 0 ]; then
+            echo "intake parity is clean: delete the IR-A-CORE-01 allowance from this step"
+            exit 0
+          fi
+          if [ "$status" -ne 1 ]; then
+            echo "the checker failed to run (exit $status)"
+            exit 1
+          fi
+          findings=$(printf '%s\n' "$out" | grep -c '^  row ' || true)
+          known=$(printf '%s\n' "$out" | grep -c '^  row IR-A-CORE-01:' || true)
+          if [ "$findings" -eq 1 ] && [ "$known" -eq 1 ]; then
+            echo "only the known open finding IR-A-CORE-01 is reported"
+            exit 0
+          fi
+          echo "a finding other than IR-A-CORE-01 is reported ($findings findings, $known known)"
+          exit 1

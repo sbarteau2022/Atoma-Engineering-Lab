@@ -164,6 +164,31 @@ fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
 }
 
 #[test]
+fn the_ci_workflow_directory_at_the_root_is_allowed_and_a_look_alike_is_not() {
+    // H-5 puts the CI workflow in `.github/workflows/`; §3.3 lists `.github/`.
+    // The allowance is that one name: a neighbour spelled alike is a loose dir.
+    let scratch = Scratch::new("dot-github");
+    populate_clean(scratch.root());
+    fs::create_dir_all(scratch.root().join(".github/workflows")).unwrap();
+    fs::write(
+        scratch.root().join(".github/workflows/gate.yml"),
+        b"name: gate\n",
+    )
+    .unwrap();
+    let findings = layout(scratch.root()).unwrap();
+    assert!(findings.is_empty(), "{findings:?}");
+    let planted = scratch.root().join(".gitlab");
+    fs::create_dir_all(&planted).unwrap();
+    let findings = layout(scratch.root()).unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| matches!(f, DocFinding::LooseRootDir { dir } if dir == &planted)),
+        "{findings:?}"
+    );
+}
+
+#[test]
 fn allowed_lists_are_known_to_the_tests() {
     // A guard: a change to the default allowed lists is seen by the tests
     // and surfaces in the next run instead of silently passing.
@@ -174,6 +199,7 @@ fn allowed_lists_are_known_to_the_tests() {
     assert!(ALLOWED_ROOT_FILES.contains(&"preregistrations.freeze"));
     assert!(ALLOWED_ROOT_DIRS.contains(&"crates"));
     assert!(ALLOWED_ROOT_DIRS.contains(&"evidence"));
+    assert!(ALLOWED_ROOT_DIRS.contains(&".github"));
 }
 
 #[test]

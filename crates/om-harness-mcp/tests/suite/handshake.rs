@@ -10,7 +10,8 @@ use om_harness_mcp::{
     TOOLS_LIST_SCHEME,
 };
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 fn refused(rig: &Rig, mode: &str) -> String {
@@ -226,29 +227,28 @@ fn a_paged_tool_list_is_collected_whole_and_digested_page_by_page() {
     );
 }
 
-fn program_of(path: &str) -> McpConfig {
-    let path = PathBuf::from(path);
+/// A server program that is a regular executable file, written here: a script
+/// run by `/bin/sh` (the shell is not the program; it reads the file named on
+/// the shebang line). A system program cannot stand in for it: the client
+/// refuses a symlink as the pinned program, and on some systems `/bin/cat`
+/// and `/bin/true` are symlinks (Ubuntu 26.04, the CI runner, ships the
+/// uutils multicall binary behind a symlink for each of them), so a test that
+/// named them would test the image and not the client.
+fn script_program(dir: &Path, name: &str, body: &str) -> McpConfig {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     let sha = file_sha256(&path).unwrap();
     McpConfig::new(path, sha, std::env::temp_dir())
 }
 
-/// The first of `candidates` that exists. A system program lives at another
-/// path on another OS (`/bin/true` on Linux, `/usr/bin/true` on macOS); none
-/// existing is a panic naming every path tried, not a guess.
-fn first_existing(candidates: &[&str]) -> String {
-    candidates
-        .iter()
-        .find(|p| std::path::Path::new(p).is_file())
-        .unwrap_or_else(|| panic!("none of the programs exists (tried={candidates:?})"))
-        .to_string()
-}
-
 #[test]
 fn a_program_that_echoes_our_request_is_not_a_server() {
-    // /bin/cat answers `initialize` with the request itself, a message with a
+    // `cat` answers `initialize` with the request itself, a message with a
     // method and an id: a server asking us something.
+    let dir = TempDir::new("echo");
     let text = message(
-        McpStdio::start(program_of("/bin/cat"))
+        McpStdio::start(script_program(dir.path(), "echo-server", "exec cat"))
             .err()
             .expect("refused"),
     );
@@ -278,8 +278,9 @@ fn a_program_that_prints_one_plausible_line_is_not_a_server() {
 fn a_program_that_exits_at_once_is_refused_with_its_exit_status() {
     // Whether the client sees the closed output or the closed input first is a
     // race; both refusals name the exit status and the offset.
+    let dir = TempDir::new("exits");
     let text = message(
-        McpStdio::start(program_of(&first_existing(&["/bin/true", "/usr/bin/true"])))
+        McpStdio::start(script_program(dir.path(), "exits-server", "exit 0"))
             .err()
             .expect("refused"),
     );

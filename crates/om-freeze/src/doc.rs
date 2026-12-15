@@ -60,10 +60,12 @@ pub const ALLOWED_ROOT_FILES: &[&str] = &[
 /// `crates`, `native`, `schema`, `apps`, `bindings`, `evidence`, `sandbox`,
 /// `prereg` come from §3.3. `scripts` is allowed because §3.2 refers to
 /// `scripts/verify/*.py` by name. `.git` and `target` are the git working
-/// copy and Cargo's build output; they are skipped, not flagged.
+/// copy and Cargo's build output; they are skipped, not flagged. `.github`
+/// holds the CI workflow (packet H-5, `.github/workflows/gate.yml`); §3.3
+/// lists it.
 pub const ALLOWED_ROOT_DIRS: &[&str] = &[
-    ".git", "apps", "bindings", "crates", "evidence", "native", "prereg", "sandbox", "schema",
-    "scripts", "target",
+    ".git", ".github", "apps", "bindings", "crates", "evidence", "native", "prereg", "sandbox",
+    "schema", "scripts", "target",
 ];
 
 /// Markdown file names that are allowed inside the scan scope.
