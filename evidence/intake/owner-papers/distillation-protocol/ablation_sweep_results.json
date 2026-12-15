@@ -1,0 +1,295 @@
+{
+  "date": "2026-10-31",
+  "scope": "SIMULATION ONLY (pure Python Zipf sim). NOT a teacher-checkpoint measurement; no GPU used or needed.",
+  "hardware": {
+    "platform": "darwin",
+    "machine": "arm64",
+    "python": "3.15.2",
+    "nvcc_present": false,
+    "nvidia_smi_present": false
+  },
+  "thresholds": {
+    "PROBE_GREEDY_STRIDE_RATIO_MIN": {
+      "value": 3.0,
+      "rationale": "Pre-reg prediction 1 floor (3x) for (N=1000,k=64,Zipf s=1) vs filed 3.63x sim."
+    },
+    "ROW_GREEDY_GE_STRIDE_REQUIRED": {
+      "value": true,
+      "rationale": "Greedy top-k dominates uniform stride on a sorted spectrum by construction; inversion signals a code bug."
+    },
+    "WALKS_MAX_EQ_L_MINUS_1_REQUIRED": {
+      "value": true,
+      "rationale": "walks_max must equal L-1 (walk spans all teacher layers); mismatch signals a band-partition bug."
+    }
+  },
+  "probe": {
+    "N": 1000,
+    "k": 64,
+    "s": 1.0,
+    "greedy": 0.633746492649761,
+    "stride": 0.17478031159422663,
+    "ratio": 3.6259604235119984,
+    "ratio_min": 3.0,
+    "verdict": "PASS"
+  },
+  "rows": [
+    {
+      "model": "Muse-Glimmer",
+      "L": 52,
+      "B": 64,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 13,
+        "mid": 32,
+        "late": 19
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 2,
+        "late": 1
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Muse-Glimmer",
+      "L": 52,
+      "B": 96,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 19,
+        "mid": 48,
+        "late": 29
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 3,
+        "late": 2
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Muse-Glimmer",
+      "L": 52,
+      "B": 128,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 26,
+        "mid": 64,
+        "late": 38
+      },
+      "k_per_layer": {
+        "early": 2,
+        "mid": 4,
+        "late": 2
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.20038819573866024,
+      "stride_retained": 0.1338587814515069,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Nemotron-30B",
+      "L": 52,
+      "B": 64,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 13,
+        "mid": 32,
+        "late": 19
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 2,
+        "late": 1
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Nemotron-30B",
+      "L": 52,
+      "B": 96,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 19,
+        "mid": 48,
+        "late": 29
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 3,
+        "late": 2
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Nemotron-30B",
+      "L": 52,
+      "B": 128,
+      "bands_layers": {
+        "early": 17,
+        "mid": 17,
+        "late": 18
+      },
+      "band_budget": {
+        "early": 26,
+        "mid": 64,
+        "late": 38
+      },
+      "k_per_layer": {
+        "early": 2,
+        "mid": 4,
+        "late": 2
+      },
+      "walks_max": 51,
+      "greedy_retained": 0.20038819573866024,
+      "stride_retained": 0.1338587814515069,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Qwen3.6-MoE",
+      "L": 40,
+      "B": 48,
+      "bands_layers": {
+        "early": 13,
+        "mid": 13,
+        "late": 14
+      },
+      "band_budget": {
+        "early": 10,
+        "mid": 24,
+        "late": 14
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 2,
+        "late": 1
+      },
+      "walks_max": 39,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Qwen3.6-MoE",
+      "L": 40,
+      "B": 64,
+      "bands_layers": {
+        "early": 13,
+        "mid": 13,
+        "late": 14
+      },
+      "band_budget": {
+        "early": 13,
+        "mid": 32,
+        "late": 19
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 2,
+        "late": 1
+      },
+      "walks_max": 39,
+      "greedy_retained": 0.13359213049244015,
+      "stride_retained": 0.13359213049244015,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    },
+    {
+      "model": "Qwen3.6-MoE",
+      "L": 40,
+      "B": 96,
+      "bands_layers": {
+        "early": 13,
+        "mid": 13,
+        "late": 14
+      },
+      "band_budget": {
+        "early": 19,
+        "mid": 48,
+        "late": 29
+      },
+      "k_per_layer": {
+        "early": 1,
+        "mid": 4,
+        "late": 2
+      },
+      "walks_max": 39,
+      "greedy_retained": 0.20038819573866024,
+      "stride_retained": 0.1338587814515069,
+      "threshold_checks": {
+        "greedy_ge_stride": true,
+        "walks_max_eq_L_minus_1": true
+      },
+      "verdict": "PASS"
+    }
+  ],
+  "summary": {
+    "rows_total": 9,
+    "rows_pass": 9,
+    "rows_fail": 0,
+    "probe_verdict": "PASS"
+  }
+}
