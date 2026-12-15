@@ -1,0 +1,25 @@
+commit f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/A 8bit gather-sdpa f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/A/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/B 8bit gather-sdpa f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/B/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/A 4bit gather-sdpa f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/A/4bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/B 4bit gather-sdpa f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/B/4bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/A 8bit paged-decode f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/A/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/B 8bit paged-decode f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/B/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/A 4bit paged-decode f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/A/4bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/B 4bit paged-decode f26ac003fd7ddd393862c51e4650c9aa4472b09f9c3dae03d74e4046618f4184 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/B/4bit-ours.txt
+exit=0

@@ -1,0 +1,19 @@
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-core)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/ael-mlx2-kit/crates/om-discover)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.27s
+     Running tests/mlx_real_model.rs (target/debug/build/om-core/dfdeac3c5e09c554/out/mlx_real_model-dfdeac3c5e09c554)
+
+running 9 tests
+test a_seeded_step_is_refused_by_name ... ok
+test the_8bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test an_empty_ignored_prefix_is_refused_before_the_engine ... ok
+test a_tower_no_prefix_declares_is_refused_by_tensor_name ... ok
+test another_weights_digest_is_refused_with_both_values ... ok
+test a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused ... ok
+test the_4bit_checkpoint_runs_a_step_under_both_attention_reads ... ok
+test another_geometry_is_refused_naming_what_differs ... ok
+test the_other_checkpoint_is_refused_for_this_identity ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0

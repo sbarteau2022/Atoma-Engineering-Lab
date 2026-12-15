@@ -1,0 +1,34 @@
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx2 ~/models/Qwen3.5-0.8B-8bit sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/A ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/ref 8bit
+cases=9 positions=297 decided=229 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py judge sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/ref/8bit-reference2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/ref ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/A ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/B 8bit ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/8bit-judgement.txt
+exit=1
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx2 ~/models/Qwen3.5-0.8B-4bit sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/A ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/ref 4bit
+cases=9 positions=297 decided=249 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py judge sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/ref/4bit-reference2.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/ref ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/A ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/B 4bit ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/4bit-judgement.txt
+exit=0
+read gather-sdpa
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py verdict ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/8bit/8bit-judgement.txt ~/dev/atoma-fixtures/mlx2-run/gather-sdpa/4bit/4bit-judgement.txt
+8bit gather-sdpa FAIL weights 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+4bit gather-sdpa PASS weights b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+judge_sha256 bf84be6d76a64651f5b82fe5afe93a073e56607b60282c14594e0386e39dc78f
+PR-MLX-2 FAIL
+exit=1
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx2 ~/models/Qwen3.5-0.8B-8bit sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/A ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/ref 8bit
+cases=9 positions=297 decided=229 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py judge sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/ref/8bit-reference2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/ref ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/A ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/B 8bit ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/8bit-judgement.txt
+exit=1
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx2 ~/models/Qwen3.5-0.8B-4bit sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/A ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/ref 4bit
+cases=9 positions=297 decided=249 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py judge sandbox/mlx-executor/parity/cases-mlx2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/ref/4bit-reference2.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/ref ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/A ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/B 4bit ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/4bit-judgement.txt
+exit=0
+read paged-decode
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx2.py verdict ~/dev/atoma-fixtures/mlx2-run/paged-decode/8bit/8bit-judgement.txt ~/dev/atoma-fixtures/mlx2-run/paged-decode/4bit/4bit-judgement.txt
+8bit paged-decode FAIL weights 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+4bit paged-decode PASS weights b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+judge_sha256 bf84be6d76a64651f5b82fe5afe93a073e56607b60282c14594e0386e39dc78f
+PR-MLX-2 FAIL
+exit=1

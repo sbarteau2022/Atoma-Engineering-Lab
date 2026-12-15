@@ -1,0 +1,17 @@
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Apple M1
+8589934592
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Tue Dec 15 06:31:37 UTC 2026
+mlx 0.32.5 mlx-lm 0.32.2 numpy 2.5.5
+rustc 1.100.1 (20ddd0171 2026-11-25)
+a68976bcdae35a4a2a5ab833dc843bde23ee1eb3d07cfc75e17efa32ffc36f0d  sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity
+bf84be6d76a64651f5b82fe5afe93a073e56607b60282c14594e0386e39dc78f  scripts/verify/pr_mlx2.py
+109b747a998b5eb564142b71c16e23fffdf2c7b23c5bd1e985017366119f53ec  sandbox/mlx-executor/parity/reference.py
+8087acbe00b752814ca42ad04cccc083e2983043a1f716792af94dadad46e0fc  sandbox/mlx-executor/parity/cases-mlx2.txt

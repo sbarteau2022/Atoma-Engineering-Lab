@@ -1,0 +1,96 @@
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: case chat-b02 written
+parity mlx2: case chat-b04 written
+parity mlx2: case p1-64 written
+parity mlx2: case p1-256 written
+parity mlx2: case p1-1024 written
+parity mlx2: case one written
+parity mlx2: case new-a written
+parity mlx2: case new-b written
+parity mlx2: case new-c written
+parity mlx2: joint run written
+parity mlx2: joint p1-64 is bit-identical to its solo rows (gate 7 is the judge's)
+parity mlx2: joint chat-b02 is bit-identical to its solo rows (gate 7 is the judge's)
