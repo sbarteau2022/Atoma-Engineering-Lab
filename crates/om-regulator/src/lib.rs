@@ -15,6 +15,8 @@
 //!   admissible set;
 //! - [`benefit`]: the benefit of a draft in Shadow (packet J-5), F per
 //!   emitted token, derived in §3.6; read-only, never in a receipt;
+//! - [`epistemic`]: the information gain `I_L` of a draft (packet J-10b),
+//!   `½·ln(1 + P⁻·J_L(a))`, refused when `a` or ρ̂ is null;
 //! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
 //!   in [`free_energy::argmin_bounded`];
 //! - [`holding`]: the holding governor of §3.7.8 (packet J-8), which only
@@ -65,6 +67,7 @@
 pub mod benefit;
 pub mod cordic;
 pub mod drift;
+pub mod epistemic;
 pub mod fixed;
 pub mod free_energy;
 pub mod hold;
