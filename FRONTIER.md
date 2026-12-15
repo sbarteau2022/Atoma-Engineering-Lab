@@ -3810,7 +3810,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 31 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-31 |
+| Entries | 37 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-37 (32 to 37 in the addendum, A-SPEC.8) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -4209,6 +4209,82 @@ date          arXiv:2411.01076, 2024-11-01
 claims        § Per-iteration token counts or packet sizes reveal acceptance patterns: query fingerprinting (50 prompts, T=0.3) at 100% for REST, 91.6% lookahead, 95.2% BiLD, 77.6% EAGLE; datastore contents leaked at over 25 tokens/s. Mitigations: packet padding, iteration-wise aggregation.
 value_to_us   A shared, aggregated store (the planned hosted MCP) used for drafting leaks its contents and its users' queries through timing unless streaming is padded or aggregated. A design constraint before any shared store drafts for more than one user.
 disposition   adopt as a constraint
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+
+### A-SPEC.8 Addendum (same day): exact and approximate heads, more drafters (also A-DET, A-KERN)
+
+Six sources found by a second search the same day and checked here at abstract level (§ throughout). They bear on packet K-9 more than on drafting. Hybrid prefix caching (radix caches with recurrent state) is already covered in A-PREFIX.4 and is not repeated here.
+
+```text
+id            LIT-A-SPEC-32
+title         READER: Retrieval-Assisted Drafter for Efficient LLM Inference
+authors       Maxim Divilkovskiy, Vitaly Malygin, Sergey Zlobin, et al.
+date          arXiv:2508.09072, 2025-08-12
+claims        § Provably lossless; draft trees built from the redundancy of language with no trained drafter; a KV serving strategy with amortized sublinear overhead in batch; up to 6.13x single prompt and 5.92x batched, exact output equivalence.
+disposition   challenger drafter (same class as 03)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-33
+title         Infini-gram: Scaling Unbounded n-gram Language Models to a Trillion Tokens
+authors       Jiacheng Liu, Sewon Min, Luke Zettlemoyer, Yejin Choi, Hannaneh Hajishirzi
+date          arXiv:2401.17377, 2024-01-30
+claims        § Suffix arrays over 5 trillion tokens answer n-gram queries of unbounded n in milliseconds; the infinity-gram predicts the next token correctly 47% of the time and lowers neural LM perplexity when combined.
+value_to_us   Scale bound for an exact text store: suffix arrays, not count tables. Milliseconds per query is too slow for every token on the M1, but acceptable once per draft block.
+disposition   idea only
+repro         code and indexes public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-34
+title         BitExact LLM: Cross-Hardware Bit-Identical BF16 Inference with Cryptographic Execution Receipts
+authors       Yu Mao
+date          arXiv:2612.14014, 2026-12-08
+claims        § BF16 weights split bit for bit into three signed 8-bit limbs plus a sparse residual; linear layers and nonlinearities in overflow-checked fixed-point and integer arithmetic; integer Gumbel-max sampling. Zero logit and token divergence across H100 Triton, H100 cuBLAS and x86-64 CPU on seven checkpoints (Llama 3.x, Qwen2.5, Qwen3 1.7B to 8B); mean logit error 137x to 5,015x closer to FP32 than standard BF16, 100% top-1 agreement. Receipts: Merkle root of per-token int64 logit digests, hash-chained ledger. Eager decode 2.57 to 7.14 tokens/s on H100.
+value_to_us   Prior art for K-9 and for our receipts: integer arithmetic through the whole model is shown, with receipts much like ours. Its speed is the warning: exact everywhere, done naively, is very slow. Our weights are already 8- or 4-bit integers with a group scale, which is simpler than three limbs.
+disposition   baseline for K-9's exact arm (accuracy and receipts); its speed is the bar not to repeat
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-35
+title         Certunda: Certified Rounding for Bit-Identical LLM Inference Across Independent Implementations
+authors       Yunqi Zhang, Vassil Dimitrov, Shaileshh Bojja Venkatakrishnan, Shayan Hamidi Dehshali
+date          arXiv:2612.12468, 2026-12-08
+claims        § Specify the result, not the kernel: every stored value is the exact result rounded once, so any two compliant implementations agree bit for bit. Fast FP32 tensor-core results are proven correctly rounded by a rigorous error bound and only the uncertain ones recomputed (2 to 8% of linear outputs); an integer base-2 running maximum makes FlashAttention's BF16 probabilities independent of tiling. Llama-3.1-8B gives the same bits on H100 and MI300X across batch sizes, parallelism and decoding modes. Small-batch cost 1.6x to 2.2x the uncertified kernel; 6x to 144x faster than exact accumulation.
+value_to_us   The cheaper route to what K-9 wants: correct rounding with a proof, and exact recomputation only where the proof fails. This is the same shape as K-9's coarse pass with exact rescoring, applied to every linear layer. It would also remove the implementation-dependent bf16 rounding that produced R-022's offset.
+disposition   challenger arm for K-9 (certified rounding beside exact integer)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-36
+title         Accelerating the Mitigation of LLM Inference Nondeterminism Across GPU Architectures
+authors       Liam Cooper, Shinnung Jeong, Hyeran Jeon, Jeffrey Young, Hyesoon Kim
+date          arXiv:2609.25624, 2026-09-22
+claims        § Fixed-configuration GEMMs load 16-bit weights, upcast to FP32 in registers and accumulate in an order that is a function of the problem shape alone; linear-layer outputs bitwise identical across NVIDIA Ampere, Ada and Hopper; 1.17x to 3.1x faster end to end than the prior deterministic solution, half the weight traffic.
+value_to_us   The published form of K-9's "fixed-order float32 tree" arm.
+disposition   baseline for K-9's fixed-order arm
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-37
+title         Accelerating LLM Inference via Vector Index Based Output Embeddings
+authors       Martin Loretz, Sepp Hochreiter
+date          arXiv:2608.27460, 2026-07-01
+claims        § The output projection plus top-k becomes a maximum inner product search over token embeddings with an HNSW index; only a candidate set is scored. CPU, batch 1, Gemma 3, Llama 3.2, Qwen 3: up to 82% higher end-to-end decode throughput for Gemma 3 270M, generation quality preserved under AlpacaEval.
+value_to_us   The "skip the big head multiply by search" idea, published and approximate (it can miss the true top token). K-9's pruning differs: a proven bound plus exact rescoring, so the greedy token is always the full multiply's. Their gain is largest for small models with large vocabularies, which is our 0.8B with 248,320 tokens.
+disposition   lossy reference; K-9 keeps the exact form
 repro         not reproduced by us
 read_by       Claude cloud session, 2026-12-15; abstract only
 ```
