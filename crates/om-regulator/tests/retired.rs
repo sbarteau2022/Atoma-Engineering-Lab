@@ -233,3 +233,67 @@ fn version_one(log: &RegulatorLog) -> (Vec<u8>, Digest32) {
     }
     (out, prev)
 }
+
+/// K-2: 200 identical outcomes from the regulator itself. Every step is
+/// counted with no refusal, and no step without a ratio moves the balance.
+#[test]
+fn two_hundred_identical_outcomes_advance_every_step_and_hold_the_balance() {
+    use om_torus::feed::{step, Feed, Taken};
+    let mut reg = Regulator::new(shadow());
+    let seq = SeqId(7);
+    let k = key(7);
+    reg.admit(seq, &[k]).unwrap();
+    let mut feed = Feed::new(LedgerQ::new(0.1, 0.02, 5.0, 0.7, 1.0).unwrap());
+    let start = feed.ledger().raw();
+    for i in 0..200u64 {
+        let receipt = reg.observe_engine(seq, k, 8, 6, dig(i)).unwrap();
+        let EventBody::Observe(b) = receipt.body().event else {
+            panic!("observe");
+        };
+        let r = step(&mut feed, b.surprise).unwrap();
+        assert_eq!(r.index, i + 1);
+        let want = if i == 0 {
+            NoSurprise::First
+        } else {
+            NoSurprise::ScaleZero
+        };
+        assert_eq!(r.taken, Taken::Held(want));
+        assert_eq!(r.raw, start);
+    }
+    assert_eq!(feed.steps(), 200);
+    assert_eq!(feed.ledger().crossings(), 0);
+
+    // Once the scale leaves zero, the same outcome repeated runs into
+    // OutOfRange. From the last ratio on the balance does not move.
+    let mut reg = Regulator::new(shadow());
+    let seq = SeqId(8);
+    let k = key(8);
+    reg.admit(seq, &[k]).unwrap();
+    let mut feed = Feed::new(LedgerQ::new(0.1, 0.02, 5.0, 0.7, 1.0).unwrap());
+    let mut last_ratio = None;
+    let mut held = 0u32;
+    let outcomes = [6u32, 2].into_iter().chain(std::iter::repeat_n(6, 198));
+    for (i, a) in outcomes.enumerate() {
+        let receipt = reg
+            .observe_engine(seq, k, 8, a, dig(500 + i as u64))
+            .unwrap();
+        let EventBody::Observe(b) = receipt.body().event else {
+            panic!("observe");
+        };
+        let r = step(&mut feed, b.surprise).unwrap();
+        assert_eq!(r.index, i as u64 + 1);
+        match r.taken {
+            Taken::Ratio(_) => {
+                assert_eq!(held, 0, "a ratio after the range ended");
+                last_ratio = Some(r.raw);
+            }
+            Taken::Held(NoSurprise::OutOfRange) => {
+                held += 1;
+                assert_eq!(Some(r.raw), last_ratio);
+            }
+            Taken::Held(_) => assert!(i < 2, "step {i}: {:?}", r.taken),
+        }
+    }
+    assert!(held > 0, "the range never ended");
+    assert_eq!(feed.steps(), 200);
+}
