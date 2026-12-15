@@ -68,20 +68,37 @@
 //! input is applied as logged.
 
 use crate::config::{DriveConfig, EngineSpec};
+// `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
+// registry or model needs. It is reachable from outside the crate only
+// under the `test-seam` feature (off by default; see Cargo.toml).
+#[cfg(feature = "test-seam")]
 pub use crate::pipeline::ForwardEnv;
-use crate::pipeline::{build_engine, Executed, Logs, Pipeline, Ran};
+#[cfg(not(feature = "test-seam"))]
+use crate::pipeline::ForwardEnv;
+#[cfg(feature = "test-seam")]
+use crate::pipeline::Ran;
+use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
 use crate::policy::{refuse, RegSide};
-use crate::record::{ForwardLog, MAX_REQUEST_ID};
+use crate::record::ForwardLog;
+#[cfg(feature = "test-seam")]
+use crate::record::MAX_REQUEST_ID;
 use om_core::replay::compare;
-use om_core::{CoreLog, Identity};
+use om_core::CoreLog;
+#[cfg(feature = "test-seam")]
+use om_core::Identity;
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::abi::StepResult;
-use om_sched::record::{InputEvent, NoPlanReason};
+use om_sched::record::InputEvent;
+#[cfg(feature = "test-seam")]
+use om_sched::record::NoPlanReason;
+#[cfg(feature = "test-seam")]
 use om_sched::types::Request;
-use om_sched::{Completion, DecisionLog, InputLog, Output};
+#[cfg(feature = "test-seam")]
+use om_sched::Completion;
+use om_sched::{DecisionLog, InputLog, Output};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -448,6 +465,8 @@ fn same_result(a: &StepResult, b: &StepResult) -> bool {
 
 /// Result of [`run_with_env`]: the written run record, the encoded bytes
 /// of every `StepPlan` executed (in step order), and the completions.
+/// Only under the `test-seam` feature.
+#[cfg(feature = "test-seam")]
 #[derive(Clone, Debug)]
 pub struct EnvRun {
     pub record: RunRecord,
@@ -457,7 +476,10 @@ pub struct EnvRun {
 
 /// Runs `requests` through the driver [`Pipeline`] with the supplied
 /// [`ForwardEnv`] and writes the run directory `dir`, using the same
-/// submit-step-conclude loop as [`crate::Driver`].
+/// submit-step-conclude loop as [`crate::Driver`]. Only under the
+/// `test-seam` feature: a normal caller cannot inject a substrate or an
+/// accelerator.
+#[cfg(feature = "test-seam")]
 pub fn run_with_env(
     cfg: DriveConfig,
     spec: &EngineSpec,
@@ -580,7 +602,9 @@ pub fn verify_run(
 }
 
 /// As [`verify_run`], using `env` for the forward-pass enumerator (machine
-/// probes, kernel registry and model needs).
+/// probes, kernel registry and model needs). Only under the `test-seam`
+/// feature.
+#[cfg(feature = "test-seam")]
 pub fn verify_run_with(
     dir: &Path,
     expected_manifest_digest: Digest32,

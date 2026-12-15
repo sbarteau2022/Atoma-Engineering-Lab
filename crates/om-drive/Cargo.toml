@@ -9,6 +9,14 @@ description = "The scheduler driver: the planning core, the CPU reference engine
 [lints]
 workspace = true
 
+[features]
+# Off by default. Opens the seam that lets a caller supply the forward-pass
+# environment (`ForwardEnv`: substrate, accelerator, kernel registry, needs)
+# to a run or to its replay: `run::{ForwardEnv, EnvRun, run_with_env,
+# verify_run_with}`. The scorer-facing build never has it; this crate's own
+# integration tests turn it on through the dev-dependency below.
+test-seam = []
+
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
@@ -19,4 +27,7 @@ om-intel = { path = "../om-intel" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
+# Self-dependency: only builds of this crate's tests, examples and benches
+# get the `test-seam` feature; a normal build or dependent does not.
+om-drive = { path = ".", features = ["test-seam"] }
 om-discover = { path = "../om-discover" }
