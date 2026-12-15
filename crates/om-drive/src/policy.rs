@@ -1,6 +1,11 @@
 //! The scheduler's policy with the regulator attached at its four decision
 //! points.
 //!
+//! Provenance: written in this repository (2026-12-13, crate `om-drive` of
+//! ONE_MIND.md §3.3). The source's driver (record IR-A-SCHED-01, §4.6) is
+//! rebuilt, not carried; it answers the audit findings of
+//! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
+//!
 //! [`RegulatedPolicy`] implements [`om_sched::Policy`] by asking the default
 //! policy, `fcfs-lazy-lru`, first. Its answer is the default option of every
 //! decision handed to the regulator. In `Off` and `Shadow` mode the answer

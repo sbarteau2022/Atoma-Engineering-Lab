@@ -1,5 +1,10 @@
 //! The synchronous, single-owner driver loop.
 //!
+//! Provenance: written in this repository (2026-12-13, crate `om-drive` of
+//! ONE_MIND.md §3.3). The source's driver (record IR-A-SCHED-01, §4.6) is
+//! rebuilt, not carried; this loop answers audit findings F1 and F3 of
+//! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
+//!
 //! [`Driver`] owns one scheduler core, one engine, one core log and one
 //! regulator (through its [`Pipeline`]). There is no runtime and no thread:
 //! the caller submits, cancels and ticks, and calls [`Driver::step`] (or

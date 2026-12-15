@@ -1,5 +1,11 @@
 //! Typed refusals: every way the core says no, as data.
 //!
+//! Provenance: written in this repository (2026-12-13, record IR-A-SCHED-01,
+//! ONE_MIND.md §4.6). The source
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`) kept no
+//! record of its inputs or its decisions (audit F9 and F10,
+//! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
+//!
 //! A [`Refusal`] is a [`RefusalKind`], the id of the request it concerns (0
 //! when it concerns none) and three numbers whose names the kind fixes. It is
 //! encoded into the decision log as it is, and it displays in the house shape

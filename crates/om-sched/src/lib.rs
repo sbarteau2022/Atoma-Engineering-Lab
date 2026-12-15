@@ -1,5 +1,11 @@
 //! `om-sched`: the request scheduler's planning core.
 //!
+//! Provenance: the planning core is carried from the source named below
+//! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`, record
+//! IR-A-SCHED-01, ONE_MIND.md §4.6), function by function, as each function
+//! states. The records, logs, refusals, replay and the policy interface are
+//! written in this repository.
+//!
 //! A deterministic, synchronous state machine. Requests are submitted and
 //! cancelled, time is a tick the caller passes in, the engine's results are
 //! typed inputs, and the core answers each input with typed decisions and, on

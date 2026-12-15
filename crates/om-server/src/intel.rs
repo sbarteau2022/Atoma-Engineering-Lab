@@ -1,5 +1,8 @@
 //! AtomaIntelligence at the process edge (ONE_MIND.md §3.4.4).
 //!
+//! Provenance: written in this repository (AtomaIntelligence, 2026-12-12,
+//! packets P2-15 and P2-16, ONE_MIND.md §3.4.4). No source file is carried.
+//!
 //! `om-server intel` prints what was identified on this machine and what was
 //! resolved from it, and names the hole behind everything that could not be
 //! resolved. `GET /v1/engine` carries the same machine record and kernel

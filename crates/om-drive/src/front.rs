@@ -1,6 +1,11 @@
 //! The thread front: a handle that submits, cancels and streams, in front of
 //! one driver thread.
 //!
+//! Provenance: written in this repository (2026-12-13, crate `om-drive` of
+//! ONE_MIND.md §3.3). The source's driver (record IR-A-SCHED-01, §4.6) is
+//! rebuilt, not carried; this front answers audit findings F5 and F9 of
+//! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
+//!
 //! Std threads and bounded std channels only; there is no runtime. The
 //! [`Driver`] lives wholly inside its own thread (it is not `Send`: the
 //! scheduler's policy shares the regulator with the pipeline through an

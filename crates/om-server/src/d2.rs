@@ -1,5 +1,8 @@
 //! `om-server d2 verify` (ONE_MIND.md §8.4.2, packet P6-06).
 //!
+//! Provenance: written in this repository (packet P6-06, ONE_MIND.md §8.4.2).
+//! No source file is carried.
+//!
 //! Reads the committed vector file `scripts/verify/d2_vectors.txt` and runs
 //! the four modules on it. One line of output per gate. A missing file, a
 //! file whose digest is not [`VECTORS_SHA256`], any gate over its bound and

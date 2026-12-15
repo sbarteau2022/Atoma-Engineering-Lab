@@ -1,5 +1,10 @@
 //! `om-drive`: the scheduler driver.
 //!
+//! Provenance: written in this repository (2026-12-13, crate `om-drive` of
+//! ONE_MIND.md §3.3). The source's driver (record IR-A-SCHED-01, §4.6) is
+//! rebuilt, not carried; it answers the audit findings of
+//! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
+//!
 //! One loop runs the planning core ([`om_sched`]) against the CPU reference
 //! engine ([`om_engine_sys`]) with the regulator ([`om_regulator`]) attached
 //! at the scheduler's four decision points, and writes one set of receipts:

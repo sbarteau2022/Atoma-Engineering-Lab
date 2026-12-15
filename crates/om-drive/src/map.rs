@@ -1,6 +1,11 @@
 //! The ABI mapping: the scheduler's step plan to the engine binding's plan,
 //! and the engine binding's report to the scheduler's step result.
 //!
+//! Provenance: written in this repository (2026-12-13, crate `om-drive` of
+//! ONE_MIND.md §3.3). The source's driver (record IR-A-SCHED-01, §4.6) is
+//! rebuilt, not carried; it answers the audit findings of
+//! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
+//!
 //! Both are pure functions. Neither supplies a default for a field that the
 //! other side does not have: a plan that uses a field the engine binding does
 //! not carry is refused by name (the caller ends that plan's sequences with

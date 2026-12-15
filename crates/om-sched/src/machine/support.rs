@@ -1,5 +1,10 @@
 //! Shared helpers of the machine's tests.
 //!
+//! Provenance: `fake`, `digest` and `run` follow the source's test helpers
+//! (`sandbox/scheduler/src/rt/scheduler.rs:1943`, `:1958` and `:1971` at
+//! `e2ef7dc524` of `sbarteau2022/Rust-TS-Tokio-Inference-Engine`, record
+//! IR-A-SCHED-01); the other helpers are written in this repository.
+//!
 //! The scripted engine below ([`fake`]) is input data for a pure state
 //! machine: it says what token the "engine" returned for a plan the core made.
 //! It is the same function the source's tests use (`scheduler.rs:1943`). It is

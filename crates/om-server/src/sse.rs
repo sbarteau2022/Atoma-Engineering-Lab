@@ -1,4 +1,8 @@
 //! Server-sent-event response body fed by an engine event channel.
+//!
+//! Provenance: written in this repository (2026-12-12, ONE_MIND.md §3.4.2).
+//! The source engine had no HTTP front (its binary only idles), so this is
+//! new code, not an intake. No source file is carried.
 
 use crate::engine::{reference_label_json, Event};
 use bytes::Bytes;
