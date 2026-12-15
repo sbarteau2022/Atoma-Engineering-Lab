@@ -66,11 +66,22 @@ fn no_other_manifest_in_the_workspace_enables_the_seam() {
             continue;
         }
         let text = fs::read_to_string(&manifest).unwrap();
-        assert!(
-            !text.contains("test-seam"),
-            "{} mentions test-seam",
-            manifest.display()
-        );
+        // A crate may declare its OWN `test-seam` feature and enable it on
+        // itself through a `path = "."` self-dependency (om-regulator does,
+        // J-9). Any other line naming `test-seam` could enable om-drive's.
+        let own = path.file_name().unwrap().to_string_lossy().to_string();
+        let self_dep = format!("{own} = {{ path = \".\", features = [\"test-seam\"] }}");
+        for line in text.lines() {
+            let l = line.trim();
+            if l.starts_with('#') || !l.contains("test-seam") {
+                continue;
+            }
+            assert!(
+                l == "test-seam = []" || l == self_dep,
+                "{} mentions test-seam outside its own feature: {l}",
+                manifest.display()
+            );
+        }
         checked += 1;
     }
     assert!(checked > 5, "only {checked} manifests read");
