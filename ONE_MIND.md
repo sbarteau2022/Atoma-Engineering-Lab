@@ -1171,6 +1171,35 @@ A control realisation's h is the mean of its twenty batches.
 - *Seed and draw.* The seed of batch b (1 to 20) of a graph is the first eight bytes, little-endian, of SHA-256(the 32 bytes of the edge file's SHA-256 followed by b as eight little-endian bytes). The seed of control realisation r adds the ASCII bytes `control` and r as eight little-endian bytes to the hashed input. A quadruple is four draws of a node index in [0, n) by rejection on the top bits of SplitMix64 output (no modulo bias); a quadruple with a repeated node is drawn again whole.
 - *Python imports in K-CODE.* An absolute `import a.b` or `from a.b import c` resolves, from the repository root and from each directory that holds an `__init__.py` chain to the importing file's top package, to `a/b.py`, else `a/b/__init__.py`, and for the `from` form to `a/b/c.py` when that file exists. A relative import resolves from the importing file's package by its leading dots, the same way. An import that resolves to no tracked file makes no edge.
 
+<!-- PREREG:PR-MEM-3S:BEGIN -->
+### PR-MEM-3S — Does curvature follow the kind of relation? (mixed curvature, stated before PR-MEM-3 is read)
+
+Status: written 2026-12-15 by the engine thread before any corpus graph of PR-MEM-3 was measured, on the owner's prediction of that day ("I bet it's a mixed curvature like the atlas paper I wrote. Hyperbolic and eucledian inside"). It changes nothing in PR-MEM-3: that block, its amendment and its decision stand as frozen. This block is a second, separate prediction on the same export.
+
+**Why it is separate.** PR-MEM-3 reads one figure for the whole K-MIND graph after the kinds are merged. A store that is tree-like along one kind of relation and flat along another gives a middling figure there, and would be read as not tree-like. That reading would be true of the merged graph and silent about the mixture.
+
+**Graphs.** From the same K-MIND export, the same rows (`active = true`), two edge files, each simple, undirected, unweighted, largest component:
+- *Derivational:* kinds `derived_from` and `causal`.
+- *Associative:* kinds `supports`, `contradicts` and `references`.
+`part_of`, `next`, `temporal` and `semantic` stay out, for the reasons PR-MEM-3 gives. The two lists are fixed here and are not changed after either file is written. K-CODE has one kind of edge and is not split; it has no reading under this block.
+
+**Measurement.** The quantity, sampling, seeds, controls, band, size limits and the three readings (TREE-LIKE, AS-RANDOM, FLATTER, and UNDETERMINED under Amendment 1) are those of PR-MEM-3 and its Amendment 1, applied to each of the two files by the same tool at the same commit.
+
+**Prediction.** The derivational graph reads TREE-LIKE and the associative graph does not.
+
+**Readings.**
+- *MIXED:* derivational TREE-LIKE, associative AS-RANDOM or FLATTER. The prediction holds.
+- *UNIFORM:* both graphs give the same reading. Curvature does not follow the kind of relation in this store, and the mixed design has no support from this data. This is the kill line.
+- *REVERSED:* associative TREE-LIKE and derivational not. A negative result for the prediction, recorded as such.
+- *UNDETERMINED:* either graph is excluded, refused or has no matched control. Nothing is concluded.
+
+**Use.** MIXED admits packet M-9 (the measured split of dimensions between a hyperbolic and a flat factor) and nothing else. It opens no build that PR-MEM-3 keeps closed, and it is not evidence that a mixed address retrieves better; that remains PR-MEM-2.
+
+**Procedure.** The two edge files are written and committed with their SHA-256 beside PR-MEM-3's (`evidence/mem3/graphs/`) before either is measured. One command, one committed reader, no edit between the steps. Every outcome is published, the kill line included.
+
+**Labels.** MEASURED on the machine named in the receipt; tools in Rust (`om-bench`); nothing inside the model boundary; no throughput figure.
+<!-- PREREG:PR-MEM-3S:END -->
+
 <!-- PREREG:PR-MEM-4:BEGIN -->
 ### PR-MEM-4 — Does the mind make a model better with no retraining?
 
@@ -2205,6 +2234,7 @@ What changed and why, kept for the preprint.
 | 2026-12-15 | Three owner decisions recorded in §8.4.7: the repository stays private at release; the mind store's sources (SurrealDB home and dependency-free local copy, Qdrant and Qdrant Edge, the telemetry store) are read from the MetaHackathon and engine repositories; and the new transformer is not trained the ordinary way: open-source models are distilled under the owner's distillation protocol to mint novel atoms. T-3 becomes the protocol's intake and preregistration, T-6 the decoupling test, T-7 the minting run. | Owner, verbatim in §8.4.7. This answers Q7 and Q22 and removes the wait on a mind-store discussion. | The served standard model stays the language front through v1, because the owner's own record shows a store read alone does not yet generate language; T-6 measures how much the atoms take over. A private release cannot be downloaded by the public from this repository, so the site hosts the archive. |
 | 2026-12-15 | T-8 added: atoms may also be minted by running an API model through the harness. | Owner, verbatim in the T-8 row. It removes the 8 GB limit on the teacher for this class of atom. | An API gives text, not hidden states, so these atoms are trajectory and text atoms, kept as their own class and judged by the same novelty and judge gates; a response from an API cannot be reproduced bit for bit, so the receipt pins the response digest and replay is from the stored response, not from a second call. |
 | 2026-12-15 | POSTULATE recorded: the new transformer is attention built at run time with no trained weights (owner: "Novel thought,, I should just be attention built at runtime?"). T-6 tests it first; a training run for the two abilities is written only if T-6's kill line trips. | The kernel read over stored keys and values has no parameters of its own: it is a kernel regression over the store, exact on a stored context and an interpolation near one. Nothing in the free-energy account forces weights; it moves the complexity term from weights into the store. | Two things are still fixed by something and are not free: the chart that places a token in the geometry and the readout back to a token. They are defined (boundary transducer, fixed chart) or inherited from a teacher's hidden-state atoms, and that choice is the interface a change of which is a retraining event. Coverage is the limit: outside what the store spans the read has nothing to interpolate, and the owner's own record of a weight-free free-running pass is 0 of 24. So the standard model stays the language front until T-6 measures the share the atoms carry. |
+| 2026-12-15 | PR-MEM-3S written and frozen: the owner's mixed-curvature bet as a prediction on K-MIND split by kind of relation (derivational against associative), with packet M-9 for the measured split of dimensions. | PR-MEM-3 reads one merged graph and cannot see a mixture; stating the prediction before that read keeps it from being a rescue after a failed one. | It admits M-9 only. Containment (`part_of`) stays out, since a tree by construction proves nothing. K-CODE has one edge kind and gets no reading. |
 
 ---
 
