@@ -42,8 +42,9 @@
 //!   type ([`om_ir::regulator::Calibration`]); the costs of an option are the
 //!   caller's measurements and cannot be checked here. Rho is recorded and
 //!   never read by the law; there is no rho estimator (PR-REG-1).
-//! - **The drift estimator is not built** (`H-REGULATOR-01`, [`drift`]).
-//!   Decision receipts record a widening of zero.
+//! - **The drift estimator's θ is unmeasured** (`H-REGULATOR-01`, [`drift`]).
+//!   The formula is built (J-10c). Without θ, `estimate` refuses and decision
+//!   receipts record a widening of zero.
 //! - **A verifier verdict becomes one trial** (Pass is one
 //!   accepted of one drafted, Fail none accepted of one) through the same adapter. That mapping is this crate's choice,
 //!   uncalibrated.

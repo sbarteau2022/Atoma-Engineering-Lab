@@ -12,7 +12,7 @@ use om_ir::regulator::Q32_31;
 use om_ir::{HoleId, OmError};
 use om_regulator::holding::{
     estimate_rho, kalman_gain, replay, Event, Governor, HoldingRefusal, NotEstimable, RhoEstimate,
-    Throttle, RHO_FAST, RHO_SLOW, SHORTEN_BY,
+    RhoPersistence, Throttle, CALIBRATION_PERSISTENCE, RHO_FAST, RHO_SLOW, SHORTEN_BY,
 };
 use sha2::{Digest, Sha256};
 
@@ -392,12 +392,15 @@ fn replay_of_a_recorded_run_gives_identical_bytes() {
     }
     assert_eq!(live.encode(), a.encode());
     // Bit-exact pin: integer path only, so the digest holds on every platform.
+    // Amendment J-10c: the drift increment is w·min(|Δκ|, 1)/sqrt(drafted)
+    // with w = 1. Re-pinned from the J-8 digest
+    // 851b3d7bbe6352cd765d56bc637e3d858f04e2f437d36ce121d19e0045f98b88.
     let digest = hex(&Sha256::digest(a.encode()));
     assert_eq!(digest, PINNED_REPLAY_SHA256);
 }
 
 const PINNED_REPLAY_SHA256: &str =
-    "851b3d7bbe6352cd765d56bc637e3d858f04e2f437d36ce121d19e0045f98b88";
+    "735788340542007bf950f1fe91330f188d874fee08abd5638057a1de74944233";
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -458,6 +461,70 @@ fn local_level(seed: u64, n: usize, w: i64, v: i64) -> Vec<Q32_31> {
         out.push(Q32_31((level + noise(v)).clamp(0, ONE)));
     }
     out
+}
+
+#[test]
+fn rho_hat_surfaces_only_after_three_non_null_windows() {
+    let window = RhoEstimate::Estimated(Q32_31::HALF);
+    let mut streak = RhoPersistence::default();
+    for _ in 0..usize::from(CALIBRATION_PERSISTENCE - 1) {
+        let got = streak.observe(window);
+        assert!(
+            matches!(got, RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted)),
+            "{got:?}"
+        );
+    }
+    assert_eq!(streak.observe(window), window);
+    let cleared = streak.observe(RhoEstimate::NotYetEstimable(NotEstimable::NoNoise));
+    assert!(matches!(
+        cleared,
+        RhoEstimate::NotYetEstimable(NotEstimable::NoNoise)
+    ));
+    assert_eq!(streak.streak(), 0);
+    assert!(matches!(
+        streak.observe(window),
+        RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted)
+    ));
+}
+
+#[test]
+fn the_square_root_in_the_increment_matches_the_decimal_reference() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new("python3")
+        .arg("-I")
+        .arg("-B")
+        .arg(root.join("scripts/verify/holding_refs.py"))
+        .output()
+        .expect("python3");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut rows = 0u32;
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("sqrt_drafted") {
+            continue;
+        }
+        let drafted: u8 = parts.next().unwrap().parse().unwrap();
+        assert_eq!(parts.next(), Some("raw"));
+        let want: f64 = parts.next().unwrap().parse().unwrap();
+        // Share falls from 1 to 0, so min(|v|, 1) = 1 and the increment is 1/sqrt.
+        // The bound is 2 raw units: the integer isqrt against the 60-digit root.
+        let mut g = Governor::new(None).unwrap();
+        g.step(drafted, drafted, drafted).unwrap();
+        g.step(drafted, 0, drafted).unwrap();
+        let expect = ((1u128 << 62) / (want.round() as u128)) as i64;
+        let got = g.slow().drift().0;
+        assert!(
+            (got - expect).abs() <= 2,
+            "drafted {drafted}: got {got} expect {expect}"
+        );
+        rows += 1;
+    }
+    assert_eq!(rows, 16);
 }
 
 #[test]

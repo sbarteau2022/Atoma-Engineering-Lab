@@ -13,16 +13,19 @@
 //! the target accepted, and the cap. From that:
 //!
 //! - the accepted share `kappa_k = accepted / drafted` (§3.7.8 table, row 1);
-//! - the drift `|v_k| = |kappa_k - kappa_(k-1)| / drafted`, the change of the
-//!   share taken per drafted token (§3.7.8 table, row 2; HA finding 6);
+//! - the drift increment `w · min(|kappa_k - kappa_(k-1)|, 1) / sqrt(drafted)`
+//!   (packet J-10c, Elle `holding.ts` @ `7cd7236` line 312). `w = 1` because a
+//!   step carries no precision. The square root is the integer `isqrt` of
+//!   `drafted · 2^62`, so it is Q32.31 and no platform square root is called.
+//!   J-8 divided by `drafted`; this amendment replaces that divisor;
 //! - the input `u_k = drafted / cap` (§3.7.8 table, row 3);
 //! - for each of two valves, slow ([`RHO_SLOW`]) and fast ([`RHO_FAST`]),
 //!   the tension reservoir `T_k = (1 - rho) T_(k-1) + u_k` and the drift
 //!   ledger `D_k = (1 - rho) D_(k-1) + |v_k|` (SH lines 53, 57), both inputs
 //!   clamped to 1 (SH line 207);
 //! - the loss `L = exp(rho D) - 1` (SH line 61), with `exp` from
-//!   `om_fixed::cordic::cosh_sinh` (`exp x = cosh x + sinh x`). Since
-//!   `|v| <= 1`, `rho D < 1` and `L < e - 1` for every history (SH
+//!   `om_fixed::cordic::cosh_sinh` (`exp x = cosh x + sinh x`). Since the
+//!   increment is at most 1, `rho D < 1` and `L < e - 1` for every history (SH
 //!   Proposition 1, lines 65 to 74);
 //! - the acceptance estimate, the leaky level `a_k = a_(k-1) + rho
 //!   (kappa_k - a_(k-1))` with the slow leak, the exponential smoother whose
@@ -105,6 +108,10 @@ pub const BARTLETT_FACTOR: i128 = 3;
 /// (§3.7.8): the papers give the slow valve no action, only "prices the
 /// session"; one token is the least shortening that is not keep.
 pub const SHORTEN_BY: u8 = 1;
+
+/// How many consecutive non-null windows [`RhoPersistence`] requires before
+/// a rho hat is surfaced. Elle `holding.ts` `CALIBRATION_PERSISTENCE`.
+pub const CALIBRATION_PERSISTENCE: u8 = 3;
 
 /// The longest window [`estimate_rho`] takes, in differences. Forced by
 /// `i128` headroom: the centred sums reach `n^3 * 2^64`, which must stay
@@ -373,8 +380,8 @@ impl Governor {
             (Q32_31::ZERO, Q32_31::ZERO)
         } else {
             let share = Q32_31((i64::from(accepted) << 31) / i64::from(drafted));
-            let change = match self.share {
-                Some(prev) => (share.0 - prev.0).abs() / i64::from(drafted),
+            let delta = match self.share {
+                Some(prev) => (share.0 - prev.0).abs(),
                 None => 0,
             };
             self.share = Some(share);
@@ -383,7 +390,7 @@ impl Governor {
                 Some(a) => Q32_31(a.0 + mul(RHO_SLOW, Q32_31(share.0 - a.0)).0),
             });
             let u = (i64::from(drafted) << 31) / i64::from(cap);
-            (Q32_31(u.min(ONE)), Q32_31(change.min(ONE)))
+            (Q32_31(u.min(ONE)), drift_increment(delta.min(ONE), drafted))
         };
         let fs = self.slow.factor(gap);
         let ff = self.fast.factor(gap);
@@ -480,6 +487,9 @@ pub enum NotEstimable {
     NoDrift,
     /// `sigma_w^2` does not clear `3 Var(d) / sqrt(n)` (SH line 137).
     BelowFloor,
+    /// The window is non-null, and fewer than [`CALIBRATION_PERSISTENCE`]
+    /// consecutive non-null windows have been seen. Not zero.
+    Unpersisted,
 }
 
 /// The rho readout: an estimate, or null with its reason. Null is not zero.
@@ -487,6 +497,22 @@ pub enum NotEstimable {
 pub enum RhoEstimate {
     NotYetEstimable(NotEstimable),
     Estimated(Q32_31),
+}
+
+/// `w · min(|Δκ|, 1) / sqrt(drafted)` in Q32.31. `clamped` is already
+/// `min(|Δκ|, 1)`. `w = 1`: a step reports no precision. `drafted = 0` is not
+/// a divisor. The square root is `isqrt(drafted · 2^62)`, which is
+/// `sqrt(drafted)` in Q32.31.
+fn drift_increment(clamped: i64, drafted: u8) -> Q32_31 {
+    if drafted == 0 || clamped <= 0 {
+        return Q32_31::ZERO;
+    }
+    let root = isqrt(u128::from(drafted) << 62);
+    if root == 0 {
+        return Q32_31::ZERO;
+    }
+    let raw = (u128::from(clamped as u64) << 31) / root;
+    Q32_31(raw.min(u128::from(ONE as u64)) as i64)
 }
 
 fn isqrt(n: u128) -> u128 {
@@ -558,4 +584,37 @@ pub fn estimate_rho(shares: &[Q32_31]) -> Result<RhoEstimate, HoldingRefusal> {
     let q = (sw2 << 31) / sv2;
     let q = Q32_31(q.min(i128::from(i64::MAX)) as i64);
     Ok(RhoEstimate::Estimated(kalman_gain(q)))
+}
+
+/// The streak of consecutive non-null windows. A rho hat is surfaced only
+/// after [`CALIBRATION_PERSISTENCE`] of them. A null window clears the streak.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RhoPersistence {
+    streak: u8,
+    last: Option<Q32_31>,
+}
+
+impl RhoPersistence {
+    pub fn observe(&mut self, window: RhoEstimate) -> RhoEstimate {
+        match window {
+            RhoEstimate::Estimated(value) => {
+                self.streak = self.streak.saturating_add(1);
+                self.last = Some(value);
+                if self.streak >= CALIBRATION_PERSISTENCE {
+                    RhoEstimate::Estimated(value)
+                } else {
+                    RhoEstimate::NotYetEstimable(NotEstimable::Unpersisted)
+                }
+            }
+            null => {
+                self.streak = 0;
+                self.last = None;
+                null
+            }
+        }
+    }
+
+    pub fn streak(&self) -> u8 {
+        self.streak
+    }
 }

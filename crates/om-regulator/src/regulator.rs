@@ -35,7 +35,7 @@
 //! depend on the mode.
 
 use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
-use crate::drift::{compose, Throttle, Widening};
+use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::law::Status;
 use crate::observe::{observe_spec, SpecObservation};
@@ -522,7 +522,12 @@ impl Regulator {
             ThrottleRule::StrainedBand => band,
             ThrottleRule::Proportional => proportional,
         };
-        let widening = Widening::NONE;
+        // θ is not measured, so the estimator refuses and the recorded
+        // widening stays zero (H-REGULATOR-01, packet J-10c).
+        let widening = match DriftEstimator.estimate(None, None) {
+            Ok(w) => w,
+            Err(_) => Widening::NONE,
+        };
         let used = compose(base, Throttle::from_caps(base, in_force), widening);
         ThrottleRecord {
             state,

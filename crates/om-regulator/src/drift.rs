@@ -18,25 +18,18 @@
 //! only a [`Throttle`] ([`Throttle::from_caps`]); the drift estimator
 //! produces only a [`Widening`].
 //!
-//! # The estimator is not built: `H-REGULATOR-01`
+//! # The estimator (packet J-10c): `H-REGULATOR-01` is the unmeasured θ
 //!
-//! Which sentence would determine its formula, and why none does. A1.3 gives
-//! the form of a leaky accumulator, `x <- (1 - rho) x + input`, for
-//! superposition-holding, with "rho derived from drift-to-noise"; A1.4 gives
-//! the estimator of that rho (`sigma_v^2 = -Cov(d_k, d_{k+1})`, `sigma_w^2 =
-//! Var(d_k) - 2 sigma_v^2`, a Bartlett floor, `rho* ~ sigma_w / sigma_v`) and
-//! says it has never been run on this domain; A1.5 gives only a direction.
-//! Left open by every available text: (1) the input of the drift accumulator
-//! (A1.5 names it only as "WO-E's", a work order that is in no file of the
-//! repository or of the project files); (2) its rho, which A1.3 says is
-//! derived from data that PR-REG-1 has not collected, so there is no value to
-//! start from; (3) what "drift falls" means as a threshold; (4) the map from
-//! a fall to an amount of headroom, in tokens and lanes. Any formula written
-//! here would be an invented one. So [`DriftEstimator::estimate`] refuses with
-//! the hole, the regulator records a widening of zero in every decision
-//! receipt, and the monotonicity law is proven over the type.
+//! The formula is the owner's (Elle `holding.ts` @ `7cd7236`, §3.6.2 (6)).
+//! `W` is the throttle κ just removed, and only when ρ̂ has persisted for
+//! three non-null windows and both valve losses are at most θ. Otherwise `W`
+//! is none. θ is measured by PR-SPEC-1 and is not in this crate, so a call
+//! without θ refuses under [`HoleId::Regulator01`] and the regulator records
+//! a widening of zero. The monotonicity law is proven over the type: a
+//! widening is never larger than the throttle it gives back.
 
-use om_ir::regulator::Caps;
+use crate::holding::RhoEstimate;
+use om_ir::regulator::{Caps, Q32_31};
 use om_ir::{HoleId, OmError};
 
 /// An amount removed from the caps: what kappa may do, and all it may do.
@@ -93,15 +86,45 @@ pub fn compose(base: Caps, throttle: Throttle, widening: Widening) -> Caps {
     }
 }
 
-/// The drift estimator of Amendment A1.5. Not built; see the module
-/// documentation.
+/// What [`DriftEstimator::estimate`] reads when θ has been supplied.
+/// Every field is required. A null ρ̂ is [`RhoEstimate::NotYetEstimable`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DriftReading {
+    pub rho: RhoEstimate,
+    pub slow_loss: Q32_31,
+    pub fast_loss: Q32_31,
+    pub throttle: Throttle,
+}
+
+/// The drift estimator of Amendment A1.5, with the formula of packet J-10c.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DriftEstimator;
 
 impl DriftEstimator {
-    /// Refuses with `H-REGULATOR-01`: the text that would define the
-    /// estimator is not available. Never answers a made-up widening.
-    pub fn estimate(&self) -> Result<Widening, OmError> {
-        Err(OmError::hole(HoleId::Regulator01))
+    /// `W = Throttle_κ` when ρ̂ is [`RhoEstimate::Estimated`] and both losses
+    /// are `≤ theta`. Otherwise `W` is [`Widening::NONE`]. `theta == None`
+    /// refuses under `H-REGULATOR-01` and does not invent an amount.
+    pub fn estimate(
+        &self,
+        theta: Option<Q32_31>,
+        reading: Option<DriftReading>,
+    ) -> Result<Widening, OmError> {
+        let Some(theta) = theta else {
+            return Err(OmError::hole(HoleId::Regulator01));
+        };
+        let Some(reading) = reading else {
+            return Ok(Widening::NONE);
+        };
+        if !matches!(reading.rho, RhoEstimate::Estimated(_)) {
+            return Ok(Widening::NONE);
+        }
+        if reading.slow_loss.0 <= theta.0 && reading.fast_loss.0 <= theta.0 {
+            Ok(Widening {
+                draft: reading.throttle.draft,
+                lanes: reading.throttle.lanes,
+            })
+        } else {
+            Ok(Widening::NONE)
+        }
     }
 }
