@@ -1,6 +1,13 @@
 //! Tool calls: the identity of a tool, the transport an edge crate supplies,
 //! and the sealed executor built on it.
 //!
+//! Provenance: written in this repository (the harness second batch,
+//! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the capability
+//! audit `evidence/intake/harness/AUDIT-capability-registry.txt` of record
+//! IR-C-HAR-01
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`); no code of the source is carried.
+//!
 //! # Tool identity
 //!
 //! A [`ToolId`] is two digests. `name` is SHA-256 of [`TOOL_NAME_SCHEME`], one

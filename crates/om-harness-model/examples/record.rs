@@ -1,6 +1,11 @@
 //! The recorder: runs the agent loop against a real OpenAI-compatible
 //! endpoint and writes down everything that happened.
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! ```text
 //! om-loop-record --endpoint http://HOST:PORT --model NAME --out DIR
 //!                (--token-ceiling N | --tokens-unlimited)

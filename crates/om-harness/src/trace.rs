@@ -1,5 +1,8 @@
 //! The trace file of one agent run, and the three ordinary loop detectors.
 //!
+//! Provenance: written in this repository (packet P7-02, ONE_MIND.md §8.4.3).
+//! No source file is carried.
+//!
 //! One file per run of [`crate::agent::run_loop`]. It is append-only and
 //! chained the way a receipt log is: each step's digest is SHA-256 of its
 //! canonical bytes, the first step's `prev` is all zero, and each later

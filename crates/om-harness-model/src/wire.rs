@@ -1,6 +1,11 @@
 //! The wire form of the OpenAI-compatible `/v1/chat/completions` call, with
 //! strict hand-written JSON (the reader and writer of `om-harness-mcp`).
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! This module is the one place in the harness where a model's bytes become a
 //! typed reply (contract C23 a: strict JSON only at the edge; C20 a to C22 a:
 //! native typed tool calls only, never a regex over text).

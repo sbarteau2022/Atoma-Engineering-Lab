@@ -1,5 +1,10 @@
 //! The model edge of the harness: the one real [`om_harness::ModelPort`].
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! `om-ir` and `om-harness` have no JSON and no network in them. This crate
 //! is where an OpenAI-compatible `/v1/chat/completions` endpoint's bytes
 //! become a typed [`om_ir::harness_loop::ModelReply`] (or a typed failure),

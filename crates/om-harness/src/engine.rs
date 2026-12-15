@@ -1,5 +1,12 @@
 //! The fail-closed engine.
 //!
+//! Provenance: written in this repository (packet P5-05, ONE_MIND.md §3.6).
+//! The research-grade harness
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`, record IR-C-HAR-01, audit
+//! `evidence/intake/harness/AUDIT.txt`) met neither G-HAR-1 nor G-HAR-2, and
+//! no code of it is carried.
+//!
 //! [`Engine::run`] walks a plan's packets in order. A packet runs only if
 //! every dependency has a Pass receipt in the log being built. Every packet
 //! appears in the report exactly once.

@@ -1,6 +1,12 @@
 //! The process edge of the harness: an MCP stdio transport for
 //! [`om_harness::ToolExecutor`].
 //!
+//! Provenance: written in this repository (the harness second batch,
+//! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
+//! `evidence/intake/harness/AUDIT-mcp-client.txt` of record IR-C-HAR-01
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`); no code of the source is carried.
+//!
 //! `om-harness` has no JSON and no protocol in it. This crate is the one
 //! place a tool server's bytes become a typed answer, and it keeps the
 //! harness's rule that the engine, not the other side, decides what a result

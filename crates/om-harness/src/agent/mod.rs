@@ -2,6 +2,12 @@
 //! contract `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`; hole
 //! H-HARNESS-01, the half that says no executor was attached to the engine).
 //!
+//! Provenance: written in this repository (the agent loop, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03, a read of
+//! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
+//! carried as a contract; no code of that loop is carried.
+//!
 //! - [`run_loop`] is the state machine ([`run`]); [`replay_loop`] is the same
 //!   machine over recorded ports ([`replay`]).
 //! - [`ModelPort`], [`ToolPort`] and [`RunControl`] are what the loop is handed

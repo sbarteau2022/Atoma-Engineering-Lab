@@ -1,5 +1,10 @@
 //! A protocol conformance peer for the HTTP client of this crate.
 //!
+//! Provenance: written in this repository (the model edge, 2026-12-13,
+//! ONE_MIND.md §3.6 and the §11 log), against the contract
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
+//! file is carried.
+//!
 //! This is **not a model and it never answers as one**. It is a small real
 //! server process that speaks (or misspeaks) HTTP/1.1 and the shape of an
 //! OpenAI-compatible chat completion, so the client's framing, timeouts,

@@ -1,6 +1,12 @@
 //! JSON-RPC 2.0 messages for the MCP stdio transport: building requests with
 //! an escaping writer, and classifying what the server sent.
 //!
+//! Provenance: written in this repository (the harness second batch,
+//! 2026-12-13, ONE_MIND.md §3.6 and the §11 log). It answers the audit
+//! `evidence/intake/harness/AUDIT-mcp-client.txt` of record IR-C-HAR-01
+//! (`sbarteau2022/MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack`
+//! at `3a2ceca9f1`); no code of the source is carried.
+//!
 //! Requests are built here from typed parts. A string goes through
 //! [`json::write_string`]; an integer is formatted from an `i64`; the only
 //! caller-supplied bytes that are copied into a request are the tool-call
