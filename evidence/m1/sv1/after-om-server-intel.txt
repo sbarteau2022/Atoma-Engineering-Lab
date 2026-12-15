@@ -1,0 +1,64 @@
+$ cargo run --release -p om-server -- intel
+commit 0075b07752450bd3d9e6654ebaa34c9553e162cb492c358be7da5fe05758d0d3
+2026-12-15T21:25:08Z
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-v3-m1/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-v3-m1/crates/om-core)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-v3-m1/crates/om-discover)
+   Compiling om-drive v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-v3-m1/crates/om-drive)
+   Compiling om-server v0.1.0 (/Users/alexbutkovich/Atoma Engineering Lab Unified Repo/ael-v3-m1/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 16.11s
+     Running `target/release/om-server intel`
+AtomaIntelligence (ONE_MIND.md section 3.4.4)
+
+machine, as the probe read it
+  os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+  substrate_class="macos/arm64" [AI-S1 probed]
+
+accelerator
+  kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+  no rule reads this record yet: no registered kernel set runs on the device (H-KERNEL-01)
+
+kernel sets in this build
+  reference-oracle  class=oracle backend=reference storage=f32 parity=[linux/x86_64 R-001, macos/arm64 R-003] usable_here=yes (ledger row R-003)
+  no throughput kernel set is registered, so a serving activation answers: hole H-KERNEL-01: specified in ONE_MIND.md section 3.4.4, not built
+
+threads
+  edge_threads=6 [AI-T1 designed] (what `--edge-threads auto` applies)
+  engine_threads=1 planner_threads=1 (cores left free for them; no engine is linked: H-ENGINE-01)
+
+not resolved yet, and the hole behind each
+  device memory budget (the operator states it): hole H-ACCEL-01: specified in ONE_MIND.md section 3.4.4, not built
+  model facts from a checkpoint: hole H-DISCOVER-01: specified in ONE_MIND.md section 3.4.4, not built
+  measured working reserve: hole H-CALIB-01: specified in ONE_MIND.md section 3.4.4, not built
+  The memory rules (AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3, AI-V1) need those
+  three inputs. They are exercised on real architectures in crates/om-intel/tests.
+
+rules
+  AI-S1  The substrate class is the operating system and CPU architecture the probe read; kernel certification is keyed by it.
+  AI-S2  The certification key is (backend, arch id): the accelerator's own architecture string for a device backend, cpu:<os>-<isa> for the reference oracle (its float output differs by platform, so the operating system stays in its key); a key with no parity receipt is refused naming it, and a device that reports no arch id gives no key.
+  AI-A1  The attention style is the set of mixers the layers use (global attention, sliding attention, gated-delta, Mamba2) and whether any feed-forward is a sparse MoE.
+  AI-K1  A kernel set is eligible when its backend is compiled in, it accepts every layer and feed-forward kind in the model, every attention layer states its query heads, attention scale and position scheme, and it holds a parity receipt for this substrate class.
+  AI-K2  Verifying may use the oracle. Serving needs a throughput-class set; with none eligible the answer is hole H-KERNEL-01, never the oracle.
+  AI-K3  K/V pages and state are stored in the chosen set's element type; a difference from the model's own type, or a model that states no type, is stated in the plan.
+  AI-T1  Edge worker threads = logical cores - 2 (one core for the engine's single worker thread, one for the planner thread), at least 1.
+  AI-M1  Page bytes = page_tokens x sum over page-owning attention layers of 2 x kv_heads x head_dim x element bytes.
+  AI-M2  Snapshot bytes = sum of recurrent-state elements x element bytes.
+  AI-M3  Usable bytes = device budget - weights (serving only) - working reserve; a model whose fixed costs reach the budget is refused.
+  AI-M4  One running sequence costs ceil(context / page_tokens) pages plus two snapshots when the model has recurrent layers; max_running is how many fit, or the operator's lower number.
+  AI-P1  page_tokens = 16, the source's addressing contract (open question Q9).
+  AI-P2  page_count = every usable byte not held by snapshots, in whole pages; pages beyond the running sequences' need are the prefix cache.
+  AI-P3  snapshot_count = 0 with no recurrent layer, else 2 per running sequence: the plan validator forbids a step's output snapshot from aliasing any input.
+  AI-P4  max_in_flight = 1: the driver keeps one plan in flight until PR-SCHED-1 is decided.
+  AI-P5  host_page_count = 0: the spill tier is not in this repository (Phase 3).
+  AI-Q1  max_seqs_per_step = min(max_running, 256), the plan limit.
+  AI-Q2  token_budget = prefill_chunk = 512, the values of the source's real-model drivers.
+  AI-Q3  prefix_cache = on, as in the source's real-model drivers.
+  AI-V1  Logits buffer = max_seqs_per_step x vocab_size x 4 bytes (float32 logits per sequence in the ABI); the working reserve may not be smaller.
+  AI-X1  The tokenizer class is the model type and every normalizer and pre-tokenizer step the checkpoint's own files state; a step the transducer's compiler lacks is refused with H-TOKENIZER-01 naming it.
+  AI-X2  The transducer program is compiled once per vocabulary; its identity is SHA-256 over the scheme name, the compiler version and the vocabulary digest.
+
+accelerator architecture [AI-S2]
+  kind=metal arch_id=applegpu_g13g families=[apple7=yes apple8=no apple9=no apple10=no metal3=yes metal4=yes] features=[simdgroup_matrix=yes bf16=yes tensor_ops=yes] [probed]
+certification keys
+  reference@cpu:macos-arm64  reference-oracle  receipt R-003
+exit status: 0
