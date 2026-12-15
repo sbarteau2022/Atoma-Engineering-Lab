@@ -1,0 +1,48 @@
+Provenance: audit of the Optimus journal, read-only source elle-worker @ 58b1ee9
+(src/journal.ts, src/kappa-dynamics.ts, src/kappa-memory/{kappa,validate}.ts) and its
+panel Elle @ 7cd7236 (src/components/OptimusPanel.tsx). Owner request 2026-12-15:
+"the optimus journal in the elle repo , you should audit that". Tests not run here
+(no node_modules in the cloud clone; offline).
+
+WHAT IT IS
+Per journal entry: kappa from text (KAPPA_DEF "lex2"), then over the thread's same-def
+series with dt = 1 step: reserve = running sum, velocity/accel/jerk = 1st/2nd/3rd
+finite differences (null when too few points). Stored in D1 optimus_entries with
+anchor_distance (embedding cosine to thread anchor). Off-record entries never embedded.
+
+SOUND (carry)
+S1 dt = 1 step, no wall clock (kappa-dynamics.ts header): matches the regulator's
+   step-indexed clock and Drive 1EMzEExstfgMlNNPLpIdQIrLOKe5Hf4-w8P7nmRY5w-w.
+S2 null != 0 for derivatives with too few points: same discipline as our fail-closed refusals.
+S3 Series filtered by kappa_def before differencing: no velocity fabricated across a
+   definition change. Our analogue: CONV_DEF / policy digest binds the estimator.
+S4 KAPPA_VALIDATED gate with a preregistered ROC-AUC KILL/BUILD runner (validate.ts),
+   and the seam returns an explicit inert 0 until BUILD.
+
+FINDINGS
+F1 kappa "lex2" is a lexical heuristic (hedge/grounded regex counts, connectives,
+   word length, trigram repetition, tanh), not the paper's kappa (cross-modal sync of a
+   substrate signal with its expectation, Drive 1zSt5jyOmRGUgo39ddEQe7zOfA1JK0VnN).
+   The file says so itself: STUB, NOT validated. Its coefficients (0.3, 0.15, 0.1,
+   1.2, 4.6, 16, 0.35) are unfit constants. Nothing in the lab may use lex2 as kappa.
+F2 Header comment (journal.ts lines 7-9) says reserve is a trapezoidal integral and
+   velocity is dkappa/dt; code is dt = 1 plain sum and first difference. Stale doc.
+F3 Empty text returns kappa 0.5, a fabricated neutral value, not null. Breaks S2's rule.
+F4 Reserve is an unbounded raw sum: it grows with entry count, so two threads of
+   different lengths are not comparable. The lab's form is the leaky integrator
+   (acceptance estimate = rho x reserve, ONE_MIND 3.6.2), bounded and comparable.
+F5 Accel and jerk are raw 2nd/3rd differences of a noisy bounded estimate: noise
+   variance grows 6x and 20x over kappa's. No smoothing, no noise floor; any reading
+   of jerk is noise unless shown otherwise.
+F6 Silent failure paths: Vectorize upsert failure -> vectorize_id null; anchor_distance
+   failure -> null; prior-row query failure -> empty series (catch to []), which
+   silently resets reserve and derivatives to a fresh thread. Last one corrupts the
+   phase record without an error.
+F7 Ordering by kappa_ts = write time; two writes in one millisecond have no tie rule.
+
+WHAT THE LAB TAKES
+The step clock (S1), null discipline (S2), definition binding (S3) and the
+KILL/BUILD gate pattern (S4). Not lex2 (F1), not the raw reserve (F4), not the
+higher differences (F5). In the lab, kappa (paper sense) = holding accepted share per
+step; reserve = J-8 leaky estimator; velocity's leaky absolute sum = drift ledger
+(ONE_MIND 3.6.2). No code copied.
