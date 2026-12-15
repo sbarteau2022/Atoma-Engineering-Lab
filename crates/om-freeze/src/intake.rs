@@ -1,13 +1,25 @@
-//! `check intake parity`: gates G-INTAKE and G-PARITY (packet H-4, ONE_MIND.md §8.4.5).
+//! `check intake parity`: gates G-INTAKE and G-PARITY (packets H-4 and K-4,
+//! ONE_MIND.md §8.4.5, §8.4.6).
 //!
-//! G-INTAKE (§5.1 narrowed by the packet): every intake row of §4 names a
-//! manifest that exists and whose hashes match the files.
+//! The check walks every intake row of §4.6, one record per row, and fails
+//! naming the record:
 //!
-//! G-PARITY (§5.1): every parity claim names a receipt that exists.
+//! - G-INTAKE: the row names a `sandbox/<name>/` directory; the directory
+//!   exists; it holds a `MANIFEST.sha256`; every entry of the manifest names
+//!   a file that exists with that SHA-256. A `MANIFEST.sha256` on disk that
+//!   no row names is an orphan.
+//! - G-PARITY: a row that claims parity (it names a receipt under
+//!   `evidence/intake/<name>/parity/` or a parity script such as
+//!   `run_parity.sh`) names a receipt that exists and a harness that exists:
+//!   a path under `sandbox/<name>/harness` or `sandbox/<name>/parity`, or the
+//!   parity script, found in the tree.
 //!
-//! Provenance: §4.6 is the intake table; each row's I1 cell names a
-//! `sandbox/<record>/MANIFEST.sha256`, and each closed I8 cell names a
-//! parity receipt under `evidence/intake/<record>/parity/`. The manifest
+//! Rows are read by content, not by column: some rows of §4.6 do not line up
+//! with the header, so a stage is never taken from its column number.
+//!
+//! Provenance: written in this repository (packets H-4 and K-4). §4.6 is the
+//! intake table and §3.3 names `sandbox/<record>/harness/` and `parity/` as
+//! the harness homes. The manifest
 //! format is the one `sha256sum --check` reads: optional `#` comment lines,
 //! then one entry per line as `<64 hex>  <path>` with the path taken
 //! relative to the manifest's own directory. This checker computes SHA-256
@@ -31,12 +43,21 @@ pub const MANIFEST_SUFFIX: &str = "/MANIFEST.sha256";
 /// A reason the gate fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    /// A `sandbox/<record>/MANIFEST.sha256` named in §4 does not exist on disk.
-    MissingManifest { path: PathBuf },
+    /// A row of §4.6 names no `sandbox/<name>/` directory at all.
+    NoSandboxNamed { record: String },
+    /// A row names a sandbox directory that is not on disk.
+    MissingSandboxDir { record: String, dir: String },
+    /// A row's sandbox directory has no `MANIFEST.sha256`.
+    MissingManifest { record: String, path: PathBuf },
     /// A manifest line could not be parsed.
-    MalformedManifestLine { manifest: PathBuf, line: usize },
+    MalformedManifestLine {
+        record: String,
+        manifest: PathBuf,
+        line: usize,
+    },
     /// A file listed in a manifest does not exist on disk.
     MissingManifestedFile {
+        record: String,
         manifest: PathBuf,
         line: usize,
         file: PathBuf,
@@ -44,115 +65,296 @@ pub enum Finding {
     /// A file listed in a manifest does exist, but its SHA-256 differs from
     /// the one the manifest records.
     ManifestDigestMismatch {
+        record: String,
         manifest: PathBuf,
         line: usize,
         file: PathBuf,
         expected: String,
         actual: String,
     },
-    /// A parity artifact path named in §4 does not exist on disk.
-    MissingParityArtifact { path: PathBuf },
-    /// A `sandbox/<record>/MANIFEST.sha256` exists on disk but is not named
-    /// in §4. The sandbox is orphaned.
+    /// A parity receipt named by a row does not exist on disk.
+    MissingParityArtifact { record: String, path: PathBuf },
+    /// A row claims parity and names no harness.
+    ParityWithoutHarness { record: String, artifact: String },
+    /// A row names a harness that does not exist.
+    MissingHarness { record: String, path: String },
+    /// A `sandbox/<record>/MANIFEST.sha256` exists on disk but no row of
+    /// §4.6 names it. The sandbox is orphaned.
     OrphanManifest { path: PathBuf },
 }
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Finding::MissingManifest { path } => {
-                write!(f, "{}: manifest named in §4 does not exist", path.display())
-            }
-            Finding::MalformedManifestLine { manifest, line } => {
-                write!(
-                    f,
-                    "{}:{line}: manifest line is not `<sha256>  <path>`",
-                    manifest.display()
-                )
-            }
+            Finding::NoSandboxNamed { record } => write!(
+                f,
+                "row {record}: names no sandbox/<record>/ directory, so there is no copy and no MANIFEST.sha256 to verify (G-INTAKE, §4.6)"
+            ),
+            Finding::MissingSandboxDir { record, dir } => write!(
+                f,
+                "row {record}: names `{dir}` and the directory does not exist (G-INTAKE, §4.6)"
+            ),
+            Finding::MissingManifest { record, path } => write!(
+                f,
+                "row {record}: `{}` does not exist (G-INTAKE, §4.6)",
+                path.display()
+            ),
+            Finding::MalformedManifestLine {
+                record,
+                manifest,
+                line,
+            } => write!(
+                f,
+                "row {record}: {}:{line}: manifest line is not `<sha256>  <path>` (G-INTAKE)",
+                manifest.display()
+            ),
             Finding::MissingManifestedFile {
+                record,
                 manifest,
                 line,
                 file,
-            } => {
-                write!(
-                    f,
-                    "{}:{line}: `{}` does not exist",
-                    manifest.display(),
-                    file.display()
-                )
-            }
+            } => write!(
+                f,
+                "row {record}: {}:{line}: `{}` does not exist (G-INTAKE)",
+                manifest.display(),
+                file.display()
+            ),
             Finding::ManifestDigestMismatch {
+                record,
                 manifest,
                 line,
                 file,
                 expected,
                 actual,
-            } => {
-                write!(
-                    f,
-                    "{}:{line}: `{}` SHA-256 is {actual}, manifest says {expected}",
-                    manifest.display(),
-                    file.display()
-                )
-            }
-            Finding::MissingParityArtifact { path } => {
-                write!(
-                    f,
-                    "{}: parity artifact named in §4 does not exist",
-                    path.display()
-                )
-            }
-            Finding::OrphanManifest { path } => {
-                write!(f, "{}: manifest on disk not named in §4", path.display())
-            }
+            } => write!(
+                f,
+                "row {record}: {}:{line}: `{}` SHA-256 is {actual}, manifest says {expected} (G-INTAKE)",
+                manifest.display(),
+                file.display()
+            ),
+            Finding::MissingParityArtifact { record, path } => write!(
+                f,
+                "row {record}: parity artifact `{}` named in §4.6 does not exist (G-PARITY)",
+                path.display()
+            ),
+            Finding::ParityWithoutHarness { record, artifact } => write!(
+                f,
+                "row {record}: claims parity (names `{artifact}`) and names no harness: a path under sandbox/<record>/harness or sandbox/<record>/parity, or the parity script (G-PARITY, §3.3)"
+            ),
+            Finding::MissingHarness { record, path } => write!(
+                f,
+                "row {record}: names harness `{path}` and it does not exist (G-PARITY)"
+            ),
+            Finding::OrphanManifest { path } => write!(
+                f,
+                "{}: manifest on disk and no row of §4.6 names it (G-INTAKE)",
+                path.display()
+            ),
         }
     }
 }
 
-/// Run the scan on the workspace root; reads `ONE_MIND.md` for §4 references.
+/// One intake row of §4.6: the record id (first cell) and the whole line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub record: String,
+    pub text: String,
+}
+
+/// Run the scan on the workspace root; reads `ONE_MIND.md` for §4.6.
 pub fn check_intake_parity(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join("ONE_MIND.md");
     let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
     check_intake_parity_with_doc(root, &doc)
 }
 
-/// Run the scan with an explicit §4 document body. Exposed for tests.
-pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+/// The rows of the table under `### 4.6 ` inside §4.
+pub fn read_rows(doc: &str) -> Result<Vec<Row>, String> {
     let section_4 = extract_section_4(doc)?;
-    let named_manifests = find_manifest_references(&section_4);
-    let named_parity = find_parity_references(&section_4);
-
-    let mut findings: Vec<Finding> = Vec::new();
-
-    // G-INTAKE: every named manifest must exist, and its entries must match.
-    for rel in &named_manifests {
-        let abs = root.join(rel);
-        if !abs.exists() {
-            findings.push(Finding::MissingManifest {
-                path: PathBuf::from(rel),
-            });
+    let mut lines = section_4.lines();
+    if !lines.by_ref().any(|l| l.starts_with("### 4.6 ")) {
+        return Err("§4.6 (`### 4.6 `) not found inside §4".into());
+    }
+    let mut rows = Vec::new();
+    for line in lines {
+        if line.starts_with("## ") || line.starts_with("### ") {
+            break;
+        }
+        if !line.starts_with('|') {
             continue;
         }
-        verify_manifest(root, rel, &abs, &mut findings)?;
+        let first = line.split('|').nth(1).unwrap_or("").trim().to_string();
+        if first == "Record" || first.chars().all(|c| c == '-' || c == ':' || c == ' ') {
+            continue;
+        }
+        rows.push(Row {
+            record: first.trim_matches('`').to_string(),
+            text: line.to_string(),
+        });
     }
+    if rows.is_empty() {
+        return Err("§4.6 has no intake row".into());
+    }
+    Ok(rows)
+}
 
-    // Orphan check: every `sandbox/*/MANIFEST.sha256` on disk must be named
-    // in §4.
-    let on_disk = list_disk_manifests(root)?;
-    for rel in &on_disk {
-        if !named_manifests.iter().any(|n| n == rel) {
-            findings.push(Finding::OrphanManifest {
-                path: PathBuf::from(rel),
+/// The first path component after `sandbox/` of every token in `text`.
+fn sandbox_dirs(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tok in extract_path_tokens(text, SANDBOX_PREFIX) {
+        let name = tok[SANDBOX_PREFIX.len()..].split('/').next().unwrap_or("");
+        if name.is_empty() || name.contains(['<', '>', '*']) {
+            continue;
+        }
+        let dir = format!("sandbox/{name}");
+        if !out.contains(&dir) {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// Harness tokens of a row: a path under `sandbox/<name>/harness` or
+/// `sandbox/<name>/parity`, or a script whose file name holds `parity`.
+fn harness_tokens(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tok in row_tokens(text) {
+        let mut parts = tok.split('/');
+        let is_sandbox_harness = parts.next() == Some("sandbox")
+            && parts.next().is_some()
+            && matches!(parts.next(), Some("harness" | "parity"));
+        if (is_sandbox_harness || is_parity_script(&tok)) && !out.contains(&tok) {
+            out.push(tok);
+        }
+    }
+    out
+}
+
+fn is_parity_script(token: &str) -> bool {
+    let name = token.rsplit('/').next().unwrap_or("");
+    name.contains("parity") && [".sh", ".py", ".rs"].iter().any(|e| name.ends_with(e))
+}
+
+/// Whitespace, backtick and punctuation separated tokens of a row.
+fn row_tokens(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '`' | ',' | ';' | '(' | ')' | '|'))
+        .map(|w| w.trim_matches(|c: char| matches!(c, '.' | ':' | '\'' | '"')))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A parity script named without its directory, found by file name under
+/// the code directories of the tree.
+fn find_script(root: &Path, name: &str) -> bool {
+    let mut stack: Vec<PathBuf> = ["native", "scripts", "crates", "sandbox"]
+        .iter()
+        .map(|d| root.join(d))
+        .filter(|d| d.is_dir())
+        .collect();
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                let n = entry.file_name();
+                if n != "target" && n != ".git" {
+                    stack.push(path);
+                }
+            } else if entry.file_name().to_str() == Some(name) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Run the scan with an explicit document body. Exposed for tests.
+pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+    let rows = read_rows(doc)?;
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut named_manifests: Vec<String> = Vec::new();
+    let mut verified: Vec<String> = Vec::new();
+
+    for row in &rows {
+        let record = row.record.clone();
+
+        // G-INTAKE: the row's sandbox directory, its manifest, its hashes.
+        let dirs = sandbox_dirs(&row.text);
+        if dirs.is_empty() {
+            findings.push(Finding::NoSandboxNamed {
+                record: record.clone(),
             });
+        }
+        for dir in dirs {
+            let manifest_rel = format!("{dir}{MANIFEST_SUFFIX}");
+            if !named_manifests.contains(&manifest_rel) {
+                named_manifests.push(manifest_rel.clone());
+            }
+            if !root.join(&dir).is_dir() {
+                findings.push(Finding::MissingSandboxDir {
+                    record: record.clone(),
+                    dir,
+                });
+                continue;
+            }
+            let abs = root.join(&manifest_rel);
+            if !abs.is_file() {
+                findings.push(Finding::MissingManifest {
+                    record: record.clone(),
+                    path: PathBuf::from(manifest_rel),
+                });
+                continue;
+            }
+            if verified.contains(&manifest_rel) {
+                continue;
+            }
+            verified.push(manifest_rel.clone());
+            verify_manifest(root, &record, &manifest_rel, &abs, &mut findings)?;
+        }
+
+        // G-PARITY: receipts, and a harness for a row that claims parity.
+        let receipts = find_parity_references(&row.text);
+        for rel in &receipts {
+            if !root.join(rel).exists() {
+                findings.push(Finding::MissingParityArtifact {
+                    record: record.clone(),
+                    path: PathBuf::from(rel),
+                });
+            }
+        }
+        let harness = harness_tokens(&row.text);
+        let claim = receipts
+            .first()
+            .cloned()
+            .or_else(|| harness.iter().find(|h| is_parity_script(h)).cloned());
+        if let Some(artifact) = claim {
+            for h in &harness {
+                let exists = if h.contains('/') {
+                    root.join(h).exists()
+                } else {
+                    find_script(root, h)
+                };
+                if !exists {
+                    findings.push(Finding::MissingHarness {
+                        record: record.clone(),
+                        path: h.clone(),
+                    });
+                }
+            }
+            if harness.is_empty() {
+                findings.push(Finding::ParityWithoutHarness { record, artifact });
+            }
         }
     }
 
-    // G-PARITY: every named parity artifact must exist.
-    for rel in &named_parity {
-        let abs = root.join(rel);
-        if !abs.exists() {
-            findings.push(Finding::MissingParityArtifact {
+    // A manifest on disk that no row names.
+    for rel in list_disk_manifests(root)? {
+        if !named_manifests.contains(&rel) {
+            findings.push(Finding::OrphanManifest {
                 path: PathBuf::from(rel),
             });
         }
@@ -162,14 +364,34 @@ pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Findin
     Ok(findings)
 }
 
-fn key(f: &Finding) -> (PathBuf, usize) {
+fn key(f: &Finding) -> (u8, String, PathBuf, usize) {
     match f {
-        Finding::MissingManifest { path } => (path.clone(), 0),
-        Finding::MalformedManifestLine { manifest, line } => (manifest.clone(), *line),
-        Finding::MissingManifestedFile { manifest, line, .. } => (manifest.clone(), *line),
-        Finding::ManifestDigestMismatch { manifest, line, .. } => (manifest.clone(), *line),
-        Finding::MissingParityArtifact { path } => (path.clone(), 0),
-        Finding::OrphanManifest { path } => (path.clone(), 0),
+        Finding::NoSandboxNamed { record } => (0, record.clone(), PathBuf::new(), 0),
+        Finding::MissingSandboxDir { record, dir } => (1, record.clone(), PathBuf::from(dir), 0),
+        Finding::MissingManifest { record, path } => (2, record.clone(), path.clone(), 0),
+        Finding::MalformedManifestLine {
+            record,
+            manifest,
+            line,
+        } => (3, record.clone(), manifest.clone(), *line),
+        Finding::MissingManifestedFile {
+            record,
+            manifest,
+            line,
+            ..
+        } => (4, record.clone(), manifest.clone(), *line),
+        Finding::ManifestDigestMismatch {
+            record,
+            manifest,
+            line,
+            ..
+        } => (5, record.clone(), manifest.clone(), *line),
+        Finding::MissingParityArtifact { record, path } => (6, record.clone(), path.clone(), 0),
+        Finding::ParityWithoutHarness { record, artifact } => {
+            (7, record.clone(), PathBuf::from(artifact), 0)
+        }
+        Finding::MissingHarness { record, path } => (8, record.clone(), PathBuf::from(path), 0),
+        Finding::OrphanManifest { path } => (9, String::new(), path.clone(), 0),
     }
 }
 
@@ -255,6 +477,7 @@ fn list_disk_manifests(root: &Path) -> Result<Vec<String>, String> {
 /// verify every entry.
 fn verify_manifest(
     root: &Path,
+    record: &str,
     rel: &str,
     abs: &Path,
     out: &mut Vec<Finding>,
@@ -274,6 +497,7 @@ fn verify_manifest(
         // tolerates one or two; be strict on two but accept one.
         let Some((hash_part, path_part)) = split_hash_and_path(line) else {
             out.push(Finding::MalformedManifestLine {
+                record: record.to_string(),
                 manifest: PathBuf::from(rel),
                 line: line_no,
             });
@@ -281,6 +505,7 @@ fn verify_manifest(
         };
         if hash_part.len() != 64 || !hash_part.chars().all(|c| c.is_ascii_hexdigit()) {
             out.push(Finding::MalformedManifestLine {
+                record: record.to_string(),
                 manifest: PathBuf::from(rel),
                 line: line_no,
             });
@@ -292,6 +517,7 @@ fn verify_manifest(
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 out.push(Finding::MissingManifestedFile {
+                    record: record.to_string(),
                     manifest: PathBuf::from(rel),
                     line: line_no,
                     file: file_rel.clone(),
@@ -304,6 +530,7 @@ fn verify_manifest(
         let expected = hash_part.to_lowercase();
         if actual != expected {
             out.push(Finding::ManifestDigestMismatch {
+                record: record.to_string(),
                 manifest: PathBuf::from(rel),
                 line: line_no,
                 file: file_rel,
