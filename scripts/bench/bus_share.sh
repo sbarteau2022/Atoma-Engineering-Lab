@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Provenance: written in this repository for packet K-11, first step (ONE_MIND.md 8.4.7), 2026-12-15.
+# How much of the memory bus one decode step uses: the memory controller's byte counters, sampled
+# beside known traffic, an idle wait, this repository's MLX executor and mlx-lm, in one gated sitting.
+# It decides nothing and is not the timing of PR-PLACE-1. Consumer: ONE_MIND 8.4.7 (K-11).
+# Usage: scripts/bench/bus_share.sh <out dir>
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+OUT="${1:?usage: bus_share.sh <out dir>}"
+[ ! -e "$OUT/bus.log" ] || { echo "refused: $OUT already holds a sitting" >&2; exit 2; }
+mkdir -p "$OUT"
+PY="$HOME/baselines/mlx-lm/bin/python"
+P=sandbox/mlx-executor/parity
+IDS=evidence/m1/paged-sdpa/token_ids_32784.u32
+PROMPT=1024 NEW=256 ROUNDS=3
+export OM_MLX_ROOT="${OM_MLX_ROOT:-$HOME/baselines/mlx-lm/lib/python3.12/site-packages/mlx}" HF_HUB_OFFLINE=1
+(cd $P && cargo build --offline --release)
+METER="${TMPDIR:-/tmp}/bus_meter"
+clang++ -std=c++20 -O2 -Wall -Wextra -Werror -fobjc-arc scripts/bench/bus_meter.mm -framework Metal \
+    -framework Foundation -o "$METER"
+state() {
+    echo "=== $1 ==="; date -u +%Y-%m-%dT%H:%M:%SZ; sw_vers; uname -a; echo "commit=$(git rev-parse HEAD)"
+    shasum -a 256 scripts/bench/bus_meter.mm scripts/bench/bus_share.sh scripts/bench/bus_share_mlxlm.py $P/src/decode_loop.rs
+    "$PY" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__)'
+    sysctl vm.loadavg vm.swapusage hw.memsize; pmset -g batt; pmset -g therm
+}
+scripts/bench/m1_gate.sh "$OUT/gate.txt" 60 || { echo "refused: the gate never passed, see $OUT/gate.txt" >&2; exit 1; }
+state BEFORE > "$OUT/env.txt"
+"$METER" sample 20 > "$OUT/bus.log" &
+SAMPLER=$!
+trap 'kill $SAMPLER 2> /dev/null || true' EXIT
+now() { "$PY" -I -c 'import time; print(time.clock_gettime_ns(time.CLOCK_UPTIME_RAW))'; }
+run() { echo "arm $1"; shift; "$@"; kill -0 $SAMPLER || { echo "the meter stopped" >&2; exit 1; }; }
+{
+    run known "$METER" known 4
+    for r in $(seq $ROUNDS); do
+        sleep 2; T=$(now); sleep 4; echo "arm idle"; echo "idle $T $(now)"
+        for q in 8 4; do
+            case $q in
+                8) D=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 ;;
+                4) D=b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 ;;
+            esac
+            M="$HOME/models/Qwen3.5-0.8B-${q}bit"
+            run "ours-gather-${q}bit" $P/target/release/sandbox-mlx-executor-parity decode "$M" $D $IDS $PROMPT $NEW gather-sdpa - vision_tower.
+            run "ours-paged-${q}bit" $P/target/release/sandbox-mlx-executor-parity decode "$M" $D $IDS $PROMPT $NEW paged-decode - vision_tower.
+            run "mlx-lm-${q}bit" "$PY" -I -B scripts/bench/bus_share_mlxlm.py "$M" $IDS $PROMPT $NEW
+        done
+    done
+} > "$OUT/runs.log"
+kill $SAMPLER; trap - EXIT
+state AFTER >> "$OUT/env.txt"
+RC=0; pmset -g therm | scripts/bench/therm_gate.sh || RC=$?
+[ "$RC" -eq 0 ] || { echo "VOID: therm_gate exit $RC after the sitting" | tee "$OUT/VOID.txt" >&2; exit 1; }
+python3 scripts/bench/bus_share.py "$OUT" > "$OUT/summary.txt"
+cat "$OUT/summary.txt"

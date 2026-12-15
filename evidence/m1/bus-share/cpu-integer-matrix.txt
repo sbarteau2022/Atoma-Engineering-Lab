@@ -1,0 +1,5 @@
+2026-12-15T23:10:24Z
+hw.optional.arm.FEAT_DotProd: 1
+hw.optional.arm.FEAT_I8MM: 0
+hw.optional.arm.FEAT_BF16: 0
+hw.optional.arm.FEAT_SME: 0
