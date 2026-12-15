@@ -19,6 +19,7 @@
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
+#include <array>
 #include <vector>
 
 namespace rt {
@@ -58,6 +59,11 @@ public:
     void read_raw(rt_page_ref page, void* out, uint64_t bytes) const;
     void write_raw(rt_page_ref page, const void* in, uint64_t bytes);
 
+    // Packet SV-7, ONE_MIND.md §8.4.9. Refresh the digest of every slot this
+    // step wrote through a raw pointer. Checking stays off unless the caller
+    // turned it on (see digest_check_enabled).
+    void commit_open_digests();
+
     uint64_t page_floats() const;
     uint32_t page_count() const;
     uint32_t free_count() const;
@@ -90,6 +96,9 @@ public:
     // fails, which is the broken invariant the sticky engine fault exists
     // for (rt_testing.h). RT_INVALID_ARGUMENT unless the page is pinned.
     void debug_lose_pins(uint32_t index);
+    // Packet SV-7, ONE_MIND.md §8.4.9. Flip one byte of an allocated page and
+    // leave the digest recorded at the write unchanged.
+    void debug_corrupt_byte(uint32_t index);
 #endif
 
 private:
@@ -101,6 +110,12 @@ private:
         uint32_t tally = 0;
         bool allocated = false;
         bool retired = false;
+        // Packet SV-7, ONE_MIND.md §8.4.9. Digest of the slot bytes at the
+        // last write. write_open: a raw pointer was handed out this step, so
+        // the digest is refreshed by commit_open_digests, not on the read.
+        bool write_open = false;
+        bool digest_recorded = false;
+        std::array<uint8_t, 32> content_digest{};
 #ifndef RT_HAVE_MLX_EXECUTOR
         std::vector<float> data;
 #endif
@@ -114,6 +129,12 @@ private:
     Slot& checked(rt_page_ref page);
     const Slot& checked(rt_page_ref page) const;
     void clear_tally(const std::vector<rt_page_ref>& pages, uint32_t counted) noexcept;
+    // Packet SV-7, ONE_MIND.md §8.4.9.
+    uint64_t slot_bytes_len() const;
+    const uint8_t* slot_bytes(uint32_t index) const;
+    uint8_t* slot_bytes_mut(uint32_t index);
+    void record_digest(Slot& slot, uint32_t index);
+    void check_digest(const Slot& slot, uint32_t index, uint32_t generation) const;
 
     uint64_t page_floats_;
     bool use_bf16_ = false;

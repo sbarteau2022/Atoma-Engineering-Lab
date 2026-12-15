@@ -12,9 +12,11 @@
 mod common;
 
 mod agent_archive;
+mod agent_finish;
 mod agent_kit;
 mod agent_loop;
 mod agent_replay;
+mod campaign_judges;
 mod digests;
 mod encoding;
 mod executor;

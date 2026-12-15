@@ -15,9 +15,9 @@
 //! activation").
 
 use om_intel::{
-    fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
-    Completion, Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId, Style,
-    PAGE_TOKENS,
+    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, size_memory,
+    thread_plan, Completion, Evidence, KernelClass, KernelSetId, Note, Operator, Purpose, RuleId,
+    Style, PAGE_TOKENS,
 };
 use om_ir::model::{Dtype, LayerKind};
 use om_ir::substrate::{Arch, Backend, Backends, Os, Substrate};
@@ -72,6 +72,7 @@ fn verify(context_tokens: u32, budget: u64, reserve: u64) -> Operator {
         working_reserve_bytes: Some(reserve),
         weights_bytes: None,
         max_running: None,
+        checkpoint_stride: None,
     }
 }
 
@@ -168,7 +169,10 @@ fn the_capacity_rule_reproduces_the_source_envelope_and_corrects_it_by_one() {
 
 #[test]
 fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
-    let op = verify(32_768, 8 * GIB, GIB);
+    // This test states the stride: 256 pages. 32,768 tokens is 8 strides of
+    // 256*16, so the prompt ends on a boundary and there is no extra slab.
+    let mut op = verify(32_768, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
     let a = resolve(&m1(), &qwen36(), &op).unwrap();
 
     assert_eq!(a.class.to_string(), "macos/arm64");
@@ -192,15 +196,28 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     );
     assert_eq!(m.snapshot_bytes, 65_863_680, "30 layers x 548,864 x 4 B");
     assert_eq!(m.usable_bytes, 7 * GIB);
-    assert_eq!(m.per_sequence_bytes, 2_048 * 655_360 + 2 * 65_863_680);
+    let reuse = reuse_checkpoints(32_768, 256, PAGE_TOKENS);
+    assert_eq!(
+        reuse, 8,
+        "one per stride boundary, prompt ends on a boundary"
+    );
+    assert_eq!(m.reuse_checkpoints, reuse);
+    assert_eq!(m.in_flight_snapshots, 2);
+    assert_eq!(m.checkpoint_stride, 256);
+    assert_eq!(m.snapshot_bytes_per_stride, m.snapshot_bytes);
+    assert_eq!(
+        m.per_sequence_bytes,
+        2_048 * 655_360 + (2 + reuse) * 65_863_680
+    );
     assert_eq!(
         (m.max_running, m.max_running_evidence),
-        (5, Evidence::Derived)
+        (3, Evidence::Derived)
     );
-    assert_eq!(m.max_seqs_per_step, 5);
-    assert_eq!(m.snapshot_count, 10);
-    assert_eq!(m.page_count, 10_463);
-    assert_eq!(m.logits_bytes, 5 * 248_320 * 4);
+    assert_eq!(m.max_seqs_per_step, 3);
+    assert_eq!(m.snapshot_count, (2 + reuse as u32) * m.max_running);
+    assert_eq!(m.snapshot_count, 30);
+    assert_eq!(m.page_count, 8_453);
+    assert_eq!(m.logits_bytes, 3 * 248_320 * 4);
     // The pool the plan describes fits the budget it was given.
     let held = m.page_count as u64 * m.page_bytes + m.snapshot_count as u64 * m.snapshot_bytes;
     assert!(held <= m.usable_bytes && m.usable_bytes - held < m.page_bytes);
@@ -209,13 +226,10 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
 
     assert_eq!(
         a.notes,
-        vec![
-            Note::StorageDiffers {
-                model: Dtype::Bf16,
-                stored: Dtype::F32
-            },
-            Note::NoRestorePoints,
-        ]
+        vec![Note::StorageDiffers {
+            model: Dtype::Bf16,
+            stored: Dtype::F32
+        },]
     );
 
     // Every rule of the table shows up on some value, except the two
@@ -233,7 +247,13 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
             "{rule}: value present in the plan"
         );
     }
-    assert_eq!(values[13].to_string(), "page_count=10463 [AI-P2 derived]");
+    assert_eq!(values[13].to_string(), "page_count=8453 [AI-P2 derived]");
+    assert!(
+        values
+            .iter()
+            .any(|v| v.to_string() == "snapshot_bytes_per_stride=65863680 [AI-P3 derived]"),
+        "snapshot memory per stride is in the plan"
+    );
     assert_eq!(values[6].to_string(), "page_tokens=16 [AI-P1 inherited]");
 
     assert_eq!(
@@ -246,20 +266,21 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
 #[test]
 fn an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages() {
     let mut op = verify(32_768, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
     op.max_running = Some(2);
     let m = resolve(&m1(), &qwen36(), &op).unwrap().memory;
     assert_eq!(
         (m.max_running, m.max_running_evidence),
         (2, Evidence::Declared)
     );
-    assert_eq!(m.snapshot_count, 4);
-    assert_eq!(m.page_count, 11_066);
+    assert_eq!(m.snapshot_count, 20);
+    assert_eq!(m.page_count, 9_458);
 
     op.max_running = Some(6);
     assert_eq!(
         refused(resolve(&m1(), &qwen36(), &op)),
-        "intel.memory: max_running does not fit (asked=6, fits=5, usable_bytes=7516192768, \
-         per_sequence_bytes=1473904640)"
+        "intel.memory: max_running does not fit (asked=6, fits=3, usable_bytes=7516192768, \
+         per_sequence_bytes=2000814080)"
     );
 }
 
@@ -311,12 +332,9 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
 
 #[test]
 fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
-    let a = resolve(
-        &cloud_x86(),
-        &nemotron_h(),
-        &verify(32_768, 16_868_585_472, GIB),
-    )
-    .unwrap();
+    let mut op = verify(32_768, 16_868_585_472, GIB);
+    op.checkpoint_stride = Some(256);
+    let a = resolve(&cloud_x86(), &nemotron_h(), &op).unwrap();
     assert_eq!(
         a.kernels.bindings.iter().map(|b| b.0).collect::<Vec<_>>(),
         vec![
@@ -327,7 +345,13 @@ fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
     );
     assert_eq!(a.memory.page_bytes, 16 * 3_072 * 4);
     assert_eq!(a.memory.snapshot_bytes, 12_482_560 * 4);
-    assert_eq!(a.memory.snapshot_count, 2 * a.memory.max_running);
+    let reuse = reuse_checkpoints(32_768, 256, PAGE_TOKENS);
+    assert_eq!(a.memory.reuse_checkpoints, reuse);
+    assert_eq!(a.memory.snapshot_bytes_per_stride, a.memory.snapshot_bytes);
+    assert_eq!(
+        a.memory.snapshot_count,
+        (2 + reuse as u32) * a.memory.max_running
+    );
 }
 
 // ------------------------------------------------- refusals and holes, loud
@@ -359,6 +383,7 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
         working_reserve_bytes: Some(GIB),
         weights_bytes: Some(QWEN36_WEIGHTS),
         max_running: None,
+        checkpoint_stride: None,
     };
     assert_eq!(
         refused(size_memory(&qwen36(), Dtype::Bf16, &op)),
@@ -394,6 +419,26 @@ fn an_input_nobody_supplied_is_the_hole_that_would_supply_it() {
 }
 
 #[test]
+fn a_recurrent_model_without_a_checkpoint_stride_is_refused_by_name() {
+    let op = verify(32_768, 8 * GIB, GIB);
+    assert_eq!(
+        refused(size_memory(&qwen36(), Dtype::F32, &op)),
+        "checkpoint stride is absent"
+    );
+    let mut zero = op;
+    zero.checkpoint_stride = Some(0);
+    assert_eq!(
+        refused(size_memory(&qwen36(), Dtype::F32, &zero)),
+        "checkpoint stride is zero"
+    );
+    // 40 tokens, stride 2 pages (32 tokens): one stride boundary plus the prompt end.
+    assert_eq!(reuse_checkpoints(40, 2, PAGE_TOKENS), 2);
+    // Shorter than one stride: no boundary fits, the prompt-end slab is the one kept.
+    assert_eq!(reuse_checkpoints(16, 4, PAGE_TOKENS), 1);
+    assert_eq!(reuse_checkpoints(64, 4, PAGE_TOKENS), 1);
+}
+
+#[test]
 fn contradictions_and_impossible_sizes_are_refused_with_their_values() {
     let model = qwen36();
 
@@ -405,21 +450,22 @@ fn contradictions_and_impossible_sizes_are_refused_with_their_values() {
          (weights_bytes=20003810181)"
     );
 
+    let mut tight = verify(32_768, 2 * GIB, GIB);
+    tight.checkpoint_stride = Some(256);
     assert_eq!(
-        refused(resolve(&m1(), &model, &verify(32_768, 2 * GIB, GIB))),
+        refused(resolve(&m1(), &model, &tight)),
         "intel.memory: not one sequence of this context fits (usable_bytes=1073741824, \
-         per_sequence_bytes=1473904640, context_tokens=32768)"
+         per_sequence_bytes=2000814080, context_tokens=32768)"
     );
 
-    // The logits of five sequences over a 248,320-token vocabulary need 4,966,400 B.
+    // Three sequences (the count the stride derives) over a 248,320-token
+    // vocabulary need 2,979,840 B of logits. The reserve is smaller.
+    let mut logits = verify(32_768, 7 * GIB + 2_000_000, 2_000_000);
+    logits.checkpoint_stride = Some(256);
     assert_eq!(
-        refused(resolve(
-            &m1(),
-            &model,
-            &verify(32_768, 7 * GIB + 4_000_000, 4_000_000)
-        )),
+        refused(resolve(&m1(), &model, &logits)),
         "intel.memory: the working reserve is smaller than the logits buffer alone \
-         (working_reserve_bytes=4000000, logits_bytes=4966400, max_seqs_per_step=5, \
+         (working_reserve_bytes=2000000, logits_bytes=2979840, max_seqs_per_step=3, \
          vocab_size=248320)"
     );
 

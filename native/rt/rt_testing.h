@@ -31,6 +31,12 @@ extern "C" {
  * exist ("worker: queued ticket is missing from the ticket map"). The
  * erased ticket's pins and its in-flight slot are lost, as they would be. */
 #define RT_TESTING_BREAK_DROP_QUEUED_TICKET 2u
+/* Packet SV-7, ONE_MIND.md §8.4.9. Flip one byte of one allocated page or
+ * snapshot and do not update the digest recorded at the write. The next
+ * checked read (a RT_MODE_DETERMINISTIC step, or a read while
+ * digest_check_enabled is set) refuses. Production builds have no symbol. */
+#define RT_TESTING_CORRUPT_PAGE_BYTE 3u
+#define RT_TESTING_CORRUPT_SNAPSHOT_BYTE 4u
 
 /* Applies one break. RT_INVALID_ARGUMENT for an unknown `what`; RT_NOT_READY
  * when no queued, not started ticket exists (hold the worker first: park the
@@ -56,6 +62,11 @@ int32_t rt_testing_fail_handover(rt_engine* engine, rt_error* err);
  * path. Stopping the engine overrides the hold. RT_INVALID_ARGUMENT unless the
  * engine is in RT_COMPLETION_DETACHED. */
 int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* err);
+
+/* Packet SV-7, ONE_MIND.md §8.4.9. `what` is RT_TESTING_CORRUPT_PAGE_BYTE or
+ * RT_TESTING_CORRUPT_SNAPSHOT_BYTE. `index` is the pool slot. The stored
+ * digest is left as the write recorded it. */
+int32_t rt_testing_corrupt_byte(rt_engine* engine, uint32_t what, uint32_t index, rt_error* err);
 
 #ifdef __cplusplus
 }

@@ -67,10 +67,11 @@
 //! - **Unix only.** Programs and arguments are raw bytes handed to
 //!   `std::process::Command`.
 //! - **Not built:** lanes, missions, a capability registry beyond the plan's
-//!   own set, self-improvement, the context archive, the verifier call after a
-//!   `finish`, and a command line. The agent loop is [`agent`] (stated limits
-//!   there); the one model port is the edge crate `om-harness-model`; the MCP
-//!   stdio transport is the edge crate `om-harness-mcp`.
+//!   own set, self-improvement, and a command line. The context archive is
+//!   packet PH-1 and the finish verifier is packet PH-2, both on [`agent`]
+//!   (stated limits there). The one model port is the edge crate
+//!   `om-harness-model`; the MCP stdio transport, and the `engineering_verify`
+//!   tool, are the edge crate `om-harness-mcp`.
 //!
 //! # Stated decision: no FlatBuffers yet
 //!
@@ -99,6 +100,7 @@ compile_error!("om-harness hands raw byte paths to the operating system and buil
 pub mod agent;
 pub mod digest;
 pub mod engine;
+pub mod engineering;
 pub mod executor;
 pub mod judge;
 pub mod receipt;
@@ -114,8 +116,9 @@ pub(crate) mod sealed {
 }
 
 pub use agent::{
-    replay_loop, run_loop, Dispatched, EnginePort, FaultSite, LoopAbort, LoopFault, LoopLog,
-    LoopReceipt, LoopRun, ModelError, ModelPort, Reading, RunControl, ToolPort,
+    replay_loop, run_loop, run_loop_verified, Dispatched, EnginePort, FaultSite, LoopAbort,
+    LoopFault, LoopLog, LoopReceipt, LoopRun, ModelError, ModelPort, Reading, RunControl, ToolPort,
+    VerifierPort, VerifyAnswer,
 };
 pub use digest::{empty_output_digest, judge_digest, plan_digest, sha256, JUDGE_DIGEST_SCHEME};
 pub use engine::{Engine, Escalation, NotCarried, PacketReport, RunReport};

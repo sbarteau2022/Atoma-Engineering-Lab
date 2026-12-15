@@ -392,6 +392,14 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.bool(c.prefix_cache);
     w.u32(c.max_waiting);
     w.bool(c.persist);
+    // Packet SV-2, ONE_MIND.md §8.4.9. Absent is not a default stride.
+    match c.checkpoint_stride {
+        None => w.u8(0x01),
+        Some(s) => {
+            w.u8(0x02);
+            w.u32(s);
+        }
+    }
 }
 
 fn put_request(w: &mut Writer, r: &Request) {
@@ -844,6 +852,14 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         prefix_cache: r.bool("prefix_cache")?,
         max_waiting: r.u32("max_waiting")?,
         persist: r.bool("persist")?,
+        checkpoint_stride: {
+            let at = r.at();
+            match r.u8("checkpoint_stride")? {
+                0x01 => None,
+                0x02 => Some(r.u32("checkpoint_stride")?),
+                tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
+            }
+        },
     })
 }
 

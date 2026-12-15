@@ -211,6 +211,9 @@ pub struct ModelRequest {
     pub device_budget_bytes: Option<u64>,
     pub working_reserve_bytes: Option<u64>,
     pub max_running: Option<u32>,
+    /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
+    /// Required for a recurrent model; `None` is not a default.
+    pub checkpoint_stride: Option<u32>,
     /// Report a SHA-256 of the weight tensors (reads every byte; never on by default).
     pub hash_weights: bool,
 }
@@ -534,6 +537,7 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
             Purpose::Serve | Purpose::Verify => None,
         },
         max_running: request.max_running,
+        checkpoint_stride: request.checkpoint_stride,
     };
     let _ = writeln!(
         out,
@@ -1008,6 +1012,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                checkpoint_stride: None,
                 hash_weights: false,
             }
         }
@@ -1113,6 +1118,8 @@ mod tests {
         // Everything stated: the plan, each value with its rule.
         let stated = ModelRequest {
             working_reserve_bytes: Some(512 << 20),
+            // This test states the stride. 256 pages: the plan can resolve.
+            checkpoint_stride: Some(256),
             ..budgeted.clone()
         };
         let text = model_report(&machine, &stated).unwrap();

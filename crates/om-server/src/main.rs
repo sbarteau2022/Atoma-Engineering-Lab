@@ -440,6 +440,7 @@ fn parse_intel(
             device_budget_bytes,
             working_reserve_bytes,
             max_running,
+            checkpoint_stride: None,
             hash_weights,
         })),
     }
@@ -977,6 +978,7 @@ mod tests {
                 ingress: 5,
                 queue: ReferenceConfig::default().queue,
                 regulator: RegulatorChoice::Off,
+                checkpoint_stride: None,
             }
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -1030,6 +1032,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                checkpoint_stride: None,
                 hash_weights: false,
             })))
         );
@@ -1056,6 +1059,7 @@ mod tests {
                 device_budget_bytes: Some(5 << 30),
                 working_reserve_bytes: Some(512 << 20),
                 max_running: Some(2),
+                checkpoint_stride: None,
                 hash_weights: false,
             })))
         );

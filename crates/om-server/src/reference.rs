@@ -160,6 +160,11 @@ pub struct ReferenceConfig {
     /// Submissions the edge may queue before it answers 429 itself.
     pub queue: usize,
     pub regulator: RegulatorChoice,
+    /// Checkpoint stride in pages for a recurrent model. Packet SV-2,
+    /// ONE_MIND.md §8.4.9. `None` is not a number: a recurrent model is
+    /// refused until the caller states one. A model with no recurrent layer
+    /// leaves this `None`.
+    pub checkpoint_stride: Option<u32>,
 }
 
 impl Default for ReferenceConfig {
@@ -171,6 +176,7 @@ impl Default for ReferenceConfig {
             ingress: 64,
             queue: 64,
             regulator: RegulatorChoice::Shadow,
+            checkpoint_stride: None,
         }
     }
 }
@@ -265,6 +271,11 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         prefix_cache: true,
         max_waiting: cfg.max_waiting,
         persist: false,
+        checkpoint_stride: if has_recurrent {
+            cfg.checkpoint_stride
+        } else {
+            None
+        },
     }
 }
 

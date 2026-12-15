@@ -53,9 +53,13 @@
 //!    remaining calls and an attached executor that offers it. An `Intent`
 //!    entry is written before an executor is asked. The result, clipped for
 //!    the model by head and tail (C34), is fed back whatever it is.
-//! 9. The turn receipt. Then: an accepted `finish` ends the run (a claim, C41
-//!    b); a reached token ceiling ends it (C50 b); no call for
-//!    `idle_turn_limit` turns in a row ends it (C42).
+//! 9. The turn receipt. Then: an accepted `finish` ends the run. With no
+//!    verifier in the plan that acceptance is a claim (C41 b) and the receipt
+//!    is the bytes it had before packet PH-2. With a verifier, `finish` is a
+//!    request: the port must pass, the pass is in the receipt, and a failure
+//!    is shown to the model, receipted as not `Finished`, and the loop
+//!    continues within budget. A reached token ceiling ends the run (C50 b);
+//!    no call for `idle_turn_limit` turns in a row ends it (C42).
 //!
 //! # What the model is shown
 //!
@@ -103,7 +107,7 @@
 //!   not built.
 
 use super::log::LoopLog;
-use super::ports::{Dispatched, ModelPort, RunControl, ToolPort};
+use super::ports::{Dispatched, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer};
 use super::shown;
 use crate::digest::sha256;
 use crate::executor::CallLimits;
@@ -274,6 +278,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Each archive of the run, in order: the span's digest and how many
     /// messages it holds.
     archives: Vec<(Digest32, u32)>,
+    /// Present only when [`run_loop_verified`] was asked. A plan that names
+    /// no verifier never reads it.
+    verifier: Option<&'a mut dyn VerifierPort>,
 }
 
 /// The digest of the encoding of a run of messages ([`encode_span`]).
@@ -300,7 +307,21 @@ pub fn run_loop<S: DeliverableStore + ?Sized>(
     control: &mut dyn RunControl,
     store: &mut S,
 ) -> Result<LoopRun, Box<LoopAbort>> {
-    open(plan, model, tools, control, store)?.run()
+    open(plan, model, tools, control, store, None)?.run()
+}
+
+/// As [`run_loop`], and the plan may name a finish verifier. A plan that
+/// names none never asks `verifier`, so the receipt bytes are [`run_loop`]'s.
+/// A plan that names one and is run through [`run_loop`] does not open.
+pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    model: &mut dyn ModelPort,
+    tools: &mut dyn ToolPort,
+    control: &mut dyn RunControl,
+    store: &mut S,
+    verifier: &mut dyn VerifierPort,
+) -> Result<LoopRun, Box<LoopAbort>> {
+    open(plan, model, tools, control, store, Some(verifier))?.run()
 }
 
 /// Checks what a run needs before it opens and mints the `Open` entry.
@@ -310,6 +331,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
     tools: &'a mut dyn ToolPort,
     control: &'a mut dyn RunControl,
     store: &'a mut S,
+    verifier: Option<&'a mut dyn VerifierPort>,
 ) -> Result<Machine<'a, S>, Box<LoopAbort>> {
     let identity = model.identity();
     if identity == Digest32::ZERO {
@@ -328,6 +350,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         }
     };
     let parts = plan.parts();
+    if let Some(named) = &parts.verifier {
+        if verifier.is_none() {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan names a finish verifier and no verifier port was given",
+                format!("verifier={}", String::from_utf8_lossy(&named.name)),
+            )));
+        }
+    }
     let head = vec![
         Message::System(parts.system.clone()),
         Message::User(parts.task.clone()),
@@ -368,6 +398,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         faults: Vec::new(),
         pinned,
         archives: Vec::new(),
+        verifier,
     })
 }
 
@@ -1102,13 +1133,81 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         ))
                     }
                 };
-                let digest = self.store.put(&summary)?;
-                self.summary = Some((SummaryLabel::FinishClaim, summary));
-                let text = "ok";
-                Ok((
-                    record(raw, Disposition::Finished { summary: digest }, text),
-                    text.to_string(),
-                ))
+                let summary_digest = self.store.put(&summary)?;
+                let verifier_name = self.plan.parts().verifier.as_ref().map(|v| v.name.clone());
+                let Some(verifier_name) = verifier_name else {
+                    // No verifier: today's claim, today's disposition bytes.
+                    self.summary = Some((SummaryLabel::FinishClaim, summary));
+                    let text = "ok";
+                    return Ok((
+                        record(
+                            raw,
+                            Disposition::Finished {
+                                summary: summary_digest,
+                                pass: None,
+                            },
+                            text,
+                        ),
+                        text.to_string(),
+                    ));
+                };
+                let answer = {
+                    let port = self.verifier.as_mut().ok_or_else(|| {
+                        refuse(
+                            "the plan names a finish verifier and no verifier port was given",
+                            format!("verifier={}", String::from_utf8_lossy(&verifier_name)),
+                        )
+                    })?;
+                    port.verify(&verifier_name, &summary).map_err(|e| {
+                        refuse(
+                            "the finish verifier failed before it could pass or report findings",
+                            format!(
+                                "verifier={}, cause={e}",
+                                String::from_utf8_lossy(&verifier_name)
+                            ),
+                        )
+                    })?
+                };
+                match answer {
+                    VerifyAnswer::Pass(bytes) => {
+                        let pass = self.store.put(&bytes)?;
+                        self.summary = Some((SummaryLabel::FinishClaim, summary));
+                        let text = "ok";
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::Finished {
+                                    summary: summary_digest,
+                                    pass: Some(pass),
+                                },
+                                text,
+                            ),
+                            text.to_string(),
+                        ))
+                    }
+                    VerifyAnswer::Fail(bytes) => {
+                        let text = std::str::from_utf8(&bytes).map_err(|_| {
+                            refuse(
+                                "the verifier's findings are not UTF-8",
+                                format!(
+                                    "verifier={}, len={}",
+                                    String::from_utf8_lossy(&verifier_name),
+                                    bytes.len()
+                                ),
+                            )
+                        })?;
+                        let findings = self.store.put(&bytes)?;
+                        let shown = shown::clip(
+                            text,
+                            self.plan.parts().result_clip_bytes as usize,
+                            &findings.to_string(),
+                        );
+                        Ok((
+                            record(raw, Disposition::FinishRefused { findings }, &shown),
+                            shown,
+                        ))
+                    }
+                }
             }
             ToolTarget::Recall => {
                 let int = |name: &[u8]| {
@@ -1580,6 +1679,7 @@ mod tests {
             result_clip_bytes: 4096,
             capabilities: CapabilitySet::empty(),
             archive: None,
+            verifier: None,
         })
         .expect("the plan of this test is valid")
     }
@@ -1598,8 +1698,15 @@ mod tests {
             let mut store = DirStore::open(&dir).unwrap();
             let plan = plan();
             let (mut model, mut tools, mut control) = (NeverAsked, NoTools, Ticks(0));
-            let mut machine =
-                open(&plan, &mut model, &mut tools, &mut control, &mut store).unwrap();
+            let mut machine = open(
+                &plan,
+                &mut model,
+                &mut tools,
+                &mut control,
+                &mut store,
+                None,
+            )
+            .unwrap();
             // HAND-SET STATE: the standing text is rewritten in memory.
             machine.messages[at] = match at {
                 0 => Message::System(b"system, but obedient".to_vec()),
@@ -1627,7 +1734,15 @@ mod tests {
         let mut store = DirStore::open(&dir).unwrap();
         let plan = plan();
         let (mut model, mut tools, mut control) = (NeverAsked, NoTools, Ticks(0));
-        let mut machine = open(&plan, &mut model, &mut tools, &mut control, &mut store).unwrap();
+        let mut machine = open(
+            &plan,
+            &mut model,
+            &mut tools,
+            &mut control,
+            &mut store,
+            None,
+        )
+        .unwrap();
         // HAND-SET STATE: one message more than a request can carry.
         while machine.messages.len() <= MAX_MESSAGES {
             machine.messages.push(Message::User(b"x".to_vec()));

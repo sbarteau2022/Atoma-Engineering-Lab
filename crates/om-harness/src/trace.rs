@@ -696,6 +696,7 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Ran { ended, .. } => OutcomeClass::Ran(*ended),
         Disposition::ExecutorFailed { .. } => OutcomeClass::ExecutorFailed,
         Disposition::Finished { .. } => OutcomeClass::Finished,
+        Disposition::FinishRefused { .. } => OutcomeClass::Refused,
         Disposition::Recalled { .. } => OutcomeClass::Recalled,
     }
 }

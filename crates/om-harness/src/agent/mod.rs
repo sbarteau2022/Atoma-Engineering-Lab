@@ -28,11 +28,17 @@
 //! the history is archived, unchanged, into the content-addressed store and
 //! recalled by pointer, and a plan without a policy still stops at a share
 //! of the window (outcome `ContextWindow`). Items a model asks to pin are
-//! not built. The verifier call after `finish` (C19,
-//! C41) is not built: `Finished` is a claim and nothing here verifies it. The
-//! outer loop, stages and brigade (C85 to C99) and skills (C105) are not
-//! built. Nothing in this module edits code (owner decision Q16).
+//! not built. The verifier after `finish` (C19, C41, packet PH-2) is built
+//! for a plan that names one: `finish` is then a request, the verifier port
+//! must pass before the run ends, a failure is shown to the model and the
+//! loop continues within budget, and that failure is receipted as not
+//! [`om_ir::harness_loop::Disposition::Finished`]. A plan that names no
+//! verifier keeps today's stop and today's receipt bytes. The nine campaign
+//! judges are [`judges`]. The outer loop, stages and brigade (C85 to C99)
+//! and skills (C105) are not built. Nothing in this module edits code
+//! (owner decision Q16).
 
+pub mod judges;
 pub mod log;
 pub mod ports;
 pub mod replay;
@@ -40,6 +46,9 @@ pub mod run;
 pub(crate) mod shown;
 
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
-pub use ports::{Dispatched, EnginePort, ModelError, ModelPort, Reading, RunControl, ToolPort};
+pub use ports::{
+    Dispatched, EnginePort, ModelError, ModelPort, Reading, RunControl, ToolPort, VerifierPort,
+    VerifyAnswer,
+};
 pub use replay::replay_loop;
-pub use run::{run_loop, FaultSite, LoopAbort, LoopFault, LoopRun};
+pub use run::{run_loop, run_loop_verified, FaultSite, LoopAbort, LoopFault, LoopRun};

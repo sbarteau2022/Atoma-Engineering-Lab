@@ -5,6 +5,7 @@
 // Generation wrap-to-retire is exercised at the end of this file through the
 // RT_TESTING-only debug_set_generation hooks (run_tests.sh defines RT_TESTING).
 #include "../rt_page_pool.h"
+#include "../rt_sha256.h"
 #include "../rt_snapshot_store.h"
 #include "rt_test.h"
 
@@ -509,5 +510,105 @@ RT_TEST(debug_hook_rejects_live_slots) {
     CHECK_FAILS(pool.debug_set_generation(9, 5), RT_INVALID_ARGUMENT);
     pool.spill(a[0]);
     CHECK_FAILS(pool.debug_set_host_generation(0, 5), RT_INVALID_ARGUMENT);
+}
+
+// Packet SV-7, ONE_MIND.md §8.4.9. One corrupted byte, digest left as the write
+// recorded it. The next checked read names the slot, the generation and both
+// digests, in hex.
+RT_TEST(corrupt_page_byte_is_refused_on_the_next_checked_read) {
+    rt::PagePool pool(2, 0, 4);
+    auto a = pool.alloc(1);
+    float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    pool.write_floats(a[0], in, 4);
+    rt::digest_check_enabled() = false;
+    float out[4] = {};
+    pool.read_floats(a[0], out, 4);
+    CHECK(out[0] == 1.0f && out[3] == 4.0f);
+    pool.debug_corrupt_byte(a[0].index);
+    pool.read_floats(a[0], out, 4);
+    CHECK(out[0] != 1.0f);
+    rt::digest_check_enabled() = true;
+    rt::digest_check_ns() = 0;
+    bool threw = false;
+    try {
+        pool.read_floats(a[0], out, 4);
+    } catch (const rt::Failure& e) {
+        threw = true;
+        CHECK(e.status == RT_INTERNAL);
+        const std::string m = e.what();
+        CHECK(m.find("page content digest mismatch") != std::string::npos);
+        CHECK(m.find("index=" + std::to_string(a[0].index)) != std::string::npos);
+        CHECK(m.find("generation=" + std::to_string(a[0].generation)) != std::string::npos);
+        CHECK(m.find("recorded=") != std::string::npos);
+        CHECK(m.find("read=") != std::string::npos);
+        const auto rec = m.find("recorded=");
+        const auto rd = m.find("read=");
+        CHECK(rec != std::string::npos && rd != std::string::npos && rd > rec);
+        CHECK(m.compare(rec + 9, 64, std::string(64, '0')) != 0);
+        auto hex64 = [](const std::string& s, size_t at) {
+            if (at + 64 > s.size()) return false;
+            for (size_t i = 0; i < 64; ++i) {
+                const char c = s[at + i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            }
+            return true;
+        };
+        CHECK(hex64(m, rec + 9));
+        CHECK(hex64(m, rd + 5));
+        CHECK(m.compare(rec + 9, 64, m, rd + 5, 64) != 0);
+    }
+    CHECK(threw);
+    CHECK(rt::digest_check_ns() > 0);
+    rt::digest_check_enabled() = false;
+    rt::digest_check_ns() = 0;
+}
+
+RT_TEST(corrupt_snapshot_byte_is_refused_on_the_next_checked_read) {
+    rt::SnapshotStore store(1, 4);
+    auto s = store.alloc(1);
+    float in[4] = {9.0f, 8.0f, 7.0f, 6.0f};
+    store.write_floats(s[0], in, 4);
+    store.debug_corrupt_byte(s[0].index);
+    rt::digest_check_enabled() = true;
+    bool threw = false;
+    try {
+        float out[4];
+        store.read_floats(s[0], out, 4);
+    } catch (const rt::Failure& e) {
+        threw = true;
+        const std::string m = e.what();
+        CHECK(m.find("snapshot content digest mismatch") != std::string::npos);
+        CHECK(m.find("index=" + std::to_string(s[0].index)) != std::string::npos);
+        CHECK(m.find("generation=" + std::to_string(s[0].generation)) != std::string::npos);
+        CHECK(m.find("recorded=") != std::string::npos && m.find("read=") != std::string::npos);
+    }
+    CHECK(threw);
+    rt::digest_check_enabled() = false;
+}
+
+// Packet SV-2, ONE_MIND.md §8.4.9. The source slab is immutable after the copy.
+RT_TEST(copy_forward_makes_the_source_immutable) {
+    rt::SnapshotStore store(2, 4);
+    auto s = store.alloc(2);
+    float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    store.write_floats(s[0], in, 4);
+    store.copy_forward(s[0], s[1], 7);
+    float out[4] = {};
+    store.read_floats(s[1], out, 4);
+    CHECK(out[0] == 1.0f && out[1] == 2.0f && out[2] == 3.0f && out[3] == 4.0f);
+    bool threw = false;
+    try {
+        store.write_floats(s[0], in, 4);
+    } catch (const rt::Failure& e) {
+        threw = true;
+        CHECK(e.status == RT_INVALID_ARGUMENT);
+        const std::string m = e.what();
+        CHECK(m.find("immutable checkpoint") != std::string::npos);
+        CHECK(m.find("index=" + std::to_string(s[0].index)) != std::string::npos);
+        CHECK(m.find("page_id=7") != std::string::npos);
+    }
+    CHECK(threw);
+    store.read_floats(s[0], out, 4);
+    CHECK(out[0] == 1.0f && out[3] == 4.0f);
 }
 #endif

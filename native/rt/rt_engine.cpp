@@ -91,6 +91,7 @@ struct Ticket {
     uint64_t prev_callback_ns = 0;
     uint64_t submit_cost_ns = 0;
     uint64_t receipt_ns = 0;
+    uint64_t digest_check_ns = 0;  // Packet SV-7, ONE_MIND.md §8.4.9
     uint32_t tokens_out = 0;
     uint32_t queue_depth = 0;
 };
@@ -496,6 +497,7 @@ struct rt_engine {
                 timing.exec_ns += t->exec_end_ns - t->start_ns;
                 timing.gpu_ns += t->out.gpu_ns;
                 timing.receipt_ns += t->receipt_ns;
+                timing.digest_check_ns += t->digest_check_ns;
                 prev_id = id;
                 prev_done_ns = t->done_ns;
                 if (on_complete) {
@@ -589,6 +591,12 @@ struct rt_engine {
 
     void run_ticket(uint64_t id, Ticket& t) noexcept {
         bool threw = true;  // cleared once execute() and its shape check pass
+        // Packet SV-7, ONE_MIND.md §8.4.9. Check only in deterministic mode.
+        // The flag is thread-local, so a fast step and every other thread
+        // leave it off. The default on a thread that never sets it is off.
+        const bool check = t.plan.mode == RT_MODE_DETERMINISTIC;
+        rt::digest_check_enabled() = check;
+        rt::digest_check_ns() = 0;
         try {
             executor->execute(t.plan, pages, snapshots, embeds, t.out);
             if (t.out.seqs.size() != t.plan.seqs.size())
@@ -624,6 +632,25 @@ struct rt_engine {
         }
         t.exec_end_ns = now_ns();
         t.encode_ns = t.exec_end_ns - t.start_ns;
+        t.digest_check_ns = rt::digest_check_ns();
+        rt::digest_check_enabled() = false;
+        rt::digest_check_ns() = 0;
+        // In-place writes (data(), host_row) do not pass through write_*.
+        // Record the digest of every slot this step opened, in both modes,
+        // so a later deterministic read checks the bytes that were written.
+        try {
+            pages.commit_open_digests();
+            snapshots.commit_open_digests();
+        } catch (...) {
+            if (t.status == RT_OK) {
+                t.status = current_exception_status();
+                try {
+                    t.failure = step_name(id, t) + ": content digest record failed: " + current_exception_text();
+                } catch (...) {
+                    t.failure.clear();
+                }
+            }
+        }
 
         if (threw) {
             // A plan whose execution threw reports one empty result per
@@ -1017,6 +1044,20 @@ int32_t rt_testing_hold_completer(rt_engine* engine, uint32_t hold, rt_error* er
     if (st == RT_OK) engine->ccv.notify_all();
     return st;
 }
+
+int32_t rt_testing_corrupt_byte(rt_engine* engine, uint32_t what, uint32_t index, rt_error* err) {
+    static const char kSite[] = "rt_testing_corrupt_byte";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (what != RT_TESTING_CORRUPT_PAGE_BYTE && what != RT_TESTING_CORRUPT_SNAPSHOT_BYTE)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("what: unknown corruption")
+                                              .kv("got", what)
+                                              .kv("known", "3=page,4=snapshot"));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (what == RT_TESTING_CORRUPT_PAGE_BYTE) engine->pages.debug_corrupt_byte(index);
+        else engine->snapshots.debug_corrupt_byte(index);
+    });
+}
 #endif
 
 static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_plan* plan,
@@ -1228,6 +1269,7 @@ static int32_t collect_impl(const char* site, rt_engine* engine, uint64_t ticket
             d.submit_cost_ns = t.submit_cost_ns;
             d.receipt_ns = t.receipt_ns;
             d.gpu_ns = t.out.gpu_ns;
+            d.digest_check_ns = t.digest_check_ns;
             d.seq_count = uint32_t(seqs.size());
             d.failed_seqs = t.failed_seqs;
             d.tokens_out = tok_off;

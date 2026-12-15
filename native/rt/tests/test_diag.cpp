@@ -231,6 +231,9 @@ RT_TEST(step_timeline_is_ordered_and_sums_to_the_totals) {
         CHECK(x.exec_end_ns <= x.done_ns && x.done_ns <= x.collect_ns);
         CHECK(x.exec_end_ns - x.start_ns == b.result.encode_ns);  // v3 encode_ns is executor wall time
         CHECK(x.receipt_ns <= x.done_ns - x.exec_end_ns);
+        // Packet SV-7, ONE_MIND.md §8.4.9. digest_check_ns is the content-digest
+        // check cost of a deterministic step, and it is inside the executor window.
+        CHECK(x.digest_check_ns <= x.exec_end_ns - x.start_ns);
         if (prev_ticket == 0) {
             CHECK(x.gap_ns == 0 && x.prev_callback_ns == 0);
         } else {
@@ -246,6 +249,7 @@ RT_TEST(step_timeline_is_ordered_and_sums_to_the_totals) {
         sum.gap_ns += x.gap_ns;
         sum.queue_wait_ns += x.start_ns - x.submit_ns;
         sum.submit_cost_ns += x.submit_cost_ns;
+        sum.digest_check_ns += x.digest_check_ns;
         sum.collect_wait_ns += x.collect_ns - x.done_ns;
         prev_ticket = ticket;
         prev_done = x.done_ns;
@@ -258,6 +262,7 @@ RT_TEST(step_timeline_is_ordered_and_sums_to_the_totals) {
     CHECK(tm.tokens_out == sum.tokens_out && tm.tokens_out == 2 * (kSteps + 1));
     CHECK(tm.exec_ns == sum.exec_ns && tm.receipt_ns == sum.receipt_ns && tm.gap_ns == sum.gap_ns);
     CHECK(tm.queue_wait_ns == sum.queue_wait_ns && tm.submit_cost_ns == sum.submit_cost_ns);
+    CHECK(tm.digest_check_ns == sum.digest_check_ns);
     CHECK(tm.collect_wait_ns == sum.collect_wait_ns);
     CHECK(tm.first_submit_ns > 0 && tm.now_ns >= prev_done);
     // Everything the execution thread did or waited for is accounted for:

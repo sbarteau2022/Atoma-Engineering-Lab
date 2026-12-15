@@ -1,0 +1,71 @@
+PH-2 engineering_verify agreement
+packet PH-2, ONE_MIND.md §8.4.8
+Python: /Users/alexbutkovich/dev/src-ple-harness/engineering_verify.py
+        commit 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72 (HEAD of that tree)
+        cases from tests/test_engineering_verify.py sample() and its mutations
+Rust: matches the python object on each case below.
+      command: cargo test -p om-harness-mcp --offline --lib the_ple_cases_match_the_python_checker
+      result: ok, 1 passed, exit 0
+      The strings the test requires are the python objects in this file.
+
+== clean
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[],"input_sha256":"f19da18d03c966d648307a9c5d5b5c745a262c7505c1cd03fd419f0ca99f303e","passed":true,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== geometry
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"missing_source","detail":"drawing or specification reference required","id":"pump"},{"code":"box_overlap","detail":"axis-aligned boxes overlap; inspect whether this is intentional","id":"pump|header"},{"code":"insufficient_clearance","detail":"x gap 0 < 2 m","id":"pump|header"}],"input_sha256":"fadffbaa35a38104cbb7a4b5648dfc3f3c48ae73fa5a62ae05955035ee922744","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== geometry_nonpositive
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"nonpositive_dimension","detail":"box dimensions must be positive","id":"pump"},{"code":"missing_source","detail":"drawing or specification reference required","id":"pump"},{"code":"insufficient_clearance","detail":"x gap 1.5 < 2 m","id":"pump|header"}],"input_sha256":"cc608116028d87a05ca9957a667abc3dd814a4da2f67bfc0f5a9682fb57f73ef","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== graph
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"unknown_endpoint","detail":"header -> missing","id":"b"},{"code":"disconnected_route","detail":"no directed path","id":"pump|coil"},{"code":"nonmonotonic_time","detail":"timestamps must strictly increase","id":"1"},{"code":"flow_ids_mismatch","detail":"flows must contain exactly the declared connection IDs","id":"1"}],"input_sha256":"d7e359d812c451f5d8ef5a673800ef7fc6beae6a453d188bb564e4ba8a306873","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== imbalance
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"flow_imbalance","detail":"net 1 L/s","id":"0|header"}],"input_sha256":"30613270a266117284aceb00e5b7d7817f3ea16ce4dfb3dea61c4266df7e832a","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== imbalance_zero
+python-ok
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"flow_imbalance","detail":"net 2 L/s","id":"0|header"}],"input_sha256":"f3bca29661032678d82473796480de886a809a84fe248556499c1e389fde5920","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}
+rust matches the python object above
+
+== units_parsec
+python-err
+units must be mm, m, in, or ft
+rust matches the python object above
+
+== duplicate_id
+python-err
+duplicate component: header
+rust matches the python object above
+
+== empty
+python-err
+manifest requires at least one component
+rust matches the python object above
+
+== too_many
+python-err
+components must be a list of at most 200
+rust matches the python object above
+
+== nan
+python-dump-err
+Out of range float values are not JSON compliant: nan
+note: not a JSON document (engineering_verify.py line 47, allow_nan=False). No case file.
+rust matches the python object above
+
+== inf_flow
+python-dump-err
+Out of range float values are not JSON compliant: inf
+note: not a JSON document (engineering_verify.py line 47, allow_nan=False). No case file.
+rust matches the python object above

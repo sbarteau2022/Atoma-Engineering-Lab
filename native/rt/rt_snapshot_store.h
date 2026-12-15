@@ -11,6 +11,7 @@
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
+#include <array>
 #include <vector>
 
 namespace rt {
@@ -36,6 +37,13 @@ public:
     void read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) const;
     void write_raw(rt_snapshot_ref snap, const void* in, uint64_t bytes);
 
+    // Packet SV-2, ONE_MIND.md §8.4.9. Copy `src` into `dst` before a step
+    // enters the page `page_id`. `src` is then the checkpoint slab for that
+    // page and a write to it refuses. `dst` stays mutable.
+    void copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint32_t page_id);
+    // Packet SV-7, ONE_MIND.md §8.4.9. See PagePool::commit_open_digests.
+    void commit_open_digests();
+
     uint64_t floats_per_snapshot() const;
     uint32_t count() const;
     uint32_t free_count() const;
@@ -57,6 +65,8 @@ public:
 #ifdef RT_TESTING
     // Test-only: see PagePool::debug_set_generation.
     void debug_set_generation(uint32_t index, uint32_t generation);
+    // Packet SV-7, ONE_MIND.md §8.4.9. Flip one byte and leave the recorded digest.
+    void debug_corrupt_byte(uint32_t index);
 #endif
 
 private:
@@ -65,12 +75,28 @@ private:
         uint32_t pins = 0;
         bool allocated = false;
         bool retired = false;
+        // Packet SV-2, ONE_MIND.md §8.4.9. Set by copy_forward on the source slab.
+        bool immutable = false;
+        bool has_page_id = false;
+        uint32_t page_id = 0;
+        // Packet SV-7, ONE_MIND.md §8.4.9. Same meaning as PagePool::Slot.
+        bool write_open = false;
+        bool digest_recorded = false;
+        std::array<uint8_t, 32> content_digest{};
 #ifndef RT_HAVE_MLX_EXECUTOR
         std::vector<float> data;
 #endif
     };
     Slot& checked(rt_snapshot_ref snap);
     const Slot& checked(rt_snapshot_ref snap) const;
+    // Packet SV-7, ONE_MIND.md §8.4.9.
+    uint64_t slot_bytes_len() const;
+    const uint8_t* slot_bytes(uint32_t index) const;
+    uint8_t* slot_bytes_mut(uint32_t index);
+    void record_digest(Slot& slot, uint32_t index);
+    void check_digest(const Slot& slot, uint32_t index, uint32_t generation) const;
+    // Packet SV-2, ONE_MIND.md §8.4.9.
+    void refuse_immutable(const Slot& slot, rt_snapshot_ref snap) const;
 
     uint64_t floats_;
     bool use_bf16_ = false;

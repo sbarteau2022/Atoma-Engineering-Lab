@@ -6,6 +6,8 @@
 // next hand-out would wrap to 0 is retired permanently.
 #include "rt_snapshot_store.h"
 
+#include "rt_sha256.h"
+
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -103,6 +105,7 @@ std::vector<rt_snapshot_ref> SnapshotStore::alloc(uint32_t count) {
 #else
         s.data.assign(floats_, 0.0f);
 #endif
+        record_digest(s, i);
         out.push_back({i, s.generation});
     }
     return out;
@@ -129,6 +132,9 @@ void SnapshotStore::free(const rt_snapshot_ref* snaps, uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) {
         Slot& s = slots_[snaps[i].index];
         s.allocated = false;
+        s.write_open = false;
+        s.immutable = false;
+        s.has_page_id = false;
         if (s.generation == kGenMax) {
             s.retired = true;
         } else if (++s.generation == kGenMax) {
@@ -185,27 +191,32 @@ void SnapshotStore::check_unpinned(rt_snapshot_ref snap) const {
 }
 
 float* SnapshotStore::data(rt_snapshot_ref snap) {
+    Slot& s = checked(snap);
+    refuse_immutable(s, snap);
+    check_digest(s, snap.index, snap.generation);
+    s.write_open = true;
 #ifdef RT_HAVE_MLX_EXECUTOR
-    (void)checked(snap);
     if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
 #else
-    return checked(snap).data.data();
+    return s.data.data();
 #endif
 }
 const float* SnapshotStore::data(rt_snapshot_ref snap) const {
+    const Slot& s = checked(snap);
+    check_digest(s, snap.index, snap.generation);
 #ifdef RT_HAVE_MLX_EXECUTOR
-    (void)checked(snap);
     if (use_bf16_) fail(RT_UNSUPPORTED, "SnapshotStore::data() float* unavailable on bfloat16 store");
     return floats_ ? (device_pool_.data<float>() + uint64_t(snap.index) * floats_) : nullptr;
 #else
-    return checked(snap).data.data();
+    return s.data.data();
 #endif
 }
 
 void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t floats) const {
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
-    (void)checked(snap);
+    const Slot& s = checked(snap);
+    check_digest(s, snap.index, snap.generation);
     if (floats == 0) return;
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (use_bf16_) {
@@ -215,52 +226,63 @@ void SnapshotStore::read_floats(rt_snapshot_ref snap, float* out, uint64_t float
     }
     std::copy_n(device_pool_.data<float>() + uint64_t(snap.index) * floats_, floats, out);
 #else
-    std::copy_n(checked(snap).data.data(), floats, out);
+    std::copy_n(s.data.data(), floats, out);
 #endif
 }
 
 void SnapshotStore::write_floats(rt_snapshot_ref snap, const float* in, uint64_t floats) {
     if (floats != floats_) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_floats: element count does not match the snapshot size").kv("got", floats).kv("snapshot_floats", floats_));
-    (void)checked(snap);
-    if (floats == 0) return;
+    Slot& s = checked(snap);
+    refuse_immutable(s, snap);
+    if (floats == 0) {
+        record_digest(s, snap.index);
+        return;
+    }
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (use_bf16_) {
         uint16_t* dst = device_pool_.data<uint16_t>() + uint64_t(snap.index) * floats_;
         for (uint64_t k = 0; k < floats; ++k) dst[k] = f32_to_bf16(in[k]);
-        return;
+    } else {
+        std::copy_n(in, floats, device_pool_.data<float>() + uint64_t(snap.index) * floats_);
     }
-    std::copy_n(in, floats, device_pool_.data<float>() + uint64_t(snap.index) * floats_);
 #else
-    std::copy_n(in, floats, checked(snap).data.data());
+    std::copy_n(in, floats, s.data.data());
 #endif
+    record_digest(s, snap.index);
 }
 
 void SnapshotStore::read_raw(rt_snapshot_ref snap, void* out, uint64_t bytes) const {
     const uint64_t esz = use_bf16_ ? 2 : 4;
     if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::read_raw: byte count does not match the snapshot size").kv("got", bytes).kv("expected", floats_ * esz));
-    (void)checked(snap);
+    const Slot& s = checked(snap);
+    check_digest(s, snap.index, snap.generation);
     if (bytes == 0) return;
 #ifdef RT_HAVE_MLX_EXECUTOR
     const char* base = use_bf16_ ? reinterpret_cast<const char*>(device_pool_.data<uint16_t>())
                                  : reinterpret_cast<const char*>(device_pool_.data<float>());
     std::memcpy(out, base + uint64_t(snap.index) * bytes, bytes);
 #else
-    std::memcpy(out, checked(snap).data.data(), bytes);
+    std::memcpy(out, s.data.data(), bytes);
 #endif
 }
 
 void SnapshotStore::write_raw(rt_snapshot_ref snap, const void* in, uint64_t bytes) {
     const uint64_t esz = use_bf16_ ? 2 : 4;
     if (bytes != floats_ * esz) fail(RT_INVALID_ARGUMENT, Diag("SnapshotStore::write_raw: byte count does not match the snapshot size").kv("got", bytes).kv("expected", floats_ * esz));
-    (void)checked(snap);
-    if (bytes == 0) return;
+    Slot& s = checked(snap);
+    refuse_immutable(s, snap);
+    if (bytes == 0) {
+        record_digest(s, snap.index);
+        return;
+    }
 #ifdef RT_HAVE_MLX_EXECUTOR
     char* base = use_bf16_ ? reinterpret_cast<char*>(device_pool_.data<uint16_t>())
                            : reinterpret_cast<char*>(device_pool_.data<float>());
     std::memcpy(base + uint64_t(snap.index) * bytes, in, bytes);
 #else
-    std::memcpy(checked(snap).data.data(), in, bytes);
+    std::memcpy(s.data.data(), in, bytes);
 #endif
+    record_digest(s, snap.index);
 }
 
 uint64_t SnapshotStore::floats_per_snapshot() const { return floats_; }
@@ -270,11 +292,96 @@ uint32_t SnapshotStore::free_count() const {
                                   [](const Slot& s) { return !s.allocated && !s.retired; }));
 }
 
+uint64_t SnapshotStore::slot_bytes_len() const { return floats_ * (use_bf16_ ? 2u : 4u); }
+
+const uint8_t* SnapshotStore::slot_bytes(uint32_t index) const {
+    return const_cast<SnapshotStore*>(this)->slot_bytes_mut(index);
+}
+
+uint8_t* SnapshotStore::slot_bytes_mut(uint32_t index) {
+    const uint64_t n = slot_bytes_len();
+    if (n == 0) return nullptr;
+#ifdef RT_HAVE_MLX_EXECUTOR
+    char* base = use_bf16_ ? reinterpret_cast<char*>(device_pool_.data<uint16_t>())
+                           : reinterpret_cast<char*>(device_pool_.data<float>());
+    return reinterpret_cast<uint8_t*>(base + uint64_t(index) * n);
+#else
+    return reinterpret_cast<uint8_t*>(slots_[index].data.data());
+#endif
+}
+
+void SnapshotStore::record_digest(Slot& slot, uint32_t index) {
+    const uint64_t n = slot_bytes_len();
+    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
+    slot.content_digest = sha256(p, static_cast<size_t>(n));
+    slot.digest_recorded = true;
+    slot.write_open = false;
+}
+
+void SnapshotStore::check_digest(const Slot& slot, uint32_t index, uint32_t generation) const {
+    const uint64_t n = slot_bytes_len();
+    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
+    check_content_digest(slot.write_open, slot.digest_recorded, slot.content_digest, p,
+                         static_cast<size_t>(n), "snapshot", index, generation);
+}
+
+void SnapshotStore::refuse_immutable(const Slot& slot, rt_snapshot_ref snap) const {
+    if (!slot.immutable) return;
+    Diag d("immutable checkpoint");
+    d.kv("index", snap.index).kv("generation", snap.generation);
+    if (slot.has_page_id) d.kv("page_id", slot.page_id);
+    fail(RT_INVALID_ARGUMENT, d);
+}
+
+void SnapshotStore::copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint32_t page_id) {
+    if (src.index == dst.index) fail(RT_INVALID_ARGUMENT, "copy_forward: src == dst");
+    Slot* sp = nullptr;
+    Slot* dp = nullptr;
+    try {
+        sp = &checked(src);
+    } catch (const Failure& f) {
+        fail(f.status, std::string("copy_forward src: ") + f.what());
+    }
+    try {
+        dp = &checked(dst);
+    } catch (const Failure& f) {
+        fail(f.status, std::string("copy_forward dst: ") + f.what());
+    }
+    refuse_immutable(*dp, dst);
+    check_digest(*sp, src.index, src.generation);
+    const uint64_t n = slot_bytes_len();
+    if (n > 0) std::memcpy(slot_bytes_mut(dst.index), slot_bytes(src.index), static_cast<size_t>(n));
+    record_digest(*dp, dst.index);
+    dp->immutable = false;
+    dp->has_page_id = false;
+    // The source bytes did not change; refresh its digest so the checkpoint
+    // a later checked read sees is the bytes just copied.
+    record_digest(*sp, src.index);
+    sp->immutable = true;
+    sp->has_page_id = true;
+    sp->page_id = page_id;
+}
+
+void SnapshotStore::commit_open_digests() {
+    for (uint32_t i = 0; i < slots_.size(); ++i) {
+        Slot& s = slots_[i];
+        if (s.allocated && s.write_open) record_digest(s, i);
+    }
+}
+
 #ifdef RT_TESTING
 void SnapshotStore::debug_set_generation(uint32_t index, uint32_t generation) {
     if (index >= slots_.size() || slots_[index].allocated || slots_[index].retired)
         fail(RT_INVALID_ARGUMENT, "debug_set_generation: slot must exist and be free");
     slots_[index].generation = generation;
+}
+
+void SnapshotStore::debug_corrupt_byte(uint32_t index) {
+    if (index >= slots_.size() || !slots_[index].allocated)
+        fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: snapshot slot must exist and be allocated");
+    const uint64_t n = slot_bytes_len();
+    if (n == 0) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: snapshot has no byte to corrupt");
+    slot_bytes_mut(index)[0] ^= 0x01u;
 }
 #endif
 
@@ -286,6 +393,11 @@ void* SnapshotStore::host_row(uint32_t index) {
     // left by take_device_array(), not a re-formed or foreign array) before anything writes through data<>().
     if (!device_pool_.is_available() || device_pool_.size() != uint64_t(slots_.size()) * floats_)
         fail(RT_INVALID_ARGUMENT, "host_row: device pool array is not the resident evaluated array");
+    if (slots_[index].allocated) {
+        refuse_immutable(slots_[index], rt_snapshot_ref{index, slots_[index].generation});
+        check_digest(slots_[index], index, slots_[index].generation);
+        slots_[index].write_open = true;
+    }
     if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
     return device_pool_.data<float>() + uint64_t(index) * floats_;
 }

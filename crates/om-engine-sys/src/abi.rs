@@ -382,6 +382,8 @@ pub struct rt_step_detail {
     pub submit_cost_ns: u64,
     pub receipt_ns: u64,
     pub gpu_ns: u64,
+    /// Packet SV-7, ONE_MIND.md §8.4.9. Content-digest check cost of this step.
+    pub digest_check_ns: u64,
     pub seq_count: u32,
     pub failed_seqs: u32,
     pub tokens_out: u32,
@@ -411,7 +413,7 @@ const _: () = {
     assert!(size_of::<rt_step_plan>() == 88);
     assert!(size_of::<rt_seq_result>() == 32);
     assert!(size_of::<rt_step_result>() == 120);
-    assert!(size_of::<rt_step_detail>() == 376);
+    assert!(size_of::<rt_step_detail>() == 384);
     assert!(size_of::<rt_accel_arch>() == 216);
 };
 
@@ -481,7 +483,8 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
     }
     rt_step_detail {
         ticket, prev_ticket, submit_ns, start_ns, exec_end_ns, done_ns, collect_ns, gap_ns,
-        prev_callback_ns, submit_cost_ns, receipt_ns, gpu_ns, seq_count, failed_seqs, tokens_out,
+        prev_callback_ns, submit_cost_ns, receipt_ns, gpu_ns, digest_check_ns, seq_count, failed_seqs,
+        tokens_out,
         queue_depth, failure, reserved,
     }
     rt_accel_arch {
@@ -532,7 +535,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 217, "192 fields and 25 struct sizes");
+        assert_eq!(header.len(), 218, "193 fields and 25 struct sizes");
     }
 
     #[test]
@@ -550,7 +553,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=217, header=216)"
+             (rust=218, header=217)"
         );
     }
 }

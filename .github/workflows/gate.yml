@@ -89,3 +89,6 @@ jobs:
           fi
           echo "a finding other than IR-A-CORE-01 is reported ($findings findings, $known known)"
           exit 1
+
+      - name: Reproduction kit (rows that need no M1)
+        run: bash scripts/repro/all.sh

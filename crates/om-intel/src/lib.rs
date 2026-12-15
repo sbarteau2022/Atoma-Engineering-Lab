@@ -50,9 +50,9 @@ pub use registry::{
     REGISTRY,
 };
 pub use resolve::{
-    fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
-    Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan,
-    Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
+    fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints, select_kernels, size_memory,
+    thread_plan, Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style,
+    ThreadPlan, Value, ValueKind, ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

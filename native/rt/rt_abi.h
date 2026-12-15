@@ -586,6 +586,10 @@ typedef struct rt_step_detail {
     uint64_t submit_cost_ns; /* time inside rt_submit: copy, validate, pin */
     uint64_t receipt_ns;     /* time hashing the step receipt */
     uint64_t gpu_ns;         /* as rt_step_result.gpu_ns; 0 for CPU executors */
+    /* Packet SV-7, ONE_MIND.md §8.4.9. Nanoseconds spent recomputing page and
+     * snapshot content digests during this step. 0 unless the plan mode is
+     * RT_MODE_DETERMINISTIC (fast mode does not check). */
+    uint64_t digest_check_ns;
     uint32_t seq_count;
     uint32_t failed_seqs;    /* sequences whose status != RT_OK */
     uint32_t tokens_out;
@@ -595,7 +599,7 @@ typedef struct rt_step_detail {
        names the first failing sequence in plan order. */
     rt_error failure;
     uint32_t reserved;
-} rt_step_detail; /* 376 bytes */
+} rt_step_detail; /* 384 bytes */
 
 /* rt_collect plus the step timeline and the failure text. `detail` may be
  * NULL (then identical to rt_collect). Same consume rule as rt_collect. */
@@ -619,7 +623,9 @@ typedef struct rt_engine_timing {
     uint64_t callback_ns;     /* sum of time inside rt_complete_fn, either mode */
     uint64_t submit_cost_ns;
     uint64_t collect_wait_ns; /* sum of collect_ns - done_ns */
-} rt_engine_timing; /* 104 bytes */
+    /* Packet SV-7, ONE_MIND.md §8.4.9. Sum of rt_step_detail.digest_check_ns. */
+    uint64_t digest_check_ns;
+} rt_engine_timing; /* 112 bytes */
 
 int32_t rt_engine_timing_get(const rt_engine* engine, rt_engine_timing* out, rt_error* err);
 
@@ -812,8 +818,8 @@ RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
-RT_STATIC_ASSERT(sizeof(rt_step_detail) == 376, "rt_step_detail layout");
-RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 104, "rt_engine_timing layout");
+RT_STATIC_ASSERT(sizeof(rt_step_detail) == 384, "rt_step_detail layout");
+RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 112, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_substrate) == 136, "rt_substrate layout");
 RT_STATIC_ASSERT(sizeof(rt_accel) == 128, "rt_accel layout");

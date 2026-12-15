@@ -116,6 +116,28 @@ pub trait ToolPort {
     fn call_process(&mut self, command: &Command, budget: &Budget) -> Dispatched;
 }
 
+/// What the finish verifier answered (packet PH-2, ONE_MIND.md §8.4.8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifyAnswer {
+    /// The check passed. These bytes are the pass receipt: the loop stores
+    /// them and the finish disposition names them by digest.
+    Pass(Vec<u8>),
+    /// The check failed. These bytes are the findings the model is shown.
+    /// They must be UTF-8; the loop refuses them otherwise.
+    Fail(Vec<u8>),
+}
+
+/// The port a plan's finish verifier is asked through.
+///
+/// The loop calls [`verify`](VerifierPort::verify) only when the plan names a
+/// verifier, and only for a `finish` that has passed the schema check. A plan
+/// that names none never asks, and that finish's receipt stays the bytes it
+/// had before packet PH-2. `name` is the name the plan carries. `summary` is
+/// the finish claim (empty when the call omitted it).
+pub trait VerifierPort {
+    fn verify(&mut self, name: &[u8], summary: &[u8]) -> Result<VerifyAnswer, OmError>;
+}
+
 /// The tools of an [`Engine`]: its process executor and its tool executors.
 pub struct EnginePort<'e> {
     engine: &'e Engine,
