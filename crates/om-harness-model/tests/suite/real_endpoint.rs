@@ -131,6 +131,7 @@ fn plan(task: &str) -> LoopPlan {
         notices: Vec::new(),
         result_clip_bytes: 8192,
         capabilities: CapabilitySet::empty(),
+        archive: None,
     })
     .unwrap()
 }

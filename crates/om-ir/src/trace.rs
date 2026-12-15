@@ -24,6 +24,7 @@
 //!         | 0x04 executor_failed
 //!         | 0x05 finished
 //!         | 0x06 answered          (version 3 only)
+//!         | 0x07 recalled        (the loop answered a recall from its archive)
 //! kind    = 0x01 no_grant | 0x02 grant_exhausted | 0x03 executor_not_attached
 //!         | 0x04 tool_not_offered | 0x05 executor_failed
 //! ended   = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out
@@ -137,6 +138,9 @@ pub enum OutcomeClass {
     /// turn). Only a step with a token record can have it (version 3), and
     /// such a step names no tool call.
     Answered,
+    /// The loop answered a recall from its own archive (packet PH-1). No
+    /// executor was asked; the output digest, when present, is the span's.
+    Recalled,
 }
 
 impl OutcomeClass {
@@ -577,6 +581,7 @@ fn put_outcome(out: &mut Vec<u8>, class: &OutcomeClass) {
         OutcomeClass::ExecutorFailed => out.push(0x04),
         OutcomeClass::Finished => out.push(0x05),
         OutcomeClass::Answered => out.push(0x06),
+        OutcomeClass::Recalled => out.push(0x07),
     }
 }
 
@@ -594,6 +599,7 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<OutcomeClass, OmError> {
         0x04 => OutcomeClass::ExecutorFailed,
         0x05 => OutcomeClass::Finished,
         0x06 => OutcomeClass::Answered,
+        0x07 => OutcomeClass::Recalled,
         other => return Err(r.unknown_tag("outcome", at, other)),
     })
 }

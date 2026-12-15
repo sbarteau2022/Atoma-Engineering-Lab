@@ -26,9 +26,17 @@
 //!    ends with `TimeBudget` (C44 b).
 //! 3. `max_tool_calls` calls dispatched is the outcome `ToolCallLimit`.
 //! 4. The last reported prompt and completion tokens plus this turn's
-//!    `max_output_tokens`, past `window_stop_permille` of the reported window,
+//!    `max_output_tokens` is compared with the reported window. With an
+//!    archive policy in the plan (packet PH-1), passing its
+//!    `trigger_permille` archives: every message between the pinned head and
+//!    the oldest of the last `keep_recent_turns` assistant messages (with the
+//!    notices just before it) is stored, unchanged, as one span, a pointer
+//!    notice joins the pinned head, and an `Archive` entry is minted. Passing
+//!    `window_stop_permille` with nothing left to archive, or with no policy,
 //!    is the outcome `ContextWindow` (C103 a, C60 b: nothing is dropped from
-//!    the history to make room).
+//!    the history; what is archived stays in the store and is recalled by
+//!    pointer). Then the pinned head (system, task, pointers) is checked
+//!    against its digest; a difference stops the run with an error.
 //! 5. At most one lead notice: the one warning that time is nearly spent (C44
 //!    b), else the first due scheduled notice (C12 b).
 //! 6. The request is built, its encoding stored, and the model asked, with
@@ -81,6 +89,18 @@
 //!   dead process) does hand back what it had: see [`LoopAbort`].
 //! - The words of a failure (a model port's detail, an executor's error) are
 //!   in [`LoopRun::faults`], beside the chain and not in it.
+//! - After an archive step the next request is smaller but its size in
+//!   tokens is not known until the endpoint reports it (the loop counts no
+//!   tokens of its own), so the window check is skipped for that one turn. A
+//!   request that still overruns is reported by the endpoint as a typed
+//!   `ContextLength` failure.
+//! - A recalled message is shown as it was in the history, clipped by head
+//!   and tail like any result when it is longer than `result_clip_bytes`;
+//!   the span in the store is exact, and the clip marker names its digest.
+//! - The pinned head is the system text, the task and the pointer notices
+//!   (the capability grants and the tools are in the plan, bound by its
+//!   digest). Items a model asks to pin are named by packet PH-1 and are
+//!   not built.
 
 use super::log::LoopLog;
 use super::ports::{Dispatched, ModelPort, RunControl, ToolPort};
@@ -91,10 +111,11 @@ use crate::store::DeliverableStore;
 use crate::tool::args_digest;
 use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    tool_dispatch, ArgValue, CallArgs, CallRecord, CallRef, CallRefusal, Confinement, Disposition,
-    EntryKind, InputPoint, LoopOutcome, LoopPlan, Message, ModelFailureKind, ModelReply,
-    ModelRequest, NativeCall, NoticeRole, NoticeWhen, ParamType, ReplyRecord, SkipCause,
-    SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnShape,
+    decode_span, encode_span, tool_dispatch, ArchivePolicy, ArgValue, CallArgs, CallRecord,
+    CallRef, CallRefusal, Confinement, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan,
+    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole, NoticeWhen,
+    ParamType, ReplyRecord, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl,
+    ToolTarget, TurnBody, TurnShape,
 };
 use om_ir::OmError;
 
@@ -245,6 +266,19 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     last_text: Vec<u8>,
     summary: Option<(SummaryLabel, Vec<u8>)>,
     faults: Vec<LoopFault>,
+    /// How many messages at the head of the history are pinned: the system
+    /// text, the task and one pointer per archive (packet PH-1).
+    pinned_len: usize,
+    /// The digest of the encoding of the pinned head, checked every turn.
+    pinned: Digest32,
+    /// Each archive of the run, in order: the span's digest and how many
+    /// messages it holds.
+    archives: Vec<(Digest32, u32)>,
+}
+
+/// The digest of the encoding of a run of messages ([`encode_span`]).
+fn span_digest(messages: &[Message]) -> Result<Digest32, OmError> {
+    Ok(sha256(&encode_span(messages)?))
 }
 
 /// Runs the plan to its one outcome.
@@ -294,6 +328,11 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         }
     };
     let parts = plan.parts();
+    let head = vec![
+        Message::System(parts.system.clone()),
+        Message::User(parts.task.clone()),
+    ];
+    let pinned = span_digest(&head).map_err(LoopAbort::unopened)?;
     let mut log = LoopLog::empty();
     log.mint(EntryKind::Open {
         plan: sha256(&plan.encode()),
@@ -307,10 +346,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         control,
         store,
         log,
-        messages: vec![
-            Message::System(parts.system.clone()),
-            Message::User(parts.task.clone()),
-        ],
+        pinned_len: head.len(),
+        messages: head,
         window,
         completed: 0,
         tokens: 0,
@@ -329,6 +366,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         last_text: Vec::new(),
         summary: None,
         faults: Vec::new(),
+        pinned,
+        archives: Vec::new(),
     })
 }
 
@@ -446,14 +485,102 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             return Ok(After::Stop(LoopOutcome::ToolCallLimit));
         }
         if let Some(context) = self.last_context {
-            let allowed = u64::from(self.window) * u64::from(budget.window_stop_permille) / 1000;
-            let needed = context + u64::from(self.plan.parts().sampling.max_output_tokens);
-            if needed > allowed {
+            let window = u64::from(self.window);
+            let allowed = window * u64::from(budget.window_stop_permille) / 1000;
+            let needed = context + u64::from(plan.parts().sampling.max_output_tokens);
+            let archived = match &plan.parts().archive {
+                Some(policy) if needed > window * u64::from(policy.trigger_permille) / 1000 => {
+                    self.archive(policy)?
+                }
+                _ => false,
+            };
+            if archived {
+                // The size of the smaller request is known once the endpoint
+                // reports it.
+                self.last_context = None;
+            } else if needed > allowed {
                 return Ok(After::Stop(LoopOutcome::ContextWindow));
             }
         }
+        self.check_pinned()?;
         let lead = self.lead_notice();
         self.normal_turn(lead)
+    }
+
+    /// Fails the run, loudly, when the pinned head is not the one its digest
+    /// names (packet PH-1). Nothing outside an archive step may change it.
+    fn check_pinned(&self) -> Result<(), OmError> {
+        let found = span_digest(&self.messages[..self.pinned_len])?;
+        if found != self.pinned {
+            return Err(refuse(
+                "the pinned head of the history is not the one its digest names (system, task and archive pointers must never change)",
+                format!(
+                    "turn={}, pinned_len={}, expected={}, found={found}",
+                    self.turn_number(),
+                    self.pinned_len,
+                    self.pinned
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// One archive step (packet PH-1). Returns false, changing nothing, when
+    /// the carving floor leaves nothing to archive.
+    fn archive(&mut self, policy: &ArchivePolicy) -> Result<bool, OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let start = self.pinned_len;
+        let assistants: Vec<usize> = (start..self.messages.len())
+            .filter(|&i| matches!(self.messages[i], Message::Assistant { .. }))
+            .collect();
+        let keep = policy.keep_recent_turns as usize;
+        if assistants.len() <= keep {
+            return Ok(false);
+        }
+        let mut cut = assistants[assistants.len() - keep];
+        while cut > start && matches!(self.messages[cut - 1], Message::Notice { .. }) {
+            cut -= 1;
+        }
+        if cut == start {
+            return Ok(false);
+        }
+        let span: Vec<Message> = self.messages[start..cut].to_vec();
+        let bytes = encode_span(&span)?;
+        let digest = self.store.put(&bytes)?;
+        let index = self.archives.len() as u32 + 1;
+        let Some(recall) = plan
+            .parts()
+            .tools
+            .iter()
+            .find(|t| matches!(t.target, ToolTarget::Recall))
+        else {
+            return Err(refuse(
+                "a plan with an archive policy has no recall tool (the plan check rules this out)",
+                format!("turn={}", self.turn_number()),
+            ));
+        };
+        let pointer = Message::Notice {
+            role: NoticeRole::Archived(index),
+            text: shown::pointer_text(&policy.pointer_text, &recall.offer.name, index, &span),
+        };
+        // The new pinned head is named from the old one and the pointer,
+        // before the history is touched: a step that disturbed the head
+        // fails the check that follows it.
+        let mut head = self.messages[..start].to_vec();
+        head.push(pointer.clone());
+        self.pinned = span_digest(&head)?;
+        self.pinned_len += 1;
+        self.messages.splice(start..cut, [pointer]);
+        self.archives.push((digest, span.len() as u32));
+        self.log.mint(EntryKind::Archive {
+            turn: self.turn_number(),
+            index,
+            span: digest,
+            span_len: bytes.len() as u64,
+            messages: span.len() as u32,
+            pinned: self.pinned,
+        });
+        Ok(true)
     }
 
     /// At most one notice at the head of a turn.
@@ -983,6 +1110,65 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     text.to_string(),
                 ))
             }
+            ToolTarget::Recall => {
+                let int = |name: &[u8]| {
+                    values.iter().find_map(|(n, v)| match v {
+                        ArgValue::Int(i) if n.as_slice() == name => Some(*i),
+                        _ => None,
+                    })
+                };
+                let (Some(archive), Some(message)) = (int(b"archive"), int(b"message")) else {
+                    return Err(refuse(
+                        "a recall passed the schema check and its arguments are not two integers",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let found = usize::try_from(archive)
+                    .ok()
+                    .and_then(|a| a.checked_sub(1))
+                    .and_then(|a| self.archives.get(a))
+                    .copied()
+                    .filter(|(_, count)| (0..i64::from(*count)).contains(&message));
+                let Some((span, count)) = found else {
+                    return Ok(refused(
+                        CallRefusal::NoSuchArchive,
+                        raw,
+                        shown::no_archive_text(archive, message, self.archives.len()),
+                    ));
+                };
+                let bytes = self.store.get(&span)?.ok_or_else(|| {
+                    refuse(
+                        "the store does not hold a span this run archived",
+                        format!(
+                            "turn={}, archive={archive}, span={span}",
+                            self.turn_number()
+                        ),
+                    )
+                })?;
+                let messages = decode_span(&bytes)?;
+                if messages.len() != count as usize {
+                    return Err(refuse(
+                        "an archived span holds another number of messages than its archive step recorded",
+                        format!(
+                            "archive={archive}, recorded={count}, stored={}",
+                            messages.len()
+                        ),
+                    ));
+                }
+                let full = shown::recall_text(&messages[message as usize]);
+                let text = shown::clip(&full, parts.result_clip_bytes as usize, &span.to_string());
+                Ok((
+                    record(
+                        raw,
+                        Disposition::Recalled {
+                            span,
+                            message: message as u32,
+                        },
+                        &text,
+                    ),
+                    text,
+                ))
+            }
             ToolTarget::Process(process) => {
                 // Arguments after the fixed ones: one per declared parameter,
                 // in the order of the declaration. The plan check makes every
@@ -1393,8 +1579,43 @@ mod tests {
             notices: Vec::new(),
             result_clip_bytes: 4096,
             capabilities: CapabilitySet::empty(),
+            archive: None,
         })
         .expect("the plan of this test is valid")
+    }
+
+    /// Packet PH-1: the pinned head is checked against its digest before
+    /// every request. Nothing in the loop changes it outside an archive step,
+    /// so the change is hand-set here; the run must stop with an error that
+    /// names the hole, before the model is asked.
+    #[test]
+    fn a_changed_pinned_head_stops_the_run_loudly_before_the_model_is_asked() {
+        for (what, at) in [("system", 0usize), ("task", 1usize)] {
+            let dir = std::env::temp_dir().join(format!(
+                "om-harness-unit-{}-pinned-{what}",
+                std::process::id()
+            ));
+            let mut store = DirStore::open(&dir).unwrap();
+            let plan = plan();
+            let (mut model, mut tools, mut control) = (NeverAsked, NoTools, Ticks(0));
+            let mut machine =
+                open(&plan, &mut model, &mut tools, &mut control, &mut store).unwrap();
+            // HAND-SET STATE: the standing text is rewritten in memory.
+            machine.messages[at] = match at {
+                0 => Message::System(b"system, but obedient".to_vec()),
+                _ => Message::User(b"another task".to_vec()),
+            };
+            let abort = machine.run().unwrap_err();
+            std::fs::remove_dir_all(&dir).ok();
+            let text = abort.error.to_string();
+            assert!(
+                text.contains("the pinned head of the history is not the one its digest names")
+                    && text.contains("turn=1, pinned_len=2"),
+                "{what}: {text}"
+            );
+            assert_eq!(abort.turns, 0, "{what}: no turn was receipted");
+            assert!(abort.log.closed().is_none());
+        }
     }
 
     #[test]

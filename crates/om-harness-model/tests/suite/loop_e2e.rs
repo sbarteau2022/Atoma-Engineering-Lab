@@ -204,6 +204,7 @@ impl World {
             notices: Vec::new(),
             result_clip_bytes: 4096,
             capabilities,
+            archive: None,
         })
         .unwrap();
         let store = DirStore::open(dir.path().join("store")).unwrap();
