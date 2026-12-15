@@ -18,8 +18,8 @@ pub use graph::{
     largest_component, parse_edge_file, Component, Graph, Refuse, MAX_COMPONENT_NODES,
 };
 pub use hyperbolicity::{
-    choose4, four_point_doubled, is_distinct_quad, twenty_batches, BatchReading, SplitMix64,
-    BATCH_COUNT, BATCH_SIZE,
+    batch_seed, choose4, control_seed, four_point_doubled, is_distinct_quad, twenty_batches,
+    BatchReading, SplitMix64, BATCH_COUNT, BATCH_SIZE,
 };
 
 use sha2::{Digest, Sha256};
