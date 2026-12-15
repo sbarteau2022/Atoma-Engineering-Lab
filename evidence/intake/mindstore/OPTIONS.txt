@@ -1,0 +1,120 @@
+M-6 OPTIONS: the local mind store for a downloadable v1 on an 8 GB Mac with no server to install.
+Companion to AUDIT.txt in this folder (same sources, commits, citation roots M, R, P, O and labels READ / INFERRED). Written 2026-12-15. No recommendation by taste:
+each option states what it costs, what it cannot do, and what it reuses; the last two sections state what the constraints force and what stays open.
+
+THE CONSTRAINTS (where each comes from)
+  K1 No server to install; a cold start with no server reachable works from the local copy alone (task; O 3.5.1 rule 3; R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md:22 T-P2).
+  K2 8 GB unified memory; Metal recommends about 5.7 GB working set on the M1 (O line 297). Store memory competes with weights and the K/V page pool.
+  K3 No store call on the per-token path; writes are behind, at step boundaries (O 3.5.1 rule 1; R T-P1).
+  K4 Clone from the canonical home at start, checked by counts and digests, partial or corrupt clone refused block by block (O 3.5.1 rule 2; R T-P3).
+  K5 All hyperbolic distance, ranking and nearest-neighbour search is ours, in Rust, on om-fixed integers; no database vector index is relied on (O 3.5.1 rule 5).
+  K6 JSON and strings only at the sync edge, never across the model boundary; store choice is a typed setting (O 3.5.1 rule 6).
+  K7 Coordinates name, hashes authorize: byte reuse only on exact identity and prefix (O 3.5.1 rule 4; R T-A2; M:README.md:149-152).
+  K8 The release is private; the download is hosted by the owner (O, owner answer 1 of 2026-12-15).
+
+WHAT ANY OPTION MUST BUILD BECAUSE IT EXISTS NOWHERE (READ, AUDIT.txt I3.3, I4)
+  N1 The server -> local direction. M's only migration tool goes local -> SurrealQL text (M:src/bin/migrate_snapshot.rs:155-260); M mode "on" loads nothing at
+     start (AUDIT F4); R restores K/V blocks from a server it writes to, but never clones a home into a local copy. Every option below needs a cloner.
+  N2 The clone policy record (what is cloned, admitted, written behind, evicted): O line 426, "not built in any source repo".
+  N3 A local record store for atoms + addresses + typed edges that runs with no server: M's file store keeps atoms but not edges (AUDIT 2.1); R keeps none.
+
+--------------------------------------------------------------------------------------------------
+OPTION 1. Own page and record store only (files + our own indexes; no database engine)
+--------------------------------------------------------------------------------------------------
+  What. K/V bytes and recurrent snapshots as content-addressed files (R's SsdTier/DiskBlobStore format). Atoms, addresses, edges, rosters as our own typed,
+  append-only, content-addressed record files with an in-memory index built at open (the pattern of M's ledger + snapshot, but binary and per-record).
+  Receipts in a local log (SQLite via rusqlite, already bundled in R, or a plain append file).
+  Reuses. R:src/rt/store/ssd.rs (server-free tier, byte cap, leaf-first eviction, parallel verified restore), disk_blob.rs (FlatBuffers, fsync + rename,
+    Q32.31 coordinates), receipts.rs; R:src/rt/pages.rs chain hash (named by ssd.rs:22); M:src/ledger.rs and the snapshot pattern as REFERENCE only (AUDIT F6:
+    its write ignores errors); M:src/tensor_transport.rs identity gate as the field list for K7; M:schema/0001 and 0004 as the record field list.
+  Costs to build. Record format and its schema; adjacency index (by atom, by kind, in and out); revision and active flags as in 0001; compaction; the cloner N1
+    from whatever the home exports; a fixture that proves a clone of N records round-trips by digest. INFERRED: no new third-party dependency.
+  Cannot do. No query language: every access path is code. No ad hoc inspection with a database shell. Any later wish for server-side queries on the local copy
+    means a second store. Graph queries beyond fixed walks (neighbours, bounded BFS as in M's map.path) have to be written.
+  Fit. K1, K3, K5, K6, K7 by construction (READ for the K/V half: ssd.rs:1 "No SurrealDB anywhere on the hot path"). K2: memory is what the index holds; the
+    record count the source ever reached is 2,079 atoms (O 3.5.1 "Scale past 2,079 atoms was never measured").
+
+--------------------------------------------------------------------------------------------------
+OPTION 2. Embedded SQLite for records, files for tensor bytes
+--------------------------------------------------------------------------------------------------
+  What. One SQLite file holds atoms, addresses (Q32.31 integers as INTEGER columns), edges as a table with foreign keys, sessions, page rosters, receipts.
+  Tensor bytes stay in R's page files, referenced by digest (R's own rule: RT_MASTER_DESIGN_SPEC.md:81-82 "Tensor bytes never go into SurrealDB").
+  Reuses. rusqlite 0.37 bundled (R:Cargo.toml:42, already compiled into R's rt-stores); R:src/rt/store/receipts.rs (WAL, constrained kinds); R:src/rt/store/schema.rs
+    migration-runner pattern (version + digest, refuse foreign databases); M:edge-worker/migrations/0001_hunger.sql and M:observability/migrations/001_initial.sql
+    as existing SQLite schemas of the same project; P's notes store is SQLite with FTS5 (PLE_LOOP_CONTRACT C107), a precedent for text search without a server.
+  Costs to build. Translating 0001/0004 (and whichever of 0003, 0005-0012 the owner names canonical, AUDIT F2) from SurrealQL to SQL: RELATION ... ENFORCED
+    becomes foreign keys and a CHECK on kind; ASSERT clauses become CHECKs; record links become integer keys. A cloner N1 that maps server rows to SQL rows.
+    A lockstep test so the two schemas cannot drift (field-by-field list compared at build time).
+  Cannot do. Be the same schema as the canonical home: there are two schemas to keep equal. Recursive graph walks are recursive CTEs or code. SurrealDB-specific
+    types (record links, array<float, N>) have no direct equivalent.
+  Fit. K1, K3 (writes behind on the sink thread, as SurrealSink does), K5 (no vector index needed), K6 (typed columns; no JSON unless chosen), K7. K2: SQLite's
+    cache is bounded by a pragma (INFERRED; not measured here).
+
+--------------------------------------------------------------------------------------------------
+OPTION 3. Embedded SurrealDB in the engine's process (the owner's "Option A" of 2026-11-19)
+--------------------------------------------------------------------------------------------------
+  What. The SurrealDB library linked into the process with a local storage engine, the same schema as the home, no port (R:docs/RT_MASTER_DESIGN_SPEC.md:55-58,
+  :175-176 "Option A (embedded SurrealKV in a long-lived native process, no port)").
+  Reuses. The schema series unchanged (once F2 is settled); R:src/rt/store/schema.rs runner (minus HTTP); the SurrealQL text of R:src/rt/store/kv_tier.rs and
+    disk_tier.rs (the queries survive, the transport changes); M's tool logic for edges and adjacency (map.link, map.path) as REFERENCE.
+  Costs to build. Add a dependency that neither repository has ever compiled (no surrealdb or surrealkv crate in any lockfile of M or R; READ). Its build time,
+    binary size, resident memory and the versions whose on-disk format and SurrealQL match the server (3.3.5 per M:README.md:160) are UNKNOWN here and must be
+    read from the crate's documentation and measured on the 8 GB M1 before this option is costed. The query API returns dynamically typed values (INFERRED from
+    both clients' use of serde_json::Value, M:src/surreal.rs:107, R:src/rt/store/surreal.rs:180-212), so a typed layer is needed to meet K6.
+  Cannot do (READ from the source's own measurements on the server, not re-measured): rely on its vector or full-text index (SEARCH and MTREE rejected, HNSW
+    EXPLAINs to TableScan, M:docs/steps-4 and steps-5 CLAIMS_REGISTER.md); K5 forbids relying on it anyway. Unknown whether an embedded engine and the server
+    can share one data directory format (open; to be checked).
+  Fit. K1 if the library runs with no port; K4 by export/import in one dialect; K6 only with a typed wrapper; K2 unmeasured.
+
+--------------------------------------------------------------------------------------------------
+OPTION 4. Export/import snapshot from the canonical server (the clone mechanism; pairs with 1, 2 or 3)
+--------------------------------------------------------------------------------------------------
+  What. The home produces a snapshot; the release or first start loads it into the local store; afterwards writes go behind to the local store and are deposited
+  to the home when reachable. This is N1 and N2, not a store.
+  Reuses. The source already exports nightly with `surreal export` to a .surql file (53 MB at its size) and has run a restore drill on a scratch database
+  (M:docs/steps-7/Design.md, READ, not re-run). P's Qdrant server -> Edge copy is the one complete instance of the pattern: shard snapshot, unpack into an empty
+  target, compare counts, byte round trip, resumable progress, cutover only after all checks (P:docs/RESEARCH_LIBRARY_EDGE_DESIGN.md "Copy protocol", READ first
+  60 lines). M:src/bin/migrate_snapshot.rs shows the digest discipline (snapshot and ledger digests recorded in schema_migration, :250-251) in the other direction.
+  Costs to build. A reader for the export format (SurrealQL text for `surreal export`: a parser of the server's dialect, version-coupled) or a typed export
+    written by us on the server side; per-block digests and counts in the snapshot so K4 can refuse block by block; resumability; a signed or hashed manifest
+    for K8 (the facts sheet carries the archive's hash, O owner answer 1).
+  Cannot do. Produce a snapshot without the home being reachable at build time. Carry K/V bytes unless the owner decides where bytes live (M's 0004 stores
+    key_tensor/value_tensor bytes IN SurrealDB; R's rule is that bytes never go into SurrealDB: a direct conflict, AUDIT 3.2 and R:RT_MASTER_DESIGN_SPEC.md:81).
+    K/V pages are valid for one model identity only (R:RT_PERSISTENT_MIND_LOOP_PLAN.md:12 R1), so a shipped page set is useful only for the exact weights shipped.
+
+--------------------------------------------------------------------------------------------------
+OPTION 5. Bundle the SurrealDB server binary as a child process (listed to be ruled on, not proposed)
+--------------------------------------------------------------------------------------------------
+  What. Ship the server binary, start it on a private loopback port with throwaway or generated credentials, as R:scripts/rt_stores_gate.sh does for tests
+  (memory mode, random credentials, refuses 8000; READ :15-37).
+  Reuses. Both HTTP clients as they are (R's loopback-only port is the safer one, AUDIT F7).
+  Costs. A second process to supervise; a port; credentials to generate and store locally; the server's memory on 8 GB (unmeasured).
+  Cannot do. Meet R's stated design ("no port", RT_MASTER_DESIGN_SPEC.md:176) or the owner's "operates locally without a dependency" if a bundled server
+  process counts as one. Whether it does is a ruling, not a fact.
+
+RESEARCH LIBRARY (Qdrant / Qdrant Edge) AND TELEMETRY, same constraints
+  Research library. The only implementation is P's Python qdrant_edge_py 0.9.0, "beta", one process owner per shard (AUDIT 3.1). A v1 with no Python cannot use it
+    as built. Options: (a) leave the research library out of v1; (b) a Rust Qdrant Edge binding, if one exists (not in any lockfile of M or R; R:RT_UNIFIED_RUNTIME_DESIGN.md:166
+    asserts an in-process Rust API: unverified here); (c) M's vendor/atomadb-engine (in-process segment store, BM25 and vector arms, memmap2; READ header only, 0 tests in lib.rs);
+    (d) SQLite FTS5 for lexical recall (P's precedent). K5 already puts ranking in our Rust, which leaves the library only text storage and lexical candidates.
+  Telemetry. SQLite is built (R:src/rt/store/receipts.rs, M:observability/) and needs no server. HyperDX needs a collector and a ClickHouse backend (READ only in a
+    vendored skill text in M; no HyperDX code in M or R) and R's own rule is "HyperDX export ... reads from here, never the reverse" (receipts.rs:4-5).
+    K1 therefore forces SQLite as the v1 telemetry store; HyperDX stays an optional export. This is forced, not chosen.
+
+WHAT THE CONSTRAINTS FORCE (derived from K1-K8 and the READ facts above)
+  - The cloner (N1) and the clone policy (N2) are built in every option; no source has them.
+  - K/V bytes live in local files in every option (R's SsdTier is the only server-free K/V store and the only one measured on hardware by its source).
+  - No option needs a database vector index (K5), which removes the main thing a database engine would add over Option 1 or 2.
+  - Telemetry in v1 is SQLite (K1). The research library is either out of v1 or not Qdrant Edge as built (no Python in a downloadable v1 is assumed here; if Python
+    is allowed, that changes).
+  - Option 5 is excluded if a bundled server process counts as "a server to install" or "a dependency"; that is a ruling.
+  - Option 3 cannot be costed until the embedded library is measured on the 8 GB M1 (build, size, resident memory, format compatibility with server 3.3.5).
+
+WHAT STAYS OPEN (only the owner can answer, or a measurement must)
+  Q1 Does "local w/o dependencies" mean embedded SurrealDB specifically (Option 3, chosen 2026-11-19), or any store with no server process (1, 2 or 3)?
+  Q2 Which hypermind schema copy is canonical: M's 0001/0002/0004, or P's 0001-0012 that R vendors (AUDIT F2)? Options 2 and 3 cannot be specified without it.
+  Q3 Where do K/V bytes live at the home: in SurrealDB (M 0004) or in files referenced by digest (R's rule)? Option 4 depends on it.
+  Q4 Does v1 ship a pre-filled mind (a snapshot in the download) or start empty and clone on first run from the owner's server? K8 says the release is private;
+     a public download that clones from the owner's server would expose that server.
+  Q5 Is Python allowed in v1 (decides whether Qdrant Edge as built is usable)?
+  M1 (measurement) Embedded SurrealDB on the 8 GB M1: build, binary size, resident memory at 2,079 atoms and at a stated larger count.

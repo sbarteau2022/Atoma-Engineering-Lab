@@ -1,0 +1,293 @@
+Intake M-6: the mind store sources (SurrealDB home and local copy, Qdrant and Qdrant Edge, telemetry store, K/V nested in the mind,
+hyperbolic addresses). Stages I1 (inventory only), I2, I3, I4. Reading only.
+
+SOURCES (pinned with `git -C <repo> rev-parse HEAD`; `git status --short` was empty before and after every command)
+  M = MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a (2026-11-18, "Merge pull request #2 ... tensor-transport-gates")
+  R = Rust-TS-Tokio-Inference-Engine                         @ e2ef7dc5245bcd00abdec78bacff4f7a006b8f55 (2026-12-10, "Merge pull request #12 ... twister-bounded")
+  P = PLE-Harness                                            @ 8dc2ff0b39786df0021b2b6e17b22eb330a1bd72. NOT IN SCOPE of this packet. Opened only to see whether
+      files that R's documents name exist (a file listing and the first 60 lines of one design document). Nothing in P is audited here.
+  O = ONE_MIND.md in this worktree (branch submit/m-6-mindstore-intake). Read: 8.4.7 rows M-2, M-6, M-7, M-8; "Three of those answered by the owner, 2026-12-15";
+      3.3; 3.5.1; line 426.
+  Date of the read: 2026-12-15. Commands run: git (rev-parse, status, log, show, grep, ls-files, check-ignore, cat-file), grep, sed, wc, sha256sum, find.
+  NOTHING WAS BUILT OR RUN: no cargo, no Python, no SurrealDB, no test. Every statement about behaviour is read from text.
+
+BUILT ON, NOT REPEATED
+  evidence/intake/hypercore/AUDIT.txt (P's globalmind-runtime store.rs and kv_identity.rs at survey depth: SurrealDB over a hand-written HTTP client,
+    roster rebuild after restart). evidence/intake/harness/PLE_LOOP_CONTRACT.txt C70, C107, C108 (P's frontier/surreal.py, frontier/n3.py: SQLite notes
+    store, Qdrant Edge shard, SurrealDB shared mind with default URL 127.0.0.1:8000). O 3.5.1 (the owner's topology and the six rules). No earlier intake
+    under evidence/intake/ read hypermind-nested-kv's code or R's src/rt/store; this file is the first.
+
+LABELS AND CITATIONS
+  READ = seen at the cited line. INFERRED = follows from cited lines but was not executed; the step that would settle it is named where it matters.
+  A citation is ROOT:path:line or ROOT:path:first-last. M paths below are relative to M/hypermind-nested-kv unless they start with "M/".
+  Severity, as in the format model: S1 a plan claim is not supported or a wrong result can stand; S2 a contract is dead, misleading or hard to act on; S3 hygiene.
+  No credential, token or connection secret is copied into this file. Where one exists it is named by location only.
+
+==================================================================================================
+THE SHORT ANSWER
+==================================================================================================
+  The first-look claims, one by one:
+  (1) "Both repositories hold SurrealDB HTTP clients that need a running server."  HOLDS. M:src/surreal.rs and R:src/rt/store/surreal.rs are std-only
+      HTTP/1.1 clients over TcpStream to POST /sql (READ, M:src/surreal.rs:2-4, :461-489; R:src/rt/store/surreal.rs:1-19, :263-298). Neither links a SurrealDB
+      crate; no lockfile in either repository names surrealdb, surrealkv or qdrant (READ, grep of every Cargo.lock in M and R). R's own design says so:
+      R:docs/RT_MASTER_DESIGN_SPEC.md:172-176 "not implemented anywhere ... all use HTTP to `127.0.0.1:8000`".
+  (2) "No embedded or local copy exists."  PARTLY REFUTED. No embedded SurrealDB and no clone of the server exists (READ, as above). But two server-free
+      local stores do exist and run with no server process:
+        (a) M's map has its own file store: map.snapshot.bin (bincode, SHA-256 sidecar), map.atoms.jsonl (append ledger), map.wal.jsonl, used whenever
+            HYPERMIND_SURREAL is not "on" (READ, M:src/main.rs:2007-2016, :2269-2337). It holds atoms, coordinates, basins, hunger rows, the string KV tree,
+            IDF table and checkpoint; it does not hold edges, embeddings or tensor pages (those exist only in SurrealDB, M:src/main.rs:4178, :4236; README.md:129-140).
+            It is the ORIGINAL primary that SurrealDB was shadowing, not a copy cloned from the server.
+        (b) R's SSD K/V tier SsdTier/SsdSink: content-addressed page and snapshot files, "No SurrealDB anywhere on the hot path" (READ, R:src/rt/store/ssd.rs:1-16),
+            labelled LIVE-MEASURED by its source on the owner's machine (READ, R:docs/RT_B1_SSD_KV_TIER.md:3-5; not reproduced here).
+      A third, M/hypermind-nested-kv/vendor/atomadb-engine, is an in-process segment store with a vector arm and BM25 (READ, vendor/atomadb-engine/src/lib.rs:1-4),
+      which the map was deliberately decoupled from on 2026-10-31 (READ, M commit 37de2de; src/mapmath.rs:1-5). It is not wired to anything in scope.
+  (3) "Qdrant exists only as design documents and one ingest script."  HOLDS FOR THESE TWO REPOSITORIES, with a qualification. M has zero mentions of
+      Qdrant (READ, `git grep -i qdrant` empty). R has design text (RT_MASTER_DESIGN_SPEC.md 4.3, RT_STORES_INTEGRATION_DESIGN.md:37, RT_UNIFIED_RUNTIME_DESIGN.md:166)
+      and one script, R:scripts/ingest_runtime_split_sources.py, which calls the PLE harness's Python Rag class (READ, :4-7). The implementation is in P
+      (P:frontier/n3.py Rag, P:scripts/migrate_research_library_to_edge.py, P:docs/RESEARCH_LIBRARY_EDGE_DESIGN.md: files exist, READ by listing), which the owner
+      did not name. So the owner's "in the metahackathon repo or the ts tokio inference engine repo" does not hold for Qdrant Edge: it is in a third repository.
+  Further findings a reader would not expect:
+    F1 S1  R's feature rt-stores cannot compile from a clean clone: src/rt/store/schema.rs include_str!s thirteen files under db/surreal/ (R:src/rt/store/schema.rs:29-43, :49)
+           and db/ is git-ignored (R:.gitignore:11 "/db/"; `git check-ignore` confirms; `git ls-files db` is empty). INFERRED compile failure (not built).
+    F2 S1  The schema series the engine applies (hypermind 0001 to 0012) is not in either repository. M holds 0001, 0002 and 0004 only (READ, M:schema/); 0004 removes
+           kv_* tables that only the missing 0003 defines (READ, schema/0004...surql:4-8), and references a geometry_space table no file in M defines (:28).
+           The full series is in P:runtime/hypermind-schema/0001-0012 (READ by listing only).
+    F3 S2  M's default mode is "shadow", not "off": with nothing set, every ingest tries a TCP connection to 127.0.0.1:8000 and logs the error (READ, M:src/surreal.rs:70,
+           :30-36; any value other than "off"/"on" is shadow).
+    F4 S2  In mode "on" M starts with an empty in-process map: the file store is skipped (READ, M:src/main.rs:2009) and no code path loads atoms from SurrealDB at start-up
+           (INFERRED: no SELECT over atom rows other than ids, counts and candidates in M:src/surreal.rs:265, :294, :391, :410). This is O's "no whole-map load at start-up".
+    F5 S2  The hyperbolic address in M is a 3-d fold of a 256-bucket hashed TF-IDF vector, lifted onto H3 with radius set by salience (I3.4); retrieval then projects every
+           point onto one shell (M:src/main.rs:737-744) so that the score is the cosine of the 3-d directions minus a constant (INFERRED algebra, I3.4). The source
+           measured cosine top 8 and geometric top 8 disjoint against 1024-d BGE-M3 (READ, docs/steps-5/CLAIMS_REGISTER.md).
+
+==================================================================================================
+I1  INVENTORY (no sandbox copy made in this packet; the copy and MANIFEST.sha256 are owed by the packet that ports anything)
+==================================================================================================
+  sha256 is the first 16 hex characters of the file at the pinned commit; lines from `wc -l`.
+  M (prefix M/hypermind-nested-kv/)
+    Cargo.toml                          16  1484cf46acb15644  crate hypermind-nested-kv, bin hypermind-mcp; deps serde, serde_json, bincode, sha2, rand only (:9-14)
+    README.md                          206  4cf0551092ab2521  tools list, step log, tensor page path, SurrealDB "durable authority when HYPERMIND_SURREAL=on" (:129-131)
+    src/main.rs                       7131  bd973aa14c9863b2  the map: State (:425-482), file store (:2001-2140), snapshot/recover (:2269-2380), tools, 69 tests
+    src/surreal.rs                     493  d3717d0a7cb0b8b3  SurrealDB HTTP client, modes off/shadow/on, edge-kind gate (:421-428)
+    src/tensor_transport.rs           2059  ea544dfb27853d41  HMKV v2 binary frames for K/V pages, exact-identity reuse gate, 12 tests
+    src/mapmath.rs                      59  cf2f975b8c0d49a9  fnv1a, rotate_rank, participation_ratio (moved out of atomadb 2026-10-31)
+    src/ledger.rs                       65  42eb5d05342a4ba2  append-only map.atoms.jsonl
+    src/bin/migrate_snapshot.rs        260  94ad5c15f581d243  local snapshot + ledger -> a SurrealQL text file (one direction only)
+    schema/0001_hypermind_graph.surql   90  94c0d08423758098  workspace, atom, atom_address, atom_embedding, atom_edge, schema_migration
+    schema/0002_text_embedding_bgem3.surql 38 65285ea4933fcfd3 atom_embedding_text_v1 (1024-d, HNSW cosine)
+    schema/0004_transformer_kv_tensor_pages.surql 80 31c467e26dd81d9f transformer_kv_session, transformer_kv_page, transformer_kv_next
+    EDGE-MIGRATION.md                   90  fc6c2d12671b84ac  Cloudflare Worker + D1 + Vectorize + R2 + KV plan
+    edge-worker/src/core.rs            186  0b611d04d6c8a922  decision math compiled to Wasm, 5 tests; D1 hunger table (edge-worker/migrations/0001_hunger.sql)
+    vendor/atomadb-engine/src/lib.rs  1578  1c820eb73041a6a2  in-process segment store + vector + BM25 (memmap2); not a dependency of the map
+    observability/store.py             251  6fc1dd828d3b5a43  offline SQLite admin for a 76-table traceability base ("Not a runtime adapter", :1)
+    tools/load_text_embeddings.py       85  ba962c8582e0f698  Python loader, POSTs to 127.0.0.1:8000/sql (:14), no auth header (:18-19)
+    tools/embed_bgem3.py                62  (not hashed)     BGE-M3 encoder (torch + transformers, local model directory)
+    docs/steps-1-2-3 ... steps-7       ~350 (5 files each)   design, preregistration, claims register per step (read: Design.md and CLAIMS_REGISTER.md of each)
+  R
+    Cargo.toml                          74  4921c8c30775f573  feature rt-stores = ["rt-engine", "dep:rusqlite"] (:21); rusqlite 0.37 bundled (:42)
+    .gitignore                          15  19dd8968d8232132  "/db/" (:11)
+    src/rt/store/mod.rs                161  b0fb602e3b67e2d6  module map, SurrealSink write-behind, restore()
+    src/rt/store/surreal.rs            424  6769ecfedccd156e  loopback SurrealDB client ported from P's globalmind-runtime; 4 tests
+    src/rt/store/schema.rs             140  96a2f3e38af7f6b6  migration runner over 13 files in git-ignored db/; 1 test
+    src/rt/store/kv_tier.rs            870  9bf3ad4b64cdd96b  one cached block = one Surreal transaction (atom, address, session, pages); Q32.31 address; 5 tests
+    src/rt/store/disk_blob.rs          791  3b737cda8aadde24  FlatBuffers .rtkv/.rtst files, atomic write + fsync + rename (:603-608); 3 tests
+    src/rt/store/disk_tier.rs          319  4f7241e5f45e43c6  bytes on disk, identity in SurrealDB (needs both); 0 tests
+    src/rt/store/ssd.rs               1043  852f6678094ffb10  SsdTier/SsdSink, server-free; byte cap + leaf-first eviction; 7 tests
+    src/rt/store/receipts.rs           115  ce0c340c229e188f  local SQLite receipt log ("SQLite is the local authority", :4); 2 tests
+    src/rt/store/live_tests.rs         421  22ff802823f7cc58  8 #[ignore] gates against a real server (S1-S4)
+    src/rt/free_address.rs             531  d7a03c2db32f7f1f  exact integer hyperbolic addresses (HYPERFIX.txt)
+    src/rt/golden_step.rs              212  a6c9ad5fff7a94b7  odd-forced golden phase step (HYPERFIX.txt)
+    docs/RT_MASTER_DESIGN_SPEC.md      243  3024806447334c76  topology 1, 4.1-4.4
+    docs/RT_PERSISTENT_MIND_LOOP_PLAN.md 61 df20dae1835ca1df  architecture item 2, gates T-P1 to T-P5
+    docs/RT_STORES_INTEGRATION_DESIGN.md 125 4c54fb6da40a0334 store map, slice 1 as built, gates S1-S3
+    docs/RT_B1_SSD_KV_TIER.md           73  add964f0670aecfa  SSD tier design and measured gates
+    docs/RT_Q3231_BOUNDARY_RECONSIDER.md 98 84ce216b139cf13d  RC1: stored block addresses
+    docs/RT_UNIFIED_RUNTIME_DESIGN.md  240  1ed2113f51a2a5cb  :166 Qdrant Edge "embedded library"
+    scripts/ingest_runtime_split_sources.py 160 1db8ff001ff2c9cd the one Qdrant-touching script
+    scripts/rt_stores_gate.sh           37  f2ee240b126b9f5d  throwaway in-memory SurrealDB for the live gates
+  Grep results that found nothing (READ): "hyper fix", "hyperfix", "hyper-fix", "hyper_fix" in M and R (all tracked files): no match. "qdrant" in M: no match.
+  "hyperdx" in M: only a vendored ClickHouse skill text (M/CapabilityTreeSitter/04-Observability/...), nothing of the mind. "surrealkv"/"surrealdb" crate in any
+  lockfile of M or R: none. "embedded" SurrealDB code in M or R: none.
+
+==================================================================================================
+I2  WHAT EACH COMPONENT DOES; IMPLEMENTED, TESTED (AGAINST WHAT), DESIGN ONLY
+==================================================================================================
+2.1 M: hypermind-mcp (the HyperMind map)
+  What (READ). A stdio JSON-RPC MCP server (README.md:1-5) with an optional HTTP port (src/main.rs:7124 HYPERMIND_HTTP_PORT). State is one in-process struct
+  (src/main.rs:425-482): atoms in a BTreeMap, basins, a VP tree rebuilt lazily, a "nested KV" BTreeMap of string KvEntry (:470-474, struct at :1934), an IDF table,
+  a hunger ledger. Root directory: HYPERMIND_ROOT or ATOMA_WORKSPACE_ROOT or "." (:487-492).
+  Persistence, three modes (READ, src/surreal.rs:19-37):
+    off     memory + files only; no network. Tools that need edges answer "surreal disabled" (src/main.rs:4178, :4236, :4271, :4414, ...).
+    shadow  DEFAULT (src/surreal.rs:70). Memory + files canonical; each ingest is also UPSERTed to SurrealDB; errors become a note, never fatal (src/main.rs:2921-2948).
+    on      SurrealDB "the only durable authority"; no .hypermind, no JSONL, no snapshot (src/main.rs:2007-2009); file snapshot and recover refuse (:2280-2281, :2340-2341);
+            string KV refuses (:2624-2629); tensor pages are admitted only here (src/tensor_transport.rs:630-640, :907).
+  File store (READ, src/main.rs:2001-2140, :2269-2337). Load order: snapshot if its SHA-256 sidecar matches OR the sidecar is missing/empty (:2041
+  "expected.is_empty() || expected == digest"), then replay ledger lines not in the snapshot, then a one-time import of a legacy atomadb mind.jsonl (:2094).
+  Write: bincode snapshot to map.snapshot.tmp, rename, write sidecar, append a WAL record (:2279-2337). The write and rename results are discarded
+  (:2308 "let _ = std::fs::write(&tmp", :2310 "let _ = std::fs::rename"); no fsync. INFERRED: a failed write leaves a sidecar that does not match, so the next
+  start silently ignores the snapshot and rebuilds from the ledger; a missing sidecar admits an unchecked snapshot. S2.
+  Tensor page path (READ, src/tensor_transport.rs:1-25, README.md:121-197). HMKV v2 binary frames; dtypes f16, bf16, f32, q8_0, q4_0; layouts token_major and
+  head_dim_major; reuse only on exact match of model digest, shape, layout, dtype, TPPE version, address-contract digest and K/V digests, else a closed miss
+  (README.md:149-152). geometry_space is the literal record geometry_space:h3_t2_r12_v1 and "r_12 is not certified" (src/tensor_transport.rs:10-13, :19-21).
+  Migration (READ, src/bin/migrate_snapshot.rs:155-260). Reads the local snapshot + ledger, checks the snapshot sidecar (:168-175), recomputes every address,
+  writes a SurrealQL text file of UPSERTs in transactions of 100 (:224-250). It does not contact a server. There is no reverse tool (server -> local files).
+  Implemented: yes. Tested, and against what (READ counts, nothing run here):
+    src/main.rs 69 #[test]; 7 of them run only with HYPERMIND_E2E_LIVE=1 and need SurrealDB in shadow|on (:5388-5394, :5635-5639, :5661-5668, :5686-5692),
+      and per the claims registers were run against the owner's LIVE hypermind/core (docs/steps-4/CLAIMS_REGISTER.md "live prefilter on core"). The other 62
+      run in-process against files in a temp root, or against nothing (mode forced Off/Shadow, e.g. :5436, :5598, :5707).
+    src/tensor_transport.rs 12 #[test] against an in-process spy implementing TensorSql (:92, :1773): no server.
+    tests/transducer_pressure.rs 8, src/boundary_lexical_transducer.rs 3, src/coherence_gate.rs 2, src/structured_egress.rs 2, src/text.rs 1: no store involved.
+    src/surreal.rs, src/mapmath.rs, src/ledger.rs, src/bin/migrate_snapshot.rs: 0 tests.
+  Design only: canonical cutover to "on" as default ("PROPOSED ... Not done", docs/steps-1-2-3/CLAIMS_REGISTER.md); Cloudflare edge write path (EDGE-MIGRATION.md:62-74).
+  Operational facts recorded by the source, not re-checked (READ, docs/steps-7/Design.md): server on loopback, unauthenticated mode removed, three users (owner,
+  writer, reader), nightly `surreal export` to a 53 MB .surql file kept 7 days, a restore drill on a scratch database. A root password file outside the
+  repository is mentioned there (location by description only; no value in either repository: grep of M and R for assigned passwords found only the README
+  placeholder M:README.md:175 and a test literal in R:src/rt/store/surreal.rs:398 used to check redaction).
+  Source measurements recorded (READ, not reproduced): 2,079 atoms in hypermind/core (steps-1-2-3 claims); SurrealDB 3.3.5 rejected SEARCH and MTREE indexes and the
+  HNSW index EXPLAINs to TableScan (steps-4, steps-5 claims); server request ceiling between 808 KB and 1.15 MB (steps-5 claims).
+
+2.2 M: edge-worker (Cloudflare)
+  What (READ, README.md:47-60, EDGE-MIGRATION.md). A Rust Worker compiled to Wasm with the map's decision math (edge-worker/src/core.rs) and a D1 hunger table.
+  D1 is Cloudflare's hosted SQLite. Tested: 5 unit tests of core.rs, no binding test (READ counts). Runtime: Cloudflare or local workerd/wrangler. Not a local mind store.
+
+2.3 M: vendor/atomadb-engine
+  What (READ, vendor/atomadb-engine/src/lib.rs:1-4, Cargo.toml). "Segment store + vector arm (i8 coarse -> f32 rescore) + own BM25 arm + RRF fusion ...
+  role-gated mind store", files on disk, memmap2. Not a dependency of hypermind-nested-kv (Cargo.toml:9-14). 0 tests in lib.rs. Not audited beyond its header:
+  it is listed because it is the only in-process, server-free retrieval engine in M.
+
+2.4 M: observability (SQLite)
+  What (READ, observability/README.md:1-40, store.py:1-30). A 76-table SQLite traceability base with offline admin; "Rust/harness live telemetry adapters remain
+  PROPOSED" (README.md:203-206). Tests: observability/tests/test_store.py (Python, 415 lines; not read). Runtime: Python sqlite3.
+
+2.5 R: src/rt/store (feature rt-stores; module compiled only with that feature, R:src/rt/mod.rs:130-131)
+  surreal.rs  (READ :1-19, :136-160, :250-260) client ported from P's globalmind-runtime/src/store.rs at P commit 8723065c (that object is in neither clone checked;
+              `git cat-file` fails in M and in P at 8dc2ff0). Loopback only (:257-258), user and password together or not at all (:156-159), database "core"
+              refused unless GLOBALMIND_ALLOW_QUARANTINED_CORE=1 (:151-152), default database rt_v2_dev (:140), chunked bodies (:288-292). 4 unit tests, no server.
+  schema.rs   (READ :1-131) applies hypermind 0001-0012 then rt_0001 from db/surreal/ (git-ignored, F1); refuses a non-empty database it did not migrate (:100-109).
+  kv_tier.rs  (READ :1, :189-238; R:docs/RT_STORES_INTEGRATION_DESIGN.md:81) one cached block = one transaction: atom + atom_address + transformer_kv_session +
+              rt_kv_layer_geometry per slot + transformer_kv_page per (layer, kv_head), bytes hex-encoded (design :110). Needs a server. 5 unit tests without one.
+  disk_tier.rs (READ :14, :27-48) bytes in DiskBlobStore files, identity in SurrealDB; refuses unless schema versions rt_0001 and hypermind 0009 are recorded. Needs both.
+  disk_blob.rs (READ :1-3, :603-608) FlatBuffers files, Q32.31 coordinates in the file, atomic write with fsync. 3 unit tests, temp files.
+  ssd.rs      (READ :1-16, :47-72) server-free tier; root RT_KV_SSD_ROOT or <cwd>/db/rt-kv-ssd; refuses iCloud roots (:60-69); 16 GiB default cap (:43-44); leaf-first
+              eviction; optional SQLite receipts. 7 unit tests, temp files. Live gates in examples/rt_b1_gates.rs and scripts/frontier/b1_gates.sh (not read).
+  receipts.rs (READ :1-12) rusqlite, "SQLite is the local authority ... HyperDX export (a later slice) reads from here, never the reverse". 2 unit tests.
+  live_tests.rs (READ :1, :139-371) S1 schema, S2 restart (4 variants), S3 integrity, S4 disk + Surreal restart: all #[ignore]. Run by scripts/rt_stores_gate.sh,
+              which starts the installed SurrealDB binary in "memory" mode on a free loopback port with random throwaway root credentials and refuses port 8000
+              (READ :15-37). So: tested against a THROWAWAY server, never the live one (R:docs/RT_STORES_INTEGRATION_DESIGN.md:72 "Nothing is LIVE-MEASURED").
+  Source results recorded, not reproduced (READ, R:docs/RT_STORES_INTEGRATION_DESIGN.md:93-103): S1-S3 pass, 6/6 mutations caught, `cargo test --features rt-stores`
+  329 passed. Those runs needed the db/ files that are not in the repository (F1), so they cannot be repeated from a clone.
+
+2.6 R: design-only pieces
+  Embedded local globalmind.surreal with a memory-management layer, :8000 as backup and deposit target (R:docs/RT_MASTER_DESIGN_SPEC.md:55-58, 4.2 :170-182):
+    "not implemented anywhere"; owner chose "Option A ... embedded SurrealKV in a long-lived native process, no port" on 2026-11-19, citing P's
+    docs/NESTED-KV-LOGN-DESIGN.md (that file is not in P at 8dc2ff0 by `git ls-files`; READ).
+  T-P1 to T-P5 (R:docs/RT_PERSISTENT_MIND_LOOP_PLAN.md:21-25): zero store calls per decode step, embedded cold start with no server process, clone pre-warm with
+    per-block digest check, store loss mid-run, restart hydration. All PROPOSED; none has run (READ, :3 "Status: PROPOSED").
+  Store contract C1 between server and harness (RT_MASTER_DESIGN_SPEC.md:159-168): PROPOSED.
+  Qdrant + Qdrant Edge (4.3 :184-190): "implemented in the harness ... Not wired to the server." Telemetry (4.4 :192-196): SQLite authoritative, HyperDX export
+    "only after local readback works"; HyperDX "not running (no OTLP listener on 4317/4318)" (RT_STORES_INTEGRATION_DESIGN.md:39).
+  RT_UNIFIED_RUNTIME_DESIGN.md:166 says Qdrant Edge's "Rust API is already in-process typed calls": no Qdrant crate is in R's Cargo.lock (READ), so INFERRED
+    this is a statement about the library, not about code in R.
+
+==================================================================================================
+I3  STRUCTURE: RUNTIME DEPENDENCIES, SCHEMA, HYPERBOLIC COORDINATES
+==================================================================================================
+3.1 Every runtime dependency
+  M hypermind-mcp
+    Server process: SurrealDB 3.3.5 (README.md:160; schema/0001...surql:1) at HYPERMIND_SURREAL_URL, default http://127.0.0.1:8000 (src/surreal.rs:58-59), in shadow
+      (default) and on. Any host is accepted: parse_host_port has no loopback check (src/surreal.rs:450-459). INFERRED S2: the README's "harness ... must not receive
+      database credentials" (README.md:138-139) is a convention, not enforced by the client.
+    Namespace/database: HYPERMIND_SURREAL_NS default hypermind, HYPERMIND_SURREAL_DB default core (src/surreal.rs:65-66): the default target is the live database.
+    Credentials: HYPERMIND_SURREAL_USER / HYPERMIND_SURREAL_PASS from the environment (src/surreal.rs:67-68); POST /signin per request, Bearer token on /sql
+      (:81-100, :470). The password is placed in a JSON body built by string formatting (:86-92). No credential is stored in the repository.
+    JSON: every SurrealDB answer is parsed as serde_json::Value (src/surreal.rs:107-109); MCP is JSON-RPC; the ledger is JSONL. Tensor bytes are a binary frame (HMKV).
+    HTTP reader: reads to EOF with Connection: close; does not decode chunked transfer encoding (src/surreal.rs:461-489). INFERRED S3: a chunked reply would fail
+      JSON parsing; R's port added dechunking for this reason (R:src/rt/store/surreal.rs:13, :288-292).
+    Python: tools/embed_bgem3.py needs torch and transformers and a local model directory (an absolute path under one user's home, :16); tools/load_text_embeddings.py
+      posts to a fixed endpoint and database with no Authorization header (:14-20); INFERRED it fails since step 7 removed unauthenticated access.
+    Files: HYPERMIND_ROOT; HYPERMIND_BACKUP_DIR defaults to an absolute path under one user's home (src/main.rs:4918-4920). HYPERMIND_ROLE gates reads (:2141-2160).
+  R src/rt/store
+    Server process: SurrealDB on loopback for kv_tier, disk_tier, schema, SurrealSink (RT_SURREAL_URL or GLOBALMIND_SURREAL_URL, default 127.0.0.1:8000, database rt_v2_dev).
+    None for ssd.rs (SsdTier/SsdSink) except an optional SQLite file; it still imports hex and Digest from surreal.rs (ssd.rs:20) and sits behind rt-stores, so
+      it inherits F1.
+    Credentials: RT_SURREAL_USER/PASS or GLOBALMIND_SURREAL_USER/PASS from the environment (surreal.rs:141-142); Debug redacts the password (:117-124).
+      rt_v2_dev "needs the owner's credentials" and does not exist yet (RT_STORES_INTEGRATION_DESIGN.md:72, :113).
+    Embedded library: rusqlite 0.37 with bundled SQLite (Cargo.toml:42): the only embedded database in either repository's Rust.
+    JSON: SurrealDB answers parsed as serde_json (surreal.rs:180-212). FlatBuffers for disk files.
+    Python: scripts/ingest_runtime_split_sources.py runs in the PLE harness's virtual environment and imports its Rag (READ :4-7), plus pdftotext (:64).
+  Qdrant Edge (only reachable through P): qdrant_edge_py 0.9.0, "beta and a shard directory has one process owner" (P:docs/RESEARCH_LIBRARY_EDGE_DESIGN.md, first
+    60 lines; R:docs/RT_MASTER_DESIGN_SPEC.md:186). No server for Edge; a Qdrant server is the source of the copy.
+
+3.2 Schema tables and edge kinds (READ from M:schema/*.surql; only the three files present in M)
+  0001: workspace (slug unique); atom (workspace, external_id unique per workspace, content_kind in text|image|audio|video|code|mixed, content_text, content_uri,
+        content_digest, domain, rank >= 0, salience in [0,1], provenance, taint, pinned, current_address -> atom_address); atom_address ("Immutable versioned
+        intrinsic H3 x T2 address": h3_lorentz array<float,4>, t2_phase array<float,2>, geometry_model, geometry_version, revision >= 1, active; unique on
+        workspace, atom, geometry_version, revision); atom_embedding (per modality/model/revision); atom_edge RELATION atom -> atom ENFORCED (kind, weight and
+        confidence in [0,1], evidence_atoms, evidence_digest, producer, revision, active, valid_from, valid_to); schema_migration.
+  0002: atom_embedding_text_v1 (encoder 'bge-m3' at a pinned revision, dimensions = 1024, vector array<float,1024>, HNSW DIMENSION 1024 DIST COSINE).
+  0004: removes kv_grounded_in, kv_depends_on, kv_value_revision, kv_key, kv_namespace (defined in the absent 0003); transformer_kv_session (model id, revision,
+        digest, request digest, dtype, layer_count, kv_head_count, head_dim, geometry_space -> geometry_space, TPPE version, address_contract_digest; unique on
+        workspace, model_digest, request_digest); transformer_kv_page (session, layer, kv_head, token interval, tensor_shape, dtype, layout, key_tensor and
+        value_tensor BYTES, digests and byte counts, address -> atom_address, trajectory_atoms, receipt_digest unique, revision, hits); transformer_kv_next
+        RELATION page -> page.
+  Edge kinds. Schema admits nine: semantic, causal, temporal, supports, contradicts, part_of, derived_from, references, next (0001:68-69). The runtime narrows
+  this: free creation only of next, references, part_of, derived_from; semantic only through a similarity-and-evidence gate; causal, temporal, supports,
+  contradicts and the *_auto kinds are refused as schema errors (src/surreal.rs:417-428). Plus transformer_kv_next between pages (0004:73-80).
+  "K/V nested in the mind" as built: a page points at an atom_address, which points at its atom (0004:56, 0001:35). R's design states the same reading
+  (R:docs/RT_STORES_INTEGRATION_DESIGN.md:88). R adds rt_kv_layer_geometry per session and layer (:81, :87) in rt_0001, which is in db/ and not in the repository.
+
+3.3 Local stores as built (what a serverless v1 could stand on)
+  M file store: one bincode file for the whole map, rewritten whole on every snapshot (src/main.rs:2279-2311). INFERRED: cost grows with the map; no partial load.
+  R SsdTier: one file per 16-token block per model and layout, chain-hash keyed, verified on read, parallel restore, byte cap, leaf-first eviction (ssd.rs:1-16).
+  R DiskBlobStore: same file format with Q32.31 coordinates (disk_blob.rs:1-3).
+  R ReceiptLog: SQLite, digests and outcomes only (receipts.rs:1-6).
+  Not built anywhere in M or R: a local store of atoms + addresses + typed edges that is filled from the server and written back (O 3.5.1 "What is not built").
+
+3.4 How hyperbolic coordinates are computed and stored
+  M (READ src/main.rs:518-555, :660-673; identical arithmetic in src/bin/migrate_snapshot.rs:77-133).
+    1. Tokens are hashed with FNV-1a (src/mapmath.rs:8-15) into 256 buckets, two buckets per token (weight w and 0.5 w), w = IDF if a table exists, else 1.
+    2. rotate_rank (src/mapmath.rs:20-35) rotates pairs by rank * pi/2 * (1 - 2i/d): rank 0 = identity, rank 1 = document level.
+    3. Fold 256 -> 3: bucket i adds to lane (i/32) mod 3 with salt 1 + 0.13 (i mod 32)/32; normalise to a unit 3-vector.
+    4. radius = 0.1 + 2.5 (1 - salience) (main.rs:667; migrate_snapshot.rs:119); spatial = radius * direction; x0 = sqrt(1 + |spatial|^2) (Lorentz lift).
+    5. Torus phases: theta_f = atan2(y, x), theta_s = atan2(z, sqrt(x^2 + y^2)), i.e. the azimuth and elevation of the same 3-vector (main.rs:670-672).
+       INFERRED: the T2 coordinate carries no information beyond the H3 direction.
+    Arithmetic f64 throughout, with an f32 round trip inside rotate_rank (main.rs:539-541). Stored as atom_address.h3_lorentz [x0,x,y,z] and t2_phase [two
+    floats], geometry_model 'hash-idf-rank', geometry_version 'H3xT2-Lorentz-canonical-v2' (migrate_snapshot.rs:244). Distance acosh(max(1, <a,b>_L))
+    with <a,b>_L = a0 b0 - a.b (main.rs:725-731).
+    Retrieval score (main.rs:746-755): both points shell-projected to radius 1 (:737-744), score = -<qc,ac>_L - 0.25 phase term. INFERRED algebra: for unit
+    directions u, v at radius 1, x0 = sqrt 2, so -<qc,ac>_L = u.v - 2: the geometric part of the score is the cosine of the 3-d directions minus 2.
+    The step that made it so is named a fix by the source (README.md:22-35, "Step 1 — Salience normalization ... Fix. shell_project()").
+  R (READ src/rt/store/kv_tier.rs:189-238).
+    radius = min(11, 0.1 + 0.5 (0.35 d + 0.65 ln(1+d))) over prefix depth d; direction from three u32 words of the block hash, normalised; Lorentz point built
+    in Q32.31 by CORDIC (LorentzVector::from_radial); phases are two more u32 words of the hash as Q32.31 pi-units. A float view is written to SurrealDB and
+    checked on the hyperboloid within 1e-9 x0^2 before every write (check_address :226-238). R's own review: "direction is a random hash, so the geometry
+    carries no reuse value" (R:docs/RT_Q3231_BOUNDARY_RECONSIDER.md RC1 "Why"). In the disk files the coordinates are Q32.31 integers (disk_blob.rs:1-3, :27-48).
+  R also holds an exact integer address that no store uses yet: reduced words in a free cusp-free subgroup of SL(2,Z), distance key ||g^-1 h||_F^2 = 2 cosh d,
+    checked i128, plane only (R:src/rt/free_address.rs:1-24; README.md:163 "Not wired into `ctx_trie`"). See HYPERFIX.txt.
+
+==================================================================================================
+I4  WHAT "NO DEPENDENCIES" MEANS IN THIS CODE (four different meanings; none is "runs with no server")
+==================================================================================================
+  D1 No crate dependency. M:src/surreal.rs:2-4 "Transport is sync std-only HTTP/1.1 ... so the binary gains zero new dependencies"; docs/steps-1-2-3/Design.md
+     "Zero new dependencies ... no tokio/reqwest/surrealdb crate". The client avoids linking a library; it still needs a server process.
+  D2 No dependency on the RAG crate. M:Cargo.toml:5 "Map-owned atom storage; no RAG dependency"; src/mapmath.rs:1-5 "so the map does not depend on the RAG crate
+     for its own coordinates" (commit 37de2de, 2026-10-31).
+  D3 No dependency on another repository. R:src/rt/store/surreal.rs:3 "Ported (not linked) from the hackathon repo so the engine does not depend on it";
+     R:docs/RT_STORES_INTEGRATION_DESIGN.md:65 owner decision 1 "no dependency on the hackathon repo".
+  D4 No server on a given path. R:src/rt/store/ssd.rs:1 "No SurrealDB anywhere on the hot path"; RT_MASTER_DESIGN_SPEC.md:37-38 "serverless recall without drift
+     (Qdrant Edge ...)"; RT_PERSISTENT_MIND_LOOP_PLAN.md:7 "embedded SurrealDB instances (no server required)" and T-P2 "with no Surreal server process".
+  The owner's 2026-12-15 phrase "surreal db server and local w/o dependencies" matches D4 and O 3.5.1 rule 3 ("A cold start with no server reachable works from
+  the local copy alone"). In the code, D4 is met for K/V bytes (R SsdTier) and for M's map in mode off; it is not met for edges, embeddings, tensor pages in M,
+  or for any identity/roster in R. INFERRED.
+
+FINDINGS LIST (severity, disposition)
+  F1 S1 BLOCKS   R rt-stores needs git-ignored db/ files (I2 2.5). Any port must carry the schema text in the repository or embed it.
+  F2 S1 OWNER    hypermind schema 0003, 0005-0012 are in neither named repository; P holds them. Which copy is canonical is the owner's call.
+  F3 S2 FIX      M default mode shadow contacts 127.0.0.1:8000 with nothing configured (I3.1).
+  F4 S2 ACCEPT   M mode on has no start-up load from the server; recorded in O already.
+  F5 S2 REFERENCE M address = cosine of a 3-d hash fold after shell projection (I3.4); carry the schema fields, not the address law.
+  F6 S2 FIX      M snapshot write ignores errors, no fsync; a missing sidecar admits an unchecked snapshot (I2 2.1).
+  F7 S2 FIX      M client accepts any host and has no chunked decoding; R's port fixed both (I3.1).
+  F8 S3 ACCEPT   Qdrant Edge is implemented only in P (Python 0.9.0 beta); nothing in M or R to port.
+  F9 S3 ACCEPT   No HyperDX code exists in M or R; R's rule is SQLite authoritative, HyperDX export later (I2 2.6).
+  F10 S3 OWNER   O 8.4.7 row M-6 names evidence/intake/mind/ and sandbox/mind/; this packet was told to write evidence/intake/mindstore/ and to make no sandbox copy.

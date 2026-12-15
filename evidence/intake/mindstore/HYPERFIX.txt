@@ -1,0 +1,62 @@
+M-6 HYPERFIX: what the owner's "hyper fix" (2026-12-15) may refer to.
+Companion to AUDIT.txt (same sources, commits, roots M, R, P, O; labels READ / INFERRED). Written 2026-12-15.
+
+THE OWNER'S SENTENCE (O, "Three of those answered by the owner, 2026-12-15"): "qdrant and qdrant edge/ surreal db server and local w/o dependencies and hyper fix
+are in the metahackathon repo or the that ts tokio inference engine repo."
+
+WHAT A SEARCH FOUND (READ)
+  The strings "hyper fix", "hyperfix", "hyper-fix", "hyper_fix" occur in no tracked file of M (3a2ceca) or R (e2ef7dc). Commit subjects of both repositories
+  (all branches) contain no such phrase. So the term is the owner's shorthand, and every candidate below is a reading, ranked by how much of the evidence
+  it fits. The sentence places it next to the stores, so a candidate tied to the mind's addresses or storage ranks above one that is not.
+
+RANKED CANDIDATES
+  1. Exact integer hyperbolic addressing and the golden-step aliasing guard in R (src/rt/free_address.rs, src/rt/golden_step.rs).
+     Evidence (READ). The two most recent hyperbolic changes in either repository, committed 2026-12-07 (cd10af0 "rt: golden-step aliasing guard for fixed-point
+     phase addresses", df435eb "rt: exact integer hyperbolic addresses on a free subgroup of SL(2,Z)") and merged 2026-12-08 as PR #4 and #5. Both are framed as
+     repairs of the address: golden_step "closes the aliasing hole for fixed-point golden-rotation phases ... which the SurrealDB schema cannot catch
+     (`atom_address_revision_unique` is keyed by atom, not address)" (R:README.md:151); free_address gives addresses that "cannot alias", "unlike the saturating
+     radius in ctx_trie.rs", with no floating point (R:README.md:159; R:src/rt/free_address.rs:1-24). The first version was itself fixed by Amendment A1
+     (cusped generators replaced, R:README.md:161). It answers the open point O records for the hackathon representation: "its addresses are float arrays where
+     G-MEM-5 asks Q32.31 on om-fixed" (O line 941).
+     Against. It is in the engine repository, which the owner named second; it is not wired to any store (R:README.md:163 "Not wired into `ctx_trie`";
+     golden_step "Not wired to a production caller yet", :153); free_address covers the hyperbolic plane only. O already plans both inside om-fixed (O line 174
+     "golden step, exact integer hyperbolic addresses"), so if this is the meaning, nothing new is owed beyond the intake P1-01 to P1-03 already plan.
+  2. The Q32.31 address review RC1 in R (docs/RT_Q3231_BOUNDARY_RECONSIDER.md) and its partial implementation in src/rt/store/kv_tier.rs.
+     Evidence (READ). RC1 lists what is wrong with the stored block address (f64, sign convention reversed, "direction is a random hash, so the geometry carries no
+     reuse value", siblings past depth 40 share an address) and the fix (Q32.31 LorentzVector by CORDIC, radius capped at 11, integer ranking). kv_tier.rs builds
+     the address in Q32.31 with the cap (R:src/rt/store/kv_tier.rs:189-215), and disk_blob.rs stores Q32.31 coordinates (R:src/rt/store/disk_blob.rs:1-3).
+     This is the store's own address, so it sits closest to "surreal db server and local".
+     Against. The document is "PROPOSED guidance ... nothing here is implemented" (its header); the direction is still a hash.
+  3. HyperMind Step 1, "Salience normalization", in M (README.md:22-35; src/main.rs:140-149, :737-755).
+     Evidence (READ). The only place in the repository the owner named first where a source text calls a hyperbolic change a fix: "Fix. shell_project() (direction
+     only) + shell_dist() used by the VP index (build + search), retrieval score(), and dedup pre-check." The problem it fixed was measured (top-1 0.00 across
+     salience shells) and the fix proven by two tests (README.md:24-33).
+     Against. It is retrieval, not storage. And it makes the geometric score the cosine of 3-d directions minus a constant (AUDIT F5, INFERRED algebra), which
+     O's rule 5 and PR-MEM work would not carry as a hyperbolic property.
+  4. mapmath.rs and the atomadb decouple in M (src/mapmath.rs; commit 37de2de, 2026-10-31).
+     Evidence (READ). mapmath.rs moved the map's coordinate helpers out of the RAG crate "so the map does not depend on the RAG crate for its own coordinates"
+     (src/mapmath.rs:1-5); its fnv1a and rotate_rank feed every address (src/main.rs:531-541). That joins "hyper" (HyperMind) with "w/o dependencies" in the same
+     sentence, and O lists mapmath.rs among the representation's sources (O line 941). This was the first-look guess.
+     Against. mapmath.rs holds no hyperbolic math and no fixed point: FNV-1a, a RoPE-family pair rotation and a participation ratio (src/mapmath.rs:7-59).
+     The commit subject calls the decouple cleanup, not a fix.
+  5. The fixed-point Picard fundamental-domain reduction in M's design documents (MasterDesignDocument/C35-Hyperbolic-Geometry-Interop/Design.md:15, :90-103;
+     C06-Frontier-Push/VaultMapDreamstateFormalization.md:50).
+     Evidence (READ). "Moderate radii (x0 <= 8): Fixed-point iteration (max 32 steps)" in Q32.31: literally a hyperbolic fixed-point map. Its code is cited in a
+     third repository (C35 Design.md:277 names monster-hybrid-server/core_lm/src/geometry/picard.rs), not in M or R.
+     Against. Design text only in the named repositories; nothing in hypermind-nested-kv uses it.
+  6. HyperMind store fixes of 2026-11-01 in M (src/main.rs:439-451): the collision guard (fresh ids at or below the database floor never shadow-UPSERTed, because
+     they "would clobber migrated rows") and the ingest O(N^2) fixes. Evidence (READ): named "incident" and "fix" in the code, and they are fixes to the
+     server-and-local dual write. Against: no hyperbolic content; small.
+  7. The `hyper` HTTP crate in R (R:Cargo.toml:36, pinned "=1.12.0"). Evidence: the word. Against: the pin is in the repository's first commit (e9a95fa) and
+     no later commit changes it; it serves HTTP, unrelated to the mind.
+
+BEST READING
+  Candidate 1 (with 2 as its store-side half): the integer and fixed-point repair of hyperbolic ADDRESSES, so that addresses do not alias, do not saturate, and
+  are not float arrays. It is the only candidate that is recent, explicitly framed as a fix, about the mind's addresses, and connected by the source itself to
+  the SurrealDB schema. If the owner meant candidate 3 or 4 instead, the hackathon repository is the place and the work it implies is different (a retrieval rule
+  or a dependency cut, not an address format). INFERRED ranking; it stays a reading until the owner answers.
+
+THE ONE QUESTION FOR THE OWNER
+  "By 'hyper fix', do you mean the exact integer hyperbolic addresses and the golden-step guard in the engine repo (free_address.rs and golden_step.rs, 7 and 8
+  December), or the HyperMind salience fix (shell_project) or the mapmath decouple in the hackathon repo, or something else? If something else, which file or
+  commit?"
