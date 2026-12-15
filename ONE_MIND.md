@@ -171,6 +171,7 @@ Atoma-Engineering-Lab/
   README.md              three paragraphs and a link here; updated with every change (R19)
   Cargo.toml             one workspace
   preregistrations.freeze  frozen §6 blocks: id, SHA-256, commit, date
+  .github/workflows/     the CI gate (packet H-5): `gate.yml` runs format, clippy, tests and the om-freeze checks
   crates/
     om-fixed             Q32.31, CORDIC, golden step, exact integer hyperbolic addresses
     om-ir                typed IR: plans, page refs, atoms, DAG nodes and edges, receipts, errors, holes
