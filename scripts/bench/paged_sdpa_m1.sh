@@ -103,8 +103,12 @@ record_env "AFTER" >> "$OUT_DIR/env.txt"
 
 # Post-sitting thermal gate: any CPU or GPU speed limit < 100 voids the sitting.
 # The rule is scripts/bench/therm_gate.sh. Output with no speed-limit line is
-# recorded and does not void (the block says so); an unreadable line stops here.
-THERM_AFTER=$(pmset -g therm)
+# recorded and does not void (the block says so), in whatever words the Mac
+# prints it; a speed-limit line that cannot be read, or no output, stops here.
+if ! THERM_AFTER=$(pmset -g therm); then
+    echo "REFUSED: pmset -g therm did not run; the sitting is neither valid nor void until the thermal state is read" | tee "$OUT_DIR/REFUSED.txt" >&2
+    exit 2
+fi
 THERM_RC=0
 printf '%s\n' "$THERM_AFTER" | scripts/bench/therm_gate.sh || THERM_RC=$?
 if [ "$THERM_RC" -eq 1 ]; then
