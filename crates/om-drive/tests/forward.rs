@@ -6,7 +6,9 @@
 mod common;
 use common::*;
 use om_drive::policy::{classify_forward, option_set_digest, ForwardClass};
-use om_drive::record::{ForwardLog, ForwardRecord, ForwardRecordClass, FORWARD_MAGIC};
+use om_drive::record::{
+    ForwardLog, ForwardRecord, ForwardRecordClass, CAUSE_TOO_LONG, FORWARD_MAGIC, MAX_CAUSE_BYTES,
+};
 use om_drive::run::{
     run_with_env, verify_run_with, EnvRun, ForwardEnv, FILE_CORE, FILE_DECISIONS, FILE_FORWARD,
     FILE_INPUTS, FILE_MANIFEST, FILE_REGULATOR,
@@ -246,7 +248,7 @@ fn seventeen_options_are_classified_and_recorded_as_too_many_to_ask() {
         hole: None,
         cause: None,
     };
-    let log = ForwardLog::from_records(Mode::Shadow, vec![rec.clone()]);
+    let log = ForwardLog::from_records(Mode::Shadow, vec![rec.clone()]).unwrap();
     let decoded = ForwardLog::decode_verified(&log.encode(), log.head()).unwrap();
     assert_eq!(decoded.records(), vec![rec]);
 }
@@ -627,7 +629,7 @@ fn forged_dir(
     let log = log_of_dir(&record.dir, record.manifest.heads.forward);
     let mut recs = log.records();
     edit(&mut recs[index]);
-    let forged = ForwardLog::from_records(log.mode(), recs);
+    let forged = ForwardLog::from_records(log.mode(), recs).unwrap();
     let scratch = Dir::new("forward-forge");
     let work = scratch.file("run");
     fs::create_dir_all(&work).unwrap();
@@ -829,4 +831,81 @@ fn verify_run_refuses_altered_fields_on_refused_records() {
         e_hole.contains(FILE_FORWARD) && e_hole.contains("hole"),
         "{e_hole}"
     );
+}
+
+fn refused_with_cause(cause: String) -> ForwardRecord {
+    ForwardRecord {
+        plan_id: 7,
+        seq_id: 3,
+        class: ForwardRecordClass::Refused,
+        enumerated: false,
+        option_count: 0,
+        option_digest: Digest32::ZERO,
+        regulator_answer: None,
+        taken_answer: None,
+        hole: None,
+        cause: Some(cause),
+    }
+}
+
+#[test]
+fn a_cause_over_the_limit_is_refused_by_name_and_never_shortened() {
+    // At the limit the cause is kept whole, byte for byte, through a round trip.
+    let at_limit = refused_with_cause("x".repeat(MAX_CAUSE_BYTES));
+    let log = ForwardLog::from_records(Mode::Shadow, vec![at_limit.clone()]).unwrap();
+    let decoded = ForwardLog::decode_verified(&log.encode(), log.head()).unwrap();
+    assert_eq!(decoded.records(), vec![at_limit]);
+
+    // One byte over is refused with the named text, the record and its length.
+    let over = refused_with_cause("x".repeat(MAX_CAUSE_BYTES + 1));
+    let err = ForwardLog::from_records(Mode::Shadow, vec![over])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("drive.forward: "), "{err}");
+    assert!(err.contains(CAUSE_TOO_LONG), "{err}");
+    assert!(
+        err.contains("plan_id=7") && err.contains("seq_id=3"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("length={}", MAX_CAUSE_BYTES + 1))
+            && err.contains(&format!("max={MAX_CAUSE_BYTES}")),
+        "{err}"
+    );
+
+    // A multi-byte character that straddles the limit is refused too, not cut
+    // at a character boundary: 2 bytes each, one more than fits.
+    let wide = refused_with_cause("é".repeat(MAX_CAUSE_BYTES / 2 + 1));
+    assert!(wide.cause.as_ref().unwrap().len() > MAX_CAUSE_BYTES);
+    ForwardLog::from_records(Mode::Shadow, vec![wide]).unwrap_err();
+
+    // A refused record leaves nothing behind: a good record first, a bad one
+    // second, and the whole call is refused (no log with a cut record exists).
+    let good = refused_with_cause("short".into());
+    let bad = refused_with_cause("y".repeat(MAX_CAUSE_BYTES + 1));
+    assert!(ForwardLog::from_records(Mode::Shadow, vec![good, bad]).is_err());
+}
+
+#[test]
+fn a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut() {
+    let f = Fixture::new(false);
+    let mut env = shipped_env_no_accel();
+    let long = "z".repeat(MAX_CAUSE_BYTES + 1);
+    env.substrate = Err(OmError::Refused(long));
+    let dir = Dir::new("forward-long-cause");
+    let err = run_with_env(
+        drive_config(&f, Shape::small(), Mode::Shadow),
+        &f.spec,
+        f.identity.clone(),
+        vec![request(1, prompt(1, 5), 3)],
+        &env,
+        &dir.file("run"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("drive.forward") && err.contains(CAUSE_TOO_LONG),
+        "{err}"
+    );
+    assert!(err.contains("max=16384"), "{err}");
 }

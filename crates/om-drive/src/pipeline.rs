@@ -19,7 +19,7 @@ use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
-use crate::record::{ForwardLog, ForwardRecord, PreRead, Recorder};
+use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
 use om_intel::kernels::{needs, Machine, Need, Registry};
@@ -434,7 +434,7 @@ impl Pipeline {
             ));
         };
         for record in records {
-            self.forward.push(record);
+            self.forward.push(record)?;
         }
         Ok(())
     }
@@ -463,7 +463,7 @@ impl Pipeline {
                     }
                 }
             };
-            out.push(ForwardRecord {
+            let record = ForwardRecord {
                 plan_id: plan.plan_id(),
                 seq_id,
                 class: choice.class,
@@ -474,7 +474,11 @@ impl Pipeline {
                 taken_answer: choice.taken_answer,
                 hole: choice.hole,
                 cause: choice.cause,
-            });
+            };
+            // Refuse here, before the engine runs, a cause the log cannot
+            // hold unchanged; `ForwardLog::push` refuses it again.
+            check_record(&record)?;
+            out.push(record);
         }
         Ok(out)
     }

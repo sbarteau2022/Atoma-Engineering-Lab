@@ -527,7 +527,14 @@ const HEADER_LEN: usize = 16 + 2 + 1;
 // enumerated(1), count(1), digest(32), regulator_answer(2), taken_answer(2),
 // hole(2), cause_tag(1).
 const FIXED_BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 1 + 32 + 2 + 2 + 2 + 1;
-const MAX_CAUSE_BYTES: usize = 16_384;
+/// The longest cause text, in bytes, a forward record can carry. A longer
+/// cause is refused at [`ForwardLog::push`] / [`ForwardLog::from_records`]
+/// with [`CAUSE_TOO_LONG`]; it is never shortened.
+pub const MAX_CAUSE_BYTES: usize = 16_384;
+/// The refusal text, as the `what` of the `drive.forward` site, for a
+/// forward record whose cause is longer than [`MAX_CAUSE_BYTES`], on write
+/// and on read alike.
+pub const CAUSE_TOO_LONG: &str = "a forward record cause exceeds the maximum length";
 
 /// What a forward-pass record states for one sequence of one step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -677,23 +684,36 @@ fn put_hole(out: &mut Vec<u8>, hole: Option<HoleId>) {
     }
 }
 
+/// Writes the cause exactly as stated. A cause longer than
+/// [`MAX_CAUSE_BYTES`] never reaches here: [`check_record`] refuses it before
+/// a record joins a log, so this does not shorten anything.
 fn put_cause(out: &mut Vec<u8>, cause: Option<&str>) {
     match cause {
         None => out.push(0x01),
         Some(s) => {
-            let bytes = if s.len() <= MAX_CAUSE_BYTES {
-                s.as_bytes()
-            } else {
-                let mut end = MAX_CAUSE_BYTES;
-                while end > 0 && !s.is_char_boundary(end) {
-                    end -= 1;
-                }
-                &s.as_bytes()[..end]
-            };
             out.push(0x02);
-            out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-            out.extend_from_slice(bytes);
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
         }
+    }
+}
+
+/// Refuses a record the log cannot hold without changing it: a cause longer
+/// than [`MAX_CAUSE_BYTES`]. Bytes up to the limit are unchanged from
+/// encoding version 2, so no digest of an accepted record moves.
+pub(crate) fn check_record(record: &ForwardRecord) -> Result<(), OmError> {
+    match record.cause.as_deref() {
+        Some(s) if s.len() > MAX_CAUSE_BYTES => Err(refuse(
+            "drive.forward",
+            CAUSE_TOO_LONG,
+            format!(
+                "plan_id={}, seq_id={}, length={}, max={MAX_CAUSE_BYTES}",
+                record.plan_id,
+                record.seq_id,
+                s.len()
+            ),
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -804,7 +824,7 @@ fn decode_body(
             if cause_len > MAX_CAUSE_BYTES {
                 return Err(refuse(
                     site,
-                    "a forward record cause exceeds the maximum length",
+                    CAUSE_TOO_LONG,
                     format!("offset={}, length={cause_len}", offset + FIXED_BODY_LEN),
                 ));
             }
@@ -919,18 +939,24 @@ impl ForwardLog {
         self.links.last().map_or(Digest32::ZERO, |l| l.digest)
     }
 
-    pub(crate) fn push(&mut self, record: ForwardRecord) {
+    /// Appends a record. Refuses, and leaves the log as it was, a record
+    /// whose cause is longer than [`MAX_CAUSE_BYTES`] ([`CAUSE_TOO_LONG`]).
+    pub(crate) fn push(&mut self, record: ForwardRecord) -> Result<(), OmError> {
+        check_record(&record)?;
         self.links.push(self.seal(record));
+        Ok(())
     }
 
     /// Rebuilds the chain. A test uses this to write one altered field
-    /// back as a log whose own digest is consistent.
-    pub fn from_records(mode: Mode, records: Vec<ForwardRecord>) -> ForwardLog {
+    /// back as a log whose own digest is consistent. Refuses the first
+    /// record the log cannot hold unchanged (a cause longer than
+    /// [`MAX_CAUSE_BYTES`]).
+    pub fn from_records(mode: Mode, records: Vec<ForwardRecord>) -> Result<ForwardLog, OmError> {
         let mut log = ForwardLog::new(mode);
         for record in records {
-            log.push(record);
+            log.push(record)?;
         }
-        log
+        Ok(log)
     }
 
     fn seal(&self, record: ForwardRecord) -> Link {
