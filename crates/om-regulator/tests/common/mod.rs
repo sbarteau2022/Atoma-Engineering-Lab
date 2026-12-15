@@ -5,6 +5,10 @@
 //! `rand`, no clock). The seed of each sweep is a literal in the test that
 //! uses it; the seeds used are 0x5EED_0001 upward, one per sweep, and run `k`
 //! of a sweep uses `seed + k`.
+//!
+//! Provenance: written in this repository (first added in commit d3adf79,
+//! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict").
 #![allow(dead_code)]
 
 use om_ir::harness::Digest32;

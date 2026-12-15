@@ -13,6 +13,10 @@
 //!   capability-accounting cases. Real tool execution is tested through the
 //!   real process executor here and through the real MCP server in
 //!   `om-harness-model`.
+//!
+//! Provenance: written in this repository (first added in commit 5a99349,
+//! 2026-12-13, "Add the agent loop to om-harness with typed loop records in
+//! om-ir").
 
 use super::common::{executor, store, TempDir};
 use om_harness::{

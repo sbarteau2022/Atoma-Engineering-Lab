@@ -3,6 +3,10 @@
 //! (`Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`, architecture fields only):
 //! what each needs (K-R7), what this build holds for it, and which
 //! speculation options may reach the regulator.
+//!
+//! Provenance: written in this repository (first added in commit df65d19,
+//! 2026-12-13, "Kernel network: typed operations and bands, one pure
+//! selection rule, and the speculation enumerator").
 
 use om_discover::from_config_json;
 use om_intel::kernels::{

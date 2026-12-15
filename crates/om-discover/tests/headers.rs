@@ -9,6 +9,10 @@
 //! `<module>.biases` in the model's float type, shaped `[rows, words]` and
 //! `[rows, groups]`. They are cases of the format, not checkpoints. Reading a
 //! real quantized checkpoint is the run on the M1 that is owed.
+//!
+//! Provenance: written in this repository (first added in commit 5235e16,
+//! 2026-12-13, "Carry numeric, geometry and element-type facts from real
+//! files into the model identity").
 
 use om_discover::{discover, overrides_digest, QUANT_OVERRIDES_SCHEME};
 use om_ir::core::Fact::{Known, Unknown};

@@ -1,5 +1,9 @@
 //! Replay (G-HAR-2) over tool packets: a faithful log replays identical, and
 //! each way of editing a tool receipt or its attempt record is found.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{

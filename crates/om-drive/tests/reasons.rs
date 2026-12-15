@@ -1,6 +1,10 @@
 //! Reasons survive (scheduler intake audit F18): a refusal or an error that
 //! the driver meets reaches its caller or a log with its cause, and work the
 //! driver cannot do is refused up front instead of dropped.
+//!
+//! Provenance: written in this repository (first added in commit 438815f,
+//! 2026-12-13, "Scheduler driver: close F6, F10 and F18 with tests, and stop
+//! dropping reasons").
 
 mod common;
 use common::*;

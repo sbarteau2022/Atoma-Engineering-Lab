@@ -1,6 +1,10 @@
 //! What the crate builds. The test server is a real program, and it is an
 //! example target: a build of the crate or the workspace produces no binary
 //! from it, and nothing can install it.
+//!
+//! Provenance: written in this repository (first added in commit 875e9a9,
+//! 2026-12-13, "om-harness-mcp: the test server is an example, not a shipped
+//! binary").
 
 use serde_json::Value;
 use std::process::Command;

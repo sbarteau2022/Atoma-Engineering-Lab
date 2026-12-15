@@ -9,6 +9,13 @@
 //! `SpecState::new`. The source's P-C7 receipt tests are not ported: they
 //! test the FlatBuffers receipts, which are replaced by the sealed chained
 //! receipts tested in `events.rs`.
+//!
+//! Provenance: ported from the source's operator law tests,
+//! `sandbox/regulator/src/rt/predict/operator_tests.rs`
+//! (Rust-TS-Tokio-Inference-Engine @ e2ef7dc524), intake record IR-C-REG-01
+//! (ONE_MIND.md §4.6); the test file was first added in commit d3adf79
+//! (2026-12-13), "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict".
 
 use om_ir::regulator::{Bases, ConvState, PolicyVersion, SeqId, SkipReason, SpecState, Q32_31};
 use om_regulator::cordic::from_f64;

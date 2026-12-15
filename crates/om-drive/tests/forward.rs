@@ -2,6 +2,10 @@
 //! and model-facts refusals with their causes, prefill separation, the
 //! `H-KERNEL-01` status on `Registry::shipped()`, and the check that
 //! `verify_run` / `verify_run_with` refuses each altered field.
+//!
+//! Provenance: written in this repository (first added in commit 75fa154,
+//! 2026-12-14, "P7-03: record the forward-pass option set beside the default,
+//! in Shadow").
 
 mod common;
 use common::*;

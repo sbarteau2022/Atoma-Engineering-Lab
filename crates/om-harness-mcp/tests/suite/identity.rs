@@ -1,5 +1,9 @@
 //! The pinned identity: program digest, spawn environment, and the identity
 //! digest that covers them.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{ToolTransport, TransportReply};

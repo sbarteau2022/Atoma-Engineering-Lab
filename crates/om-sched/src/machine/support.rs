@@ -1,12 +1,13 @@
 //! Shared helpers of the machine's tests.
 //!
-//! Provenance: `fake`, `digest` and `run` follow the source's test helpers
+//! Provenance: `scripted_answers` (named differently in the source), `digest`
+//! and `run` follow the source's test helpers
 //! (`sandbox/scheduler/src/rt/scheduler.rs:1943`, `:1958` and `:1971` at
 //! `e2ef7dc524` of `sbarteau2022/Rust-TS-Tokio-Inference-Engine`, record
 //! IR-A-SCHED-01); the other helpers are written in this repository.
 //!
-//! The scripted engine below ([`fake`]) is input data for a pure state
-//! machine: it says what token the "engine" returned for a plan the core made.
+//! The scripted engine below ([`scripted_answers`]) is input data for a pure
+//! state machine: it says what token the "engine" returned for a plan the core made.
 //! It is the same function the source's tests use (`scheduler.rs:1943`). It is
 //! not evidence about any engine, and nothing here measures one.
 
@@ -74,19 +75,19 @@ pub(super) fn req(id: u64, prompt: Vec<u32>, max_new: u32) -> Request {
 /// of 512). It depends on nothing else, so a request's tokens are the same
 /// under any batching, preemption or cache hit, which the random test uses as
 /// its reference.
-pub(super) fn fake_token(seq_id: u64, last: u64) -> u32 {
+pub(super) fn scripted_token(seq_id: u64, last: u64) -> u32 {
     ((seq_id.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ last.wrapping_mul(0xBF58_476D_1CE4_E5B9)) % 500
         + 1) as u32
 }
 
-/// Fake engine (the source's, `scheduler.rs:1943`): returns the per-sequence
-/// answers `(seq_id, status, tokens)` in plan order.
-pub(super) fn fake(plan: &StepPlan) -> Vec<(u64, i32, Vec<u32>)> {
+/// Scripted engine (the source's helper at `scheduler.rs:1943`): returns the
+/// per-sequence answers `(seq_id, status, tokens)` in plan order.
+pub(super) fn scripted_answers(plan: &StepPlan) -> Vec<(u64, i32, Vec<u32>)> {
     plan.seqs()
         .iter()
         .map(|s| {
             let last = u64::from(s.context_len + s.query_len - 1);
-            (s.seq_id, RT_OK, vec![fake_token(s.seq_id, last)])
+            (s.seq_id, RT_OK, vec![scripted_token(s.seq_id, last)])
         })
         .collect()
 }
@@ -143,10 +144,10 @@ pub(super) fn run(
     panic!("did not finish");
 }
 
-/// One step: plan, answer with [`fake`], apply.
+/// One step: plan, answer with [`scripted_answers`], apply.
 pub(super) fn step(s: &mut Session) -> StepPlan {
     let p = s.next_step().unwrap().unwrap();
-    let a = fake(&p);
+    let a = scripted_answers(&p);
     s.complete_step(result_of(&p, &a)).unwrap();
     p
 }

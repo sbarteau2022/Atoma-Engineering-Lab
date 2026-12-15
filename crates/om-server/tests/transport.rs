@@ -6,6 +6,10 @@
 //! the `Event`s, so what is checked is the transport: framing, status codes,
 //! ordering, backpressure, cancellation and shutdown. Token values here are
 //! test inputs, not model output.
+//!
+//! Provenance: written in this repository (first added in commit 9f4ecd6,
+//! 2026-12-12, "Add om-server: HTTP/1.1 and HTTP/2 edge with streamed
+//! tokens").
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -145,7 +149,7 @@ async fn health_answers_on_http1_and_http2() {
 }
 
 #[tokio::test]
-async fn no_engine_is_a_named_hole_not_a_fake_answer() {
+async fn no_engine_is_a_named_hole_not_an_invented_answer() {
     let srv = start(EngineHandle::unlinked(), ServerConfig::default()).await;
     for v in BOTH {
         let c = client(v);

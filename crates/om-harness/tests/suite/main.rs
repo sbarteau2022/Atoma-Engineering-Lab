@@ -5,6 +5,9 @@
 //! Expected digests are computed in the tests from the known output bytes,
 //! by `sha2` directly or as hex literals taken from `sha256sum`, never from
 //! the code under test.
+//!
+//! Provenance: written in this repository (first added in commit dfa1b77,
+//! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 mod common;
 

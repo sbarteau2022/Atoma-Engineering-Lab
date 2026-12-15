@@ -7,6 +7,10 @@
 //! The counter is per thread, so the test harness's own threads cannot add to
 //! it, and counting stops nothing: frees are not counted, allocations and
 //! reallocations are.
+//!
+//! Provenance: written in this repository (first added in commit d3adf79,
+//! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict").
 #![allow(unsafe_code)]
 
 mod common;

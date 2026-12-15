@@ -1,6 +1,10 @@
 //! Failure isolation (audit F1, F3): what one request's failure does to the
 //! others, on the real reference engine where the engine can be made to fail,
 //! and by construction where it cannot.
+//!
+//! Provenance: written in this repository (first added in commit b9b5552,
+//! 2026-12-13, "om-drive: the scheduler driver, with the regulator in shadow
+//! and one set of four logs").
 
 mod common;
 use common::*;

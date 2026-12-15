@@ -7,6 +7,9 @@
 //! `tokenizer.json`, `tokenizer_config.json` and `chat_template.jinja` and run
 //! `cargo test -p om-server --test binary -- --include-ignored`. With the
 //! variable unset they fail with that instruction.
+//!
+//! Provenance: written in this repository (first added in commit b675f42,
+//! 2026-12-13, "om-server: tests for the reference engine backend").
 
 mod common;
 

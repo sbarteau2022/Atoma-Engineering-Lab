@@ -14,6 +14,10 @@
 //!
 //! Every float is an exact `f32` bit pattern worked out outside this program
 //! (`python3 struct.pack('<f', x)`), never `x as f32` of the code under test.
+//!
+//! Provenance: written in this repository (first added in commit 5235e16,
+//! 2026-12-13, "Carry numeric, geometry and element-type facts from real
+//! files into the model identity").
 
 use om_discover::from_config_json;
 use om_ir::core::Fact::{self, Known, NotApplicable, Unknown};

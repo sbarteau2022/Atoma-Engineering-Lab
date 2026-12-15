@@ -4,6 +4,10 @@
 //! process executor, and the recorder as a program. The tests against a real
 //! endpoint are `#[ignore]`d and need `OM_MODEL_ENDPOINT` and
 //! `OM_MODEL_NAME`.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 mod common;
 

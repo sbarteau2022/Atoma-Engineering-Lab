@@ -3,6 +3,10 @@
 //! and "<x>" is the special added token 259. A template of the same size
 //! opens each turn with `<x>`. Parity with the reference on the real
 //! template is `template_parity.rs`.
+//!
+//! Provenance: written in this repository (first added in commit f6e0691,
+//! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
+//! the text routes up to the engine hole").
 
 use om_ir::text::{
     AddedToken, ChatMessage, ChatRequest, Merge, ModelKind, NormalizerStep, PreTokenizerStep, Role,

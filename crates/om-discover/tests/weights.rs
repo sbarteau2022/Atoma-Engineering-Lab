@@ -7,6 +7,10 @@
 //! (`src/rt/discover.rs`, `qwen_quantized`) and says so: it is not presented
 //! as the block of a real checkpoint, and no real one is in the repository.
 //! The tensor names are the two the source's test passes.
+//!
+//! Provenance: written in this repository (first added in commit 8208df2,
+//! 2026-12-13, "Rebuild model discovery in the workspace (intake
+//! IR-A-ADAPT-01, stage I7)").
 
 use om_discover::{from_config_json, weights_from_config};
 use om_engine_sys::weights::{

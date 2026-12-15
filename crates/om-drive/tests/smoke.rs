@@ -1,3 +1,7 @@
+//! Provenance: written in this repository (first added in commit b9b5552,
+//! 2026-12-13, "om-drive: the scheduler driver, with the regulator in shadow
+//! and one set of four logs").
+
 mod common;
 use common::*;
 use om_ir::regulator::Mode;

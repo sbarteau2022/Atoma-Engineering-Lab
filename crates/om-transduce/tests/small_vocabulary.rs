@@ -2,6 +2,10 @@
 //! byte is a piece (id = byte value), "ab" is 256, "abc" is 257, "aa" is 258,
 //! and "<x>" is the special added token 259. Parity with a real checkpoint is
 //! in `real_tokenizer.rs` and in `sandbox/tokenizer/parity/`.
+//!
+//! Provenance: written in this repository (first added in commit 5d323fb,
+//! 2026-12-13, "P2-29, P2-30: typed vocabulary at the edge and the boundary
+//! transducer").
 
 use om_ir::text::{
     AddedToken, Merge, ModelKind, NormalizerStep, PreTokenizerStep, SplitPattern, Vocabulary,

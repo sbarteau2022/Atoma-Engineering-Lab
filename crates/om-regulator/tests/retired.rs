@@ -1,4 +1,7 @@
 //! P7-01: the receipt carries p and p', and the ledger steps by p'/p.
+//!
+//! Provenance: written in this repository (first added in commit cea9e56,
+//! 2026-12-14, "P7-01: the regulator retires surprise under postulate P-S").
 
 use om_ir::harness::Digest32;
 use om_ir::regulator::{EventBody, NoSurprise, ReceiptBody, SeqId, Surprise, RECEIPT_VERSION_V1};

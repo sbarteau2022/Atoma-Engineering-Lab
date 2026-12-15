@@ -5,6 +5,10 @@
 //! driven with: dense attention only, and the `hgdn_dense` shape of
 //! `native/rt/tests/rt_step_driver.h` with a gated-delta recurrence. The
 //! reference executor is a stand-in: nothing here is a trained model.
+//!
+//! Provenance: written in this repository (first added in commit b9b5552,
+//! 2026-12-13, "om-drive: the scheduler driver, with the regulator in shadow
+//! and one set of four logs").
 #![allow(dead_code)]
 
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};

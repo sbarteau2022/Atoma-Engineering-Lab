@@ -13,6 +13,9 @@
 //!
 //! The check fails, naming the path and the rule, when
 //! - a crate named in §3.3 or in the edge list is missing on disk;
+//! - a crate whose §3.3 line starts its description with `(planned)` is on
+//!   disk (a planned crate is one that does not exist yet; it is not listed
+//!   as inside, and it may not be both planned and built);
 //! - a directory under `crates/` is named in neither the inside nor the edge
 //!   list;
 //! - an inside crate's `Cargo.toml` declares a forbidden dependency, in any
@@ -23,9 +26,10 @@
 //!   including `[target.*.dependencies]`;
 //! - a `.py` or `.json` file sits under an inside crate.
 //!
-//! Provenance: written in this repository (packets H-1 and K-3). The rules
-//! come from §3.2, §3.3, §5.1 and the K-3 row of §8.4.6; no source file is
-//! carried. The checker fixes nothing and does not read `.py` or `.json`
+//! Provenance: written in this repository (packets H-1, K-3 and K-8). The
+//! rules come from §3.2, §3.3, §5.1 and the K-3 row of §8.4.6; K-8 added the
+//! `(planned)` marker that §3.3 states for a crate not yet built. No source
+//! file is carried. The checker fixes nothing and does not read `.py` or `.json`
 //! content.
 
 use std::collections::BTreeMap;
@@ -34,6 +38,10 @@ use std::path::{Path, PathBuf};
 
 /// Dependency names that are forbidden inside the boundary (H-1).
 pub const FORBIDDEN_DEPS: &[&str] = &["serde_json", "json", "simd-json", "pyo3", "cpython"];
+
+/// What a §3.3 crate line's description starts with when the crate is named
+/// and not yet built (K-8).
+pub const PLANNED_MARK: &str = "(planned)";
 
 /// Source-file extensions that are forbidden inside the boundary (H-1).
 pub const FORBIDDEN_EXTS: &[&str] = &["py", "json"];
@@ -57,6 +65,9 @@ pub enum Finding {
     /// A directory under `crates/` is named in neither the inside list (§3.3)
     /// nor the edge list (§3.2).
     UnlistedCrate { path: String },
+    /// A crate marked `(planned)` in §3.3 exists on disk: the marker is
+    /// stale, or the crate is not the one the document plans.
+    PlannedButPresent { path: String },
 }
 
 impl std::fmt::Display for Finding {
@@ -93,6 +104,12 @@ impl std::fmt::Display for Finding {
                     "{path}: on disk under crates/ and named in neither the inside list (§3.3) nor the edge list (§3.2) (G-BND-1, K-3)"
                 )
             }
+            Finding::PlannedButPresent { path } => {
+                write!(
+                    f,
+                    "{path}: marked `(planned)` in §3.3 and present on disk; list it as built (G-BND-1, K-8)"
+                )
+            }
         }
     }
 }
@@ -101,8 +118,13 @@ impl std::fmt::Display for Finding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
     /// Every crate or folder named in the §3.3 layout block (`crates/<name>`
-    /// and `native/rt`), in document order, including the edge crates.
+    /// and `native/rt`), in document order, including the edge crates and
+    /// excluding the planned ones.
     pub listed: Vec<String>,
+    /// The crates §3.3 marks `(planned)`: named, not built. They are neither
+    /// inside nor at the edge until the marker is removed, and they must not
+    /// be on disk.
+    pub planned: Vec<String>,
     /// The crates §3.2 allows JSON in, under "Allowed at the edge".
     pub edge: Vec<String>,
 }
@@ -149,6 +171,7 @@ fn section<'a>(doc: &'a str, number: &str) -> Result<Vec<&'a str>, String> {
 /// edge. Fails, naming the section, when either yields nothing.
 pub fn read_layout(doc: &str) -> Result<Layout, String> {
     let mut listed: Vec<String> = Vec::new();
+    let mut planned: Vec<String> = Vec::new();
     let s33 = section(doc, "3.3")?;
     let mut in_block = false;
     let mut in_crates = false;
@@ -175,7 +198,15 @@ pub fn read_layout(doc: &str) -> Result<Layout, String> {
                     listed.push("native/rt".to_string());
                 }
             }
-            4 if in_crates => listed.push(format!("crates/{}", token.trim_end_matches('/'))),
+            4 if in_crates => {
+                let path = format!("crates/{}", token.trim_end_matches('/'));
+                let description = line.trim_start()[token.len()..].trim_start();
+                if description.starts_with(PLANNED_MARK) {
+                    planned.push(path);
+                } else {
+                    listed.push(path);
+                }
+            }
             _ => {}
         }
     }
@@ -212,7 +243,11 @@ pub fn read_layout(doc: &str) -> Result<Layout, String> {
     if edge.is_empty() {
         return Err("§3.2 names no edge crate under \"Allowed at the edge\"".to_string());
     }
-    Ok(Layout { listed, edge })
+    Ok(Layout {
+        listed,
+        planned,
+        edge,
+    })
 }
 
 /// Run the scan over the repository at `root`, reading `ONE_MIND.md` there.
@@ -238,6 +273,12 @@ pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, S
         }
     }
 
+    for path in &layout.planned {
+        if root.join(path).exists() {
+            findings.push(Finding::PlannedButPresent { path: path.clone() });
+        }
+    }
+
     let crates = root.join("crates");
     if crates.is_dir() {
         let entries = fs::read_dir(&crates).map_err(|e| format!("{}: {e}", crates.display()))?;
@@ -253,7 +294,10 @@ pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, S
                 continue;
             }
             let path = format!("crates/{name}");
-            if !layout.listed.contains(&path) && !layout.edge.contains(&path) {
+            if !layout.listed.contains(&path)
+                && !layout.edge.contains(&path)
+                && !layout.planned.contains(&path)
+            {
                 findings.push(Finding::UnlistedCrate { path });
             }
         }
@@ -293,6 +337,7 @@ fn key(f: &Finding) -> (u8, PathBuf, usize, String) {
     match f {
         Finding::MissingCrate { path } => (0, PathBuf::from(path), 0, String::new()),
         Finding::UnlistedCrate { path } => (1, PathBuf::from(path), 0, String::new()),
+        Finding::PlannedButPresent { path } => (1, PathBuf::from(path), 1, String::new()),
         Finding::ForbiddenDep {
             file, line, dep, ..
         } => (2, file.clone(), *line, dep.clone()),

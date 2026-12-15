@@ -1,5 +1,9 @@
 //! The recorder example, run as the program it is, against the protocol peer
 //! (a conformance fixture, not a model). The checks are on what it writes.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use super::common::*;
 use om_harness::{replay_loop, DirStore, LoopLog};

@@ -31,6 +31,9 @@
 //! encodings pinned in `FIXED_GEOMETRY` and `FIXED_ELEMENTS`; those pins are
 //! asserted against what `om-ir` encodes, so a change of that encoding fails
 //! here first and names itself.
+//!
+//! Provenance: written in this repository (first added in commit 7082215,
+//! 2026-12-13, "P2-37 F1: tests that pin every digest function bit for bit").
 
 mod common;
 

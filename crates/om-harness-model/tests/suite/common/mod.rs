@@ -1,4 +1,8 @@
 //! Helpers shared by the test modules: real programs, built and spawned.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use om_harness_model::{HttpConfig, HttpModelPort};
 use om_ir::harness::Digest32;

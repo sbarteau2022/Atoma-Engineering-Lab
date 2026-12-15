@@ -1,6 +1,10 @@
 //! The request writer and the reply reader, checked against an independent
 //! JSON implementation (`serde_json`, a dev-dependency only) and against
 //! bodies written out in the tests.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use om_harness_model::wire::{parse_arguments, parse_reply, render_request, status_failure};
 use om_ir::harness_loop::{

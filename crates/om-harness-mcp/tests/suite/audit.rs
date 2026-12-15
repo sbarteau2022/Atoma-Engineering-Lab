@@ -1,5 +1,9 @@
 //! The write-ahead record: the attempt is on disk before the call, the file
 //! is the log, and a cut chain is evidence.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{replay, AuditFile, DirStore, PacketReport, ReceiptLog};

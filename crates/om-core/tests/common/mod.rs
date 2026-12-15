@@ -3,6 +3,10 @@
 //! `om_discover`), a small byte-level vocabulary, the template the build
 //! knows, and the model description of the shape the reference executor is
 //! driven with (`native/rt/tests/rt_step_driver.h`, `hgdn_dense`).
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 #![allow(dead_code)]
 
 use om_core::{Attach, GeometryExtras, Identity, ModelSource, RequestClose, StepDraft};

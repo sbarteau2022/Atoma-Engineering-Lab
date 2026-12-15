@@ -9,6 +9,10 @@
 //! scaling, experts, weight format) are not handed to a kernel by ABI v3 and
 //! decide nothing in AI-K1: the second test pins that, so a rule cannot start
 //! reading them by accident.
+//!
+//! Provenance: written in this repository (first added in commit c386186,
+//! 2026-12-13, "om-intel: kernel eligibility reads the facts a kernel is
+//! handed").
 
 use om_discover::from_config_json;
 use om_intel::{resolve, select_kernels, Operator, Purpose};

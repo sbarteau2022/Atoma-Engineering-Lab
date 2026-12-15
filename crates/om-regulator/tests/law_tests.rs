@@ -5,6 +5,17 @@
 //! checked constructors (`ConvState::new`, `SpecState::new`), whose fields are
 //! private, and read through accessors; `observe_return` returns a `Result`.
 //! Expected values are the design's own anchors (section 5.3).
+//!
+//! Provenance: ported from the source's law tests,
+//! `sandbox/regulator/src/rt/predict/tests.rs`
+//! (Rust-TS-Tokio-Inference-Engine @ e2ef7dc524), intake record IR-C-REG-01
+//! (ONE_MIND.md §4.6); the test file was first added in commit dd30d38
+//! (2026-12-13), "Regulator intake I1: unchanged copy of the prediction
+//! operator (Rust-TS-Tokio-Inference-Engine e2ef7dc524) src/rt/predict (10
+//! files), schema/predict_receipt.fbs and the Elle parity fixture that
+//! elle_parity.rs reads at compile time, with MANIFEST.sha256 (12 entries,
+//! each hash compared with the object at the pinned commit). Not a workspace
+//! member; builds nothing. Record IR-C-REG-01.".
 
 use om_ir::regulator::{ConvState, SpecState, Q32_31};
 use om_regulator::fixed::{kappa_q, status_q, z_q, CHARGED_Z_Q, STRAINED_Z_Q};

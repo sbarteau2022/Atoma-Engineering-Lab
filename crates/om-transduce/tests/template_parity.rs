@@ -15,6 +15,10 @@
 //! run; run with the variable unset, they fail with that instruction. The
 //! tests that compare the rendered text, the refusals, the white-space rule
 //! and the span identities need no fixture and always run.
+//!
+//! Provenance: written in this repository (first added in commit f6e0691,
+//! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
+//! the text routes up to the engine hole").
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -4,6 +4,10 @@
 //! tests turns on. These tests read the manifests, because a build cannot
 //! check from the inside that a feature is absent from the build that
 //! matters.
+//!
+//! Provenance: written in this repository (first added in commit 5496fa1,
+//! 2026-12-15, "om-drive: put the forward-environment seam behind the
+//! off-by-default test-seam feature").
 
 use std::fs;
 use std::path::PathBuf;

@@ -8,6 +8,10 @@
 //! the variable unset, they fail with that instruction. The digests quoted
 //! below were computed with `shasum -a 256` and Python's hashlib, not by this
 //! crate.
+//!
+//! Provenance: written in this repository (first added in commit f6e0691,
+//! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
+//! the text routes up to the engine hole").
 
 use std::path::PathBuf;
 

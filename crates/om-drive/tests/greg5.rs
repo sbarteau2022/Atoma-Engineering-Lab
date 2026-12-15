@@ -1,6 +1,10 @@
 //! Gate G-REG-5 on the real reference engine: the regulator off, in shadow
 //! and acting, over one workload. The executor is a stand-in; these tests
 //! prove the machinery (the mapping, the logs, the replay), not a model.
+//!
+//! Provenance: written in this repository (first added in commit b9b5552,
+//! 2026-12-13, "om-drive: the scheduler driver, with the regulator in shadow
+//! and one set of four logs").
 
 mod common;
 use common::*;

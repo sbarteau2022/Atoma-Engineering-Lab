@@ -3,6 +3,10 @@
 //! (`H-REGULATOR-01`); the law is proven over the types that carry it.
 //!
 //! Sweep seed 0x5EED_0D00.
+//!
+//! Provenance: written in this repository (first added in commit d3adf79,
+//! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict").
 
 mod common;
 

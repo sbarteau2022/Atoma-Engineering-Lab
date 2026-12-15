@@ -1,5 +1,9 @@
 //! Pins that tie the carried law to its frozen definition and to the
 //! integer control path.
+//!
+//! Provenance: written in this repository (first added in commit d3adf79,
+//! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict").
 
 use om_ir::regulator::{ConvDef, ConvState, Mode, SpecState, ThrottleRule, Z_LOWER, Z_UPPER};
 use om_regulator::fixed::{status_q, z_q, CHARGED_Z_Q, STRAINED_Z_Q};

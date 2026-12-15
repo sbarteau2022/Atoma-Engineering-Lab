@@ -4,6 +4,10 @@
 //! Nothing here is a made-up step: every token, page reference, page digest,
 //! state digest, logits digest and engine receipt in the log is what
 //! `native/rt` returned for a plan this test submitted.
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 
 mod common;
 

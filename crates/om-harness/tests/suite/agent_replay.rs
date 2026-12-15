@@ -1,6 +1,10 @@
 //! The loop log and its replay: the file format, what verification refuses,
 //! and replay equality. Replies are hand-built protocol cases (see
 //! `agent_kit`); every tool result in these logs comes from a real process.
+//!
+//! Provenance: written in this repository (first added in commit 5a99349,
+//! 2026-12-13, "Add the agent loop to om-harness with typed loop records in
+//! om-ir").
 
 use super::agent_kit::*;
 use super::common::sha;

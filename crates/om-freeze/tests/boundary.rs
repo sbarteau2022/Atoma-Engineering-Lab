@@ -5,7 +5,7 @@
 //! name. The fixtures live in temporary directories; each test cleans up the
 //! directory it made.
 //!
-//! Provenance: written in this repository (packets H-1 and K-3, ONE_MIND.md §8.4.5, §8.4.6).
+//! Provenance: written in this repository (packets H-1, K-3 and K-8, ONE_MIND.md §8.4.5, §8.4.6).
 
 use om_freeze::boundary::{
     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
@@ -334,6 +334,75 @@ fn k3_a_crate_on_disk_named_in_neither_list_fails_by_path() {
     );
 }
 
+/// Like [`fixture_doc`], with crates the document marks `(planned)`.
+fn fixture_doc_planned(listed: &[&str], planned: &[&str], edge: &[&str]) -> String {
+    let doc = fixture_doc(listed, edge);
+    let mut lines = String::new();
+    for c in planned {
+        lines.push_str(&format!("    {c:<20} (planned) what it will be\n"));
+    }
+    doc.replacen(
+        "  schema/                FlatBuffers",
+        &format!("{lines}  schema/                FlatBuffers"),
+        1,
+    )
+}
+
+#[test]
+fn k8_a_planned_crate_that_is_not_on_disk_passes_and_is_neither_inside_nor_at_the_edge() {
+    let scratch = Scratch::new("k8-planned-absent");
+    write_crate(scratch.root(), "om-a", "");
+    let doc = fixture_doc_planned(&["om-a"], &["om-later"], &["om-a"]);
+    let f = check_boundary_with_doc(scratch.root(), &doc).unwrap();
+    assert!(f.is_empty(), "{f:?}");
+    let layout = read_layout(&doc).unwrap();
+    assert_eq!(layout.planned, ["crates/om-later"]);
+    assert!(!layout.listed.iter().any(|p| p == "crates/om-later"));
+    assert!(!layout.inside().iter().any(|p| p == "crates/om-later"));
+    assert!(!layout.edge.iter().any(|p| p == "crates/om-later"));
+}
+
+#[test]
+fn k8_a_planned_crate_that_is_on_disk_fails_by_path_and_is_not_also_unlisted() {
+    let scratch = Scratch::new("k8-planned-present");
+    write_crate(scratch.root(), "om-a", "");
+    write_crate(scratch.root(), "om-later", "");
+    let doc = fixture_doc_planned(&["om-a"], &["om-later"], &["om-a"]);
+    let f = check_boundary_with_doc(scratch.root(), &doc).unwrap();
+    assert_eq!(
+        f,
+        [BoundaryFinding::PlannedButPresent {
+            path: "crates/om-later".to_string()
+        }],
+        "{f:?}"
+    );
+    let text = f[0].to_string();
+    assert!(
+        text.contains("crates/om-later") && text.contains("(planned)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn k8_the_marker_counts_only_at_the_start_of_the_description() {
+    // A crate whose description merely mentions `(planned)` later is a built
+    // crate: it is listed, so its absence on disk is a finding.
+    let scratch = Scratch::new("k8-marker-position");
+    write_crate(scratch.root(), "om-a", "");
+    let mut doc = fixture_doc(&["om-a", "om-gone"], &["om-a"]);
+    doc = doc.replace(
+        "om-gone              what it is",
+        "om-gone              what it is (planned)",
+    );
+    let f = check_boundary_with_doc(scratch.root(), &doc).unwrap();
+    assert!(
+        f.iter().any(
+            |x| matches!(x, BoundaryFinding::MissingCrate { path } if path == "crates/om-gone")
+        ),
+        "{f:?}"
+    );
+}
+
 #[test]
 fn k3_the_boundary_follows_the_document_not_the_code() {
     // The same tree is inside or at the edge depending only on the document.
@@ -504,6 +573,7 @@ fn k3_a_constructed_tree_reports_each_kind_of_finding() {
         .map(|f| match f {
             BoundaryFinding::MissingCrate { path } => format!("missing {path}"),
             BoundaryFinding::UnlistedCrate { path } => format!("unlisted {path}"),
+            BoundaryFinding::PlannedButPresent { path } => format!("planned-present {path}"),
             BoundaryFinding::ForbiddenDep { file, dep, .. } => {
                 format!("dep {} {dep}", file.display())
             }

@@ -98,7 +98,7 @@ fn b4_srpt_off_and_ties_keep_admission_order() {
 fn b4_prefixhit_off_keeps_fcfs_order() {
     let mut c = session(cfg(false, true));
     c.submit(req(1, (1..=12).collect(), 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     c.submit(req(2, (100..=111).collect(), 1)).unwrap();
     let mut shared: Vec<u32> = (1..=12).collect();
     shared.extend([50, 51]);
@@ -222,7 +222,7 @@ fn submit_rejects_invalid_requests() {
 fn single_request_runs_to_length_and_returns_every_page() {
     let mut c = session(cfg(false, false));
     c.submit(req(7, (1..=10).collect(), 5)).unwrap();
-    let (done, digests) = run(&mut c, fake);
+    let (done, digests) = run(&mut c, scripted_answers);
     assert_eq!(done.len(), 1);
     assert_eq!(done[0].reason, FinishReason::Length);
     assert_eq!(done[0].tokens.len(), 5);
@@ -239,7 +239,7 @@ fn single_request_runs_to_length_and_returns_every_page() {
 fn stop_token_ends_early() {
     let mut c = session(cfg(false, false));
     let mut r = req(3, vec![5, 6, 7], 50);
-    let first = fake(&{
+    let first = scripted_answers(&{
         let mut probe = session(cfg(false, false));
         probe.submit(req(3, vec![5, 6, 7], 50)).unwrap();
         probe.next_step().unwrap().unwrap()
@@ -247,7 +247,7 @@ fn stop_token_ends_early() {
         .2[0];
     r.stop_tokens = vec![first];
     c.submit(r).unwrap();
-    let (done, _) = run(&mut c, fake);
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done[0].reason, FinishReason::Stop);
     assert_eq!(done[0].tokens, vec![first]);
 }
@@ -282,7 +282,7 @@ fn token_budget_and_seq_cap_hold() {
     while let Some(p) = c.next_step().unwrap() {
         assert!(p.tokens().len() <= 5);
         assert!(p.seqs().len() <= 2);
-        let a = fake(&p);
+        let a = scripted_answers(&p);
         c.complete_step(result_of(&p, &a)).unwrap();
     }
     assert!(c.is_idle());
@@ -294,16 +294,16 @@ fn prefix_hit_reuses_cached_pages_and_skips_compute() {
     let mut c = session(cfg(false, true));
     let prompt: Vec<u32> = (1..=11).collect(); // 2 full blocks + 3
     c.submit(req(1, prompt.clone(), 2)).unwrap();
-    let (a, _) = run(&mut c, fake);
+    let (a, _) = run(&mut c, scripted_answers);
     let mut b = prompt.clone();
     b.extend([400, 401]);
     c.submit(req(2, b, 2)).unwrap();
     let p = c.next_step().unwrap().unwrap();
     assert_eq!(p.seqs()[0].context_len, 8, "two cached blocks reused");
     assert_eq!(p.seqs()[0].query_len, 5);
-    let r = fake(&p);
+    let r = scripted_answers(&p);
     c.complete_step(result_of(&p, &r)).unwrap();
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!(rest[0].prefix_hit_tokens, 8);
     assert_eq!(a[0].prefix_hit_tokens, 0);
     assert_eq!(c.stats().prefix_hit_tokens, 8);
@@ -315,7 +315,7 @@ fn fully_cached_prompt_still_computes_one_token() {
     let mut c = session(cfg(false, true));
     let prompt: Vec<u32> = (1..=8).collect(); // exactly 2 blocks
     c.submit(req(1, prompt.clone(), 3)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     c.submit(req(2, prompt, 1)).unwrap();
     let p = c.next_step().unwrap().unwrap();
     assert_eq!(
@@ -332,7 +332,7 @@ fn different_salt_never_shares() {
     let mut c = session(cfg(false, true));
     let prompt: Vec<u32> = (1..=9).collect();
     c.submit(req(1, prompt.clone(), 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     let mut r = req(2, prompt, 1);
     r.cache_salt = b"other-model".to_vec();
     c.submit(r).unwrap();
@@ -352,7 +352,7 @@ fn recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot() {
     while let Some(p) = c.next_step().unwrap() {
         let s = p.seqs()[0];
         ends.push(s.context_len + s.query_len);
-        let r = fake(&p);
+        let r = scripted_answers(&p);
         c.complete_step(result_of(&p, &r)).unwrap();
         c.check_conservation().unwrap();
     }
@@ -388,7 +388,7 @@ fn recurrent_resume_uses_the_state_written_at_that_exact_position() {
     while let Some(p) = c.next_step().unwrap() {
         let s = p.seqs()[0];
         written.insert(s.context_len + s.query_len, s.snapshot_out);
-        let r = fake(&p);
+        let r = scripted_answers(&p);
         c.complete_step(result_of(&p, &r)).unwrap();
     }
     let mut b = prompt.clone();
@@ -414,7 +414,7 @@ fn recurrent_hit_without_snapshot_is_not_used() {
     let mut c = session(k);
     let prompt: Vec<u32> = (1..=13).collect();
     c.submit(req(1, prompt.clone(), 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(c.cached_snapshot_count(), 0);
     c.submit(req(2, prompt, 1)).unwrap();
     let p = c.next_step().unwrap().unwrap();
@@ -432,11 +432,11 @@ fn eviction_frees_cached_blocks_for_new_admissions() {
     k.page_count = 6;
     let mut c = session(k);
     c.submit(req(1, (1..=17).collect(), 1)).unwrap(); // 17 positions -> 5 pages, 4 cached
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(c.free_page_count(), 2);
     assert_eq!(c.reclaimable_pages(), 6);
     c.submit(req(2, (100..=120).collect(), 1)).unwrap(); // 21 positions -> 6 pages
-    let (done, _) = run(&mut c, fake);
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done.len(), 1);
     assert_eq!(c.stats().evicted_pages, 4);
     assert_eq!(
@@ -459,9 +459,9 @@ fn head_of_line_waits_for_pages() {
     c.submit(req(3, vec![1], 1)).unwrap(); // needs 1 page (would fit), but FCFS
     let p = c.next_step().unwrap().unwrap();
     assert_eq!(p.seq_ids(), vec![1]);
-    let a = fake(&p);
+    let a = scripted_answers(&p);
     let mut done = c.complete_step(result_of(&p, &a)).unwrap();
-    let (more, _) = run(&mut c, fake);
+    let (more, _) = run(&mut c, scripted_answers);
     done.extend(more);
     let order: Vec<u64> = done.iter().map(|d| d.id).collect();
     assert_eq!(order[0], 1);
@@ -511,7 +511,7 @@ fn lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded() {
     for r in workload() {
         c_big.submit(r).unwrap();
     }
-    let (mut want, _) = run(&mut c_big, fake);
+    let (mut want, _) = run(&mut c_big, scripted_answers);
     want.sort_by_key(|c| c.id);
 
     let mut k_small = cfg(false, false);
@@ -520,7 +520,7 @@ fn lazy_assignment_preempts_and_matches_unpressured_greedy_and_seeded() {
     for r in workload() {
         c_small.submit(r).unwrap();
     }
-    let (mut got, _) = run(&mut c_small, fake);
+    let (mut got, _) = run(&mut c_small, scripted_answers);
     got.sort_by_key(|c| c.id);
     assert!(
         c_small.stats().preemptions > 0,
@@ -544,7 +544,7 @@ fn engine_error_finishes_only_that_request() {
     c.submit(req(1, vec![1, 2, 3], 3)).unwrap();
     c.submit(req(2, vec![4, 5, 6], 3)).unwrap();
     let (done, _) = run(&mut c, |p: &StepPlan| {
-        let mut r = fake(p);
+        let mut r = scripted_answers(p);
         for x in &mut r {
             if x.0 == 2 {
                 x.1 = crate::abi::RT_UNSUPPORTED;
@@ -571,8 +571,8 @@ fn mismatched_results_are_rejected() {
     let mut c = session(cfg(false, false));
     c.submit(req(1, vec![1], 2)).unwrap();
     let p = c.next_step().unwrap().unwrap();
-    let ok = result_of(&p, &fake(&p));
-    let wrong_id = StepResult::from_answers(p.plan_id() + 1, &fake(&p));
+    let ok = result_of(&p, &scripted_answers(&p));
+    let wrong_id = StepResult::from_answers(p.plan_id() + 1, &scripted_answers(&p));
     assert!(c.complete_step(wrong_id).is_err());
     assert!(c
         .complete_step(StepResult::from_answers(p.plan_id(), &[]))
@@ -610,10 +610,10 @@ fn replay_is_deterministic() {
     k.snapshot_count = 16; // spare snapshots so boundary states get cached
     let mut a = session(k.clone());
     work(&mut a);
-    let (da, pa) = run(&mut a, fake);
+    let (da, pa) = run(&mut a, scripted_answers);
     let mut b = session(k);
     work(&mut b);
-    let (db, pb) = run(&mut b, fake);
+    let (db, pb) = run(&mut b, scripted_answers);
     assert_eq!(pa, pb, "identical plan sequence");
     assert_eq!(da, db, "identical completions");
     assert!(
@@ -627,7 +627,7 @@ fn replay_is_deterministic() {
 fn persist_off_emits_nothing() {
     let mut c = session(cfg(true, true));
     c.submit(req(1, (1..=13).collect(), 2)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert!(c.take_io().is_empty());
 }
 
@@ -642,7 +642,7 @@ fn persist_emits_each_new_block_once_with_its_chain() {
     // Drain after every step, as the driver does.
     let mut io = Vec::new();
     while let Some(plan) = c.next_step().unwrap() {
-        let r = fake(&plan);
+        let r = scripted_answers(&plan);
         c.complete_step(result_of(&plan, &r)).unwrap();
         io.extend(c.take_io());
     }
@@ -686,7 +686,7 @@ fn persist_emits_each_new_block_once_with_its_chain() {
 
     // A second identical request hits the cache and persists nothing new.
     c.submit(req(2, prompt, 2)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert!(c.take_io().iter().all(|a| !matches!(
         a,
         IoAction::PersistBlock {
@@ -705,7 +705,7 @@ fn adopted_blocks_serve_prefix_hits_like_computed_ones() {
     let prompt: Vec<u32> = (1..=13).collect();
     let mut a = session(k.clone());
     a.submit(req(1, prompt.clone(), 2)).unwrap();
-    run(&mut a, fake);
+    run(&mut a, scripted_answers);
     let records: Vec<_> = a
         .take_io()
         .into_iter()
@@ -720,7 +720,7 @@ fn adopted_blocks_serve_prefix_hits_like_computed_ones() {
         })
         .collect();
     a.submit(req(2, prompt.clone(), 3)).unwrap();
-    let (da, _) = run(&mut a, fake);
+    let (da, _) = run(&mut a, scripted_answers);
 
     // "Restart": a fresh core adopts the persisted blocks, then serves request 2.
     let mut b = session(k);
@@ -730,7 +730,7 @@ fn adopted_blocks_serve_prefix_hits_like_computed_ones() {
     b.check_conservation().unwrap();
     assert_eq!(b.stats().adopted_blocks, 3);
     b.submit(req(2, prompt, 3)).unwrap();
-    let (db, _) = run(&mut b, fake);
+    let (db, _) = run(&mut b, scripted_answers);
     assert_eq!(da, db, "same completion and prefix hit after restart");
     assert_eq!(db[0].prefix_hit_tokens, 12);
 }
@@ -816,7 +816,7 @@ fn chunk_trace(c: &mut Session) -> Vec<(u32, u32)> {
     while let Some(p) = c.next_step().unwrap() {
         let s = p.seqs()[0];
         out.push((s.context_len, s.query_len));
-        let r = fake(&p);
+        let r = scripted_answers(&p);
         c.complete_step(result_of(&p, &r)).unwrap();
         c.check_conservation().unwrap();
     }

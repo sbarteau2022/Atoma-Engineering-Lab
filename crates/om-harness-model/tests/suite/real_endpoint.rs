@@ -12,6 +12,10 @@
 //! not report one in `/v1/models`. When either required variable is absent
 //! the test panics, naming both: an ignored test that runs and quietly
 //! passes without an endpoint would be a lie about what was tested.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use super::common::*;
 use om_harness::{

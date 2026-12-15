@@ -1,5 +1,9 @@
 //! Calls on the transport: what is sent, what comes back, what is refused
 //! before anything is sent.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{tool_id, ToolTransport, TransportReply};
