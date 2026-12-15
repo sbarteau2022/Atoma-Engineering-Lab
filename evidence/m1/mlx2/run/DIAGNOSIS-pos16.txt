@@ -31,3 +31,12 @@ N2 If concentrated: dequantise those rows of the 8-bit head with the executor's 
 N3 If spread: compare the final-norm input at that step between ours and mlx-lm.
 Any fix is followed by a full rerun under the same frozen bytes; a bound change would be a
 new preregistration.
+
+CORRECTION (same day, after the raw rows were read on the M1: diagnosis.txt, diagnose.py,
+1724bae). D1 above is wrong in its reading. Ours at new-a 16 is a uniform offset of
++0.03455 on every logit; with it removed ours is 0.01512 against the arms' 0.01483 and
+0.01486. A constant on all logits changes no probability and no order (softmax is
+shift-invariant), so it is not a wrong computation. Over all 297 positions ours is as close
+to float32 as mlx-lm's own half-precision arms (mean 0.0327 vs 0.0319 and 0.0349), and the
+arms show offsets as large (max 0.153). D2, D3 and N1-N3 are superseded. The verdict stays
+FAIL; only a new preregistration can change the measure.
