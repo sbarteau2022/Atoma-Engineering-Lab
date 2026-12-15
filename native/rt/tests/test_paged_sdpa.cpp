@@ -1,3 +1,5 @@
+// Provenance: written in this repository for PR-PAGED-1 (ONE_MIND.md section 6) and
+// intake IR-A-PAGED-01; first commit 90e3451. No sandbox/*/MANIFEST.sha256 lists this file.
 // Correctness, refusal-by-name, parity (vs MLX SDPA bitwise and vs native/rt
 // f32 CPU reference oracle), and bitwise memcmp row-invariance tests for
 // native/rt/rt_paged_sdpa.{h,cpp} on Apple Silicon.

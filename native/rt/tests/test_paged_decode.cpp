@@ -1,3 +1,6 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/tests/test_paged_decode.cpp.
+// Intake IR-A-PAGED-01 (ONE_MIND.md 4.6); changed in this repository (diff against
+// sandbox/paged-attention, which holds the unchanged source).
 // Gate U-BIT (docs/RT_S1_PAGED_DECODE_PREREGISTRATION.md): rt::paged_sdpa on a
 // paged pool must be bitwise equal to mx::fast::scaled_dot_product_attention on
 // the same values laid out contiguously.

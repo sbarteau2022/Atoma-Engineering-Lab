@@ -1,5 +1,7 @@
 //! Freeze and verify, on copies. Nothing here writes the workspace's
 //! `ONE_MIND.md` or `preregistrations.freeze`.
+//!
+//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
 
 use om_freeze::{
     block, document_at, enter, find_root, freeze_commit, introducing_commit, sha256_hex,

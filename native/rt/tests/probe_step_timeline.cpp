@@ -1,4 +1,4 @@
-// Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+// Provenance: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 // No source counterpart.
 //
 // Step timeline probe (ONE_MIND.md 3.4.1, move S1, engine-shell half).

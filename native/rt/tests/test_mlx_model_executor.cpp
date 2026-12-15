@@ -1,4 +1,4 @@
-// Origin: written in Atoma-Engineering-Lab for intake IR-A-MLX-01, stage I7 (ONE_MIND.md 4.6).
+// Provenance: written in Atoma-Engineering-Lab for intake IR-A-MLX-01, stage I7 (ONE_MIND.md 4.6).
 // No source counterpart.
 //
 // One test per refusal the real-weight MLX executor makes before it runs a

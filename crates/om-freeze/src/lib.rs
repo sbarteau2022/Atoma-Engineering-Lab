@@ -21,8 +21,8 @@ pub mod intake;
 pub mod prov;
 
 pub use boundary::{
-    check_boundary, check_boundary_paths, Finding as BoundaryFinding, BOUNDARY_PATHS,
-    FORBIDDEN_DEPS, FORBIDDEN_EXTS,
+    check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
+    Finding as BoundaryFinding, Layout as BoundaryLayout, FORBIDDEN_DEPS, FORBIDDEN_EXTS,
 };
 pub use doc::{
     check_doc, check_doc_with, Finding as DocFinding, ALLOWED_MARKDOWN, ALLOWED_ROOT_DIRS,

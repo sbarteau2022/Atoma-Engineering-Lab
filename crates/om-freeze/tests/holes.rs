@@ -1,5 +1,7 @@
 //! Hole check against a copy of §8.6 and against fixtures.
 //! `crates/om-ir/src/error.rs` and `ONE_MIND.md` are only read.
+//!
+//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
 
 use om_freeze::{check_holes, hole_codes};
 use std::fs;

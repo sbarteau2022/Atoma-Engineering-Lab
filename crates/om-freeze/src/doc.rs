@@ -1,15 +1,28 @@
-//! `check doc`: gates G-DOC-1 and G-DOC-3 (packet H-2, ONE_MIND.md §8.4.5).
+//! `check doc`: gates G-DOC-1 and G-DOC-3 (packets H-2 and K-5, ONE_MIND.md
+//! §8.4.5, §8.4.6).
 //!
 //! G-DOC-1 (§5.1): ONE_MIND.md is the only plan-like markdown in the repo.
 //! The named exceptions are `README.md` (at the root and per crate), and
-//! `FRONTIER.md` (at the root, literature only; §4.7).
+//! `FRONTIER.md` (at the root, literature only; §4.7). The root holds only
+//! the files listed in §3.3 plus the subdirectories it names.
 //!
-//! The packet's reading of G-DOC-3 is a layout check: "nothing loose at the
-//! root beyond the allowed root files of §3.3". The root holds only the
-//! listed files plus the subdirectories §3.3 names.
+//! G-DOC-3 (§5.1, K-5): every row of the results ledger of §9 has
+//! - a label that §0.2 defines;
+//! - a commit: each backticked hex id in the Commit cell resolves in git
+//!   (short ids are resolved; an ambiguous one fails) and is in the history
+//!   of `HEAD`;
+//! - evidence: each path in the Evidence cell exists, or the cell says why it
+//!   does not in one of the phrases of [`REASON_MARKERS`], or, when it names
+//!   no path, says why there is none;
+//! - a command: the Reproduce cell has a backticked command, and a command
+//!   that starts with a path in the tree names a file that exists.
 //!
-//! Provenance: §3.3 names the root-file inventory (`ONE_MIND.md`,
-//! `README.md`, `Cargo.toml`, `preregistrations.freeze`). §11 (2026-12-12)
+//! A row whose cells do not match the ledger header is one finding, not a
+//! guess at which cell is which. A finding names the row id and the cell.
+//!
+//! Provenance: written in this repository (packets H-2 and K-5). §3.3 names
+//! the root-file inventory (`ONE_MIND.md`, `README.md`, `Cargo.toml`,
+//! `preregistrations.freeze`). §11 (2026-12-12)
 //! adds `FRONTIER.md`. `Cargo.lock`, `LICENSE` and `.gitignore` are not
 //! called out in §3.3 but are standard files a Rust workspace and a GitHub
 //! repository cannot remove; this file permits them with this note. A §3.3
@@ -65,6 +78,12 @@ pub enum Finding {
     LooseRootDir { dir: PathBuf },
     /// A markdown document is not on the allowed list.
     StrayMarkdown { file: PathBuf },
+    /// A row of the §9 ledger breaks G-DOC-3. `field` is the ledger column.
+    Ledger {
+        row: String,
+        field: String,
+        problem: String,
+    },
 }
 
 impl std::fmt::Display for Finding {
@@ -83,22 +102,33 @@ impl std::fmt::Display for Finding {
                     file.display()
                 )
             }
+            Finding::Ledger {
+                row,
+                field,
+                problem,
+            } => write!(f, "ONE_MIND.md §9 row {row}: {field}: {problem} (G-DOC-3)"),
         }
     }
 }
 
-/// Run the scan over the workspace root, using the default lists.
+/// Run both gates over the workspace root: the layout (G-DOC-1) with the
+/// default lists, then the ledger of `ONE_MIND.md` (G-DOC-3).
 pub fn check_doc(root: &Path) -> Result<Vec<Finding>, String> {
-    check_doc_with(
+    let mut findings = check_doc_with(
         root,
         ALLOWED_ROOT_FILES,
         ALLOWED_ROOT_DIRS,
         ALLOWED_MARKDOWN,
-    )
+    )?;
+    let doc_path = root.join("ONE_MIND.md");
+    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    findings.extend(check_ledger(root, &doc)?);
+    Ok(findings)
 }
 
-/// Run the scan with explicit allowed-file/dir/markdown lists. Exposed so
-/// tests can run on a controlled fixture without editing the default sets.
+/// Run the layout scan (G-DOC-1) with explicit allowed-file/dir/markdown
+/// lists. Exposed so tests can run on a controlled fixture without editing the
+/// default sets.
 pub fn check_doc_with(
     root: &Path,
     allowed_files: &[&str],
@@ -147,6 +177,7 @@ fn key(f: &Finding) -> PathBuf {
         Finding::LooseRootFile { file } => file.clone(),
         Finding::LooseRootDir { dir } => dir.clone(),
         Finding::StrayMarkdown { file } => file.clone(),
+        Finding::Ledger { row, .. } => PathBuf::from(row),
     }
 }
 
@@ -188,6 +219,313 @@ fn scan_crates_for_markdown(
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// G-DOC-3: the results ledger of §9.
+// ---------------------------------------------------------------------------
+
+/// Phrases a ledger row uses to say why an evidence path does not exist, or
+/// why a row has none. A cell with a missing path or no path passes only if it
+/// holds one of these (compared without case). §9 rows use them today, for
+/// example "(no longer in the tree; read it in the history up to ...)".
+pub const REASON_MARKERS: &[&str] = &[
+    "no longer in the tree",
+    "not in the tree",
+    "not yet committed",
+    "not committed",
+    "reported by",
+    "reported from",
+    "produced by",
+];
+
+/// The lines of the section whose heading starts with `heading`, up to the
+/// next heading of the same or a higher level.
+fn section_lines<'a>(doc: &'a str, heading: &str) -> Option<Vec<&'a str>> {
+    let level = heading.chars().take_while(|c| *c == '#').count();
+    let mut lines = doc.lines();
+    lines.by_ref().find(|l| l.starts_with(heading))?;
+    let mut out = Vec::new();
+    for line in lines {
+        let l = line.chars().take_while(|c| *c == '#').count();
+        if l > 0 && l <= level && line[l..].starts_with(' ') {
+            break;
+        }
+        out.push(line);
+    }
+    Some(out)
+}
+
+/// The labels §0.2 defines: the bold first cell of its table.
+fn read_labels(doc: &str) -> Result<Vec<String>, String> {
+    let lines = section_lines(doc, "### 0.2 ").ok_or("§0.2 (`### 0.2 `) not found")?;
+    let labels: Vec<String> = lines
+        .iter()
+        .filter(|l| l.starts_with('|'))
+        .filter_map(|l| l.split('|').nth(1))
+        .filter_map(|c| {
+            let c = c.trim();
+            c.strip_prefix("**")?.strip_suffix("**").map(str::to_string)
+        })
+        .collect();
+    if labels.is_empty() {
+        return Err("§0.2 defines no label (a `| **MEASURED** |` row)".into());
+    }
+    Ok(labels)
+}
+
+fn cells(line: &str) -> Vec<String> {
+    let mut parts: Vec<&str> = line.split('|').collect();
+    parts.remove(0);
+    parts.pop();
+    parts.iter().map(|c| c.trim().to_string()).collect()
+}
+
+/// The text between backticks, in order.
+fn code_spans(cell: &str) -> Vec<&str> {
+    cell.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn finding(row: &str, field: &str, problem: impl Into<String>) -> Finding {
+    Finding::Ledger {
+        row: row.to_string(),
+        field: field.to_string(),
+        problem: problem.into(),
+    }
+}
+
+fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|e| format!("git {}: {e}", args.join(" ")))
+}
+
+/// Where a commit id stands in the history of `HEAD`.
+enum Standing {
+    InHistory,
+    Unknown,
+    Ambiguous,
+    NotAncestor,
+}
+
+fn standing(root: &Path, id: &str) -> Result<Standing, String> {
+    let spec = format!("{id}^{{commit}}");
+    let out = run_git(root, &["rev-parse", "--verify", "--quiet", &spec])?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Ok(if err.contains("ambiguous") {
+            Standing::Ambiguous
+        } else {
+            Standing::Unknown
+        });
+    }
+    let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let anc = run_git(root, &["merge-base", "--is-ancestor", &full, "HEAD"])?;
+    match anc.status.code() {
+        Some(0) => Ok(Standing::InHistory),
+        Some(1) => Ok(Standing::NotAncestor),
+        _ => Err(format!(
+            "git merge-base --is-ancestor {full} HEAD: {}",
+            String::from_utf8_lossy(&anc.stderr).trim()
+        )),
+    }
+}
+
+fn is_commit_id(span: &str) -> bool {
+    (7..=40).contains(&span.len()) && span.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn is_path_span(span: &str) -> bool {
+    !span.contains(char::is_whitespace)
+        && span.contains('/')
+        && !span.starts_with(['/', '-', '~'])
+        && !span.contains(['<', '>', '*', '…'])
+}
+
+fn has_reason(cell: &str) -> bool {
+    let lower = cell.to_lowercase();
+    REASON_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+/// G-DOC-3 over the ledger of `doc`, with commits resolved in the git
+/// repository at `root`. Fails (an error, not a finding) when `doc` has no
+/// ledger or `root` is not a git repository, since nothing could be checked.
+pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+    let labels = read_labels(doc)?;
+    let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
+    let mut table = section.iter().filter(|l| l.starts_with('|'));
+    let header = cells(table.next().ok_or("§9 has no ledger table")?);
+    let col = |name: &str| -> Result<usize, String> {
+        header
+            .iter()
+            .position(|h| h.trim_matches('*') == name)
+            .ok_or(format!("§9 ledger header has no `{name}` column"))
+    };
+    let (c_label, c_commit, c_evidence, c_command) = (
+        col("Label")?,
+        col("Commit")?,
+        col("Evidence")?,
+        col("Reproduce")?,
+    );
+    let rows: Vec<Vec<String>> = table
+        .map(|l| cells(l))
+        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
+        .collect();
+    if rows.is_empty() {
+        return Err("§9 has no ledger row".into());
+    }
+
+    let probe = run_git(root, &["rev-parse", "--git-dir"])?;
+    if !probe.status.success() {
+        return Err(format!(
+            "G-DOC-3 resolves ledger commits with git and {} is not a git repository: {}",
+            root.display(),
+            String::from_utf8_lossy(&probe.stderr).trim()
+        ));
+    }
+    let shallow =
+        String::from_utf8_lossy(&run_git(root, &["rev-parse", "--is-shallow-repository"])?.stdout)
+            .trim()
+            == "true";
+
+    let mut findings: Vec<Finding> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for c in &rows {
+        let row = c[0].trim_matches('`').to_string();
+        if seen.contains(&row) {
+            findings.push(finding(&row, "Row", "the id appears twice in the ledger"));
+        }
+        seen.push(row.clone());
+        if c.len() != header.len() {
+            findings.push(finding(
+                &row,
+                "cells",
+                format!(
+                    "has {} cells and the ledger header has {} ({}), so the fields cannot be read",
+                    c.len(),
+                    header.len(),
+                    header.join(", ")
+                ),
+            ));
+            continue;
+        }
+
+        // Label.
+        let label = c[c_label].trim_matches('*').trim();
+        let word = label
+            .split(|ch: char| !ch.is_alphanumeric())
+            .next()
+            .unwrap_or("");
+        if label.is_empty() {
+            findings.push(finding(&row, "Label", "empty"));
+        } else if !labels.iter().any(|l| l == word) {
+            findings.push(finding(
+                &row,
+                "Label",
+                format!("`{word}` is not a label of §0.2 ({})", labels.join(", ")),
+            ));
+        }
+
+        // Commit.
+        let ids: Vec<&str> = code_spans(&c[c_commit])
+            .into_iter()
+            .filter(|s| is_commit_id(s))
+            .collect();
+        if ids.is_empty() {
+            findings.push(finding(
+                &row,
+                "Commit",
+                "has no commit id (a backticked hex id of 7 to 40 digits)",
+            ));
+        }
+        for id in ids {
+            let problem = match standing(root, id)? {
+                Standing::InHistory => continue,
+                Standing::Unknown if shallow => format!(
+                    "`{id}` is not in this repository; the clone is shallow, so fetch the full history"
+                ),
+                Standing::Unknown => format!("`{id}` is not a commit in this repository"),
+                Standing::Ambiguous => format!("`{id}` is an ambiguous short id; write more digits"),
+                Standing::NotAncestor => {
+                    format!("`{id}` exists but is not in the history of HEAD")
+                }
+            };
+            findings.push(finding(&row, "Commit", problem));
+        }
+
+        // Evidence.
+        let evidence = &c[c_evidence];
+        let paths: Vec<&str> = code_spans(evidence)
+            .into_iter()
+            .filter(|s| is_path_span(s))
+            .collect();
+        if evidence.is_empty() {
+            findings.push(finding(&row, "Evidence", "empty"));
+        } else if paths.is_empty() {
+            if !has_reason(evidence) {
+                findings.push(finding(
+                    &row,
+                    "Evidence",
+                    "names no evidence path and gives no reason there is none",
+                ));
+            }
+        } else if !has_reason(evidence) {
+            // A short path such as `run/` may sit beside another path of the
+            // same cell, so the parent of each path is a base too.
+            let bases: Vec<PathBuf> = paths
+                .iter()
+                .filter_map(|p| Path::new(p.trim_end_matches('/')).parent())
+                .map(Path::to_path_buf)
+                .collect();
+            for p in &paths {
+                let p = p.trim_end_matches('/');
+                let found =
+                    root.join(p).exists() || bases.iter().any(|b| root.join(b).join(p).exists());
+                if !found {
+                    findings.push(finding(
+                        &row,
+                        "Evidence",
+                        format!("`{p}` does not exist and the cell gives no reason"),
+                    ));
+                }
+            }
+        }
+
+        // Reproduce.
+        let spans = code_spans(&c[c_command]);
+        if spans.is_empty() {
+            findings.push(finding(
+                &row,
+                "Reproduce",
+                "has no command (a backticked command)",
+            ));
+        }
+        for span in spans {
+            let first = span.split_whitespace().next().unwrap_or("");
+            let top = first.split('/').next().unwrap_or("");
+            if first.contains('/')
+                && !first.contains(['=', '<', '>', '*'])
+                && !first.starts_with(['/', '-', '~'])
+                && root.join(top).is_dir()
+                && !root.join(first).exists()
+            {
+                findings.push(finding(
+                    &row,
+                    "Reproduce",
+                    format!("the command starts with `{first}`, which does not exist"),
+                ));
+            }
+        }
+    }
+    Ok(findings)
 }
 
 #[cfg(test)]

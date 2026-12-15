@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository with scripts/bench/therm_gate.sh (PR-PAGED-1,
+# ONE_MIND.md section 6); first commit ceb5bd5. No source repository.
 # Tests of scripts/bench/therm_gate.sh on the forms `pmset -g therm` prints.
 # The first case is the output recorded in evidence/m1/paged-sdpa/env.txt on
 # 2026-12-14, on which the runner's earlier line printed VOID.

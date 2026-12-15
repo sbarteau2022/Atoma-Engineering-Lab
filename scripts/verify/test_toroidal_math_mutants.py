@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Provenance: written in this repository for packets P6-07 and P6-08 (ONE_MIND.md
+# 3.7.1), with toroidal_math_check.py; first commit d21b663. No source repository.
 """One mutant per report() of toroidal_math_check.py.
 
 Each mutant changes a function the check calls, then runs that check.

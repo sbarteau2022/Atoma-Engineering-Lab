@@ -1,3 +1,6 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/tests/test_mlx_executor.cpp
+// (copy of sandbox/mlx-executor, unchanged apart from this header).
+// Intake IR-A-MLX-01 (ONE_MIND.md 4.6).
 // Compares the MLX executor (v0, fresh-prefill only) against the CPU
 // reference executor at toy scale. Not bit-identical by design (softmax and
 // matmul accumulation order differ); checks a stated tolerance instead.

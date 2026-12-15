@@ -1,23 +1,34 @@
-//! `check boundary`: gate G-BND-1 (packet H-1, ONE_MIND.md §8.4.5).
+//! `check boundary`: gate G-BND-1 (packets H-1 and K-3, ONE_MIND.md §8.4.5, §8.4.6).
 //!
 //! The rule is stated in §3.2: "No Python interpreter, no `serde_json`, no
 //! stringly typed ids or ops" inside the model boundary. §5.1 pins it as a
-//! gate. §3.3 names the repository layout and the Reads for this packet.
+//! gate.
 //!
-//! Provenance: the authoritative list of what sits inside the boundary is
-//! §3.2. §3.3 lists more crates than §3.2 because the JSON edges
-//! (`om-server`, `om-discover`) and the tooling, telemetry and research
-//! crates live outside the boundary but inside the repository. This file
-//! encodes the §3.2 list literally. Adding a crate to §3.2 is the only
-//! lawful reason to extend [`BOUNDARY_PATHS`].
+//! Which crates are inside is read from the document, not from a list in
+//! this file. §3.3 names every crate of the repository in its layout block;
+//! §3.2, under "Allowed at the edge", names the crates that may hold JSON
+//! (`om-server`, `om-discover`). A crate named in §3.3 and not at the edge is
+//! inside, which is how H-1 states the boundary ("the crates of §3.3"). Adding
+//! a crate to the document is the only way to change the boundary.
 //!
-//! The scan has two parts. First every boundary crate's `Cargo.toml` is
-//! walked for a forbidden dependency name in any table whose header ends
-//! with `dependencies`. Second every file under a boundary directory is
-//! walked for a forbidden extension. The findings name the file and the
-//! line (the dependency scan) or the file alone (the extension scan). The
-//! checker fixes nothing and does not read `.py` or `.json` content.
+//! The check fails, naming the path and the rule, when
+//! - a crate named in §3.3 or in the edge list is missing on disk;
+//! - a directory under `crates/` is named in neither the inside nor the edge
+//!   list;
+//! - an inside crate's `Cargo.toml` declares a forbidden dependency, in any
+//!   form Cargo accepts: `x = "1"`, `x = { .. }` (also over several lines),
+//!   `x.workspace = true`, a `[dependencies.x]` table, and a renamed
+//!   `package = "x"` (in the crate or through `[workspace.dependencies]`), in
+//!   any `dependencies`, `dev-dependencies` or `build-dependencies` table
+//!   including `[target.*.dependencies]`;
+//! - a `.py` or `.json` file sits under an inside crate.
+//!
+//! Provenance: written in this repository (packets H-1 and K-3). The rules
+//! come from §3.2, §3.3, §5.1 and the K-3 row of §8.4.6; no source file is
+//! carried. The checker fixes nothing and does not read `.py` or `.json`
+//! content.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,117 +38,643 @@ pub const FORBIDDEN_DEPS: &[&str] = &["serde_json", "json", "simd-json", "pyo3",
 /// Source-file extensions that are forbidden inside the boundary (H-1).
 pub const FORBIDDEN_EXTS: &[&str] = &["py", "json"];
 
-/// Paths that sit inside the model boundary, relative to the workspace root.
-/// Written from §3.2: `om-sched`, `om-dag`, `om-store` (hot paths),
-/// `om-regulator`, `om-predict`, `om-engine-sys`, `om-intel`, `om-ir`, and
-/// `native/rt`. A crate that §3.2 names but that is not written yet is
-/// listed here and skipped when it is missing; a crate that is written but
-/// that §3.2 does not name is not added.
-pub const BOUNDARY_PATHS: &[&str] = &[
-    "crates/om-sched",
-    "crates/om-dag",
-    "crates/om-store",
-    "crates/om-regulator",
-    "crates/om-predict",
-    "crates/om-engine-sys",
-    "crates/om-intel",
-    "crates/om-ir",
-    "native/rt",
-];
-
 /// A reason the gate fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    /// A forbidden dependency was declared in a `Cargo.toml` of a boundary crate.
+    /// A forbidden dependency was declared in a `Cargo.toml` of a boundary
+    /// crate. `dep` is the package that is depended on; `alias` is the key it
+    /// is declared under when that differs (a rename).
     ForbiddenDep {
         file: PathBuf,
         line: usize,
         dep: String,
+        alias: Option<String>,
     },
     /// A file with a forbidden extension sits under a boundary directory.
     ForbiddenFile { file: PathBuf, ext: String },
+    /// A path named in §3.3 or in the §3.2 edge list does not exist on disk.
+    MissingCrate { path: String },
+    /// A directory under `crates/` is named in neither the inside list (§3.3)
+    /// nor the edge list (§3.2).
+    UnlistedCrate { path: String },
 }
 
 impl std::fmt::Display for Finding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Finding::ForbiddenDep { file, line, dep } => {
-                write!(f, "{}:{line}: forbidden dependency `{dep}`", file.display())
+            Finding::ForbiddenDep {
+                file,
+                line,
+                dep,
+                alias,
+            } => {
+                write!(f, "{}:{line}: forbidden dependency `{dep}`", file.display())?;
+                if let Some(alias) = alias {
+                    write!(f, " (declared as `{alias}`, a rename)")?;
+                }
+                write!(f, " in a crate inside the boundary (G-BND-1, §3.2)")
             }
             Finding::ForbiddenFile { file, ext } => {
-                write!(f, "{}: forbidden file (.{ext})", file.display())
+                write!(
+                    f,
+                    "{}: forbidden file (.{ext}) under a crate inside the boundary (G-BND-1, §3.2)",
+                    file.display()
+                )
+            }
+            Finding::MissingCrate { path } => {
+                write!(
+                    f,
+                    "{path}: named in §3.3 or in the §3.2 edge list and missing on disk (G-BND-1, K-3)"
+                )
+            }
+            Finding::UnlistedCrate { path } => {
+                write!(
+                    f,
+                    "{path}: on disk under crates/ and named in neither the inside list (§3.3) nor the edge list (§3.2) (G-BND-1, K-3)"
+                )
             }
         }
     }
 }
 
-/// Run the scan over the default [`BOUNDARY_PATHS`].
-pub fn check_boundary(root: &Path) -> Result<Vec<Finding>, String> {
-    check_boundary_paths(root, BOUNDARY_PATHS)
+/// The boundary as the document states it. Paths are relative to the root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// Every crate or folder named in the §3.3 layout block (`crates/<name>`
+    /// and `native/rt`), in document order, including the edge crates.
+    pub listed: Vec<String>,
+    /// The crates §3.2 allows JSON in, under "Allowed at the edge".
+    pub edge: Vec<String>,
 }
 
-/// Run the scan over an explicit list of boundary-relative paths. Exposed so
-/// tests can run on a controlled fixture tree instead of the workspace.
+impl Layout {
+    /// The crates inside the boundary: listed in §3.3 and not at the edge.
+    pub fn inside(&self) -> Vec<String> {
+        self.listed
+            .iter()
+            .filter(|p| !self.edge.contains(p))
+            .cloned()
+            .collect()
+    }
+}
+
+/// The lines of the `### <number> ` section of `doc`, up to the next `##` or
+/// `###` heading.
+fn section<'a>(doc: &'a str, number: &str) -> Result<Vec<&'a str>, String> {
+    let head = format!("### {number} ");
+    let mut lines = doc.lines();
+    let mut found = false;
+    for line in lines.by_ref() {
+        if line.starts_with(&head) {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return Err(format!(
+            "§{number} heading (`{head}`) not found in ONE_MIND.md"
+        ));
+    }
+    let mut body = Vec::new();
+    for line in lines {
+        if line.starts_with("## ") || line.starts_with("### ") {
+            break;
+        }
+        body.push(line);
+    }
+    Ok(body)
+}
+
+/// Read the boundary from `ONE_MIND.md`: §3.3 for the crates, §3.2 for the
+/// edge. Fails, naming the section, when either yields nothing.
+pub fn read_layout(doc: &str) -> Result<Layout, String> {
+    let mut listed: Vec<String> = Vec::new();
+    let s33 = section(doc, "3.3")?;
+    let mut in_block = false;
+    let mut in_crates = false;
+    for line in &s33 {
+        if line.trim_start().starts_with("```") {
+            if in_block {
+                break;
+            }
+            in_block = true;
+            continue;
+        }
+        if !in_block {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let token = line.split_whitespace().next().unwrap_or("");
+        if token.is_empty() {
+            continue;
+        }
+        match indent {
+            2 => {
+                in_crates = token == "crates/";
+                if token == "native/rt/" {
+                    listed.push("native/rt".to_string());
+                }
+            }
+            4 if in_crates => listed.push(format!("crates/{}", token.trim_end_matches('/'))),
+            _ => {}
+        }
+    }
+    if !listed.iter().any(|p| p.starts_with("crates/")) {
+        return Err("§3.3 names no crate under `crates/` in its layout block".to_string());
+    }
+
+    let s32 = section(doc, "3.2")?;
+    let mut edge: Vec<String> = Vec::new();
+    let mut in_edge = false;
+    for line in &s32 {
+        if line.contains("Allowed at the edge") {
+            in_edge = true;
+            continue;
+        }
+        if line.contains("Outside the boundary entirely") {
+            break;
+        }
+        if !in_edge {
+            continue;
+        }
+        for (n, piece) in line.split('`').enumerate() {
+            if n % 2 == 1
+                && piece.starts_with("om-")
+                && !piece.contains(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            {
+                let path = format!("crates/{piece}");
+                if !edge.contains(&path) {
+                    edge.push(path);
+                }
+            }
+        }
+    }
+    if edge.is_empty() {
+        return Err("§3.2 names no edge crate under \"Allowed at the edge\"".to_string());
+    }
+    Ok(Layout { listed, edge })
+}
+
+/// Run the scan over the repository at `root`, reading `ONE_MIND.md` there.
+pub fn check_boundary(root: &Path) -> Result<Vec<Finding>, String> {
+    let doc_path = root.join("ONE_MIND.md");
+    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    check_boundary_with_doc(root, &doc)
+}
+
+/// Run the scan with an explicit document body. Exposed so tests can plant a
+/// controlled layout.
+pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
+    let layout = read_layout(doc)?;
+    let mut findings: Vec<Finding> = Vec::new();
+
+    for path in layout.listed.iter().chain(layout.edge.iter()) {
+        if !root.join(path).is_dir()
+            && !findings
+                .iter()
+                .any(|f| matches!(f, Finding::MissingCrate { path: p } if p == path))
+        {
+            findings.push(Finding::MissingCrate { path: path.clone() });
+        }
+    }
+
+    let crates = root.join("crates");
+    if crates.is_dir() {
+        let entries = fs::read_dir(&crates).map_err(|e| format!("{}: {e}", crates.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", crates.display()))?;
+            let ft = entry
+                .file_type()
+                .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if !ft.is_dir() || name == "target" || name.starts_with('.') {
+                continue;
+            }
+            let path = format!("crates/{name}");
+            if !layout.listed.contains(&path) && !layout.edge.contains(&path) {
+                findings.push(Finding::UnlistedCrate { path });
+            }
+        }
+    }
+
+    let inside = layout.inside();
+    let inside_refs: Vec<&str> = inside.iter().map(String::as_str).collect();
+    findings.extend(check_boundary_paths(root, &inside_refs)?);
+    findings.sort_by_key(key);
+    Ok(findings)
+}
+
+/// Scan an explicit list of root-relative paths as boundary crates: their
+/// `Cargo.toml` for forbidden dependencies and their files for forbidden
+/// extensions. A path that is not on disk is skipped here; the document
+/// check reports it.
 pub fn check_boundary_paths(root: &Path, paths: &[&str]) -> Result<Vec<Finding>, String> {
+    let renames = workspace_renames(&root.join("Cargo.toml"))?;
     let mut findings: Vec<Finding> = Vec::new();
     for rel in paths {
         let dir = root.join(rel);
         if !dir.exists() {
-            // A §3.2 member that is not written yet.
             continue;
         }
         let cargo = dir.join("Cargo.toml");
         if cargo.exists() {
-            scan_cargo_toml(&cargo, &mut findings)?;
+            scan_cargo_toml(root, &cargo, &renames, &mut findings)?;
         }
-        scan_crate_dir(&dir, &mut findings)?;
+        scan_crate_dir(root, &dir, &mut findings)?;
     }
     findings.sort_by_key(key);
     Ok(findings)
 }
 
 /// A total order on findings so the report is deterministic.
-fn key(f: &Finding) -> (PathBuf, usize, String) {
+fn key(f: &Finding) -> (u8, PathBuf, usize, String) {
     match f {
-        Finding::ForbiddenDep { file, line, dep } => (file.clone(), *line, dep.clone()),
-        Finding::ForbiddenFile { file, ext } => (file.clone(), 0, ext.clone()),
+        Finding::MissingCrate { path } => (0, PathBuf::from(path), 0, String::new()),
+        Finding::UnlistedCrate { path } => (1, PathBuf::from(path), 0, String::new()),
+        Finding::ForbiddenDep {
+            file, line, dep, ..
+        } => (2, file.clone(), *line, dep.clone()),
+        Finding::ForbiddenFile { file, ext } => (3, file.clone(), 0, ext.clone()),
     }
 }
 
-/// Parse a `Cargo.toml` just far enough to pick dependency table headers and
-/// the left-hand side of each assignment under one of them.
-fn scan_cargo_toml(path: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
-    let bytes = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut in_deps = false;
-    for (idx, raw) in bytes.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = strip_comment(raw).trim();
-        if line.is_empty() {
+// ---------------------------------------------------------------------------
+// A reader for the part of TOML that dependency declarations use.
+// ---------------------------------------------------------------------------
+
+/// One logical statement of a manifest: a table header or `key = value`,
+/// with a value that runs over several lines kept whole. `line` is the first
+/// physical line (1-based).
+struct Statement {
+    line: usize,
+    text: String,
+}
+
+/// Split a manifest into statements, removing comments and honouring strings
+/// (basic, literal, and the multi-line forms) and bracket depth.
+fn statements(src: &str) -> Vec<Statement> {
+    let mut out: Vec<Statement> = Vec::new();
+    let mut cur = String::new();
+    let mut start = 0usize;
+    let mut depth: i32 = 0;
+    // Some(quote char) while inside a multi-line string spanning lines.
+    let mut multi: Option<char> = None;
+    for (idx, raw) in src.lines().enumerate() {
+        let mut clean = String::new();
+        let chars: Vec<char> = raw.chars().collect();
+        let mut i = 0usize;
+        // A single-line string state, reset at each line end.
+        let mut single: Option<char> = None;
+        while i < chars.len() {
+            let c = chars[i];
+            if let Some(q) = multi {
+                clean.push(c);
+                if c == q && chars.get(i + 1) == Some(&q) && chars.get(i + 2) == Some(&q) {
+                    clean.push(q);
+                    clean.push(q);
+                    i += 3;
+                    multi = None;
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+            if let Some(q) = single {
+                clean.push(c);
+                if q == '"' && c == '\\' {
+                    if let Some(n) = chars.get(i + 1) {
+                        clean.push(*n);
+                        i += 2;
+                        continue;
+                    }
+                }
+                if c == q {
+                    single = None;
+                }
+                i += 1;
+                continue;
+            }
+            match c {
+                '#' => break,
+                '"' | '\'' => {
+                    if chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c) {
+                        clean.push(c);
+                        clean.push(c);
+                        clean.push(c);
+                        i += 3;
+                        multi = Some(c);
+                        continue;
+                    }
+                    single = Some(c);
+                    clean.push(c);
+                }
+                '[' | '{' => {
+                    depth += 1;
+                    clean.push(c);
+                }
+                ']' | '}' => {
+                    depth -= 1;
+                    clean.push(c);
+                }
+                _ => clean.push(c),
+            }
+            i += 1;
+        }
+        if cur.is_empty() {
+            if clean.trim().is_empty() {
+                continue;
+            }
+            start = idx + 1;
+        } else {
+            cur.push('\n');
+        }
+        cur.push_str(clean.trim_end());
+        if depth <= 0 && multi.is_none() {
+            out.push(Statement {
+                line: start,
+                text: cur.trim().to_string(),
+            });
+            cur.clear();
+            depth = 0;
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(Statement {
+            line: start,
+            text: cur.trim().to_string(),
+        });
+    }
+    out
+}
+
+/// Split `a.b."c.d".'e'` into `["a", "b", "c.d", "e"]`.
+fn split_dotted(s: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for c in s.chars() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '.' => {
+                    parts.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                _ => cur.push(c),
+            },
+        }
+    }
+    parts.push(cur.trim().to_string());
+    parts
+}
+
+/// Split `key = value` at the first `=` that is outside a quoted key.
+fn split_assignment(text: &str) -> Option<(&str, &str)> {
+    let mut quote: Option<char> = None;
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '=' => return Some((text[..i].trim(), text[i + 1..].trim())),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+/// `"abc"` or `'abc'` to `abc`; anything else is `None`.
+fn unquote(v: &str) -> Option<String> {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return Some(v[1..v.len() - 1].to_string());
+        }
+    }
+    None
+}
+
+/// The `package` of an inline table value `{ .. }`, read at its top level.
+fn inline_package(value: &str) -> Option<String> {
+    let v = value.trim();
+    let inner = v.strip_prefix('{')?.strip_suffix('}')?;
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut entry = String::new();
+    let mut entries: Vec<String> = Vec::new();
+    for c in inner.chars() {
+        match quote {
+            Some(q) => {
+                entry.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => {
+                    quote = Some(c);
+                    entry.push(c);
+                }
+                '[' | '{' => {
+                    depth += 1;
+                    entry.push(c);
+                }
+                ']' | '}' => {
+                    depth -= 1;
+                    entry.push(c);
+                }
+                ',' if depth == 0 => {
+                    entries.push(std::mem::take(&mut entry));
+                }
+                _ => entry.push(c),
+            },
+        }
+    }
+    entries.push(entry);
+    for e in entries {
+        if let Some((k, val)) = split_assignment(&e) {
+            if split_dotted(k) == ["package"] {
+                return unquote(val);
+            }
+        }
+    }
+    None
+}
+
+/// What one dependency key declares in one table.
+#[derive(Default)]
+struct Dep {
+    line: usize,
+    package: Option<String>,
+    workspace: bool,
+}
+
+const DEP_KINDS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+
+/// Where the statements after a header belong.
+enum Ctx {
+    /// Not a dependency table.
+    Other,
+    /// A `dependencies`-like table: each key is a dependency.
+    Deps,
+    /// A `[dependencies.<name>]` table: the keys describe one dependency.
+    DepTable(String),
+}
+
+fn context_of(header: &[String]) -> Ctx {
+    let Some(i) = header.iter().position(|s| DEP_KINDS.contains(&s.as_str())) else {
+        return Ctx::Other;
+    };
+    match header.len() - i {
+        1 => Ctx::Deps,
+        2 => Ctx::DepTable(header[i + 1].clone()),
+        _ => Ctx::Other,
+    }
+}
+
+/// The dependencies a manifest declares, as `(key, Dep)` in order of first
+/// appearance. `[workspace.dependencies]` of a root manifest reads the same way.
+fn declared_deps(src: &str) -> Vec<(String, Dep)> {
+    let mut deps: Vec<(String, Dep)> = Vec::new();
+    let mut ctx = Ctx::Other;
+    for st in statements(src) {
+        let text = st.text.as_str();
+        if text.starts_with('[') {
+            let inner = text.trim_start_matches('[').trim_end_matches(']');
+            ctx = if text.starts_with("[[") {
+                Ctx::Other
+            } else {
+                context_of(&split_dotted(inner))
+            };
+            if let Ctx::DepTable(name) = &ctx {
+                entry(&mut deps, name, st.line);
+            }
             continue;
         }
-        if let Some(header) = table_header(line) {
-            in_deps = header.ends_with("dependencies");
-            continue;
-        }
-        if !in_deps {
-            continue;
-        }
-        let Some(name) = left_of_eq(line) else {
+        let Some((lhs, value)) = split_assignment(text) else {
             continue;
         };
-        if FORBIDDEN_DEPS.contains(&name) {
+        let path = split_dotted(lhs);
+        match &ctx {
+            Ctx::Other => {}
+            Ctx::Deps => {
+                let name = path[0].clone();
+                let dep = entry(&mut deps, &name, st.line);
+                match path.len() {
+                    1 => dep.package = dep.package.take().or_else(|| inline_package(value)),
+                    2 if path[1] == "package" => dep.package = unquote(value),
+                    2 if path[1] == "workspace" => dep.workspace = value.trim() == "true",
+                    _ => {}
+                }
+                if path.len() == 1 && inline_has_workspace(value) {
+                    dep.workspace = true;
+                }
+            }
+            Ctx::DepTable(name) => {
+                let dep = entry(&mut deps, name, st.line);
+                match path.as_slice() {
+                    [k] if k == "package" => dep.package = unquote(value),
+                    [k] if k == "workspace" => dep.workspace = value.trim() == "true",
+                    _ => {}
+                }
+            }
+        }
+    }
+    deps
+}
+
+fn inline_has_workspace(value: &str) -> bool {
+    let v: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    v.contains("workspace=true")
+}
+
+/// The record for `name`, created at `line` on first sight.
+fn entry<'a>(deps: &'a mut Vec<(String, Dep)>, name: &str, line: usize) -> &'a mut Dep {
+    if let Some(i) = deps.iter().position(|(n, _)| n == name) {
+        return &mut deps[i].1;
+    }
+    deps.push((
+        name.to_string(),
+        Dep {
+            line,
+            ..Dep::default()
+        },
+    ));
+    let last = deps.len() - 1;
+    &mut deps[last].1
+}
+
+/// Renames declared in the root `[workspace.dependencies]`: key to package.
+fn workspace_renames(root_manifest: &Path) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    if !root_manifest.is_file() {
+        return Ok(map);
+    }
+    let src = fs::read_to_string(root_manifest)
+        .map_err(|e| format!("{}: {e}", root_manifest.display()))?;
+    for (name, dep) in declared_deps(&src) {
+        if let Some(pkg) = dep.package {
+            map.insert(name, pkg);
+        }
+    }
+    Ok(map)
+}
+
+/// `serde_json` and `serde-json` name the same package for this check.
+fn normal(name: &str) -> String {
+    name.replace('_', "-").to_lowercase()
+}
+
+fn is_forbidden(package: &str) -> bool {
+    FORBIDDEN_DEPS.iter().any(|f| normal(f) == normal(package))
+}
+
+fn scan_cargo_toml(
+    root: &Path,
+    path: &Path,
+    renames: &BTreeMap<String, String>,
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let src = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    for (name, dep) in declared_deps(&src) {
+        let package = match (&dep.package, dep.workspace) {
+            (Some(p), _) => p.clone(),
+            (None, true) => renames.get(&name).cloned().unwrap_or_else(|| name.clone()),
+            (None, false) => name.clone(),
+        };
+        if is_forbidden(&package) {
             out.push(Finding::ForbiddenDep {
-                file: path.to_path_buf(),
-                line: line_no,
-                dep: name.to_string(),
+                file: relative(root, path),
+                line: dep.line,
+                alias: (normal(&package) != normal(&name)).then(|| name.clone()),
+                dep: package,
             });
         }
     }
     Ok(())
 }
 
+/// `path` relative to `root`, for a report that reads the same on every machine.
+fn relative(root: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(root).unwrap_or(path).to_path_buf()
+}
+
 /// Walk `dir` and every subdirectory for files with a forbidden extension.
-fn scan_crate_dir(dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
+fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let entries = fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -164,67 +701,114 @@ fn scan_crate_dir(dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
                 None => continue,
             };
             if FORBIDDEN_EXTS.contains(&ext.as_str()) {
-                out.push(Finding::ForbiddenFile { file: path, ext });
+                out.push(Finding::ForbiddenFile {
+                    file: relative(root, &path),
+                    ext,
+                });
             }
         }
     }
     Ok(())
 }
 
-fn strip_comment(line: &str) -> &str {
-    match line.find('#') {
-        Some(idx) => &line[..idx],
-        None => line,
-    }
-}
-
-fn table_header(line: &str) -> Option<&str> {
-    let line = line.trim();
-    if let Some(rest) = line.strip_prefix('[') {
-        if let Some(inner) = rest.strip_suffix(']') {
-            return Some(inner);
-        }
-    }
-    None
-}
-
-fn left_of_eq(line: &str) -> Option<&str> {
-    let (lhs, _) = line.split_once('=')?;
-    let name = lhs.trim();
-    if name.is_empty() {
-        return None;
-    }
-    Some(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn table_header_matches_the_bracket_form() {
-        assert_eq!(table_header("[dependencies]"), Some("dependencies"));
-        assert_eq!(
-            table_header("[target.'cfg(unix)'.dependencies]"),
-            Some("target.'cfg(unix)'.dependencies")
-        );
-        assert_eq!(table_header("[package]"), Some("package"));
-        assert_eq!(table_header("something = 1"), None);
+    fn found(src: &str) -> Vec<(String, Option<String>, usize)> {
+        let mut v = Vec::new();
+        for (name, dep) in declared_deps(src) {
+            let pkg = match (&dep.package, dep.workspace) {
+                (Some(p), _) => p.clone(),
+                _ => name.clone(),
+            };
+            if is_forbidden(&pkg) {
+                v.push((pkg, (pkg_alias(&name, &dep)), dep.line));
+            }
+        }
+        v
+    }
+
+    fn pkg_alias(name: &str, dep: &Dep) -> Option<String> {
+        dep.package
+            .as_ref()
+            .filter(|p| normal(p) != normal(name))
+            .map(|_| name.to_string())
     }
 
     #[test]
-    fn left_of_eq_takes_the_name() {
-        assert_eq!(left_of_eq("serde_json = \"1\""), Some("serde_json"));
+    fn split_dotted_honours_quotes() {
         assert_eq!(
-            left_of_eq("serde_json = { version = \"1\" }"),
-            Some("serde_json")
+            split_dotted("target.'cfg(unix)'.dependencies"),
+            ["target", "cfg(unix)", "dependencies"]
         );
-        assert_eq!(left_of_eq("= 1"), None);
+        assert_eq!(
+            split_dotted("dependencies.\"a.b\""),
+            ["dependencies", "a.b"]
+        );
     }
 
     #[test]
-    fn strip_comment_cuts_at_hash() {
-        assert_eq!(strip_comment("foo = 1 # note"), "foo = 1 ");
-        assert_eq!(strip_comment("no hash here"), "no hash here");
+    fn comments_and_strings_are_not_dependencies() {
+        let src = "[package]\ndescription = \"no serde_json here\" # serde_json\n\n[dependencies]\n# serde_json = \"1\"\nserde = \"1\"\n\n[features]\njson = []\n\n[package.metadata]\nserde_json = 1\n";
+        assert!(found(src).is_empty(), "{:?}", found(src));
+    }
+
+    #[test]
+    fn a_multi_line_inline_table_keeps_its_package() {
+        let src = "[dependencies]\njs = {\n  version = \"1\",\n  package = \"serde_json\",\n}\n";
+        assert_eq!(
+            found(src),
+            vec![("serde_json".to_string(), Some("js".to_string()), 2)]
+        );
+    }
+
+    #[test]
+    fn package_in_a_dependency_table_is_a_rename() {
+        let src = "[dependencies.js]\nversion = \"1\"\npackage = \"pyo3\"\n";
+        assert_eq!(
+            found(src),
+            vec![("pyo3".to_string(), Some("js".to_string()), 1)]
+        );
+    }
+
+    #[test]
+    fn a_key_renamed_away_from_a_forbidden_name_is_not_that_package() {
+        let src = "[dependencies]\njson = { package = \"serde\", version = \"1\" }\n";
+        assert!(found(src).is_empty());
+    }
+
+    #[test]
+    fn hyphen_and_underscore_are_the_same_package() {
+        assert!(is_forbidden("simd_json"));
+        assert!(is_forbidden("serde-json"));
+        assert!(!is_forbidden("serde"));
+    }
+
+    #[test]
+    fn a_layout_is_read_from_the_document() {
+        let doc = "### 3.2 The model boundary\n\nAllowed at the edge, decoded once:\n\n- JSON in `om-server`.\n- `config.json` in `om-discover`.\n\nOutside the boundary entirely: `om-bench`.\n\n### 3.3 Repository layout\n\n```text\nRepo/\n  crates/\n    om-ir                typed IR\n    om-server            edge\n    om-discover          edge\n  native/rt/             engine\n  schema/                FlatBuffers\n```\n";
+        let layout = read_layout(doc).unwrap();
+        assert_eq!(
+            layout.listed,
+            [
+                "crates/om-ir",
+                "crates/om-server",
+                "crates/om-discover",
+                "native/rt"
+            ]
+        );
+        assert_eq!(layout.edge, ["crates/om-server", "crates/om-discover"]);
+        assert_eq!(layout.inside(), ["crates/om-ir", "native/rt"]);
+    }
+
+    #[test]
+    fn a_document_with_no_edge_or_no_crates_is_refused_by_section() {
+        let no_edge = "### 3.2 The model boundary\n\nNothing here.\n\n### 3.3 Repository layout\n\n```text\nRepo/\n  crates/\n    om-ir  typed\n```\n";
+        assert!(read_layout(no_edge).unwrap_err().contains("§3.2"));
+        let no_crates =
+            "### 3.2 x\n\nAllowed at the edge: `om-server`.\n\n### 3.3 y\n\n```text\nRepo/\n```\n";
+        assert!(read_layout(no_crates).unwrap_err().contains("§3.3"));
+        assert!(read_layout("no sections").unwrap_err().contains("§3.3"));
     }
 }

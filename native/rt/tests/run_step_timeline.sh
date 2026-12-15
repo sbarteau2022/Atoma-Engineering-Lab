@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+# Provenance: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 #
 # Builds probe_step_timeline optimized (no sanitizers) and runs it over a
 # range of context sizes. Output goes to

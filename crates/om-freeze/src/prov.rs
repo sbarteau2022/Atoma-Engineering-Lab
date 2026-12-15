@@ -1,37 +1,59 @@
-//! `check prov syn`: gates G-PROV and G-SYN (packet H-3, ONE_MIND.md §8.4.5).
+//! `check prov syn`: gates G-PROV and G-SYN (packets H-3 and K-6, ONE_MIND.md
+//! §8.4.5, §8.4.6).
 //!
-//! G-PROV (§5.1 narrowed by the packet): every source file under `crates/`
-//! and `native/` carries a `Provenance` line in its head comment.
+//! G-PROV: every source file under `crates/`, `native/` and `scripts/`
+//! carries a `Provenance` line in its head comment. Every source kind is
+//! read: `.rs`, `.cpp`, `.cc`, `.c`, `.h`, `.hpp`, `.mm`, `.metal`, `.cu`,
+//! `.sh` and `.py`. A path is never skipped because it is named `tests`; a
+//! test file is a source file.
 //!
-//! G-SYN (§5.1): no feature, module or test is named or tagged with one of
-//! the forbidden words in a shipped path. The word list is read from the
-//! G-SYN row of §5.1; the checker does not restate it.
+//! G-SYN: no source file holds a forbidden word in code. A word counts as a
+//! whole identifier and as a part of one (`MockEngine`, `fake_clock`,
+//! `stub_`), compared without case, in every source kind, in `tests/`
+//! directories and `#[cfg(test)]` modules too. Comments and Python
+//! docstrings name nothing and are not read. The only file allowed to hold
+//! the words is the checker's own word list file, [`WORD_LIST_FILE`]; this
+//! document (ONE_MIND.md) is markdown and is not a source kind. The words
+//! are read from the document: the G-SYN row of §5.1, and `fake`, which §0.4
+//! rules 1 and 4 forbid (the G-SYN row does not list it, and K-6 names
+//! `fake_clock` as a case that must be caught).
 //!
-//! Provenance: §5.1 lists the gates and names G-SYN's words. §4.6 is the
-//! intake record that a ported file's Provenance line is supposed to cite;
-//! the checker here only verifies presence of the word `Provenance` in the
-//! head comment, not the citation (that belongs with the record audit,
-//! which the packet does not include). The scan skips `tests/`, `.git/`,
-//! `target/` subdirectories and files that are part of a `#[cfg(test)]`
-//! module (detected by the attribute above a `mod` declaration at file
-//! scope). This module trains nothing and measures no quality.
+//! `sandbox/` holds unchanged source copies that carry no header of ours and
+//! `evidence/` holds receipts; neither is scanned. Both rules are about code
+//! this repository writes.
+//!
+//! Provenance: written in this repository (packets H-3 and K-6). §5.1 lists
+//! the gates and G-SYN's words; §0.4 names the fakes; §3.3 requires a
+//! Provenance line on every code file. This checker only looks for the word
+//! `Provenance` in the head comment, not at the citation (the record audit
+//! owns that).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Source roots to walk. From §3.3: `crates/<each>/src` and `native/rt`.
-pub const SCAN_ROOTS: &[&str] = &["crates", "native"];
+/// Source roots to walk: the homes of code this repository writes.
+pub const SCAN_ROOTS: &[&str] = &["crates", "native", "scripts"];
+
+/// File extensions read as source.
+pub const SOURCE_EXTS: &[&str] = &[
+    "rs", "cpp", "cc", "c", "h", "hpp", "mm", "metal", "cu", "sh", "py",
+];
+
+/// The one file allowed to hold the forbidden words: the checker's own.
+pub const WORD_LIST_FILE: &str = "crates/om-freeze/src/prov.rs";
 
 /// A reason the gate fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
     /// The file has no `Provenance` line in its head comment.
     MissingProvenance { file: PathBuf },
-    /// A forbidden G-SYN word appeared outside `#[cfg(test)]` and `tests/`.
+    /// A forbidden word appears in code; `ident` is the identifier or token
+    /// that holds it.
     ForbiddenWord {
         file: PathBuf,
         line: usize,
         word: String,
+        ident: String,
     },
 }
 
@@ -41,18 +63,46 @@ impl std::fmt::Display for Finding {
             Finding::MissingProvenance { file } => {
                 write!(
                     f,
-                    "{}: head comment is missing `Provenance`",
+                    "{}: head comment has no `Provenance` line (G-PROV, §3.3)",
                     file.display()
                 )
             }
-            Finding::ForbiddenWord { file, line, word } => {
-                write!(f, "{}:{line}: forbidden word `{word}`", file.display())
+            Finding::ForbiddenWord {
+                file,
+                line,
+                word,
+                ident,
+            } => {
+                write!(
+                    f,
+                    "{}:{line}: forbidden word `{word}` in `{ident}` (G-SYN, §5.1)",
+                    file.display()
+                )
             }
         }
     }
 }
 
-/// Read the forbidden-word list from the G-SYN row of §5.1.
+/// The text of the section whose heading starts with `heading`, to the next
+/// heading of the same or a higher level.
+fn section_text(doc: &str, heading: &str) -> Option<String> {
+    let level = heading.chars().take_while(|c| *c == '#').count();
+    let mut lines = doc.lines();
+    lines.by_ref().find(|l| l.starts_with(heading))?;
+    let mut out = String::new();
+    for line in lines {
+        let l = line.chars().take_while(|c| *c == '#').count();
+        if l > 0 && l <= level && line[l..].starts_with(' ') {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Read the forbidden-word list from the document: the G-SYN row of §5.1,
+/// and `fake` when §0.4 names it.
 ///
 /// The row's prose is `… named or tagged <w1>, <w2>, … or <wn> in a shipped
 /// path …`; the words between `tagged ` and ` in a shipped path` are
@@ -91,6 +141,14 @@ pub fn read_forbidden_words(doc: &str) -> Result<Vec<String>, String> {
     if words.is_empty() {
         return Err("G-SYN row has no words between the anchors".into());
     }
+    let s04 = section_text(doc, "### 0.4 ").ok_or("§0.4 (`### 0.4 `) not found")?;
+    let names_fake = s04
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "fake");
+    if names_fake && !words.iter().any(|w| w == "fake") {
+        words.push("fake".to_string());
+    }
     Ok(words)
 }
 
@@ -117,7 +175,7 @@ pub fn check_prov_syn_with(
         if !dir.exists() {
             continue;
         }
-        scan_dir(&dir, forbidden_words, &mut findings)?;
+        scan_dir(root, &dir, forbidden_words, &mut findings)?;
     }
     findings.sort_by_key(key);
     Ok(findings)
@@ -126,11 +184,13 @@ pub fn check_prov_syn_with(
 fn key(f: &Finding) -> (PathBuf, usize, String) {
     match f {
         Finding::MissingProvenance { file } => (file.clone(), 0, String::new()),
-        Finding::ForbiddenWord { file, line, word } => (file.clone(), *line, word.clone()),
+        Finding::ForbiddenWord {
+            file, line, word, ..
+        } => (file.clone(), *line, word.clone()),
     }
 }
 
-fn scan_dir(dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), String> {
+fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), String> {
     let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let entries = fs::read_dir(&d).map_err(|e| format!("read_dir {}: {e}", d.display()))?;
@@ -145,10 +205,8 @@ fn scan_dir(dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), St
                 continue;
             };
             if ft.is_dir() {
-                // The G-PROV packet text says "every source file under
-                // `crates/` and `native/` carries a Provenance line". Tests
-                // are source files too; `tests/` is scanned. Build output
-                // and VCS metadata are not.
+                // Build output and VCS metadata are not source. No other
+                // directory is skipped, `tests` included.
                 if name == "target" || name == ".git" {
                     continue;
                 }
@@ -158,158 +216,227 @@ fn scan_dir(dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), St
             if !ft.is_file() {
                 continue;
             }
-            if path.extension().and_then(|s| s.to_str()) != Some("rs") {
+            let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !SOURCE_EXTS.contains(&ext) {
                 continue;
             }
-            scan_rs_file(&path, words, out)?;
+            scan_file(root, &path, ext, words, out)?;
         }
     }
     Ok(())
 }
 
-fn scan_rs_file(path: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    // Is this file itself under a `tests/` directory inside a crate? Those
-    // files hold refusal assertions and planted-fault fixtures; §5.1's
-    // G-SYN exempts them ("outside tests' refusal assertions" in the
-    // packet text), and §5.1's G-PROV is about shipped code too.
-    if is_under_tests_dir(path) {
+/// How a source kind writes comments.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Style {
+    /// `//` and `/* */`.
+    Slash,
+    /// `#`, and for Python `"""` and `'''` docstrings.
+    Hash,
+}
+
+fn style_of(ext: &str) -> Style {
+    if matches!(ext, "sh" | "py") {
+        Style::Hash
+    } else {
+        Style::Slash
+    }
+}
+
+fn scan_file(
+    root: &Path,
+    path: &Path,
+    ext: &str,
+    words: &[&str],
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    let style = style_of(ext);
+    let python = ext == "py";
+    if !has_provenance_header(&text, style, python) {
+        out.push(Finding::MissingProvenance { file: rel.clone() });
+    }
+    if rel == Path::new(WORD_LIST_FILE) {
         return Ok(());
     }
-    if !has_provenance_header(&text) {
-        out.push(Finding::MissingProvenance {
-            file: path.to_path_buf(),
-        });
+    for (idx, code) in code_lines(&text, style, python).iter().enumerate() {
+        let lower = code.to_ascii_lowercase();
+        for w in words {
+            let w = w.to_ascii_lowercase();
+            if let Some(at) = lower.find(&w) {
+                out.push(Finding::ForbiddenWord {
+                    file: rel.clone(),
+                    line: idx + 1,
+                    word: w.clone(),
+                    ident: token_around(code, at, w.len()),
+                });
+            }
+        }
     }
-    scan_body_for_syn(path, &text, words, out);
     Ok(())
 }
 
-fn is_under_tests_dir(path: &Path) -> bool {
-    path.components()
-        .any(|c| c.as_os_str().to_str() == Some("tests"))
+/// The identifier-like run of characters around `code[at..at + len]`.
+fn token_around(code: &str, at: usize, len: usize) -> String {
+    let is_id = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
+    let start = code[..at]
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_id(*c))
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = code[at + len..]
+        .char_indices()
+        .find(|(_, c)| !is_id(*c))
+        .map_or(code.len(), |(i, _)| at + len + i);
+    code[start..end].to_string()
 }
 
-/// A Provenance line is a `//!` or `//` line that contains the exact word
-/// `Provenance`, taken from the file's head comment block. The block ends
-/// at the first non-comment line.
-fn has_provenance_header(text: &str) -> bool {
+/// A Provenance line is a comment line that contains the exact word
+/// `Provenance`, taken from the file's head comment. The head comment is the
+/// run of comment lines (and for C-like kinds a leading block comment, for
+/// Python a leading docstring) at the top; blank lines and a `#!` line do not
+/// end it. It ends at the first line of code.
+fn has_provenance_header(text: &str, style: Style, python: bool) -> bool {
+    let mut in_block: Option<&str> = None;
     for raw in text.lines() {
         let line = raw.trim_start();
-        if line.starts_with("//!") || line.starts_with("///") || line.starts_with("//") {
+        if let Some(close) = in_block {
             if line.contains("Provenance") {
                 return true;
+            }
+            if line.contains(close) {
+                in_block = None;
             }
             continue;
         }
         if line.is_empty() {
             continue;
         }
+        match style {
+            Style::Slash => {
+                if line.starts_with("//") {
+                    if line.contains("Provenance") {
+                        return true;
+                    }
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("/*") {
+                    if line.contains("Provenance") {
+                        return true;
+                    }
+                    if !rest.contains("*/") {
+                        in_block = Some("*/");
+                    }
+                    continue;
+                }
+            }
+            Style::Hash => {
+                if line.starts_with('#') {
+                    if line.contains("Provenance") {
+                        return true;
+                    }
+                    continue;
+                }
+                if python {
+                    if let Some(q) = DOCSTRING_QUOTES.iter().find(|q| line.starts_with(**q)) {
+                        if line.contains("Provenance") {
+                            return true;
+                        }
+                        if !line[3..].contains(q) {
+                            in_block = Some(q);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
         break;
     }
     false
 }
 
-/// Walk the body of a file and flag a forbidden word by whole-word match
-/// outside `#[cfg(test)]` modules. The test-mod tracker is a brace counter:
-/// when a line that is or precedes `mod <name>` carries `#[cfg(test)]`, the
-/// next `{` opens a test region; the region ends at the matching `}`.
-fn scan_body_for_syn(path: &Path, text: &str, words: &[&str], out: &mut Vec<Finding>) {
-    let mut test_depth: u32 = 0;
-    let mut pending_test_mod = false;
-    for (idx, raw) in text.lines().enumerate() {
-        let line = raw.trim_start();
-        let line_no = idx + 1;
+const DOCSTRING_QUOTES: [&str; 2] = ["\"\"\"", "'''"];
 
-        // Track test-mod entry: #[cfg(test)] above a mod/fn, then a `{`.
-        if line.contains("#[cfg(test)]") {
-            pending_test_mod = true;
-        }
-        if pending_test_mod {
-            if let Some(open_pos) = find_opening_brace(raw) {
-                test_depth += 1;
-                pending_test_mod = false;
-                // Fall through: if a forbidden word also appears on the same
-                // line after the brace, flag it; before, it is still in the
-                // outer scope. For simplicity we skip same-line matching on
-                // the opening brace line.
-                let _ = open_pos;
+/// The lines of `text` with comments (and Python docstrings) blanked out, so
+/// a word is looked for only where code names something. Line numbers are
+/// kept: the result has one entry per line.
+fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_block: Option<&str> = None;
+    for raw in text.lines() {
+        let chars: Vec<char> = raw.chars().collect();
+        let mut code = String::new();
+        let mut i = 0usize;
+        let mut quote: Option<char> = None;
+        while i < chars.len() {
+            let c = chars[i];
+            if let Some(close) = in_block {
+                let cl: Vec<char> = close.chars().collect();
+                if chars[i..].starts_with(&cl) {
+                    i += cl.len();
+                    in_block = None;
+                } else {
+                    i += 1;
+                }
                 continue;
             }
-            // Attribute on its own; wait for the opener.
-            continue;
-        }
-
-        if test_depth > 0 {
-            // Track nested braces inside a test module.
-            for b in raw.chars() {
-                match b {
-                    '{' => test_depth += 1,
-                    '}' => {
-                        test_depth -= 1;
-                        if test_depth == 0 {
-                            break;
+            if let Some(q) = quote {
+                code.push(c);
+                if c == '\\' {
+                    if let Some(n) = chars.get(i + 1) {
+                        code.push(*n);
+                        i += 2;
+                        continue;
+                    }
+                }
+                if c == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            match style {
+                Style::Slash => {
+                    if c == '/' && chars.get(i + 1) == Some(&'/') {
+                        break;
+                    }
+                    if c == '/' && chars.get(i + 1) == Some(&'*') {
+                        in_block = Some("*/");
+                        i += 2;
+                        continue;
+                    }
+                    if c == '"' {
+                        quote = Some('"');
+                    }
+                }
+                Style::Hash => {
+                    if c == '#' {
+                        break;
+                    }
+                    if python && (c == '"' || c == '\'') {
+                        let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
+                        if triple {
+                            in_block = DOCSTRING_QUOTES.iter().find(|q| q.starts_with(c)).copied();
+                            i += 3;
+                            continue;
                         }
                     }
-                    _ => {}
+                    if c == '"' || c == '\'' {
+                        quote = Some(c);
+                    }
                 }
             }
-            continue;
+            code.push(c);
+            i += 1;
         }
-
-        // G-SYN is about naming ("feature, module or test named or tagged").
-        // A line that is wholly a line comment does not name anything in
-        // the source; skip it. Block comments are rare and conservatively
-        // treated as code.
-        if is_line_comment_only(raw) {
-            continue;
-        }
-        for w in words {
-            if contains_whole_word(line, w) {
-                out.push(Finding::ForbiddenWord {
-                    file: path.to_path_buf(),
-                    line: line_no,
-                    word: (*w).to_string(),
-                });
-            }
-        }
+        out.push(code);
     }
-}
-
-fn find_opening_brace(raw: &str) -> Option<usize> {
-    raw.find('{')
-}
-
-/// `true` iff the line, trimmed of leading whitespace, starts with `//`
-/// (any form: `//`, `///`, `//!`).
-fn is_line_comment_only(raw: &str) -> bool {
-    raw.trim_start().starts_with("//")
-}
-
-/// Whole-word (ASCII) substring match, case-insensitive. A match's neighbours
-/// must be non-alphanumeric / non-underscore.
-fn contains_whole_word(haystack: &str, needle: &str) -> bool {
-    let haystack_lc = haystack.to_lowercase();
-    let needle_lc = needle.to_lowercase();
-    let n = needle_lc.len();
-    let bytes = haystack_lc.as_bytes();
-    let needle_bytes = needle_lc.as_bytes();
-    let mut i = 0;
-    while i + n <= bytes.len() {
-        if &bytes[i..i + n] == needle_bytes {
-            let before_ok = i == 0 || !is_word_byte(bytes[i - 1]);
-            let after_ok = i + n == bytes.len() || !is_word_byte(bytes[i + n]);
-            if before_ok && after_ok {
-                return true;
-            }
-        }
-        i += 1;
-    }
-    false
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    out
 }
 
 #[cfg(test)]
@@ -317,20 +444,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whole_word_match_requires_word_boundaries() {
-        assert!(contains_whole_word("let mock = 1;", "mock"));
-        assert!(!contains_whole_word("mockingbird", "mock"));
-        assert!(!contains_whole_word("unmocked", "mock"));
-        assert!(contains_whole_word("a MOCK thing", "mock"));
-    }
-
-    #[test]
-    fn read_forbidden_words_pulls_from_the_g_syn_row() {
+    fn read_forbidden_words_pulls_from_the_g_syn_row_and_section_0_4() {
         let doc = "\
+### 0.4 What it means
+
+1. No stubs, mocks or fake executors in any shipped path.
+
+## 5. Gates
+
 | G-SYN | No feature, module or test named or tagged synthetic, mock, stub or scaffold in a shipped path; reference oracles are registered by name | T-M1 |
 ";
         let words = read_forbidden_words(doc).expect("words");
-        assert_eq!(words, vec!["synthetic", "mock", "stub", "scaffold"]);
+        assert_eq!(words, vec!["synthetic", "mock", "stub", "scaffold", "fake"]);
     }
 
     #[test]
@@ -340,16 +465,55 @@ mod tests {
     }
 
     #[test]
+    fn a_word_is_found_inside_an_identifier() {
+        let code = code_lines(
+            "struct MockEngine;\nlet fake_clock = stub_();\n",
+            Style::Slash,
+            false,
+        );
+        assert!(code[0].to_ascii_lowercase().contains("mock"));
+        assert_eq!(token_around(&code[0], 7, 4), "MockEngine");
+        assert_eq!(token_around(&code[1], 4, 4), "fake_clock");
+    }
+
+    #[test]
+    fn comments_and_docstrings_are_not_code() {
+        let rs = code_lines(
+            "let a = 1; // mock\n/* stub\n still */ let b = 2;\n",
+            Style::Slash,
+            false,
+        );
+        assert_eq!(rs[0].trim(), "let a = 1;");
+        assert_eq!(rs[1].trim(), "");
+        assert_eq!(rs[2].trim(), "let b = 2;");
+        let py = code_lines(
+            "x = 1  # mock\n\"\"\"doc stub\nmore\"\"\"\ny = 2\n",
+            Style::Hash,
+            true,
+        );
+        assert_eq!(py[0].trim(), "x = 1");
+        assert_eq!(py[1].trim(), "");
+        assert_eq!(py[3].trim(), "y = 2");
+        // A comment marker inside a string is not a comment.
+        let s = code_lines("let u = \"http://x\";\n", Style::Slash, false);
+        assert!(s[0].contains("http://x"));
+    }
+
+    #[test]
     fn has_provenance_header_requires_the_word_in_a_head_comment() {
-        assert!(has_provenance_header(
-            "//! Provenance: ours.\n\npub fn f() {}\n"
+        let rs = |t: &str| has_provenance_header(t, Style::Slash, false);
+        assert!(rs("//! Provenance: ours.\n\npub fn f() {}\n"));
+        assert!(rs("//! hi\n//! Provenance: …\n"));
+        assert!(!rs("//! no head cite\n\npub fn f() {}\n"));
+        assert!(!rs("pub fn f() {}\n\n//! Provenance after code\n"));
+        assert!(rs("/* header\n   Provenance: ours */\nint f();\n"));
+        let sh = |t: &str| has_provenance_header(t, Style::Hash, false);
+        assert!(sh("#!/bin/sh\n# Provenance: ours\ntrue\n"));
+        assert!(!sh("#!/bin/sh\ntrue\n# Provenance: late\n"));
+        let py = |t: &str| has_provenance_header(t, Style::Hash, true);
+        assert!(py(
+            "#!/usr/bin/env python3\n\"\"\"Doc.\n\nProvenance: ours.\n\"\"\"\nimport os\n"
         ));
-        assert!(has_provenance_header("//! hi\n//! Provenance: …\n"));
-        assert!(!has_provenance_header(
-            "//! no head cite\n\npub fn f() {}\n"
-        ));
-        assert!(!has_provenance_header(
-            "pub fn f() {}\n\n//! Provenance after code\n"
-        ));
+        assert!(!py("import os\n# Provenance: late\n"));
     }
 }
