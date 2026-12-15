@@ -45,7 +45,10 @@ pub mod rule;
 pub mod speculation;
 pub mod tokenizer;
 
-pub use registry::{KernelClass, KernelSet, KernelSetId, SubstrateClass, REGISTRY};
+pub use registry::{
+    cert_key, ArchReceipt, KernelClass, KernelSet, KernelSetId, SubstrateClass, ARCH_RECEIPTS,
+    REGISTRY,
+};
 pub use resolve::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,
     Activation, Completion, KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan,

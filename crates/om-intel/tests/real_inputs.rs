@@ -221,13 +221,15 @@ fn the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled() {
     // Every rule of the table shows up on some value, except the two
     // tokenizer rules: they are resolved from a checkpoint's vocabulary by
     // `tokenizer_plan`, not from the model description this plan is built on,
-    // and must not appear here.
+    // and must not appear here. AI-S2 (packet SV-1) keys parity receipts by
+    // (backend, arch id) and is read by `cert_key`; no plan value comes from
+    // it until selection moves from AI-S1 onto it, so it is exempt too.
     let values = a.values();
     for rule in RuleId::ALL {
-        let from_vocabulary = matches!(rule, RuleId::X1 | RuleId::X2);
+        let exempt = matches!(rule, RuleId::X1 | RuleId::X2 | RuleId::S2);
         assert_eq!(
             values.iter().any(|v| v.rule == *rule),
-            !from_vocabulary,
+            !exempt,
             "{rule}: value present in the plan"
         );
     }

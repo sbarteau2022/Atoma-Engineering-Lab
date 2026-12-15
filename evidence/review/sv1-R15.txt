@@ -1,0 +1,54 @@
+REVIEW (R15): packet SV-1, the accelerator architecture record and the (backend, arch id)
+certification key (rule AI-S2). Record IR-A-SRVF-01, ONE_MIND.md §3.4.4, §8.4.9.
+Reviewer: the engine thread. Author: the frontier server audit thread (branch
+submit/sv1-device-arch, commit 0f0856c, from main 62546b9). The reviewer's changes are in a
+separate certifier commit on top of the author's.
+
+2026-12-15  ACCEPTED with three certifier fixes
+
+What it is: an additive C ABI record rt_accel_arch (216 bytes) and rt_accel_arch_describe,
+beside rt_accel, which is unchanged; RT_ABI_VERSION stays 3. On macOS the arch id is
+MTLDevice.architecture.name read behind respondsToSelector:, six GPU families are asked by raw
+value, and three probe kernels are compiled into pipelines (simdgroup matrix; bf16 at MSL 3.1;
+Metal 4 tensor ops at MSL 4.0). On Linux the call is RT_UNSUPPORTED, hole H-ACCEL-01. Rust:
+om-ir ArchId / AcceleratorArch / CertKey; om-engine-sys describe_accelerator_arch; om-intel
+rule AI-S2, cert_key, ARCH_RECEIPTS, KernelSet::arch_receipt; om-server intel prints it.
+Selection (AI-K1) still reads AI-S1.
+
+Checked by the reviewer (linux x86_64):
+- Read every changed file. The .mm is built with -fobjc-arc (crates/om-engine-sys/build.rs:148),
+  so the alloc/init and +1 returns do not leak. No @available. A probe whose precondition fails
+  is recorded as not probed, not absent; a failed probe keeps the compiler's first message.
+- The new struct joins abi::verify_layout (217 entries); header and Rust mirror both pin 216.
+- cargo test -p om-ir -p om-engine-sys -p om-intel -p om-server: 374 passed, 0 failed, before
+  and after the fixes. native/rt/tests/run_tests.sh: all CPU suites pass, test_substrate
+  included (Linux branch).
+
+Findings, fixed by the certifier:
+F1  The oracle key dropped the operating system. ArchId::cpu(arch) gave cpu:<isa>, and R-003
+    (read on macOS arm64, Apple clang) was re-keyed cpu:arm64, so it would certify Linux arm64.
+    The reference oracle computes in float32 and its traces differ by platform (R-001 trace
+    a19f087d..., R-003 trace 56524f20...), so a receipt does not travel across operating
+    systems. AI-S1 keyed by (os, arch); AI-S2 must be no weaker for the oracle. Fixed:
+    ArchId::cpu(os, arch) is cpu:<os>-<isa>; receipts are cpu:linux-x86_64 R-001 and
+    cpu:macos-arm64 R-003; ArchId::new refuses a cpu: prefix, so a device-reported string can
+    never claim the oracle's receipts.
+F2  A planted mutant survived. Receipt lookup changed to compare id lengths only
+    (`r.arch_id.len() == key.arch_id.as_str().len()`): all four submitted arch_key tests
+    passed, because the only refused key (cpu:riscv64) had a length no receipt had. Fixed:
+    tests now refuse cpu:linux-arm64 and cpu:macos-x86_64, each the same length as a certified
+    key. The mutant now fails 2 of 4.
+F3  The Rust reader accepted malformed records silently: kind 0 (no device) with masks or text
+    filled returned Ok(None), and an unknown bit in `known` was ignored. Both are now refused
+    with the values. Tests added, including a device reporting "cpu:macos-arm64".
+Second mutant (ArchId::new's cpu: refusal weakened to "cpu:zzz"): caught by
+an_arch_id_is_validated_and_the_cpu_key_is_named_by_isa.
+
+Not established (owed on the M1, unchanged by this review):
+- rt_accel_metal.mm has never been compiled. The M1 owes native/rt/tests/run_tests.sh
+  (test_substrate), cargo test -p om-engine-sys and `om-server intel`, whose output records the
+  arch id, families and probes of the owner's M1.
+- Device keys are per architecture string, not per macOS or Metal compiler version. That is the
+  frontier practice (MLX, MAX, llama.cpp); whether a device receipt survives an OS update is a
+  question for the first MLX-set receipt, not a claim made here.
+- Moving selection (AI-K1) from AI-S1 onto AI-S2 is owed with SV-8.

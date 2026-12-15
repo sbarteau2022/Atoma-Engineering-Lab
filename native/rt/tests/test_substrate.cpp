@@ -82,4 +82,50 @@ RT_TEST(accelerator_null_out_is_refused) {
     CHECK(std::strcmp(err.message, "rt_accel_describe: out is NULL") == 0);
 }
 
+// SV-1: the architecture record. On macOS the masks must be consistent (what
+// was answered or passed is a subset of what was asked or probed), a feature
+// probe runs only when its family answered yes, and the values are printed so
+// the M1 run leaves them in the log. Elsewhere the call names the hole.
+RT_TEST(accelerator_arch_is_reported_or_named_as_unprobed) {
+    rt_accel_arch a{};
+    rt_error err{};
+    const int32_t status = rt_accel_arch_describe(&a, &err);
+#if defined(__APPLE__)
+    CHECK(status == RT_OK);
+    CHECK(err.status == RT_OK);
+    std::printf("  accel_arch kind=%u known=%u arch_id=\"%s\" families_asked=%u families=%u features_probed=%u "
+                "features=%u note=\"%s\"\n",
+                a.kind, a.known, a.arch_id, a.families_asked, a.families, a.features_probed, a.features, a.note);
+    CHECK(a.kind == RT_ACCEL_NONE || a.kind == RT_ACCEL_METAL);
+    CHECK(std::memchr(a.arch_id, '\0', sizeof(a.arch_id)) != nullptr);
+    CHECK(std::memchr(a.note, '\0', sizeof(a.note)) != nullptr);
+    CHECK((a.families & ~a.families_asked) == 0);
+    CHECK((a.features & ~a.features_probed) == 0);
+    if (!(a.known & RT_ACCEL_ARCH_KNOWN_ID)) CHECK(a.arch_id[0] == '\0');
+    if (a.known & RT_ACCEL_ARCH_KNOWN_ID) CHECK(a.arch_id[0] != '\0');
+    if (a.features_probed & RT_ACCEL_FEATURE_SIMDGROUP_MATRIX) CHECK(a.families & RT_GPU_FAMILY_APPLE7);
+    if (a.features_probed & RT_ACCEL_FEATURE_TENSOR_OPS) CHECK(a.families & RT_GPU_FAMILY_METAL4);
+    // A note exists exactly when some probe that ran failed.
+    CHECK((a.note[0] != '\0') == (a.features != a.features_probed));
+    if (a.kind == RT_ACCEL_NONE) CHECK(a.known == 0 && a.families_asked == 0 && a.features_probed == 0);
+#if defined(__aarch64__)
+    // Every Apple Silicon Mac is Apple7 or later.
+    if (a.kind == RT_ACCEL_METAL) CHECK(a.families & RT_GPU_FAMILY_APPLE7);
+#endif
+#else
+    CHECK(status == RT_UNSUPPORTED);
+    CHECK(std::strcmp(err.message,
+                      "rt_accel_arch_describe: no accelerator architecture probe for this platform "
+                      "(built: macOS Metal)") == 0);
+    CHECK(a.kind == RT_ACCEL_NONE && a.known == 0 && a.families_asked == 0 && a.features_probed == 0);
+    CHECK(a.arch_id[0] == '\0');
+#endif
+}
+
+RT_TEST(accelerator_arch_null_out_is_refused) {
+    rt_error err{};
+    CHECK(rt_accel_arch_describe(nullptr, &err) == RT_INVALID_ARGUMENT);
+    CHECK(std::strcmp(err.message, "rt_accel_arch_describe: out is NULL") == 0);
+}
+
 int main() { return rt_test::run_all(); }

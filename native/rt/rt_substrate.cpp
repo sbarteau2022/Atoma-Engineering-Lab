@@ -172,4 +172,16 @@ extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
                     "rt_accel_describe: no accelerator probe for this platform (built: macOS Metal)");
     return RT_UNSUPPORTED;
 }
+
+// SV-1: the architecture half has the same hole on the same platforms.
+extern "C" int32_t rt_accel_arch_describe(rt_accel_arch* out, rt_error* err) {
+    if (!out) {
+        rt::write_error(err, RT_INVALID_ARGUMENT, "rt_accel_arch_describe: out is NULL");
+        return RT_INVALID_ARGUMENT;
+    }
+    std::memset(out, 0, sizeof(*out));
+    rt::write_error(err, RT_UNSUPPORTED,
+                    "rt_accel_arch_describe: no accelerator architecture probe for this platform (built: macOS Metal)");
+    return RT_UNSUPPORTED;
+}
 #endif

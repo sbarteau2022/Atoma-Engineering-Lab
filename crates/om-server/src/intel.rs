@@ -11,8 +11,8 @@
 use om_intel::kernels::{coverage, needs, Covered, Machine, Registry};
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
 use om_intel::{
-    resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId, SubstrateClass,
-    ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
+    cert_key, resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId,
+    SubstrateClass, ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::core::Fact;
 use om_ir::core::Phase;
@@ -20,7 +20,7 @@ use om_ir::kernel::Band;
 use om_ir::model::ModelFacts;
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
 use om_ir::regulator::MAX_DRAFTS;
-use om_ir::substrate::{Accelerator, Backend, Substrate};
+use om_ir::substrate::{Accelerator, AcceleratorArch, Backend, Substrate};
 use om_ir::{HoleId, OmError};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -152,6 +152,50 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
     let _ = writeln!(out, "\nrules");
     for r in RuleId::ALL {
         let _ = writeln!(out, "  {}  {}", r.code(), r.statement());
+    }
+    out
+}
+
+/// The architecture section of `om-server intel` (packet SV-1, rule AI-S2):
+/// what `rt_accel_arch_describe` stated, the certification key of each
+/// backend compiled into this build, and each registered set's receipt under
+/// its key or the refusal that names the key.
+pub fn arch_report(
+    substrate: &Substrate,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "accelerator architecture [{}]", RuleId::S2);
+    match arch {
+        Ok(Some(a)) => {
+            let _ = writeln!(out, "  {a} [{}]", Evidence::Probed.name());
+        }
+        Ok(None) => {
+            let _ = writeln!(out, "  the platform reported no device");
+        }
+        Err(e) => {
+            let _ = writeln!(out, "  not read: {e}");
+        }
+    }
+    let _ = writeln!(out, "certification keys");
+    for b in Backend::ALL {
+        if !substrate.backends.has(*b) {
+            continue;
+        }
+        match cert_key(*b, substrate, arch) {
+            Ok(key) => {
+                for set in REGISTRY.iter().filter(|s| s.backend == *b) {
+                    let receipt = match set.arch_receipt(&key) {
+                        Ok(row) => format!("receipt {row}"),
+                        Err(e) => format!("refused: {e}"),
+                    };
+                    let _ = writeln!(out, "  {key}  {}  {receipt}", set.id.name());
+                }
+            }
+            Err(e) => {
+                let _ = writeln!(out, "  {}: no key: {e}", b.name());
+            }
+        }
     }
     out
 }
@@ -869,6 +913,28 @@ mod tests {
             report(&machine, &accelerator),
             text,
             "the report is a function of the record"
+        );
+    }
+
+    #[test]
+    fn the_arch_report_keys_the_oracle_by_cpu_isa_and_names_an_unread_device() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let arch = om_engine_sys::describe_accelerator_arch();
+        let text = arch_report(&machine, &arch);
+        println!("{text}");
+        let key = format!(
+            "reference@cpu:{}-{}",
+            machine.os.name(),
+            machine.arch.name()
+        );
+        assert!(text.contains(&key), "{text}");
+        assert!(text.contains("reference-oracle  receipt R-00"), "{text}");
+        #[cfg(not(target_os = "macos"))]
+        assert!(text.contains(&format!("not read: {}", OmError::hole(HoleId::Accel01))));
+        assert_eq!(
+            arch_report(&machine, &arch),
+            text,
+            "a function of the record"
         );
     }
 
