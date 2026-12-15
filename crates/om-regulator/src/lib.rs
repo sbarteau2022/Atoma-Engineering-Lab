@@ -13,6 +13,8 @@
 //! - [`operator`]: per-(sequence, key) state and the caps;
 //! - [`free_energy`], [`drift`]: F, the choice, and the two directions of the
 //!   admissible set;
+//! - [`select`]: the bounded selector of §3.7.7, the tie-break below least F
+//!   in [`free_energy::argmin_bounded`];
 //! - [`Regulator`]: the five events, each answering one sealed [`Receipt`];
 //! - [`RegulatorLog`] and [`replay`]: the chain, verified against a head the
 //!   caller holds, and the rebuild.
@@ -64,6 +66,7 @@ pub mod operator;
 pub mod receipt;
 pub mod regulator;
 pub mod retired;
+pub mod select;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 pub use regulator::{replay, Decided, Regulator};
