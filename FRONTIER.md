@@ -3810,7 +3810,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 44 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-44 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9) |
+| Entries | 50 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-50 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 50 in A-SPEC.10) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -4372,6 +4372,82 @@ claims        § BF16 exponent streams carry under 3 bits of entropy; Huffman co
 value_to_us   Evidence that lossless coding belongs in hardware at the data-movement boundary, at negligible silicon cost.
 disposition   reference (accelerator design)
 repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+### A-SPEC.10 Addendum (same day): the other units of an Apple chip (CPU matrix units, Neural Engine, native Metal) (also A-KERN)
+
+Found on the owner's question whether Metal, the Neural Engine and the CPU can share the load off the GPU path. § marks abstract-level claims.
+
+```text
+id            LIT-A-SPEC-45
+title         FusionML: Prefill, Not Decode - Mechanism and Boundaries of CPU+GPU Co-Execution on Unified-Memory Apple Silicon
+authors       Om Mohite
+date          arXiv:2607.22785, 2026-07-24
+claims        Row-splitting each linear layer between CPU (AMX through Accelerate) and GPU speeds decoder-block prefill 1.15x to 1.38x on five chips (M1 to M4 Pro) and time to first token 1.18x to 1.25x on Qwen2.5-7B through mlx-lm, token-identical. Decode cannot benefit: the units share bandwidth (on the M1 the GPU slows from 13.2 to 15.5 us per row while the CPU runs). MLX's lazy graph serializes the two streams (0.66x) unless inputs are materialized first (1.34x). Neural Engine through CoreML costs about 20 to 24 ms per dispatch, useless at layer granularity. Suggests a CPU-hosted draft as the use of idle units during decode.
+value_to_us   Measured on the M1 and agrees with our byte accounting: on one memory bus, more units do not add decode bandwidth. Our engine is native, so the eager boundary is ours to place.
+disposition   challenger for prefill placement; evidence against decode offload
+repro         code and raw results public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract and §1, §3, §4, §6 to §8 in full text
+```
+
+```text
+id            LIT-A-SPEC-46
+title         Apple Neural Engine: Architecture, Programming, and Performance
+authors       Spencer H. Bryngelson
+date          arXiv:2606.22283, 2026-06-21
+claims        Reverse-engineered, measured on M1 and M5. M1: 4 architectural cores (16 advertised), about 12 fp16 TFLOP/s, fp16 datapath, no bf16 on the direct path, 2 MB working-set limit, dispatch floor about 0.23 ms per call, effective weight stream about 10 GB/s (M5 about 57). Decode is bandwidth- and dispatch-bound (40 to 50 dispatches per token) and belongs on the GPU; at batch 16 the GPU decodes about 2.7x faster. fp16 down-projection takes about 3% error, enough to flip the greedy argmax. Matmuls are flat in batch width, so batched prefill is 2.3 to 5.9x faster and bit-equal to serial. The direct route is undocumented and breaks across OS updates.
+value_to_us   Rules the Neural Engine out of our decode path on the M1 (dispatch floor alone is about 10 ms per token, and fp16 breaks exactness). Its only fit is prefill or an encoder, through Core ML.
+disposition   reference (placement); excluded from decode
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract and §1, §9 to §14 in full text
+```
+
+```text
+id            LIT-A-SPEC-47
+title         A predictive, per-engine energy roofline of the Apple Neural Engine
+authors       Spencer H. Bryngelson
+date          arXiv:2611.19101, 2026-11-14
+claims        § The Neural Engine has two effective bandwidths (slow activation path, fast weight stream); int8 weights save energy at unchanged throughput (dequantizer-rate bound); an int4 lookup-table stream raises throughput at a 2.55-point accuracy cost. Place operators by arithmetic intensity.
+value_to_us   Energy, not speed, is the Neural Engine's case.
+disposition   reference
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-48
+title         Orion: Characterizing and Programming Apple's Neural Engine for LLM Training and Inference
+authors       Ramchand Kumaresan
+date          arXiv:2603.06728, 2026-03-06
+claims        § Direct Neural Engine programming through private ANEClient/ANECompiler APIs; 20 program constraints catalogued; weights baked at compile time (recompile 4.2 s, patched reload 494 ms); 170+ tok/s for GPT-2 124M on an M4 Max.
+value_to_us   Shows the Neural Engine is reachable for a small model, through private APIs only.
+disposition   reference
+repro         open source; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-49
+title         BaseRT: Best-in-Class LLM Inference on Apple Silicon via Native Metal
+authors       Prabod Rathnayaka, Fabian Waschkowski, Lukas Wesemann
+date          arXiv:2607.00501, 2026-07-01
+claims        § Framework-free native Metal runtime with chip-specific kernel fusion and custom dispatch; decode up to 1.56x over llama.cpp and 1.35x over MLX on M3 and M4 Pro, Q4 and Q8, sub-1B to 30B.
+value_to_us   The published bar for what native Metal recovers over MLX at decode (about a third). Our engine is native Metal by design; this is the number its step program has to meet.
+disposition   baseline (native Metal decode)
+repro         public; not reproduced by us
+read_by       Claude cloud session, 2026-12-15; abstract only
+```
+
+```text
+id            LIT-A-SPEC-50
+title         BaseRT: Advancing Best-in-Class LLM Inference with Apple M5 Neural Accelerators
+authors       Fabian Waschkowski, Prabod Rathnayaka, Lukas Wesemann
+date          arXiv:2607.19438, 2026-07-21
+claims        § M5 GPU cores carry matrix units reached through the Metal 4 tensor API; hand-written Metal 4 kernels give prefill up to 6.4x over llama.cpp and 3.9x over MLX on an M5 Pro, while decode stays on memory-bound kernels (up to 1.33x over MLX).
+value_to_us   The matrix units help prefill and batched verify, not batch-1 decode, and the M1 does not have them.
+disposition   reference (M5 and later only)
+repro         public; not reproduced by us
 read_by       Claude cloud session, 2026-12-15; abstract only
 ```
 
