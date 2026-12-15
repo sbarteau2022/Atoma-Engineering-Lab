@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/tests/run_tests.sh.
+# Intake IR-A-ENG-01 (ONE_MIND.md 4.6); changed in this repository (diff against
+# sandbox/engine-core, which holds the unchanged source).
 # Builds and runs every native/rt test under ASan + UBSan. PROPOSED.
 # Usage: native/rt/tests/run_tests.sh [test_name ...]   (CXX overrides the compiler)
 #

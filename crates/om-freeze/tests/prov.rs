@@ -330,7 +330,7 @@ fn the_files_this_packet_owns_carry_no_finding_on_the_real_tree() {
     // The real tree has many findings outside these paths (a Provenance line
     // on the tests of other crates is K-7, and names in om-sched, om-core and
     // om-server are the owners'); `om-freeze check prov syn` lists them. The
-    // checker's own crate is held to zero here.
+    // checker's own crate, native/ and scripts/ are held to zero here.
     let root = workspace_root();
     let findings = check_prov_syn(&root).expect("scan");
     let mine: Vec<&ProvFinding> = findings
@@ -341,6 +341,8 @@ fn the_files_this_packet_owns_carry_no_finding_on_the_real_tree() {
                 ProvFinding::ForbiddenWord { file, .. } => file,
             };
             file.starts_with("crates/om-freeze")
+                || file.starts_with("native")
+                || file.starts_with("scripts")
         })
         .collect();
     assert!(

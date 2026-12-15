@@ -1,4 +1,4 @@
-// Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+// Provenance: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 // No source counterpart.
 //
 // Test-only entry points of the engine. They exist in a build with

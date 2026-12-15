@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Provenance: written in this repository for packet P7-05 (ONE_MIND.md 3.7.1); first
+# commit 77223a3. No source repository.
 """The decimal layer, checked against a second arbitrary-precision method.
 
 Not `math.sin`, `math.cos`, `math.exp`, `math.log` or `math.asin`, and not

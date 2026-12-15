@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for PR-PAGED-1 (ONE_MIND.md section 6) and
+# intake IR-A-PAGED-01; first commit 90e3451. No sandbox/*/MANIFEST.sha256 lists this file.
 # Builds and runs native/rt/tests/test_paged_sdpa.cpp on Apple Silicon against
 # local MLX 0.32.5 and real Qwen3.5-0.8B-8bit weights (no env vars inside kernel).
 #

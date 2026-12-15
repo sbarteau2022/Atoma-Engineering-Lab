@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Origin: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+# Provenance: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
 #
 # Intake stage I8: parity of the refactored engine core against its source.
 # The criterion was fixed before the first run (ONE_MIND.md 4.6, IR-A-ENG-01):

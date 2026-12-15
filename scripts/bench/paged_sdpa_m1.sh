@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for PR-PAGED-1 (ONE_MIND.md section 6); first
+# commit 90e3451. No source repository.
 # PR-PAGED-1 runner for Apple Silicon (ONE_MIND.md section 6).
 # Usage:
 #   scripts/bench/paged_sdpa_m1.sh --build-only

@@ -1,3 +1,6 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_mlx_executor.h
+// (copy of sandbox/mlx-executor, unchanged apart from this header).
+// Intake IR-A-MLX-01 (ONE_MIND.md 4.6).
 // MLX-backed executor (RT_EXECUTOR_MLX), first slice. PROPOSED.
 //
 // Scope v0 (checked at construction and per plan; violations return

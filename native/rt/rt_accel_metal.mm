@@ -1,4 +1,4 @@
-// Origin: written in Atoma-Engineering-Lab (ONE_MIND.md 3.4.4, packet P2-15).
+// Provenance: written in Atoma-Engineering-Lab (ONE_MIND.md 3.4.4, packet P2-15).
 // No source counterpart.
 //
 // rt_accel_describe on macOS: what Metal states about the default device.

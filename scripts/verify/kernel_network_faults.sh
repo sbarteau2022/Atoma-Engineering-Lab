@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for the kernel network of ONE_MIND.md 3.4.5;
+# first commit 25f83f6. No source repository.
 # Reproducible planted-fault (mutation) verification for the kernel network
 # (crates/om-ir/src/kernel.rs, crates/om-intel/src/kernels.rs,
 # crates/om-intel/src/speculation.rs, crates/om-server/src/intel.rs).

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Provenance: written in this repository for PR-PAGED-1 (ONE_MIND.md section 6); first
+# commit bf652ed. No source repository.
 """Reads the raw samples of a PR-PAGED-1 sitting and applies the frozen rules.
 
 The rules are those of ONE_MIND.md section 6, PR-PAGED-1. This script is the

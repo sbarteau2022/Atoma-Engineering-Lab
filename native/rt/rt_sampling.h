@@ -1,3 +1,6 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_sampling.h
+// (copy of sandbox/mlx-executor, unchanged apart from this header).
+// Intake IR-A-MLX-01 (ONE_MIND.md 4.6).
 // Token sampling shared by real-weight executors. PROPOSED.
 // Same algorithm as rt_reference_executor.cpp (the oracle keeps its own copy):
 // greedy = argmax, lowest index on ties; seeded = softmax at `temperature`,
