@@ -1178,6 +1178,7 @@ A control realisation's h is the mean of its twenty batches.
 - **Baselines for the memory layer.** Roster in §7.2.
 - **Rule.** Task success with G-STAT, cost counted in full (retrieval, scout, prefill, retries).
 - **Falsifier.** No gain, or a gain that disappears when cost is counted.
+- **Third arm, added 2026-12-15 (not yet frozen).** Where the atoms were minted from a teacher (T-7, T-8), the teacher itself runs the same held-out tasks as the ceiling. Headline figure: the fraction of the gap between the model alone and the teacher that the model with the mind closes, cost counted in full. Compounding figure: that fraction against atom count at fixed checkpoints declared before the run; rising means it compounds, flat means it saturates. Control: every held-out task is shown absent from the mind before minting. Public wording follows the figure ("closes X of the gap to a model N times its size on unseen tasks"), never "runs a larger model".
 - **Note.** Owner rule: this bench does not run until the owner says so.
 <!-- PREREG:PR-MEM-4:END -->
 
