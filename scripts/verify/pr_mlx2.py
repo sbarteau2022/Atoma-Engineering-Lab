@@ -15,6 +15,10 @@ Subcommands (run with python -I -B):
 
 Exit status of judge and verdict: 0 pass, 1 fail, 2 refused (an input is not what it claims).
 
+The judgement states the sha256 of this file (`judge_sha256`). The verdict refuses unless the
+two judgements state the same one, and unless each checkpoint's judgement states the weights
+digest of that checkpoint (WEIGHTS_DIGEST), so a pass of one checkpoint cannot stand for another.
+
 FILES (the contract between our runner, the reference and the judge)
 
 cases file, text:
@@ -56,6 +60,12 @@ READINGS FIXED HERE, before any run of ours, where the block leaves a detail ope
   - Means are exactly rounded sums (math.fsum) over float64 copies of the float32 values, so
     the figures do not depend on the machine or on the summation order of a library.
   - A logit of ours that is not finite refuses the run.
+  - Gate 7 reads both runs: for A and for B the joint file must match the digest its run
+    recorded, and each run's joint digest must equal that run's own solo digest. One run that
+    differs sets the server width to 1.
+  - A label is bound to the weights digest of evidence/weights/m1/ (R-012, om-weights-digest-v1)
+    by a table in this file, checked by the verdict and not by the judge, which states the digest
+    it was given and so can still judge a stand-in whose digest is "none".
 """
 import hashlib
 import math
@@ -72,6 +82,12 @@ CASES = (
 NEW = {"new-a": (0, 128), "new-b": (4096, 4608), "new-c": (16384, 17408)}
 JOINT = ("p1-64", "chat-b02")
 IDS_SHA256 = "6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea"
+# The weights digest of each checkpoint, as evidence/weights/m1/<label>-stdout.txt reads it
+# (ONE_MIND.md R-012 and R-017). The verdict refuses a judgement of any other digest.
+WEIGHTS_DIGEST = {
+    "8bit": "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
+    "4bit": "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469",
+}
 # What str() of the float32 pass's output dtype reads in the reference's environment.
 R32_DTYPE = "mlx.core.float32"
 
@@ -375,6 +391,7 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
         "weights_digest " + a["head"]["weights_digest"],
         "setting " + a["head"]["setting"],
         "commit " + a["head"]["commit"],
+        "judge_sha256 " + sha256_file(__file__),
         "cases_sha256 " + cases_sha,
         "reference_sha256 " + sha256_file(ref_txt),
         "ours_A_sha256 " + sha256_file(a["path"]),
@@ -447,15 +464,15 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
     )
     g6 = 2 * decided >= total
     joint_same = True
-    for name in JOINT:
-        for run in (a, b):
+    for run, directory in ((a, dir_a), (b, dir_b)):
+        for name in JOINT:
             if name not in run["joint"]:
                 raise Refused("%s records no joint run of %s" % (run["path"], name))
-        j_path = "%s/%s-%s.JOINT.f32" % (dir_a, label, name)
-        if sha256_file(j_path) != a["joint"][name]:
-            raise Refused("the joint logits of %s are not the ones the run recorded" % name)
-        if a["joint"][name] != a["sha"][name]:
-            joint_same = False
+            j_path = "%s/%s-%s.JOINT.f32" % (directory, label, name)
+            if sha256_file(j_path) != run["joint"][name]:
+                raise Refused("the joint logits of %s are not the ones the run recorded" % name)
+            if run["joint"][name] != run["sha"][name]:
+                joint_same = False
     gates = [
         ("1 mean error", fails["g1"] == 0, "%d of %d positions fail" % (fails["g1"], total)),
         ("2 error where it matters", fails["g2"] == 0, "%d of %d positions fail" % (fails["g2"], total)),
@@ -478,20 +495,37 @@ def judge(cases_path, ref_txt, ref_dir, dir_a, dir_b, label, out_path):
 
 
 def verdict(paths):
-    labels, ok, keys = set(), True, set()
+    rows = []
     for p in paths:
         lines = read_text(p).splitlines()
         if not lines or lines[0] != "PR-MLX-2 judgement":
             raise Refused("%s is not a judgement" % p)
         f = dict(l.partition(" ")[::2] for l in lines if " " in l and not l.startswith(("pos", "gate")))
-        labels.add(f["checkpoint_label"])
-        keys.add((f["setting"], f["commit"], f["cases_sha256"]))
-        ok = ok and f.get("checkpoint_result") == "PASS"
-        print("%s %s %s" % (f["checkpoint_label"], f["setting"], f.get("checkpoint_result")))
+        rows.append((p, f))
+    labels = {f["checkpoint_label"] for _, f in rows}
     if labels != {"8bit", "4bit"} or len(paths) != 2:
         raise Refused("a verdict needs the judgements of 8bit and 4bit, one each (got=%s)" % sorted(labels))
-    if len(keys) != 1:
+    for p, f in rows:
+        if f.get("weights_digest") != WEIGHTS_DIGEST[f["checkpoint_label"]]:
+            raise Refused(
+                "%s: the %s judgement is of weights digest %s, not that checkpoint's (%s)"
+                % (p, f["checkpoint_label"], f.get("weights_digest"), WEIGHTS_DIGEST[f["checkpoint_label"]])
+            )
+    for p, f in rows:
+        if "judge_sha256" not in f:
+            raise Refused("%s states no judge_sha256" % p)
+    if len({f["judge_sha256"] for _, f in rows}) != 1:
+        raise Refused("the two judgements were made by different versions of the judge (judge_sha256 differs)")
+    if len({(f["setting"], f["commit"], f["cases_sha256"]) for _, f in rows}) != 1:
         raise Refused("the two judgements are of different settings, commits or case files")
+    ok = True
+    for _, f in rows:
+        ok = ok and f.get("checkpoint_result") == "PASS"
+        print(
+            "%s %s %s weights %s"
+            % (f["checkpoint_label"], f["setting"], f.get("checkpoint_result"), f["weights_digest"])
+        )
+    print("judge_sha256 %s" % rows[0][1]["judge_sha256"])
     print("PR-MLX-2 %s" % ("PASS" if ok else "FAIL"))
     return ok
 
