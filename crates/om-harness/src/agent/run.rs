@@ -11,7 +11,8 @@
 //! a time in the model's order, feeds the results back, enforces the one
 //! budget, and ends with exactly one typed outcome. It reads no clock. It
 //! writes no file unless a trace is attached for this thread
-//! ([`crate::trace`]), and then only the step digests. The model, the tools
+//! ([`crate::trace`]), and then only the step digests (and, when the file
+//! was attached with a vocabulary, the token ids a model port noted). The model, the tools
 //! and the clock are the three ports of [`super::ports`], and every reading
 //! it acts on is written into the chain as an `Input` entry first.
 //!
