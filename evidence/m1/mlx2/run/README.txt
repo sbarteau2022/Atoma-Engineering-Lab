@@ -53,3 +53,17 @@ FILES
   SHA256SUMS        all 196 .f32 files (ours unchanged, plus 108 of the reference: R32, S, O)
   The .f32 files (2.7 GB and the reference's) stay on the M1 under ~/dev/atoma-fixtures/mlx2-run/.
   Binary sha256 a68976bcdae35a4a2a5ab833dc843bde23ee1eb3d07cfc75e17efa32ffc36f0d (env-before.txt).
+
+DIAGNOSIS (after the verdict, decides nothing, changes no gate): diagnose.py over the raw rows, output
+in diagnosis.txt, both reads and both checkpoints. The verdict above stands as printed.
+  - At 8bit new-a 16, ours differs from R32 by 0.03500, of which a uniform offset of +0.03455 on every
+    logit is nearly all. With that one constant removed ours is 0.01512 from R32; the reference's own
+    half-precision arms are 0.01483 and 0.01486. A constant on every logit changes no probability and
+    no order. The arms' own offsets there are -0.0016 and -0.0018; elsewhere they reach 0.09 and 0.15.
+  - Over the 297 positions ours is as close to R32 as the reference's arms: mean 0.0327 against 0.0319
+    (token by token) and 0.0349 (one pass). Offsets: ours mean 0.0133, the arms 0.0125 and 0.0153.
+  - The reference's e_mean at that position is the smallest of the 297 (0.0149; median 0.0301).
+  - Each reference arm judged by twice the other arm's error alone fails at 1 and 2 of 297 positions
+    (8bit) and 3 and 0 (4bit). So a half-precision computation that is correct by construction does not
+    always hold a bound of this form. That is a one-arm bound and not the block's two-arm bound.
+  - With offsets removed on both sides, ours fails 0 of 297 on either checkpoint. Not the block's gate.

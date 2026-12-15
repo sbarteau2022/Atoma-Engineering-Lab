@@ -1,0 +1,168 @@
+read gather-sdpa label 8bit positions 297
+
+1. The failing position and its neighbours (mean absolute differences over all logits)
+   pos   ours-R32   S-R32     O-R32     bound     ours-S    ours-O    S-O       bias(ours-R32)  ours-R32 after removing bias
+    12   0.01865   0.02002   0.02989   0.05978   0.02847   0.03909   0.02543   -0.01029        0.01651
+    13   0.01394   0.01538   0.01627   0.03254   0.01804   0.01988   0.02064   +0.00266        0.01380
+    14   0.01946   0.02099   0.01977   0.04197   0.02871   0.02623   0.03058   +0.00307        0.01928
+    15   0.01775   0.02551   0.02275   0.05102   0.03480   0.03187   0.02152   +0.00862        0.01643
+    16   0.03500   0.01492   0.01494   0.02988   0.03817   0.03814   0.01872   +0.03455        0.01512
+    17   0.01960   0.01750   0.02151   0.04301   0.02369   0.02428   0.02633   +0.00877        0.01832
+    18   0.02233   0.02071   0.02338   0.04677   0.02854   0.02860   0.02818   +0.00283        0.02223
+    19   0.03375   0.02170   0.02368   0.04735   0.03696   0.03685   0.02569   +0.02929        0.02242
+    20   0.02084   0.02296   0.03230   0.06461   0.02654   0.03378   0.02851   -0.00012        0.02084
+
+2. Is ours as close to R32 as the reference's own half-precision arms? (all positions)
+   ours                         mean 0.03270  median 0.02655  max 0.26533
+   S (mlx-lm token by token)    mean 0.03186  median 0.02642  max 0.20010
+   O (mlx-lm one pass)          mean 0.03493  median 0.02930  max 0.25212
+   positions where ours is the closest of the three to R32: 109 of 297
+   positions where ours is the farthest of the three:       76 of 297
+   mean of ours-S 0.03933, ours-O 0.04147, S-O 0.04108
+
+3. Gate 1 applied to the reference's own arms, each judged by the other alone (leave one out)
+   This asks how often a half-precision computation that is correct by construction would fail
+   a bound of twice the other arm's error. It is not the block's gate, whose bound takes both.
+   S against 2 x (O-R32): 1 of 297 fail [('p1-1024', 10)]
+   O against 2 x (S-R32): 2 of 297 fail [('p1-256', 30), ('new-a', 23)]
+   ours against 2 x (S-R32): 2 of 297 fail; ours against 2 x (O-R32): 1 of 297 fail
+   ours against the block's bound 2 x max(S-R32, O-R32): 1 of 297 fail
+
+4. How unusual is the reference's own error at the failing position?
+   e_mean there 0.01494; rank 1 smallest of 297; median e_mean 0.03007
+   ours there 0.03500; share of positions where ours is at least that large: 0.199
+   correlation of ours with e_mean across positions: 0.935
+
+5. The uniform offset. Adding one constant to every logit changes no probability and no order.
+   ours  |offset| mean 0.01325 max 0.10858;  error with the offset removed: mean 0.02987 max 0.25086
+   S     |offset| mean 0.01249 max 0.09148;  error with the offset removed: mean 0.02925 max 0.18975
+   O     |offset| mean 0.01525 max 0.15250;  error with the offset removed: mean 0.03157 max 0.21752
+   at new-a 16: offsets ours +0.03455, S -0.00164, O -0.00184; with the offset removed ours 0.01512, S 0.01483, O 0.01486
+   ours with offsets removed against 2 x max(S, O) with offsets removed: 0 of 297 fail (not the block's gate)
+
+read gather-sdpa label 4bit positions 297
+
+1. The failing position and its neighbours (mean absolute differences over all logits)
+   pos   ours-R32   S-R32     O-R32     bound     ours-S    ours-O    S-O       bias(ours-R32)  ours-R32 after removing bias
+    12   0.01884   0.01737   0.01752   0.03504   0.02335   0.02204   0.02018   -0.00029        0.01884
+    13   0.02589   0.01787   0.03096   0.06192   0.03094   0.02564   0.03553   -0.02111        0.01864
+    14   0.02273   0.01961   0.03502   0.07004   0.02630   0.03058   0.03692   -0.00908        0.02148
+    15   0.03528   0.05263   0.04241   0.10526   0.06171   0.05364   0.04217   -0.00523        0.03495
+    16   0.02274   0.02076   0.02789   0.05578   0.02246   0.02552   0.02433   +0.01250        0.02015
+    17   0.03275   0.02725   0.03634   0.07269   0.04020   0.04194   0.04202   +0.01364        0.03060
+    18   0.02290   0.02058   0.03536   0.07073   0.02660   0.03652   0.03786   +0.00062        0.02288
+    19   0.02696   0.02616   0.02525   0.05232   0.02746   0.02973   0.03080   -0.01272        0.02532
+    20   0.02186   0.02187   0.03306   0.06613   0.02943   0.03239   0.04152   -0.00682        0.02121
+
+2. Is ours as close to R32 as the reference's own half-precision arms? (all positions)
+   ours                         mean 0.03511  median 0.02581  max 0.26203
+   S (mlx-lm token by token)    mean 0.03507  median 0.02546  max 0.20792
+   O (mlx-lm one pass)          mean 0.03740  median 0.02780  max 0.22704
+   positions where ours is the closest of the three to R32: 95 of 297
+   positions where ours is the farthest of the three:       69 of 297
+   mean of ours-S 0.04419, ours-O 0.04483, S-O 0.04571
+
+3. Gate 1 applied to the reference's own arms, each judged by the other alone (leave one out)
+   This asks how often a half-precision computation that is correct by construction would fail
+   a bound of twice the other arm's error. It is not the block's gate, whose bound takes both.
+   S against 2 x (O-R32): 3 of 297 fail [('chat-b04', 19), ('chat-b04', 21), ('chat-b04', 25)]
+   O against 2 x (S-R32): 0 of 297 fail []
+   ours against 2 x (S-R32): 0 of 297 fail; ours against 2 x (O-R32): 0 of 297 fail
+   ours against the block's bound 2 x max(S-R32, O-R32): 0 of 297 fail
+
+4. How unusual is the reference's own error at the failing position?
+   e_mean there 0.02789; rank 134 smallest of 297; median e_mean 0.02914
+   ours there 0.02274; share of positions where ours is at least that large: 0.758
+   correlation of ours with e_mean across positions: 0.914
+
+5. The uniform offset. Adding one constant to every logit changes no probability and no order.
+   ours  |offset| mean 0.01341 max 0.16630;  error with the offset removed: mean 0.03246 max 0.24035
+   S     |offset| mean 0.01450 max 0.17418;  error with the offset removed: mean 0.03171 max 0.18942
+   O     |offset| mean 0.01456 max 0.17908;  error with the offset removed: mean 0.03421 max 0.20544
+   at new-a 16: offsets ours +0.01250, S +0.01259, O +0.02172; with the offset removed ours 0.02015, S 0.01798, O 0.02121
+   ours with offsets removed against 2 x max(S, O) with offsets removed: 0 of 297 fail (not the block's gate)
+
+read paged-decode label 8bit positions 297
+
+1. The failing position and its neighbours (mean absolute differences over all logits)
+   pos   ours-R32   S-R32     O-R32     bound     ours-S    ours-O    S-O       bias(ours-R32)  ours-R32 after removing bias
+    12   0.01865   0.02002   0.02989   0.05978   0.02847   0.03909   0.02543   -0.01029        0.01651
+    13   0.01394   0.01538   0.01627   0.03254   0.01804   0.01988   0.02064   +0.00266        0.01380
+    14   0.01946   0.02099   0.01977   0.04197   0.02871   0.02623   0.03058   +0.00307        0.01928
+    15   0.01775   0.02551   0.02275   0.05102   0.03480   0.03187   0.02152   +0.00862        0.01643
+    16   0.03500   0.01492   0.01494   0.02988   0.03817   0.03814   0.01872   +0.03455        0.01512
+    17   0.01960   0.01750   0.02151   0.04301   0.02369   0.02428   0.02633   +0.00877        0.01832
+    18   0.02233   0.02071   0.02338   0.04677   0.02854   0.02860   0.02818   +0.00283        0.02223
+    19   0.03375   0.02170   0.02368   0.04735   0.03696   0.03685   0.02569   +0.02929        0.02242
+    20   0.02084   0.02296   0.03230   0.06461   0.02654   0.03378   0.02851   -0.00012        0.02084
+
+2. Is ours as close to R32 as the reference's own half-precision arms? (all positions)
+   ours                         mean 0.03270  median 0.02655  max 0.26533
+   S (mlx-lm token by token)    mean 0.03186  median 0.02642  max 0.20010
+   O (mlx-lm one pass)          mean 0.03493  median 0.02930  max 0.25212
+   positions where ours is the closest of the three to R32: 109 of 297
+   positions where ours is the farthest of the three:       76 of 297
+   mean of ours-S 0.03933, ours-O 0.04147, S-O 0.04108
+
+3. Gate 1 applied to the reference's own arms, each judged by the other alone (leave one out)
+   This asks how often a half-precision computation that is correct by construction would fail
+   a bound of twice the other arm's error. It is not the block's gate, whose bound takes both.
+   S against 2 x (O-R32): 1 of 297 fail [('p1-1024', 10)]
+   O against 2 x (S-R32): 2 of 297 fail [('p1-256', 30), ('new-a', 23)]
+   ours against 2 x (S-R32): 2 of 297 fail; ours against 2 x (O-R32): 1 of 297 fail
+   ours against the block's bound 2 x max(S-R32, O-R32): 1 of 297 fail
+
+4. How unusual is the reference's own error at the failing position?
+   e_mean there 0.01494; rank 1 smallest of 297; median e_mean 0.03007
+   ours there 0.03500; share of positions where ours is at least that large: 0.199
+   correlation of ours with e_mean across positions: 0.935
+
+5. The uniform offset. Adding one constant to every logit changes no probability and no order.
+   ours  |offset| mean 0.01325 max 0.10858;  error with the offset removed: mean 0.02987 max 0.25086
+   S     |offset| mean 0.01249 max 0.09148;  error with the offset removed: mean 0.02925 max 0.18975
+   O     |offset| mean 0.01525 max 0.15250;  error with the offset removed: mean 0.03157 max 0.21752
+   at new-a 16: offsets ours +0.03455, S -0.00164, O -0.00184; with the offset removed ours 0.01512, S 0.01483, O 0.01486
+   ours with offsets removed against 2 x max(S, O) with offsets removed: 0 of 297 fail (not the block's gate)
+
+read paged-decode label 4bit positions 297
+
+1. The failing position and its neighbours (mean absolute differences over all logits)
+   pos   ours-R32   S-R32     O-R32     bound     ours-S    ours-O    S-O       bias(ours-R32)  ours-R32 after removing bias
+    12   0.01884   0.01737   0.01752   0.03504   0.02335   0.02204   0.02018   -0.00029        0.01884
+    13   0.02589   0.01787   0.03096   0.06192   0.03094   0.02564   0.03553   -0.02111        0.01864
+    14   0.02273   0.01961   0.03502   0.07004   0.02630   0.03058   0.03692   -0.00908        0.02148
+    15   0.03528   0.05263   0.04241   0.10526   0.06171   0.05364   0.04217   -0.00523        0.03495
+    16   0.02274   0.02076   0.02789   0.05578   0.02246   0.02552   0.02433   +0.01250        0.02015
+    17   0.03275   0.02725   0.03634   0.07269   0.04020   0.04194   0.04202   +0.01364        0.03060
+    18   0.02290   0.02058   0.03536   0.07073   0.02660   0.03652   0.03786   +0.00062        0.02288
+    19   0.02696   0.02616   0.02525   0.05232   0.02746   0.02973   0.03080   -0.01272        0.02532
+    20   0.02186   0.02187   0.03306   0.06613   0.02943   0.03239   0.04152   -0.00682        0.02121
+
+2. Is ours as close to R32 as the reference's own half-precision arms? (all positions)
+   ours                         mean 0.03511  median 0.02581  max 0.26203
+   S (mlx-lm token by token)    mean 0.03507  median 0.02546  max 0.20792
+   O (mlx-lm one pass)          mean 0.03740  median 0.02780  max 0.22704
+   positions where ours is the closest of the three to R32: 95 of 297
+   positions where ours is the farthest of the three:       69 of 297
+   mean of ours-S 0.04419, ours-O 0.04483, S-O 0.04571
+
+3. Gate 1 applied to the reference's own arms, each judged by the other alone (leave one out)
+   This asks how often a half-precision computation that is correct by construction would fail
+   a bound of twice the other arm's error. It is not the block's gate, whose bound takes both.
+   S against 2 x (O-R32): 3 of 297 fail [('chat-b04', 19), ('chat-b04', 21), ('chat-b04', 25)]
+   O against 2 x (S-R32): 0 of 297 fail []
+   ours against 2 x (S-R32): 0 of 297 fail; ours against 2 x (O-R32): 0 of 297 fail
+   ours against the block's bound 2 x max(S-R32, O-R32): 0 of 297 fail
+
+4. How unusual is the reference's own error at the failing position?
+   e_mean there 0.02789; rank 134 smallest of 297; median e_mean 0.02914
+   ours there 0.02274; share of positions where ours is at least that large: 0.758
+   correlation of ours with e_mean across positions: 0.914
+
+5. The uniform offset. Adding one constant to every logit changes no probability and no order.
+   ours  |offset| mean 0.01341 max 0.16630;  error with the offset removed: mean 0.03246 max 0.24035
+   S     |offset| mean 0.01450 max 0.17418;  error with the offset removed: mean 0.03171 max 0.18942
+   O     |offset| mean 0.01456 max 0.17908;  error with the offset removed: mean 0.03421 max 0.20544
+   at new-a 16: offsets ours +0.01250, S +0.01259, O +0.02172; with the offset removed ours 0.02015, S 0.01798, O 0.02121
+   ours with offsets removed against 2 x max(S, O) with offsets removed: 0 of 297 fail (not the block's gate)
+
