@@ -1818,9 +1818,10 @@ pub const LOSSLESS_DRAFT: &[u32] = &[0];
 pub const LOSSLESS_WIDTH: &[u32] = &[0];
 pub const LOSSLESS_LENGTH: &[u32] = &[0];
 pub const LOSSLESS_VERIFY_ROWS: &[u32] = &[1];
-/// MEASURED: R-020, gate 9 of PR-MLX-1 (two sequences, bit-identical
-/// last-position logits to each run alone).
-pub const LOSSLESS_BATCH: &[u32] = &[1, 2];
+/// PROVED (identity) for 1 only. R-020 gate 9 is not counted: it was shown
+/// on an unlinked executor and on last-position logits only; 2 enters when
+/// U-1 shows batch-equals-solo on the served executor (ONE_MIND.md §3.6).
+pub const LOSSLESS_BATCH: &[u32] = &[1];
 /// Depth is encoded as the layers cut from the full stack; 0 is full depth.
 pub const LOSSLESS_DEPTH_CUT: &[u32] = &[0];
 
@@ -1879,10 +1880,10 @@ impl ForwardField {
     }
 
     pub const fn basis(self) -> LosslessBasis {
-        match self {
-            ForwardField::Batch => LosslessBasis::Measured { row: "R-020" },
-            _ => LosslessBasis::Proved,
-        }
+        // Every set is the default alone today (certifier ruling 2026-12-15,
+        // ONE_MIND.md §3.6); `Measured` is for the first widening by a row.
+        let _ = self;
+        LosslessBasis::Proved
     }
 
     /// The open fact that keeps every value outside the set out.
@@ -1919,7 +1920,8 @@ pub enum LosslessHole {
     /// A lane's rows are defined nowhere: no multi-token head in the model
     /// facts and no lane in the step plan.
     LaneRowsUndefined,
-    /// Batch-equals-solo is measured at two sequences only (R-020).
+    /// U-1: batch-equals-solo is not yet shown on the served executor
+    /// (R-020 gate 9 was an unlinked executor, last-position logits only).
     BatchWiderThanMeasured,
     /// Q12: the lossy class `Π_ε` (skipping layers) stays closed until
     /// PR-REG-2.
@@ -1931,7 +1933,7 @@ impl LosslessHole {
         match self {
             LosslessHole::VerifyEqualsSolo => "U-1/G-INF-3 verify-equals-solo",
             LosslessHole::LaneRowsUndefined => "lane-rows-undefined",
-            LosslessHole::BatchWiderThanMeasured => "R-020 batch-equals-solo at 2 only",
+            LosslessHole::BatchWiderThanMeasured => "U-1 batch-equals-solo on the served executor",
             LosslessHole::LossyClassClosed => "Q12 lossy class closed",
         }
     }
@@ -3216,11 +3218,8 @@ mod tests {
             LosslessHole::BatchWiderThanMeasured
         );
         assert_eq!(ForwardField::Depth.hole(), LosslessHole::LossyClassClosed);
-        assert_eq!(
-            ForwardField::Batch.basis(),
-            LosslessBasis::Measured { row: "R-020" }
-        );
-        assert_eq!(LOSSLESS_BATCH, &[1, 2]);
+        assert_eq!(ForwardField::Batch.basis(), LosslessBasis::Proved);
+        assert_eq!(LOSSLESS_BATCH, &[1]);
         for &f in ForwardField::ALL {
             if f != ForwardField::Batch {
                 assert_eq!(f.basis(), LosslessBasis::Proved);
@@ -3269,12 +3268,10 @@ mod tests {
     }
 
     #[test]
-    fn forward_batch_two_builds_and_round_trips() {
-        let p = ForwardPolicy::new(false, 0, 0, 1, 2, 0).unwrap();
-        assert_eq!(p.batch(), 2);
-        let b = p.encode();
-        assert_eq!(ForwardPolicy::decode(&b, 0).unwrap(), p);
-        assert_eq!(ForwardPolicy::decode(&b, 0).unwrap().encode(), b);
+    fn forward_batch_two_is_refused_until_u1() {
+        let e = ForwardPolicy::new(false, 0, 0, 1, 2, 0).unwrap_err();
+        let t = message(e.into());
+        assert!(t.contains("field=batch") && t.contains("U-1"), "{t}");
     }
 
     #[test]
@@ -3304,7 +3301,10 @@ mod tests {
         let mut b3 = good.clone();
         b3[n + 4] = 3;
         let t = message(ForwardPolicy::decode(&b3, 0).unwrap_err());
-        assert!(t.contains("field=batch") && t.contains("R-020"), "{t}");
+        assert!(
+            t.contains("field=batch") && t.contains("U-1 batch-equals-solo"),
+            "{t}"
+        );
         // depth cut 1.
         let mut d1 = good.clone();
         d1[n + 6] = 1;
