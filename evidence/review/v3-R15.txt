@@ -1,0 +1,52 @@
+R15 review: batch V3 on the M1 (PR #49, submit/v3-m1 @ 2d97419)
+Certifier: engine thread, 2026-12-15. The sittings ran on the owner's M1 by
+this thread's own device session; the certifier reads them here, in the cloud,
+from the committed raw files.
+
+What changed in code: native/rt/rt_accel_metal.mm (tensor-op probe kernel names
+its slices before matmul2d::run), native/rt/tests/test_substrate.cpp (an
+applegpu_g13 GPU with the Metal 4 family must report tensor ops),
+sandbox/mlx-executor/parity/src/decode_loop.rs (a third mode, one sequence one
+token at a time, judges nothing), scripts/bench/ (bus meter, bus share driver
+and reader, paged decode split driver and reader, m1_gate.sh), and the K-10
+tools under evidence/m1/bytes/.
+
+Re-derived in the cloud from committed raw files:
+- K-11 (R-026): python3 -I -B scripts/bench/bus_share.py evidence/m1/bus-share
+  reproduces evidence/m1/bus-share/summary.txt byte for byte.
+- J-2 (R-027): python3 -I -B scripts/bench/paged_decode_split.py
+  evidence/m1/paged-decode-split/raw_samples.csv reproduces summary.txt byte
+  for byte.
+- PR-PAGED-3's "room" figures (0.96, 1.03, 1.02, 1.08) are C_contig wall over
+  B_mlx wall in that summary; checked by hand.
+- R-026 and R-027 name commits 6eff6f3 and 75a6f0b; both are on the branch.
+- K-10 (R-025) needs the checkpoints; not re-derivable here. Its order-0 part
+  reproduces R-023 (merged) by the author's statement and its SHA256SUMS.
+
+Planted by the certifier: bus_share.py with the warm-up skip set to 0; the
+re-derived summary then differs from the committed one, so the committed
+summary pins the reader. The probe kernel mutant (the old temporaries text) was
+run on the M1 and test_substrate failed on it (evidence/m1/sv1/before-*); Metal
+cannot run here.
+
+Readings checked against the raw:
+- J-2: the gap to MLX is mostly the gather at 8,192 and above (gather 710,
+  882, 511 us of a GPU gap of 728, 908, 673); at 4,096 launch dominates the
+  step and the flat kernel is faster than MLX. The row says this.
+- K-11: our executor and mlx-lm read the same bytes a step (x K-10 1.003 to
+  1.007). The idle bus time is real but its cause is not isolated: the parity
+  program reads each token back before the next step, mlx-lm's generator
+  overlaps. The row says "may be"; it is a lead for SV-5 and K-11 arm (a), not
+  a finding about the engine.
+- mlx-lm 8-bit tokens equal ours for the first 70 of 768 only; expected under
+  R-022 (bf16 logit offset), and the bytes figure does not depend on tokens.
+
+Certifier change: PR-PAGED-3's BEGIN marker moved below its heading, as every
+other block in §6 has it. Text otherwise unchanged; it stays unfrozen.
+
+Gates on the merge tree: om-freeze verify 5 entries ok; check doc, holes,
+boundary, prov syn, intake parity, claims ok.
+
+Open after merge: V3-2 (PR-MLX-3), V3-6 (PR-DECOUPLE-1 freeze), V3-5 (owner's
+mind on disk), and K-10's bytes per accepted drafted token (no acceptance rate
+measured yet).

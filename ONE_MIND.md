@@ -1938,8 +1938,9 @@ Status: written 2026-12-15 before any trace of the A-3 corpus is read for this p
 **Labels.** MEASURED on the traces of the A-3 corpus and the machine named in the receipt, at a commit that contains the frozen block; reader in Rust; every outcome published, the kill line included.
 <!-- PREREG:PR-DB-1:END -->
 
-<!-- PREREG:PR-PAGED-3:BEGIN -->
 ### PR-PAGED-3 — Does a decode read with cheaper page addressing match MLX's own attention on the M1? (text only, not frozen; written by packet J-2)
+
+<!-- PREREG:PR-PAGED-3:BEGIN -->
 
 **Why.** R-021 killed the paged decode read. R-027 says where its time goes: the gap to MLX is the gather, and the gather is the address arithmetic of the block table, not the order of the pages. A block of the two-pass kernel reads keys 64 apart and a page holds 16 tokens, so every key is in another page and pays its own table load, division and remainder. With flat addresses the same kernel takes 0.90 to 1.12 times MLX's GPU time. PR-PAGED-2 is the name packet J-1 holds for the verify bands; this block is about one new token only.
 
