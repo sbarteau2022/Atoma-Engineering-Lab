@@ -1,0 +1,143 @@
+PR-DISTILL-1 (DRAFT, not frozen, not in ONE_MIND.md section 6): minting atoms by distillation, runs T-7 (local teachers on the 8 GB M1) and T-8 (API teachers through the harness).
+Written 2026-12-15 by packet T-3 from AUDIT.txt and CARRY.txt in this folder. Sources: [P] MetaHackathon repository @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a,
+[E] atoma-rust-runtime @ d31b11f6fe7e00f2e2c412e18a6919f0b957e59f. Every rule below is taken from the protocol, its engine or ONE_MIND.md (rows T-3, T-7, T-8, PR-MEM-4);
+where none of them fixes a number or rule, the item says OPEN and what is missing. Nothing here is a chosen number. The block cannot be frozen while an OPEN item marked [blocks]
+remains.
+
+QUESTION
+  How many atoms that pass every gate below does each teacher yield, per class, and how many candidates does each gate reject, with every stored atom re-verifying from its receipt?
+  (T-7 and T-8 "Done when"; T-3 row: "the yield counted as verified novel atoms per teacher token".)
+  Not asked here: whether the atoms make a model better. That is PR-MEM-4 (third arm), which does not run until the owner says so (PR-MEM-4 "Note").
+
+1. ATOM CLASSES (CARRY.txt A2)
+  W  weight-mode atom: one selected row of one tensor of a frozen checkpoint; no prompt. Protocol Pillar 1 (PROTOCOL.md:15; distill_engine.rs:209-211, :1119-1971).
+  H  hidden-state trajectory atom: one kept step (hidden_state, next_op_probs, layer_index) of a local teacher's forward pass on a prompt. Protocol Pillar 2 (PROTOCOL.md:16;
+     distill_engine.rs:328-498). Arcs between consecutive kept steps of one trajectory are recorded with their atoms (distill_engine.rs:421-456).
+  X  text-trajectory atom: a span of an API teacher's response, reached only through om-harness-model. No hidden state is claimed (ONE_MIND T-8).
+  The class is a field of the atom and of its receipt. Counts are never summed across classes in a headline figure.
+  OPEN [blocks X]  What an X atom is: the protocol defines no unit of text (step, sentence, tool call, whole response) and no projector for text (AUDIT.txt 5).
+  OPEN  Whether layer-anchor arcs and in-layer triangles of the source's weight path (distill_engine.rs:1835-1968) are minted for class W. They join rows, not trajectory steps
+        (AUDIT.txt 2.4); the protocol's text calls arcs "reasoning arcs from trajectories" (PROTOCOL.md:16).
+
+2. TEACHERS AND ROSTER
+  2.1 Fields every roster row carries before any read (brief; ONE_MIND T-7, T-8; PROTOCOL.md:13; model_roster.json):
+      name; revision; for W and H the whole-weights digest (SHA-256 over all shards in sorted filename order, with the per-shard digests; scripts/fingerprint_models.py:28-56),
+      for X the provider and the model id and revision as the provider reports them; licence (W, H) or the provider's terms for derived output (X); size (total bytes on disk
+      for W and H; for X as the provider states it, or "not stated"); quantization; num_layers (W, H); scope shared or private (PROTOCOL.md:19); the class or classes allowed.
+  2.2 G-R (roster): a teacher is read only if its row has every field of 2.1 and, for W and H, the digest recomputed at load equals the row's digest (PROTOCOL.md:14
+      "Verify fingerprint"). Fail: no read, and the failure is a receipt.
+  2.3 State of the current roster (AUDIT.txt 4.2, CARRY.txt C): five rows R1-R5; no row has revision (R3's appears only inside its path), licence or size; R2-R5 digests are
+      truncated and match no receipt; R1 has two receipt files. Every row must be re-pinned before 2.2 can pass.
+  2.4 Fit on the M1 (CARRY.txt C1, C2; INFERRED): R1-R5 can only be class W on the M1 (16.0 to 19.5 GB each on disk); none can be class H there.
+  OPEN [blocks T-7 H]  Which local teacher(s) for class H fit in 8 GB with the runtime: none is on the roster.
+  OPEN [blocks T-8]  Which API provider(s) and model(s); their terms for derived output (ONE_MIND T-8 requires them recorded before any atom enters a release).
+  OPEN  Whether R1-R5 (or some of them) are to be distilled as class W at all in this preregistration, and from which disk.
+
+3. INPUTS (prompts and rows)
+  3.1 Class W: the rows chosen by the analytic sieve E_est(r) = out_scale[r]^2 * sum_g G * ((q_mean*s + b)^2 + q_var*s^2), sorted descending, index tie-break, top k per tensor
+      (distill_engine.rs:507, :533-564, :1596-1600), with the per-band budget of PER_MODEL...:41-56.
+      OPEN  k per tensor and total budget B per teacher: the source gives B = 128 / 96 / 64 as "PROPOSED ... starting point" (PER_MODEL...:78) and the binary defaults top_k 6
+            (monster_hybrid_server.rs:829). The screen budget (256 rows, distill_engine.rs:1184) and slab cap (256 KiB, :1499) likewise.
+      OPEN  Band counting rule: floor(0.34 L) (PER_MODEL...:44-46; 17/17/18 at L=52) or the ratio test of the engine (distill_engine.rs:142, :159-177; 18/18/16 at L=52).
+  3.2 Class H: one forward pass per prompt; one step per layer in layer order; steps in all three bands (PER_MODEL...:89-91, :140).
+      OPEN [blocks H]  The prompt set: the protocol names none (AUDIT.txt 1.3). Its source, size, licence and digest, and that nothing private is in it.
+  3.3 Class X: prompts sent through om-harness-model; request and response bytes digested.
+      OPEN [blocks X]  The prompt set and its size; that nothing private leaves the machine (ONE_MIND T-8) needs the set fixed and committed before the run.
+  3.4 All prompt sets are committed with their SHA-256 before the run (same procedure as other section 6 blocks). The held-out set of section 6 below is committed first.
+
+4. GATES (an atom is stored only if it passes every gate of its class; each gate's value and verdict is in the receipt)
+  G-ENT  Entropy sieve (classes H; W and X see OPEN). H(p) = -sum_i p_i log2 p_i over the step's next-op distribution, p_i > 1e-12 (refraction.rs:329-335);
+         reject if H > 2.75 bits, compared in Q32.31 (distill_engine.rs:104, :353).
+         OPEN  W: the source has no sieve on weight rows (AUDIT.md:35); its "distribution" there is a four-band energy split (distill_engine.rs:237-245). Apply or not.
+         OPEN  X: applies only if the provider returns a full next-token distribution; with top-k logprobs only, the protocol has no rule.
+  G-NOV  Novelty (all classes). From the protocol: compare (coordinate, invariant, payload class) only, teacher excluded; an atom mints if its nearest existing atom is at
+         distance >= delta, otherwise it coalesces (salience +1) and is counted as coalesced (CONVERSION_MATH.md:18; PROTOCOL.md:17, :61). Identical content from two teachers is
+         one atom (PROTOCOL.md:61).
+         The only number in the sources: coalesce iff Lorentz inner product <= 1.0000001 and the invariant class matches, searched in the 27 neighbouring buckets at quantization
+         >>15, >>15, >>21 of Q32.31 (silo.rs:957-994); the parameter text says keep it (PER_MODEL...:93).
+         OPEN [blocks]  The coordinate itself. The hyperbolic coordinate waits on M-1 (CARRY.txt B3), and the source's coordinate depends on the shard digest in one path
+                        (AUDIT.txt 2.4). Missing: the content-only map from an atom's bytes (CARRY.txt B1) to the compared key, per class.
+         OPEN  delta: "sweep in ablation" (CONVERSION_MATH.md:80); no swept value exists.
+         OPEN  The reinforcement branch "OR it raises retained energy of an existing well" (CONVERSION_MATH.md:18) is defined nowhere (AUDIT.txt 1.4).
+         OPEN  X: no distance for text in the sources.
+         Floor that needs no OPEN answer: two candidates with equal content digests are one atom (exact duplicate), for every class.
+  G-JDG  Judge, per packet, content only, never teacher identity; mint only on pass (PROTOCOL.md:18).
+         OPEN [blocks]  What the judge checks and its pass rule. Never defined; none built (AUDIT.md:35; CONVERSION_MATH.md:70). Until defined, no atom enters a shared scope
+                        (PROTOCOL.md:29).
+  G-FID  True to its teacher on held-out prompts (ONE_MIND T-3 row).
+         OPEN [blocks]  The protocol has no such test. The nearest texts: "a fresh run with only pinned context + tail takes the same next action" (PROTOCOL.md:22), with
+                        "pinned context" and "tail" undefined; and the run-level A/B (CONVERSION_MATH.md:59), which is PR-MEM-4's.
+  G-INV  Teacher invariance, per run (PROTOCOL.md:58-66; TWIN_SPEC:5-17): the same content minted under two fingerprints gives (1) byte-identical coordinates for every step,
+         (2) one atom, not two, (3) identical retrieval ranking; and the identity grep over the mint and read paths finds teacher fields only in lineage, audit field and
+         receipts. The run receipt carries invariance_check: pass/fail with the grep output and the twin receipt. Fail: the run is void (PROTOCOL.md:66), and none of its atoms is kept.
+  G-RUN  Run gates, before a run commits (CONVERSION_MATH.md:64-67; distill_judge.rs:69-144):
+         G1 minted == candidates scanned (H, X: 1:1) or == scanned * f within tolerance t (W);
+         G2 novel + coalesced == minted;
+         G3 sum of per-class (and, if roles are kept, per-role) counts == minted;
+         G4 0 <= mean retained energy <= 1 (where a projection reports retained energy).
+         Fail: the run does not commit (no atom of it is stored) and the failure is a receipt.
+         OPEN  f and t for class W, which must be declared before the run (AUDIT.txt 1.4: f computed from the run makes G1 hold by construction).
+         OPEN  Whether G4 applies once no lossy projection is used (CARRY.txt B1, B3).
+  G-RE   Re-verification (ONE_MIND T-7, T-8 "Done when"): every stored atom is re-derived from its receipt alone: W by re-reading the row at the recorded offset from the shard with
+         the recorded digest; H by re-hashing the stored hidden-state and distribution bytes; X by re-hashing the stored response bytes against the recorded response digest. The
+         gates are then re-run on the re-derived input with the recorded parameters and must give the recorded verdicts. Any mismatch: the atom is removed and counted.
+  G-CAP  Capacity (CONVERSION_MATH.md:42-47; PROTOCOL.md:21): N_max = B_map / mem(atom).
+         OPEN  B_map ("from C21", CONVERSION_MATH.md:81; no figure in [P]). Prune rule when exceeded: leaf-only (PROTOCOL.md:21); "leaf" is undefined for a lossless store.
+
+5. RECEIPT FIELDS
+  Per atom (stored or rejected): receipt id; previous receipt digest (chain; CONVERSION_MATH.md:58); run id; engine commit; parameters digest; class; roster row and teacher digest
+  (W, H) or provider, model id and revision as reported (X); source locator per class (CARRY.txt B1: W shard digest, tensor, dtype, bits, group size, row, offset, length;
+  H prompt digest, token position, layer, hidden-state digest, distribution digest; X request digest, response digest, span offsets); content digest; each gate's measured
+  value and verdict (entropy bits; nearest-neighbour key and distance; judge verdict and judge id; fidelity verdict); verdict novel / coalesced (with the existing atom id) /
+  rejected (with the gate).
+  Per run: run id; start and end time; machine; teacher rows; prompt-set digests; held-out set digest and the absence check of section 6; parameters (k, B, bands, f, t, delta,
+  entropy limit); counts per class: scanned, minted, novel, coalesced, rejected per gate, inputs not read per reason (CARRY.txt A6); bytes read (W); tokens in and out (H, X);
+  G1-G4 values and verdicts; invariance_check with grep output and twin receipt (PROTOCOL.md:66); the digest of the store before and after.
+  Teacher identity appears in these receipts and the lineage table only, never in any field the mind's read path uses (PROTOCOL.md:65).
+
+6. HELD-OUT CONTROL (PR-MEM-4 third arm, ONE_MIND 2026-12-15 text)
+  The held-out tasks are fixed and committed with their digest before any teacher is run; every held-out task is shown absent from the store before minting.
+  OPEN [blocks]  The held-out set itself (T-6 names "the held-out tasks of A-2"; A-2's set is not yet fixed).
+  OPEN [blocks]  The absence test: what "absent" is measured on (atom content bytes, payload text, receipts' prompts) and the match rule beyond exact digest equality
+                 (a near-duplicate measure and threshold). The protocol has none.
+  OPEN  Whether the prompts sent to teachers (H, X) must also be disjoint from the held-out tasks. PR-MEM-4 names the store only.
+  The absence check is re-run after minting with the same rule; any held-out task found in the store after minting is reported with the atom ids that contain it.
+
+7. WHAT IS REPORTED (section 9 of ONE_MIND.md, one row per teacher per class)
+  Yield: stored atoms that passed every gate and re-verified (G-RE).
+  Yield rate: per teacher token for H and X (T-3 row).
+  OPEN  The denominator for class W, which reads no tokens (bytes read, rows screened, or rows selected).
+  Rejections: per gate (G-R, G-ENT, G-NOV coalesced, G-JDG, G-FID, G-RE), and inputs not read per reason.
+  Run-level: G-INV verdict, G1-G4 values, wall time, peak memory, bytes read; the store digests before and after.
+  Every outcome is published, the kill line included. No capability figure is reported from this block (that is PR-MEM-4).
+
+8. KILL LINE
+  From the protocol, applied as written:
+  K1  G-INV fails: the run is void and none of its atoms is kept (PROTOCOL.md:66).
+  K2  G-RUN fails: the run does not commit (CONVERSION_MATH.md:61-67).
+  K3  Any stored atom fails G-RE after the run: the atom is removed; the run reports it.
+  OPEN [blocks]  The yield kill line: the protocol's only figure is a floor of 8,644 atoms / 104,312 arcs taken from an earlier map (PROTOCOL.md:54). Whether that floor, another
+                 figure, or "yield of zero per class" kills the method for this repository is the owner's.
+  OPEN  The capability kill (DeltaCap < 0 or a regression on held-out tasks, CONVERSION_MATH.md:59) belongs to PR-MEM-4; whether PR-DISTILL-1 stops minting on it.
+
+9. SMALLEST DECISIVE RUN (as the sources allow; INFERRED)
+  One W run on one re-pinned roster teacher, streamed on the M1, with G-R, G-NOV (exact-duplicate floor), G-RUN, G-INV and G-RE, measures yield and rejection per gate for class W
+  without any OPEN item marked [blocks] for W except the coordinate and the judge. It cannot be frozen until those two are answered.
+
+10. LABELS AND PROCEDURE
+  MEASURED on the machine named in the run receipt. Tools in Rust; no Python or JSON inside the model boundary; JSON and provider formats parsed at the om-harness-model edge.
+  Teacher fields never readable by the mind's read path. The block, its prompt sets, held-out set and parameters are committed with SHA-256 before any teacher is run; one command
+  runs the mint; no edit between steps.
+
+OPEN ITEMS FOR THE OWNER (collected; [blocks] = the block cannot be frozen without it)
+  O1 [blocks X]  What an X atom is (unit of text) and how its novelty is measured.
+  O2 [blocks H]  Which local teacher fits the M1 for class H.
+  O3 [blocks X]  Which API providers and models, and their terms for derived output.
+  O4 [blocks H, X]  The prompt sets (source, size, licence, nothing private).
+  O5 [blocks]  The per-atom judge: what it checks and its pass rule.
+  O6 [blocks]  The fidelity test ("true to its teacher on held-out prompts").
+  O7 [blocks]  The atom's compared key and coordinate (waits on M-1); delta; the reinforcement branch.
+  O8 [blocks]  The held-out set and the absence rule; whether teacher prompts must avoid it.
+  O9 [blocks]  The yield kill line.
+  O10 Entropy sieve for W and for X; k, B, screen budget, band counting rule; f and t; G4 applicability; B_map and the prune rule; the yield denominator for W;
+      whether R1-R5 are distilled as class W; whether weight-path layer arcs count as atoms; whether a capability failure in PR-MEM-4 stops minting.

@@ -1,0 +1,134 @@
+T-3 carry list: what of the distillation protocol and its engine goes into this repository, and what is rebuilt. Written 2026-12-15 from AUDIT.txt in this folder.
+Sources as in AUDIT.txt: [P] MetaHackathon repository @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a, [E] atoma-rust-runtime @ d31b11f6fe7e00f2e2c412e18a6919f0b957e59f.
+Citations and the labels READ / INFERRED follow AUDIT.txt. "Carry" means the definition, number or algorithm crosses, re-written in Rust in this repository with a Provenance
+line naming the source file and commit. No source file crosses unchanged into the workspace; anything copied goes to sandbox/ through I1 first.
+
+RULES APPLIED (from the brief)
+  R-a No Python or JSON inside the model boundary; at the edge only (file and network formats are parsed at the edge into typed records, raw bytes digested for receipts).
+  R-b Fail loud: an input that cannot be read is an error with a reason, counted in the run receipt; never a silent skip.
+  R-c Receipts for everything: every atom, every rejection, every skipped input.
+  R-d Lossless first: the atom keeps its source exactly (bytes, or a locator into digest-pinned bytes); any lossy coordinate is a derived index, rebuilt from the lossless record.
+  R-e The M1 has 8 GB: a local teacher whose forward pass is needed must fit; weight-only reading streams from disk.
+  R-f API teachers give text only: they yield trajectory atoms of a separate class, with no hidden-state claim.
+
+==================================================================================================
+A. CARRY (definition or algorithm crosses; code is written here)
+==================================================================================================
+A1  The no-gradient stance: no weight write, no optimizer, one read of the teacher.
+    Source: CONVERSION_MATH.md:74; DEPTH_PROOF:64, :84-85 (READ). Why: it is the owner's replacement for training (ONE_MIND 8.4.7 item 3). How: teacher bytes are opened read-only and
+    their digest is recomputed at load (PROTOCOL.md:14 "Verify fingerprint").
+
+A2  Two atom sources, kept as two typed classes, plus the API class the brief adds:
+      W  weight-mode atom: from frozen weight rows, no prompt (distill_engine.rs:209-211, :1119-1971).
+      H  hidden-state trajectory atom: from (hidden_state, next_op_probs, layer_index) steps of a local teacher's forward pass (refraction.rs:173-182; distill_engine.rs:328-498).
+      X  text-trajectory atom: from an API teacher's text through om-harness-model; no hidden state, no next-op distribution unless the provider returns one (R-f; ONE_MIND T-8).
+    Why: the protocol's projector refuses an empty distribution (refraction.rs:201-203), so X cannot reuse the H path; the class must be in the type and the receipt.
+
+A3  Teacher invariance (PROTOCOL.md section 8, :58-66) as a written invariant of the mint and read paths, and the twin-fingerprint test's three assertions plus the identity grep
+    (TWIN_SPEC:5-17). Why: it is binding in the owner's text and testable. Rebuild: the test is a Rust test in om-bench against this repository's mint path; the Python smoke
+    (scripts/twin_fingerprint_run.py) does not cross, because its projector is a SHA-256 of the content, which makes assertion 1 true by construction (AUDIT.txt 4.1).
+    Needs: the run receipt field invariance_check with the grep output and the twin receipt (PROTOCOL.md:66).
+
+A4  The entropy sieve: H(p) = -sum p log2 p over the next-op distribution, reject above 2.75 bits, compared in fixed point (refraction.rs:329-335; distill_engine.rs:104, :353).
+    Applies to class H. Whether it applies to W (where the "distribution" is a four-band energy split, distill_engine.rs:237-245) and to X (only with provider logprobs) is OPEN
+    in PREREG-DRAFT.txt.
+
+A5  The analytic scale/bias sieve and greedy top-k with index tie-break (distill_engine.rs:507, :533-564, :1503-1600). Why: it ranks rows from scales and biases only, so a
+    quantized checkpoint is screened without dequantizing it, which suits R-e. Rebuild: the 256-row screen budget and 256 KiB slab cap (:1184, :1499) become declared run parameters.
+
+A6  Streaming read of safetensors by seek (one header, scale slabs, one row at a time; distill_engine.rs:1136-1151, :1602-1613). Why: R-e; RAM use is bounded by a row, not the
+    model. Rebuild: a strict header parser at the edge that errors on any entry it cannot read (the source skips silently, :904-912) and counts every tensor it does not mint from,
+    by reason (the source counts only digest re-ingest skips, :1243, :1469).
+
+A7  The fingerprint method: SHA-256 per shard and SHA-256 over the concatenation of all shards in sorted filename order (scripts/fingerprint_models.py:28-56; receipt field "method").
+    Why: it is a whole-weights digest. Rebuild in Rust. It replaces the engine's per-shard header digest (distill_engine.rs:1152) and first-64-KiB digest (:968) as the teacher
+    identity in receipts; those two may be kept as per-shard locators but not as the teacher digest. Roster rows R2-R5 need re-pinning (AUDIT.txt 4.2: truncated strings).
+
+A8  Tensor-level idempotency: skip a (weights digest, tensor, bits, group size, k) already ingested (distill_engine.rs:1459-1471). Why: re-runs are free and visible in the receipt.
+    Rebuild: the key uses the whole-weights digest of A7.
+
+A9  The four run gates G1-G4 (CONVERSION_MATH.md:64-67; distill_judge.rs:69-144) as a check the mint writer runs before it commits a run, refusing the commit on failure (R-b).
+    Needs: the fan-out f and its tolerance for class W declared before the run (AUDIT.txt 1.4); the G2 form is the corrected one (CONVERSION_MATH.md:65).
+
+A10 Novelty accounting: every candidate atom ends as exactly one of novel, coalesced, or rejected-by-gate, with the boolean kept to the receipt (distill_engine.rs:1322-1332,
+    :2026-2031; DEPTH_PROOF Theorem 2). Rebuild: applies to every class and every payload kind; the source exempts ATOMA_OP payloads from coalescence (silo.rs:968-970), which
+    does not cross.
+
+A11 The conversion math as reporting definitions for PR-MEM-4: cov(T), Cap(T) = Cap0 + alpha * cov * Rbar, N_max = B_map / mem(atom), cov_ceil, the units rule for alpha
+    (CONVERSION_MATH.md:16, :27, :33-49, :78). alpha, p_useful, delta and B_map stay open (CONVERSION_MATH.md:78-81).
+
+A12 Lineage write-only for execution: the teacher digest lives in the lineage table, the atom's audit field and the receipt chain, and no read path consults it
+    (PROTOCOL.md:65; silo.rs:948-955 is the lineage push). Carry as the separation of the receipt store from the mind's read interface.
+
+A13 The depth-band allocator as declared parameters (0.34 / 0.68 bands; 0.20 / 0.50 / 0.30 budget; k_band = max(1, round(B_band / n_band)); PER_MODEL...:41-56;
+    research-grade-harness/src/distillation.rs:55-96). Why: the protocol makes it binding for a "maximized" pass (PER_MODEL...:132-139). Its numbers are labelled PROPOSED priors
+    in the source, so they enter the receipt as parameters, not as findings. Note the two counting rules differ: floor(0.34 L) in PER_MODEL...:44-46 and ablation_sweep.py:62-64
+    gives 17/17/18 at L=52; the ratio test in distillation.rs:62-70 and the engine gives 18/18/16 (READ). Which one the receipt uses is OPEN (PREREG-DRAFT.txt).
+
+A14 The roster's own fields (name, path, quant, num_layers, fingerprint, fingerprint_source, scope; model_roster.json; validate_roster.py:7) extended by the fields PR-DISTILL-1
+    names. Rebuild: a typed record in om-ir; its text file is read at the edge (R-a); validation in Rust, failing on an empty roster (validate_roster.py:22-25) and on any
+    missing field. validate_roster.py defaults a missing scope to private (:30-31); here a missing field is an error (R-b).
+
+==================================================================================================
+B. REBUILD (the need crosses; the source's way of meeting it does not)
+==================================================================================================
+B1  Atom record. The source atom stores a lossy coordinate and a payload of 16 floats or a sketch (AUDIT.txt 1.5). Rebuild (R-d): the atom stores, per class,
+      W: weights digest, shard digest, tensor name, dtype, bits, group size, row index, byte offset and length, and the row bytes or their digest (the row is re-readable from
+         the pinned shard);
+      H: prompt digest, token position, layer index, the hidden-state vector bytes and the next-op distribution bytes, each with its digest;
+      X: request bytes digest, response bytes digest, the response text span the atom was cut from (offsets), provider and model id as reported.
+    The coordinate (if any geometry is admitted) is a derived field recomputed from these bytes by a versioned projector, so it can be rebuilt without re-running the teacher.
+
+B2  Per-atom receipt, hash-chained (CONVERSION_MATH.md:58 asks for a sha-chained receipt chain; no code has one, AUDIT.md:44). Each receipt: previous receipt digest, run id,
+    roster row, class, source locator (B1), every gate with its measured value and verdict, parameters digest, engine commit. Rejections get receipts too (R-c).
+
+B3  Coordinate and novelty geometry. The source's coordinate is (role well direction * 0.8047355) + small offsets (distill_engine.rs:276-281 and five other sites), and the file
+    path adds a term derived from the shard digest (:1312-1320, :1761-1769), which section 8 forbids. Rebuild: whether any hyperbolic coordinate is used waits on M-1's verdict
+    (PR-MEM-3); until then novelty is decided on content (exact digest equality as the floor) and the hyperbolic cosh gate is not built. The 12-role icosahedral routing,
+    the +0.35 depth bonus, Wigner frames, MLIR op synthesis and holonomy salience (distill_engine.rs:118-207, :408-479) are held for the same reason. INFERRED from ONE_MIND M-1
+    ("The verdict decides whether any hyperbolic geometry is built in v1").
+
+B4  Per-atom judge. Specified (PROTOCOL.md:18) and never defined or built (AUDIT.md:35). Rebuild after the owner defines it (OPEN in PREREG-DRAFT.txt). Until then no atom
+    enters a shared scope (PROTOCOL.md:29).
+
+B5  Hidden-state tap producer. Nothing in [E] produces class-H taps from a real teacher's forward pass inside the distill path; the demo and tests feed hand-written sin/cos
+    vectors (monster_hybrid_server.rs:671-707, :760-780). Rebuild: the tap comes from this repository's execution engine (native/rt) for a teacher that fits in 8 GB, as a
+    layer-indexed read-only hook; its bytes are hashed at capture (FrozenShard::from_tap's canonical byte layout, refraction.rs:197-231, is a usable model for that digest).
+
+B6  Python scripts and JSON tape. fingerprint_models.py, validate_roster.py, validate_taps.py, twin_fingerprint_run.py and ablation_sweep.py do not cross (R-a). Their checks are
+    rebuilt in Rust (A3, A7, A14). validate_taps.py also exits 1 on a valid tape (AUDIT.txt 4.1, RUN), so its exit code is not usable as a gate as it stands.
+
+B7  Payload constants that are not teacher data (spine_certainty 0.94 / 0.96, token_id_hint = row % 200,000, next_mlir_id from layer % 64, synthetic effectors and MGS ranks,
+    row padding, I64 read as value % 1024 / 1024, U8 scales as powers of two; AUDIT.txt 2.4). Do not cross (an atom claims teacher provenance; these are not from the teacher).
+    Rebuild: the atom stores only bytes read from the teacher (B1) and fields computed from them by a named function.
+
+B8  Machine paths and model-specific defaults (roster paths, monster_hybrid_server.rs:1360-1376, total_layers 64 / 40 at distill_engine.rs:2129-2140). Do not cross. Layer count
+    and quantization come from the roster row and the checkpoint's own config read at the edge; a missing value is an error.
+
+B9  Persistence. The ATOMA_MAP_V1 single-file vault (silo.rs:1548-1614) does not cross; the store is M-7's. The protocol's snapshot + WAL step (PROTOCOL.md:20) is a
+    requirement on that store.
+
+B10 The interim judge and allocator crate (research-grade-harness) do not cross as code: serde-derived types (distill_judge.rs:15) and no caller (AUDIT.txt 2.3). Their logic
+    crosses as A9 and A13.
+
+B11 Merge and scope (PROTOCOL.md:19, :26-29): no scope field exists in the source atom (silo.rs:1020-1030). Rebuild in the store (M-7) with the scope in the receipt.
+
+==================================================================================================
+C. TEACHERS: WHAT THE CURRENT ROSTER ALLOWS ON AN 8 GB M1 AND THROUGH AN API
+==================================================================================================
+C1  Class W from R1-R5: possible in principle on the M1, since reading streams a row at a time (A6), if the shards are on a disk the M1 can read (16.0 to 19.5 GB each,
+    AUDIT.txt 3). INFERRED. Before any run: re-pin R2-R5 digests (A7), add revision, licence and size to each row, and remove absolute paths from the record (B8).
+C2  Class H from R1-R5: not possible on the M1. Each is 16.0 GB or more at its recorded quantization; a forward pass needs the weights resident. INFERRED. A class-H run on the
+    M1 needs a different, smaller teacher on the roster (OPEN: which).
+C3  Class X: any API teacher, through om-harness-model only (ONE_MIND T-8). Needs per provider: model id and revision as reported, terms for derived output recorded before any
+    atom enters a release, and a prompt set with nothing private in it. The protocol has no projector, novelty measure or judge for text (AUDIT.txt 5); each is OPEN.
+
+==================================================================================================
+D. ORDER (what must exist before the first minting run; INFERRED from A-C)
+==================================================================================================
+  1 roster record type and validator (A14) with re-pinned whole-weights digests (A7);
+  2 lossless atom record and chained receipt (B1, B2) in om-ir;
+  3 mint writer with the run gates (A9), novelty accounting (A10) and counted skips (A6);
+  4 for W: streaming reader + analytic sieve (A5, A6); for H: the tap hook (B5) and a small teacher; for X: the om-harness-model edge (A-1) and a prompt set;
+  5 twin-fingerprint test in Rust (A3) passing on the mint path;
+  6 the owner's answers to the OPEN items of PREREG-DRAFT.txt, then the freeze.
