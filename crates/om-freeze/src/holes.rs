@@ -71,41 +71,83 @@ fn section_8_6(doc: &str) -> Result<&str, String> {
 
 fn table_ids(section: &str) -> Result<BTreeSet<String>, String> {
     let mut rows = BTreeSet::new();
-    let mut in_table = false;
-    for line in section.lines() {
-        if !in_table {
-            if first_cell(line) == Some("Hole") {
-                in_table = true;
+    let mut header_cols = None;
+    let mut saw_separator = false;
+    let mut table_ended = false;
+    for (idx, raw_line) in section.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim();
+        let Some(cols) = header_cols else {
+            if let Some(cells) = parse_row_cells(line) {
+                if cells.first().copied() == Some("Hole") {
+                    header_cols = Some(cells.len());
+                }
             }
             continue;
-        }
-        if !line.starts_with('|') {
-            break;
-        }
-        let Some(cell) = first_cell(line) else {
-            continue;
         };
-        if !is_hole_id(cell) {
+        if !line.starts_with('|') {
+            table_ended = true;
             continue;
+        }
+        if table_ended {
+            return Err(format!(
+                "§8.6 row {line_no} cannot be read (row after table ended): {line}"
+            ));
+        }
+        let cells = parse_row_cells(line).ok_or_else(|| {
+            format!("§8.6 row {line_no} cannot be read (missing closing '|'): {line}")
+        })?;
+        if cells.len() != cols {
+            return Err(format!(
+                "§8.6 row {line_no} cannot be read (expected {cols} columns, got {}): {line}",
+                cells.len()
+            ));
+        }
+        if !saw_separator && is_separator_row(&cells, cols) {
+            saw_separator = true;
+            continue;
+        }
+        if is_separator_row(&cells, cols) {
+            return Err(format!(
+                "§8.6 row {line_no} cannot be read (unexpected separator row): {line}"
+            ));
+        }
+        let cell = cells[0];
+        if cell.is_empty() {
+            return Err(format!(
+                "§8.6 row {line_no} cannot be read (empty hole id): {line}"
+            ));
+        }
+        if !is_hole_id(cell) {
+            return Err(format!(
+                "§8.6 row {line_no} cannot be read (invalid hole id {cell:?}): {line}"
+            ));
         }
         if !rows.insert(cell.to_string()) {
             return Err(format!("§8.6 lists {cell} on more than one row"));
         }
     }
-    if !in_table {
+    if header_cols.is_none() {
         return Err("§8.6 has no hole table".into());
+    }
+    if !saw_separator {
+        return Err("§8.6 hole table has no separator row".into());
     }
     Ok(rows)
 }
 
-fn first_cell(line: &str) -> Option<&str> {
-    let rest = line.trim().strip_prefix('|')?;
-    let cell = rest.split('|').next()?.trim();
-    if cell.is_empty() {
-        None
-    } else {
-        Some(cell)
-    }
+fn parse_row_cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn is_separator_row(cells: &[&str], cols: usize) -> bool {
+    cells.len() == cols
+        && cells.iter().all(|c| {
+            let stripped = c.strip_prefix(':').unwrap_or(c);
+            let stripped = stripped.strip_suffix(':').unwrap_or(stripped);
+            !stripped.is_empty() && stripped.bytes().all(|b| b == b'-')
+        })
 }
 
 /// `H-ENGINE-01`: `H`, an uppercase name, a numeric suffix.

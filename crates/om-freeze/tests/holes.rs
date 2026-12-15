@@ -85,3 +85,30 @@ fn fails_when_a_variant_is_added() {
         "{err}"
     );
 }
+
+#[test]
+fn refuses_an_unreadable_row_in_section_8_6() {
+    let codes = hole_codes();
+    let valid = fixture(&codes);
+    check_holes(&valid, &codes).unwrap();
+
+    let bad_rows = [
+        "| H-BAD | §3.4 | missing numeric suffix | later |\n",
+        "| `H-EXTRA-01` | §3.4 | backticks around id | later |\n",
+        "| | §3.4 | empty first cell | later |\n",
+        "| H-EXTRA-01 | §3.4 | missing closing pipe\n",
+        "  | bogus | §3.4 | indented bad row | later |\n",
+        "|---|---|---|---|\n",
+        "\n| H-EXTRA-01 | §3.4 | row after blank line | later |\n",
+    ];
+
+    let marker = "\n## 9. Results ledger";
+    for bad in bad_rows {
+        let doc = valid.replacen(marker, &format!("{bad}{marker}"), 1);
+        let err = check_holes(&doc, &codes).unwrap_err();
+        assert!(
+            err.contains("§8.6"),
+            "expected refusal naming §8.6 for row {bad:?}, got: {err}"
+        );
+    }
+}
