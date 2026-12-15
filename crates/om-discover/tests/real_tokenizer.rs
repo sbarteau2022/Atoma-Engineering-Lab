@@ -8,6 +8,10 @@
 //! `cargo test -p om-discover -- --include-ignored`. The tests are marked
 //! ignored so that a plain `cargo test` reports them as not run; run with the
 //! variable unset, they fail.
+//!
+//! Provenance: written in this repository (first added in commit 5d323fb,
+//! 2026-12-13, "P2-29, P2-30: typed vocabulary at the edge and the boundary
+//! transducer").
 
 use std::path::PathBuf;
 

@@ -1,6 +1,10 @@
 //! The log's rules, on plain-data steps (no engine): what it derives, what it
 //! refuses when recording, and what it refuses when reading a file whose
 //! frames have been forged with every digest and link recomputed.
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 
 mod common;
 

@@ -1,5 +1,8 @@
 //! The weights digest, scheme `om-weights-digest-v1`
 //! (`crates/om-discover/src/digest.rs`).
+//!
+//! Provenance: written in this repository (first added in commit 087bb3b,
+//! 2026-12-12, "P2-22: a real weights digest for checkpoint identity").
 
 use om_discover::{discover, WEIGHTS_DIGEST_SCHEME};
 use serde_json::{json, Map, Value};

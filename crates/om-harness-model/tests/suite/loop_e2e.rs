@@ -12,6 +12,10 @@
 //! What is real: the TCP exchange, the request bytes the peer logs, the
 //! process the shell tool starts, the MCP server program the echo, sleep and
 //! fail tools talk to, the store and the log files.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use super::common::*;
 use om_harness::{

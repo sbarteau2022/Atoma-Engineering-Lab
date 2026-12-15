@@ -15,6 +15,10 @@
 //! entry is the token it chose; and the same step on a new sequence gives the
 //! same bits. They do not prove the logits are right: that is PR-MLX-1
 //! (ONE_MIND.md §6), run by `sandbox/mlx-executor/parity`.
+//!
+//! Provenance: written in this repository (first added in commit 7d1fa82,
+//! 2026-12-13, "MLX executor: refusal tests, the gated MLX suites in the test
+//! script, and the identity-checked constructor with its real-model tests").
 
 use om_core::mlx::{mlx_engine, MlxCheckpoint};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};

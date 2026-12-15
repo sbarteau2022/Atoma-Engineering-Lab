@@ -9,7 +9,7 @@
 //!   `final_logit_softcapping`), so those three come from the family's named
 //!   rules;
 //! - the tokenizer is the real Qwen3.5-0.8B folder when `OM_TOKENIZER_DIR`
-//!   names it (tests marked ignored), else the small synthetic vocabulary of
+//!   names it (tests marked ignored), else the small byte-level vocabulary of
 //!   `common`;
 //! - **no real weight file is available here**. Where a test needs one it
 //!   writes a few hundred bytes in the safetensors layout with the names,
@@ -20,6 +20,10 @@
 //! The ignored tests need `OM_TOKENIZER_DIR` (a folder holding
 //! `tokenizer.json`, `tokenizer_config.json` and `chat_template.jinja`, branch
 //! `fixtures/qwen35-tokenizer`) and are run with `--include-ignored`.
+//!
+//! Provenance: written in this repository (first added in commit 5235e16,
+//! 2026-12-13, "Carry numeric, geometry and element-type facts from real
+//! files into the model identity").
 
 mod common;
 
@@ -53,7 +57,7 @@ const KERNELS: KernelTypes = KernelTypes {
     accumulation: Dtype::F32,
 };
 
-/// The weight format the synthetic header below states.
+/// The weight format the hand-written header below states.
 const QUANTIZED: WeightFormat = WeightFormat::Affine {
     bits: 4,
     group_size: 64,
@@ -123,7 +127,7 @@ struct Tokenizer {
     template: Template,
 }
 
-fn synthetic_tokenizer() -> Tokenizer {
+fn small_vocabulary_tokenizer() -> Tokenizer {
     Tokenizer {
         vocabulary: common::vocabulary(),
         template: common::template(),
@@ -217,7 +221,10 @@ fn without_weights(tok: &Tokenizer, name: &str) {
 
 #[test]
 fn a_real_config_without_weights_is_refused_naming_exactly_the_weight_format() {
-    without_weights(&synthetic_tokenizer(), "no-weights-synthetic-tokenizer");
+    without_weights(
+        &small_vocabulary_tokenizer(),
+        "no-weights-small-vocabulary-tokenizer",
+    );
 }
 
 #[test]
@@ -259,7 +266,10 @@ fn with_weights(tok: &Tokenizer, name: &str) {
 
 #[test]
 fn a_real_config_and_a_quantized_header_attach_end_to_end() {
-    with_weights(&synthetic_tokenizer(), "weights-synthetic-tokenizer");
+    with_weights(
+        &small_vocabulary_tokenizer(),
+        "weights-small-vocabulary-tokenizer",
+    );
 }
 
 #[test]
@@ -285,7 +295,7 @@ fn identity_of(config: &str, name: &str, tok: &Tokenizer) -> Identity {
 
 #[test]
 fn two_configs_that_differ_in_one_fact_have_different_geometry_digests_and_diff_names_the_field() {
-    let tok = synthetic_tokenizer();
+    let tok = small_vocabulary_tokenizer();
     // (name, base config, key path, new value, the component diff names)
     let cases: Vec<(&str, &str, &str, Option<Value>, &str)> = vec![
         (
@@ -410,7 +420,7 @@ fn two_configs_that_differ_in_one_fact_have_different_geometry_digests_and_diff_
 
 #[test]
 fn two_spellings_of_one_epsilon_are_one_identity() {
-    let tok = synthetic_tokenizer();
+    let tok = small_vocabulary_tokenizer();
     let with = |text: &str| {
         let doc = edited(QWEN36, "text_config.rms_norm_eps", Some(json!("__eps__")));
         identity_of(&doc.replace("\"__eps__\"", text), "spelling", &tok)
@@ -428,7 +438,7 @@ fn two_spellings_of_one_epsilon_are_one_identity() {
 
 #[test]
 fn a_caller_statement_fills_a_hole_agrees_with_a_fact_or_is_refused() {
-    let tok = synthetic_tokenizer();
+    let tok = small_vocabulary_tokenizer();
     let dir = Dir::new("extras");
     // An unlisted family: no rule, so the epsilon is a hole the files leave.
     let config = edited(
@@ -495,7 +505,7 @@ fn a_caller_statement_fills_a_hole_agrees_with_a_fact_or_is_refused() {
 
 #[test]
 fn a_configuration_that_states_no_element_type_is_refused_by_name() {
-    let tok = synthetic_tokenizer();
+    let tok = small_vocabulary_tokenizer();
     let dir = Dir::new("muse-dtype");
     let ck = discover(&folder(&dir, MUSE, false)).unwrap();
     assert_eq!(ck.description.dtype, None);

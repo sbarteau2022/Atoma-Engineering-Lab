@@ -6,6 +6,10 @@
 //! most twelve nodes from a committed list is checked against a second
 //! implementation written another way (Floyd-Warshall and sorted sums).
 //! Three tests cover the planted-fault requirement named in §8.4.4.
+//!
+//! Provenance: written in this repository (first added in commit 74c4d45,
+//! 2026-12-14, "P8-01 om-bench: edge file, largest component, four-point h of
+//! PR-MEM-3").
 
 use om_bench::graph::Refuse;
 use om_bench::{

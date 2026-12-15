@@ -16,6 +16,10 @@
 //! `NUMERIC_FAMILIES`, which cites the upstream class attribute), and the
 //! comment says so: those are not facts about the real checkpoint's own file.
 //! The weight format is `Unknown`: only a weight file's header states it.
+//!
+//! Provenance: written in this repository (first added in commit 8208df2,
+//! 2026-12-13, "Rebuild model discovery in the workspace (intake
+//! IR-A-ADAPT-01, stage I7)").
 
 #![allow(dead_code)] // each test crate that mounts this file uses its own subset
 

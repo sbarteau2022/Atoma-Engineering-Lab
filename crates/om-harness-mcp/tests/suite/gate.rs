@@ -1,5 +1,9 @@
 //! The capability gate and the receipts of tool calls, through the real
 //! engine, a real `ToolExecutor` and a real server process.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{

@@ -2,6 +2,10 @@
 //! the real test server per test. Every refusal names what was seen and its
 //! byte offset in the server's output; offsets are taken from the file the
 //! server itself writes every output byte to (`--tee`), not from the client.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::TransportReply;

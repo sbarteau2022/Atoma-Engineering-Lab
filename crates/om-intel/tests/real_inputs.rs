@@ -9,6 +9,10 @@
 //! made up. Two machine records are, and each is marked where it is built:
 //! the substrate class nobody has certified, and a two-core machine for the
 //! thread floor.
+//!
+//! Provenance: written in this repository (first added in commit 671919f,
+//! 2026-12-12, "Add AtomaIntelligence: resolve machine and model into an
+//! activation").
 
 use om_intel::{
     fit, page_bytes, per_sequence_bytes, resolve, select_kernels, size_memory, thread_plan,

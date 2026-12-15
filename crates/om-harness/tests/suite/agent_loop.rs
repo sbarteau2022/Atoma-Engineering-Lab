@@ -2,6 +2,10 @@
 //! replies written in each test; see `agent_kit`), and by real processes for
 //! everything a tool does. No test here calls a hand-built reply a model's
 //! answer.
+//!
+//! Provenance: written in this repository (first added in commit 5a99349,
+//! 2026-12-13, "Add the agent loop to om-harness with typed loop records in
+//! om-ir").
 
 use super::agent_kit::*;
 use super::common::sha;

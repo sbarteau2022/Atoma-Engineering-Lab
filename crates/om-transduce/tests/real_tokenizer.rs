@@ -11,6 +11,10 @@
 //! Ids are compared against the reference in `sandbox/tokenizer/parity/`;
 //! here the expected ids of a few inputs are written out, taken from that
 //! reference on 2026-12-13.
+//!
+//! Provenance: written in this repository (first added in commit 5d323fb,
+//! 2026-12-13, "P2-29, P2-30: typed vocabulary at the edge and the boundary
+//! transducer").
 
 use std::path::PathBuf;
 

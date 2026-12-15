@@ -5,7 +5,7 @@
 //! ONE_MIND.md §4.6), against `evidence/intake/scheduler/AUDIT.txt`. No test
 //! is carried from the source; its ported tests are in `source_tests.rs`.
 //!
-//! The scripted engine answers plans with [`fake_token`]: input data for a
+//! The scripted engine answers plans with [`scripted_token`]: input data for a
 //! pure state machine, not evidence about any engine. The random generator is
 //! the test's own SplitMix64 stream with documented fixed seeds; nothing here
 //! reads a clock or the environment.
@@ -213,7 +213,7 @@ impl Fuzz {
             RequestSampling::Greedy
         };
         let expected_all: Vec<u32> = (0..u64::from(max_new))
-            .map(|g| fake_token(id, (prompt.len() as u64 + g).wrapping_sub(1)))
+            .map(|g| scripted_token(id, (prompt.len() as u64 + g).wrapping_sub(1)))
             .collect();
         let mut stop = Vec::new();
         if r.below(4) == 0 {
@@ -350,7 +350,7 @@ impl Fuzz {
             }
             return;
         }
-        let mut answers = fake(&plan);
+        let mut answers = scripted_answers(&plan);
         if (4..12).contains(&roll) {
             let i = self.rng.below(answers.len() as u64) as usize;
             answers[i].1 = RT_UNSUPPORTED;
@@ -688,7 +688,7 @@ fn arrival_run(order: &[u64]) -> Session {
         c.submit(req(id, (id as u32..id as u32 + 9).collect(), 3))
             .unwrap();
     }
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     c
 }
 
@@ -1372,7 +1372,7 @@ fn golden_chain_heads_for_a_fixed_script() {
     step(&mut c);
     c.cancel(3).unwrap();
     c.tick(3).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(
         c.input_head().to_string(),
         "125a54ba2d04548848cd179a9645577469633c118a5a3c1d78d06845986bd2bd"

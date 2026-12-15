@@ -48,7 +48,7 @@ fn f1_refusals_do_not_stop_the_core() {
             2 => c.cancel(999).unwrap_err(),
             3 => c.tick(4).unwrap_err(),
             4 => c
-                .complete_step(StepResult::from_answers(77, &fake(&p)))
+                .complete_step(StepResult::from_answers(77, &scripted_answers(&p)))
                 .unwrap_err(),
             5 => c.fail_step(77, RT_INTERNAL).unwrap_err(),
             6 => c.fail_step(p.plan_id(), RT_OK).unwrap_err(),
@@ -63,8 +63,9 @@ fn f1_refusals_do_not_stop_the_core() {
         assert_eq!(last_refusal(&c).kind, junk.kind);
     }
     assert!(c.fault().is_none());
-    c.complete_step(result_of(&p, &fake(&p))).unwrap();
-    let (done, _) = run(&mut c, fake);
+    c.complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done[0].reason, FinishReason::Length);
 }
 
@@ -74,7 +75,7 @@ fn f1_refusals_do_not_stop_the_core() {
 fn f3_engine_status_finishes_only_that_sequence_and_planning_continues() {
     let mut c = two_requests(cfg(false, false));
     let p = c.next_step().unwrap().unwrap();
-    let mut a = fake(&p);
+    let mut a = scripted_answers(&p);
     a[1].1 = RT_OUT_OF_PAGES; // the engine refuses sequence 2 only
     let done = c.complete_step(result_of(&p, &a)).unwrap();
     assert_eq!(done.len(), 1);
@@ -84,8 +85,9 @@ fn f3_engine_status_finishes_only_that_sequence_and_planning_continues() {
     c.check_conservation().unwrap();
     let p2 = c.next_step().unwrap().expect("the core can still plan");
     assert_eq!(p2.seq_ids(), vec![1]);
-    c.complete_step(result_of(&p2, &fake(&p2))).unwrap();
-    let (rest, _) = run(&mut c, fake);
+    c.complete_step(result_of(&p2, &scripted_answers(&p2)))
+        .unwrap();
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!(rest[0].id, 1);
     assert_eq!(rest[0].reason, FinishReason::Length);
     assert_eq!(c.free_page_count(), 32);
@@ -126,7 +128,7 @@ fn f3_failed_step_finishes_only_its_sequences_and_the_core_goes_on() {
         c.fail_step(p.plan_id(), RT_INTERNAL).unwrap_err().kind,
         RefusalKind::PlanAlreadyCompleted
     );
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!(rest.len(), 1);
     assert_eq!((rest[0].id, rest[0].reason), (3, FinishReason::Length));
 }
@@ -162,7 +164,7 @@ fn f2_the_bound_is_exact_and_a_request_at_the_bound_completes() {
     let e = c.submit(req(1, (1..=8).collect(), 10)).unwrap_err();
     assert_eq!(e, Refusal::new(RefusalKind::ExceedsPool, 1, [5, 4, 4]));
     c.submit(req(1, (1..=8).collect(), 9)).unwrap();
-    let (done, _) = run(&mut c, fake);
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done.len(), 1);
     assert_eq!(
         (done[0].reason, done[0].tokens.len()),
@@ -206,7 +208,7 @@ fn f2_pool_exhausted_ends_only_that_request_and_the_core_keeps_planning() {
     assert_eq!(c.free_page_count(), 2);
     // The core still serves a request that fits what is left.
     c.submit(req(2, vec![1, 2, 3, 4], 2)).unwrap();
-    let (done, _) = run(&mut c, fake);
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!((done[0].id, done[0].reason), (2, FinishReason::Length));
     let finished = decisions(&c)
         .into_iter()
@@ -228,7 +230,7 @@ fn f2_pool_exhausted_ends_only_that_request_and_the_core_keeps_planning() {
 fn damaged(c: &mut Session) -> (StepPlan, Vec<(&'static str, StepResult, RefusalKind)>) {
     let p = c.next_step().unwrap().unwrap();
     assert_eq!(p.seq_ids(), vec![1, 2]);
-    let good = result_of(&p, &fake(&p));
+    let good = result_of(&p, &scripted_answers(&p));
     let mut out: Vec<(&'static str, StepResult, RefusalKind)> = Vec::new();
     let mut r = good.clone();
     r.tokens[1] = 512; // vocab_size
@@ -320,8 +322,9 @@ fn f4_an_invalid_result_changes_nothing_and_the_right_one_still_applies() {
         c.next_step().unwrap().is_none(),
         "still the same step in flight"
     );
-    c.complete_step(result_of(&p, &fake(&p))).unwrap();
-    let (done, _) = run(&mut c, fake);
+    c.complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done.len(), 2);
     assert!(done.iter().all(|d| d.reason == FinishReason::Length));
     assert_eq!(c.free_page_count(), 32);
@@ -335,7 +338,7 @@ fn f4_an_invalid_result_changes_nothing_and_the_right_one_still_applies() {
 fn f4_a_failing_row_needs_no_valid_token() {
     let mut c = two_requests(cfg(false, false));
     let p = c.next_step().unwrap().unwrap();
-    let mut r = result_of(&p, &fake(&p));
+    let mut r = result_of(&p, &scripted_answers(&p));
     r.seqs[1].status = RT_UNSUPPORTED;
     r.seqs[1].token_count = 0;
     r.seqs[1].token_offset = 77; // names nothing
@@ -371,10 +374,13 @@ fn f7_last_completed_is_set_only_after_the_result_is_accepted() {
             RefusalKind::PlanAlreadyCompleted
         );
     }
-    c.complete_step(result_of(&p, &fake(&p))).unwrap();
+    c.complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
     assert_eq!(c.last_completed_plan(), Some(p.plan_id()));
     assert_eq!(
-        c.complete_step(result_of(&p, &fake(&p))).unwrap_err().kind,
+        c.complete_step(result_of(&p, &scripted_answers(&p)))
+            .unwrap_err()
+            .kind,
         RefusalKind::PlanAlreadyCompleted,
         "now it is completed"
     );
@@ -434,7 +440,9 @@ fn f5_cancel_in_flight_releases_at_the_step_boundary() {
         c.cancel(1).unwrap_err().kind,
         RefusalKind::AlreadyCancelling
     );
-    let done = c.complete_step(result_of(&p, &fake(&p))).unwrap();
+    let done = c
+        .complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!((done[0].id, done[0].reason), (1, FinishReason::Cancelled));
     assert!(
@@ -443,7 +451,7 @@ fn f5_cancel_in_flight_releases_at_the_step_boundary() {
     );
     assert_eq!(c.running_ids(), vec![2]);
     c.check_conservation().unwrap();
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!((rest[0].id, rest[0].reason), (2, FinishReason::Length));
     assert_eq!(c.free_page_count(), 32);
     let kinds: Vec<_> = decisions(&c)
@@ -496,7 +504,7 @@ fn f5_cancel_waiting_and_unknown() {
     );
     assert_eq!(c.cancel(2).unwrap_err().kind, RefusalKind::UnknownRequest);
     assert_eq!(c.cancel(77).unwrap_err().kind, RefusalKind::UnknownRequest);
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!(rest[0].id, 1);
 }
 
@@ -507,14 +515,14 @@ fn f5_cancel_waiting_and_unknown() {
 fn f5_cancel_leaves_other_requests_unchanged() {
     let mut alone = session(cfg(false, true));
     alone.submit(req(2, (50..=62).collect(), 6)).unwrap();
-    let (want, _) = run(&mut alone, fake);
+    let (want, _) = run(&mut alone, scripted_answers);
 
     let mut c = session(cfg(false, true));
     c.submit(req(1, (1..=30).collect(), 6)).unwrap();
     c.submit(req(2, (50..=62).collect(), 6)).unwrap();
     step(&mut c);
     let mut done = c.cancel(1).unwrap();
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     done.extend(rest);
     let two = done.iter().find(|d| d.id == 2).unwrap();
     assert_eq!(two.tokens, want[0].tokens);
@@ -536,7 +544,7 @@ fn f6_a_full_queue_refuses_with_typed_backpressure() {
     assert_eq!(c.waiting_ids(), vec![1, 2]);
     step(&mut c); // admits both: the queue empties
     c.submit(req(3, vec![3], 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(c.stats().finished, 3);
 }
 
@@ -558,7 +566,7 @@ fn f6_deadline_finishes_a_waiting_request() {
     );
     assert_eq!(c.waiting_ids(), vec![2]);
     assert_eq!(c.now(), 5);
-    let (rest, _) = run(&mut c, fake);
+    let (rest, _) = run(&mut c, scripted_answers);
     assert_eq!(rest[0].id, 2);
     let ticks: Vec<_> = decisions(&c)
         .into_iter()
@@ -594,7 +602,9 @@ fn f6_deadline_in_flight_finishes_at_the_step_boundary() {
     let p = c.next_step().unwrap().unwrap();
     assert!(c.tick(11).unwrap().is_empty());
     assert!(c.held_page_count() > 0);
-    let done = c.complete_step(result_of(&p, &fake(&p))).unwrap();
+    let done = c
+        .complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
     assert_eq!((done[0].id, done[0].reason), (1, FinishReason::Deadline));
     assert!(done[0].tokens.is_empty());
     assert_eq!(c.free_page_count(), 32);
@@ -636,9 +646,9 @@ fn f12_each_eviction_round_is_a_typed_record() {
     k.page_count = 6;
     let mut c = session(k);
     c.submit(req(1, (1..=17).collect(), 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     c.submit(req(2, (100..=120).collect(), 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     let rounds: Vec<_> = decisions(&c)
         .into_iter()
         .filter_map(|d| match d {
@@ -678,7 +688,7 @@ fn f12_a_duplicate_victim_is_recorded_and_not_counted() {
     let mut c = session_with(k, Box::new(Double(Bad::EvictDuplicate)));
     c.submit(req(1, vec![1, 2, 3, 4, 5], 1)).unwrap();
     c.submit(req(2, vec![9, 9, 9, 9, 8], 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(
         c.core.blocks_info.len(),
         2,
@@ -722,7 +732,8 @@ fn policy_fault(bad: Bad, workload: impl FnOnce(&mut Session)) -> (Session, Refu
         match c.next_step() {
             Err(e) => return (c, e),
             Ok(Some(p)) => {
-                c.complete_step(result_of(&p, &fake(&p))).unwrap();
+                c.complete_step(result_of(&p, &scripted_answers(&p)))
+                    .unwrap();
             }
             Ok(None) => break,
         }
@@ -738,7 +749,7 @@ fn pressure(c: &mut Session) {
 
 fn evicting(c: &mut Session) {
     c.submit(req(1, (1..=17).collect(), 1)).unwrap();
-    let (_, _) = run(c, fake);
+    let (_, _) = run(c, scripted_answers);
     c.submit(req(2, (100..=120).collect(), 1)).unwrap();
 }
 
@@ -951,7 +962,7 @@ fn f14_preemptions_are_counted_per_request_in_the_decision_record() {
     k.page_count = 8;
     let mut c = session(k);
     pressure(&mut c);
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     let counts: Vec<u32> = decisions(&c)
         .into_iter()
         .filter_map(|d| match d {
@@ -979,10 +990,10 @@ fn f8_nothing_grows_with_the_requests_served() {
         let base = (id as u32 * 7) % 400 + 1;
         c.submit(req(id, (base..base + 9).collect(), 2)).unwrap();
         if id % 3 == 0 {
-            run(&mut c, fake);
+            run(&mut c, scripted_answers);
         }
     }
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert!(c.core.orig_prompt_len.is_empty());
     assert!(c.core.generated_offset.is_empty());
     assert!(c.core.times_preempted.is_empty());
@@ -1002,12 +1013,12 @@ fn lru_evicts_the_block_that_was_used_least_recently() {
     k.page_count = 6;
     let mut c = session(k);
     c.submit(req(1, vec![1, 2, 3, 4, 5], 1)).unwrap(); // block X = [1,2,3,4]
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     c.submit(req(2, vec![9, 9, 9, 9, 8], 1)).unwrap(); // block Y = [9,9,9,9]
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     // A request that hits X makes X the more recently used.
     c.submit(req(3, vec![1, 2, 3, 4, 7], 1)).unwrap();
-    let (done, _) = run(&mut c, fake);
+    let (done, _) = run(&mut c, scripted_answers);
     assert_eq!(done[0].prefix_hit_tokens, 4);
     let hash_of = |c: &Session, first: u32| {
         c.cached_blocks()
@@ -1033,7 +1044,7 @@ fn preemption_takes_the_most_recently_admitted_other_sequence() {
     k.page_count = 8;
     let mut c = session(k);
     pressure(&mut c);
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     let first = decisions(&c)
         .into_iter()
         .find_map(|d| match d {
@@ -1057,7 +1068,7 @@ fn a_policy_may_not_name_more_victims_than_were_asked() {
     let mut c = session_with(k, Box::new(Double(Bad::EvictTooMany)));
     c.submit(req(1, vec![1, 2, 3, 4, 5], 1)).unwrap();
     c.submit(req(2, vec![9, 9, 9, 9, 8], 1)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     assert_eq!(c.cached_blocks().len(), 2, "two leaf candidates");
     let e = c.core.evict_pages(1).unwrap_err();
     assert_eq!(e.kind, RefusalKind::PolicyAnswer);
@@ -1075,7 +1086,7 @@ fn eviction_is_leaf_first_and_never_orphans_a_block() {
     k.page_count = 8;
     let mut c = session(k);
     c.submit(req(1, (1..=13).collect(), 2)).unwrap();
-    run(&mut c, fake);
+    run(&mut c, scripted_answers);
     let depth_tokens =
         |c: &Session| -> Vec<u32> { c.cached_blocks().iter().map(|b| b.tokens[0]).collect() };
     assert_eq!(

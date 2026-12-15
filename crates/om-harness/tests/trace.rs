@@ -6,6 +6,9 @@
 //! real program (`/bin/echo`, `/bin/sh`). The trace bytes come only from the
 //! recorder. A looping run is one in which the loop dispatches the same
 //! process tool again; a run that does not is one in which it does not.
+//!
+//! Provenance: written in this repository (first added in commit 3fda9ff,
+//! 2026-12-14, "P7-02: chained trace of each agent-loop step.").
 
 use om_harness::trace::{
     attached, decode_verified, equal_consecutive_outcomes, outcome_digest, read_verified,

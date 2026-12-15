@@ -5,6 +5,10 @@
 //! ordered-map walk is about 1.7 times (log2 ratio) plus cache effects.
 //! It asserts a ratio, never a number of nanoseconds, and takes the best of
 //! several trials so a loaded machine cannot fail it spuriously.
+//!
+//! Provenance: written in this repository (first added in commit d3adf79,
+//! 2026-12-13, "Regulator: typed events, sealed chained receipts, replay,
+//! free-energy verdict").
 
 mod common;
 

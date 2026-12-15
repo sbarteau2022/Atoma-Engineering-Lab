@@ -16,6 +16,10 @@
 //! counterpart of the same name and meaning, in the same order, and that the
 //! header's constants are this crate's constants. It is not a proof about
 //! memory layout, and nothing here calls the C engine.
+//!
+//! Provenance: written in this repository (first added in commit 659a259,
+//! 2026-12-13, "om-sched: the request scheduler's planning core as a typed,
+//! replayable state machine").
 
 use om_sched::abi::{self, CField};
 use std::collections::BTreeMap;

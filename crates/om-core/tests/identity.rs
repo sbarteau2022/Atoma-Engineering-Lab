@@ -1,5 +1,9 @@
 //! The identity is computed from bytes and typed inputs; nothing accepts a
 //! combined digest; a different component is named.
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 
 mod common;
 

@@ -11,6 +11,10 @@
 //! `fixtures/qwen35-tokenizer`) and run
 //! `cargo test -p om-server --test text_routes -- --include-ignored`. With the
 //! variable unset they fail with that instruction.
+//!
+//! Provenance: written in this repository (first added in commit f6e0691,
+//! 2026-12-13, "P2-31: typed spans, typed chat template, chat rendering, and
+//! the text routes up to the engine hole").
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};

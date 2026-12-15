@@ -1,6 +1,10 @@
 //! The HTTP client and the port, against the real protocol peer process. The
 //! peer is a protocol conformance fixture: nothing it sends is a model's
 //! answer.
+//!
+//! Provenance: written in this repository (first added in commit d0638ea,
+//! 2026-12-13, "Add the model edge: an HTTP/1.1 port, a protocol peer and a
+//! recorder").
 
 use super::common::*;
 use om_harness::{ModelError, ModelPort};

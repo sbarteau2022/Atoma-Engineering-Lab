@@ -10,6 +10,9 @@
 //! the reference executor loads no weights, and the vocabulary has 260 ids,
 //! because the reference executor refuses more than 4,096. Nothing here is a
 //! trained model, and no test says it is.
+//!
+//! Provenance: written in this repository (first added in commit b675f42,
+//! 2026-12-13, "om-server: tests for the reference engine backend").
 #![allow(dead_code)]
 
 use bytes::Bytes;

@@ -4,6 +4,10 @@
 //! have counted. The core's own coverage of every decision kind is in
 //! `om-sched` (`real_runs_reach_the_decision_kinds_they_can`); these tests
 //! are about what the driver does with them.
+//!
+//! Provenance: written in this repository (first added in commit 438815f,
+//! 2026-12-13, "Scheduler driver: close F6, F10 and F18 with tests, and stop
+//! dropping reasons").
 
 mod common;
 use common::*;

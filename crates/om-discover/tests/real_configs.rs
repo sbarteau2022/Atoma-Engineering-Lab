@@ -7,6 +7,10 @@
 //! where each rotary parameter came from, which facts came from reference
 //! code, whether the family is listed, and an element type that is absent
 //! when the configuration states none.
+//!
+//! Provenance: written in this repository (first added in commit 8208df2,
+//! 2026-12-13, "Rebuild model discovery in the workspace (intake
+//! IR-A-ADAPT-01, stage I7)").
 
 #[path = "../../om-intel/tests/real_models/mod.rs"]
 mod real_models;

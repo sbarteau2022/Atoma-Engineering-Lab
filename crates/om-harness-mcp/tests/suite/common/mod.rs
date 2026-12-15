@@ -1,4 +1,8 @@
 //! Helpers shared by the test modules.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use om_harness::{CallLimits, ToolExecutor, ToolTransport, TransportReply};
 use om_harness_mcp::{file_sha256, McpConfig, McpStdio};

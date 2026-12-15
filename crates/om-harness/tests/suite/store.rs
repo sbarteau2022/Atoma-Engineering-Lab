@@ -1,4 +1,7 @@
 //! The directory store: content addressed, never overwritten, always re-hashed.
+//!
+//! Provenance: written in this repository (first added in commit dfa1b77,
+//! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
 use om_harness::{DeliverableStore, DirStore};

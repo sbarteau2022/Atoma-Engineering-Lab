@@ -1,4 +1,8 @@
 //! `om_server::ids` against the byte-level test vocabulary.
+//!
+//! Provenance: written in this repository (first added in commit 9c34eba,
+//! 2026-12-14, "PR-PAGED-1 dry run of the correctness gates on the M1;
+//! gates-only mode; om-server ids").
 
 mod common;
 

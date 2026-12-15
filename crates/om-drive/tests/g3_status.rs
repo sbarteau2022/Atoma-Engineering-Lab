@@ -2,6 +2,10 @@
 //! has no test in this crate: it is blocked on `H-KERNEL-01` (no run reaches
 //! the consult with `Registry::shipped()`). ONE_MIND.md must say so in the G-3
 //! row, and must not hide the statement inside a frozen preregistration block.
+//!
+//! Provenance: written in this repository (first added in commit e11889a,
+//! 2026-12-15, "ONE_MIND.md: state in the G-3 row that item (d) is open,
+//! blocked on H-KERNEL-01, carried by S-5").
 
 use std::fs;
 use std::path::PathBuf;

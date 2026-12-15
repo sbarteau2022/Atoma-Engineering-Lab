@@ -1,6 +1,10 @@
 //! A plan that mixes process and tool packets, with passes, a failure, a
 //! timeout, a gate refusal and a protocol-independent judge, run twice on
 //! fresh servers, gives the same log bytes.
+//!
+//! Provenance: written in this repository (first added in commit 39f8f03,
+//! 2026-12-13, "Harness: capability gate at dispatch, tool packets, MCP stdio
+//! executor").
 
 use crate::common::*;
 use om_harness::{AuditFile, Engine, PacketReport, ReceiptLog};

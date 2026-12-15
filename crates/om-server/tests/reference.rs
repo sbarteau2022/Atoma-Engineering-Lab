@@ -7,6 +7,9 @@
 //! The reference executor loads no weights. Every token in these tests is the
 //! reference executor's, checked against the scheduler driver run alone on the
 //! same request (the oracle in `common`), and none is a model's output.
+//!
+//! Provenance: written in this repository (first added in commit b675f42,
+//! 2026-12-13, "om-server: tests for the reference engine backend").
 
 mod common;
 

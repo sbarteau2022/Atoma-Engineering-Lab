@@ -10,6 +10,10 @@
 //!
 //! The findings named (D12, D13, D24) are those of
 //! `evidence/intake/discover/AUDIT.txt`.
+//!
+//! Provenance: written in this repository (first added in commit 8208df2,
+//! 2026-12-13, "Rebuild model discovery in the workspace (intake
+//! IR-A-ADAPT-01, stage I7)").
 
 use om_discover::safetensors::{read_header, Header, Tensor};
 use om_discover::{

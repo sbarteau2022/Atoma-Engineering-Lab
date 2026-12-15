@@ -1,6 +1,10 @@
 //! The engine binding against the real `native/rt` engine (CPU reference
 //! executor): what a step returns, and what the engine refuses, in its own
 //! words.
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan};
 use om_ir::core::Fact;

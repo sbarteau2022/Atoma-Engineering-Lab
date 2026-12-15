@@ -6,6 +6,10 @@
 //! this file's build until it has a mutator; and each table is also checked
 //! against the full list (`ALL`) and against the order of `fields()`, so a
 //! field that is in the struct but not in the enum fails the first test.
+//!
+//! Provenance: written in this repository (first added in commit 2451105,
+//! 2026-12-13, "P2-37: identity record, sealed step and request receipts,
+//! chained log, replay, engine binding").
 
 mod common;
 
