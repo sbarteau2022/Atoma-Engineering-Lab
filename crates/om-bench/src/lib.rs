@@ -11,8 +11,11 @@
 
 #![forbid(unsafe_code)]
 
+pub mod controls;
+pub mod corpus_code;
 pub mod graph;
 pub mod hyperbolicity;
+pub mod mem3;
 
 pub use graph::{
     largest_component, parse_edge_file, Component, Graph, Refuse, MAX_COMPONENT_NODES,
@@ -42,7 +45,13 @@ pub fn run_mem3_measure(bytes: &[u8]) -> Result<String, Refuse> {
     Ok(format_measurement(&graph, &comp, &digest_bytes, &reading))
 }
 
-/// SHA-256 of the file bytes, hex-lower.
+/// SHA-256 of `bytes`, hex-lower. Shared by the measurement line and by the
+/// controls, the extractor and the reader so one graph has one spelling.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex_lower(&Sha256::digest(bytes))
+}
+
+/// Hex-lower. Not a hash.
 fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);

@@ -205,6 +205,7 @@ impl World {
             result_clip_bytes: 4096,
             capabilities,
             archive: None,
+            verifier: None,
         })
         .unwrap();
         let store = DirStore::open(dir.path().join("store")).unwrap();

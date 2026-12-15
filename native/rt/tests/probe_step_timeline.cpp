@@ -9,6 +9,12 @@
 //   finish    exec_end -> done: receipt hashing plus unpin (engine shell)
 //   receipt   the receipt-hashing share of finish
 //   submit    time inside rt_submit: copy, validate, pin (engine shell)
+//   digest_check_ns
+//             Packet SV-7, ONE_MIND.md §8.4.9. Nanoseconds this deterministic
+//             step spent recomputing page and snapshot content digests.
+//             Fast mode reports 0: it does not check. The field is
+//             rt_step_detail.digest_check_ns (and the running total
+//             rt_engine_timing.digest_check_ns).
 //   gap       previous done -> this start: the execution thread idle while the
 //             caller wakes, collects, plans and submits (host turnaround)
 //
@@ -130,10 +136,11 @@ int main(int argc, char** argv) {
                 " receipt=%" PRIu64 " submit=%" PRIu64 " gap=%" PRIu64 " callback=%" PRIu64
                 "  p99_ns: finish=%" PRIu64 " submit=%" PRIu64 " gap=%" PRIu64 "  shell_per_step_ns=%" PRIu64
                 "  completion_ns: callback_mean=%" PRIu64 " callback_max=%" PRIu64 " deliver_wait_mean=%" PRIu64
-                "  totals: tokens=%" PRIu64 " exec_ns=%" PRIu64 " gap_ns=%" PRIu64 " receipt_ns=%" PRIu64 "\n",
+                "  totals: tokens=%" PRIu64 " exec_ns=%" PRIu64 " gap_ns=%" PRIu64 " receipt_ns=%" PRIu64
+                " digest_check_ns=%" PRIu64 "\n",
                 mode == RT_COMPLETION_DETACHED ? "detached" : "inline", context, page_tokens, uint32_t(b.bt.size()), exec.size(), median(exec), median(finish),
                 median(receipt), median(submit), median(gap), median(cb), p99(finish), p99(submit), p99(gap),
                 shell, cs.callback_ns / cs.delivered, cs.callback_max_ns, cs.delivery_wait_ns / cs.delivered,
-                tm.tokens_out, tm.exec_ns, tm.gap_ns, tm.receipt_ns);
+                tm.tokens_out, tm.exec_ns, tm.gap_ns, tm.receipt_ns, tm.digest_check_ns);
     return 0;
 }

@@ -87,6 +87,21 @@ fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
 }
 
+/// Packet SV-2, ONE_MIND.md §8.4.9. Identity of a prompt-end checkpoint.
+/// Not a block hash: the domain string keeps it off the page chain.
+fn prompt_end_key(tokens: &[u32], salt: &[u8]) -> BlockHash {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"sv2-prompt-end");
+    h.update((salt.len() as u64).to_le_bytes());
+    h.update(salt);
+    h.update((tokens.len() as u64).to_le_bytes());
+    for t in tokens {
+        h.update(t.to_le_bytes());
+    }
+    h.finalize().into()
+}
+
 fn inv(site: InvariantSite, a: u64, b: u64) -> Refusal {
     Refusal::invariant(site, a, b)
 }
@@ -173,6 +188,8 @@ struct CachedSnap {
     /// Sequences whose current state is this snapshot.
     users: u32,
     last_access: u64,
+    /// Packet SV-2, ONE_MIND.md §8.4.9. The page this checkpoint slab is keyed by.
+    page: PageRef,
 }
 
 struct InFlightEntry {
@@ -250,6 +267,9 @@ pub struct SchedulerCore {
     hash_page: BTreeMap<BlockHash, PageRef>,
     meta: BTreeMap<(u32, u32), PageMeta>,
     snap_cache: BTreeMap<BlockHash, CachedSnap>,
+    /// Prompt-end checkpoints (LMCache unfull chunk). Packet SV-2, §8.4.9.
+    /// Kept only while the page they are keyed by is still held or cached.
+    prompt_ends: BTreeMap<BlockHash, CachedSnap>,
     waiting: VecDeque<Request>,
     /// Running sequences in admission order.
     running: Vec<Seq>,
@@ -352,6 +372,28 @@ fn validate_open(
             [snapshots.len() as u64, 0, 0],
         ));
     }
+    // Packet SV-2, ONE_MIND.md §8.4.9. No default: a recurrent plan that does
+    // not supply a stride refuses by name. A model with no recurrent layer
+    // does not require one.
+    if cfg.has_recurrent {
+        match cfg.checkpoint_stride {
+            None => {
+                return Err(Refusal::new(
+                    RefusalKind::ConfigCheckpointStride,
+                    0,
+                    [0, 0, 0],
+                ))
+            }
+            Some(0) => {
+                return Err(Refusal::new(
+                    RefusalKind::ConfigCheckpointStrideZero,
+                    0,
+                    [0, 0, 0],
+                ))
+            }
+            Some(_) => {}
+        }
+    }
     Ok(())
 }
 
@@ -393,6 +435,7 @@ impl SchedulerCore {
             hash_page: BTreeMap::new(),
             meta: BTreeMap::new(),
             snap_cache: BTreeMap::new(),
+            prompt_ends: BTreeMap::new(),
             waiting: VecDeque::new(),
             running: Vec::new(),
             in_flight: None,
@@ -497,7 +540,7 @@ impl SchedulerCore {
     }
 
     pub fn cached_snapshot_count(&self) -> usize {
-        self.snap_cache.len()
+        self.snap_cache.len() + self.prompt_ends.len()
     }
 
     /// How many pages the pool holds.
@@ -575,6 +618,9 @@ impl SchedulerCore {
             *snaps.entry(*k).or_default() += 1;
         }
         for c in self.snap_cache.values() {
+            *snaps.entry(skey(c.snap)).or_default() += 1;
+        }
+        for c in self.prompt_ends.values() {
             *snaps.entry(skey(c.snap)).or_default() += 1;
         }
         for s in &self.running {
@@ -917,14 +963,21 @@ impl SchedulerCore {
             .lookup_prefix(&req.prompt[..max_blocks * pt], &req.cache_salt);
         let mut snap = None;
         if self.cfg.has_recurrent {
-            // Recurrent state must resume exactly at the last reused block.
-            while let Some((h, _)) = hits.last() {
-                if let Some(c) = self.snap_cache.get(h) {
-                    snap = Some(c.snap);
-                    break;
+            // Packet SV-2, ONE_MIND.md §8.4.9. The recurrent group's hit is
+            // its deepest stored checkpoint. The page group's hit is the
+            // matched prefix. Across groups the hit is the minimum, and a
+            // group with no checkpoint contributes 0.
+            let mut deepest: Option<u32> = None;
+            for (i, (h, _)) in hits.iter().enumerate() {
+                if self.snap_cache.contains_key(h) {
+                    deepest = Some((i as u32) + 1);
                 }
-                hits.pop();
             }
+            let hit_pages = crate::pages::prefix_hit_pages(&[Some(hits.len() as u32), deepest]);
+            hits.truncate(hit_pages as usize);
+            snap = hits
+                .last()
+                .and_then(|(h, _)| self.snap_cache.get(h).map(|c| c.snap));
         }
         let hashes = hits.iter().map(|(h, _)| *h).collect();
         let pages = hits.iter().map(|(_, p)| *p).collect();
@@ -952,7 +1005,37 @@ impl SchedulerCore {
     fn release_cached_snap(&mut self, snap: SnapRef) {
         if let Some(c) = self.snap_cache.values_mut().find(|c| c.snap == snap) {
             c.users = c.users.saturating_sub(1);
+            return;
         }
+        if let Some(c) = self.prompt_ends.values_mut().find(|c| c.snap == snap) {
+            c.users = c.users.saturating_sub(1);
+        }
+    }
+
+    /// Packet SV-2, ONE_MIND.md §8.4.9. A page run takes its checkpoint with it.
+    fn drop_prompt_ends_for_page(&mut self, page: PageRef) -> Result<(), Refusal> {
+        let keys: Vec<BlockHash> = self
+            .prompt_ends
+            .iter()
+            .filter(|(_, c)| c.page == page)
+            .map(|(h, _)| *h)
+            .collect();
+        for h in keys {
+            let c = self
+                .prompt_ends
+                .remove(&h)
+                .ok_or_else(|| inv(InvariantSite::CachedSnapshot, 0, 0))?;
+            if c.users != 0 {
+                return Err(inv(
+                    InvariantSite::CachedSnapshot,
+                    u64::from(c.snap.index),
+                    u64::from(c.users),
+                ));
+            }
+            self.free_snaps.insert(skey(c.snap));
+            self.stats.evicted_snapshots += 1;
+        }
+        Ok(())
     }
 
     /// Record a newly cached block (parent's child count, restart info).
@@ -1102,6 +1185,8 @@ impl SchedulerCore {
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
         }
+        // Packet SV-2, ONE_MIND.md §8.4.9. The page's prompt-end checkpoint goes with it.
+        self.drop_prompt_ends_for_page(meta.page)?;
         self.free_pages.insert(k);
         self.stats.evicted_pages += 1;
         Ok(())
@@ -1268,10 +1353,12 @@ impl SchedulerCore {
         let seq = self.running.remove(idx);
         let id = seq.req.id;
         let pages_freed = seq.pages.len() as u32;
+        let mut released_pages = Vec::new();
         for p in &seq.pages {
             if self.cached_pages.contains_key(&pkey(*p)) {
                 self.blocks.release(*p);
             } else {
+                released_pages.push(*p);
                 self.free_pages.insert(pkey(*p));
             }
         }
@@ -1282,6 +1369,9 @@ impl SchedulerCore {
             if !seq.own_snaps.contains(&cur) {
                 self.release_cached_snap(cur);
             }
+        }
+        for p in released_pages {
+            self.drop_prompt_ends_for_page(p)?;
         }
         let off = self
             .generated_offset
@@ -1690,10 +1780,12 @@ impl SchedulerCore {
             .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 3))?;
         self.generated_offset.remove(&id);
         self.times_preempted.remove(&id);
+        let mut released_pages = Vec::new();
         for p in &seq.pages {
             if self.cached_pages.contains_key(&pkey(*p)) {
                 self.blocks.release(*p);
             } else {
+                released_pages.push(*p);
                 self.free_pages.insert(pkey(*p));
             }
         }
@@ -1704,6 +1796,9 @@ impl SchedulerCore {
             if !seq.own_snaps.contains(&cur) {
                 self.release_cached_snap(cur);
             }
+        }
+        for p in released_pages {
+            self.drop_prompt_ends_for_page(p)?;
         }
         self.stats.finished += 1;
         let tokens = seq
@@ -1933,9 +2028,15 @@ impl SchedulerCore {
                 let seq = &self.running[idx];
                 let at_boundary = seq.computed.is_multiple_of(self.cfg.page_tokens)
                     && seq.hashes.len() as u32 * self.cfg.page_tokens == seq.computed;
+                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
+                let depth = seq.hashes.len() as u32;
+                // Packet SV-2, ONE_MIND.md §8.4.9. A checkpoint every `stride`
+                // pages, not every page. Stride 1 is the source tests' choice.
+                let at_stride = stride > 0 && depth > 0 && depth.is_multiple_of(stride);
                 if self.cfg.has_recurrent
                     && boundary_registered
                     && at_boundary
+                    && at_stride
                     && !self.free_snaps.is_empty()
                 {
                     // Align mode: keep this boundary state for future prefix hits.
@@ -1947,13 +2048,16 @@ impl SchedulerCore {
                         .snap
                         .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 2))?;
                     let fresh = self.pop_snap()?;
-                    let seq = &mut self.running[idx];
-                    let slot = seq
+                    let page = *self.running[idx]
+                        .pages
+                        .get(self.running[idx].hashes.len().saturating_sub(1))
+                        .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 4))?;
+                    let slot = self.running[idx]
                         .own_snaps
                         .iter()
                         .position(|s| *s == cur)
                         .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 3))?;
-                    seq.own_snaps[slot] = fresh;
+                    self.running[idx].own_snaps[slot] = fresh;
                     self.tick += 1;
                     self.snap_cache.insert(
                         h,
@@ -1961,6 +2065,7 @@ impl SchedulerCore {
                             snap: cur,
                             users: 1,
                             last_access: self.tick,
+                            page,
                         },
                     );
                     self.stats.cached_snapshots += 1;
@@ -1968,6 +2073,60 @@ impl SchedulerCore {
                     if self.cfg.persist {
                         self.io
                             .push(IoAction::PersistSnapshot { hash: h, snap: cur });
+                    }
+                }
+                // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
+                // prompt length is not a multiple of the stride, also keep a
+                // checkpoint at the prompt end. A rule, not a tuned constant.
+                // When the prompt ends on a stride boundary, `unfull` is false
+                // and the boundary checkpoint above is the only one.
+                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
+                let page_tokens = self.cfg.page_tokens;
+                let chunk = stride.saturating_mul(page_tokens);
+                let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
+                let unfull =
+                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
+                if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
+                {
+                    let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
+                    let page = self.running[idx].pages.get(page_i).copied();
+                    let salt = self.running[idx].req.cache_salt.clone();
+                    let prompt_tokens = self.running[idx].tokens.clone();
+                    let cur = self.running[idx].snap;
+                    if let (Some(page), Some(cur)) = (page, cur) {
+                        if prompt_tokens.len() >= prompt_len as usize
+                            && self.running[idx].own_snaps.contains(&cur)
+                        {
+                            let key = prompt_end_key(&prompt_tokens[..prompt_len as usize], &salt);
+                            if !self.prompt_ends.contains_key(&key) {
+                                let fresh = self.pop_snap()?;
+                                let slot =
+                                    self.running[idx].own_snaps.iter().position(|s| *s == cur);
+                                if let Some(slot) = slot {
+                                    self.running[idx].own_snaps[slot] = fresh;
+                                    self.tick += 1;
+                                    self.prompt_ends.insert(
+                                        key,
+                                        CachedSnap {
+                                            snap: cur,
+                                            users: 1,
+                                            last_access: self.tick,
+                                            page,
+                                        },
+                                    );
+                                    self.stats.cached_snapshots += 1;
+                                    snapshots_cached += 1;
+                                    if self.cfg.persist {
+                                        self.io.push(IoAction::PersistSnapshot {
+                                            hash: key,
+                                            snap: cur,
+                                        });
+                                    }
+                                } else {
+                                    self.free_snaps.insert(skey(fresh));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2113,6 +2272,7 @@ impl SchedulerCore {
                     snap: s,
                     users: 0,
                     last_access: self.tick,
+                    page,
                 },
             );
             Some(s)

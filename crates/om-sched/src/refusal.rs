@@ -177,6 +177,8 @@ kinds! {
     ConfigBudget = 32, "sched.open", "token_budget and prefill_chunk must be in 1..=1048576, vocab_size above 0", ["token_budget", "prefill_chunk", "vocab_size"];
     ConfigPool = 33, "sched.open", "page or snapshot references are duplicated, dead or outside the engine pool", ["pages", "snapshots", ""];
     ConfigRecurrentSnapshots = 34, "sched.open", "a recurrent model needs at least 2 snapshots", ["snapshots", "", ""];
+    ConfigCheckpointStride = 41, "sched.open", "checkpoint stride is absent", ["", "", ""];
+    ConfigCheckpointStrideZero = 42, "sched.open", "checkpoint stride is zero", ["", "", ""];
     ConfigQueue = 35, "sched.open", "max_waiting must be at least 1", ["max_waiting", "", ""];
     Invariant = 36, "sched.invariant", "an internal invariant broke", ["site", "a", "b"];
     Faulted = 37, "sched.fault", "the scheduler stopped after an internal fault", ["fault_kind", "a", "b"];

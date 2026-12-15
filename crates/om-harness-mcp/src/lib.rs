@@ -141,10 +141,15 @@
 #[cfg(not(unix))]
 compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
 
+pub mod engineering;
 pub mod json;
 pub mod rpc;
 pub mod stdio;
 
+pub use engineering::{
+    engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
+    TOOL_NAME,
+};
 pub use stdio::{
     file_sha256, mcp_tool_id, ListedTool, McpConfig, McpStdio, CLIENT_NAME, IDENTITY_SCHEME,
     PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,

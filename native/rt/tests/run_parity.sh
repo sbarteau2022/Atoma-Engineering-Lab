@@ -51,12 +51,12 @@ cp "$ROOT/native/rt/tests/parity_trace.cpp" "$ROOT/native/rt/tests/rt_step_drive
 sources_for() {
     case "$1" in
         test_plan_validator) echo "rt_plan_validator.cpp" ;;
-        test_pools) echo "rt_page_pool.cpp rt_snapshot_store.cpp" ;;
+        test_pools) echo "rt_page_pool.cpp rt_snapshot_store.cpp rt_sha256.cpp" ;;
         test_sha256) echo "rt_sha256.cpp" ;;
-        test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_plan_validator.cpp" ;;
+        test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_position) echo "rt_position.cpp" ;;
         test_reference_executor | test_rope_tppe_ab)
-            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp" ;;
+            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_engine) echo "${CORE[*]}" ;;
     esac
 }

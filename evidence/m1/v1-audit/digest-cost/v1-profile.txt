@@ -1,0 +1,1092 @@
+Analysis of sampling sandbox-mlx-executor-parity (pid 588) every 1 millisecond
+Process:         sandbox-mlx-executor-parity [588]
+Path:            /private/tmp/*/sandbox-mlx-executor-parity
+Load Address:    0x104d94000
+Identifier:      sandbox-mlx-executor-parity
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  zsh [584]
+Target Type:     live task
+
+Date/Time:       2026-12-15 17:23:26.678 -0600
+Launch Time:     2026-12-15 17:23:21.200 -0600
+OS Version:      macOS 27.2.1 (26B131)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         1.5G
+Physical footprint (peak):  1.5G
+Idle exit:                  untracked
+----
+
+Call graph:
+    2746 Thread_3934586   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 2746 start  (in dyld) + 6652  [0x18ffb0d7c]
+    +   2746 main  (in sandbox-mlx-executor-parity) + 52  [0x104d9b7b8]
+    +     2746 _RNvNtCslElat0oqjV8_3std2rt19lang_start_internal  (in sandbox-mlx-executor-parity) + 952  [0x104e6e7a4]
+    +       2746 _RNCINvNtCslElat0oqjV8_3std2rt10lang_startuE0Cs9tpGJ8YC25J_27sandbox_mlx_executor_parity  (in sandbox-mlx-executor-parity) + 16  [0x104da4d4c]
+    +         2746 _RINvNtNtCslElat0oqjV8_3std3sys9backtrace28___rust_begin_short_backtraceFEuuECs9tpGJ8YC25J_27sandbox_mlx_executor_parity  (in sandbox-mlx-executor-parity) + 12  [0x104da2824]
+    +           2746 _RNvCs9tpGJ8YC25J_27sandbox_mlx_executor_parity4main  (in sandbox-mlx-executor-parity) + 5212  [0x104d97224]
+    +             2746 _RNvNtCs9tpGJ8YC25J_27sandbox_mlx_executor_parity11decode_loop4main  (in sandbox-mlx-executor-parity) + 1864  [0x104da62b0]
+    +               2746 _RNvMs_Cs9tpGJ8YC25J_27sandbox_mlx_executor_parityNtB4_6Runner4step  (in sandbox-mlx-executor-parity) + 176  [0x104d9a56c]
+    +                 2746 _RNvMs5_NtCsTBcITHBxYt_13om_engine_sys6engineNtB5_6Engine3run  (in sandbox-mlx-executor-parity) + 60  [0x104ddec10]
+    +                   2665 _RNvMs5_NtCsTBcITHBxYt_13om_engine_sys6engineNtB5_6Engine12run_detailed  (in sandbox-mlx-executor-parity) + 3588  [0x104ddd640]
+    +                   ! 2665 _RNvNtNtCslElat0oqjV8_3std6thread9functions5sleep  (in sandbox-mlx-executor-parity) + 100  [0x104e701fc]
+    +                   !   2663 nanosleep  (in libsystem_c.dylib) + 220  [0x1900ab054]
+    +                   !   : 2663 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x190043308]
+    +                   !   2 nanosleep  (in libsystem_c.dylib) + 116  [0x1900aafec]
+    +                   !     1 clock_get_time  (in libsystem_kernel.dylib) + 116  [0x19004558c]
+    +                   !     | 1 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1900528e0]
+    +                   !     |   1 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x19003fc20]
+    +                   !     1 clock_get_time  (in libsystem_kernel.dylib) + 0  [0x190045518]
+    +                   81 _RNvMs5_NtCsTBcITHBxYt_13om_engine_sys6engineNtB5_6Engine12run_detailed  (in sandbox-mlx-executor-parity) + 3668  [0x104ddd690]
+    +                     44 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2264  [0x104de45a4]
+    +                     : 38 rt::fail(int, rt::Diag const&)  (in sandbox-mlx-executor-parity) + 316  [0x104de5c00]
+    +                     : | 37 __cxa_throw  (in libc++abi.dylib) + 84  [0x194799184]
+    +                     : | + 28 _Unwind_RaiseException  (in libunwind.dylib) + 416  [0x2ddb325d8]
+    +                     : | + ! 28 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     : | + !   27 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     : | + !   : 23 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     : | + !   : | 12 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     : | + !   : | + 12 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4,148  [0x18ff9b9a8,0x18ff9ba38]
+    +                     : | + !   : | 11 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 88,112,...  [0x18ff8a350,0x18ff8a368,...]
+    +                     : | + !   : 4 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+    +                     : | + !   :   4 DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+    +                     : | + !   :     3 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+    +                     : | + !   :     + 3 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     : | + !   :     +   2 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 276  [0x18ff89de8]
+    +                     : | + !   :     +   ! 1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 64  [0x18ff8a084]
+    +                     : | + !   :     +   ! : 1 DyldSharedCache::mappingName(unsigned int, unsigned long long)  (in dyld) + 60  [0x18ff89c38]
+    +                     : | + !   :     +   ! 1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 96  [0x18ff8a0a4]
+    +                     : | + !   :     +   1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 236  [0x18ff89dc0]
+    +                     : | + !   :     1 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 60  [0x18ff89e3c]
+    +                     : | + !   :       1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     : | + !   :         1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 52  [0x18ff89d08]
+    +                     : | + !   :           1 <deduplicated_symbol>  (in dyld) + 0  [0x18ff81bd0]
+    +                     : | + !   1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 416  [0x18ff9f620]
+    +                     : | + !     1 mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 40  [0x190013a20]
+    +                     : | + !       1 mach_o::Header::fromDyldMapped(mach_header const*)  (in dyld) + 0  [0x19000b9a8]
+    +                     : | + 5 _Unwind_RaiseException  (in libunwind.dylib) + 460  [0x2ddb32604]
+    +                     : | + ! 4 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::step(bool)  (in libunwind.dylib) + 2340  [0x2ddb34d4c]
+    +                     : | + ! : 4 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     : | + ! :   2 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 524  [0x18ff9f68c]
+    +                     : | + ! :   | 2 mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000fe80]
+    +                     : | + ! :   |   1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     : | + ! :   |   + 1 invocation function for block in mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 156  [0x190012864]
+    +                     : | + ! :   |   +   1 mach_o::Header::parse_segment_command<true>(mach_o::Header::LoadCommandInfo const&, unsigned short, void (mach_o::Header::SegmentInfo const&, mach_o::Header::SectionInfo const&) block_pointer, mach_o::Error*) const  (in dyld) + 580  [0x19000d2fc]
+    +                     : | + ! :   |   +     1 invocation function for block in mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 24  [0x190012910]
+    +                     : | + ! :   |   1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 192  [0x19000bd70]
+    +                     : | + ! :   1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 380  [0x18ff9f5fc]
+    +                     : | + ! :   | 1 mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 236  [0x190013ae4]
+    +                     : | + ! :   |   1 mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000ff54]
+    +                     : | + ! :   |     1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     : | + ! :   |       1 invocation function for block in mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 148  [0x1900127a0]
+    +                     : | + ! :   |         1 invocation function for block in mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 164  [0x190013bfc]
+    +                     : | + ! :   1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 416  [0x18ff9f620]
+    +                     : | + ! :     1 mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 236  [0x190013ae4]
+    +                     : | + ! :       1 mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000ff54]
+    +                     : | + ! :         1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     : | + ! :           1 invocation function for block in mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 88  [0x190012764]
+    +                     : | + ! :             1 mach_o::Header::parse_segment_command<true>(mach_o::Header::LoadCommandInfo const&, unsigned short, void (mach_o::Header::SegmentInfo const&, mach_o::Header::SectionInfo const&) block_pointer, mach_o::Error*) const  (in dyld) + 332  [0x19000d204]
+    +                     : | + ! 1 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::step(bool)  (in libunwind.dylib) + 2300  [0x2ddb34d24]
+    +                     : | + 3 _Unwind_RaiseException  (in libunwind.dylib) + 748  [0x2ddb32724]
+    +                     : | + ! 3 unwind_phase2  (in libunwind.dylib) + 260  [0x2ddb32da0]
+    +                     : | + !   3 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     : | + !     3 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     : | + !       2 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     : | + !       : 2 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     : | + !       :   2 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4,148  [0x18ff9b9a8,0x18ff9ba38]
+    +                     : | + !       1 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+    +                     : | + !         1 DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+    +                     : | + !           1 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+    +                     : | + !             1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     : | + !               1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 220  [0x18ff89db0]
+    +                     : | + 1 _Unwind_RaiseException  (in libunwind.dylib) + 628  [0x2ddb326ac]
+    +                     : | +   1 __gxx_personality_v0  (in libc++abi.dylib) + 824  [0x194799580]
+    +                     : | +     1 __cxxabiv1::readEncodedPointer(unsigned char const**, unsigned char, unsigned long)  (in libc++abi.dylib) + 364  [0x1947acf74]
+    +                     : | 1 __cxa_throw  (in libc++abi.dylib) + 36  [0x194799154]
+    +                     : |   1 __cxa_get_globals  (in libc++abi.dylib) + 28  [0x1947991a8]
+    +                     : |     1 _tlv_get_addr  (in libdyld.dylib) + 0  [0x18ff5fb08]
+    +                     : 5 rt::fail(int, rt::Diag const&)  (in sandbox-mlx-executor-parity) + 376  [0x104de5c3c]
+    +                     : | 5 _Unwind_Resume  (in libunwind.dylib) + 252  [0x2ddb3329c]
+    +                     : |   4 unwind_phase2  (in libunwind.dylib) + 260  [0x2ddb32da0]
+    +                     : |   + 4 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     : |   +   4 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     : |   +     3 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     : |   +     ! 2 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 88,120  [0x18ff8a350,0x18ff8a370]
+    +                     : |   +     ! 1 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     : |   +     !   1 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 148  [0x18ff9ba38]
+    +                     : |   +     1 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+    +                     : |   +       1 DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+    +                     : |   +         1 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+    +                     : |   +           1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     : |   +             1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 276  [0x18ff89de8]
+    +                     : |   +               1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 48  [0x18ff8a074]
+    +                     : |   1 unwind_phase2  (in libunwind.dylib) + 672  [0x2ddb32f3c]
+    +                     : |     1 unw_resume_with_frames_walked  (in libunwind.dylib) + 56  [0x2ddb38024]
+    +                     : |       1 unw_resume  (in libunwind.dylib) + 40  [0x2ddb33194]
+    +                     : |         1 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::jumpto()  (in libunwind.dylib) + 28  [0x2ddb35004]
+    +                     : |           1 libunwind::Registers_arm64::returnto(unsigned int)  (in libunwind.dylib) + 64  [0x2ddb37710]
+    +                     : |             1 __libunwind_Registers_arm64_jumpto  (in libunwind.dylib) + 4  [0x2ddb333b4]
+    +                     : 1 rt::fail(int, rt::Diag const&)  (in sandbox-mlx-executor-parity) + 268  [0x104de5bd0]
+    +                     :   1 std::runtime_error::runtime_error(std::basic_string<char> const&)  (in libc++.1.dylib) + 88  [0x1950779e8]
+    +                     :     1 operator new(unsigned long)  (in libc++abi.dylib) + 36  [0x1947ad3b0]
+    +                     18 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2576  [0x104de46dc]
+    +                     : 18 __cxa_rethrow  (in libc++abi.dylib) + 108  [0x194799f18]
+    +                     :   11 _Unwind_RaiseException  (in libunwind.dylib) + 748  [0x2ddb32724]
+    +                     :   | 9 unwind_phase2  (in libunwind.dylib) + 260  [0x2ddb32da0]
+    +                     :   | + 9 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :   | +   9 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     :   | +     8 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     :   | +     ! 5 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 88  [0x18ff8a350]
+    +                     :   | +     ! 3 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     :   | +     !   3 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4  [0x18ff9b9a8]
+    +                     :   | +     1 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+    +                     :   | +       1 DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+    +                     :   | +         1 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+    +                     :   | +           1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     :   | +             1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 276  [0x18ff89de8]
+    +                     :   | +               1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 48  [0x18ff8a074]
+    +                     :   | 2 unwind_phase2  (in libunwind.dylib) + 568  [0x2ddb32ed4]
+    +                     :   |   2 __gxx_personality_v0  (in libc++abi.dylib) + 368  [0x1947993b8]
+    +                     :   |     2 unw_set_reg  (in libunwind.dylib) + 360  [0x2ddb330cc]
+    +                     :   |       2 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :   |         1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 380  [0x18ff9f5fc]
+    +                     :   |         ! 1 mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 236  [0x190013ae4]
+    +                     :   |         !   1 mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000ff54]
+    +                     :   |         !     1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     :   |         !       1 invocation function for block in mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 36  [0x190012730]
+    +                     :   |         1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 524  [0x18ff9f68c]
+    +                     :   |           1 mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000fe80]
+    +                     :   |             1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 236  [0x19000bd9c]
+    +                     :   7 _Unwind_RaiseException  (in libunwind.dylib) + 416  [0x2ddb325d8]
+    +                     :     7 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :       6 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     :       + 6 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     :       +   4 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112,120  [0x18ff8a368,0x18ff8a370]
+    +                     :       +   2 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     :       +     2 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4,148  [0x18ff9b9a8,0x18ff9ba38]
+    +                     :       1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 416  [0x18ff9f620]
+    +                     :         1 mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 236  [0x190013ae4]
+    +                     :           1 mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000ff54]
+    +                     :             1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     :               1 invocation function for block in mach_o::Header::forEachSegment(void (mach_o::Header::SegmentInfo const&, bool&) block_pointer) const  (in dyld) + 148  [0x1900127a0]
+    +                     :                 1 invocation function for block in mach_o::Image::makeFromDyldMapped(mach_header const*)  (in dyld) + 164  [0x190013bfc]
+    +                     11 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2560  [0x104de46cc]
+    +                     : 11 (anonymous namespace)::current_exception_status()  (in sandbox-mlx-executor-parity) + 16  [0x104de7014]
+    +                     :   11 __cxa_rethrow  (in libc++abi.dylib) + 108  [0x194799f18]
+    +                     :     7 _Unwind_RaiseException  (in libunwind.dylib) + 748  [0x2ddb32724]
+    +                     :     | 6 unwind_phase2  (in libunwind.dylib) + 260  [0x2ddb32da0]
+    +                     :     | + 6 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :     | +   6 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     :     | +     6 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     :     | +       4 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112,88,...  [0x18ff8a368,0x18ff8a350,...]
+    +                     :     | +       2 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     :     | +         2 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4,148  [0x18ff9b9a8,0x18ff9ba38]
+    +                     :     | 1 unwind_phase2  (in libunwind.dylib) + 324  [0x2ddb32de0]
+    +                     :     |   1 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::step(bool)  (in libunwind.dylib) + 2340  [0x2ddb34d4c]
+    +                     :     |     1 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :     |       1 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 524  [0x18ff9f68c]
+    +                     :     |         1 mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 128  [0x19000fe80]
+    +                     :     |           1 mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+    +                     :     |             1 invocation function for block in mach_o::Header::forEachSection(void (mach_o::Header::SectionInfo const&, bool&) block_pointer) const  (in dyld) + 156  [0x190012864]
+    +                     :     |               1 mach_o::Header::parse_segment_command<true>(mach_o::Header::LoadCommandInfo const&, unsigned short, void (mach_o::Header::SegmentInfo const&, mach_o::Header::SectionInfo const&) block_pointer, mach_o::Error*) const  (in dyld) + 432  [0x19000d268]
+    +                     :     4 _Unwind_RaiseException  (in libunwind.dylib) + 416  [0x2ddb325d8]
+    +                     :       4 libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+    +                     :         4 dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+    +                     :           3 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+    +                     :           + 2 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+    +                     :           + ! 2 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 4,148  [0x18ff9b9a8,0x18ff9ba38]
+    +                     :           + 1 DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 88  [0x18ff8a350]
+    +                     :           1 dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+    +                     :             1 DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+    +                     :               1 DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+    +                     :                 1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+    +                     :                   1 DyldSharedCache::forEachRegion(void (void const*, unsigned long long, unsigned long long, unsigned int, unsigned int, unsigned long long, unsigned long long, bool&) block_pointer) const  (in dyld) + 276  [0x18ff89de8]
+    +                     :                     1 invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff8a0c0]
+    +                     :                       1 invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 20  [0x18ff9b988]
+    +                     4 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2212  [0x104de4570]
+    +                     : 4 rt::Diag::kv<unsigned long long>(char const*, unsigned long long)  (in sandbox-mlx-executor-parity) + 52  [0x104de5d18]
+    +                     :   3 rt::Diag::kv(char const*, std::basic_string<char> const&)  (in sandbox-mlx-executor-parity) + 304  [0x104de7b1c]
+    +                     :   | 2 std::basic_string<char>::__grow_by_and_replace(unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, char const*)  (in libc++.1.dylib) + 236  [0x19505b0fc]
+    +                     :   | + 1 _free  (in libsystem_malloc.dylib) + 0  [0x1919b137c]
+    +                     :   | + 1 _xzm_free_main  (in libsystem_malloc.dylib) + 288  [0x1919ad240]
+    +                     :   | 1 std::basic_string<char>::__grow_by_and_replace(unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, char const*)  (in libc++.1.dylib) + 108  [0x19505b07c]
+    +                     :   |   1 $_0::operator()() const::'lambda0'(unsigned long, std::__type_descriptor_t)::__invoke(unsigned long, std::__type_descriptor_t)  (in libc++abi.dylib) + 16  [0x1947ac080]
+    +                     :   |     1 operator_new_impl[abi:nqe220106](unsigned long, std::__type_descriptor_t)  (in libc++abi.dylib) + 36  [0x1947ac0b4]
+    +                     :   |       1 <deduplicated_symbol>  (in libsystem_malloc.dylib) + 288  [0x1919abb8c]
+    +                     :   1 rt::Diag::kv(char const*, std::basic_string<char> const&)  (in sandbox-mlx-executor-parity) + 408  [0x104de7b84]
+    +                     :     1 std::basic_string<char>::push_back(char)  (in libc++.1.dylib) + 144  [0x195059f00]
+    +                     3 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2164  [0x104de4540]
+    +                     : 2 std::basic_string<char>::basic_string[abi:nqe220106]<0>(char const*)  (in sandbox-mlx-executor-parity) + 104  [0x104de5ca4]
+    +                     : | 1 operator new(unsigned long)  (in libc++abi.dylib) + 52  [0x1947ad3c0]
+    +                     : | + 1 xzm_malloc_zone_malloc_type_malloc_main  (in libsystem_malloc.dylib) + 0  [0x1919ab550]
+    +                     : | 1 operator new(unsigned long)  (in libc++abi.dylib) + 0  [0x1947ad38c]
+    +                     : 1 std::basic_string<char>::basic_string[abi:nqe220106]<0>(char const*)  (in sandbox-mlx-executor-parity) + 36  [0x104de5c60]
+    +                     :   1 DYLD-STUB$$strlen  (in sandbox-mlx-executor-parity) + 4  [0x104e97364]
+    +                     1 collect_impl(char const*, rt_engine*, unsigned long long, rt_step_result*, rt_step_detail*, rt_error*)  (in sandbox-mlx-executor-parity) + 2252  [0x104de4598]
+    +                       1 rt::Diag::kv(char const*, char const*)  (in sandbox-mlx-executor-parity) + 176  [0x104de5e20]
+    +                         1 rt::Diag::kv(char const*, std::basic_string<char> const&)  (in sandbox-mlx-executor-parity) + 576  [0x104de7c2c]
+    2746 Thread_3934693
+    + 2746 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2746 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2746 std::__thread_proxy[abi:nqe210106]<std::tuple<std::unique_ptr<std::__thread_struct>, ThreadPool::start_threads(unsigned long)::'lambda'()>>(void*)  (in libmlx.dylib) + 52  [0x1072800a4]
+    +       2746 ThreadPool::start_threads(unsigned long)::'lambda'()::operator()() const  (in libmlx.dylib) + 128  [0x107280168]
+    +         2746 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           2746 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             2746 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2746 Thread_3934694
+    + 2746 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2746 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2746 std::__thread_proxy[abi:nqe210106]<std::tuple<std::unique_ptr<std::__thread_struct>, ThreadPool::start_threads(unsigned long)::'lambda'()>>(void*)  (in libmlx.dylib) + 52  [0x1072800a4]
+    +       2746 ThreadPool::start_threads(unsigned long)::'lambda'()::operator()() const  (in libmlx.dylib) + 128  [0x107280168]
+    +         2746 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           2746 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             2746 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2746 Thread_3934695
+    + 2746 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2746 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2746 std::__thread_proxy[abi:nqe210106]<std::tuple<std::unique_ptr<std::__thread_struct>, ThreadPool::start_threads(unsigned long)::'lambda'()>>(void*)  (in libmlx.dylib) + 52  [0x1072800a4]
+    +       2746 ThreadPool::start_threads(unsigned long)::'lambda'()::operator()() const  (in libmlx.dylib) + 128  [0x107280168]
+    +         2746 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           2746 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             2746 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2746 Thread_3934696
+    + 2746 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2746 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2746 std::__thread_proxy[abi:nqe210106]<std::tuple<std::unique_ptr<std::__thread_struct>, ThreadPool::start_threads(unsigned long)::'lambda'()>>(void*)  (in libmlx.dylib) + 52  [0x1072800a4]
+    +       2746 ThreadPool::start_threads(unsigned long)::'lambda'()::operator()() const  (in libmlx.dylib) + 128  [0x107280168]
+    +         2746 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           2746 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             2746 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2746 Thread_3934697
+    + 2746 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2746 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2746 std::__thread_proxy[abi:nqe210106]<std::tuple<std::unique_ptr<std::__thread_struct>, void (mlx::core::scheduler::StreamThread::*)(), mlx::core::scheduler::StreamThread*>>(void*)  (in libmlx.dylib) + 72  [0x106779ab8]
+    +       2746 mlx::core::scheduler::StreamThread::thread_fn()  (in libmlx.dylib) + 124  [0x1067797a4]
+    +         2746 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           2746 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             2746 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2741 Thread_3934705
+    + 2739 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2739 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + !   2739 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + 2 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2740 Thread_3934688
+    + 2733 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2732 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + ! : 2732 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + ! 1 _pthread_wqthread  (in libsystem_pthread.dylib) + 292  [0x190080f80]
+    + !   1 _dispatch_workloop_worker_thread  (in libdispatch.dylib) + 688  [0x19501783c]
+    + !     1 _dispatch_event_loop_merge  (in libdispatch.dylib) + 160  [0x1950277d4]
+    + !       1 _dispatch_mach_merge_msg  (in libdispatch.dylib) + 204  [0x19501ec88]
+    + !         1 _dispatch_event_loop_poke  (in libdispatch.dylib) + 660  [0x1950270ec]
+    + 7 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2737 Thread_3934687
+    + 2728 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2727 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + ! : 2727 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + ! 1 _pthread_wqthread  (in libsystem_pthread.dylib) + 292  [0x190080f80]
+    + !   1 _dispatch_workloop_worker_thread  (in libdispatch.dylib) + 688  [0x19501783c]
+    + !     1 _dispatch_event_loop_merge  (in libdispatch.dylib) + 160  [0x1950277d4]
+    + !       1 _dispatch_mach_merge_msg  (in libdispatch.dylib) + 204  [0x19501ec88]
+    + !         1 _dispatch_queue_wakeup  (in libdispatch.dylib) + 208  [0x19500fefc]
+    + 9 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2737 Thread_3934707
+    + 2737 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   2737 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     2737 std::__thread_proxy[abi:nqe220106]<std::tuple<std::unique_ptr<std::__thread_struct>, rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()>>(void*)  (in sandbox-mlx-executor-parity) + 52  [0x104dec8c0]
+    +       1454 rt_engine::worker_loop()  (in sandbox-mlx-executor-parity) + 1268  [0x104dece7c]
+    +       ! 1454 rt::(anonymous namespace)::MlxModelExecutor::execute(rt::OwnedPlan const&, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::ExecOutput&)  (in sandbox-mlx-executor-parity) + 732  [0x104e1dd40]
+    +       !   1219 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 20320  [0x104e2a2b8]
+    +       !   : 1219 rt::SnapshotStore::host_row(unsigned int)  (in sandbox-mlx-executor-parity) + 300  [0x104e01268]
+    +       !   :   1217 rt::check_content_digest(bool, bool, std::array<unsigned char, 32ul> const&, void const*, unsigned long, char const*, unsigned int, unsigned int)  (in sandbox-mlx-executor-parity) + 176  [0x104df0ee4]
+    +       !   :   | 1217 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 232,444,...  [0x104df07d0,0x104df08a4,...]
+    +       !   :   2 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 536  [0x104df0900]
+    +       !   169 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 15188  [0x104e28eac]
+    +       !   : 112 mlx::core::eval(std::vector<mlx::core::array>)  (in libmlx.dylib) + 140  [0x10677dbc4]
+    +       !   : | 112 mlx::core::array::wait()  (in libmlx.dylib) + 48  [0x1065d8a18]
+    +       !   : |   112 mlx::core::Event::wait()  (in libmlx.dylib) + 68  [0x10731ca10]
+    +       !   : |     112 -[IOSurfaceSharedEvent waitUntilSignaledValue:timeoutMS:]  (in IOSurface) + 72  [0x197129508]
+    +       !   : |       112 iokit_user_client_trap  (in IOKit) + 8  [0x194984cd8]
+    +       !   : 57 mlx::core::eval(std::vector<mlx::core::array>)  (in libmlx.dylib) + 132  [0x10677dbbc]
+    +       !   :   36 mlx::core::eval_impl(std::vector<mlx::core::array>, bool)  (in libmlx.dylib) + 6456  [0x10677cab4]
+    +       !   :   + 36 mlx::core::scheduler::Scheduler::wait_for_capacity(std::set<mlx::core::Stream> const&)  (in libmlx.dylib) + 264  [0x106776c54]
+    +       !   :   +   35 std::__libcpp_thread_poll_with_backoff[abi:nqe210106]<void std::__atomic_wait_unless[abi:nqe210106]<std::__atomic_base<int, false>, void std::__atomic_wait[abi:nqe210106]<std::__atomic_base<int, false> const, int>(std::__atomic_base<int, false> const&, int, std::memory_order)::'lambda'(int const&)>(std::__atomic_base<int, false> const const&, std::memory_order, int&&)::'lambda'(), std::__atomic_wait_backoff_impl<std::__atomic_base<int, false>, void std::__atomic_wait[abi:nqe210106]<std::__atomic_base<int, false> const, int>(std::__atomic_base<int, false> const&, int, std::memory_order)::'lambda'(int const&)>&>(std::__atomic_base<int, false> const&&, int&&, std::chrono::duration<long long, std::ratio<1l, 1000000000l>>)  (in libmlx.dylib) + 428  [0x1067785cc]
+    +       !   :   +   ! 35 std::__libcpp_atomic_wait(void const volatile*, long long)  (in libc++.1.dylib) + 88  [0x19507e710]
+    +       !   :   +   !   35 __ulock_wait  (in libsystem_kernel.dylib) + 8  [0x190041af4]
+    +       !   :   +   1 std::__libcpp_thread_poll_with_backoff[abi:nqe210106]<void std::__atomic_wait_unless[abi:nqe210106]<std::__atomic_base<int, false>, void std::__atomic_wait[abi:nqe210106]<std::__atomic_base<int, false> const, int>(std::__atomic_base<int, false> const&, int, std::memory_order)::'lambda'(int const&)>(std::__atomic_base<int, false> const const&, std::memory_order, int&&)::'lambda'(), std::__atomic_wait_backoff_impl<std::__atomic_base<int, false>, void std::__atomic_wait[abi:nqe210106]<std::__atomic_base<int, false> const, int>(std::__atomic_base<int, false> const&, int, std::memory_order)::'lambda'(int const&)>&>(std::__atomic_base<int, false> const&&, int&&, std::chrono::duration<long long, std::ratio<1l, 1000000000l>>)  (in libmlx.dylib) + 552  [0x106778648]
+    +       !   :   +     1 std::chrono::steady_clock::now()  (in libc++.1.dylib) + 28  [0x19505c5d4]
+    +       !   :   +       1 clock_gettime  (in libsystem_c.dylib) + 60  [0x1900ac100]
+    +       !   :   +         1 clock_gettime_nsec_np  (in libsystem_c.dylib) + 400  [0x19009e1bc]
+    +       !   :   +           1 mach_continuous_time  (in libsystem_kernel.dylib) + 96  [0x190040070]
+    +       !   :   19 mlx::core::eval_impl(std::vector<mlx::core::array>, bool)  (in libmlx.dylib) + 5728  [0x10677c7dc]
+    +       !   :   + 15 mlx::core::gpu::eval(mlx::core::array&)  (in libmlx.dylib) + 200  [0x10731d31c]
+    +       !   :   + ! 5 mlx::core::QuantizedMatmul::eval_gpu(std::vector<mlx::core::array> const&, mlx::core::array&)  (in libmlx.dylib) + 1128  [0x107384ea0]
+    +       !   :   + ! : 4 mlx::core::dispatch_qmm_t(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, mlx::core::array&, int, int, bool, int, int, int, mlx::core::metal::Device&, mlx::core::Stream const&, mlx::core::QuantizationMode)  (in libmlx.dylib) + 740  [0x107384590]
+    +       !   :   + ! : | 2 mlx::core::qmv(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, std::optional<mlx::core::array> const&, mlx::core::array&, int, int, int, int, int, mlx::core::metal::Device&, mlx::core::Stream const&, std::basic_string<char> const&)  (in libmlx.dylib) + 1468  [0x107377cd4]
+    +       !   :   + ! : | + 1 mlx::core::get_template_definition<std::basic_string<char>, int, int, bool, bool, bool, int>(std::basic_string_view<char>, std::basic_string_view<char>, std::basic_string<char>, int, int, bool, bool, bool, int)  (in libmlx.dylib) + 188  [0x10738a4fc]
+    +       !   :   + ! : | + ! 1 std::basic_ostream<char>::__put_num_integer_promote[abi:nqe220106]<int>(int)  (in libc++.1.dylib) + 344  [0x195084cf8]
+    +       !   :   + ! : | + !   1 std::num_put<char, std::ostreambuf_iterator<char>>::__do_put_integral[abi:nqe220106]<long>(std::ostreambuf_iterator<char>, std::ios_base&, char, long) const  (in libc++.1.dylib) + 484  [0x19509bb08]
+    +       !   :   + ! : | + !     1 std::__pad_and_output[abi:nqe220106]<char>(std::ostreambuf_iterator<char>, char const*, char const*, char const*, std::ios_base&, char)  (in libc++.1.dylib) + 0  [0x1950a6330]
+    +       !   :   + ! : | + 1 mlx::core::get_template_definition<std::basic_string<char>, int, int, bool, bool, bool, int>(std::basic_string_view<char>, std::basic_string_view<char>, std::basic_string<char>, int, int, bool, bool, bool, int)  (in libmlx.dylib) + 348  [0x10738a59c]
+    +       !   :   + ! : | +   1 std::basic_ostream<char>::__put_num_integer_promote[abi:nqe220106]<int>(int)  (in libc++.1.dylib) + 152  [0x195084c38]
+    +       !   :   + ! : | 1 mlx::core::qmv(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, std::optional<mlx::core::array> const&, mlx::core::array&, int, int, int, int, int, mlx::core::metal::Device&, mlx::core::Stream const&, std::basic_string<char> const&)  (in libmlx.dylib) + 932  [0x107377abc]
+    +       !   :   + ! : | + 1 _platform_memmove  (in libsystem_platform.dylib) + 0  [0x19504dd60]
+    +       !   :   + ! : | 1 mlx::core::qmv(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, std::optional<mlx::core::array> const&, mlx::core::array&, int, int, int, int, int, mlx::core::metal::Device&, mlx::core::Stream const&, std::basic_string<char> const&)  (in libmlx.dylib) + 1900  [0x107377e84]
+    +       !   :   + ! : |   1 mlx::core::metal::CommandEncoder::dispatch_threadgroups(MTL::Size, MTL::Size)  (in libmlx.dylib) + 108  [0x10730b0b8]
+    +       !   :   + ! : |     1 -[AGXG13GFamilyComputeContext dispatchThreadgroups:threadsPerThreadgroup:]  (in AGXMetal13_3) + 612  [0x25813649c]
+    +       !   :   + ! : |       1 AGX::ComputeContext<AGX::G13::Encoders, AGX::G13::Classes, AGX::G13::ObjClasses, AGX::G13::CommandEncoding, AGX::G13::EncoderComputeServiceClasses>::performEnqueueKernel(eAGXDataBufferPools, unsigned long long, unsigned int, unsigned long long*)  (in AGXMetal13_3) + 1408  [0x2580c490c]
+    +       !   :   + ! : |         1 AGX::ComputeCoalescingResourceTracker<AGX::G13::Encoders, AGX::G13::Classes>::addResource(unsigned int, unsigned int)  (in AGXMetal13_3) + 28  [0x2580c37c8]
+    +       !   :   + ! : 1 mlx::core::dispatch_qmm_t(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, mlx::core::array&, int, int, bool, int, int, int, mlx::core::metal::Device&, mlx::core::Stream const&, mlx::core::QuantizationMode)  (in libmlx.dylib) + 1092  [0x1073846f0]
+    +       !   :   + ! 1 mlx::core::Convolution::eval_gpu(std::vector<mlx::core::array> const&, mlx::core::array&)  (in libmlx.dylib) + 1352  [0x1072f48c0]
+    +       !   :   + ! : 1 mlx::core::(anonymous namespace)::conv_1D_gpu(mlx::core::Stream const&, mlx::core::metal::Device&, mlx::core::array const&, mlx::core::array const&, mlx::core::array&, std::vector<int> const&, std::vector<int> const&, std::vector<int> const&, std::vector<int> const&, int, bool, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 8784  [0x1072f7588]
+    +       !   :   + ! :   1 mlx::core::metal::CommandEncoder::dispatch_threads(MTL::Size, MTL::Size)  (in libmlx.dylib) + 108  [0x10730b138]
+    +       !   :   + ! :     1 -[AGXG13GFamilyComputeContext dispatchThreads:threadsPerThreadgroup:]  (in AGXMetal13_3) + 320  [0x258136a74]
+    +       !   :   + ! :       1 AGX::ComputeContext<AGX::G13::Encoders, AGX::G13::Classes, AGX::G13::ObjClasses, AGX::G13::CommandEncoding, AGX::G13::EncoderComputeServiceClasses>::performEnqueueKernel(eAGXDataBufferPools, unsigned long long, unsigned int, unsigned long long*)  (in AGXMetal13_3) + 1408  [0x2580c490c]
+    +       !   :   + ! :         1 AGX::ComputeCoalescingResourceTracker<AGX::G13::Encoders, AGX::G13::Classes>::addResource(unsigned int, unsigned int)  (in AGXMetal13_3) + 28  [0x2580c37c8]
+    +       !   :   + ! 1 mlx::core::QuantizedMatmul::eval_gpu(std::vector<mlx::core::array> const&, mlx::core::array&)  (in libmlx.dylib) + 124  [0x107384ab4]
+    +       !   :   + ! : 1 mlx::core::metal::MetalAllocator::malloc(unsigned long)  (in libmlx.dylib) + 120  [0x1072ea858]
+    +       !   :   + ! :   1 mlx::core::BufferCache<MTL::Buffer>::reuse_from_cache(unsigned long)  (in libmlx.dylib) + 280  [0x1072ead84]
+    +       !   :   + ! 1 mlx::core::concatenate_gpu(std::vector<mlx::core::array> const&, mlx::core::array&, int, mlx::core::Stream const&)  (in libmlx.dylib) + 1420  [0x1073947d4]
+    +       !   :   + ! : 1 mlx::core::copy_gpu_inplace(mlx::core::array const&, mlx::core::array&, mlx::core::CopyType, mlx::core::Stream const&)  (in libmlx.dylib) + 80  [0x1073a85b4]
+    +       !   :   + ! :   1 mlx::core::copy_gpu_inplace(mlx::core::array const&, mlx::core::array&, mlx::core::SmallVector<int, 10ul> const&, mlx::core::SmallVector<long long, 10ul> const&, mlx::core::SmallVector<long long, 10ul> const&, long long, long long, mlx::core::CopyType, mlx::core::Stream const&, std::optional<mlx::core::array>, std::optional<mlx::core::array>)  (in libmlx.dylib) + 1660  [0x107306cbc]
+    +       !   :   + ! :     1 mlx::core::concatenate<char const*, std::basic_string<char>, std::basic_string<char>>(std::basic_string<char>&, char const*, std::basic_string<char>, std::basic_string<char>)  (in libmlx.dylib) + 160  [0x107307678]
+    +       !   :   + ! :       1 mlx::core::concatenate<std::basic_string<char>, std::basic_string<char>>(std::basic_string<char>&, std::basic_string<char>, std::basic_string<char>)  (in libmlx.dylib) + 128  [0x107308a20]
+    +       !   :   + ! :         1 std::basic_string<char>::append(char const*, unsigned long)  (in libc++.1.dylib) + 108  [0x195059f88]
+    +       !   :   + ! :           1 std::basic_string<char>::__grow_by_and_replace(unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, char const*)  (in libc++.1.dylib) + 108  [0x19505b07c]
+    +       !   :   + ! :             1 $_0::operator()() const::'lambda0'(unsigned long, std::__type_descriptor_t)::__invoke(unsigned long, std::__type_descriptor_t)  (in libc++abi.dylib) + 16  [0x1947ac080]
+    +       !   :   + ! :               1 operator_new_impl[abi:nqe220106](unsigned long, std::__type_descriptor_t)  (in libc++abi.dylib) + 36  [0x1947ac0b4]
+    +       !   :   + ! :                 1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 268  [0x1919a4d78]
+    +       !   :   + ! 1 mlx::core::fast::GatedDeltaUpdate::eval_gpu(std::vector<mlx::core::array> const&, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 1176  [0x10736f1dc]
+    +       !   :   + ! : 1 mlx::core::metal::allocator()  (in libmlx.dylib) + 24  [0x1072e9ef4]
+    +       !   :   + ! 1 mlx::core::fast::GatedDeltaUpdate::eval_gpu(std::vector<mlx::core::array> const&, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 1364  [0x10736f298]
+    +       !   :   + ! : 1 mlx::core::array::array<int>(int, mlx::core::Dtype)  (in libmlx.dylib) + 136  [0x10666d398]
+    +       !   :   + ! :   1 std::construct_at[abi:nqe210106]<mlx::core::array::ArrayDesc, mlx::core::SmallVector<int, 10ul>, mlx::core::Dtype&, mlx::core::array::ArrayDesc*>(mlx::core::array::ArrayDesc*, mlx::core::SmallVector<int, 10ul>&&, mlx::core::Dtype&)  (in libmlx.dylib) + 192  [0x1065db984]
+    +       !   :   + ! :     1 mlx::core::array::ArrayDesc::ArrayDesc(mlx::core::SmallVector<int, 10ul>, mlx::core::Dtype)  (in libmlx.dylib) + 248  [0x1065d921c]
+    +       !   :   + ! 1 mlx::core::fast::RMSNorm::eval_gpu(std::vector<mlx::core::array> const&, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 980  [0x10738de04]
+    +       !   :   + ! : 1 -[AGXG13GFamilyComputeContext setComputePipelineState:]  (in AGXMetal13_3) + 0  [0x258134a04]
+    +       !   :   + ! 1 mlx::core::fast::RMSNorm::eval_gpu(std::vector<mlx::core::array> const&, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 1000  [0x10738de18]
+    +       !   :   + ! : 1 std::__hash_table<MTL::Resource*>::__emplace_unique_key_args<MTL::Resource*, MTL::Resource* const&>(MTL::Resource* const&, MTL::Resource* const&)  (in libmlx.dylib) + 436  [0x1073101d4]
+    +       !   :   + ! 1 mlx::core::fast::RMSNorm::eval_gpu(std::vector<mlx::core::array> const&, std::vector<mlx::core::array>&)  (in libmlx.dylib) + 1188  [0x10738ded4]
+    +       !   :   + ! : 1 mlx::core::metal::CommandEncoder::set_input_array(mlx::core::array const&, int, long long)  (in libmlx.dylib) + 140  [0x10730acfc]
+    +       !   :   + ! :   1 <deduplicated_symbol>  (in libmlx.dylib) + 148  [0x10725fefc]
+    +       !   :   + ! 1 mlx::core::reshape_gpu(mlx::core::array const&, mlx::core::array&, bool, mlx::core::Stream)  (in libmlx.dylib) + 132  [0x107307c68]
+    +       !   :   + ! : 1 mlx::core::metal::MetalAllocator::malloc(unsigned long)  (in libmlx.dylib) + 56  [0x1072ea818]
+    +       !   :   + ! :   1 -[IOGPUMetalDevice maxBufferLength]  (in IOGPU) + 44  [0x1a3a20144]
+    +       !   :   + ! :     1 IOGPUDeviceGetMaxResourceSize  (in IOGPU) + 44  [0x1a3a31874]
+    +       !   :   + ! :       1 CFGetTypeID  (in CoreFoundation) + 180  [0x1941e8dc8]
+    +       !   :   + ! :         1 __CF_IS_OBJC  (in CoreFoundation) + 216  [0x194324338]
+    +       !   :   + ! 1 mlx::core::reshape_gpu(mlx::core::array const&, mlx::core::array&, bool, mlx::core::Stream)  (in libmlx.dylib) + 584  [0x107307e2c]
+    +       !   :   + !   1 mlx::core::copy_gpu_inplace(mlx::core::array const&, mlx::core::array&, mlx::core::SmallVector<int, 10ul> const&, mlx::core::SmallVector<long long, 10ul> const&, mlx::core::SmallVector<long long, 10ul> const&, long long, long long, mlx::core::CopyType, mlx::core::Stream const&, std::optional<mlx::core::array>, std::optional<mlx::core::array>)  (in libmlx.dylib) + 1776  [0x107306d30]
+    +       !   :   + !     1 mlx::core::metal::CommandEncoder::get_command_encoder()  (in libmlx.dylib) + 72  [0x10730ab78]
+    +       !   :   + !       1 -[AGXG13GFamilyCommandBuffer computeCommandEncoderWithDispatchType:]  (in AGXMetal13_3) + 320  [0x2580f6ffc]
+    +       !   :   + !         1 -[AGXG13GFamilyCommandBuffer computeCommandEncoderWithConfig:]  (in AGXMetal13_3) + 172  [0x2580f6d28]
+    +       !   :   + !           1 -[AGXG13GFamilyComputeContext initWithCommandBuffer:config:]  (in AGXMetal13_3) + 544  [0x2581340a8]
+    +       !   :   + !             1 AGX::ComputeContext<AGX::G13::Encoders, AGX::G13::Classes, AGX::G13::ObjClasses, AGX::G13::CommandEncoding, AGX::G13::EncoderComputeServiceClasses>::beginComputePass(bool, eAGXDataBufferPools)  (in AGXMetal13_3) + 1808  [0x2580bff50]
+    +       !   :   + !               1 <deduplicated_symbol>  (in AGXMetal13_3) + 64  [0x2580c3414]
+    +       !   :   + 1 mlx::core::gpu::eval(mlx::core::array&)  (in libmlx.dylib) + 276  [0x10731d368]
+    +       !   :   + ! 1 std::__hash_table<std::shared_ptr<mlx::core::allocator::Data>>::__emplace_unique_key_args<std::shared_ptr<mlx::core::allocator::Data>, std::shared_ptr<mlx::core::allocator::Data> const&>(std::shared_ptr<mlx::core::allocator::Data> const&, std::shared_ptr<mlx::core::allocator::Data> const&)  (in libmlx.dylib) + 320  [0x10725fbc4]
+    +       !   :   + !   1 operator new(unsigned long)  (in libc++abi.dylib) + 52  [0x1947ad3c0]
+    +       !   :   + !     1 _xzm_xzone_malloc_tiny  (in libsystem_malloc.dylib) + 640  [0x1919a4eec]
+    +       !   :   + 1 mlx::core::gpu::eval(mlx::core::array&)  (in libmlx.dylib) + 728  [0x10731d52c]
+    +       !   :   + ! 1 mlx::core::metal::CommandEncoder::end_encoding(bool)  (in libmlx.dylib) + 1228  [0x10730b638]
+    +       !   :   + !   1 std::__function::__func<mlx::core::metal::CommandEncoder::end_encoding(bool)::$_0, void (MTL::CommandBuffer*)>::~__func()  (in libmlx.dylib) + 32  [0x107310c7c]
+    +       !   :   + !     1 mlx::core::metal::CommandEncoder::end_encoding(bool)::$_0::~$_0()  (in libmlx.dylib) + 96  [0x10730b964]
+    +       !   :   + !       1 _xzm_free_main  (in libsystem_malloc.dylib) + 684  [0x1919ad3cc]
+    +       !   :   + 1 mlx::core::gpu::eval(mlx::core::array&)  (in libmlx.dylib) + 1500  [0x10731d830]
+    +       !   :   + ! 1 -[NSAutoreleasePool release]  (in Foundation) + 140  [0x1906d76a4]
+    +       !   :   + !   1 _CFAutoreleasePoolPop  (in CoreFoundation) + 32  [0x19420547c]
+    +       !   :   + !     1 objc_autoreleasePoolPop  (in libobjc.A.dylib) + 244  [0x18ff06880]
+    +       !   :   + !       1 AutoreleasePoolPage::releaseUntil(objc_object**)  (in libobjc.A.dylib) + 68  [0x18ff0a4ac]
+    +       !   :   + 1 mlx::core::gpu::eval(mlx::core::array&)  (in libmlx.dylib) + 1708  [0x10731d900]
+    +       !   :   +   1 mlx::core::metal::CommandEncoder::commit(std::function<void ()>)  (in libmlx.dylib) + 788  [0x10730bf7c]
+    +       !   :   +     1 -[AGXG13GFamilyCommandBuffer commit]  (in AGXMetal13_3) + 892  [0x2580f5060]
+    +       !   :   +       1 -[IOGPUMetalCommandBuffer commit]  (in IOGPU) + 244  [0x1a3a18700]
+    +       !   :   +         1 -[_MTLCommandQueue commitCommandBuffer:wake:]  (in Metal) + 292  [0x1a3a704c0]
+    +       !   :   +           1 dispatch_source_merge_data  (in libdispatch.dylib) + 92  [0x19501a54c]
+    +       !   :   +             1 _dispatch_event_loop_poke  (in libdispatch.dylib) + 336  [0x195026fa8]
+    +       !   :   +               1 _dispatch_kq_poll  (in libdispatch.dylib) + 220  [0x195027b84]
+    +       !   :   +                 1 kevent_id  (in libsystem_kernel.dylib) + 8  [0x190041a70]
+    +       !   :   1 mlx::core::eval_impl(std::vector<mlx::core::array>, bool)  (in libmlx.dylib) + 2372  [0x10677bac0]
+    +       !   :   + 1 std::__hash_table<std::__hash_value_type<unsigned long, int>>::__emplace_unique_key_args<unsigned long, std::pair<unsigned long const, int>>(unsigned long const&, std::pair<unsigned long const, int>&&)  (in libmlx.dylib) + 496  [0x106789b4c]
+    +       !   :   +   1 <deduplicated_symbol>  (in libmlx.dylib) + 68  [0x1065db408]
+    +       !   :   +     1 _xzm_free_main  (in libsystem_malloc.dylib) + 1152  [0x1919ad5a0]
+    +       !   :   1 mlx::core::eval_impl(std::vector<mlx::core::array>, bool)  (in libmlx.dylib) + 972  [0x10677b548]
+    +       !   50 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 16524  [0x104e293e4]
+    +       !   : 50 rt::PagePool::host_row(unsigned int)  (in sandbox-mlx-executor-parity) + 268  [0x104dfdc50]
+    +       !   :   50 rt::check_content_digest(bool, bool, std::array<unsigned char, 32ul> const&, void const*, unsigned long, char const*, unsigned int, unsigned int)  (in sandbox-mlx-executor-parity) + 176  [0x104df0ee4]
+    +       !   :     50 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 232,444,...  [0x104df07d0,0x104df08a4,...]
+    +       !   9 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 16156  [0x104e29274]
+    +       !   : 9 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 16156  [0x104e29274]
+    +       !   :   9 rt::sample_token(std::vector<float> const&, rt_sample_spec const&, unsigned long long, unsigned int)  (in sandbox-mlx-executor-parity) + 144  [0x104e33c60]
+    +       !   2 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 9512  [0x104e27880]
+    +       !   : 2 rt::(anonymous namespace)::MlxModelExecutor::attention(mlx::core::array const&, unsigned int, unsigned int, std::optional<mlx::core::array> const&, std::optional<mlx::core::array> const&, mlx::core::array const*, mlx::core::array const*, unsigned long long, mlx::core::array&, mlx::core::array&) const  (in sandbox-mlx-executor-parity) + 7360  [0x104e2d6e4]
+    +       !   :   2 rt::paged_sdpa(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, rt::PagedKvView const&, float, rt::PagedSdpaSelect const&, std::variant<std::monostate, mlx::core::Stream, mlx::core::ThreadLocalStream, mlx::core::Device, mlx::core::Device::DeviceType>)  (in sandbox-mlx-executor-parity) + 4576  [0x104e3df80]
+    +       !   :     2 std::__function::__func<mlx::core::fast::metal_kernel(std::basic_string<char> const&, std::vector<std::basic_string<char>> const&, std::vector<std::basic_string<char>> const&, std::basic_string<char> const&, std::basic_string<char> const&, bool, bool, mlx::core::fast::CompileOptions const&)::$_0, std::vector<mlx::core::array> (std::vector<mlx::core::array> const&, std::vector<mlx::core::SmallVector<int, 10ul>> const&, std::vector<mlx::core::Dtype> const&, std::tuple<int, int, int>, std::tuple<int, int, int>, std::vector<std::pair<std::basic_string<char>, std::variant<int, bool, mlx::core::Dtype>>>, std::optional<float>, bool, std::variant<std::monostate, mlx::core::Stream, mlx::core::ThreadLocalStream, mlx::core::Device, mlx::core::Device::DeviceType>)>::operator()(std::vector<mlx::core::array> const&, std::vector<mlx::core::SmallVector<int, 10ul>> const&, std::vector<mlx::core::Dtype> const&, std::tuple<int, int, int>&&, std::tuple<int, int, int>&&, std::vector<std::pair<std::basic_string<char>, std::variant<int, bool, mlx::core::Dtype>>>&&, std::optional<float>&&, bool&&, std::variant<std::monostate, mlx::core::Stream, mlx::core::ThreadLocalStream, mlx::core::Device, mlx::core::Device::DeviceType>&&)  (in libmlx.dylib) + 2656  [0x1067ae9e4]
+    +       !   :       1 std::construct_at[abi:nqe210106]<mlx::core::fast::CustomKernel, mlx::core::Stream&, std::basic_string<char>, std::basic_string<char> const&, unsigned long const&, std::tuple<int, int, int>&, std::tuple<int, int, int>&, std::vector<std::tuple<bool, bool, bool>> const&, bool const&, std::optional<float>&, std::vector<std::variant<bool, int, float>>, bool, int, int, mlx::core::fast::CustomKernel*>(mlx::core::fast::CustomKernel*, mlx::core::Stream&, std::basic_string<char>&&, std::basic_string<char> const&, unsigned long const&, std::tuple<int, int, int>&, std::tuple<int, int, int>&, std::vector<std::tuple<bool, bool, bool>> const&, bool const&, std::optional<float>&, std::vector<std::variant<bool, int, float>>&&, bool&&, int&&, int&&)  (in libmlx.dylib) + 152  [0x1067b32fc]
+    +       !   :       | 1 std::basic_string<char>::__init_copy_ctor_external(char const*, unsigned long)  (in libmlx.dylib) + 100  [0x1065f130c]
+    +       !   :       |   1 operator new(unsigned long)  (in libc++abi.dylib) + 52  [0x1947ad3c0]
+    +       !   :       |     1 _xzm_xzone_malloc_small_freelist  (in libsystem_malloc.dylib) + 124  [0x1919a50e8]
+    +       !   :       1 std::construct_at[abi:nqe210106]<mlx::core::fast::CustomKernel, mlx::core::Stream&, std::basic_string<char>, std::basic_string<char> const&, unsigned long const&, std::tuple<int, int, int>&, std::tuple<int, int, int>&, std::vector<std::tuple<bool, bool, bool>> const&, bool const&, std::optional<float>&, std::vector<std::variant<bool, int, float>>, bool, int, int, mlx::core::fast::CustomKernel*>(mlx::core::fast::CustomKernel*, mlx::core::Stream&, std::basic_string<char>&&, std::basic_string<char> const&, unsigned long const&, std::tuple<int, int, int>&, std::tuple<int, int, int>&, std::vector<std::tuple<bool, bool, bool>> const&, bool const&, std::optional<float>&, std::vector<std::variant<bool, int, float>>&&, bool&&, int&&, int&&)  (in libmlx.dylib) + 24  [0x1067b327c]
+    +       !   2 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 15232  [0x104e28ed8]
+    +       !   : 2 mlx::core::metal::CommandEncoder::synchronize()  (in libmlx.dylib) + 184  [0x10730a9d4]
+    +       !   :   2 -[_MTLCommandBuffer waitUntilCompleted]  (in Metal) + 80  [0x1a3a74cc0]
+    +       !   :     2 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +       !   :       2 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    +       !   2 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 9872,19500  [0x104e279e8,0x104e29f84]
+    +       !   1 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 6112  [0x104e26b38]
+    +       !     1 rt::(anonymous namespace)::MlxModelExecutor::gated_delta(mlx::core::array const&, unsigned int, mlx::core::array&, mlx::core::array&, rt::(anonymous namespace)::MlxModelExecutor::GdnReplay*) const  (in sandbox-mlx-executor-parity) + 180  [0x104e2e89c]
+    +       !       1 rt::(anonymous namespace)::MlxModelExecutor::linear(mlx::core::array const&, rt::(anonymous namespace)::MlxModelExecutor::QLinear const&) const  (in sandbox-mlx-executor-parity) + 152  [0x104e33a5c]
+    +       !         1 mlx::core::quantized_matmul(mlx::core::array const&, mlx::core::array const&, mlx::core::array const&, std::optional<mlx::core::array> const&, bool, std::optional<int>, std::optional<int>, std::basic_string<char> const&, std::variant<std::monostate, mlx::core::Stream, mlx::core::ThreadLocalStream, mlx::core::Device, mlx::core::Device::DeviceType>)  (in libmlx.dylib) + 108  [0x1066d38f4]
+    +       !           1 mlx::core::validate_mode_with_type(std::basic_string_view<char>, mlx::core::array const&, std::optional<mlx::core::array> const&, std::optional<mlx::core::Dtype>, std::basic_string<char> const&)  (in libmlx.dylib) + 76  [0x1066d2f80]
+    +       !             1 mlx::core::string_to_quantization_mode(std::basic_string<char> const&, std::basic_string_view<char>)  (in libmlx.dylib) + 36  [0x1067369c0]
+    +       1233 rt_engine::worker_loop()  (in sandbox-mlx-executor-parity) + 4576  [0x104dedb68]
+    +       ! 1233 rt::SnapshotStore::commit_open_digests()  (in sandbox-mlx-executor-parity) + 156  [0x104e01090]
+    +       !   1232 rt::sha256(void const*, unsigned long)  (in sandbox-mlx-executor-parity) + 108  [0x104df0ce8]
+    +       !   : 1232 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 232,444,...  [0x104df07d0,0x104df08a4,...]
+    +       !   1 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 536  [0x104df0900]
+    +       47 rt_engine::worker_loop()  (in sandbox-mlx-executor-parity) + 4568  [0x104dedb60]
+    +       ! 47 rt::PagePool::commit_open_digests()  (in sandbox-mlx-executor-parity) + 148  [0x104dfda9c]
+    +       !   47 rt::sha256(void const*, unsigned long)  (in sandbox-mlx-executor-parity) + 108  [0x104df0ce8]
+    +       !     47 rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 232,444,...  [0x104df07d0,0x104df08a4,...]
+    +       3 rt_engine::worker_loop()  (in sandbox-mlx-executor-parity) + 200  [0x104deca50]
+    +         3 std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+    +           3 _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+    +             3 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x19004350c]
+    2736 Thread_3934737
+    + 2732 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2732 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + !   2732 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + 4 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2735 Thread_3934734
+    + 2722 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2722 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + !   2722 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + 13 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2735 Thread_3934735
+    + 2727 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2727 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + !   2727 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + 8 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    2735 Thread_3934736
+    + 2723 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    + ! 2723 _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+    + !   2723 __workq_kernreturn  (in libsystem_kernel.dylib) + 8  [0x1900419ec]
+    + 12 start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+    15 Thread_<multiple>   DispatchQueue_63: com.Metal.CommandQueueDispatch  (serial)
+    + 15 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   15 _pthread_wqthread  (in libsystem_pthread.dylib) + 292  [0x190080f80]
+    +     15 _dispatch_workloop_worker_thread  (in libdispatch.dylib) + 720  [0x19501785c]
+    +       15 _dispatch_root_queue_drain_deferred_wlh  (in libdispatch.dylib) + 284  [0x195017f58]
+    +         15 _dispatch_lane_invoke  (in libdispatch.dylib) + 392  [0x19500dabc]
+    +           15 _dispatch_lane_serial_drain  (in libdispatch.dylib) + 332  [0x19500ce24]
+    +             15 _dispatch_source_invoke  (in libdispatch.dylib) + 848  [0x19501af7c]
+    +               15 _dispatch_source_latch_and_call  (in libdispatch.dylib) + 392  [0x19501c2a8]
+    +                 15 _dispatch_continuation_pop  (in libdispatch.dylib) + 596  [0x1950091b4]
+    +                   15 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                     15 -[_MTLCommandQueue _submitAvailableCommandBuffers]  (in Metal) + 544  [0x1a3a707cc]
+    +                       15 -[IOGPUMetalCommandQueue submitCommandBuffers:count:]  (in IOGPU) + 72  [0x1a3a1ae50]
+    +                         15 -[IOGPUMetalCommandQueue _submitCommandBuffers:count:]  (in IOGPU) + 380  [0x1a3a1aff4]
+    +                           11 IOGPUCommandQueueSubmitCommandBuffers  (in IOGPU) + 184  [0x1a3a33008]
+    +                           ! 11 iokit_user_client_trap  (in IOKit) + 8  [0x194984cd8]
+    +                           4 IOGPUCommandQueueSubmitCommandBuffers  (in IOGPU) + 272  [0x1a3a33060]
+    +                             4 IOConnectCallMethod  (in IOKit) + 176  [0x194968e24]
+    +                               4 io_connect_method  (in IOKit) + 520  [0x194969094]
+    +                                 4 mach_msg2_internal  (in libsystem_kernel.dylib) + 76  [0x1900528e0]
+    +                                   4 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x19003fc20]
+    9 Thread_3934707   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 9 thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+    +   9 _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+    +     9 std::__thread_proxy[abi:nqe220106]<std::tuple<std::unique_ptr<std::__thread_struct>, rt_engine::rt_engine(rt_model_desc const&, rt_pool_desc const&, void (*)(void*, unsigned long long), void*, rt_weights_desc const*, rt_mlx_settings const*)::'lambda'()>>(void*)  (in sandbox-mlx-executor-parity) + 52  [0x104dec8c0]
+    +       9 rt_engine::worker_loop()  (in sandbox-mlx-executor-parity) + 1268  [0x104dece7c]
+    +         9 rt::(anonymous namespace)::MlxModelExecutor::execute(rt::OwnedPlan const&, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::ExecOutput&)  (in sandbox-mlx-executor-parity) + 732  [0x104e1dd40]
+    +           9 rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const  (in sandbox-mlx-executor-parity) + 20512  [0x104e2a378]
+    +             9 _dispatch_apply_with_attr_f  (in libdispatch.dylib) + 1292  [0x195018a44]
+    +               9 _dispatch_apply_invoke_and_wait  (in libdispatch.dylib) + 352  [0x19501995c]
+    +                 9 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                   9 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                     9 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                       9 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                         8 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         ! 8 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                         !   8 _platform_memmove  (in libsystem_platform.dylib) + 96,88  [0x19504ddc0,0x19504ddb8]
+    +                         1 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 576  [0x104e3acac]
+    9 Thread_3934736   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 9 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   9 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     9 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       9 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         9 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           9 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             9 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               9 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 9 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   9 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     9 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       8 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                       ! 8 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                       !   8 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    +                       1 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 580  [0x104e3acb0]
+    8 Thread_3934687   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 8 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   8 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     8 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       8 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         8 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           8 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             8 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               8 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 8 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   8 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     8 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       8 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         8 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           8 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    7 Thread_3934734   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 7 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   7 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     7 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       7 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         7 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           7 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             7 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               7 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 7 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   7 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     7 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       7 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         7 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           7 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    7 Thread_3934735   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 7 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   7 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     7 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       7 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         7 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           7 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             7 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               7 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 7 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   7 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     7 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       7 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         7 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           7 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    6 Thread_3934737   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 6 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   6 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     6 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       6 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         6 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           6 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             6 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               6 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 6 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   6 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     6 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       6 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         6 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           6 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    5 Thread_3934688   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 5 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   5 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     5 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       5 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         5 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           5 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             5 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               5 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 5 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   5 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     5 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       5 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         5 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           5 _platform_memmove  (in libsystem_platform.dylib) + 88  [0x19504ddb8]
+    4 Thread_3934705   DispatchQueue_16: com.apple.root.user-initiated-qos  (concurrent)
+    + 4 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+    +   4 _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+    +     4 _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+    +       4 _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+    +         4 <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+    +           4 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +             4 _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+    +               4 _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+    +                 4 _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+    +                   4 _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+    +                     4 _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+    +                       4 rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+    +                         4 rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+    +                           4 _platform_memmove  (in libsystem_platform.dylib) + 88,96  [0x19504ddb8,0x19504ddc0]
+    2 Thread_<multiple>   DispatchQueue_66: com.Metal.CompletionQueueDispatch  (serial)
+      2 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+        2 _pthread_wqthread  (in libsystem_pthread.dylib) + 292  [0x190080f80]
+          2 _dispatch_workloop_worker_thread  (in libdispatch.dylib) + 720  [0x19501785c]
+            2 _dispatch_root_queue_drain_deferred_wlh  (in libdispatch.dylib) + 284  [0x195017f58]
+              2 _dispatch_lane_invoke  (in libdispatch.dylib) + 392  [0x19500dabc]
+                2 _dispatch_lane_serial_drain  (in libdispatch.dylib) + 332  [0x19500ce24]
+                  2 _dispatch_lane_invoke  (in libdispatch.dylib) + 448  [0x19500daf4]
+                    2 _dispatch_lane_serial_drain  (in libdispatch.dylib) + 332  [0x19500ce24]
+                      2 _dispatch_mach_invoke  (in libdispatch.dylib) + 472  [0x195021cdc]
+                        2 _dispatch_lane_serial_drain  (in libdispatch.dylib) + 332  [0x19500ce24]
+                          1 _dispatch_mach_msg_invoke  (in libdispatch.dylib) + 480  [0x195020f84]
+                          ! 1 _dispatch_client_callout4  (in libdispatch.dylib) + 16  [0x19501e5e8]
+                          !   1 __IOGPUNotificationQueueSetDispatchQueue_block_invoke  (in IOGPU) + 64  [0x1a3a251bc]
+                          !     1 IOGPUNotificationQueueDispatchAvailableCompletionNotifications  (in IOGPU) + 64  [0x1a3a25064]
+                          !       1 IODataQueueDequeue  (in IOKit) + 0  [0x19498f7b0]
+                          1 _dispatch_mach_msg_invoke  (in libdispatch.dylib) + 500  [0x195020f98]
+                            1 dispatch_release  (in libdispatch.dylib) + 152  [0x1950051c0]
+                              1 _dispatch_dispose  (in libdispatch.dylib) + 256  [0x1950053a8]
+                                1 _xzm_free_main  (in libsystem_malloc.dylib) + 736  [0x1919ad400]
+                                  1 mach_absolute_time  (in libsystem_kernel.dylib) + 108  [0x1900400f8]
+
+Total number in stack (recursive counted multiple, when >=5):
+        16       _dispatch_client_callout  (in libdispatch.dylib) + 16  [0x19501e5a0]
+        16       start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19007fcc4]
+        10       libunwind::UnwindCursor<libunwind::LocalAddressSpace, libunwind::Registers_arm64>::setInfoBasedOnIPRegister(bool)  (in libunwind.dylib) + 360  [0x2ddb352bc]
+        9       _platform_memmove  (in libsystem_platform.dylib) + 0  [0x19504dd60]
+        8       _dispatch_apply_invoke3  (in libdispatch.dylib) + 336  [0x1950192c8]
+        8       _dispatch_client_callout2  (in libdispatch.dylib) + 16  [0x19501e5b8]
+        8       _dispatch_once_callout  (in libdispatch.dylib) + 32  [0x195007624]
+        8       rt::(anonymous namespace)::rt_copy_flat_f32(mlx::core::array const&, float*)  (in sandbox-mlx-executor-parity) + 432  [0x104e3ac1c]
+        8       rt::(anonymous namespace)::rt_parallel_for<rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)>(unsigned long, rt::(anonymous namespace)::MlxModelExecutor::run_seq(rt::OwnedPlan const&, unsigned long, rt::PagePool&, rt::SnapshotStore&, rt::EmbedPool const&, rt::SeqOutput&) const::'lambda0'(unsigned long)&&)::'lambda'(void*, unsigned long)::__invoke(void*, unsigned long)  (in sandbox-mlx-executor-parity) + 88  [0x104e3b5c4]
+        7       <deduplicated_symbol>  (in libdispatch.dylib) + 28  [0x19503c348]
+        7       DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 112  [0x18ff8a368]
+        7       __psynch_cvwait  (in libsystem_kernel.dylib) + 0  [0x190043504]
+        7       __workq_kernreturn  (in libsystem_kernel.dylib) + 0  [0x1900419e4]
+        7       _dispatch_apply_invoke  (in libdispatch.dylib) + 248  [0x195018408]
+        7       _dispatch_root_queue_drain  (in libdispatch.dylib) + 708  [0x195016c08]
+        7       _dispatch_worker_thread2  (in libdispatch.dylib) + 184  [0x195017248]
+        7       _pthread_cond_wait  (in libsystem_pthread.dylib) + 980  [0x1900851b4]
+        7       _pthread_start  (in libsystem_pthread.dylib) + 136  [0x190084ce4]
+        7       _pthread_wqthread  (in libsystem_pthread.dylib) + 232  [0x190080f44]
+        7       _pthread_wqthread  (in libsystem_pthread.dylib) + 368  [0x190080fcc]
+        7       dyld4::APIs::_dyld_find_unwind_sections(void*, dyld_unwind_sections*)  (in dyld) + 132  [0x18ff9f504]
+        7       dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 380  [0x18ff9b708]
+        7       invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 0  [0x18ff9b9a4]
+        7       start_wqthread  (in libsystem_pthread.dylib) + 0  [0x19007fcbc]
+        7       thread_start  (in libsystem_pthread.dylib) + 8  [0x19007fcd0]
+        6       DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld) + 0  [0x18ff8a2f8]
+        6       invocation function for block in DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 132  [0x18ff89ff0]
+        6       mach_o::Header::forEachLoadCommand(void (mach_o::Header::LoadCommandInfo const&, bool&) block_pointer, mach_o::Error*) const  (in dyld) + 228  [0x19000bd94]
+        6       rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity) + 0  [0x104df06e8]
+        6       std::condition_variable::wait(std::unique_lock<std::mutex>&)  (in libc++.1.dylib) + 32  [0x19505d7bc]
+        5       DyldSharedCache::forEachCache(void (DyldSharedCache const*, bool&) block_pointer) const  (in dyld) + 168  [0x18ff89ea8]
+        5       DyldSharedCache::forEachRange(void (char const*, unsigned long long, unsigned long long, unsigned int, unsigned long long, unsigned int, unsigned int, bool&) block_pointer, void (DyldSharedCache const*, unsigned int) block_pointer) const  (in dyld) + 124  [0x18ff89f54]
+        5       dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld) + 264  [0x18ff9b694]
+
+Sort by top of stack, same collapsed (when >= 5):
+        __workq_kernreturn  (in libsystem_kernel.dylib)        19102
+        __psynch_cvwait  (in libsystem_kernel.dylib)        13735
+        __semwait_signal  (in libsystem_kernel.dylib)        2663
+        rt::Sha256::block(unsigned char const*)  (in sandbox-mlx-executor-parity)        2549
+        iokit_user_client_trap  (in IOKit)        123
+        start_wqthread  (in libsystem_pthread.dylib)        55
+        _platform_memmove  (in libsystem_platform.dylib)        54
+        __ulock_wait  (in libsystem_kernel.dylib)        35
+        DyldSharedCache::forEachImageTextSegment(void (unsigned long long, unsigned long long, unsigned char const*, char const*, bool&) block_pointer) const  (in dyld)        27
+        invocation function for block in dyld4::APIs::findImageMappedAt(void const*, mach_o::UnsafeHeader const**, bool*, char const**, void const**, unsigned long long*, unsigned char*, dyld4::Loader const**)  (in dyld)        25
+        rt::sample_token(std::vector<float> const&, rt_sample_spec const&, unsigned long long, unsigned int)  (in sandbox-mlx-executor-parity)        9
+        mach_msg2_trap  (in libsystem_kernel.dylib)        5
+
+Binary Images:
+       0x104d94000 -        0x104eda467 +sandbox-mlx-executor-parity (0) <2425C595-4F3B-3986-A113-35116A0798F8> /tmp/*/sandbox-mlx-executor-parity
+       0x105348000 -        0x105497527 +libjaccl.dylib (0) <4887947A-13EA-315F-B22F-2B3F842A9029> /Users/*/libjaccl.dylib
+       0x1065d0000 -        0x107554ae7 +libmlx.dylib (0) <C07E1CE3-6D56-3340-BF76-9629EED5D7A2> /Users/*/libmlx.dylib
+       0x18fefc000 -        0x18ff4b657  libobjc.A.dylib (973.1) <1FF743DE-675D-30F9-82EC-A3B6801513D7> /usr/lib/libobjc.A.dylib
+       0x18ff4c000 -        0x18ff5623f  libsharedcache.dylib (0) <CC10ABDC-ED8D-3926-B9DE-AC253B79A2CD> /usr/lib/libsharedcache.dylib
+       0x18ff57000 -        0x18ff7ed23  libdyld.dylib (27104) <7ADDD814-2C61-3D07-B047-E6FDD97BA360> /usr/lib/system/libdyld.dylib
+       0x18ff7f000 -        0x19003ec83  dyld (1.0.0 - 27104) <D8104ED6-185E-3A2F-AD71-B91EDDBE2598> /usr/lib/dyld
+       0x19003f000 -        0x19007da5b  libsystem_kernel.dylib (13432.41.4) <F2BCEB9A-0FEC-3C92-B6EA-8E37157050A8> /usr/lib/system/libsystem_kernel.dylib
+       0x19007e000 -        0x19008a8ab  libsystem_pthread.dylib (553.40.2) <D5E656B3-84B5-368D-A6E7-CCC1A736FB75> /usr/lib/system/libsystem_pthread.dylib
+       0x19008b000 -        0x19009cb8b  libsystem_notify.dylib (368.40.2) <266B92EF-8350-347C-9086-B53BA04523CF> /usr/lib/system/libsystem_notify.dylib
+       0x19009d000 -        0x19011fcd3  libsystem_c.dylib (1786.40.6) <4BF47EBB-4CD0-3F4A-995A-717B8550CB12> /usr/lib/system/libsystem_c.dylib
+       0x190120000 -        0x1906b954f  libswiftCore.dylib (6.4.2 - 6.4.2.1.9) <EC0C27EC-C327-3027-80FA-2F2FF76C4D52> /usr/lib/swift/libswiftCore.dylib
+       0x1906ba000 -        0x191970177  com.apple.Foundation (6.9 - 5027.1.8) <3F6D1ACE-7756-3B52-A297-8E7ADA36194F> /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+       0x191971000 -        0x1919c70ff  libsystem_malloc.dylib (886.41.1) <22C6E10E-C6CC-3475-BDE0-270D72950E6A> /usr/lib/system/libsystem_malloc.dylib
+       0x1919c8000 -        0x1919d1b13  libsystem_darwin.dylib (1786.40.6) <4EE808C0-2386-3971-804B-BB42288EE0C9> /usr/lib/system/libsystem_darwin.dylib
+       0x1919d2000 -        0x19218ac57  com.apple.CoreGraphics (2.0 - 2050.1.6) <72E77A2C-C0E6-3871-B1EF-EC3D728C74DE> /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+       0x19218b000 -        0x1927e76cf  com.apple.SkyLight (1.600.0 - 957.8.8) <1AD26AFB-B313-3086-95F0-43FC18B8FBCA> /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+       0x1927e8000 -        0x193fed4ef  com.apple.Network (1.0 - 6681.41.1) <CBBC8712-32E8-3581-B565-D4B11037C680> /System/Library/Frameworks/Network.framework/Versions/A/Network
+       0x193fee000 -        0x194105afb  com.apple.CoreDisplay (291.4 - 291.4) <D513002D-AD2F-3CC1-A371-81B9162D9939> /System/Library/Frameworks/CoreDisplay.framework/Versions/A/CoreDisplay
+       0x194106000 -        0x1941266a7  com.apple.DebugSymbols (219 - 219) <97D4D9DE-BB98-3F8B-8950-C3F7DEC867E8> /System/Library/PrivateFrameworks/DebugSymbols.framework/Versions/A/DebugSymbols
+       0x194127000 -        0x19413a20b  com.apple.UniformTypeIdentifiers (709 - 709) <14C84928-B369-3755-83D2-795784BE6330> /System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers
+       0x19413b000 -        0x1941c79f7  libswift_Concurrency.dylib (6.4.2 - 6.4.2.1.9) <2249664D-2D56-3C9B-A6C9-CD03B6B6A793> /usr/lib/swift/libswift_Concurrency.dylib
+       0x1941c8000 -        0x19465b32f  com.apple.CoreFoundation (6.9 - 5027.1.8) <0E72BE04-5C19-3F5D-9809-94553E6A31F0> /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+       0x19465c000 -        0x1946b1127  libxpc.dylib (3298.40.28) <F6D8FB8F-6BA0-3857-B356-21C448C954A1> /usr/lib/system/libxpc.dylib
+       0x1946b2000 -        0x1947676b7  libcorecrypto.dylib (2109.40.22) <25AD16F2-2D5A-3301-A3FB-E77F118E4FE6> /usr/lib/system/libcorecrypto.dylib
+       0x194768000 -        0x1947969d3  libsystem_info.dylib (603.40.2) <840F592C-740F-3965-B23A-A11A234C6ABA> /usr/lib/system/libsystem_info.dylib
+       0x194797000 -        0x1947b0eff  libc++abi.dylib (2200.32) <E7646A85-5F12-349C-B17F-5DF0797F24A0> /usr/lib/libc++abi.dylib
+       0x1947b1000 -        0x194965c6f  com.apple.ColorSync (4.13.0 - 3929.1.5) <81DC556B-D4FD-35C4-80AA-9CD18B20A3E2> /System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync
+       0x194966000 -        0x194a4c19f  com.apple.framework.IOKit (2.0.2 - 100288.40.8.0.1) <67F14315-6B4D-34AE-B344-CE797235D252> /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+       0x194a4d000 -        0x194e5dec3  com.apple.security (7.0 - 62460.40.78) <FD30C4EE-0826-377F-8791-F5C7797BBA75> /System/Library/Frameworks/Security.framework/Versions/A/Security
+       0x194e5e000 -        0x194e641e7  libsystem_coreservices.dylib (203.1.1) <2A95AE6D-9363-34F5-9890-BCC9810000D3> /usr/lib/system/libsystem_coreservices.dylib
+       0x194fde000 -        0x194ffe05b  libsystem_trace.dylib (1966.40.15.0.2) <ED20A12C-9BCA-3037-B78A-4AFF3B6E7EC2> /usr/lib/system/libsystem_trace.dylib
+       0x194fff000 -        0x19500201f  libsystem_blocks.dylib (98.1) <69165407-EE1A-37A4-BC82-29A711B02FE6> /usr/lib/system/libsystem_blocks.dylib
+       0x195003000 -        0x1950491df  libdispatch.dylib (1605.40.4) <6F5E8225-AD67-3644-AFEF-25A4A43BF604> /usr/lib/system/libdispatch.dylib
+       0x19504a000 -        0x1950534f3  libsystem_platform.dylib (402.40.3) <FDF30FD1-5E97-3348-BEE7-BA386574A75F> /usr/lib/system/libsystem_platform.dylib
+       0x195054000 -        0x195056d2b  libsystem_featureflags.dylib (111) <6B6117CF-AFA9-3118-89B8-847366A4B863> /usr/lib/system/libsystem_featureflags.dylib
+       0x195057000 -        0x1950ec033  libc++.1.dylib (2200.32) <29FF7149-AB23-3DEC-8DA3-39E2CB145F89> /usr/lib/libc++.1.dylib
+       0x1950ed000 -        0x1953d0085  libicucore.A.dylib (78138) <49ADAB49-FE29-36D1-A552-C4739F86BDD3> /usr/lib/libicucore.A.dylib
+       0x1953d1000 -        0x1956c1f6b  com.apple.CoreServices.CarbonCore (1333 - 1333) <69834482-DB1B-3471-8529-97C51064CBEB> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CarbonCore.framework/Versions/A/CarbonCore
+       0x1956c2000 -        0x1957006a7  com.apple.CoreServicesInternal (505 - 505) <17073A93-E403-38FA-99D2-0EBFDDD7AF89> /System/Library/PrivateFrameworks/CoreServicesInternal.framework/Versions/A/CoreServicesInternal
+       0x195701000 -        0x195a04b97  com.apple.LaunchServices (1141.1 - 1141.1) <E81639F2-5C13-3103-83F2-D24B0689D3F4> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices
+       0x196797000 -        0x1967ad21f  libswiftDispatch.dylib (1605.40.4) <F3FC740F-4CE6-361E-AD75-89F813C49949> /usr/lib/swift/libswiftDispatch.dylib
+       0x1967ae000 -        0x19680752f  com.apple.RunningBoardServices (1.0 - 1084.40.7) <26745A34-620A-3147-AD6C-8BB04DE69008> /System/Library/PrivateFrameworks/RunningBoardServices.framework/Versions/A/RunningBoardServices
+       0x196808000 -        0x1968dcd1b  com.apple.BaseBoard (827.2.3 - 827.2.3) <18B1F0DB-C60B-36B1-814E-95BACE14A0CD> /System/Library/PrivateFrameworks/BaseBoard.framework/Versions/A/BaseBoard
+       0x1968dd000 -        0x19696911f  libMobileGestalt.dylib (1622.40.11) <D676D2F3-5017-3B9D-B44A-028B08B4A1D0> /usr/lib/libMobileGestalt.dylib
+       0x19696a000 -        0x1969a1127  com.apple.analyticsd (1.0 - 1) <36E5F5B9-E5E8-3E5D-936B-9DDE14C12CB1> /System/Library/PrivateFrameworks/CoreAnalytics.framework/Versions/A/CoreAnalytics
+       0x1969a2000 -        0x196b9c0af  libsqlite3.dylib (408) <36AF1D09-C97F-3FD7-B948-67DDC28C0CBD> /usr/lib/libsqlite3.dylib
+       0x196b9d000 -        0x196bd8bdb  libsystem_containermanager.dylib (833.40.18.0.1) <BB240C3E-181D-3E64-81B5-FF7887CEA66A> /usr/lib/system/libsystem_containermanager.dylib
+       0x196bd9000 -        0x196be5af7  libCheckFix.dylib (33) <88C29213-DC29-3AF6-9F71-2F53309C8D4F> /usr/lib/libCheckFix.dylib
+       0x196be6000 -        0x196c1f507  com.apple.CSStore (1141.1 - 1141.1) <A55FB8BF-8B79-3DB4-9CAD-EBA8C6A9F11C> /System/Library/PrivateFrameworks/CoreServicesStore.framework/Versions/A/CoreServicesStore
+       0x19711f000 -        0x1971376af  com.apple.IOSurface (403.1 - 403.1) <63AECD4F-FCFB-360C-8B45-35F0F12E3BA9> /System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface
+       0x197138000 -        0x197154ae7  libswiftos.dylib (1090.40.3) <309CE1B1-E511-3672-A989-35EABD87C7D3> /usr/lib/swift/libswiftos.dylib
+       0x197155000 -        0x197158397  libswiftObjectiveC.dylib (973.1) <F8D80D8B-FAC5-31E3-8CD0-7EEAA5A60B53> /usr/lib/swift/libswiftObjectiveC.dylib
+       0x197159000 -        0x19717f9ab  com.apple.TCC (1.0 - 1) <136DB379-BFEE-300A-89CF-3194402D1205> /System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC
+       0x197180000 -        0x197197277  libsystem_asl.dylib (409.40.3) <EEB736E2-F339-3BF3-9503-32C0418076B8> /usr/lib/system/libsystem_asl.dylib
+       0x1971bd000 -        0x1975fdd97  com.apple.CoreData (120 - 1634) <306C8852-1EEC-3DB1-9A39-AAE646F9CD7A> /System/Library/Frameworks/CoreData.framework/Versions/A/CoreData
+       0x1975fe000 -        0x19768f41f  com.apple.SystemConfiguration (1.21 - 1.21) <808BAD08-5FF7-353D-8B39-DDB742632BEF> /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+       0x197690000 -        0x1977e12c3  com.apple.CollectionsInternal (1.2.0 - 5027.1.6) <1245D76F-9C9C-33A8-A5CD-9390AF4126DF> /System/Library/PrivateFrameworks/CollectionsInternal.framework/Versions/A/CollectionsInternal
+       0x1977e2000 -        0x1977f3b9f  com.apple.AtomicsInternal (1.1.0 - 5027.1.6) <872B48D5-E50D-3633-8D9B-BEE4456C1D61> /System/Library/PrivateFrameworks/AtomicsInternal.framework/Versions/A/AtomicsInternal
+       0x19785d000 -        0x1978ea71f  com.apple.AppleKeyStore (1.0 - 1.0) <1036FB0E-E0D2-36E0-AEFE-022DA1150A2A> /System/Library/PrivateFrameworks/AppleKeyStore.framework/Versions/A/AppleKeyStore
+       0x1978eb000 -        0x19793308b  com.apple.biome.BiomeFoundation (1.0 - 259) <1EECC87F-C22F-303B-B283-42950DA22DBB> /System/Library/PrivateFrameworks/BiomeFoundation.framework/Versions/A/BiomeFoundation
+       0x197934000 -        0x1979aa5c7  com.apple.proactive.support.ProactiveSupport (1.0 - 425) <C6AB626B-C582-38AA-BC81-FBF0029AD0F7> /System/Library/PrivateFrameworks/ProactiveSupport.framework/Versions/A/ProactiveSupport
+       0x1979ab000 -        0x1979c157f  com.apple.ProtocolBuffer (1 - 326.21.9.18.1) <2AD48F0D-E159-3501-8CF6-26BC10C8B279> /System/Library/PrivateFrameworks/ProtocolBuffer.framework/Versions/A/ProtocolBuffer
+       0x197a34000 -        0x197a5ae9f  com.apple.UserManagement (1.0 - 1) <C3070476-985F-3FE9-85B9-E9CF2513859A> /System/Library/PrivateFrameworks/UserManagement.framework/Versions/A/UserManagement
+       0x197a5b000 -        0x197a64713  com.apple.OpenDirectory (27.2 - 737.40.2) <36AD45FC-8578-3E27-B95E-08093928DA22> /System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory
+       0x197a65000 -        0x197ac94af  com.apple.CFOpenDirectory (27.2 - 737.40.2) <12433E73-1AA6-3D88-848E-5966211E46E2> /System/Library/Frameworks/OpenDirectory.framework/Versions/A/Frameworks/CFOpenDirectory.framework/Versions/A/CFOpenDirectory
+       0x197af8000 -        0x197af8f2f  libobjcMsgSend.dylib (973.1) <0B3C2D50-F0C7-3E78-8175-ADD879E8B1A1> /usr/lib/objc/libobjcMsgSend.dylib
+       0x19b57f000 -        0x19b8fa2e3  com.apple.CFNetwork (1.0 - 3896.200.61) <D01FA3A7-8925-3D70-A21C-EF2176DFC5AD> /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+       0x19b8fb000 -        0x19c1e0a97  com.apple.IntelligencePlatformLibrary (441.26.3) <8C661F72-A9F0-328E-95D2-F47DF3CDF5CC> /System/Library/PrivateFrameworks/IntelligencePlatformLibrary.framework/Versions/A/IntelligencePlatformLibrary
+       0x19c61c000 -        0x19c76c42f  com.apple.ExtensionFoundation (97 - 97) <5B78DBC3-637A-3CB3-A966-CCC14C08603C> /System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/ExtensionFoundation
+       0x19c76d000 -        0x19c816c3f  com.apple.BoardServices (1.0 - 827.2.3) <D6CAB517-3BF3-393B-A52F-DF4E70F5D3F9> /System/Library/PrivateFrameworks/BoardServices.framework/Versions/A/BoardServices
+       0x19d151000 -        0x19d19aa9f  libswiftXPC.dylib (167.0.2) <88295802-0089-3B7F-8AB2-6406B73A0720> /usr/lib/swift/libswiftXPC.dylib
+       0x19d19b000 -        0x19d22952f  libswift_StringProcessing.dylib (6.4.2 - 6.4.2.1.9) <41BE15D1-2323-37FC-BF67-8413FC453DD4> /usr/lib/swift/libswift_StringProcessing.dylib
+       0x19d22a000 -        0x19d316367  com.apple.combine (1.0 - 3023) <0277BC95-39F7-3E5C-944E-A4209987ABDC> /System/Library/Frameworks/Combine.framework/Versions/A/Combine
+       0x19d317000 -        0x19d7e565b  com.apple.ImageIO (3.3.0 - 2851.1.8) <B388581A-27D1-3631-8220-ADC787B1EC04> /System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO
+       0x19d7e6000 -        0x19dc63917  com.apple.QuartzCore (1223.10.17.2 - 1223.10.17.2) <6564B206-0813-35D3-BDB4-91A27B734190> /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+       0x19dc9e000 -        0x19dcee683  libFontRegistry.dylib (425) <D543CEBD-7AE4-375F-9CFA-7AD93F485F1D> /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontRegistry.dylib
+       0x19dcef000 -        0x19df13917  com.apple.CoreText (910 - 910) <4E3218AC-BF14-36E8-9FF1-835A0DF3CF9E> /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+       0x19df14000 -        0x19df868d7  com.apple.AE (944 - 944) <C25B391D-E297-3208-8A36-FCBE96A7F71A> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/AE.framework/Versions/A/AE
+       0x19e861000 -        0x19e8e935b  com.apple.spotlight.metadata.utilities (1.0 - 2465.1.9.400) <187C1A3A-22BB-3A64-8B5C-0D5A2EB8DE5D> /System/Library/PrivateFrameworks/MetadataUtilities.framework/Versions/A/MetadataUtilities
+       0x19e929000 -        0x19e929ee7  libenergytrace.dylib (23) <B72A86A4-6E70-3837-8421-FAC9621509D2> /usr/lib/libenergytrace.dylib
+       0x19ee5a000 -        0x19ee7f483  com.apple.PowerLog (1.0 - 1) <23FFDE08-3E6D-383B-B162-32B3E6D68438> /System/Library/PrivateFrameworks/PowerLog.framework/Versions/A/PowerLog
+       0x19ee80000 -        0x19eeb722b  com.apple.biome.BiomeStorage (1.0 - 259) <8E881F9F-3E48-35BF-9644-A2789CD90072> /System/Library/PrivateFrameworks/BiomeStorage.framework/Versions/A/BiomeStorage
+       0x19eeb8000 -        0x19f406a87  com.apple.biome.BiomeStreams (1.0 - 259) <B087019C-347B-35B1-A1F4-E074F6F508EE> /System/Library/PrivateFrameworks/BiomeStreams.framework/Versions/A/BiomeStreams
+       0x19f471000 -        0x19f4de383  libusrtcp.dylib (6681.41.1) <B9112E7D-7F38-3C23-88F3-12DC38C2E12B> /usr/lib/libusrtcp.dylib
+       0x19f4df000 -        0x19f5b4cff  libboringssl.dylib (583.40.6) <CBB37497-FF09-3D71-89B2-F7D8CB4C6869> /usr/lib/libboringssl.dylib
+       0x19f6d4000 -        0x19f6eee13  libsystem_networkextension.dylib (2365.40.3.0.2) <61ABFE3D-5B3B-3E48-9E91-3745FB6AD31E> /usr/lib/system/libsystem_networkextension.dylib
+       0x19f6ef000 -        0x19f700877  libdns_services.dylib (3111.40.45) <441D088B-F006-373B-904A-43777D70E383> /usr/lib/libdns_services.dylib
+       0x19f701000 -        0x19f7a68af  com.apple.security.CryptoKit (1.0 - 1) <E7C4045B-9A81-31A0-AABB-09293F8B48C6> /System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit
+       0x19f84e000 -        0x19f911867  com.apple.MobileAssets (1.0 - 2215.41.3) <5151CA16-CE66-391E-8F5D-D3ADA0616BDC> /System/Library/PrivateFrameworks/MobileAsset.framework/Versions/A/MobileAsset
+       0x19f912000 -        0x19f95c71b  com.apple.SoftwareUpdateCoreSupport (1.0 - 1) <C3B2E66E-2199-302A-9A44-7341A9B7474F> /System/Library/PrivateFrameworks/SoftwareUpdateCoreSupport.framework/Versions/A/SoftwareUpdateCoreSupport
+       0x19f95d000 -        0x19f963e03  libsystem_sandbox.dylib (3051.41.1) <041A67C3-6F5D-3406-8F91-4E212953E967> /usr/lib/system/libsystem_sandbox.dylib
+       0x19faf8000 -        0x19faf8f2f  libobjcMsgSend1.dylib (973.1) <670BD0AE-0137-3BFE-A1FF-7072BFCBC81C> /usr/lib/objc/libobjcMsgSend1.dylib
+       0x1a1049000 -        0x1a18a439f  com.apple.BiomeLibrary (441.26.3) <5EDD9EB7-B2ED-3572-8DE3-18A1B87B8EB5> /System/Library/PrivateFrameworks/BiomeLibrary.framework/Versions/A/BiomeLibrary
+       0x1a2286000 -        0x1a229f14f  libswiftObservation.dylib (6.4.2 - 6.4.2.1.9) <F0004E17-04B0-3C4B-B2E5-7BE81E6A9454> /usr/lib/swift/libswiftObservation.dylib
+       0x1a22a0000 -        0x1a22b2f0f  libswiftSynchronization.dylib (6.4.2 - 6.4.2.1.9) <C4684805-FD40-37E4-B2D9-86E763C7D083> /usr/lib/swift/libswiftSynchronization.dylib
+       0x1a22b3000 -        0x1a23913ff  com.apple.biome.CascadeSets (1.0 - 259) <5C4061E4-8CBB-3F25-8DCD-C012EC09D2BA> /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/CascadeSets
+       0x1a2ec4000 -        0x1a2ec9caf  libswiftCoreFoundation.dylib (2412) <9089145C-1294-3880-9DA4-A3F5CA934103> /usr/lib/swift/libswiftCoreFoundation.dylib
+       0x1a2ee5000 -        0x1a3329a03  com.apple.vImage (8.1 - 650.40.4) <D12DC73E-0B86-3344-92CD-E21B7B6B81AD> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vImage.framework/Versions/A/vImage
+       0x1a3631000 -        0x1a3638edf  libsystem_symptoms.dylib (2394.40.17) <DF6A7970-1174-31F7-AB3F-95CDB3D7473A> /usr/lib/system/libsystem_symptoms.dylib
+       0x1a368d000 -        0x1a37735bb  libxml2.2.dylib (40.1) <09DA402E-57F2-355A-8D1B-F7A29E89B36D> /usr/lib/libxml2.2.dylib
+       0x1a3774000 -        0x1a3a1496f  libFontParser.dylib (463.1.0.1) <A2F1A0A0-7199-3E62-8CED-9ECA4A34C2E1> /System/Library/PrivateFrameworks/FontServices.framework/libFontParser.dylib
+       0x1a3a15000 -        0x1a3a5013f  com.apple.IOGPU (162.16.1 - 162.16.1) <6FFD96F3-6ACD-3246-8BC4-2B4CAD23D86D> /System/Library/PrivateFrameworks/IOGPU.framework/Versions/A/IOGPU
+       0x1a3a51000 -        0x1a3cd6f37  com.apple.Metal (383.1 - 383.1) <4309245A-A57C-32FE-A6F9-54918647F25D> /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+       0x1a3cd7000 -        0x1a3ce05c3  com.apple.IOAccelerator (491 - 491) <CDA19256-A8C3-3EF1-8665-570BDA3ED819> /System/Library/PrivateFrameworks/IOAccelerator.framework/Versions/A/IOAccelerator
+       0x1a3ce1000 -        0x1a3d85bc3  com.apple.CoreVideo (1.8 - 776.2) <1C19C4F7-99C8-3451-AC2E-60F3401E0BF4> /System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo
+       0x1a3d86000 -        0x1a3fb7e6f  com.apple.CoreMedia (1.0 - 3385.14.5.2) <16BDEA63-5AAA-37B7-9669-63C61C70B14A> /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia
+       0x1a41db000 -        0x1a420d193  com.apple.pluginkit.framework (1.0 - 1) <C9802865-AED4-3E7C-AB9E-ED8E8635C4E8> /System/Library/PrivateFrameworks/PlugInKit.framework/Versions/A/PlugInKit
+       0x1a4869000 -        0x1a4872513  com.apple.DiskArbitration (2.7 - 2.7) <E9E2E36E-753C-32D7-803F-25C6DC298772> /System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration
+       0x1a4873000 -        0x1a48f341f  com.apple.Metadata (27.2 - 2465.1.9.400) <7482FA92-1739-300B-99BE-263C21EEB0D2> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Metadata
+       0x1a51d4000 -        0x1a51d6bab  com.apple.loginsupport (3.0 - 273.2.1) <145F1CC4-D9FC-3AF4-972F-E160E282BF4A> /System/Library/PrivateFrameworks/login.framework/Versions/A/Frameworks/loginsupport.framework/Versions/A/loginsupport
+       0x1a5263000 -        0x1a529d3b3  com.apple.AppSupport (1.0.0 - 29) <D7681B85-234E-3789-B432-53201B5056AC> /System/Library/PrivateFrameworks/AppSupport.framework/Versions/A/AppSupport
+       0x1a5399000 -        0x1a54b50bf  com.apple.CoreNLP (1.0 - 313) <19F446C8-C867-389E-9D6D-D897D7CE7338> /System/Library/PrivateFrameworks/CoreNLP.framework/Versions/A/CoreNLP
+       0x1a54b6000 -        0x1a54b735b  liblangid.dylib (140) <B249A067-5886-391C-BE8C-944EF4621CEA> /usr/lib/liblangid.dylib
+       0x1a56d9000 -        0x1a56e1023  com.apple.ReflectionInternal (1.0.0 - 5027.1.6) <0E25CCAF-FA8D-3596-95AB-C20303F3AA15> /System/Library/PrivateFrameworks/ReflectionInternal.framework/Versions/A/ReflectionInternal
+       0x1a56e2000 -        0x1a56f53c7  com.apple.RuntimeInternal (1.0.0 - 5027.1.6) <F691E9CF-A0F9-3691-AF9E-256E2E0702A8> /System/Library/PrivateFrameworks/RuntimeInternal.framework/Versions/A/RuntimeInternal
+       0x1a56f6000 -        0x1a578f23f  libswift_RegexParser.dylib (6.4.2 - 6.4.2.1.9) <7612189F-7775-3EF0-BEB7-7980E0914FD8> /usr/lib/swift/libswift_RegexParser.dylib
+       0x1a57bd000 -        0x1a57ce0a7  com.apple.CrashReporterSupport (10.13 - 15146) <8DD000DF-4854-342F-A190-241F19EF11FB> /System/Library/PrivateFrameworks/CrashReporterSupport.framework/Versions/A/CrashReporterSupport
+       0x1a57da000 -        0x1a580adb7  com.apple.CoreServices.OSServices (1141.1 - 1141.1) <EA675A4C-F2C4-30CC-8888-D9BF85CBFF47> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/OSServices.framework/Versions/A/OSServices
+       0x1a5b49000 -        0x1a5b9994f  com.apple.biome.BiomePubSub (1.0 - 259) <B3A0692D-244D-3E55-B333-F323A361CF42> /System/Library/PrivateFrameworks/BiomePubSub.framework/Versions/A/BiomePubSub
+       0x1a5f37000 -        0x1a5fa976f  com.apple.BackBoardServices (1.0 - 1.0) <E1FFB48F-C528-32C9-AC84-E306890D32FA> /System/Library/PrivateFrameworks/BackBoardServices.framework/Versions/A/BackBoardServices
+       0x1a5faa000 -        0x1a5fe84e7  com.apple.CoreAutoLayout (1.0 - 35) <98535763-3248-3164-B02A-24ED4924DCF1> /System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout
+       0x1a5fe9000 -        0x1a5febe47  libapp_launch_measurement.dylib (17) <7D3281D7-2A1B-381E-AAFD-9A4F637BB569> /usr/lib/libapp_launch_measurement.dylib
+       0x1a5fec000 -        0x1a6549a47  com.apple.Gestures (9127.1.13.1.411 - 9127.1.13.1.411) <A072FD2C-FD04-364C-9408-B455111018AA> /System/Library/PrivateFrameworks/Gestures.framework/Versions/A/Gestures
+       0x1a66f5000 -        0x1a671654b  com.apple.coreservices.SharedFileList (225 - 225) <2950A0C8-0967-31FC-A34E-C76E8FF9E73A> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/SharedFileList.framework/Versions/A/SharedFileList
+       0x1a6717000 -        0x1a6ca1047  com.apple.VideoToolbox (1.0 - 3385.14.5.2) <5E3FA95F-B257-39A2-A7C6-97625AE6201D> /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox
+       0x1a6ddb000 -        0x1a6f969ab  com.apple.SwiftData (1.0 - 187) <EE91B922-0705-3D19-8A65-D73A394D424F> /System/Library/Frameworks/SwiftData.framework/Versions/A/SwiftData
+       0x1a7116000 -        0x1a714009f  libPng.dylib (2851.1.8) <C48C0F31-29FA-3DC2-B846-D4CF8BF819BA> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libPng.dylib
+       0x1a7141000 -        0x1a717d6c7  com.apple.FramePacing (1.0 - 1) <34372500-1FBA-315F-A697-D2F689F60341> /System/Library/PrivateFrameworks/FramePacing.framework/Versions/A/FramePacing
+       0x1a717e000 -        0x1a773e7ef  com.apple.CoreImage (27.0.0 - 1667.40.6) <F87BA1EC-ADF3-31C4-B443-B67A9BA9D2F8> /System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage
+       0x1a78be000 -        0x1a78c9bdb  com.apple.CoreServices.FSEvents (1433 - 1433) <77EF40A2-7709-3B9E-BA82-4EF092989C86> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents
+       0x1a7a83000 -        0x1a7a904e7  libswiftUniformTypeIdentifiers.dylib (917.1.12.406) <887BEA74-CB37-308F-9295-037A1104044E> /usr/lib/swift/libswiftUniformTypeIdentifiers.dylib
+       0x1a7a91000 -        0x1a7aa609f  com.apple.MobileKeyBag (2.0 - 1.0) <F8DABD00-4B39-37A7-A26F-D4A5A5846A42> /System/Library/PrivateFrameworks/MobileKeyBag.framework/Versions/A/MobileKeyBag
+       0x1a7aa7000 -        0x1a7aab27f  libsystem_configuration.dylib (1453.40.1) <A24B3482-14E6-31AC-98CC-5B791865EB7B> /usr/lib/system/libsystem_configuration.dylib
+       0x1a7af8000 -        0x1a7af8f2f  libobjcMsgSend2.dylib (973.1) <6EA207E5-CF66-3C48-8E3C-1AA3019AA361> /usr/lib/objc/libobjcMsgSend2.dylib
+       0x1a8d2d000 -        0x1a9f68a37  libBNNS.dylib (2212.41.1) <F8F9CAF6-A3C8-351A-9982-0ADCDB5BBF55> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBNNS.dylib
+       0x1ac77c000 -        0x1ac86acc7  libquic.dylib (6681.41.1) <287C45AB-3630-3C54-99AA-D3C2E9D56311> /usr/lib/libquic.dylib
+       0x1ada4a000 -        0x1ada5d893  com.apple.biome.BiomeDSL (1.0 - 259) <7F9E6B91-839B-37F0-BFC7-4978F813D877> /System/Library/PrivateFrameworks/BiomeDSL.framework/Versions/A/BiomeDSL
+       0x1adef0000 -        0x1adef1643  libDiagnosticMessagesClient.dylib (113) <0D6432D0-1600-3062-B496-1698F311F838> /usr/lib/libDiagnosticMessagesClient.dylib
+       0x1ae354000 -        0x1ae72059f  com.apple.audio.AudioToolboxCore (1.0 - 1638.213) <F426D977-1E92-3495-85E2-58EB28678629> /System/Library/PrivateFrameworks/AudioToolboxCore.framework/Versions/A/AudioToolboxCore
+       0x1af2dd000 -        0x1af2e9437  com.apple.MallocStackLogging (1.0 - 65000) <443AB13E-0F90-3EBA-8F58-979368BB9280> /System/Library/PrivateFrameworks/MallocStackLogging.framework/Versions/A/MallocStackLogging
+       0x1af2ea000 -        0x1af307ef3  libswiftSystem.dylib (5027.0.67) <2D57D177-1DF8-39BC-9423-72DB33053AEE> /usr/lib/swift/libswiftSystem.dylib
+       0x1af308000 -        0x1af312427  libswiftRegexBuilder.dylib (6.4.2 - 6.4.2.1.9) <E3BD2A01-80A5-36D1-84A6-8228A6799F40> /usr/lib/swift/libswiftRegexBuilder.dylib
+       0x1af32c000 -        0x1af4336cf  com.apple.InternalSwiftProtobuf (1.0 - 1.26.0) <F19A63B8-3684-3B24-BD0A-629A02B3269C> /System/Library/PrivateFrameworks/InternalSwiftProtobuf.framework/Versions/A/InternalSwiftProtobuf
+       0x1af659000 -        0x1af683053  com.apple.audio.caulk (1.0 - 247) <7C6CD256-F380-30CC-8C27-3C967B0A6592> /System/Library/PrivateFrameworks/caulk.framework/Versions/A/caulk
+       0x1af7c4000 -        0x1af84f3bf  com.apple.CryptoTokenKit (1.0 - 1) <3DC278C8-B2FB-324A-9E9C-78A0768BAF39> /System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit
+       0x1af9d9000 -        0x1af9e2a73  com.apple.CoreTime (340.0.14 - 340.0.14) <67193817-A482-3152-9B69-F668E44213CA> /System/Library/PrivateFrameworks/CoreTime.framework/Versions/A/CoreTime
+       0x1afa5b000 -        0x1afa6176f  libspindump.dylib (453.1) <32B5C218-8932-36DD-A38A-3F7ACDE374B7> /usr/lib/libspindump.dylib
+       0x1afaf8000 -        0x1afaf8f2f  libobjcMsgSend3.dylib (973.1) <BCB340D6-66C2-37A7-885E-389E166E39DF> /usr/lib/objc/libobjcMsgSend3.dylib
+       0x1b3595000 -        0x1b3d68347  libBLAS.dylib (1617.40.9) <7BA53698-3FCA-38CB-9112-35BAD3260015> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib
+       0x1b3d69000 -        0x1b450b833  com.apple.audio.CoreAudio (5.0 - 5.0) <4BCFC5E5-8A5D-3DC5-B980-CBB672593BA6> /System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
+       0x1b6fc2000 -        0x1b6fd722b  com.apple.RemoteServiceDiscovery (1.0 - 245.40.9) <B8E8539D-38D6-38C5-A877-A4507B76ED2C> /System/Library/PrivateFrameworks/RemoteServiceDiscovery.framework/Versions/A/RemoteServiceDiscovery
+       0x1b6fd8000 -        0x1b6fe4b13  com.apple.SymptomDiagnosticReporter (1.0 - 469.40.3) <C83FC41A-5635-3D5C-BB89-5861E8CA50EE> /System/Library/PrivateFrameworks/SymptomDiagnosticReporter.framework/Versions/A/SymptomDiagnosticReporter
+       0x1b6fe5000 -        0x1b70286b7  com.apple.MultitouchSupport.framework (10410.4 - 10410.4) <0FD84E7D-CCDF-3970-8DE9-AE757F76A79C> /System/Library/PrivateFrameworks/MultitouchSupport.framework/Versions/A/MultitouchSupport
+       0x1b7427000 -        0x1b7484eb7  com.apple.osanalytics.OSAnalytics (1.0 - 1) <C57C5263-F47F-3309-808C-6F99A30CB176> /System/Library/PrivateFrameworks/OSAnalytics.framework/Versions/A/OSAnalytics
+       0x1b79ea000 -        0x1b79ee5c7  com.apple.IOSurfaceAccelerator (1.0.0 - 1.0.0) <7B3643D7-868B-3365-8436-33970DC93F66> /System/Library/PrivateFrameworks/IOSurfaceAccelerator.framework/Versions/A/IOSurfaceAccelerator
+       0x1b79ef000 -        0x1b79f00ff  com.apple.VideoToolboxParavirtualizationSupport (71.0.14 - 71.0.14) <A1C75A23-9332-3448-B23B-FC60CE1F10C7> /System/Library/PrivateFrameworks/VideoToolboxParavirtualizationSupport.framework/Versions/A/VideoToolboxParavirtualizationSupport
+       0x1b7a9f000 -        0x1b7aa4d6b  com.apple.LinguisticData (1.0 - 483.10) <3031E4D7-4556-3A37-BEEB-C206E50D991E> /System/Library/PrivateFrameworks/LinguisticData.framework/Versions/A/LinguisticData
+       0x1b7af8000 -        0x1b7af8f2f  libobjcMsgSend4.dylib (973.1) <CBCE5322-7B74-37F3-AECE-7B6CFC07E0D8> /usr/lib/objc/libobjcMsgSend4.dylib
+       0x1bd7e2000 -        0x1bd9c3fe7  com.apple.audio.toolbox.AudioToolbox (1.14 - 1.14) <2396A6D2-B5C2-31CE-A4D7-2C74C2110B0E> /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+       0x1bdd5e000 -        0x1bde21dfb  com.apple.MediaExperience (1.0 - 1) <170A83AC-1F3A-34A6-8AFC-14F6B9CFAAFA> /System/Library/PrivateFrameworks/MediaExperience.framework/Versions/A/MediaExperience
+       0x1bf7b8000 -        0x1bf7c6ef7  com.apple.CorePhoneNumbers (1.0 - 1) <3736732A-9911-34F6-A432-DA347CD751DA> /System/Library/PrivateFrameworks/CorePhoneNumbers.framework/Versions/A/CorePhoneNumbers
+       0x1bfaf8000 -        0x1bfaf8f2f  libobjcMsgSend5.dylib (973.1) <F928C2E1-E53A-3FEA-A87D-9E08A74C5185> /usr/lib/objc/libobjcMsgSend5.dylib
+       0x1c1cca000 -        0x1c1ccf71b  com.apple.MSUDataAccessor (1.0 - 1) <CFF37B67-D8E4-3BA0-ACF9-8596A72755EB> /System/Library/PrivateFrameworks/MSUDataAccessor.framework/Versions/A/MSUDataAccessor
+       0x1c1cd0000 -        0x1c1ce0cf7  com.apple.SoftwareUpdateCoreConnect (1.0 - 1) <D8552062-54BF-396E-8EE2-27288CC438AF> /System/Library/PrivateFrameworks/SoftwareUpdateCoreConnect.framework/Versions/A/SoftwareUpdateCoreConnect
+       0x1c1d3b000 -        0x1c1e4c493  com.apple.Lexicon-framework (1.0 - 219) <AE47ADF8-E952-3441-9E04-08FC37C17AF0> /System/Library/PrivateFrameworks/Lexicon.framework/Versions/A/Lexicon
+       0x1c33c8000 -        0x1c33d235b  com.apple.AssertionServices (1.0 - 1084.40.7) <39465A9F-2C4A-371B-B67C-E9A3186B8D3A> /System/Library/PrivateFrameworks/AssertionServices.framework/Versions/A/AssertionServices
+       0x1c4142000 -        0x1c418704f  com.apple.AppleJPEG (1.0 - 1) <94E6AAB8-CEF6-320C-A3D4-C55660C8ACEB> /System/Library/PrivateFrameworks/AppleJPEG.framework/Versions/A/AppleJPEG
+       0x1c4b34000 -        0x1c4b40c0f  com.apple.GraphicsServices (1.0 - 1.0) <5AA704A0-0D83-3C33-86DF-B03D4058877C> /System/Library/PrivateFrameworks/GraphicsServices.framework/Versions/A/GraphicsServices
+       0x1c4b41000 -        0x1c4b5d923  com.apple.StreamingZip (1.0 - 1) <79C15905-AF13-3C8F-95E3-0BBD08C3432B> /System/Library/PrivateFrameworks/StreamingZip.framework/Versions/A/StreamingZip
+       0x1c4ce7000 -        0x1c4ceb0a7  com.apple.AppleSystemInfo (3.1.5 - 3.1.5) <B3FB13A8-5C5F-3BB6-B51E-19E53DD04972> /System/Library/PrivateFrameworks/AppleSystemInfo.framework/Versions/A/AppleSystemInfo
+       0x1c52e7000 -        0x1c52e9fe3  com.apple.security.CryptoKit-C-Bridging (1.0 - 1) <A20C089D-34D7-3BB7-8D9F-DC6BC8E524E5> /System/Library/PrivateFrameworks/CryptoKitCBridging.framework/Versions/A/CryptoKitCBridging
+       0x1c5571000 -        0x1c55b8c6f  com.apple.IOMobileFramebuffer (343.0.0 - 343.0.0) <2053D536-5C18-3B12-A969-D08686CBE478> /System/Library/PrivateFrameworks/IOMobileFramebuffer.framework/Versions/A/IOMobileFramebuffer
+       0x1c590b000 -        0x1c59840d3  com.apple.LoggingSupport (1.0 - 1966.40.15.0.2) <251A2507-9CBA-3FB0-A602-AB2435558B82> /System/Library/PrivateFrameworks/LoggingSupport.framework/Versions/A/LoggingSupport
+       0x1c5a3b000 -        0x1c5a41fe5  liboah.dylib (385) <5C834D15-B729-3F75-AFDA-30B19B63DC44> /usr/lib/liboah.dylib
+       0x1c5b2f000 -        0x1c5b4651f  com.apple.DeviceRecovery (1.0 - 1) <7F31C0B3-EB22-3CC7-B98F-9A93684CD28D> /System/Library/PrivateFrameworks/DeviceRecovery.framework/Versions/A/DeviceRecovery
+       0x1c5db8000 -        0x1c5e789a3  com.apple.Heimdal (4.0 - 2.0) <C8994BBA-44F2-3DE7-9067-E21884F3B5DA> /System/Library/PrivateFrameworks/Heimdal.framework/Versions/A/Heimdal
+       0x1c6101000 -        0x1c61b0787  com.apple.MetalPerformanceShaders.MPSCore (1.0 - 130.1.4) <814D202D-0D25-393F-8037-6D92CBA6C199> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSCore.framework/Versions/A/MPSCore
+       0x1c61b1000 -        0x1c62ed4eb  libvDSP.dylib (1155) <79FFEC1C-BD65-3324-907A-7FEFC636A526> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvDSP.dylib
+       0x1c62ee000 -        0x1c634099b  libSessionUtility.dylib (449.205) <2C2EFC3A-82D3-3FBB-8C9A-DFC9B37C6BE3> /System/Library/PrivateFrameworks/AudioSession.framework/libSessionUtility.dylib
+       0x1c6341000 -        0x1c635f64f  com.apple.imgaudio.AudioAnalytics (1.0 - 1) <A8E8CE8C-2697-3DBF-A0AE-3C7F99A96F0B> /System/Library/PrivateFrameworks/AudioAnalytics.framework/Versions/A/AudioAnalytics
+       0x1c6e74000 -        0x1c6ed54b3  libTIFF.dylib (2851.1.8) <A951139A-A168-3FF3-ABEE-830AB76A5294> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libTIFF.dylib
+       0x1c797b000 -        0x1c7983af7  libsystem_dnssd.dylib (3111.40.45) <B45D8BC6-6E29-33AA-8A81-11F69B4A4809> /usr/lib/system/libsystem_dnssd.dylib
+       0x1c7984000 -        0x1c79cb2cf  libbootpolicy.dylib (304.40.3) <8CF45201-BEEF-37B4-A2A9-1A42969CB342> /usr/lib/libbootpolicy.dylib
+       0x1c7af8000 -        0x1c7af8f2f  libobjcMsgSend6.dylib (973.1) <2D3B1A7D-6831-374A-8B66-40B27CB9A62D> /usr/lib/objc/libobjcMsgSend6.dylib
+       0x1cd906000 -        0x1cda6d523  com.apple.CoreSymbolication (64578.104.1) <D4EA4C18-86AA-3355-9B8E-DD7ABFAE4D8D> /System/Library/PrivateFrameworks/CoreSymbolication.framework/Versions/A/CoreSymbolication
+       0x1cda6e000 -        0x1cdaed307  com.apple.securityfoundation (6.0 - 55294.0.2) <6A844A4D-126E-3183-8EE0-80DDCEA1F606> /System/Library/Frameworks/SecurityFoundation.framework/Versions/A/SecurityFoundation
+       0x1cdb46000 -        0x1cdc3db67  libarchive.2.dylib (182.40.6) <B8FB8B01-F0DE-35A4-A2D0-01DFD9A14932> /usr/lib/libarchive.2.dylib
+       0x1cde89000 -        0x1cde8bf73  libquarantine.dylib (217.40.5) <2ECF6314-D521-331B-9916-2E960002EC0D> /usr/lib/system/libquarantine.dylib
+       0x1ce2ba000 -        0x1ce2bb043  com.apple.AggregateDictionary (1.0 - 1) <484B4633-8A25-37C4-9D80-FA5E24C06055> /System/Library/PrivateFrameworks/AggregateDictionary.framework/Versions/A/AggregateDictionary
+       0x1ce43d000 -        0x1ce464743  com.apple.coreservices.BackgroundTaskManagement (1.0 - 104) <E97C57B3-5906-3060-94B1-48DC3DC85974> /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Versions/A/BackgroundTaskManagement
+       0x1ce465000 -        0x1ce47016f  com.apple.xpc.AppServerSupport (1.0 - 3298.40.28) <5890BF53-8D39-3EF4-9E4C-7C94E642DDBA> /System/Library/PrivateFrameworks/AppServerSupport.framework/Versions/A/AppServerSupport
+       0x1ce471000 -        0x1ce4dc15f  com.apple.audio.AudioSession (1.0 - 449.205) <CC060428-EAE4-3DBE-9EA2-98F3E0CF5113> /System/Library/PrivateFrameworks/AudioSession.framework/Versions/A/AudioSession
+       0x1ce4dd000 -        0x1ce6f9e0f  com.apple.MetalPerformanceShaders.MPSNeuralNetwork (1.0 - 130.1.4) <78B1C2DB-808E-3E8F-B7E7-24226650EC7F> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSNeuralNetwork.framework/Versions/A/MPSNeuralNetwork
+       0x1cef21000 -        0x1cef23943  com.apple.InternationalTextSearch (1.0 - 1) <BFA8CED7-C60C-338F-BD3E-611A4F6D4D6C> /System/Library/PrivateFrameworks/InternationalTextSearch.framework/Versions/A/InternationalTextSearch
+       0x1cf91a000 -        0x1cf924837  libcopyfile.dylib (260.40.4) <6EE8B677-06A9-37C5-AC08-7767D5EF5BBE> /usr/lib/system/libcopyfile.dylib
+       0x1cfaf8000 -        0x1cfaf8f2f  libobjcMsgSend7.dylib (973.1) <AF8B3B4F-4E02-3956-9060-D971ECF3FF75> /usr/lib/objc/libobjcMsgSend7.dylib
+       0x1d16c5000 -        0x1d16d1977  libperfcheck.dylib (46.40.2) <68A6E980-C496-303E-A186-7311E1EA6B9D> /usr/lib/libperfcheck.dylib
+       0x1d2a29000 -        0x1d2a3a677  libswiftDistributed.dylib (6.4.2 - 6.4.2.1.9) <12ED3E54-D13A-377B-8F73-1CDE6DB02EF7> /usr/lib/swift/libswiftDistributed.dylib
+       0x1d33a9000 -        0x1d33ab277  libAudioStatistics.dylib (300.205) <3A78DABE-D31A-399C-8CE9-49D7AD6AA5BE> /usr/lib/libAudioStatistics.dylib
+       0x1d33ac000 -        0x1d343a4df  com.apple.MetalPerformanceShaders.MPSImage (1.0 - 130.1.4) <AE7BE7B0-C70B-3CE0-90F6-C54125A8B108> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSImage.framework/Versions/A/MPSImage
+       0x1d343b000 -        0x1d3498a97  com.apple.MessageSecurity (1.0 - 341.40.12) <21576D9F-FDC8-31C1-BA0D-8EE100B0340E> /System/Library/PrivateFrameworks/MessageSecurity.framework/Versions/A/MessageSecurity
+       0x1d3499000 -        0x1d34ac887  com.apple.xpc.RemoteXPC (1.0 - 3298.40.28) <1BA51B7B-B1DC-3BD2-A812-33DC91F61ED4> /System/Library/PrivateFrameworks/RemoteXPC.framework/Versions/A/RemoteXPC
+       0x1d3a6e000 -        0x1d3a74fe5  libRosetta.dylib (385) <5C834D15-B729-3F75-AFDA-30B19B63DC44> /usr/lib/libRosetta.dylib
+       0x1d3bbe000 -        0x1d3bcbd1b  com.apple.NetFS (6.0 - 4.0) <85BECA3B-9B7E-3837-A2D7-ED83775F3FF2> /System/Library/Frameworks/NetFS.framework/Versions/A/NetFS
+       0x1d3be2000 -        0x1d3bfc157  com.apple.HID (1.0 - 1) <72694B22-372F-3D82-B48B-7D39969DAF95> /System/Library/PrivateFrameworks/HID.framework/Versions/A/HID
+       0x1d5d7c000 -        0x1d5d81633  com.apple.biome.BiomeSync (1.0 - 259) <F9B1BAF7-D771-3B64-977E-C2B37E017195> /System/Library/PrivateFrameworks/BiomeSync.framework/Versions/A/BiomeSync
+       0x1d5d82000 -        0x1d5da2647  com.apple.private.SystemPolicy (1.0 - 1) <E257A732-0E78-3097-BF7E-3E6D842F641D> /System/Library/PrivateFrameworks/SystemPolicy.framework/Versions/A/SystemPolicy
+       0x1d69d4000 -        0x1d6a075f7  com.apple.PoirotUDFs (1.0 - 1) <C9A1DCB5-27B8-3D96-8243-2065E8B72879> /System/Library/PrivateFrameworks/PoirotUDFs.framework/Versions/A/PoirotUDFs
+       0x1d7af8000 -        0x1d7af8f2f  libobjcMsgSend8.dylib (973.1) <658E3612-5716-3180-9EE8-83D96DE6E7F2> /usr/lib/objc/libobjcMsgSend8.dylib
+       0x1d8e3c000 -        0x1d8eef4bf  libFDR.dylib (1636.40.11) <3C53BDC9-27C7-3AB9-A637-1787BC1EA4EB> /usr/lib/libFDR.dylib
+       0x1d9010000 -        0x1d9108ba7  com.apple.InstalledContentLibrary (1.0 - 1.0) <A0DDFC17-1142-3E5E-9BB4-9CA9A663E242> /System/Library/PrivateFrameworks/InstalledContentLibrary.framework/Versions/A/InstalledContentLibrary
+       0x1dc092000 -        0x1dc093c67  com.apple.WatchdogClient.framework (1.0 - 334.40.4) <98F30D02-5595-39DC-A4DD-F3582DA7DFEA> /System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient
+       0x1dc100000 -        0x1dc17ad9f  com.apple.PoirotSchematizer (1.0 - 1) <04F354D7-252A-34FB-A92F-460FB385A344> /System/Library/PrivateFrameworks/PoirotSchematizer.framework/Versions/A/PoirotSchematizer
+       0x1dc17b000 -        0x1dc18e3c7  com.apple.accessibility.PhotosensitivityProcessing (1.0 - 1) <0F617782-E7C3-3A54-8D5C-823A5120BFA0> /System/Library/PrivateFrameworks/PhotosensitivityProcessing.framework/Versions/A/PhotosensitivityProcessing
+       0x1dce31000 -        0x1dce3917f  libGFXShared.dylib (24.0.2) <A4EA00BC-40EF-3740-A90C-9CD6BCD49736> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGFXShared.dylib
+       0x1dcf9c000 -        0x1dcfab857  com.apple.opengl (24.0.2 - 24.0.2) <DBF7BA57-873A-31FE-9755-128C0EE18D2A> /System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL
+       0x1dcfcf000 -        0x1dcfd8bc7  libGL.dylib (24.0.2) <0D8E00AC-7451-3DB8-BEB3-B31E5DF03E20> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib
+       0x1dcfd9000 -        0x1dcfde2ef  libCoreVMClient.dylib (405) <60DCB2F5-BB7A-3241-B255-748B8675DB35> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libCoreVMClient.dylib
+       0x1dcfdf000 -        0x1dcfe169f  libCVMSPluginSupport.dylib (24.0.2) <B23FE68F-3E7A-337D-A21C-776EE6F1A961> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libCVMSPluginSupport.dylib
+       0x1dd112000 -        0x1dd1199fb  com.apple.IOAccelMemoryInfo (1.0 - 1) <015EA53F-CD90-33A6-9E63-29998A4B204F> /System/Library/PrivateFrameworks/IOAccelMemoryInfo.framework/Versions/A/IOAccelMemoryInfo
+       0x1dd11a000 -        0x1dd1e2e27  com.apple.audio.midi.CoreMIDI (2.0 - 88) <6B69FBB6-9826-3C3B-9872-94907ADE7CC3> /System/Library/Frameworks/CoreMIDI.framework/Versions/A/CoreMIDI
+       0x1ddbbe000 -        0x1ddbbf3d3  com.apple.MetalPerformanceShaders.MetalPerformanceShaders (1.0 - 130.1.4) <7FD94842-2FBA-3A08-9B75-EE546ACD6359> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders
+       0x1de124000 -        0x1de1262fb  libgermantok.dylib (31) <1EF4248D-3893-30A1-8298-508BD0427080> /usr/lib/libgermantok.dylib
+       0x1deb58000 -        0x1dec440f7  com.apple.Symbolication (64578.132.1) <F73A7C69-3FE2-362E-B6DF-FDAEFDB12BF4> /System/Library/PrivateFrameworks/Symbolication.framework/Versions/A/Symbolication
+       0x1dec45000 -        0x1ded0500b  libswiftAccelerate.dylib (82) <2E0E3E31-C048-3F80-8661-07997BFCA1B1> /usr/lib/swift/libswiftAccelerate.dylib
+       0x1df32f000 -        0x1df334d0f  libpam.2.dylib (35) <85539581-5859-3541-B57A-E60C81747303> /usr/lib/libpam.2.dylib
+       0x1df335000 -        0x1df364c2f  com.apple.security.SwiftASN1Internal (1.0 - 1) <B989D425-8E9D-3318-9BD8-4FABA2ED7571> /System/Library/PrivateFrameworks/SwiftASN1Internal.framework/Versions/A/SwiftASN1Internal
+       0x1df365000 -        0x1df36dad3  libTLE.dylib (94) <C6D98367-24E0-321E-84BA-0E36509EC88B> /usr/lib/libTLE.dylib
+       0x1dfaf8000 -        0x1dfaf8f2f  libobjcMsgSend9.dylib (973.1) <AD31DFEA-A911-3B57-AB36-83C141C0D8BF> /usr/lib/objc/libobjcMsgSend9.dylib
+       0x1e79c5000 -        0x1e7a553a7  libate.dylib (3.0.11) <6B40FA0A-C0FD-3EC8-A5DE-DE825AEF96F1> /usr/lib/libate.dylib
+       0x1e7af8000 -        0x1e7af8f2f  libobjcMsgSend10.dylib (973.1) <23386B45-C079-3D2E-BAED-B398BF97A29F> /usr/lib/objc/libobjcMsgSend10.dylib
+       0x1ec55d000 -        0x1ec566ceb  com.apple.AFKUser (1) <308552B4-34C6-39CE-A9FE-8699E99C83F0> /System/Library/PrivateFrameworks/AFKUser.framework/Versions/A/AFKUser
+       0x1ec567000 -        0x1ec5e710f  com.apple.SILManager (68.8.4 - 68.8.4) <DAC7604B-10CF-328E-9C4B-9FD8A0BBE427> /System/Library/PrivateFrameworks/SILManager.framework/Versions/A/SILManager
+       0x1ec5e8000 -        0x1ec745133  com.apple.ProDisplayLibrary (11.1.2 - 11.1.2) <522B08F2-2848-3177-A862-E0808EDAF000> /System/Library/PrivateFrameworks/ProDisplayLibrary.framework/Versions/A/ProDisplayLibrary
+       0x1ec746000 -        0x1ec79734f  com.apple.BackBoardHIDEventFoundation (1.0 - 1) <E58C02A6-F741-309A-93B0-6491AD89758D> /System/Library/PrivateFrameworks/BackBoardHIDEventFoundation.framework/Versions/A/BackBoardHIDEventFoundation
+       0x1ec798000 -        0x1ec7bd6b3  libamsupport.dylib (475.40.7) <273658C0-26C0-372D-ABBD-EB29E0C9D4BA> /usr/lib/libamsupport.dylib
+       0x1eca9b000 -        0x1eca9dab3  libswift_DarwinFoundation1.dylib (428.40.1) <53AA2D81-3447-36C2-B48D-9A92C579BD7F> /usr/lib/swift/libswift_DarwinFoundation1.dylib
+       0x1ecd23000 -        0x1ecd9403b  com.apple.APFS (3288.41.1 - 3288.41.1) <FBCD3B25-D56E-367E-B101-83CA8C2D52DE> /System/Library/PrivateFrameworks/APFS.framework/Versions/A/APFS
+       0x1ecde8000 -        0x1ece282f7  com.apple.LightweightCodeRequirements (1.0 - 1) <634C4541-F5D2-334A-9E97-DC0EEEE58966> /System/Library/Frameworks/LightweightCodeRequirements.framework/Versions/A/LightweightCodeRequirements
+       0x1ece29000 -        0x1ece2f6df  libswiftCompression.dylib (18) <42490112-C37E-3A8E-AF30-295917CAC69D> /usr/lib/swift/libswiftCompression.dylib
+       0x1ece30000 -        0x1ece91dd3  libmis.dylib (487.0.2) <51441FC5-F2D8-311E-B24C-555D39987FDF> /usr/lib/libmis.dylib
+       0x1ece92000 -        0x1ecfa43bf  libcrypto.46.dylib (111.41.2) <43218186-B657-3423-B8B8-9660BEECB690> /usr/lib/libcrypto.46.dylib
+       0x1ecfa5000 -        0x1ecfb3f53  libpartition2_dynamic.dylib (3696.40.14.0.1) <33B207F5-AAF7-337F-8EE2-5C7C30508090> /usr/lib/libpartition2_dynamic.dylib
+       0x1ed61b000 -        0x1ed63216b  libcoretls.dylib (189.40.2) <DF9C6175-7BEB-30EA-9771-61DC9C51EE24> /usr/lib/libcoretls.dylib
+       0x1efaf8000 -        0x1efaf8f2f  libobjcMsgSend11.dylib (973.1) <82969568-5718-3C22-B36A-B348DF322515> /usr/lib/objc/libobjcMsgSend11.dylib
+       0x2140af000 -        0x2140b0deb  libswiftQuartzCore.dylib (5) <135AA1F9-C596-3F9B-A1AC-15BF2BE99279> /usr/lib/swift/libswiftQuartzCore.dylib
+       0x2148d2000 -        0x2148e0207  libxar.1.dylib (516.40.4) <E46D4F63-8FBA-3C6B-BABA-FF9BD7952929> /usr/lib/libxar.1.dylib
+       0x215e94000 -        0x215ea4fb3  libbsm.0.dylib (91.40.2) <A01677AB-BD20-3C62-8B0F-C805062F95BD> /usr/lib/libbsm.0.dylib
+       0x215ea5000 -        0x215ea82bb  libutil.dylib (78) <91A2A977-92D4-345D-AD81-55A0A9253378> /usr/lib/libutil.dylib
+       0x216fe1000 -        0x216ff38f7  com.apple.AppleDeviceQuerySupport (1.0 - 459.40.2) <66A96471-EC77-39EA-9E02-E3238565691B> /System/Library/PrivateFrameworks/AppleDeviceQuerySupport.framework/Versions/A/AppleDeviceQuerySupport
+       0x216ff4000 -        0x21704476f  com.apple.tightbeam (1.0 - 631.40.4) <7DFFDE18-2139-3C35-A46D-4C8722D1AE16> /System/Library/PrivateFrameworks/Tightbeam.framework/Versions/A/Tightbeam
+       0x217045000 -        0x21704ddc7  libswiftCoreMIDI.dylib (6) <148A1129-01BD-35F4-B9A4-DB91B84552A0> /usr/lib/swift/libswiftCoreMIDI.dylib
+       0x21704e000 -        0x21706cc13  libswiftCoreAudio.dylib (482.208) <339F9DDE-7D0A-3CB2-A582-6B6FC19DAB53> /usr/lib/swift/libswiftCoreAudio.dylib
+       0x21706d000 -        0x2170a9bd7  com.apple.PoirotSQLite (1.0 - 1) <5DA70CCB-64B2-3B99-AA6E-E448563B33D2> /System/Library/PrivateFrameworks/PoirotSQLite.framework/Versions/A/PoirotSQLite
+       0x2170aa000 -        0x2170c4aff  libhvf.dylib (14) <387F7BB0-25EF-39DB-99CF-24144CF6E0FE> /usr/lib/libhvf.dylib
+       0x217af8000 -        0x217af8f2f  libobjcMsgSend12.dylib (973.1) <17C2F368-D514-3BD8-B246-BC090B818B06> /usr/lib/objc/libobjcMsgSend12.dylib
+       0x21a2f7000 -        0x21a34c9df  com.apple.DictionaryServices (1.2 - 383.8) <B9391B08-6C8B-3395-8AB4-1A8982756F7C> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/DictionaryServices.framework/Versions/A/DictionaryServices
+       0x21faf8000 -        0x21faf8f2f  libobjcMsgSend13.dylib (973.1) <C332A9C4-E29E-32B8-97D4-29A70A65D4F8> /usr/lib/objc/libobjcMsgSend13.dylib
+       0x22368d000 -        0x22368f857  libswiftDarwin.dylib (428.40.1) <D8ED1CC1-69DC-368C-9E7C-6B408E8403D8> /usr/lib/swift/libswiftDarwin.dylib
+       0x227af8000 -        0x227af8f2f  libobjcMsgSend14.dylib (973.1) <A497729E-0C57-35FC-B013-50AA706E031E> /usr/lib/objc/libobjcMsgSend14.dylib
+       0x229b8a000 -        0x229b9315f  com.apple.HIDDisplay (1.0 - 1) <53D3561C-19A3-3608-B4F5-63FC6293AE51> /System/Library/PrivateFrameworks/HIDDisplay.framework/Versions/A/HIDDisplay
+       0x229b94000 -        0x229be758f  com.apple.MetalPerformanceShaders.MPSRayIntersector (1.0 - 130.1.4) <C54743E6-A0C4-3C6D-9BC1-1D3D997F301E> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSRayIntersector.framework/Versions/A/MPSRayIntersector
+       0x229be8000 -        0x229bfba2b  libLinearAlgebra.dylib (1617.40.9) <20B11AEF-2043-3554-85D4-C9D53D8D4719> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLinearAlgebra.dylib
+       0x229bfc000 -        0x229c10be3  com.apple.private.AppleMobileFileIntegrity-fmk (1.0 - 1) <E91C0C3B-523F-348F-B54A-78F059553185> /System/Library/PrivateFrameworks/AppleMobileFileIntegrity.framework/Versions/A/AppleMobileFileIntegrity
+       0x229c11000 -        0x229c1b6f7  com.apple.perfdata (1.0 - 135.40.4) <4664B4D3-AA8B-37BC-8034-3304C89FE87E> /System/Library/PrivateFrameworks/perfdata.framework/Versions/A/perfdata
+       0x229c1c000 -        0x229c1febf  com.apple.MobileSystemServices (1.0 - 1) <7E401808-689F-309D-87D9-1D42DE815BD4> /System/Library/PrivateFrameworks/MobileSystemServices.framework/Versions/A/MobileSystemServices
+       0x229c20000 -        0x229c47eef  com.apple.ASEProcessing (1.59.0 - 1.59.0) <27B73B8C-561E-3400-A625-627D6AE6C024> /System/Library/PrivateFrameworks/ASEProcessing.framework/Versions/A/ASEProcessing
+       0x229c48000 -        0x229c4e273  libReverseProxyDevice.dylib (114.40.2) <C62DEBC5-C634-3489-B5D6-D2CE4B2D8603> /usr/lib/libReverseProxyDevice.dylib
+       0x229c4f000 -        0x229e22727  com.apple.MetalPerformanceShaders.MPSNDArray (1.0 - 130.1.4) <259C0498-15CA-3784-B427-8654856634C9> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSNDArray.framework/Versions/A/MPSNDArray
+       0x229e23000 -        0x229e27c8b  com.apple.MPSHost (1.0 - 130.1.4) <31471C62-B99C-3B48-A638-D231CC6F7A1C> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSHost.framework/Versions/A/MPSHost
+       0x229e28000 -        0x229fd6543  com.apple.gpusw.MetalTools (1.0 - 1) <4D8FCD9B-05FF-3EDB-96DB-4CBB55CA3CBC> /System/Library/PrivateFrameworks/MetalTools.framework/Versions/A/MetalTools
+       0x229fd7000 -        0x229fe4b9f  com.apple.OSLog (1.0 - 1966.40.15.0.2) <A438A31D-AB89-3BDE-9448-27DD53315E67> /System/Library/Frameworks/OSLog.framework/Versions/A/OSLog
+       0x22a5d6000 -        0x22a5db66f  com.apple.kperf (1.0 - 1) <0DA1F57C-84BF-39E6-A769-0437E619995B> /System/Library/PrivateFrameworks/kperf.framework/Versions/A/kperf
+       0x22dcc3000 -        0x22dcdec33  libresolv.9.dylib (99) <E41E6899-C9E5-36BF-923E-471C48C14127> /usr/lib/libresolv.9.dylib
+       0x22faf8000 -        0x22faf8f2f  libobjcMsgSend15.dylib (973.1) <5156CA8E-B192-394C-A66D-4B47F4219FFC> /usr/lib/objc/libobjcMsgSend15.dylib
+       0x2379ea000 -        0x237a2a6bf  libllvm-flatbuffers.dylib (32023.922.4) <B7BA9B09-FA94-3170-BC8B-3E01975D7655> /System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/32023/Libraries/libllvm-flatbuffers.dylib
+       0x237af8000 -        0x237af8f2f  libobjcMsgSend16.dylib (973.1) <C81F7E7F-1CD7-36DC-A83B-BCDFF4EEA863> /usr/lib/objc/libobjcMsgSend16.dylib
+       0x23cc92000 -        0x23ccc578b  libGLImage.dylib (24.0.2) <36CC1008-1528-3AD7-83C6-00DE4C8CAF35> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLImage.dylib
+       0x23eb6f000 -        0x23eb99017  libxslt.1.dylib (22) <01A6452E-DA39-36D4-9BA2-15EBCA212BC4> /usr/lib/libxslt.1.dylib
+       0x23faf8000 -        0x23faf8f2f  libobjcMsgSend17.dylib (973.1) <6226B8A9-985F-3275-8A2E-D88F748F7B59> /usr/lib/objc/libobjcMsgSend17.dylib
+       0x245fdd000 -        0x245fed3f7  com.apple.Kerberos (3.0 - 1) <E5FDB96A-A87F-341B-8A79-2AF23B56EF9B> /System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos
+       0x24799a000 -        0x2479a12bb  com.apple.audio.IOKitten (300.1 - 300.1) <91318565-A98D-328D-ACA3-00E7F8A44342> /System/Library/PrivateFrameworks/IOKitten.framework/Versions/A/IOKitten
+       0x247af8000 -        0x247af8f2f  libobjcMsgSend18.dylib (973.1) <BF6781B2-12A7-3658-AC63-EC81A1879CAE> /usr/lib/objc/libobjcMsgSend18.dylib
+       0x248164000 -        0x24820d077  libSparseBLAS.dylib (196.0.1) <D3E8E9C5-320B-3DEF-859D-F9653F1EB82A> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libSparseBLAS.dylib
+       0x248559000 -        0x248560003  libiconv.2.dylib (123) <4FF0A750-C631-3959-8C50-030C5B02A61E> /usr/lib/libiconv.2.dylib
+       0x249f36000 -        0x249faad4f  com.apple.TimeSync (1.0 - 1510.9) <221BC358-FCBC-324B-A00F-0B2582331917> /System/Library/PrivateFrameworks/TimeSync.framework/Versions/A/TimeSync
+       0x24c01a000 -        0x24c07eca7  com.apple.SearchKit (1.4.2 - 1.4.2) <D60D2695-3522-3DF9-B5C2-51DEF25558C3> /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/SearchKit.framework/Versions/A/SearchKit
+       0x24faf8000 -        0x24faf8f2f  libobjcMsgSend19.dylib (973.1) <B2368B3C-7008-357E-B973-AD4D0F30F24B> /usr/lib/objc/libobjcMsgSend19.dylib
+       0x252f9f000 -        0x2530396fb  libAppleArchive.dylib (469.40.4) <84C95D5B-7B2A-3D24-A4EE-7F3DD8FC6A38> /usr/lib/libAppleArchive.dylib
+       0x255450000 -        0x25549fb6f  com.apple.GSS (4.0 - 2.0) <10F0AC0E-431A-376C-9B7A-255B47CB4F8F> /System/Library/Frameworks/GSS.framework/Versions/A/GSS
+       0x2554a0000 -        0x2554d0687  com.apple.MediaKit (16 - 944) <F90F6A9D-954A-3435-8F74-07720E5B2607> /System/Library/PrivateFrameworks/MediaKit.framework/Versions/A/MediaKit
+       0x256018000 -        0x256050e73  com.apple.OTSVG (1.0 - 910) <6168C154-1723-3584-B9B6-730BE82D8E5F> /System/Library/PrivateFrameworks/OTSVG.framework/Versions/A/OTSVG
+       0x2560fb000 -        0x2560fd88f  com.apple.gpusw.GPURawCounter (35 - 35) <0D42FD83-C351-3BFC-BA8A-985A75F1C178> /System/Library/PrivateFrameworks/GPURawCounter.framework/Versions/A/GPURawCounter
+       0x2560fe000 -        0x25611070f  com.apple.MPSFunctions (1.0 - 130.1.4) <58C1A79F-8E53-3E8F-8F24-46A4581F5484> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSFunctions.framework/Versions/A/MPSFunctions
+       0x256111000 -        0x25614800f  libssl.48.dylib (111.41.2) <EACC7867-BDF0-3D8A-BD4B-8A940DD2C5DA> /usr/lib/libssl.48.dylib
+       0x256149000 -        0x2561771b7  com.apple.MetalPerformanceShaders.MPSMatrix (1.0 - 130.1.4) <4F63853C-8AE2-34EB-9CAA-3A7710347641> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSMatrix.framework/Versions/A/MPSMatrix
+       0x2561ab000 -        0x256260f77  com.apple.DiskImagesFramework (710 - 710) <17561BC8-B994-33A4-94D3-3FD32339161B> /System/Library/PrivateFrameworks/DiskImages.framework/Versions/A/DiskImages
+       0x25626a000 -        0x256280c87  com.apple.GraphVisualizer (1.0 - 310) <E4D4184F-2EAC-39A7-B981-89B58BB0B7B0> /System/Library/PrivateFrameworks/GraphVisualizer.framework/Versions/A/GraphVisualizer
+       0x256281000 -        0x256292177  com.apple.MPSBenchmarkLoop (1.0 - 130.1.4) <9520C784-6D07-3FD9-A3C0-F2D339145463> /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/Frameworks/MPSBenchmarkLoop.framework/Versions/A/MPSBenchmarkLoop
+       0x2578c4000 -        0x2578c4417  com.apple.Accelerate (1.11 - Accelerate 1.11) <58C5EB95-18CD-3B3A-8482-8BFB2BCFDDBC> /System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate
+       0x2578c5000 -        0x2578c9437  libQuadrature.dylib (10) <C3096057-51E7-3C4A-932D-5C24D343690C> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libQuadrature.dylib
+       0x2578ca000 -        0x257a36107  libSparse.dylib (196.0.1) <0244D260-08CA-3CF1-8054-3A1670966C91> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libSparse.dylib
+       0x257a37000 -        0x257ab0d07  libvMisc.dylib (1155) <03145896-A639-3106-877A-BA13B56119A0> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libvMisc.dylib
+       0x257ab1000 -        0x257ab186f  com.apple.Accelerate.vecLib (3.11 - vecLib 3.11) <1E7988DD-A468-3C1F-B856-0BC127E06D23> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/vecLib
+       0x257af8000 -        0x257af8f2f  libobjcMsgSend20.dylib (973.1) <FA79D27E-71FE-39C7-9379-8FA044F0E812> /usr/lib/objc/libobjcMsgSend20.dylib
+       0x257efc000 -        0x258711687  com.apple.AGXMetal13-3 (362.5.1 - 362.5.1) <0A57038E-467A-3697-94C2-0220A1C4AE8D> /System/Library/Extensions/AGXMetal13_3.bundle/Contents/MacOS/AGXMetal13_3
+       0x25faf8000 -        0x25faf8f2f  libobjcMsgSend21.dylib (973.1) <B8FDD041-87E1-353B-871E-F960D33C8EFC> /usr/lib/objc/libobjcMsgSend21.dylib
+       0x264186000 -        0x26544792f  libLAPACK.dylib (1617.40.9) <D4E84ADB-45C1-3986-8308-306FE56A8F5E> /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLAPACK.dylib
+       0x2654a6000 -        0x2654a698f  com.apple.CoreServices (1226 - 1226) <0EAAD9C0-EB23-3206-91E0-9EF09C9B1C1E> /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+       0x2656ba000 -        0x2657638b3  com.apple.DiscRecording (9.0.3 - 9030.4.5) <681B4EF6-7490-3AE2-926D-76E4CCD4A13A> /System/Library/Frameworks/DiscRecording.framework/Versions/A/DiscRecording
+       0x2660b0000 -        0x2660b5b8f  libGIF.dylib (2851.1.8) <95E70748-64E5-387F-8C09-4A9416436EDE> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libGIF.dylib
+       0x2660b6000 -        0x2661bc737  libJP2.dylib (2851.1.8) <1DC11FE7-EDF5-36FE-951C-3FC614749A99> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libJP2.dylib
+       0x2661bd000 -        0x2661e7f47  libJPEG.dylib (2851.1.8) <F31D63D5-FA35-3C48-B5F4-54CF06B18335> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libJPEG.dylib
+       0x2661e8000 -        0x2661ea2cf  libRadiance.dylib (2851.1.8) <2E474646-8EF8-331C-B6CA-EC12A0D17D21> /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libRadiance.dylib
+       0x2665af000 -        0x2665af3f7  libHeimdalProxy.dylib (88) <C469A947-F065-314F-8CF3-F30E15696ED7> /System/Library/Frameworks/Kerberos.framework/Versions/A/Libraries/libHeimdalProxy.dylib
+       0x2665b0000 -        0x2665eaa4f  com.apple.LDAPFramework (2.4.28 - 194.5) <66A489FE-10C4-3655-9614-6E5164BF1B81> /System/Library/Frameworks/LDAP.framework/Versions/A/LDAP
+       0x2677f7000 -        0x2677fdfc7  libCoreFSCache.dylib (405) <FE2E26CF-3130-361B-80B0-072990ED1D58> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libCoreFSCache.dylib
+       0x2677fe000 -        0x26783726f  libGLU.dylib (24.0.2) <506DBBEB-F5E9-3603-831D-5D6D95E5C843> /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGLU.dylib
+       0x267af8000 -        0x267af8f2f  libobjcMsgSend22.dylib (973.1) <6B1DA446-7FCF-36A1-9179-D1D824DDDB90> /usr/lib/objc/libobjcMsgSend22.dylib
+       0x26faf8000 -        0x26faf8f2f  libobjcMsgSend23.dylib (973.1) <60FB2667-7C9D-3311-8D3A-CCDE42F1C951> /usr/lib/objc/libobjcMsgSend23.dylib
+       0x2710ca000 -        0x2710d4eab  com.apple.AppleFSCompression (182.40.4 - 1.0) <BC2AD436-C368-3C40-A110-74AF9FB13BE7> /System/Library/PrivateFrameworks/AppleFSCompression.framework/Versions/A/AppleFSCompression
+       0x271628000 -        0x271641633  com.apple.AppleMSG (1.0 - 1) <6FD25218-F676-3395-BA24-04A3725BF5C3> /System/Library/PrivateFrameworks/AppleMSG.framework/Versions/A/AppleMSG
+       0x271896000 -        0x2718b952f  com.apple.applesauce (1.0 - 17.7) <52EA9498-6DCC-3F0F-BF77-9B43B506D1EE> /System/Library/PrivateFrameworks/AppleSauce.framework/Versions/A/AppleSauce
+       0x2719a6000 -        0x2719ef0cf  com.apple.AppleVAFramework (6.2.10 - 6.2.10) <C76A062A-859C-35BC-A8B2-E113C8D8BFC0> /System/Library/PrivateFrameworks/AppleVA.framework/Versions/A/AppleVA
+       0x27280d000 -        0x2728591c3  com.apple.BackBoardHIDTouchEventProcessor (1.0 - 1) <4C196C89-F1AF-3E74-BEB6-8DC1A1261E14> /System/Library/PrivateFrameworks/BackBoardHIDTouchEventProcessor.framework/Versions/A/BackBoardHIDTouchEventProcessor
+       0x273143000 -        0x273154f4b  com.apple.CMCaptureCore (1.0 - 764.41.11) <86E8D97E-C66D-3D10-AABE-337AB094384B> /System/Library/PrivateFrameworks/CMCaptureCore.framework/Versions/A/CMCaptureCore
+       0x2741a7000 -        0x2741b7ab7  com.apple.CommonAuth (4.0 - 2.0) <7DF5DBD8-3132-3E87-8BE9-659F43084CA3> /System/Library/PrivateFrameworks/CommonAuth.framework/Versions/A/CommonAuth
+       0x274282000 -        0x274284067  com.apple.ConfigProfileHelper (18.0 - 1800) <C35725AC-2396-34FB-B50B-54ECA81BE0F1> /System/Library/PrivateFrameworks/ConfigProfileHelper.framework/Versions/A/ConfigProfileHelper
+       0x274302000 -        0x27430f707  com.apple.ConnectedMode (1.0 - 1) <C5BD4205-A714-3DD0-842B-BBC9D3758760> /System/Library/PrivateFrameworks/ConnectedMode.framework/Versions/A/ConnectedMode
+       0x277af8000 -        0x277af8f2f  libobjcMsgSend24.dylib (973.1) <19CCC5A5-0A8B-36C0-8F48-0CECB87241A7> /usr/lib/objc/libobjcMsgSend24.dylib
+       0x297af8000 -        0x297af8f2f  libobjcMsgSend25.dylib (973.1) <2A8B86D1-94AD-3956-AB1A-2B05E082FF00> /usr/lib/objc/libobjcMsgSend25.dylib
+       0x298aae000 -        0x298ab2b13  com.apple.DSExternalDisplay (3.1 - 380) <2BA997E1-6E2F-3F7A-B9A2-C35E864B145F> /System/Library/PrivateFrameworks/DSExternalDisplay.framework/Versions/A/DSExternalDisplay
+       0x29a48e000 -        0x29a48eae3  com.apple.FeatureFlags (1.0 - 111) <88E13DD9-F0B6-3A32-8A40-CE766A51D67C> /System/Library/PrivateFrameworks/FeatureFlags.framework/Versions/A/FeatureFlags
+       0x29ad2a000 -        0x29ad2cbaf  com.apple.FontServices (1.0 - 1) <143F7D4E-7BAB-3461-83A3-8586E56365DE> /System/Library/PrivateFrameworks/FontServices.framework/Versions/A/FontServices
+       0x29ad2d000 -        0x29ae3ba5f  libXTFontStaticRegistryData.dylib (353) <DB8FD870-4351-3295-9C5A-EA80ED6A4F0D> /System/Library/PrivateFrameworks/FontServices.framework/libXTFontStaticRegistryData.dylib
+       0x29b30c000 -        0x29b311fb7  libGPUCompilerUtils.dylib (32023.922.4) <1C2FF3A2-DBE8-31BF-ACAB-3455216445BC> /System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/32023/Libraries/libGPUCompilerUtils.dylib
+       0x29ce6e000 -        0x29ce723a7  com.apple.GPUWrangler (8.1.12 - 8.1.12) <7F5A0D28-E703-3EF5-9BF9-2E6F61DE1028> /System/Library/PrivateFrameworks/GPUWrangler.framework/Versions/A/GPUWrangler
+       0x29faf8000 -        0x29faf8f2f  libobjcMsgSend26.dylib (973.1) <FC71F8AA-332D-37B3-8455-B0EE8A59CF5B> /usr/lib/objc/libobjcMsgSend26.dylib
+       0x2a40d7000 -        0x2a40f556f  com.apple.IOPresentment (67 - 67) <EFD32002-0A17-3A71-A241-890CCA57C28E> /System/Library/PrivateFrameworks/IOPresentment.framework/Versions/A/IOPresentment
+       0x2a61a0000 -        0x2a685d107  com.apple.MIL (3605.1 - 3605.1.1) <5CE8DCAA-CD7E-330D-BB98-7F91983CC410> /System/Library/PrivateFrameworks/MIL.framework/Versions/A/MIL
+       0x2a6c52000 -        0x2a6c5d32b  com.apple.gpusw.MTL3On4 (1.0 - 1) <F995CC88-A998-3CBD-8D0B-253A3DC12FB1> /System/Library/PrivateFrameworks/MTL3On4.framework/Versions/A/MTL3On4
+       0x2a7af8000 -        0x2a7af8f2f  libobjcMsgSend27.dylib (973.1) <FD74E202-C0E6-3368-9609-69DA09F23711> /usr/lib/objc/libobjcMsgSend27.dylib
+       0x2ae11b000 -        0x2ae12554f  com.apple.sear.NSPredicateSecurityPolicy (1.0 - 1) <DD1B063A-B729-3684-A29E-859AB58038A9> /System/Library/PrivateFrameworks/NSPredicateSecurityPolicy.framework/Versions/A/NSPredicateSecurityPolicy
+       0x2ae39c000 -        0x2ae3a8db7  com.apple.NetAuth (6.2 - 6.2) <0BAC7B53-E408-348B-BA2C-97C93319A342> /System/Library/PrivateFrameworks/NetAuth.framework/Versions/A/NetAuth
+       0x2af905000 -        0x2af9305df  com.apple.OSEligibility (446.41.1) <A528B260-82B1-3309-9CC2-2789103588A8> /System/Library/PrivateFrameworks/OSEligibility.framework/Versions/A/OSEligibility
+       0x2afaf8000 -        0x2afaf8f2f  libobjcMsgSend28.dylib (973.1) <43791422-EA8E-34A9-B3FB-429DA1C13635> /usr/lib/objc/libobjcMsgSend28.dylib
+       0x2b16fc000 -        0x2b1754357  com.apple.ParsingInternal (0.0.1 - 5027.1.6) <4B424CF3-7C6E-364E-A866-694B93790653> /System/Library/PrivateFrameworks/ParsingInternal.framework/Versions/A/ParsingInternal
+       0x2b7af8000 -        0x2b7af8f2f  libobjcMsgSend29.dylib (973.1) <0DEC0355-9D46-39AB-BA10-6D12BC54E809> /usr/lib/objc/libobjcMsgSend29.dylib
+       0x2bd105000 -        0x2bd105963  com.apple.SoftLinking (1.0 - 72) <84A5BB8E-530A-3FE3-9649-6C15F4088AD6> /System/Library/PrivateFrameworks/SoftLinking.framework/Versions/A/SoftLinking
+       0x2bfaf8000 -        0x2bfaf8f2f  libobjcMsgSend30.dylib (973.1) <135A8216-EDAA-375D-9CFE-6D060E9B76FD> /usr/lib/objc/libobjcMsgSend30.dylib
+       0x2c0845000 -        0x2c0846637  com.apple.TrustEvaluationAgent (2.0 - 40.40.1) <86B6DE2B-D4C5-350D-964D-5CFF5F9F41BB> /System/Library/PrivateFrameworks/TrustEvaluationAgent.framework/Versions/A/TrustEvaluationAgent
+       0x2c7af8000 -        0x2c7af8f2f  libobjcMsgSend31.dylib (973.1) <B17E30B3-B38A-3606-8B49-06D5DD6340B8> /usr/lib/objc/libobjcMsgSend31.dylib
+       0x2cfaf8000 -        0x2cfaf8f2f  libobjcMsgSend32.dylib (973.1) <F3EF7513-6B57-3613-92EB-9A6CCE530CB1> /usr/lib/objc/libobjcMsgSend32.dylib
+       0x2d7af8000 -        0x2d7af8f2f  libobjcMsgSend33.dylib (973.1) <1B0D5975-9F13-30A1-B356-02C655CFE91A> /usr/lib/objc/libobjcMsgSend33.dylib
+       0x2db727000 -        0x2db75b52f  libCRFSuite.dylib (55) <C229EAFB-28F7-3EDA-B5A6-62FBE0339DA3> /usr/lib/libCRFSuite.dylib
+       0x2db763000 -        0x2db76d00b  libCoreEntitlements.dylib (94) <872AD98D-29A8-3572-9B06-AAA5E248A3E1> /usr/lib/libCoreEntitlements.dylib
+       0x2dba73000 -        0x2dbb52eaf  libSMC.dylib (40) <964EF198-C38F-35A7-9F8F-9DD1BB3042F9> /usr/lib/libSMC.dylib
+       0x2dbb93000 -        0x2dbb948f3  libSystem.B.dylib (1359.40.3) <DEAF2098-8EDD-3E5D-A821-F63A14D6C055> /usr/lib/libSystem.B.dylib
+       0x2dbb98000 -        0x2dbb9fed7  libThaiTokenizer.dylib (28) <A091A4B0-4C7C-35D0-B621-F6510BC5ED68> /usr/lib/libThaiTokenizer.dylib
+       0x2dbbef000 -        0x2dbc077b3  libapple_nghttp2.dylib (43) <EA82898A-344D-3911-A249-294448415087> /usr/lib/libapple_nghttp2.dylib
+       0x2dc219000 -        0x2dc22548b  libbz2.1.0.dylib (49) <57343F36-1BF6-3100-8DEA-9137C6808219> /usr/lib/libbz2.1.0.dylib
+       0x2dc22b000 -        0x2dc22bbdf  libcharset.1.dylib (123) <23686A9F-86A4-3E76-8638-C725A789C2F7> /usr/lib/libcharset.1.dylib
+       0x2dc243000 -        0x2dc32024f  libcompression.dylib (212.41.1) <0003DDED-DD4E-3A6E-8F6D-949115215149> /usr/lib/libcompression.dylib
+       0x2dc321000 -        0x2dc322547  libcoretls_cfhelpers.dylib (189.40.2) <3E335AE0-24B6-3657-BDD5-4A19C7980C0A> /usr/lib/libcoretls_cfhelpers.dylib
+       0x2dc787000 -        0x2dc80696b  libcurl.4.dylib (168.40.2) <171876D5-4FFE-300F-AB61-AB3A2B97E21A> /usr/lib/libcurl.4.dylib
+       0x2dc88e000 -        0x2dc8a8eb7  libexpat.1.dylib (49) <AAE16685-0830-3ACE-8F27-491FE1CDF99C> /usr/lib/libexpat.1.dylib
+       0x2dc8b7000 -        0x2dc8b8df7  libfakelink.dylib (5) <2A39BF2D-F4C8-3361-9FD0-3B9E29A8C49F> /usr/lib/libfakelink.dylib
+       0x2dc8c3000 -        0x2dc8ccb63  libheimdal-asn1.dylib (725.40.6) <E97B4437-1A63-34F0-BC8B-9F2C9A2017DA> /usr/lib/libheimdal-asn1.dylib
+       0x2dcd13000 -        0x2dcd31617  liblzma.5.dylib (21) <35F7F41E-9A23-36DA-A586-047B5D9B6EF1> /usr/lib/liblzma.5.dylib
+       0x2dcd8b000 -        0x2dcdeb2ff  libmecab.dylib (1160.1.5) <49F443EF-2EF2-39B0-B017-A4694FD49978> /usr/lib/libmecab.dylib
+       0x2dd292000 -        0x2dd2a457f  libsasl2.2.dylib (219) <5EF6D491-580C-3C83-A64B-286881435ABC> /usr/lib/libsasl2.2.dylib
+       0x2dd3be000 -        0x2dd3f74fa  libswiftPrespecialized.dylib (0) <B8297B8C-76C6-3647-9296-7969DB57DD67> /usr/lib/libswiftPrespecialized.dylib
+       0x2dd5bd000 -        0x2dd5cbb87  libz.1.dylib (105) <548B2469-4461-315F-A596-063ED214B073> /usr/lib/libz.1.dylib
+       0x2dd6ab000 -        0x2dd6c9287  libswiftAppleArchive.dylib (469.40.4) <E816FE2E-780A-3C4B-BBB3-0C840BAF168A> /usr/lib/swift/libswiftAppleArchive.dylib
+       0x2dd740000 -        0x2dd7408a3  libswiftIOKit.dylib (1) <5E463932-B509-3BB9-8457-FBD9508E555E> /usr/lib/swift/libswiftIOKit.dylib
+       0x2dd752000 -        0x2dd759f5f  libswiftMetal.dylib (383.1) <A71B6AA7-2ECA-3013-BBEE-93F0074B741B> /usr/lib/swift/libswiftMetal.dylib
+       0x2dd760000 -        0x2dd7618e7  libswiftOSLog.dylib (10) <0EC53025-044F-33F4-BCBA-7C49566C3F6B> /usr/lib/swift/libswiftOSLog.dylib
+       0x2dd90a000 -        0x2dd90a669  libswift_Builtin_float.dylib (6.4.2.1.9) <4310F8AA-3ADE-338B-A529-CC91AFF61D23> /usr/lib/swift/libswift_Builtin_float.dylib
+       0x2dd90b000 -        0x2dd90bd2b  libswift_DarwinFoundation2.dylib (428.40.1) <0A03E87E-8201-3B67-BDC0-DE44C10146D0> /usr/lib/swift/libswift_DarwinFoundation2.dylib
+       0x2dd90c000 -        0x2dd90c79f  libswift_DarwinFoundation3.dylib (428.40.1) <2229879C-EBD7-3D8B-AE2B-76420EAE9E48> /usr/lib/swift/libswift_DarwinFoundation3.dylib
+       0x2dd913000 -        0x2dd92a4a3  libswiftsimd.dylib (25) <586A5524-9558-3952-B199-280B30E45F03> /usr/lib/swift/libswiftsimd.dylib
+       0x2dd92d000 -        0x2dd931f1b  libcache.dylib (95) <F4C38893-98FF-369D-A029-12D5EB5F6EF3> /usr/lib/system/libcache.dylib
+       0x2dd932000 -        0x2dd93e737  libcommonCrypto.dylib (600041.40.3) <EA957905-B0F9-37F1-A46A-709729B06F1D> /usr/lib/system/libcommonCrypto.dylib
+       0x2dd93f000 -        0x2dd9428bf  libcompiler_rt.dylib (103.4) <02546E21-E652-3DCC-AD99-D9E07DC6F9D5> /usr/lib/system/libcompiler_rt.dylib
+       0x2ddaac000 -        0x2ddaace27  libkeymgr.dylib (31) <03BA9BC5-4D21-368F-BF2E-18FDF0B8CB9B> /usr/lib/system/libkeymgr.dylib
+       0x2ddaad000 -        0x2ddac5c4f  libkxld.dylib (13432.41.4) <3953BAFB-9F09-3229-8E01-5EBB882C47B6> /usr/lib/system/libkxld.dylib
+       0x2ddac7000 -        0x2ddaca4f7  libmacho.dylib (27104) <7CEA0703-3291-3697-84A9-E127BF93D284> /usr/lib/system/libmacho.dylib
+       0x2ddacb000 -        0x2ddacd987  libremovefile.dylib (96.40.3) <C21865A5-BE38-3A53-BAC4-7077D66BCAA4> /usr/lib/system/libremovefile.dylib
+       0x2ddace000 -        0x2ddad307f  libsystem_collections.dylib (1786.40.6) <CF9D77A4-F719-3A57-ADE7-3077B28642ED> /usr/lib/system/libsystem_collections.dylib
+       0x2ddad4000 -        0x2ddad775b  libsystem_darwindirectory.dylib (129.0.1) <12774D59-1A1E-3B7C-BCDC-5A391B39BBD8> /usr/lib/system/libsystem_darwindirectory.dylib
+       0x2ddad8000 -        0x2ddae2f1b  libsystem_eligibility.dylib (446.41.1) <BF729533-95A7-3A1D-A13F-B95649FA3D88> /usr/lib/system/libsystem_eligibility.dylib
+       0x2ddae3000 -        0x2ddb20b67  libsystem_m.dylib (3326.40.2) <CA94FD98-6F85-3A92-84CD-F7DCA12C11F7> /usr/lib/system/libsystem_m.dylib
+       0x2ddb21000 -        0x2ddb2a42b  libsystem_sanitizers.dylib (32) <18C1008F-4D9F-3736-ABF5-02B613F44A3A> /usr/lib/system/libsystem_sanitizers.dylib
+       0x2ddb2b000 -        0x2ddb2df1f  libsystem_secinit.dylib (182.40.2) <56FFB40F-A7BF-39F7-BB0D-D1D464E026FB> /usr/lib/system/libsystem_secinit.dylib
+       0x2ddb2e000 -        0x2ddb2ea1b  libsystem_trial.dylib (511.1.2) <AD4C6ADB-6566-3F9C-8F4D-2525BAAE2156> /usr/lib/system/libsystem_trial.dylib
+       0x2ddb30000 -        0x2ddb39c87  libunwind.dylib (2200.5) <C65DAC0C-6058-3F79-ABC3-06B7D1B54CD2> /usr/lib/system/libunwind.dylib
+       0x2dfaf8000 -        0x2dfaf8f2f  libobjcMsgSend34.dylib (973.1) <12502285-E2B1-3E0A-8475-278D2BF6DEB8> /usr/lib/objc/libobjcMsgSend34.dylib
+       0x2e7af8000 -        0x2e7af8f2f  libobjcMsgSend35.dylib (973.1) <3F84A789-91E0-36FF-8D95-884F84961AFE> /usr/lib/objc/libobjcMsgSend35.dylib

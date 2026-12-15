@@ -163,6 +163,14 @@ impl BlockManager {
     }
 }
 
+/// Packet SV-2, ONE_MIND.md §8.4.9.
+/// Each entry is one layer group's deepest stored checkpoint, in pages.
+/// `None` is a group with no checkpoint and contributes 0. The prefix hit is
+/// the minimum. No groups is 0.
+pub fn prefix_hit_pages(groups: &[Option<u32>]) -> u32 {
+    groups.iter().map(|g| g.unwrap_or(0)).min().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +224,14 @@ mod tests {
         m.release(b);
         assert_eq!(m.refcount(b), 0, "release at zero is a no-op");
         assert_eq!(m.evictable_count(), 1);
+    }
+
+    #[test]
+    fn prefix_hit_is_the_minimum_across_groups_and_a_missing_group_is_zero() {
+        assert_eq!(super::prefix_hit_pages(&[]), 0);
+        assert_eq!(super::prefix_hit_pages(&[None]), 0);
+        assert_eq!(super::prefix_hit_pages(&[Some(4), None]), 0);
+        assert_eq!(super::prefix_hit_pages(&[Some(5), Some(2), Some(9)]), 2);
+        assert_eq!(super::prefix_hit_pages(&[Some(0), Some(3)]), 0);
     }
 }

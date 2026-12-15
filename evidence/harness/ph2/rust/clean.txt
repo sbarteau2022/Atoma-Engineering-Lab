@@ -1,0 +1,1 @@
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[],"input_sha256":"f19da18d03c966d648307a9c5d5b5c745a262c7505c1cd03fd419f0ca99f303e","passed":true,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}

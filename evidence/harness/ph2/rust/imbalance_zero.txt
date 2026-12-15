@@ -1,0 +1,1 @@
+{"checks":{"components":3,"connections":2,"junctions":1,"states":2},"findings":[{"code":"flow_imbalance","detail":"net 2 L/s","id":"0|header"}],"input_sha256":"f3bca29661032678d82473796480de886a809a84fe248556499c1e389fde5920","passed":false,"scope":"declared manifest invariants only; not CAD, IFC, CFD, or field certification"}

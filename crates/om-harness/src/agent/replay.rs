@@ -38,8 +38,10 @@
 //!   same turns and sites, and its text says that it was recorded.
 
 use super::log::LoopLog;
-use super::ports::{Dispatched, ModelError, ModelPort, Reading, RunControl, ToolPort};
-use super::run::{refuse, run_loop, LoopRun};
+use super::ports::{
+    Dispatched, ModelError, ModelPort, Reading, RunControl, ToolPort, VerifierPort, VerifyAnswer,
+};
+use super::run::{refuse, run_loop, run_loop_verified, LoopRun};
 use crate::digest::sha256;
 use crate::executor::{CallLimits, Execution};
 use crate::store::DeliverableStore;
@@ -180,6 +182,25 @@ impl ToolPort for RecordedTools {
     }
 }
 
+struct RecordedVerifier {
+    answers: VecDeque<VerifyAnswer>,
+    fault: Option<String>,
+}
+
+impl VerifierPort for RecordedVerifier {
+    fn verify(&mut self, _name: &[u8], _summary: &[u8]) -> Result<VerifyAnswer, OmError> {
+        match self.answers.pop_front() {
+            Some(answer) => Ok(answer),
+            None => {
+                self.fault.get_or_insert_with(|| {
+                    "the loop asked the verifier more often than the log records".to_string()
+                });
+                Ok(VerifyAnswer::Fail(b"no recorded verifier answer".to_vec()))
+            }
+        }
+    }
+}
+
 fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
@@ -235,6 +256,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
     let mut answers = VecDeque::new();
     let mut readings = VecDeque::new();
     let mut steps = VecDeque::new();
+    let mut verify_answers = VecDeque::new();
+    let verified = plan.parts().verifier.is_some();
     for entry in entries {
         match &entry.body().kind {
             EntryKind::Input {
@@ -316,10 +339,23 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                             }
                         }
                         // The loop answers these itself, from the plan and
-                        // the store: no port is asked.
-                        Disposition::Refused(_)
-                        | Disposition::Finished { .. }
-                        | Disposition::Recalled { .. } => {}
+                        // the store: no port is asked. A verified finish is
+                        // the exception: the port's answer is the stored pass
+                        // or the stored findings.
+                        Disposition::Refused(_) | Disposition::Recalled { .. } => {}
+                        Disposition::Finished { pass: None, .. } => {}
+                        Disposition::Finished {
+                            pass: Some(pass), ..
+                        } if verified => {
+                            let bytes = load(store, pass, "verifier pass", turn.turn)?;
+                            verify_answers.push_back(VerifyAnswer::Pass(bytes));
+                        }
+                        Disposition::Finished { pass: Some(_), .. } => {}
+                        Disposition::FinishRefused { findings } if verified => {
+                            let bytes = load(store, findings, "finish findings", turn.turn)?;
+                            verify_answers.push_back(VerifyAnswer::Fail(bytes));
+                        }
+                        Disposition::FinishRefused { .. } => {}
                     }
                 }
             }
@@ -338,12 +374,32 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         fault: None,
     };
     let mut tools = RecordedTools { steps, fault: None };
-    let run = run_loop(plan, &mut model_port, &mut tools, &mut control, store)
-        .map_err(|abort| abort.error)?;
-    if let Some(fault) = [&model_port.fault, &control.fault, &tools.fault]
-        .into_iter()
-        .flatten()
-        .next()
+    let mut verifier = RecordedVerifier {
+        answers: verify_answers,
+        fault: None,
+    };
+    let run = if verified {
+        run_loop_verified(
+            plan,
+            &mut model_port,
+            &mut tools,
+            &mut control,
+            store,
+            &mut verifier,
+        )
+    } else {
+        run_loop(plan, &mut model_port, &mut tools, &mut control, store)
+    }
+    .map_err(|abort| abort.error)?;
+    if let Some(fault) = [
+        &model_port.fault,
+        &control.fault,
+        &tools.fault,
+        &verifier.fault,
+    ]
+    .into_iter()
+    .flatten()
+    .next()
     {
         return Err(refuse_replay(fault, "the machine left the log"));
     }

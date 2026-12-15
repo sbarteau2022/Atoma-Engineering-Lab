@@ -20,8 +20,10 @@ const MAX_BLOCK_TABLE_LEN: u64 = 1 << 22;
 const TOKEN_BUDGET: u32 = 512;
 /// Rule AI-Q2: the most query rows one prefill step takes.
 pub const PREFILL_CHUNK: u32 = 512;
-/// Rule AI-P3: a stepping sequence holds its input and its output snapshot.
-const SNAPSHOTS_PER_RUNNING: u64 = 2;
+/// The in-flight pair. The plan validator forbids a step's output snapshot
+/// from aliasing its input. Packet SV-2, ONE_MIND.md §8.4.9: this is not the
+/// reuse count. Reuse checkpoints are additional slabs.
+const IN_FLIGHT_SNAPSHOTS: u64 = 2;
 /// The ABI returns float32 logits.
 const LOGIT_BYTES: u64 = 4;
 
@@ -52,6 +54,11 @@ pub struct Operator {
     pub weights_bytes: Option<u64>,
     /// `None`: as many sequences as fit.
     pub max_running: Option<u32>,
+    /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
+    /// Required when the model has a recurrent layer. `None` is not a
+    /// default: [`size_memory`] refuses with "checkpoint stride is absent".
+    /// A model with no recurrent layer does not require a stride.
+    pub checkpoint_stride: Option<u32>,
 }
 
 /// Rule AI-A1.
@@ -262,6 +269,31 @@ pub struct MemoryPlan {
     pub prefill_chunk: u32,
     pub prefix_cache: bool,
     pub logits_bytes: u64,
+    /// 0 when the model has no recurrent layer.
+    pub checkpoint_stride: u32,
+    /// Reuse checkpoints for one sequence, from the stride and the context.
+    pub reuse_checkpoints: u64,
+    /// 0, or 2 when the model has recurrent layers (the in-flight pair).
+    pub in_flight_snapshots: u64,
+    /// Bytes of one checkpoint slab. 0 when the model has no recurrent layer.
+    /// Snapshot memory per stride: one slab at each stride boundary.
+    pub snapshot_bytes_per_stride: u64,
+}
+
+/// Packet SV-2, ONE_MIND.md §8.4.9.
+/// One checkpoint per stride boundary that fits in `context_tokens`, plus
+/// the prompt-end slab when the prompt length is not a multiple of the
+/// stride. LMCache unfull chunk: a rule, not a tuned constant.
+/// `stride_pages` and `page_tokens` are required. Neither has a default.
+pub fn reuse_checkpoints(context_tokens: u32, stride_pages: u32, page_tokens: u32) -> u64 {
+    let chunk = u64::from(stride_pages).saturating_mul(u64::from(page_tokens));
+    if chunk == 0 {
+        return 0;
+    }
+    let tokens = u64::from(context_tokens);
+    let full = tokens / chunk;
+    let unfull = tokens % chunk != 0;
+    full + u64::from(unfull)
 }
 
 fn refuse(text: String) -> OmError {
@@ -316,11 +348,23 @@ pub fn size_memory(
     let snapshot_bytes = model
         .state_elems_per_sequence()
         .saturating_mul(storage.bytes());
-    let snapshots_per_running = if model.has_recurrent() {
-        SNAPSHOTS_PER_RUNNING
+    // Packet SV-2, ONE_MIND.md §8.4.9. After the holes, so a missing budget
+    // is still that hole. A recurrent model with no stride refuses by name.
+    let (in_flight, stride, reuse) = if model.has_recurrent() {
+        let stride = match op.checkpoint_stride {
+            None => return Err(refuse("checkpoint stride is absent".into())),
+            Some(0) => return Err(refuse("checkpoint stride is zero".into())),
+            Some(s) => s,
+        };
+        (
+            IN_FLIGHT_SNAPSHOTS,
+            stride,
+            reuse_checkpoints(op.context_tokens, stride, PAGE_TOKENS),
+        )
     } else {
-        0
+        (0, 0, 0)
     };
+    let snapshots_per_running = in_flight + reuse;
     let per_sequence = per_sequence_bytes(
         op.context_tokens,
         page_bytes,
@@ -398,6 +442,10 @@ pub fn size_memory(
         prefill_chunk: PREFILL_CHUNK,
         prefix_cache: true,
         logits_bytes,
+        checkpoint_stride: stride,
+        reuse_checkpoints: reuse,
+        in_flight_snapshots: in_flight,
+        snapshot_bytes_per_stride: if in_flight == 0 { 0 } else { snapshot_bytes },
     })
 }
 
@@ -490,9 +538,6 @@ fn notes(model: &ModelFacts, storage: Dtype, op: &Operator) -> Vec<Note> {
             dead_bytes_per_sequence: dead,
             dead_per_mille: (dead as u128 * 1000 / total as u128) as u32,
         });
-    }
-    if model.has_recurrent() {
-        out.push(Note::NoRestorePoints);
     }
     out
 }
@@ -664,6 +709,18 @@ impl Activation {
                 Inherited,
             ),
             v("logits_bytes", Bytes(m.logits_bytes), RuleId::V1, Derived),
+            v(
+                "checkpoint_stride",
+                Count(m.checkpoint_stride as u64),
+                RuleId::P3,
+                Derived,
+            ),
+            v(
+                "snapshot_bytes_per_stride",
+                Bytes(m.snapshot_bytes_per_stride),
+                RuleId::P3,
+                Derived,
+            ),
         ]
     }
 }

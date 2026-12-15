@@ -3,7 +3,11 @@
 // Self-contained SHA-256 (FIPS 180-4) for step receipts. PROPOSED.
 #include "rt_sha256.h"
 
+#include "rt_internal.h"
+
+#include <chrono>
 #include <cstring>
+#include <string>
 
 namespace rt {
 namespace {
@@ -120,6 +124,53 @@ std::array<uint8_t, 32> sha256(const void* data, size_t len) {
     Sha256 h;
     h.update(data, len);
     return h.finish();
+}
+
+// Packet SV-7, ONE_MIND.md §8.4.9. One flag and one counter per thread, so a
+// deterministic step's checks do not race a read on another thread, and a
+// thread that never opts in does not check.
+bool& digest_check_enabled() {
+    thread_local bool on = false;
+    return on;
+}
+
+uint64_t& digest_check_ns() {
+    thread_local uint64_t ns = 0;
+    return ns;
+}
+
+std::string sha256_hex(const std::array<uint8_t, 32>& digest) {
+    static const char* kHex = "0123456789abcdef";
+    std::string s(64, '0');
+    for (int i = 0; i < 32; ++i) {
+        s[2 * i] = kHex[digest[i] >> 4];
+        s[2 * i + 1] = kHex[digest[i] & 0x0f];
+    }
+    return s;
+}
+
+void check_content_digest(bool write_open, bool recorded, const std::array<uint8_t, 32>& stored,
+                          const void* data, size_t len, const char* kind, uint32_t index,
+                          uint32_t generation) {
+    if (!digest_check_enabled() || write_open) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::array<uint8_t, 32> got = sha256(len == 0 ? nullptr : data, len);
+    const auto t1 = std::chrono::steady_clock::now();
+    digest_check_ns() += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+    if (recorded && got == stored) return;
+    if (!recorded)
+        fail(RT_INTERNAL, Diag(std::string(kind) + " has no content digest: it was written before content "
+                               "checking was on (rt_engine_set_content_check)")
+                              .kv("index", index)
+                              .kv("generation", generation)
+                              .kv("read", sha256_hex(got)));
+    const std::string recorded_hex = sha256_hex(stored);
+    fail(RT_INTERNAL, Diag(std::string(kind) + " content digest mismatch")
+                          .kv("index", index)
+                          .kv("generation", generation)
+                          .kv("recorded", recorded_hex)
+                          .kv("read", sha256_hex(got)));
 }
 
 }  // namespace rt

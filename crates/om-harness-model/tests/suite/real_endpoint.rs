@@ -132,6 +132,7 @@ fn plan(task: &str) -> LoopPlan {
         result_clip_bytes: 8192,
         capabilities: CapabilitySet::empty(),
         archive: None,
+        verifier: None,
     })
     .unwrap()
 }

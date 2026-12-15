@@ -266,6 +266,7 @@ fn plan_for(args: &Args, task: Vec<u8>) -> Result<LoopPlan, String> {
         result_clip_bytes: 16384,
         capabilities: CapabilitySet::empty(),
         archive: None,
+        verifier: None,
     })
     .map_err(|e| e.to_string())
 }

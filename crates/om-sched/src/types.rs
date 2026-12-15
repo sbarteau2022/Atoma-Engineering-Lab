@@ -48,6 +48,11 @@ pub struct SchedulerConfig {
     pub max_waiting: u32,
     /// Emit [`IoAction`]s for newly cached blocks and boundary states.
     pub persist: bool,
+    /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
+    /// Required when `has_recurrent` is true: `None` is not a default, and
+    /// open refuses with "checkpoint stride is absent". A model with no
+    /// recurrent layer leaves this `None`.
+    pub checkpoint_stride: Option<u32>,
 }
 
 /// How a request samples. Seeded draws use

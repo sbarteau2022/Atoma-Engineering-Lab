@@ -238,6 +238,7 @@ const uint32_t kLayout[] = {
     O(rt_step_detail, submit_cost_ns),
     O(rt_step_detail, receipt_ns),
     O(rt_step_detail, gpu_ns),
+    O(rt_step_detail, digest_check_ns),
     O(rt_step_detail, seq_count),
     O(rt_step_detail, failed_seqs),
     O(rt_step_detail, tokens_out),

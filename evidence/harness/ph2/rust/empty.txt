@@ -1,0 +1,1 @@
+manifest requires at least one component

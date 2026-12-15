@@ -283,4 +283,75 @@ RT_TEST(pin_and_unpin_forget_their_counts_when_the_refusal_text_runs_out_of_memo
     CHECK(pool.pinned_count() == 0);
 }
 
+// Packet SV-7, ONE_MIND.md §8.4.9. The hook is rt_testing_corrupt_byte. The
+// next deterministic read names the page, its generation and both digests.
+RT_TEST(corrupt_page_byte_is_refused_by_the_next_deterministic_read) {
+    using namespace rt_drive;
+    const Model model = model_set()[1];
+    Driver d(model, 4, 16, 1);
+    rt_error err{};
+    CHECK(rt_engine_set_content_check(d.engine(), 2, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_engine_set_content_check(d.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> seqs(1);
+    seqs[0].id = 1;
+    seqs[0].next = prompt(1, 4, model.vocab);
+    seqs[0].sample.kind = RT_SAMPLE_GREEDY;
+    seqs[0].sample.temperature = 1.0f;
+    seqs[0].sample.top_p = 1.0f;
+    StepBuf b;
+    rt_step_detail detail{};
+    const CollectFn collect = [&](rt_engine* e, uint64_t t, rt_step_result* out, rt_error* err) {
+        return rt_collect_detail(e, t, out, &detail, err);
+    };
+    d.build(b, seqs, 1, 0);
+    d.run(b, collect);
+    CHECK(detail.failure.status == RT_OK);
+    CHECK(rt_engine_set_content_check(d.engine(), 0, &err) == RT_BUSY);
+    d.advance(b, seqs);
+    const rt_page_ref page = seqs[0].pages.at(0);
+    CHECK(rt_testing_corrupt_byte(d.engine(), RT_TESTING_CORRUPT_PAGE_BYTE, page.index, &err) == RT_OK);
+    d.build(b, seqs, 2, 0);
+    d.run(b, collect);
+    CHECK(detail.failure.status == RT_INTERNAL);
+    const std::string m = detail.failure.message;
+    CHECK(m.find("page content digest mismatch") != std::string::npos);
+    CHECK(m.find("index=" + std::to_string(page.index)) != std::string::npos);
+    CHECK(m.find("generation=" + std::to_string(page.generation)) != std::string::npos);
+    CHECK(m.find("recorded=") != std::string::npos);
+    CHECK(m.find("read=") != std::string::npos);
+    // digest_check_ns is the field a deterministic step reports (SV-7).
+    CHECK(detail.digest_check_ns <= detail.exec_end_ns - detail.start_ns);
+}
+
+// Certifier, R15 (PR #48 audit). Content checking is off by default: the same
+// corruption goes through a deterministic step unrefused and the step reports
+// no check time. The served path pays nothing for SV-7 unless asked.
+RT_TEST(content_check_is_off_by_default_and_a_deterministic_step_does_not_hash) {
+    using namespace rt_drive;
+    const Model model = model_set()[1];
+    Driver d(model, 4, 16, 1);
+    std::vector<Seq> seqs(1);
+    seqs[0].id = 1;
+    seqs[0].next = prompt(1, 4, model.vocab);
+    seqs[0].sample.kind = RT_SAMPLE_GREEDY;
+    seqs[0].sample.temperature = 1.0f;
+    seqs[0].sample.top_p = 1.0f;
+    StepBuf b;
+    rt_step_detail detail{};
+    const CollectFn collect = [&](rt_engine* e, uint64_t t, rt_step_result* out, rt_error* err) {
+        return rt_collect_detail(e, t, out, &detail, err);
+    };
+    d.build(b, seqs, 1, 0);
+    d.run(b, collect);
+    CHECK(detail.failure.status == RT_OK);
+    d.advance(b, seqs);
+    rt_error err{};
+    CHECK(rt_testing_corrupt_byte(d.engine(), RT_TESTING_CORRUPT_PAGE_BYTE, seqs[0].pages.at(0).index, &err) ==
+          RT_OK);
+    d.build(b, seqs, 2, 0);
+    d.run(b, collect);
+    CHECK(detail.failure.status == RT_OK);
+    CHECK(detail.digest_check_ns == 0);
+}
+
 int main() { return rt_test::run_all(); }

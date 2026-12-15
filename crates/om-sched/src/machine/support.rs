@@ -30,6 +30,9 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
         prefix_cache: prefix,
         max_waiting: 64,
         persist: false,
+        // The source tests state stride 1 page: a checkpoint at every page
+        // boundary, which is what those tests lock. Packet SV-2, §8.4.9.
+        checkpoint_stride: if recurrent { Some(1) } else { None },
     }
 }
 
@@ -184,6 +187,14 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
         c.snap_cache
             .iter()
             .map(|(h, x)| (*h, x.snap, x.users, x.last_access))
+            .collect::<Vec<_>>(),
+    );
+    let _ = write!(
+        s,
+        "prompt_ends={:?} ",
+        c.prompt_ends
+            .iter()
+            .map(|(h, x)| (*h, x.snap, x.users, x.page))
             .collect::<Vec<_>>()
     );
     let _ = write!(

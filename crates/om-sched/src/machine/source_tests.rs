@@ -340,6 +340,29 @@ fn different_salt_never_shares() {
     assert_eq!(p.seqs()[0].context_len, 0);
 }
 
+#[test]
+fn a_recurrent_plan_without_a_checkpoint_stride_is_refused() {
+    let mut k = cfg(true, true);
+    k.checkpoint_stride = None;
+    let (pages, snaps) = pool(&k);
+    let opened = Session::open(k, pages, snaps, Box::new(crate::policy::FcfsLazyLru));
+    let err = match opened {
+        Err(e) => e,
+        Ok(_) => panic!("a recurrent plan without a stride was accepted"),
+    };
+    assert!(
+        err.to_string().contains("checkpoint stride is absent"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_model_without_recurrent_layers_does_not_need_a_stride() {
+    let mut k = cfg(false, true);
+    k.checkpoint_stride = None;
+    let _ = session(k);
+}
+
 // source: scheduler::tests::recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot (scheduler.rs:2358)
 #[test]
 fn recurrent_align_mode_chunks_on_boundaries_and_resumes_from_snapshot() {

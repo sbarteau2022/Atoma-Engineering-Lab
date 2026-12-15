@@ -565,6 +565,7 @@ impl ResultBuf {
                 submit_cost_ns: 0,
                 receipt_ns: 0,
                 gpu_ns: 0,
+                digest_check_ns: 0,
                 seq_count: 0,
                 failed_seqs: 0,
                 tokens_out: 0,

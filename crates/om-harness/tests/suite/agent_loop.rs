@@ -80,7 +80,11 @@ fn finish_alone_ends_the_run_with_a_claim() {
         "open, turn start reading, before-call reading, receipt, close"
     );
     assert_one_outcome(&run);
-    let Disposition::Finished { summary } = &turns(&run)[0].calls[0].disposition else {
+    let Disposition::Finished {
+        summary,
+        pass: None,
+    } = &turns(&run)[0].calls[0].disposition
+    else {
         panic!("not finished");
     };
     assert_eq!(*summary, sha(b"all done"));

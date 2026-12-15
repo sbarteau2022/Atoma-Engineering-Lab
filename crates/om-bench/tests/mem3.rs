@@ -1,0 +1,320 @@
+//! Tests for the PR-MEM-3 reader (packet P8-05).
+//!
+//! Called by `cargo test -p om-bench --test mem3`.
+//! Provenance: ONE_MIND.md §6 PR-MEM-3 and Amendment 1; §8.4.4 packet P8-05.
+//! Readings are constructed raw lines, not the corpus. One test runs the
+//! command on a 6-cycle, which the 64-node rule excludes.
+
+use om_bench::mem3::{prediction_block, read_dir, run_dir, K_CODE_REPOS};
+use om_bench::sha256_hex;
+use std::path::{Path, PathBuf};
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("om-bench-mem3-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn batches(h: &str, n: usize) -> String {
+    let mut s = String::new();
+    for i in 1..=n {
+        s.push_str(&format!("batch {i} h {h}\n"));
+    }
+    s
+}
+
+fn measure_block(bytes: &[u8], nodes: usize, batch_text: &str) -> String {
+    format!(
+        "\
+om-bench mem3 measure 1
+edge_file_sha256 {}
+nodes {nodes}
+edges 1
+component_nodes {nodes}
+component_edges 1
+diameter 1
+mean_distance 1
+largest_four_point 0
+batches 20 per_batch 1 mode enumeration
+{batch_text}",
+        sha256_hex(bytes)
+    )
+}
+
+enum RandomSpec {
+    H(String),
+    NoMatch,
+}
+
+fn write_graph(dir: &Path, name: &str, nodes: usize, corpus_h: &str, randoms: &[RandomSpec]) {
+    write_graph_batches(dir, name, nodes, &batches(corpus_h, 20), "0", randoms);
+}
+
+fn write_graph_batches(
+    dir: &Path,
+    name: &str,
+    nodes: usize,
+    corpus_batches: &str,
+    tree_h: &str,
+    randoms: &[RandomSpec],
+) {
+    let corpus = format!("corpus-{name}").into_bytes();
+    std::fs::write(dir.join(format!("{name}.edges")), &corpus).unwrap();
+    let tree = format!("tree-{name}").into_bytes();
+    std::fs::write(dir.join(format!("{name}.tree.edges")), &tree).unwrap();
+    let mut raw = format!("om-bench mem3 raw 1\ngraph {name}\nkind K-CODE\ncorpus\n");
+    raw.push_str(&measure_block(&corpus, nodes, corpus_batches));
+    raw.push_str("tree\n");
+    raw.push_str(&measure_block(&tree, nodes, &batches(tree_h, 20)));
+    for (i, spec) in randoms.iter().enumerate() {
+        let r = i + 1;
+        raw.push_str(&format!("random {r}\n"));
+        match spec {
+            RandomSpec::NoMatch => raw.push_str("no-matched-control attempts 10\n"),
+            RandomSpec::H(h) => {
+                let bytes = format!("random-{name}-{r}").into_bytes();
+                std::fs::write(dir.join(format!("{name}.random-{r:02}.edges")), &bytes).unwrap();
+                raw.push_str(&measure_block(&bytes, nodes, &batches(h, 20)));
+            }
+        }
+    }
+    std::fs::write(dir.join(format!("{name}.raw")), raw).unwrap();
+}
+
+fn twenty(h: &str) -> Vec<RandomSpec> {
+    (0..20).map(|_| RandomSpec::H(h.to_string())).collect()
+}
+
+fn read(dir: &Path) -> String {
+    read_dir(dir).unwrap_or_else(|e| panic!("reader refused: {e}"))
+}
+
+fn ends_with_prediction(text: &str) {
+    assert!(
+        text.ends_with(prediction_block()),
+        "prediction block missing or altered:\n{text}"
+    );
+    assert_eq!(text.matches("prediction mixed_curvature").count(), 1);
+    assert_eq!(text.matches("NOT-MEASURED").count(), 1);
+}
+
+#[test]
+fn reading_tree_like() {
+    let dir = scratch("tree-like");
+    write_graph(
+        &dir,
+        "code-atoma-engineering-lab",
+        80,
+        "0.1",
+        &twenty("0.5"),
+    );
+    let out = read(&dir);
+    assert!(
+        out.contains("graph code-atoma-engineering-lab component_nodes 80 reading TREE-LIKE"),
+        "{out}"
+    );
+    assert!(out.contains("K-MIND undetermined"), "{out}");
+    assert!(out.contains("K-CODE undetermined present 1 of 10"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reading_as_random() {
+    let dir = scratch("as-random");
+    write_graph(
+        &dir,
+        "code-atoma-engineering-lab",
+        80,
+        "0.5",
+        &twenty("0.5"),
+    );
+    let out = read(&dir);
+    assert!(out.contains("reading AS-RANDOM"), "{out}");
+    assert!(!out.contains("reading TREE-LIKE"), "{out}");
+    assert!(!out.contains("reading FLATTER"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reading_flatter() {
+    let dir = scratch("flatter");
+    write_graph(
+        &dir,
+        "code-atoma-engineering-lab",
+        80,
+        "0.9",
+        &twenty("0.5"),
+    );
+    let out = read(&dir);
+    assert!(out.contains("reading FLATTER"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_missing_matched_control_is_undetermined_not_tree_like() {
+    let dir = scratch("undetermined");
+    let mut randoms = twenty("0.5");
+    randoms[3] = RandomSpec::NoMatch;
+    write_graph(&dir, "code-atoma-engineering-lab", 80, "0.1", &randoms);
+    let out = read(&dir);
+    assert!(out.contains("reading UNDETERMINED"), "{out}");
+    assert!(!out.contains("reading TREE-LIKE"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn ten(readings: &[(&str, &str)]) -> PathBuf {
+    let dir = scratch("ten");
+    let names: Vec<&str> = K_CODE_REPOS.iter().map(|(s, _)| *s).collect();
+    for (i, name) in names.iter().enumerate() {
+        if i < names.len() - readings.len() {
+            let raw = format!(
+                "om-bench mem3 raw 1\ngraph {name}\nkind K-CODE\ncorpus\nrefused largest component has 9000 nodes, above the ceiling 8192\n"
+            );
+            std::fs::write(dir.join(format!("{name}.raw")), raw).unwrap();
+        }
+    }
+    for (i, (h_corpus, h_random)) in readings.iter().enumerate() {
+        let name = names[names.len() - readings.len() + i];
+        write_graph(&dir, name, 80, h_corpus, &twenty(h_random));
+    }
+    dir
+}
+
+#[test]
+fn two_thirds_at_the_boundary_opens_and_one_below_does_not() {
+    let open = ten(&[("0.1", "0.5"), ("0.1", "0.5"), ("0.5", "0.5")]);
+    let out = read(&open);
+    assert!(out.contains("K-CODE open\n"), "{out}");
+    assert!(out.contains("K-MIND undetermined\n"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&open);
+
+    let closed = ten(&[("0.1", "0.5"), ("0.5", "0.5"), ("0.5", "0.5")]);
+    let out = read(&closed);
+    assert!(out.contains("K-CODE closed\n"), "{out}");
+    assert!(!out.contains("K-CODE open"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&closed);
+}
+
+#[test]
+fn one_flatter_graph_closes_k_code() {
+    let dir = ten(&[("0.1", "0.5"), ("0.1", "0.5"), ("0.9", "0.5")]);
+    let out = read(&dir);
+    assert!(out.contains("reading FLATTER"), "{out}");
+    assert!(out.contains("K-CODE closed\n"), "{out}");
+    assert!(!out.contains("K-CODE open"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_partial_set_is_not_judged_by_two_thirds() {
+    let dir = scratch("partial");
+    let names: Vec<&str> = K_CODE_REPOS.iter().map(|(s, _)| *s).take(3).collect();
+    for name in names {
+        write_graph(&dir, name, 80, "0.1", &twenty("0.5"));
+    }
+    let out = read(&dir);
+    assert!(out.contains("K-CODE undetermined present 3 of 10"), "{out}");
+    assert!(!out.contains("K-CODE open"), "{out}");
+    assert!(out.contains("K-MIND undetermined"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn k_mind_absent_is_undetermined() {
+    let dir = scratch("no-mind");
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    let out = read(&dir);
+    assert!(out.contains("K-MIND undetermined\n"), "{out}");
+    assert!(!out.contains("K-MIND open"), "{out}");
+    assert!(!out.contains("K-MIND closed"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_digest_that_is_not_the_recorded_one_is_refused_by_name() {
+    let dir = scratch("digest");
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    std::fs::write(dir.join("code-elle.edges"), b"tampered").unwrap();
+    let err = read_dir(&dir).expect_err("digest");
+    let text = err.to_string();
+    assert!(
+        text.contains("edge-file digest is not the digest recorded in the raw lines"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_tree_control_that_is_not_exactly_zero_is_refused_by_name() {
+    let dir = scratch("tree-h");
+    write_graph_batches(
+        &dir,
+        "code-elle",
+        80,
+        &batches("0.1", 20),
+        "1",
+        &twenty("0.5"),
+    );
+    let err = read_dir(&dir).expect_err("tree");
+    let text = err.to_string();
+    assert!(text.contains("tree control h is not exactly 0"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn other_than_twenty_batches_is_refused_by_name() {
+    let dir = scratch("batches");
+    write_graph_batches(
+        &dir,
+        "code-elle",
+        80,
+        &batches("0.1", 19),
+        "0",
+        &twenty("0.5"),
+    );
+    let err = read_dir(&dir).expect_err("batches");
+    let text = err.to_string();
+    assert!(text.contains("other than twenty batches"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn other_than_twenty_realisations_is_refused_by_name() {
+    let dir = scratch("realisations");
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5")[..19]);
+    let err = read_dir(&dir).expect_err("realisations");
+    let text = err.to_string();
+    assert!(text.contains("other than twenty realisations"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_component_under_64_is_excluded_and_the_kind_stays_undetermined() {
+    let dir = scratch("cycle");
+    let graphs = dir.join("graphs");
+    std::fs::create_dir_all(&graphs).unwrap();
+    std::fs::write(
+        graphs.join("code-atoma-engineering-lab.edges"),
+        b"om-edges 1\nnodes 6\n0 1\n0 5\n1 2\n2 3\n3 4\n4 5\n",
+    )
+    .unwrap();
+    let raw = dir.join("raw");
+    run_dir(&graphs, &raw).expect("run");
+    let out = read(&raw);
+    assert!(out.contains("excluded component_nodes 6"), "{out}");
+    assert!(out.contains("K-CODE undetermined present 1 of 10"), "{out}");
+    assert!(out.contains("K-MIND undetermined"), "{out}");
+    assert!(out.contains("K-TRACE not-in-this-run"), "{out}");
+    ends_with_prediction(&out);
+    let _ = std::fs::remove_dir_all(&dir);
+}

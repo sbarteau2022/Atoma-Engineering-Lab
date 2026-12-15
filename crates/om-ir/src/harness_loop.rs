@@ -55,7 +55,7 @@
 //! below add their own magic.
 //!
 //! ```text
-//! plan      = "om-loop-plan" (12 bytes)  version:u16 (=1, or =2 with an archive policy)
+//! plan      = "om-loop-plan" (12 bytes)  version:u16 (=1, =2 with an archive policy, =3 with a finish verifier)
 //!             system:bytes (<= 1 MiB)  task:bytes (<= 1 MiB)
 //!             tool_count:u32 (1 ..= 64)  tool*
 //!             sampling  budget  retry
@@ -65,8 +65,11 @@
 //!             result_clip_bytes:u32 (256 ..= 4 MiB)
 //!             capability_count:u32 (<= 256)  capability*  (strictly ascending by tool)
 //!             archive (version 2 only)
+//!             verifier (version 3 only)
 //! archive   = trigger_permille:u16 (1 ..= window_stop_permille)  keep_recent_turns:u32 (1 ..= 1000)
 //!             pointer_text:bytes (1 ..= 4096, UTF-8)
+//! verifier  = archive_tag  name:bytes (1 ..= 64, [A-Za-z0-9_-])
+//! archive_tag = 0x01 none | 0x02 archive
 //! tool      = name:bytes (1 ..= 64)  description:bytes (<= 1024, UTF-8)
 //!             param_count:u32 (<= 32)  param*  (strictly ascending by name)  target
 //! param     = name:bytes (1 ..= 64)  type  description:bytes (<= 512, UTF-8)  required:bool
@@ -143,6 +146,9 @@ pub const LOOP_PLAN_VERSION: u16 = 1;
 /// The loop plan encoding version of a plan that carries an archive policy
 /// (packet PH-1): version 1 with the `archive` production appended.
 pub const LOOP_PLAN_VERSION_ARCHIVE: u16 = 2;
+/// The loop plan encoding version of a plan that names a finish verifier
+/// (packet PH-2). Version 1 and version 2 bytes are unchanged.
+pub const LOOP_PLAN_VERSION_VERIFIER: u16 = 3;
 /// First bytes of an archived span encoding (packet PH-1).
 pub const SPAN_MAGIC: &[u8; 12] = b"om-loop-span";
 /// The archived span encoding version this build writes and reads.
@@ -537,6 +543,19 @@ pub struct ArchivePolicy {
     pub pointer_text: Vec<u8>,
 }
 
+/// The verifier a `finish` must pass before the run ends (packet PH-2,
+/// contract C19 and C41; ONE_MIND.md §8.4.8).
+///
+/// Absent, `finish` is accepted as a claim and the receipt is the encoding
+/// the plan already had. Present, `finish` is a request: the verifier port
+/// is asked, and the run ends only when it passes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FinishVerifier {
+    /// 1 to 64 bytes of `[A-Za-z0-9_-]`. The first verifier is
+    /// `engineering_verify`.
+    pub name: Vec<u8>,
+}
+
 /// The fields of a plan, before they are checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoopPlanParts {
@@ -559,6 +578,10 @@ pub struct LoopPlanParts {
     /// with a policy declares exactly one recall tool; a plan without one
     /// declares none.
     pub archive: Option<ArchivePolicy>,
+    /// The finish verifier (packet PH-2). `None` keeps `finish` as a claim
+    /// and the version 1 or 2 encoding, including a version 2 plan that has
+    /// an archive and no verifier. `Some` is version 3.
+    pub verifier: Option<FinishVerifier>,
 }
 
 /// A plan that has passed every rule in the module documentation. Private
@@ -600,9 +623,10 @@ impl LoopPlan {
         let p = &self.parts;
         let mut out = Vec::new();
         out.extend_from_slice(LOOP_PLAN_MAGIC);
-        let version = match p.archive {
-            None => LOOP_PLAN_VERSION,
-            Some(_) => LOOP_PLAN_VERSION_ARCHIVE,
+        let version = match (&p.archive, &p.verifier) {
+            (_, Some(_)) => LOOP_PLAN_VERSION_VERIFIER,
+            (Some(_), None) => LOOP_PLAN_VERSION_ARCHIVE,
+            (None, None) => LOOP_PLAN_VERSION,
         };
         out.extend_from_slice(&version.to_le_bytes());
         put_bytes(&mut out, &p.system);
@@ -644,10 +668,19 @@ impl LoopPlan {
         for grant in p.capabilities.grants() {
             out.extend_from_slice(&grant.encode());
         }
-        if let Some(a) = &p.archive {
-            out.extend_from_slice(&a.trigger_permille.to_le_bytes());
-            out.extend_from_slice(&a.keep_recent_turns.to_le_bytes());
-            put_bytes(&mut out, &a.pointer_text);
+        match (&p.archive, &p.verifier) {
+            (Some(a), None) => put_archive(&mut out, a),
+            (archive, Some(v)) => {
+                match archive {
+                    None => put_u8(&mut out, 0x01),
+                    Some(a) => {
+                        put_u8(&mut out, 0x02);
+                        put_archive(&mut out, a);
+                    }
+                }
+                put_bytes(&mut out, &v.name);
+            }
+            (None, None) => {}
         }
         out
     }
@@ -739,19 +772,19 @@ impl LoopPlan {
                 format!("cause=\"{cause}\""),
             )
         })?;
-        let archive = if version == LOOP_PLAN_VERSION_ARCHIVE {
-            let trigger_permille = r.u16("archive trigger permille")?;
-            let keep_recent_turns = r.u32("archive keep recent turns")?;
-            let at = r.at();
-            let pointer_text = r.text("archive pointer text", 0, MAX_WORDING_BYTES)?;
-            need_utf8(&r, at, "archive pointer text", &pointer_text)?;
-            Some(ArchivePolicy {
-                trigger_permille,
-                keep_recent_turns,
-                pointer_text,
-            })
-        } else {
-            None
+        let (archive, verifier) = match version {
+            LOOP_PLAN_VERSION_ARCHIVE => (Some(read_archive(&mut r)?), None),
+            LOOP_PLAN_VERSION_VERIFIER => {
+                let (at, tag) = r.tag("finish verifier archive")?;
+                let archive = match tag {
+                    0x01 => None,
+                    0x02 => Some(read_archive(&mut r)?),
+                    other => return Err(r.unknown_tag("finish verifier archive", at, other)),
+                };
+                let name = r.text("verifier name", 1, MAX_NAME_BYTES)?;
+                (archive, Some(FinishVerifier { name }))
+            }
+            _ => (None, None),
         };
         let parts = LoopPlanParts {
             system,
@@ -765,6 +798,7 @@ impl LoopPlan {
             result_clip_bytes,
             capabilities,
             archive,
+            verifier,
         };
         // Offsets cannot be kept for rules over a whole plan; the first one
         // broken is named at the start of the plan body.
@@ -775,8 +809,28 @@ impl LoopPlan {
     }
 }
 
-/// Reads the plan's magic and version: version 1 (no archive policy) or
-/// version 2 (an archive policy follows the capabilities).
+fn put_archive(out: &mut Vec<u8>, a: &ArchivePolicy) {
+    out.extend_from_slice(&a.trigger_permille.to_le_bytes());
+    out.extend_from_slice(&a.keep_recent_turns.to_le_bytes());
+    put_bytes(out, &a.pointer_text);
+}
+
+fn read_archive(r: &mut Reader<'_>) -> Result<ArchivePolicy, OmError> {
+    let trigger_permille = r.u16("archive trigger permille")?;
+    let keep_recent_turns = r.u32("archive keep recent turns")?;
+    let at = r.at();
+    let pointer_text = r.text("archive pointer text", 0, MAX_WORDING_BYTES)?;
+    need_utf8(r, at, "archive pointer text", &pointer_text)?;
+    Ok(ArchivePolicy {
+        trigger_permille,
+        keep_recent_turns,
+        pointer_text,
+    })
+}
+
+/// Reads the plan's magic and version: version 1 (no archive policy and no
+/// verifier), version 2 (an archive policy follows the capabilities) or
+/// version 3 (a finish verifier, and an archive policy only if its tag says so).
 fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
     let at = r.at();
     if r.take(LOOP_PLAN_MAGIC.len(), "kind tag")? != LOOP_PLAN_MAGIC {
@@ -788,11 +842,16 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
     }
     let at = r.at();
     let found = r.u16("version")?;
-    if found != LOOP_PLAN_VERSION && found != LOOP_PLAN_VERSION_ARCHIVE {
+    if found != LOOP_PLAN_VERSION
+        && found != LOOP_PLAN_VERSION_ARCHIVE
+        && found != LOOP_PLAN_VERSION_VERIFIER
+    {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
-            format!("version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE}"),
+            format!(
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER}"
+            ),
         ));
     }
     Ok(found)
@@ -1050,6 +1109,14 @@ fn check_parts(p: &LoopPlanParts) -> Result<(), Broken> {
             return Err(broken(
                 "the archive pointer text is empty, too long or not UTF-8",
                 format!("len={}, max={MAX_WORDING_BYTES}", a.pointer_text.len()),
+            ));
+        }
+    }
+    if let Some(v) = &p.verifier {
+        if !valid_name(&v.name) {
+            return Err(broken(
+                "a finish verifier name is not 1 to 64 bytes of [A-Za-z0-9_-]",
+                format!("name={}", shown(&v.name)),
             ));
         }
     }
@@ -2210,8 +2277,18 @@ pub enum Disposition {
         dispatch: Dispatch,
         executor: Digest32,
     },
-    /// The accepted `finish`: a claim, never a verdict (C41 b).
-    Finished { summary: Digest32 },
+    /// The accepted `finish`. With no verifier, `pass` is `None` and the
+    /// encoding is tag 0x05 and the summary digest: the bytes a finish had
+    /// before packet PH-2. With a verifier that passed, `pass` is the digest
+    /// of the verifier's pass receipt and the encoding is tag 0x07.
+    Finished {
+        summary: Digest32,
+        pass: Option<Digest32>,
+    },
+    /// A `finish` the named verifier refused (packet PH-2). Not
+    /// [`Disposition::Finished`]. `findings` is the digest of the text shown
+    /// to the model. The run continues.
+    FinishRefused { findings: Digest32 },
     /// A recall answered from the store (packet PH-1): `span` is the digest
     /// of the archived span read back, `message` the index in it.
     Recalled { span: Digest32, message: u32 },
@@ -2387,6 +2464,8 @@ pub enum EntryKind {
     ///             | 0x04 executor_failed dispatch executor:digest
     ///             | 0x05 finished summary:digest
     ///             | 0x06 recalled span:digest message:u32
+    ///             | 0x07 finished summary:digest pass:digest
+    ///             | 0x08 finish_refused findings:digest
     /// reason = 0x01 unknown_tool | 0x02 args_malformed fault:u8 | 0x03 schema field:digest why:u8
     ///        | 0x04 finish_beside_others | 0x05 reply_truncated | 0x06 call_budget
     ///        | 0x07 tool_budget | 0x08 denied argument:u32 | 0x09 skipped cause:u8
@@ -2635,9 +2714,20 @@ fn put_disposition(out: &mut Vec<u8>, d: &Disposition) {
             put_dispatch(out, dispatch);
             put_digest(out, executor);
         }
-        Disposition::Finished { summary } => {
-            put_u8(out, 0x05);
-            put_digest(out, summary);
+        Disposition::Finished { summary, pass } => match pass {
+            None => {
+                put_u8(out, 0x05);
+                put_digest(out, summary);
+            }
+            Some(pass) => {
+                put_u8(out, 0x07);
+                put_digest(out, summary);
+                put_digest(out, pass);
+            }
+        },
+        Disposition::FinishRefused { findings } => {
+            put_u8(out, 0x08);
+            put_digest(out, findings);
         }
         Disposition::Recalled { span, message } => {
             put_u8(out, 0x06);
@@ -2699,6 +2789,14 @@ fn read_disposition(r: &mut Reader<'_>) -> Result<Disposition, OmError> {
         }
         0x05 => Disposition::Finished {
             summary: r.digest("summary digest")?,
+            pass: None,
+        },
+        0x07 => Disposition::Finished {
+            summary: r.digest("summary digest")?,
+            pass: Some(r.digest("verifier pass")?),
+        },
+        0x08 => Disposition::FinishRefused {
+            findings: r.digest("finish findings")?,
         },
         0x06 => Disposition::Recalled {
             span: r.digest("recalled span digest")?,
@@ -3250,6 +3348,7 @@ mod tests {
             }])
             .unwrap(),
             archive: None,
+            verifier: None,
         }
     }
 
@@ -3417,6 +3516,65 @@ mod tests {
             let mut p = archive_parts();
             p.tools.last_mut().unwrap().offer.params = params;
             refused(p, "the recall tool takes exactly two");
+        }
+    }
+
+    #[test]
+    fn a_plan_that_names_a_verifier_is_version_3_and_version_2_still_decodes() {
+        let mut named = parts();
+        named.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        let plan = LoopPlan::new(named).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &LOOP_PLAN_VERSION_VERIFIER.to_le_bytes());
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!(back, plan);
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(
+            back.parts().verifier.as_ref().unwrap().name,
+            b"engineering_verify"
+        );
+        hostile(&bytes, LoopPlan::decode, LoopPlan::encode);
+
+        // Archive and a verifier together: version 3, both fields.
+        let mut both = archive_parts();
+        both.verifier = Some(FinishVerifier {
+            name: b"engineering_verify".to_vec(),
+        });
+        let plan = LoopPlan::new(both).unwrap();
+        let bytes = plan.encode();
+        assert_eq!(&bytes[12..14], &LOOP_PLAN_VERSION_VERIFIER.to_le_bytes());
+        assert_eq!(LoopPlan::decode(&bytes).unwrap(), plan);
+
+        // A version 2 plan has no verifier and its version byte is unchanged.
+        let v2 = LoopPlan::new(archive_parts()).unwrap();
+        let bytes = v2.encode();
+        assert_eq!(&bytes[12..14], &LOOP_PLAN_VERSION_ARCHIVE.to_le_bytes());
+        assert!(LoopPlan::decode(&bytes).unwrap().parts().verifier.is_none());
+        // A version 1 plan is still version 1.
+        let v1 = LoopPlan::new(parts()).unwrap().encode();
+        assert_eq!(&v1[12..14], &LOOP_PLAN_VERSION.to_le_bytes());
+        assert!(LoopPlan::decode(&v1).unwrap().parts().verifier.is_none());
+
+        let mut bad = parts();
+        bad.verifier = Some(FinishVerifier {
+            name: b"has space".to_vec(),
+        });
+        let e = message(LoopPlan::new(bad).unwrap_err());
+        assert!(e.contains("finish verifier"), "{e}");
+
+        // Relabelling a version 1 or 2 plan as version 3, or a version 3 plan
+        // as an older version, does not decode.
+        let v3 = plan.encode();
+        for (mut bytes, version) in [
+            (v1.clone(), 3u8),
+            (v2.encode(), 3u8),
+            (v3.clone(), 1u8),
+            (v3, 2u8),
+        ] {
+            bytes[12] = version;
+            assert!(LoopPlan::decode(&bytes).is_err(), "version {version}");
         }
     }
 
@@ -4088,7 +4246,15 @@ mod tests {
                 dispatch,
                 executor: d(5),
             }),
-            record(Disposition::Finished { summary: d(6) }),
+            record(Disposition::Finished {
+                summary: d(6),
+                pass: None,
+            }),
+            record(Disposition::Finished {
+                summary: d(6),
+                pass: Some(d(9)),
+            }),
+            record(Disposition::FinishRefused { findings: d(10) }),
         ];
         for why in [
             SchemaWhy::Missing,
@@ -4168,6 +4334,19 @@ mod tests {
     }
 
     fn all_entries() -> Vec<LoopEntryBody> {
+        // Every disposition, over two turns: one turn holds at most
+        // MAX_REPLY_CALLS records, and PH-2's two finish forms passed it
+        // (certifier, R15, PR #48).
+        let every = calls();
+        let cut = MAX_REPLY_CALLS.min(every.len());
+        let mut first_turn = turn();
+        first_turn.calls = every[..cut].to_vec();
+        let mut second_turn = turn();
+        second_turn.calls = every[cut..].to_vec();
+        assert!(
+            !second_turn.calls.is_empty(),
+            "the split is needed only past the limit"
+        );
         let mut out = vec![
             entry(EntryKind::Open {
                 plan: d(1),
@@ -4181,7 +4360,8 @@ mod tests {
                 dispatch: Dispatch::Process,
                 args: d(6),
             }),
-            entry(EntryKind::Turn(turn())),
+            entry(EntryKind::Turn(first_turn)),
+            entry(EntryKind::Turn(second_turn)),
             entry(EntryKind::Archive {
                 turn: 4,
                 index: 2,

@@ -379,6 +379,7 @@ pub fn parts() -> LoopPlanParts {
         result_clip_bytes: 4096,
         capabilities: CapabilitySet::empty(),
         archive: None,
+        verifier: None,
     }
 }
 

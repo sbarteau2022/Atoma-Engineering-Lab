@@ -365,4 +365,62 @@ RT_TEST(drafts_unsupported_on_that_sequence_only) {
     CHECK(same_floats(o.seqs[1].logits, alone.seqs[0].logits));
 }
 
+// Packet SV-2, ONE_MIND.md §8.4.9. Stride is 1 page, stated by this test.
+// Resuming from the deepest checkpoint equals the bytes a full replay wrote
+// at that page, and the bytes a full replay wrote after the page that follows.
+RT_TEST(resume_from_the_deepest_checkpoint_matches_a_full_replay) {
+    const uint32_t stride_pages = 1;
+    CHECK(stride_pages == 1);
+    const std::vector<uint32_t> tok(kPrompt.begin(), kPrompt.begin() + 12);
+    CHECK(tok.size() == 3 * kPageTokens);
+
+    Harness full(toy_model());
+    auto pages = full.pages.alloc(3);
+    auto snaps = full.snaps.alloc(3);
+    std::vector<std::vector<float>> at_page;
+    rt_snapshot_ref in{};
+    for (uint32_t p = 0; p < 3; ++p) {
+        const std::vector<uint32_t> slice(tok.begin() + p * kPageTokens, tok.begin() + (p + 1) * kPageTokens);
+        const ExecOutput o = run(full, build(full, {SeqIn{1, slice, p * kPageTokens, pages, in, snaps[p], {}, 0, {}}}));
+        CHECK(o.seqs[0].status == RT_OK);
+        at_page.push_back(snap_copy(full, snaps[p]));
+        in = snaps[p];
+    }
+
+    Harness part(toy_model());
+    auto pp = part.pages.alloc(3);
+    auto ps = part.snaps.alloc(8);
+    rt_snapshot_ref live{};
+    rt_snapshot_ref deepest{};
+    for (uint32_t p = 0; p < 2; ++p) {
+        const std::vector<uint32_t> slice(tok.begin() + p * kPageTokens, tok.begin() + (p + 1) * kPageTokens);
+        const rt_snapshot_ref out = ps[p];
+        const ExecOutput o = run(part, build(part, {SeqIn{1, slice, p * kPageTokens, pp, live, out, {}, 0, {}}}));
+        CHECK(o.seqs[0].status == RT_OK);
+        const rt_snapshot_ref fwd = ps[4 + p];
+        part.snaps.copy_forward(out, fwd, pp[p].index);
+        CHECK(same_floats(snap_copy(part, out), at_page[p]));
+        deepest = out;
+        live = fwd;
+    }
+    CHECK(same_floats(snap_copy(part, deepest), at_page[1]));
+    const std::vector<uint32_t> last(tok.begin() + 2 * kPageTokens, tok.end());
+    const ExecOutput resumed =
+        run(part, build(part, {SeqIn{1, last, 2 * kPageTokens, pp, deepest, ps[6], {}, 0, {}}}));
+    CHECK(resumed.seqs[0].status == RT_OK);
+    CHECK(same_floats(snap_copy(part, ps[6]), at_page[2]));
+    const uint64_t n = part.snaps.floats_per_snapshot();
+    std::vector<float> junk(n, 0.0f);
+    bool threw = false;
+    try {
+        part.snaps.write_floats(deepest, junk.data(), n);
+    } catch (const Failure& e) {
+        threw = true;
+        CHECK(e.status == RT_INVALID_ARGUMENT);
+        CHECK(std::string(e.what()).find("immutable checkpoint") != std::string::npos);
+    }
+    CHECK(threw);
+    CHECK(same_floats(snap_copy(part, deepest), at_page[1]));
+}
+
 RT_TEST_MAIN()

@@ -35,7 +35,7 @@ const USAGE: &str =
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
-                       [--max-running N] [--hash-weights]]
+                       [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800)
   --edge-threads  worker threads of the HTTP edge; auto (default) takes the
                   value AtomaIntelligence resolves for this machine (rule AI-T1)
@@ -388,6 +388,7 @@ fn parse_intel(
     let mut device_budget_bytes = None;
     let mut working_reserve_bytes = None;
     let mut max_running = None;
+    let mut checkpoint_stride = None;
     let mut hash_weights = false;
     let mut any = false;
     while let Some(a) = args.next() {
@@ -422,6 +423,16 @@ fn parse_intel(
                     _ => return Err(format!("--max-running {v}: need a count >= 1")),
                 });
             }
+            // Packet SV-2, ONE_MIND.md §8.4.9. Required by a recurrent model,
+            // never defaulted (certifier, R15: without the flag a recurrent
+            // model could not resolve at all).
+            "--checkpoint-stride" => {
+                let v = value("a page count")?;
+                checkpoint_stride = Some(match v.parse::<u32>() {
+                    Ok(n) if n >= 1 => n,
+                    _ => return Err(format!("--checkpoint-stride {v}: need a page count >= 1")),
+                });
+            }
             "--hash-weights" => {
                 hash_weights = true;
             }
@@ -440,6 +451,7 @@ fn parse_intel(
             device_budget_bytes,
             working_reserve_bytes,
             max_running,
+            checkpoint_stride,
             hash_weights,
         })),
     }
@@ -977,6 +989,7 @@ mod tests {
                 ingress: 5,
                 queue: ReferenceConfig::default().queue,
                 regulator: RegulatorChoice::Off,
+                checkpoint_stride: None,
             }
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -1030,6 +1043,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                checkpoint_stride: None,
                 hash_weights: false,
             })))
         );
@@ -1056,6 +1070,7 @@ mod tests {
                 device_budget_bytes: Some(5 << 30),
                 working_reserve_bytes: Some(512 << 20),
                 max_running: Some(2),
+                checkpoint_stride: None,
                 hash_weights: false,
             })))
         );
@@ -1073,7 +1088,18 @@ mod tests {
             }),
             Ok(Some(1000))
         );
+        assert_eq!(
+            parse(&["intel", "--model", "/m/q", "--checkpoint-stride", "256"]).map(|c| match c {
+                Command::Intel(Some(r)) => r.checkpoint_stride,
+                _ => None,
+            }),
+            Ok(Some(256))
+        );
         for (args, message) in [
+            (
+                &["intel", "--model", "/m", "--checkpoint-stride", "0"][..],
+                "--checkpoint-stride 0: need a page count >= 1",
+            ),
             (
                 &["intel", "--context", "4096"][..],
                 "intel: these flags describe a run of a model; name it with --model DIR",

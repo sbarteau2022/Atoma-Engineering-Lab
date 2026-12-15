@@ -1361,6 +1361,12 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // this implementation for this fixed script, and they pin the whole of the
 // encoding and of every decision in it. A change to either flips them; then
 // the change is deliberate and the pin is renewed with the reason in the commit.
+// Renewed for packet SV-2: the config encoding records `checkpoint_stride`
+// (tag 0x02 and the u32). This script is recurrent, and the fixture states
+// stride 1, so both heads moved. Previous input head
+// 125a54ba2d04548848cd179a9645577469633c118a5a3c1d78d06845986bd2bd,
+// previous decision head
+// 67ecdf557819ec2d4e7b284f0ebb7aa27d67f7b24183d243e5791d73fb93ea53.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
     let mut c = session(cfg(true, true));
@@ -1375,10 +1381,10 @@ fn golden_chain_heads_for_a_fixed_script() {
     run(&mut c, scripted_answers);
     assert_eq!(
         c.input_head().to_string(),
-        "125a54ba2d04548848cd179a9645577469633c118a5a3c1d78d06845986bd2bd"
+        "eaf329b677ff0802185276ae71566e54f52712af3228e0efca3e43925a5aaed9"
     );
     assert_eq!(
         c.decision_head().to_string(),
-        "67ecdf557819ec2d4e7b284f0ebb7aa27d67f7b24183d243e5791d73fb93ea53"
+        "06c178e8590495e2edab78ce27f23782e5e867949f37fba8193fad81fb5f267b"
     );
 }
