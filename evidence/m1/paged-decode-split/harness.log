@@ -1,0 +1,30 @@
+arch=applegpu_g13g warmup=5 rounds=30
+PARITY-OK ctx=4096 arm=A_paged blocks=64
+PARITY-OK ctx=4096 arm=A_ident blocks=64
+PARITY-OK ctx=4096 arm=C_contig blocks=64
+PARITY-OK ctx=4096 arm=C_tk1 blocks=64
+PARITY-NOT-ASKED ctx=4096 arm=L_null (16 cached tokens)
+PARITY-OK ctx=4096 arm=B_mlx blocks=64
+TIMED ctx=4096 arms=6 rounds=30
+PARITY-OK ctx=8192 arm=A_paged blocks=64
+PARITY-OK ctx=8192 arm=A_ident blocks=64
+PARITY-OK ctx=8192 arm=C_contig blocks=64
+PARITY-OK ctx=8192 arm=C_tk1 blocks=64
+PARITY-NOT-ASKED ctx=8192 arm=L_null (16 cached tokens)
+PARITY-OK ctx=8192 arm=B_mlx blocks=64
+TIMED ctx=8192 arms=6 rounds=30
+PARITY-OK ctx=16384 arm=A_paged blocks=64
+PARITY-OK ctx=16384 arm=A_ident blocks=64
+PARITY-OK ctx=16384 arm=C_contig blocks=64
+PARITY-OK ctx=16384 arm=C_tk1 blocks=64
+PARITY-NOT-ASKED ctx=16384 arm=L_null (16 cached tokens)
+PARITY-OK ctx=16384 arm=B_mlx blocks=64
+TIMED ctx=16384 arms=6 rounds=30
+PARITY-OK ctx=32768 arm=A_paged blocks=64
+PARITY-OK ctx=32768 arm=A_ident blocks=64
+PARITY-OK ctx=32768 arm=C_contig blocks=64
+PARITY-OK ctx=32768 arm=C_tk1 blocks=64
+PARITY-NOT-ASKED ctx=32768 arm=L_null (16 cached tokens)
+PARITY-OK ctx=32768 arm=B_mlx blocks=64
+TIMED ctx=32768 arms=6 rounds=30
+DONE

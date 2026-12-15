@@ -1,0 +1,22 @@
+# The shipped kProbeTensorOps source (native/rt/rt_accel_metal.mm at 1d984c9), unmodified, full compiler text:
+language 4.0 library=no
+program_source:14:8: error: no matching member function for call to 'run'
+    mm.run(tb.slice(0, 0), ta.slice(0, 0), acc);
+    ~~~^~~
+/System/Library/Frameworks/MetalPerformancePrimitives.framework/Headers/MPPTensorOpsMatMul2d.h:434:15: note: candidate function [with LeftOperandType = metal::tensor<device half, metal::extents<int, 18446744073709551615, 18446744073709551615>, metal::tensor_handle, metal::tensor_offset>, RightOperandType = metal::tensor<device half, metal::extents<int, 18446744073709551615, 18446744073709551615>, metal::tensor_handle, metal::tensor_offset>, DestinationOperandType = metal::cooperative_tensor<float, metal::extents<int, 18446744073709551615, 18446744073709551615>, mpp::tensor_ops::__mutmul2d_detail::__operand_layout<{16, 16, -1, false, false, false, 0}, mpp::tensor_ops::__mutmul2d_detail::__matmul2d_cooperative_operand_index::destination, metal::execution_simdgroups<4>, half, half, float, int>>, V = void, RunArgs = <>] not viable: expects an lvalue for 1st argument
+  INLINE void run(thread LeftOperandType &left, thread RightOperandType &right,
+              ^
+
+language 4.1 library=no
+program_source:14:8: error: no matching member function for call to 'run'
+    mm.run(tb.slice(0, 0), ta.slice(0, 0), acc);
+    ~~~^~~
+/System/Library/Frameworks/MetalPerformancePrimitives.framework/Headers/MPPTensorOpsMatMul2d.h:434:15: note: candidate function [with LeftOperandType = metal::tensor<device half, metal::extents<int, 18446744073709551615, 18446744073709551615>, metal::tensor_handle, metal::tensor_offset>, RightOperandType = metal::tensor<device half, metal::extents<int, 18446744073709551615, 18446744073709551615>, metal::tensor_handle, metal::tensor_offset>, DestinationOperandType = metal::cooperative_tensor<float, metal::extents<int, 18446744073709551615, 18446744073709551615>, mpp::tensor_ops::__mutmul2d_detail::__operand_layout<{16, 16, -1, false, false, false, 0}, mpp::tensor_ops::__mutmul2d_detail::__matmul2d_cooperative_operand_index::destination, metal::execution_simdgroups<4>, half, half, float, int>>, V = void, RunArgs = <>] not viable: expects an lvalue for 1st argument
+  INLINE void run(thread LeftOperandType &left, thread RightOperandType &right,
+              ^
+
+
+# The same source with one line changed in a scratch copy, the two slices named before the call:
+#   auto l = tb.slice(0, 0); auto r = ta.slice(0, 0); mm.run(l, r, acc);
+language 4.0 library=yes pipeline=yes 
+language 4.1 library=yes pipeline=yes 

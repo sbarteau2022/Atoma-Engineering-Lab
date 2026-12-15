@@ -1,0 +1,180 @@
+checkpoint Qwen3.5-0.8B-4bit  weights_digest b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+mlx 0.32.5 numpy 2.5.5  tensors 847  bytes 625124032
+
+weight codes: 751894528 codes of 4 bits; order 0 reproduces R-023 to the byte
+  order0                             stored   375947264  closed   347288864 ( 92.38%)  coded   347290010 ( 92.38%, saves  7.62%)
+  zero                               stored   375947264  closed   344693339 ( 91.69%)  coded   344694782 ( 91.69%, saves  8.31%)
+  prev                               stored   375947264  closed   347148057 ( 92.34%)  coded   347149786 ( 92.34%, saves  7.66%)
+  zero+prev                          stored   375947264  closed   344664500 ( 91.68%)  coded   344666894 ( 91.68%, saves  8.32%)
+  zero+spread                        stored   375947264  closed   344198270 ( 91.55%)  coded   344203344 ( 91.56%, saves  8.44%)
+
+float tensors by class, best coded model per stream
+  embed_tokens.biases                stored     7946240  closed     4158642 ( 52.33%)  coded     4160718 ( 52.36%, saves 47.64%)
+      exponent 0.740 bits by prev; sign+mantissa7 7.637 bits by given-exponent
+  embed_tokens.scales                stored     7946240  closed     4058699 ( 51.08%)  coded     4060646 ( 51.10%, saves 48.90%)
+      exponent 0.525 bits by prev; sign+mantissa7 7.651 bits by given-exponent
+  layers.N.input_layernorm.weight    stored       49152  closed       20747 ( 42.21%)  coded       21084 ( 42.90%, saves 57.10%)
+      exponent 0.270 bits by order0; sign+mantissa7 6.594 bits by order0
+  layers.N.linear_attn.A_log         stored        1152  closed         360 ( 31.24%)  coded         502 ( 43.58%, saves 56.42%)
+      exponent 3.611 bits by order0; sign+mantissa7 8.000 bits by raw; mantissa-mid8 1.167 bits by order0; mantissa-low8 1.167 bits by order0
+  layers.N.linear_attn.conv1d.weight stored      884736  closed      634890 ( 71.76%)  coded      637452 ( 72.05%, saves 27.95%)
+      exponent 3.545 bits by prev; sign+mantissa7 7.983 bits by order0
+  layers.N.linear_attn.dt_bias       stored         576  closed         376 ( 65.36%)  coded         436 ( 75.69%, saves 24.31%)
+      exponent 4.111 bits by order0; sign+mantissa7 8.000 bits by raw
+  layers.N.linear_attn.in_proj_a.biases stored        9216  closed        5423 ( 58.84%)  coded        5470 ( 59.35%, saves 40.65%)
+      exponent 1.497 bits by order0; sign+mantissa7 8.000 bits by raw
+  layers.N.linear_attn.in_proj_a.scales stored        9216  closed        5386 ( 58.44%)  coded        5436 ( 58.98%, saves 41.02%)
+      exponent 1.438 bits by order0; sign+mantissa7 8.000 bits by raw
+  layers.N.linear_attn.in_proj_b.biases stored        9216  closed        5436 ( 58.99%)  coded        5486 ( 59.53%, saves 40.47%)
+      exponent 1.524 bits by order0; sign+mantissa7 8.000 bits by raw
+  layers.N.linear_attn.in_proj_b.scales stored        9216  closed        5410 ( 58.70%)  coded        5458 ( 59.22%, saves 40.78%)
+      exponent 1.476 bits by order0; sign+mantissa7 8.000 bits by raw
+  layers.N.linear_attn.in_proj_qkv.biases stored     3538944  closed     1942588 ( 54.89%)  coded     1946314 ( 55.00%, saves 45.00%)
+      exponent 1.027 bits by prev; sign+mantissa7 7.772 bits by given-exponent
+  layers.N.linear_attn.in_proj_qkv.scales stored     3538944  closed     1924949 ( 54.39%)  coded     1928518 ( 54.49%, saves 45.51%)
+      exponent 0.991 bits by prev; sign+mantissa7 7.728 bits by given-exponent
+  layers.N.linear_attn.in_proj_z.biases stored     1179648  closed      652225 ( 55.29%)  coded      655672 ( 55.58%, saves 44.42%)
+      exponent 1.078 bits by prev; sign+mantissa7 7.815 bits by given-exponent
+  layers.N.linear_attn.in_proj_z.scales stored     1179648  closed      646201 ( 54.78%)  coded      649586 ( 55.07%, saves 44.93%)
+      exponent 1.035 bits by prev; sign+mantissa7 7.776 bits by given-exponent
+  layers.N.linear_attn.norm.weight   stored        4608  closed        1823 ( 39.56%)  coded        2242 ( 48.65%, saves 51.35%)
+      exponent 1.146 bits by order0; sign+mantissa7 6.639 bits by given-exponent
+  layers.N.linear_attn.out_proj.biases stored     1179648  closed      643147 ( 54.52%)  coded      646800 ( 54.83%, saves 45.17%)
+      exponent 1.179 bits by prev; sign+mantissa7 7.593 bits by given-exponent
+  layers.N.linear_attn.out_proj.scales stored     1179648  closed      635335 ( 53.86%)  coded      638850 ( 54.16%, saves 45.84%)
+      exponent 1.147 bits by prev; sign+mantissa7 7.518 bits by given-exponent
+  layers.N.mlp.down_proj.biases      stored     2752512  closed     1466231 ( 53.27%)  coded     1469770 ( 53.40%, saves 46.60%)
+      exponent 0.725 bits by prev; sign+mantissa7 7.818 bits by given-exponent
+  layers.N.mlp.down_proj.scales      stored     2752512  closed     1437670 ( 52.23%)  coded     1441060 ( 52.35%, saves 47.65%)
+      exponent 0.593 bits by prev; sign+mantissa7 7.784 bits by given-exponent
+  layers.N.mlp.gate_proj.biases      stored     2752512  closed     1517763 ( 55.14%)  coded     1521310 ( 55.27%, saves 44.73%)
+      exponent 1.026 bits by prev; sign+mantissa7 7.818 bits by given-exponent
+  layers.N.mlp.gate_proj.scales      stored     2752512  closed     1502775 ( 54.60%)  coded     1506130 ( 54.72%, saves 45.28%)
+      exponent 0.959 bits by prev; sign+mantissa7 7.796 bits by given-exponent
+  layers.N.mlp.up_proj.biases        stored     2752512  closed     1443081 ( 52.43%)  coded     1445998 ( 52.53%, saves 47.47%)
+      exponent 0.636 bits by prev; sign+mantissa7 7.769 bits by given-exponent
+  layers.N.mlp.up_proj.scales        stored     2752512  closed     1420651 ( 51.61%)  coded     1423442 ( 51.71%, saves 48.29%)
+      exponent 0.545 bits by prev; sign+mantissa7 7.729 bits by given-exponent
+  layers.N.post_attention_layernorm.weight stored       49152  closed       18860 ( 38.37%)  coded       19422 ( 39.51%, saves 60.49%)
+      exponent 0.374 bits by order0; sign+mantissa7 5.948 bits by given-exponent
+  layers.N.self_attn.k_norm.weight   stored        3072  closed        1270 ( 41.36%)  coded        1604 ( 52.21%, saves 47.79%)
+      exponent 0.552 bits by order0; sign+mantissa7 7.802 bits by order0
+  layers.N.self_attn.k_proj.biases   stored       98304  closed       56115 ( 57.08%)  coded       56440 ( 57.41%, saves 42.59%)
+      exponent 1.186 bits by prev; sign+mantissa7 8.000 bits by raw
+  layers.N.self_attn.k_proj.scales   stored       98304  closed       55582 ( 56.54%)  coded       55906 ( 56.87%, saves 43.13%)
+      exponent 1.099 bits by prev; sign+mantissa7 8.000 bits by raw
+  layers.N.self_attn.o_proj.biases   stored      393216  closed      218821 ( 55.65%)  coded      222294 ( 56.53%, saves 43.47%)
+      exponent 1.159 bits by prev; sign+mantissa7 7.886 bits by given-exponent
+  layers.N.self_attn.o_proj.scales   stored      393216  closed      215685 ( 54.85%)  coded      218922 ( 55.67%, saves 44.33%)
+      exponent 1.080 bits by prev; sign+mantissa7 7.828 bits by given-exponent
+  layers.N.self_attn.q_norm.weight   stored        3072  closed        1256 ( 40.87%)  coded        1580 ( 51.43%, saves 48.57%)
+      exponent 0.573 bits by order0; sign+mantissa7 7.656 bits by order0
+  layers.N.self_attn.q_proj.biases   stored      786432  closed      436481 ( 55.50%)  coded      439830 ( 55.93%, saves 44.07%)
+      exponent 1.110 bits by prev; sign+mantissa7 7.838 bits by given-exponent
+  layers.N.self_attn.q_proj.scales   stored      786432  closed      432097 ( 54.94%)  coded      435354 ( 55.36%, saves 44.64%)
+      exponent 1.040 bits by prev; sign+mantissa7 7.818 bits by given-exponent
+  layers.N.self_attn.v_proj.biases   stored       98304  closed       56738 ( 57.72%)  coded       57116 ( 58.10%, saves 41.90%)
+      exponent 1.296 bits by prev; sign+mantissa7 8.000 bits by raw
+  layers.N.self_attn.v_proj.scales   stored       98304  closed       56309 ( 57.28%)  coded       56648 ( 57.63%, saves 42.37%)
+      exponent 1.220 bits by prev; sign+mantissa7 8.000 bits by raw
+  norm.weight                        stored        2048  closed         813 ( 39.70%)  coded        1120 ( 54.69%, saves 45.31%)
+      exponent 1.125 bits by order0; sign+mantissa7 7.625 bits by order0
+  vision_tower.blocks.N.attn.proj.bias stored       18432  closed       12537 ( 68.02%)  coded       12612 ( 68.42%, saves 31.58%)
+      exponent 2.948 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.blocks.N.attn.proj.weight stored    14155776  closed     9329790 ( 65.91%)  coded     9342024 ( 65.99%, saves 34.01%)
+      exponent 2.622 bits by prev; sign+mantissa7 7.937 bits by given-exponent
+  vision_tower.blocks.N.attn.qkv.bias stored       55296  closed       38650 ( 69.90%)  coded       38734 ( 70.05%, saves 29.95%)
+      exponent 3.208 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.blocks.N.attn.qkv.weight stored    42467328  closed    28084382 ( 66.13%)  coded    28098466 ( 66.16%, saves 33.84%)
+      exponent 2.653 bits by prev; sign+mantissa7 7.933 bits by given-exponent
+  vision_tower.blocks.N.mlp.linear_fc1.bias stored       73728  closed       41203 ( 55.89%)  coded       41758 ( 56.64%, saves 43.36%)
+      exponent 1.937 bits by order0; sign+mantissa7 7.125 bits by order0
+  vision_tower.blocks.N.mlp.linear_fc1.weight stored    56623104  closed    37310797 ( 65.89%)  coded    37325370 ( 65.92%, saves 34.08%)
+      exponent 2.620 bits by prev; sign+mantissa7 7.927 bits by given-exponent
+  vision_tower.blocks.N.mlp.linear_fc2.bias stored       18432  closed       12586 ( 68.28%)  coded       12658 ( 68.67%, saves 31.33%)
+      exponent 2.988 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.blocks.N.mlp.linear_fc2.weight stored    56623104  closed    37406895 ( 66.06%)  coded    37421644 ( 66.09%, saves 33.91%)
+      exponent 2.644 bits by prev; sign+mantissa7 7.931 bits by given-exponent
+  vision_tower.blocks.N.norm1.bias   stored       18432  closed       12444 ( 67.51%)  coded       12516 ( 67.90%, saves 32.10%)
+      exponent 2.865 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.blocks.N.norm1.weight stored       18432  closed        9517 ( 51.63%)  coded        9954 ( 54.00%, saves 46.00%)
+      exponent 1.314 bits by order0; sign+mantissa7 7.326 bits by order0
+  vision_tower.blocks.N.norm2.bias   stored       18432  closed       12943 ( 70.22%)  coded       13020 ( 70.64%, saves 29.36%)
+      exponent 3.302 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.blocks.N.norm2.weight stored       18432  closed        9263 ( 50.26%)  coded       10670 ( 57.89%, saves 42.11%)
+      exponent 1.972 bits by prev; sign+mantissa7 7.290 bits by order0
+  vision_tower.merger.linear_fc1.bias stored        6144  closed        4120 ( 67.05%)  coded        4190 ( 68.20%, saves 31.80%)
+      exponent 2.911 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.merger.linear_fc1.weight stored    18874368  closed    12360014 ( 65.49%)  coded    12370746 ( 65.54%, saves 34.46%)
+      exponent 2.555 bits by order0; sign+mantissa7 7.932 bits by given-exponent
+  vision_tower.merger.linear_fc2.bias stored        2048  closed        1362 ( 66.48%)  coded        1426 ( 69.63%, saves 30.37%)
+      exponent 3.141 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.merger.linear_fc2.weight stored     6291456  closed     4118778 ( 65.47%)  coded     4128394 ( 65.62%, saves 34.38%)
+      exponent 2.555 bits by order0; sign+mantissa7 7.944 bits by given-exponent
+  vision_tower.merger.norm.bias      stored        1536  closed        1021 ( 66.49%)  coded        1086 ( 70.70%, saves 29.30%)
+      exponent 3.312 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.merger.norm.weight    stored        1536  closed         592 ( 38.56%)  coded         864 ( 56.25%, saves 43.75%)
+      exponent 1.042 bits by order0; sign+mantissa7 7.958 bits by order0
+  vision_tower.patch_embed.proj.bias stored        1536  closed        1033 ( 67.24%)  coded        1100 ( 71.61%, saves 28.39%)
+      exponent 3.458 bits by order0; sign+mantissa7 8.000 bits by raw
+  vision_tower.patch_embed.proj.weight stored     2359296  closed     1567327 ( 66.43%)  coded     1569410 ( 66.52%, saves 33.48%)
+      exponent 2.673 bits by prev; sign+mantissa7 7.970 bits by order0
+  vision_tower.pos_embed.weight      stored     3538944  closed     2382441 ( 67.32%)  coded     2384810 ( 67.39%, saves 32.61%)
+      exponent 2.813 bits by prev; sign+mantissa7 7.969 bits by order0
+
+checkpoint parts (they add up to its 625124032 tensor bytes)
+  weight codes                       stored   375947264  closed   344198270 ( 91.55%)  coded   344203344 ( 91.56%, saves  8.44%)
+  group scales and biases            stored    46993408  closed    24999441 ( 53.20%)  coded    25059174 ( 53.32%, saves 46.68%)
+  norms, conv, other floats          stored      997568  closed      680396 ( 68.21%)  coded      685442 ( 68.71%, saves 31.29%)
+  vision tower (not read by a text step) stored   201185792  closed   132717694 ( 65.97%)  coded   132801452 ( 66.01%, saves 33.99%)
+
+K/V pages and recurrent state from runs of this repository's MLX executor
+  p1-1024 K                          stored     6684672  closed     4375895 ( 65.46%)  coded     4387348 ( 65.63%, saves 34.37%)
+      exponent 2.541 bits by prev; sign+mantissa7 7.960 bits by given-exponent
+  p1-1024 V                          stored     6684672  closed     4392610 ( 65.71%)  coded     4404870 ( 65.90%, saves 34.10%)
+      exponent 2.578 bits by prev; sign+mantissa7 7.966 bits by given-exponent
+  p1-1024 recurrent state            stored    20201472  closed    16966396 ( 83.99%)  coded    16971488 ( 84.01%, saves 15.99%)
+      exponent 3.305 bits by prev; sign+mantissa7 7.972 bits by order0; mantissa-mid8 7.804 bits by order0; mantissa-low8 7.804 bits by order0
+  text-8192 K                        stored    50331648  closed    32910694 ( 65.39%)  coded    32925580 ( 65.42%, saves 34.58%)
+      exponent 2.527 bits by prev; sign+mantissa7 7.940 bits by given-exponent
+  text-8192 V                        stored    50331648  closed    32759749 ( 65.09%)  coded    32965420 ( 65.50%, saves 34.50%)
+      exponent 2.534 bits by per-channel; sign+mantissa7 7.946 bits by given-exponent
+  text-8192 recurrent state          stored    20201472  closed    16973222 ( 84.02%)  coded    16978310 ( 84.04%, saves 15.96%)
+      exponent 3.316 bits by prev; sign+mantissa7 7.972 bits by order0; mantissa-mid8 7.803 bits by order0; mantissa-low8 7.804 bits by order0
+  text-32768 K                       stored   201326592  closed   127892678 ( 63.52%)  coded   129591080 ( 64.37%, saves 35.63%)
+      exponent 2.506 bits by per-channel; sign+mantissa7 7.793 bits by per-channel
+  text-32768 V                       stored   201326592  closed   129376285 ( 64.26%)  coded   131208912 ( 65.17%, saves 34.83%)
+      exponent 2.491 bits by per-channel; sign+mantissa7 7.937 bits by per-channel
+  text-32768 recurrent state         stored    20201472  closed    16984366 ( 84.07%)  coded    16989530 ( 84.10%, saves 15.90%)
+      exponent 3.333 bits by prev; sign+mantissa7 7.972 bits by order0; mantissa-mid8 7.803 bits by order0; mantissa-low8 7.804 bits by order0
+
+bytes a decode step reads, by part; saving as a share of all bytes the step reads
+  context 1024: 456722624 bytes read (K/V ratio from the 1088-token run)
+    weight codes                   375947264 (82.31% of step)  coded   344203344  saves  8.44% of itself,  6.95% of the step
+    group scales and biases         46993408 (10.29% of step)  coded    25059174  saves 46.68% of itself,  4.80% of the step
+    norms, conv, other floats         997568 ( 0.22% of step)  coded      685442  saves 31.29% of itself,  0.07% of the step
+    K/V pages                       12582912 ( 2.76% of step)  coded     8275029  saves 34.24% of itself,  0.94% of the step
+    recurrent state                 20201472 ( 4.42% of step)  coded    16989530  saves 15.90% of itself,  0.70% of the step
+    all parts together               floor   395212519  saves 13.47% of the step
+  context 8192: 544803008 bytes read (K/V ratio from the 8192-token run)
+    weight codes                   375947264 (69.01% of step)  coded   344203344  saves  8.44% of itself,  5.83% of the step
+    group scales and biases         46993408 ( 8.63% of step)  coded    25059174  saves 46.68% of itself,  4.03% of the step
+    norms, conv, other floats         997568 ( 0.18% of step)  coded      685442  saves 31.29% of itself,  0.06% of the step
+    K/V pages                      100663296 (18.48% of step)  coded    65891000  saves 34.54% of itself,  6.38% of the step
+    recurrent state                 20201472 ( 3.71% of step)  coded    16989530  saves 15.90% of itself,  0.59% of the step
+    all parts together               floor   452828490  saves 16.88% of the step
+  context 32768: 846792896 bytes read (K/V ratio from the 32768-token run)
+    weight codes                   375947264 (44.40% of step)  coded   344203344  saves  8.44% of itself,  3.75% of the step
+    group scales and biases         46993408 ( 5.55% of step)  coded    25059174  saves 46.68% of itself,  2.59% of the step
+    norms, conv, other floats         997568 ( 0.12% of step)  coded      685442  saves 31.29% of itself,  0.04% of the step
+    K/V pages                      402653184 (47.55% of step)  coded   260799992  saves 35.23% of itself, 16.75% of the step
+    recurrent state                 20201472 ( 2.39% of step)  coded    16989530  saves 15.90% of itself,  0.38% of the step
+    all parts together               floor   647737482  saves 23.51% of the step
+
+rule (K-10): a coded kernel only for a part that saves at least 15% of the bytes read per step
+largest saving at these contexts: K/V pages at context 32768, 16.75% of the step: AT OR ABOVE 15%
+K/V pages reach 15% of the step from context 26801 (with the ratio of the 32768-token run); weight codes save
+at most 7.15% of a step at any context (their share of a step with no K/V at all)
+parts that save at least 15% of their own bytes: K/V pages, group scales and biases, norms, conv, other floats, recurrent state
+bytes per accepted token: the step bytes above for plain decode (one token a step). No acceptance
+rate has been measured on this system, so no figure is given for a drafted step.
