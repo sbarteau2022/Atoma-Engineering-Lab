@@ -6,7 +6,9 @@ The logits here are constructed test inputs for the judge. They are not model ou
 figure from this file is a result.
 """
 import hashlib
+import contextlib
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
@@ -85,6 +87,7 @@ class Data:
             self.x[name] = (r.astype(np.float64) - 0.012 * sign).astype(np.float32)
         self.b = None
         self.joint = None
+        self.joint_b = None
 
     def id_at(self, name, row, rank):
         return int(self.ids[name][row][rank])
@@ -128,7 +131,8 @@ def write_all(g, d, root, edit_reference=None, fed_override=None, cases_text=Non
 
     joint = d.joint if d.joint is not None else d.x
     a_path = ours(os.path.join(root, "a"), d.x, joint)
-    ours(os.path.join(root, "b"), d.b if d.b is not None else d.x, joint)
+    joint_b = d.joint_b if d.joint_b is not None else joint
+    ours(os.path.join(root, "b"), d.b if d.b is not None else d.x, joint_b)
 
     # The reference side, by the same calls reference.py mlx2 makes.
     head = [
@@ -163,6 +167,16 @@ def write_all(g, d, root, edit_reference=None, fed_override=None, cases_text=Non
 
 def run(g, d, after=None, **kw):
     """(exit status, failing gates, server width) of one judgement."""
+    code, lines = judged(g, d, after, **kw)
+    if code == 2:
+        return (2, (), "")
+    failing = tuple(l.split(":")[0] for l in lines if l.startswith("gate") and ": FAIL" in l)
+    width = [l for l in lines if l.startswith("server_width")][0]
+    return (code, failing, width)
+
+
+def judged(g, d, after=None, **kw):
+    """(exit status, the lines of the judgement) of one judgement."""
     with tempfile.TemporaryDirectory() as root:
         cases_path, ref_txt = write_all(g, d, root, **kw)
         if after:
@@ -172,12 +186,41 @@ def run(g, d, after=None, **kw):
             "pr_mlx2", "judge", cases_path, ref_txt, os.path.join(root, "ref"),
             os.path.join(root, "a"), os.path.join(root, "b"), LABEL, report,
         ])
-        if code == 2:
-            return (2, (), "")
-        lines = get(report).splitlines()
-        failing = tuple(l.split(":")[0] for l in lines if l.startswith("gate") and ": FAIL" in l)
-        width = [l for l in lines if l.startswith("server_width")][0]
-        return (code, failing, width)
+        return (code, [] if code == 2 else get(report).splitlines())
+
+
+def judgement_file(g, label, result="PASS", digest=None, judge="j" * 64, commit="cd"):
+    """The text of a judgement as the verdict reads it (no positions: the verdict skips them)."""
+    return (
+        "PR-MLX-2 judgement\ncheckpoint_label %s\nweights_digest %s\nsetting gather-sdpa\n"
+        "commit %s\njudge_sha256 %s\ncases_sha256 aa\ncheckpoint_result %s\n"
+        % (label, digest if digest is not None else g.WEIGHTS_DIGEST[label], commit, judge, result)
+    )
+
+
+REFUSED_DIGEST = "is of weights digest"
+REFUSED_JUDGE = "were made by different versions of the judge"
+REFUSED_NO_JUDGE = "states no judge_sha256"
+REFUSALS = (REFUSED_DIGEST, REFUSED_JUDGE, REFUSED_NO_JUDGE)
+
+
+def verdict_of(g, texts):
+    """(exit status, the name of the refusal it printed, or all it printed) of a verdict over
+    judgements of these texts."""
+    with tempfile.TemporaryDirectory() as root:
+        paths = []
+        for i, text in enumerate(texts):
+            p = os.path.join(root, "j%d.txt" % i)
+            put(p, text)
+            paths.append(p)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            try:
+                code = g.main(["pr_mlx2", "verdict"] + paths)
+            except Exception as e:  # a planted fault may make the verdict fall over; that is an outcome
+                return 99, "crashed: " + type(e).__name__
+        said = err.getvalue()
+        return code, next((k for k in REFUSALS if k in said), said)
 
 
 def scenarios(g):
@@ -337,9 +380,9 @@ def scenarios(g):
         g, Data(g), after=edit_b("vocab %d" % V, "vocab %d" % (V + 1))
     )
 
-    def flip(kind, case):
+    def flip(kind, case, side="a"):
         def after(root):
-            p = os.path.join(root, "a", "%s-%s.%s.f32" % (LABEL, case, kind))
+            p = os.path.join(root, side, "%s-%s.%s.f32" % (LABEL, case, kind))
             raw = bytearray(get(p, "rb"))
             raw[100] ^= 1
             put(p, bytes(raw))
@@ -387,6 +430,38 @@ def scenarios(g):
     out["second run fed another id"] = run(
         g, d, after=edit_b("fed32 %d " % was, "fed32 %d " % ((was + 1) % V))
     )
+    # I-2 (c): gate 7 reads both runs. Run B's joint rows differ from B's own solo rows while
+    # A's equal A's, and B's solo rows are A's, so gate 5 holds and only gate 7 can tell.
+    d = Data(g)
+    d.joint_b = {k: v.copy() for k, v in d.x.items()}
+    d.joint_b["p1-64"][5][0] += np.float32(1.0)
+    out["joint of run B differs from its solo"] = run(g, d)
+    out["refused: joint logits of run B changed after the run"] = run(
+        g, Data(g), after=flip("JOINT", "chat-b02", "b")
+    )
+
+    # I-2 (b): the judgement states the sha256 of the judge's own file.
+    _, lines = judged(g, Data(g))
+    out["the judgement states the judge's own hash"] = (
+        0, (), "judge_sha256 " + sha(get(SOURCE, "rb")) in lines
+    )
+
+    # I-2 (a) and (b) in the verdict, over judgements written by hand.
+    def verdicts(**kw):
+        return verdict_of(g, [judgement_file(g, "8bit", **kw), judgement_file(g, "4bit")])
+
+    out["verdict: both checkpoints bound, one judge"] = verdict_of(
+        g, [judgement_file(g, "8bit"), judgement_file(g, "4bit")]
+    )
+    out["verdict refused: 8bit judged on an unknown weights digest"] = verdicts(digest="ee" * 32)
+    out["verdict refused: 8bit judged on the 4bit weights digest"] = verdicts(digest=g.WEIGHTS_DIGEST["4bit"])
+    out["verdict refused: a judgement states no weights digest"] = verdict_of(
+        g, [judgement_file(g, "8bit").replace("weights_digest", "weights_note", 1), judgement_file(g, "4bit")]
+    )
+    out["verdict refused: judgements by different judges"] = verdicts(judge="k" * 64)
+    out["verdict refused: a judgement states no judge hash"] = verdict_of(
+        g, [judgement_file(g, "8bit").replace("judge_sha256", "judge_note", 1), judgement_file(g, "4bit")]
+    )
     return out
 
 
@@ -424,6 +499,15 @@ EXPECTED = {
     "refused: the reference text states another e_mean than its logits give": (2, (), ""),
     "refused: half-precision logits changed after the reference": (2, (), ""),
     "refused: the float32 pass did not return float32": (2, (), ""),
+    "joint of run B differs from its solo": (0, (), "server_width 1"),
+    "refused: joint logits of run B changed after the run": (2, (), ""),
+    "the judgement states the judge's own hash": (0, (), True),
+    "verdict: both checkpoints bound, one judge": (0, ""),
+    "verdict refused: 8bit judged on an unknown weights digest": (2, REFUSED_DIGEST),
+    "verdict refused: 8bit judged on the 4bit weights digest": (2, REFUSED_DIGEST),
+    "verdict refused: a judgement states no weights digest": (2, REFUSED_DIGEST),
+    "verdict refused: judgements by different judges": (2, REFUSED_JUDGE),
+    "verdict refused: a judgement states no judge hash": (2, REFUSED_NO_JUDGE),
 }
 
 # (what the fault is, text in the source, text that replaces it)
@@ -444,7 +528,7 @@ FAULTS = [
      '"head": [int(i) for i in ordered[:8]]'),
     ("greedy check removed", "if not float(x[t]) == float(np.max(x)):", "if False:"),
     ("near tie has one candidate", "if r64[first] - r64[int(i)] <= m]", "if r64[first] - r64[int(i)] <= 0.0]"),
-    ("joint always equal", 'if a["joint"][name] != a["sha"][name]:', "if False:"),
+    ("joint always equal", 'if run["joint"][name] != run["sha"][name]:', "if False:"),
     ("the tenth is always required", "if r64[int(i)] - eleventh > m]", "if r64[int(i)] - eleventh > -1.0]"),
     ("float32 file not checked", 'if sha256_file(r_path) != rcases[name]["R32_sha256"]:', "if False:"),
     ("non-finite logits accepted", "if not np.isfinite(x).all():", "if False:"),
@@ -462,7 +546,7 @@ FAULTS = [
     ("logits of ours not checked against the run's record", "        if got != shas[name]:\n", "        if False:\n"),
     ("second run's ids not compared", 'a["fed"][n] == b["fed"][n] and ', ""),
     ("joint logits not checked against the run's record",
-     '        if sha256_file(j_path) != a["joint"][name]:\n', "        if False:\n"),
+     '            if sha256_file(j_path) != run["joint"][name]:\n', "            if False:\n"),
     ("one decided position too few passes", "g6 = 2 * decided >= total", "g6 = 2 * (decided + 1) >= total"),
     ("mean taken over the 64 only", "    mean = mean_abs(x, r)\n", "    mean = mean_abs(x[head], r[head])\n"),
     ("highest id among equal largest at the last row", "return int(np.argmax(x.astype(np.float64)))",
@@ -473,6 +557,14 @@ FAULTS = [
     ("bounds not recomputed from the reference's logits", "                if q[key] != bounds[key]:", "                if False:"),
     ("half-precision files not checked", 'if sha256_file(h_path) != rcases[name].get(arm + "_sha256"):', "if False:"),
     ("a float32 pass of any type accepted", 'if rhead.get("R32_output_dtype") != R32_DTYPE:', "if False:"),
+    # The faults of I-2 (ONE_MIND.md row I-2), one per item and one more for the hash's source.
+    ("labels not bound to their weights digests",
+     'if f.get("weights_digest") != WEIGHTS_DIGEST[f["checkpoint_label"]]:', "if False:"),
+    ("the judge's own hash not compared across the two judgements",
+     'if len({f["judge_sha256"] for _, f in rows}) != 1:', "if False:"),
+    ("gate 7 reads run A only", "for run, directory in ((a, dir_a), (b, dir_b)):",
+     "for run, directory in ((a, dir_a),):"),
+    ("the judgement does not state the judge's hash", '        "judge_sha256 " + sha256_file(__file__),\n', ""),
 ]
 
 
@@ -501,15 +593,19 @@ class Judge(unittest.TestCase):
             put(ref, "case one\nids 1 5\n")
             self.assertEqual(g.main(["pr_mlx2", "cases", ref, ids, os.path.join(root, "c.txt")]), 2)
 
+    def test_the_table_of_weights_digests_is_the_evidence(self):
+        g = load()
+        top = os.path.dirname(os.path.dirname(HERE))
+        for label, want in g.WEIGHTS_DIGEST.items():
+            text = get(os.path.join(top, "evidence", "weights", "m1", "%s-stdout.txt" % label))
+            self.assertEqual(text.count("weights_digest=" + want + " "), 1, label)
+
     def test_a_verdict_needs_both_checkpoints_of_one_run(self):
         g = load()
         with tempfile.TemporaryDirectory() as root:
             def report(label, result, commit="cd"):
                 p = os.path.join(root, "%s-%s.txt" % (label, commit))
-                put(p, 
-                    "PR-MLX-2 judgement\ncheckpoint_label %s\nsetting gather-sdpa\ncommit %s\n"
-                    "cases_sha256 aa\ncheckpoint_result %s\n" % (label, commit, result)
-                )
+                put(p, judgement_file(g, label, result, commit=commit))
                 return p
             both = [report("8bit", "PASS"), report("4bit", "PASS")]
             self.assertEqual(g.main(["pr_mlx2", "verdict"] + both), 0)
