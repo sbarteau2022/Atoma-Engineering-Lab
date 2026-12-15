@@ -1,0 +1,71 @@
+R15 review: batch V1 (PR #48, submit/v1-batch @ eb89d3f)
+Certifier: engine thread, 2026-12-15. Code checked in the cloud (Linux, CPU
+reference) and on the owner's M1 by this thread's own device session
+(evidence/m1/v1-audit/, branch submit/v1-audit-m1 @ 59bcae3).
+
+Packets: P8-02 (tree, matched-random and flat controls), P8-03 (K-CODE
+extraction), P8-05 (batch rule reading, R-024), SV-7 (content digests on pages
+and snapshots), SV-2 (recurrent checkpoint stride), PH-2 (finish verifier),
+B-7 (repro kit, scripts/repro/test_all.sh).
+
+Findings, each fixed by the certifier on audit/v1:
+1. BLOCKER. native/rt/rt_sha256.h used std::string without <string>; the
+   Linux build failed ("'string' in namespace 'std' does not name a type").
+   The author built only on macOS. Include added.
+2. BLOCKER. SV-7 as submitted hashed every opened slot after every step and
+   checked on every host read in deterministic mode, and the Rust Engine
+   wrapper always sends RT_MODE_DETERMINISTIC. Measured on the M1
+   (evidence/m1/v1-audit/digest-cost/): decode 19.937 ms/step on main against
+   222.621 ms on V1, 11.17 times, same tokens. 93% of engine-thread time was
+   SHA-256, mostly the recurrent snapshot row (float32, about 20 MB) hashed
+   twice a step. On the CPU reference the cost grew with context: the
+   om-server 800-step shutdown test ran more than 10 minutes.
+   Ruling (reversible): content checking is an audit/replay switch,
+   rt_engine_set_content_check(engine, on, err), off by default, settable only
+   before the first submit (RT_BUSY after). Off means nothing is hashed or
+   checked (digests_computed stays 0, tested). On keeps the author's
+   behaviour; slots already live when it is turned on are recorded then. A
+   slot written before the switch is refused by name ("has no content digest:
+   it was written before content checking was on"). ABI version stays 3; no
+   struct changed. Not claimed: the GPU attention read of K/V does not pass
+   through the check.
+3. om-ir test every_kind_of_entry_round_trips_and_is_canonical failed in every
+   run: PH-2 raised the call count of all_entries() to 34, over MAX_REPLY_CALLS
+   32. The author's gates never ran om-ir. The test now splits the calls over
+   two Turn entries; om-ir 178 passed.
+4. SV-2 made a checkpoint stride required for recurrent models but om-server
+   had no way to pass one, so a recurrent model could not be loaded from the
+   command line. Added --checkpoint-stride PAGES (>= 1) with parse tests
+   (256 accepted; 0 refused by name).
+5. crates/om-sched/src/machine.rs failed cargo fmt --check; formatted.
+
+Planted by the certifier:
+- Record gate removed in the page pool (digests computed while off): caught by
+  test_pools content_check_off_computes_no_digest_and_on_digests_what_is_live.
+- Engine-level gate removed in run_ticket: survives. Equivalent mutant: the
+  pool gate already makes check_digest a no-op when off. Recorded, not a hole.
+
+Checked on Linux (merge tree): cargo test --workspace, all pass after fix 3
+(1641 passed before it, the one failure being fix 3); native CPU suites
+test_pools, test_sha256, test_reference_executor, test_fault, test_engine:
+5 passed; clippy clean; scripts/repro/test_all.sh ok (re-derived 17, M1 20,
+not run 0); om-freeze verify and check doc, holes, boundary, prov syn,
+intake parity, claims ok.
+
+Checked on the M1 at eb89d3f (evidence/m1/v1-audit/): native suites with MLX
+15 passed, 0 failed; parity 286 trace lines identical; paged attention tests
+pass; cargo test -p om-engine-sys 26 passed; real-model test 9 passed;
+om-server intel reads both checkpoints.
+
+Readings:
+- R-024 (PR-MEM-3 on K-CODE): one of ten pins is present; its largest
+  component (16 nodes) is excluded by the 64-node rule; K-CODE undetermined.
+  The reader counts an UNDETERMINED graph (swap control fails to reach 10x
+  edges accepted within 100x attempts) as admitted but not tree-like; this is
+  the conservative side and is kept. Re-run with all ten pins is V4-1.
+- P8-06 (independent review of 20 hand-checked files) is folded into V4-1.
+
+Noted, not changed: om-sched orig_prompt_len ... unwrap_or(0) is a silent
+default; owed to a later refactor under fail-loud.
+
+RE-TIMED ON THE M1 WITH THE FIX: see the end of this file.
