@@ -1,0 +1,266 @@
+IR-C-HARF-01  Frontier agent harnesses: reverse-engineering audit, comparison, predicted next moves
+====================================================================================================
+Asked by the owner, 2026-12-15: "we first do a reverse engineering audit of the open source harnesses
+that I give you and any that you want to add. Then we hold them against each other and study the
+implementation and engineering patterns and predict the next 3-5 engineering moves after pulling a
+harness research preprint deepdive."
+
+NOTHING HERE IS CARRIED. Every harness below is read only, as a reference for the Atoma long-horizon
+harness (om-harness, ONE_MIND 3.6) and as roster candidates for PR-HAR-1 (ONE_MIND 7.3). No file was
+copied. No harness was run: every statement about behaviour is READ from source or docs at the pin,
+or EXTERNAL (a vendor page or paper; the papers have metadata blocks in FRONTIER.md C-HAR.1,
+LIT-C-HAR-23 to 34). R15 is owed.
+
+LABELS  READ = seen in the source at the pin.  EXTERNAL = a claim by others, not reproduced.
+        INFERRED = my reading of READ facts.  PREDICTION = section 4, a forecast, not a finding.
+
+====================================================================================================
+1. ROSTER AND PINS (shallow clones, `git rev-parse --short=12 HEAD`, all 2026-12-15)
+====================================================================================================
+  owner's picks
+  H1  Harness^2        google-research/harness2            686881751887  Apache-2.0  Python
+  H2  DeepSeek harness deepseek-ai/deepseek-harness        5cbf6b8d6140  MIT         TypeScript
+  H3  NOOA             NVIDIA-NeMo/labs-OO-Agents          0489a5d74964  Apache-2.0  Python
+  H4  Hermes self-evo  NousResearch/hermes-agent-self-evolution 4a90adb35963 MIT     Python
+  H5  OpenClaw         openclaw/openclaw                   28093c2ab782  MIT         TypeScript
+  H6  SWE-agent        SWE-agent/SWE-agent                 3ea751c087f3  MIT         Python
+      mini-swe-agent   SWE-agent/mini-swe-agent            04d809ceab9d  MIT         Python
+  H7  Deep Agents      langchain-ai/deepagents             968920ac048c  MIT         Python
+  H8  Factory Droid 1.0  CLOSED SOURCE. Factory-AI/factory @ ddd7d36e2577 is docs only. Read through two
+      secondary articles (MarkTechPost 2026-10-31, AlphaSignal 2026-10-29) quoting Factory's own
+      numbers; the primary post factory.com/news/frontier-harness was not read. All H8 lines EXTERNAL.
+  H9  harness-rsi      LucasXinYu/harness-rsi              4692e51caf49  survey + dataset (CC BY 4.0
+      annotations); not a harness. Read as the preprint survey that anchors section 3.
+  H10 ECC              affaan-m/everything-claude-code     98f77d1ca4f7  MIT (= affaan-m/ECC)
+  H11 October          october-dev/october-harness         04d399690e52  MIT, fork of earendil-works/pi
+  my additions (the three most-used open coding harnesses missing from the list)
+  H12 Codex CLI        openai/codex                        14fbbc517aa2  Apache-2.0  Rust
+  H13 goose            block/goose                         0bef1e406f81  Apache-2.0  Rust
+  H14 OpenHands        All-Hands-AI/OpenHands              484c5984b6c5  (now "Agent Canvas", a UI over
+                       many ACP agents); loop in OpenHands/software-agent-sdk @ 9df2299e7174, MIT, Python
+
+====================================================================================================
+2. PER HARNESS: WHAT IT IS, AND THE ONE IDEA WORTH STUDYING (READ unless marked)
+====================================================================================================
+H1 Harness^2. A meta-harness: optimizes the harness, never the model, around an external executor
+   (OpenCode or Codex CLI, substrate/). Eight editable parts (system prompt, guardrails, memory, tool
+   guidance, subagents, skills, scripts, plugins). Task-level recursion Propose-Probe-Compose with no
+   ground truth (composer merges from behavioural contrasts); harnessing-level recursion writes the
+   adopted harness and EXPERIENCE.md into a per-domain library carried whole, never summarized
+   (core/library.py). Rollout and session budgets are an assertion (core/ledger.py BudgetError).
+   IDEA: the budget identity is enforced in code, so two arms cannot silently spend differently.
+H2 DeepSeek harness (Cordis). Everything is a plugin, including model adapter, tool registry,
+   session log and the loop; registrations are reversible effects undone on unload. The session log
+   is append-only and the only source of model context: "Model-visible means logged. Every model
+   request must be reconstructable from the log." Compaction is logged with a lock (start, summary
+   with shadowed range and seqs, end); a crash mid-compaction leaves a detectable orphan lock.
+   Persistence format is versioned with dated schema changes (session format v4). Landlock sandbox.
+   IDEA: model request = pure function of the log. This is our receipt rule stated by a frontier lab.
+H3 NOOA. An agent is a Python object: fields state, methods actions, docstrings prompts, type
+   annotations contracts; a method whose body is `...` becomes an LLM loop. Code as action with `self`
+   in scope, live objects by reference. One snapshot model for every truncation: each node says
+   complete or why it was cut, head and tail kept, the rest in a bounded overflow file (0600,
+   O_NOFOLLOW, "a gone path says so"). Assistant-turn replay is kept stable for cache reuse and
+   refused across model or provider.
+   IDEA: every cut is explicit and recoverable; nothing is silently dropped.
+H4 Hermes self-evolution. DSPy + GEPA evolve text artifacts (skills, tool descriptions, prompts) by
+   API calls only. A proposal deploys only if the hold-out gain is positive AND significant (paired
+   permutation test, p<0.05), one vote per conversation, repeated tasks rejected, heuristic-metric
+   runs cannot --apply, proxy gains exit with their own code. 33 verification modules (judge repeats,
+   ratchet, environment parity, economics). Its own replication reports a null (11 -> 11).
+   IDEA: a significance gate on deployment, with the metric-gaming control written as an exit code.
+H5 OpenClaw. A personal-assistant runtime over 20+ chat channels whose agent harness is pluggable
+   (built-in `openclaw`, legacy `pi`; plugin `codex` via codex-app-server), selected per model and
+   provider. Gateway speaks a typed RPC protocol, so clients embed the agent over RPC or the TS SDK.
+   Tool-call repair package for malformed provider calls; model failover. Memory "dreaming" (light,
+   deep, REM consolidation, on by default) with per-session provenance so `memory forget` deletes
+   what one session produced.
+   IDEA: memory provenance by session, so a write can be undone.
+H6 SWE-agent / mini-swe-agent. SWE-agent introduced the agent-computer interface (tool bundles as
+   directories, history processors, reviewer for retry-and-choose). mini-swe-agent is the stateless
+   bash loop: DefaultAgent is 190 lines; each step runs ONE bash action in a fresh subprocess, no
+   tool-calling API; limits on steps, cost, wall time and 3 consecutive format errors; trajectory
+   saved after every step; completion is a sentinel line plus exit code 0.
+   IDEA: the floor. A harness must beat this on the same model or it adds nothing.
+H7 Deep Agents. A middleware stack on LangGraph (~15.9k lines): filesystem, summarization, sync and
+   async subagents, skills, rubric self-grading, memory, permissions, patch_tool_calls, prompt
+   caching, tool disclosure, eviction, blob offload. Tool output and media go to a pluggable backend;
+   media content-addressed at blobs/<sha256> and rehydrated per request. Summarization at 0.85 of the
+   window, keep 0.10, after a cheaper argument-truncation pass; token counts are approximate.
+   IDEA: content-addressed offload with rehydration.
+H8 Droid 1.0 (EXTERNAL). "Script mode" on by default: the model writes JavaScript run in a sandbox
+   with no file, network or system access of its own; only exposed tool functions, under the
+   existing permissions; only printed output returns to context. Loop guard: 3 turns without visible
+   output stop; 3 identical calls nudge, 6 halt. Compaction summary 16k tokens (was 8k). Lazily
+   loaded tools appended at the END of the request so the cached prefix survives (98% of input read
+   from cache, their figure); 2 tools defined up front (was 11). "Agent Factory": an analysis agent
+   proposes harness changes with a stated hypothesis, a controlled experiment runs on every affected
+   model family, an engineer merges. Terminal-Bench 4, Factory-run, 3 trials: Opus 5.5 Droid 65.2 vs
+   Claude Code 57.6; GPT-6.1 Sol Droid 57.6 vs Codex 54.0. Not replicated. The "51x" headline is a
+   counterfactual input-token estimate on one task; production-wide script mode saves 15% on one
+   model, mostly from the 12.5% of scripts with six or more tool calls.
+   IDEA: cross-model acceptance: a change that helps one model may not raise another's cost.
+H9 harness-rsi (survey, 93 pages, working revision 2026-11-14, not peer reviewed). Five levels: L1
+   manual, L2 assisted, L3 programmatic (Meta-Harness), L4 bounded RSI (SICA, DGM, Hyperagents), L5
+   none established. Findings it collects: useful edits repair the model-environment interface; added
+   tools and checks often fail to help; a warm start is not a faster learner; a bounded periodic-note
+   baseline matches heavier methods ("RSI tax"); harnesses swapped across executors do worse than
+   each executor's own; continual evolution shows backward losses.
+H10 ECC. Not a loop: a configuration layer (72 agents, 328 skills, 99 commands, hooks, rules) installed
+   onto other harnesses. continuous-learning-v2 mints atomic "instincts" with confidence scores from
+   observed sessions, scopes them per project (repo hash) and promotes to global when seen in two or
+   more projects. ecc2 (Rust, alpha): SQLite session store as cross-process source of truth.
+   IDEA: knowledge minted as small scored units, promoted by recurrence. Close to our atom minting.
+H11 October (pi lineage). codemode: model-written JS in QuickJS compiled to WASM, the only capability
+   is injected tools; nested tool calls never enter context. durable (experimental): conversation,
+   turns, tool calls and user state are committed BEFORE anything is shown; reopening resumes
+   mid-turn; a request it died during counts as a failed attempt, so a crash-looping request ends.
+   chord: live objects across processes with versioned JSON-Schema contracts, plugins reload while
+   objects run. evals: paired with/without-docs Docker arms with repetitions. Agent Intercom bus
+   (discovery, durable messages, shared tasks; pull-only). Its own audit fixes a per-session
+   permission policy that project settings may tighten but never relax.
+   IDEA: commit before display, and a crash counts as an attempt.
+H12 Codex CLI. Rust, ~150 crates. Rollout files are the session record; agent-graph-store keeps the
+   parent/child topology of spawned agents. Compaction is a family: local summarization (user
+   messages capped at 20k tokens), remote compaction v2 with attempts and media budget, retained tool
+   outputs, model fallback. code-mode on a V8 runtime. Memories: a two-phase background pipeline;
+   phase 1 extracts one memory per idle rollout as a leased job in a state DB (retry backoff, secret
+   redaction, outcomes succeeded / succeeded_no_output / failed); phase 2 takes one global lock, ranks
+   memories by usage count then recency, drops those unused past max_unused_days, keeps the memory
+   root as a git baseline, and hands the diff to a consolidation subagent with no network, no
+   approvals and delegation disabled. execpolicy: Starlark prefix rules (allow, prompt, forbidden)
+   whose `match`/`not_match` examples are checked at load time as unit tests.
+   IDEA: memory consolidation as a sandboxed, leased, diff-reviewed job; policy with built-in tests.
+H13 goose. Rust. The reply is an ordered, re-entrant state machine over persisted conversation state
+   (agents/state_machine: ops for llm, toolcalling, retry, tool-pair compaction, context relevance,
+   stop hook, subagent, thinking recovery, final output). Auto-compact at 0.8 of the context; tool
+   pairs summarized in batches of 10; tool responses over 200,000 characters written to a file and
+   replaced by a reference. Sessions in SQLite; YAML recipes with validation; MCP extensions are the
+   tool system.
+   IDEA: the loop as named, re-entrant steps over persisted state. om-harness already has this shape.
+H14 OpenHands SDK. Conversation state is an append-only event log; condensation is a tombstone event
+   applied by a View, so the record is never rewritten. Default condenser replaces the first half of
+   events with one summary. Soft triggers (size limits; skipped if message structure would break)
+   versus hard triggers (context-window error, forcing a hard reset). StuckDetector catches repeated
+   action-observation, repeated action-error, monologue and alternating patterns.
+   IDEA: tombstone condensation: forgetting without deleting.
+
+====================================================================================================
+3. HELD AGAINST EACH OTHER (READ; om-harness column from crates/om-harness at main d8af8fa)
+====================================================================================================
+3.1 Loop and action interface
+  Free-form JSON tool calls: H2 H5 H7 H12 H13 H14 (all also allow shell).  Code as action: H3 (Python
+  REPL), H8 (JS sandbox, default), H11 codemode (QuickJS/WASM), H12 code-mode (V8).  Bash only: H6 mini.
+  Meta level over another harness: H1 (wraps Codex/OpenCode), H4 (evolves Hermes text), H10 (config
+  over Claude Code and others).  om-harness: typed tool calls through a fail-closed engine, every call
+  a sealed receipt; no code-as-action cell.
+  INFERRED: four of fourteen moved to code-as-action within a year and three of them run it in a VM
+  with no ambient capability (QuickJS-WASM, V8, a JS sandbox). The isolation is the design, not the
+  language.
+3.2 Session record and replay
+  Append-only log as the source of model context: H2 (explicit rule), H14 (event log + View), H12
+  (rollout files), H11 durable (commit before display).  SQLite session store: H13, H10 ecc2.
+  Trajectory file per step: H6.  Versioned persistence format: H2 (v4, dated schema changes).
+  Deterministic replay of model calls: none of them. H3 keeps assistant-turn replay byte-stable for
+  cache reuse and refuses cross-provider replay, which is the closest. om-harness: sealed chained
+  receipts, resume and replay are on main; this is where we are ahead (INFERRED, not measured
+  against them).
+3.3 Context management
+  Threshold-triggered LLM summary: H7 (0.85), H13 (0.8), H14 (first half), H12 (several strategies),
+  H8 (16k summary).  Recoverable offload: H3 (bounded overflow files), H7 (blobs by sha256), H13
+  (file reference over 200k chars), H2 (image offload as a durable decision).  Compaction recorded in
+  the log: H2 (lock + summary event), H14 (tombstones).  Constraint pinning across compaction: none
+  found.  Cache-prefix discipline: H8 (append late tools), H3 (stable replay).
+  om-harness: stops at a share of the window (outcome ContextWindow); no compaction, no archive
+  (C60-C70 unbuilt). This is the largest gap against every harness above.
+3.4 Loop guards and stopping
+  Repeated-call guards: H8 (3 nudge / 6 halt), H14 StuckDetector (4 patterns), H6 (3 format errors),
+  om-harness (repeat_limit with a warning notice, run.rs:804-848).  Verifier before stop: H6
+  reviewer, H7 rubric middleware, H13 stop-hook op; om-harness: `Finished` is a claim (C19/C41
+  unbuilt).
+3.5 Subagents and multi-agent
+  Isolated-context subagents: H2 (fork/spawn, ACP, Claude Code, Codex as providers), H7 (sync and
+  async), H12 (agent graph store, message board), H13, H14.  Agent bus: H11 (Agent Intercom), H2
+  (teams with a shared task board), H12 (message board).  om-harness: none (C85-C99 unbuilt).
+3.6 Memory and self-improvement
+  Memory consolidation: H12 (two-phase, leased, git-diff reviewed), H5 (dreaming, provenance,
+  forget), H10 (instincts with confidence, promoted by recurrence), H3 (forgetting memory).
+  Harness self-improvement: H1 (task + library recursion, budget identity), H4 (GEPA, significance
+  gate), H8 (Agent Factory, cross-model acceptance, human merge).  None of the shipping harnesses
+  (H5 H7 H12 H13 H14) edits its own code at runtime; every self-edit system keeps a human or a
+  statistical gate before deploy.  om-harness: Q16 limits the first build to skills, policies and
+  memory; no outer loop yet.
+3.7 Measurement
+  Paired arms with repetitions: H11 evals (with/without docs, Docker), H8 (3 trials, same model, cost
+  only on tasks both passed), H4 (paired permutation test).  Budget enforced as assertion: H1.  No
+  harness publishes a replayable run that a third party re-executed (INFERRED from what was read).
+
+====================================================================================================
+4. PREDICTED NEXT ENGINEERING MOVES (PREDICTION; each cites what it rests on)
+====================================================================================================
+P-1  Code-as-action becomes the default action interface, and it becomes STATEFUL and TYPED, with
+     effect types and exactly-once replay for state-changing calls.
+     Rests on: H3 H8 H11 H12 already ship it; PTC matches or beats JSON tool calls in 11 of 14 models
+     on BFCL v4 (LIT-C-HAR-25); stateful PTC (I-PTC, LIT-C-HAR-26) and effect-aware replay of tool
+     programs (ToolPro, LIT-C-HAR-27) are the next papers. Counter-evidence kept: bash alone beat
+     both typed tools and PTC on two enterprise suites (LIT-C-HAR-28), and a pre-registered
+     cross-provider study found code mode's saving does not replicate across suites (LIT-C-HAR-29).
+     For us: a code cell must be a receipt-bearing unit whose nested tool calls are each receipted,
+     or it breaks our replay rule. Do not build it before the PR-HAR-1 arm shows it helps at 0.8B.
+P-2  Lossy working context over a lossless, addressable record becomes the standard memory design:
+     compaction stops deleting and starts pointing.
+     Rests on: H2 (model-visible means logged), H14 (tombstones), H3 (overflow files), H7 (blobs by
+     hash); GrepMem 95-97% vs at most 21% for summarization on ContextBench (LIT-C-HAR-31);
+     Context Bookmarking's deterministic pointers (LIT-C-HAR-32). For us: this is exactly C60-C70
+     (archive + carving) and should be built that way: the archive is the receipt store, the
+     working context carries pointers, recall is exact.
+P-3  Compaction becomes an audited, tested step with pinned governance, not a background summary.
+     Rests on: compaction raises policy violation from 0% to 30% (up to 59%) across seven models,
+     pinning restores 0% at under 0.5% tokens (LIT-C-HAR-33); summarizer choice changes repair
+     damage from 5% to 64% and LLM summaries keep at most 16% of recurring details vs 79.1% for
+     mechanical extraction (LIT-C-HAR-34); H2 and H14 already log compaction as an event.
+     For us: compaction (when built) emits a receipt, pins the capability gate and standing
+     constraints outside anything lossy, and gets a paired-continuation test in PR-HAR-1.
+P-4  Harness self-improvement moves to small, per-module patches behind held-out and cross-model
+     gates, with the evaluator outside the sandbox and a human or a statistical test before merge.
+     Rests on: H4 (significance gate), H8 (cross-model acceptance), H1 (budget identity); modular
+     gated evolution reached 40.0% held-out at 116.8k tokens per solved task against 42.5% at
+     1,062.6k for an unconstrained full rewrite, and transferred to a stronger model at 37.5% vs
+     30.0% (LIT-C-HAR-23, 40 tasks, small); the survey's negative results (H9). For us: Q16 already
+     limits edits to skills, policies and memory; the gate form to adopt is H4's (paired test on a
+     held-out split, proxy gains refused) plus H8's per-model acceptance.
+P-5  Memory writes get provenance, leases and an undo path, and consolidation runs as its own
+     sandboxed job.
+     Rests on: H12 (leased two-phase consolidation, git-baseline diff, subagent with no network), H5
+     (per-session lineage so forget is exact), H10 (scored instincts promoted by recurrence).
+     For us: this is the shape of atom minting under the distillation decision: an atom carries the
+     receipt of the trajectory that minted it, is scored, is promoted by recurrence, and can be
+     retracted by provenance.
+Not predicted, watched: agent buses (H11 Agent Intercom, H12 message board, H2 teams) are spreading
+but no measured benefit was found in this pass.
+
+====================================================================================================
+5. WHAT THIS CHANGES FOR US (proposals; nothing is decided here)
+====================================================================================================
+5.1 Carry order from IR-C-PLE-01 stands, with one refinement: item (1) context archive is built as
+    P-2 (lossless receipt-backed archive, pointers in the working context) and P-3 (compaction as a
+    receipted event with pinned constraints). Neither PLE nor any harness above has both.
+5.2 PR-HAR-1 roster proposal (ONE_MIND 7.3), each to run against the same local endpoint, model and
+    budgets: mini-swe-agent (floor), Codex CLI, goose, OpenHands SDK, Deep Agents, pi/October.
+    Whether each can drive a local OpenAI-compatible endpoint with Qwen3.5-0.8B is UNVERIFIED and is
+    the first check of the amendment. Droid is excluded (closed source; its numbers are vendor
+    numbers). Harness^2, Hermes and ECC are not task harnesses; they are compared on method only.
+5.3 Measurement rules taken from the literature for every harness claim (LIT-C-HAR-29): price tokens
+    with cache accounting, report cost per SOLVED task, counterbalance execution order, and replicate
+    on a second suite before claiming a cost effect.
+
+====================================================================================================
+6. GAPS
+====================================================================================================
+  - No harness was run. Every number in sections 2 and 4 is READ or EXTERNAL.
+  - Droid: closed; primary post not read; numbers are Factory's.
+  - Line counts and file paths are from shallow clones at the pins; I did not read every module of
+    the large repositories (H2 ~26k files, H5 ~70k, H12 ~150 crates). Sections 2 and 3 cite the
+    modules read.
+  - The October durable package is marked experimental by its authors.
+  - P-1..P-5 are forecasts. They are scored when the next deepdive of C-HAR re-reads these pins.

@@ -6447,3 +6447,227 @@ read_by       cloud session, 2026-12-15; summaries of three READMEs and one abst
 | https://arxiv.org/abs/2206.10498 ; /pdf/2206.10498 ; https://github.com/karthikv792/LLMs-Planning ; https://github.com/KCL-Planning/VAL | 2026-10-07 ; 2026-12-14 ; 2026-12-12 ; 2026-09-21 |
 | https://arxiv.org/abs/2410.05669 ; https://proceedings.mlr.press/v318/massad26a.html ; https://arxiv.org/pdf/2406.13094 | 2026-10-07 ; 2026-12-07 ; 2026-09-26 |
 | https://github.com/NVIDIA/RULER ; https://github.com/princeton-nlp/intercode ; https://github.com/texttron/BrowseComp-Plus ; https://arxiv.org/abs/2411.13543 | 2026-11-17 ; 2026-09-16 ; 2026-11-26 ; 2026-10-07 |
+
+### C-HAR.1 Harness designs, compaction and self-improvement (deepdive of 2026-12-15)
+
+#### C-HAR.1.0 Search record
+
+| Field | Value |
+|---|---|
+| Asked by | owner, 2026-12-15: reverse-engineering audit of open harnesses, then a preprint deepdive, then the next 3 to 5 engineering moves. The source-code audit and the forecast are in `evidence/intake/harness-frontier/AUDIT.txt` (IR-C-HARF-01); this section holds only the papers. |
+| Searches | Firecrawl research index (arXiv full text): "automated agent harness optimization meta-harness self-improving coding agent scaffold" (cs.AI, from 2025-06-01, 25 results); "long-horizon LLM agent context management compaction memory evaluation" (from 2025-09-01, 20 results); "programmatic tool calling code actions vs JSON tool calls" (from 2024-01-01, 12 results). Titles and abstracts of all 57 were read; 12 are summarized below. |
+| How read | Abstracts from the index; for 23, 31, 33, 34 licensed full-text passages were read verbatim through the same index (the numbers quoted for these four are from those passages). The rest rest on the abstract only and are marked "abstract". 24 was read as a PDF in the pinned repository. |
+| Not read | Every paper listed in C-HAR.1.4. |
+
+#### C-HAR.1.1 Summaries
+
+```text
+id            LIT-C-HAR-23
+aspect        C-HAR
+title         Harnesses That Improve Themselves: A Unifying Framework for Self-Improving Agent Harnesses
+authors       Deep Shah, Nehal Kathrotia (Google)
+venue         arXiv:2611.22299 v1 (preprint)
+date          2026-11-17
+evidence      preprint; full-text passages read (Table IV)
+claims        Four editable runtime components (context and state, agent control, action interface, verification and recovery) and a four-stage outer loop (diagnose, propose, validate, deploy or route). Grading scripts and logs belong in read-only storage outside the agent sandbox. SWE-bench Lite, 40 held-out tasks (20 sympy in domain, 20 django out of domain), Gemini 3.8 Flash frozen: seed 5.0%; prompt-only reflection 2.5%; unconstrained full rewrite 42.5% at 451.6k tokens per task (1,062.6k per solved); modular gated evolution (one module per step, validation gate, 110k token cap) 40.0% at 46.7k per task (116.8k per solved). Zero-shot to Gemini 4 Argon: gated 37.5% vs full rewrite 30.0%. The accepted edits were observation compaction, windowed views with an empty-diff guard on finish; raising the turn cap was rejected by the gate. A text rule forbidding empty finishes did not stop them; code did.
+value_to_us   Evidence for P-4: per-module, gated edits match full rewrites at a tenth of the tokens and transfer better. Also: a stop rule must be code, not prompt text (our fail-closed rule).
+disposition   cite in PR-HAR-1 outer-loop design; small sample (40 tasks), one task family
+repro         not stated in passages read; not reproduced by us
+conflicts     none
+read_by       cloud session, 2026-12-15, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-24
+aspect        C-HAR
+title         From Harness Optimization to Recursive Self-Improvement (survey) and its dataset
+authors       repository LucasXinYu/harness-rsi (author list not copied: UNVERIFIED)
+venue         working revision in repository @ 4692e51caf49, docs/paper (not peer reviewed)
+date          revision 2026-11-14; dataset v0.11.0 2026-12-15
+evidence      survey preprint + annotated dataset (CC BY 4.0 annotations); 113 records with AI-assisted source checks, 0 human-adjudicated
+claims        Levels L1 manual to L5 general RSI (none established). Collected findings: useful edits repair the model-environment interface; added tools and checks often fail to help; a warm start is not a faster learner; a bounded periodic-note baseline matches heavier methods; harnesses moved across executors do worse than each executor's own; continual evolution shows backward losses. Reporting guide (Table 1) asks for retained-vs-reset comparisons at matched budget.
+value_to_us   The negative results bound what our outer loop may claim; Table 1 is a checklist for PR-HAR-1.
+disposition   use Table 1 as a reporting checklist
+repro         dataset public
+conflicts     none
+read_by       cloud session, 2026-12-15, PDF in repository
+```
+
+```text
+id            LIT-C-HAR-25
+aspect        C-HAR
+title         The Bitter Lesson of Tool Calling
+authors       Ishan Patel, Sahil Sen, Elias Lumer, Vamse Kumar Subbiah
+venue         arXiv:2608.06370 (preprint)
+date          2026-08-06
+evidence      preprint; abstract
+claims        Programmatic tool calling (typed Python stubs, one agent turn) matches or exceeds native JSON tool calling in 11 of 14 models on BFCL v4 (GPT-5.6 family +10.6%); 13 of 14 under parallel fan-out; stable under context rot where JSON degrades 2.3% on average.
+value_to_us   P-1 evidence, measured on BFCL, which is one of our PR-HAR-1 candidate suites.
+disposition   candidate arm for PR-HAR-1 amendment
+repro         not stated; not reproduced
+conflicts     LIT-C-HAR-28, LIT-C-HAR-29
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-26
+aspect        C-HAR
+title         I-PTC: Interactive Programmatic Tool Calling for Stateful Tool-Augmented Agents
+authors       Huanzhi Mao, Chengkun Cao, Shuo Yuan, Joseph E. Gonzalez
+venue         arXiv:2611.01446 (preprint)
+date          2026-11-01
+evidence      preprint; abstract
+claims        Stateful PTC: code snippets that call tools, keep reusable state and correct the tool interface; new PTC-Bench; better on complex multi-step tasks with large tool sets with fewer tokens than tool calling and stateless PTC (no numbers in the abstract).
+value_to_us   P-1: the move from stateless to stateful code cells.
+disposition   watch
+repro         not stated
+conflicts     none
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-27
+aspect        C-HAR
+title         Beyond Static Endpoints: Tool Programs as an Interface for Flexible Agentic Web Services (ToolPro)
+authors       Mugeng Liu, Shuoqi Li, Yixuan Zhang, Yun Ma
+venue         arXiv:2606.19992 (preprint)
+date          2026-06-18, updated 2026-09-30
+evidence      preprint; abstract
+claims        Tool programs with explicit effect types; effect-aware replay for exactly-once state-modifying calls; WebAssembly sandbox; up to 53.4% lower end-to-end latency and up to 96.1% less client traffic.
+value_to_us   P-1: effect types plus exactly-once replay is the shape a receipted code cell needs.
+disposition   watch; reference for any code-cell design
+repro         not stated
+conflicts     none
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-28
+aspect        C-HAR
+title         Is Bash All You Need? An Empirical Study of Tool Interfaces for Enterprise Digital Worker Agents
+authors       Hazel Mak, Susheel Suresh, Sahil Bhatnagar, Barry Wang, Chhaya Methani, Alejandro Gutierrez Munoz
+venue         arXiv:2609.11999 (preprint)
+date          2026-09-10
+evidence      preprint; abstract
+claims        Five interfaces on TheAgentCompany and APEX-Agents with two frontier models. Bash alone beats typed tools by 21.8-24.5 pp (TheAgentCompany) and 4.8-7.4 pp (APEX) with 19-72% fewer tokens; adding typed tools or tool synthesis to bash gives no detectable pooled gain; PTC uses fewer tokens than typed calls with similar quality but generally underperforms bash alone.
+value_to_us   Counter-evidence to P-1, and support for keeping mini-swe-agent as the PR-HAR-1 floor.
+disposition   cite with LIT-C-HAR-25
+repro         not stated
+conflicts     LIT-C-HAR-25 (different suites and models)
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-29
+aspect        C-HAR
+title         Six Pitfalls in Measuring the Cost of Coding Agents: Evidence from a Cross-provider Study of Code Mode
+authors       Max Reischl, Alexander Feurer
+venue         arXiv:2612.15434 (preprint)
+date          2026-12-09
+evidence      preprint, pre-registered protocol; abstract; gateway, logs and code released per abstract
+claims        Code mode vs native tool calling, six models, five providers, 8,520 planned cells. Cheaper per task for two models on the second suite only (-21.8%, -16.6%, Holm-corrected, reproduced counterbalanced); the pre-registered replication on a second suite failed for all four providers. Pricing tokens without cache accounting reverses the sign for three of six models; moving the cache breakpoint made the matrix 3.4x cheaper; execution slot changed cost 1.75-3.82x; one model looked 54% dearer per task but 101% dearer per solved task.
+value_to_us   Measurement rules for every PR-HAR-1 cost claim (AUDIT 5.3): cache accounting, cost per solved task, counterbalanced order, second suite.
+disposition   adopt as measurement checklist
+repro         artifacts released per abstract
+conflicts     vendor cost claims (Droid, IR-C-HARF-01 H8)
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-30
+aspect        C-HAR
+title         Executable Code Actions Elicit Better LLM Agents (CodeAct)
+authors       Xingyao Wang, Yangyi Chen, Lifan Yuan, Yizhe Zhang, Yunzhu Li, Hao Peng, Heng Ji
+venue         arXiv:2402.01030 (ICML 2024 per common citation: UNVERIFIED here)
+date          2024-02-01, updated 2024-06-10
+evidence      paper; abstract
+claims        Code actions in a Python interpreter outperform JSON and text actions across 17 LLMs, up to 20% higher success on API-Bank and a new benchmark.
+value_to_us   The origin all code-as-action harnesses cite (NOOA, Droid, Codex code-mode, October codemode).
+disposition   background
+repro         code public
+conflicts     none
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-31
+aspect        C-HAR
+title         Forget Freely, Grep Later: Lossless, Index-Free Memory for Long-Horizon LLM Agents (GrepMem)
+authors       UNVERIFIED (not in passages read)
+venue         arXiv:2611.25123 (preprint)
+date          2026-11-18
+evidence      preprint; full-text passages read
+claims        Summarization compaction plus an append-only plain-text log of every message and tool output, searchable by one regex tool `grep_history` after the first compaction; no embeddings or index. Qwen3.5-9B, five strategies under the same RL recipe: 95-97% on ContextBench vs at most 21% for summarization (SUPO) and observation masking; +8.8 pp over SUPO and +7.0 over MemGPT on BCP-Multi; 29% of MemGPT's tokens on ContextBench.
+value_to_us   P-2: lossless record + exact recall beats lossy memory; our receipt store is already the lossless record, so C60-C70 recall can be exact lookup into it.
+disposition   design input for the context archive
+repro         not stated in passages
+conflicts     none
+read_by       cloud session, 2026-12-15, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-32
+aspect        C-HAR
+title         Recoverable Context Compression for Long-Horizon LLM Agents (Context Bookmarking)
+authors       Sungyeon Kim, Kevin Cheang, Murali Krishna Ramanathan, Anoop Deoras
+venue         arXiv:2612.12493 (preprint)
+date          2026-12-08
+evidence      preprint; abstract
+claims        Training-free progressive cascade that removes content in order of increasing semantic cost; each removed observation stays reachable through a deterministic pointer resolved by one load call; leads the strongest irrecoverable baseline on four long-horizon benchmarks, most on ephemeral observations.
+value_to_us   P-2: deterministic pointers, not approximate retrieval. Matches the receipt-id design.
+disposition   design input for the context archive
+repro         not stated
+conflicts     none
+read_by       cloud session, 2026-12-15, abstract
+```
+
+```text
+id            LIT-C-HAR-33
+aspect        C-HAR
+title         Governance Decay: How Context Compaction Silently Erases Safety Constraints in Long-Horizon LLM Agents
+authors       Shiyang Chen
+venue         arXiv:2606.22528 (preprint)
+date          2026-06-21
+evidence      preprint; full-text passages read
+claims        ConstraintRot, deterministic grading. Seven models, 1,323 episodes: compaction raises violation from 0% to 30% (up to 59%); 0% when the constraint survives the summary, 38% when dropped. Soft organisational policies decay 8.3x more than hard safety norms. Violation tracks the summarizer, not the agent (GLM summaries 7-13%, DeepSeek summaries 33-93%). Tighter summary budgets (300 to 15 words) drop survival 88% to 23%. Compounds over rounds (0% to 78% over four). A compaction-eviction injection defeated every model. Constraint Pinning (quarantine from compaction, re-inject, integrity check) restores 0% at under 0.5% token overhead.
+value_to_us   P-3: any compaction we build must pin the capability gate and standing constraints outside the lossy path, and be tested for this failure.
+disposition   adopt pinning as a requirement of the context archive design
+repro         not stated in passages
+conflicts     none
+read_by       cloud session, 2026-12-15, verbatim passages
+```
+
+```text
+id            LIT-C-HAR-34
+aspect        C-HAR
+title         Compact-Bench: Measuring What Context Compaction Costs Long-Horizon Coding Agents
+authors       Ruopei Sun, Jianfeng Cai, Kangwen Zhao, Wengang Zhou, Houqiang Li (USTC)
+venue         arXiv:2610.31710 (preprint)
+date          2026-10-22
+evidence      preprint; full-text passages read; code and data public per abstract
+claims        Paired continuation from the same repository snapshot: full history (PRE) vs summary only (POST); 35 SWE-bench repairs, 146 sessions, 106 production chains. Across 14 summarizer backbones stable damage is 5-64% of 22 full-history successes. LLM summaries keep at most 16.0% of recurring details vs 79.1% for mechanical extraction; production summaries 15.7% at the first boundary. Damaged cases often keep the target file and fix tokens but lose the progress connecting them to the edit.
+value_to_us   P-3: the paired PRE/POST protocol is the test our compaction must pass in PR-HAR-1; mechanical extraction beats LLM summary on retention.
+disposition   adopt the paired-continuation protocol for the archive's test
+repro         code and data public
+conflicts     none
+read_by       cloud session, 2026-12-15, verbatim passages
+```
+
+#### C-HAR.1.2 What the summaries say when read together
+
+1. **The evidence for code-as-action is real but conditional.** It wins on BFCL in most models (25), loses to plain bash on two enterprise suites (28), and its cost saving did not replicate across suites under a pre-registered protocol (29). Vendor claims (Droid) should not be cited as evidence.
+2. **Lossy summaries lose what the next step needs; lossless records with exact recall do not.** Summaries keep at most 16% of recurring details (34); a raw log plus grep reaches 95-97% where summarization reaches 21% (31); deterministic pointers beat irrecoverable compression (32).
+3. **Compaction is a safety surface.** Dropped constraints cause violations, the summarizer decides the rate, and pinning fixes it cheaply (33).
+4. **Self-improvement works when it is small and gated.** Per-module gated edits match full rewrites at a tenth of the tokens per solved task and transfer better (23); the survey collects the cases where it does not work at all (24).
+
+#### C-HAR.1.3 Gaps and UNVERIFIED
+
+| Item | Status |
+|---|---|
+| Any of these results at 0.8B | **UNVERIFIED**: the smallest model in these papers is 8B (31). |
+| GrepMem authors; CodeAct venue | **UNVERIFIED**. |
+| Entries 25-30, 32 | abstract only. |
+
+#### C-HAR.1.4 Found and not read (titles and abstracts only)
+
+Meta-Harness (arXiv:2603.28052), MESH-Harness (2610.05300), HarnessFlow (2611.06254), Harmony Harness (2610.15150), Mixture of Self-Improving Branches (2609.37834), Recursive Harness Self-Improvement (2607.15524), Multi-Task Self-Evolving Harnesses (2609.38372), Self-Evolving Coding Agents via Harness-Policy Optimization (2610.22791), Co-Harness (2607.22688), SIA (2605.27276), HarnessX (2606.14249), VeRO (2602.22480), ActiveSaddler (2610.00906), SBCO (2608.10157), SoL-Pi (2609.20519), Learning from Research (2609.40169), Self-Evolving Agent Harness (2610.18813), Hierarchical Self-Improvement (2608.08466), Recursive Harness survey (2607.13104), Agent System and Harness Design survey (2606.20683); compaction: CompactionRL (2607.05378), CompAct-Bench (2611.25673), Context Window Lifecycle (2606.11213), Addressable Recall Compaction (2607.25066), MemPrice (2610.24955), Slipstream (2605.08580), ACON (2510.00615), Lost in Context Compaction (2608.11242), Memex(RL) (2603.04257), Continuous Context Management (2609.35540), MEMENTO (2611.00244), Persistent Context Graphs (2609.40118), rate-distortion view of compaction (2607.08032); code-as-action: ProgAgent (2610.14774), HyperTool (2606.13663), CaveAgent (2601.01569), OpenAI4S (2609.15096), CodeDelegator (2601.14914); NOOA's own paper (2607.20709) and Harness^2's (2610.14224) were known from their repositories and not re-read here.
