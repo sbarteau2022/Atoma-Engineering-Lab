@@ -55,6 +55,10 @@ def verify_manifest(run_dir: Path) -> None:
         die(21, f"MANIFEST.sha256 is missing from {run_dir}")
     for idx, raw in enumerate(manifest.read_text().splitlines(), start=1):
         line = raw.strip()
+        if line.startswith("# void:"):
+            # Certifier fix 2026-12-15: run.sh marks a sitting void when the
+            # thermal gate refuses it after the run; no verdict is read from it.
+            die(23, f"{manifest}:{idx}: the sitting is void ({line[7:].strip()})")
         if not line or line.startswith("#"):
             continue
         parts = line.split(None, 1)

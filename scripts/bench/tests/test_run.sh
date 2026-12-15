@@ -89,26 +89,26 @@ git commit --quiet -m "fixture tree"
 expect_exit_and_match \
     "unfrozen block is refused by name" 10 "not frozen" \
     "$scratch/scripts/bench/run.sh" PR-NOT-LISTED \
-    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok"
+    --freeze-verify true --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok"
 
 # --- 2. dirty tree ---
 touch untracked_test_file
 expect_exit_and_match \
     "dirty tree is refused by name" 11 "tree is dirty" \
     "$scratch/scripts/bench/run.sh" PR-TEST \
-    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok"
+    --freeze-verify true --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok"
 rm -f untracked_test_file
 
 # --- 3. thermal gate ---
 expect_exit_and_match \
     "limited CPU is refused by name" 13 "thermal gate refused" \
     "$scratch/scripts/bench/run.sh" PR-TEST \
-    --sitting-cmd "$canned_sitting" --therm-input "$pmset_cpu_limited"
+    --freeze-verify true --sitting-cmd "$canned_sitting" --therm-input "$pmset_cpu_limited"
 
 # --- 4. no sitting registered ---
 expect_exit_and_match \
     "an unregistered sitting is refused by name" 12 "no sitting registered" \
-    "$scratch/scripts/bench/run.sh" PR-TEST --therm-input "$pmset_ok"
+    "$scratch/scripts/bench/run.sh" PR-TEST --freeze-verify true --therm-input "$pmset_ok"
 
 # --- 5. refuses to overwrite ---
 # The scratch repo stays clean: use a sibling temp dir for the pre-existing
@@ -119,7 +119,7 @@ touch "$out_dir/prior"
 expect_exit_and_match \
     "an existing output directory is refused by name" 14 "harness refuses to overwrite" \
     "$scratch/scripts/bench/run.sh" PR-TEST \
-    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok" \
+    --freeze-verify true --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok" \
     --output-dir "$out_dir"
 rm -rf "$(dirname "$out_dir")"
 
@@ -128,7 +128,7 @@ out_dir=$(mktemp -d)/happy-run
 expect_exit \
     "happy path exits 0" 0 \
     "$scratch/scripts/bench/run.sh" PR-TEST \
-    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok" \
+    --freeze-verify true --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok" \
     --output-dir "$out_dir" --machine ci
 
 for f in env.txt raw.log raw.err MANIFEST.sha256; do
@@ -149,13 +149,45 @@ fi
 
 # env.txt names the pr_id and the commit.
 if grep -q "pr_id: PR-TEST" "$out_dir/env.txt" \
-    && grep -q "commit: " "$out_dir/env.txt"; then
+    && grep -q "commit: " "$out_dir/env.txt" \
+    && grep -q "sitting_sha256: [0-9a-f]\{64\}" "$out_dir/env.txt"; then
     pass=$((pass + 1))
     echo "ok   env.txt carries pr_id and commit"
 else
     fail=$((fail + 1))
     echo "FAIL env.txt is missing pr_id or commit"
 fi
+
+# --- 7. listed but changed: om-freeze verify fails (certifier fix) ---
+expect_exit_and_match \
+    "a listed block whose text changed is refused" 10 "om-freeze verify failed" \
+    "$scratch/scripts/bench/run.sh" PR-TEST --freeze-verify false \
+    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok"
+
+# --- 8. limit reported after the sitting: packed, marked void, exit 13 ---
+out_dir=$(mktemp -d)/void-run
+expect_exit_and_match \
+    "a limit after the sitting voids it" 13 "VOID" \
+    "$scratch/scripts/bench/run.sh" PR-TEST --freeze-verify true \
+    --sitting-cmd "$canned_sitting" --therm-input "$pmset_ok" \
+    --therm-after "$pmset_cpu_limited" --output-dir "$out_dir"
+if grep -q '^# void: ' "$out_dir/MANIFEST.sha256" && grep -q "after the sitting" "$out_dir/env.txt"; then
+    pass=$((pass + 1)); echo "ok   the void sitting is marked in the manifest and env.txt"
+else
+    fail=$((fail + 1)); echo "FAIL the void sitting is not marked"
+fi
+if python3 "$root/scripts/bench/read.py" PR-TEST --run "$out_dir" --reader "$fixtures/canned_reader.py" >/dev/null 2>&1; then
+    fail=$((fail + 1)); echo "FAIL read.py read a void sitting"
+else
+    rc=$?; if [ "$rc" -eq 23 ]; then pass=$((pass + 1)); echo "ok   read.py refuses the void sitting (exit 23)"; else fail=$((fail + 1)); echo "FAIL read.py exit $rc, want 23"; fi
+fi
+rm -rf "$(dirname "$out_dir")"
+
+# --- 9. the refusal names the gate's real exit status (certifier fix) ---
+expect_exit_and_match \
+    "the thermal refusal names exit 1" 13 "therm_gate.sh exit 1" \
+    "$scratch/scripts/bench/run.sh" PR-TEST --freeze-verify true \
+    --sitting-cmd "$canned_sitting" --therm-input "$pmset_cpu_limited"
 
 echo
 echo "test_run.sh: $pass passed, $fail failed"

@@ -15,18 +15,31 @@
 #                                  of running pmset -g therm (tests and
 #                                  non-macOS machines)
 #          [--machine <name>]      tier label; default: `hostname -s`
+#          [--therm-after <path>]  read the after-sitting pmset output from
+#                                  <path>; default: --therm-input if given,
+#                                  else pmset -g therm again (tests)
+#          [--freeze-verify <cmd>] command that proves every frozen block
+#                                  still has its recorded hash; default:
+#                                  cargo run -q --offline -p om-freeze -- verify
 #
 # Order of checks (the first failure prints a cause and exits non-zero,
 # nothing on disk is touched):
-#   1  <PR-ID> is listed in preregistrations.freeze          exit 10
+#   1  <PR-ID> is listed in preregistrations.freeze and
+#      om-freeze verify passes (listed is not frozen if
+#      the block's text changed)                           exit 10
 #   2  the working tree is clean (git status --porcelain)    exit 11
 #   3  a sitting script is resolved (registry or flag)       exit 12
 #   4  the thermal gate (scripts/bench/therm_gate.sh) passes exit 13
 #   5  the output directory does not exist yet               exit 14
 #
 # Then: env.txt is written, the sitting is run (stdout → raw.log,
-# stderr → raw.err), and MANIFEST.sha256 is built. Exits with the
-# sitting's own exit status.
+# stderr → raw.err), the thermal gate is read again AFTER the sitting (the
+# frozen PR-PAGED-1 rule: a limit reported after the sitting voids it), and
+# MANIFEST.sha256 is built. A void sitting is packed, marked
+# `# void: ...` in the manifest, and exits 13; otherwise run.sh exits with
+# the sitting's own exit status. env.txt records the sitting script's SHA-256.
+# Certifier fixes 2026-12-15 (engine thread audit of B-1): the after-sitting
+# gate, om-freeze verify, the gate's real exit status, the sitting digest.
 #
 # Registry: a sitting for <PR-ID> is scripts/bench/sittings/<pr-id>.sh with
 # the id lowercased. A caller that wants to override the registry gives
@@ -53,6 +66,8 @@ sitting_args=()
 output_dir=""
 therm_input=""
 machine_label=""
+therm_after_input=""
+freeze_verify=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -78,6 +93,14 @@ while [ "$#" -gt 0 ]; do
             ;;
         --machine)
             machine_label="${2:-}"
+            shift 2
+            ;;
+        --therm-after)
+            therm_after_input="${2:-}"
+            shift 2
+            ;;
+        --freeze-verify)
+            freeze_verify="${2:-}"
             shift 2
             ;;
         --)
@@ -118,6 +141,12 @@ fi
 if ! awk -v id="$pr_id" 'BEGIN{ok=1} $1==id{ok=0; exit} END{exit ok}' "$freeze_file"; then
     die 10 "block is not frozen: $pr_id (not listed in preregistrations.freeze)"
 fi
+if [ -z "$freeze_verify" ]; then
+    freeze_verify="cargo run -q --offline -p om-freeze -- verify"
+fi
+if ! verify_out=$(sh -c "$freeze_verify" 2>&1); then
+    die 10 "block is not frozen: om-freeze verify failed ($freeze_verify): $verify_out"
+fi
 
 # --- 2. Clean-tree check ------------------------------------------------
 
@@ -156,9 +185,10 @@ elif command -v pmset >/dev/null 2>&1; then
 else
     die 13 "no thermal probe: pmset not on PATH and no --therm-input"
 fi
-if ! printf '%s\n' "$therm_out" | ./scripts/bench/therm_gate.sh; then
-    status=$?
-    die 13 "thermal gate refused the sitting (therm_gate.sh exit $status)"
+gate_status=0
+printf '%s\n' "$therm_out" | ./scripts/bench/therm_gate.sh || gate_status=$?
+if [ "$gate_status" -ne 0 ]; then
+    die 13 "thermal gate refused the sitting (therm_gate.sh exit $gate_status)"
 fi
 
 # --- 5. Output directory ------------------------------------------------
@@ -187,6 +217,7 @@ branch=$(git rev-parse --abbrev-ref HEAD)
     printf 'commit: %s\n' "$commit"
     printf 'branch: %s\n' "$branch"
     printf 'sitting_cmd: %s\n' "$sitting_cmd"
+    printf 'sitting_sha256: %s\n' "$(shasum -a 256 "$sitting_cmd" | awk '{print $1}')"
     printf '\n=== pmset -g therm ===\n'
     printf '%s\n' "$therm_out"
 } > "$output_dir/env.txt"
@@ -198,6 +229,26 @@ sitting_status=0
     > "$output_dir/raw.log" \
     2> "$output_dir/raw.err" || sitting_status=$?
 
+# --- Thermal gate after the sitting (frozen PR-PAGED-1 rule) -------------
+
+if [ -n "$therm_after_input" ]; then
+    therm_after=$(cat "$therm_after_input")
+elif [ -n "$therm_input" ]; then
+    therm_after=$(cat "$therm_input")
+else
+    therm_after=$(pmset -g therm 2>&1 || true)
+fi
+after_status=0
+printf '%s\n' "$therm_after" | ./scripts/bench/therm_gate.sh || after_status=$?
+{
+    printf '\n=== pmset -g therm (after the sitting) ===\n'
+    printf '%s\n' "$therm_after"
+} >> "$output_dir/env.txt"
+void=""
+if [ "$after_status" -ne 0 ]; then
+    void="thermal gate after the sitting refused it (therm_gate.sh exit $after_status)"
+fi
+
 # --- Manifest ------------------------------------------------------------
 
 (
@@ -208,6 +259,9 @@ sitting_status=0
         printf '# machine: %s\n' "$machine_label"
         printf '# commit: %s\n' "$commit"
         printf '# sitting_exit: %d\n' "$sitting_status"
+        if [ -n "$void" ]; then
+            printf '# void: %s\n' "$void"
+        fi
         for f in env.txt raw.log raw.err; do
             if [ -f "$f" ]; then
                 shasum -a 256 "$f"
@@ -216,6 +270,11 @@ sitting_status=0
     } > MANIFEST.sha256
 )
 
+if [ -n "$void" ]; then
+    printf 'run.sh: %s packed but VOID: %s; raw files at %s\n' \
+        "$pr_id" "$void" "$output_dir" >&2
+    exit 13
+fi
 printf 'run.sh: %s packed (exit %d), raw files at %s\n' \
     "$pr_id" "$sitting_status" "$output_dir"
 exit "$sitting_status"
