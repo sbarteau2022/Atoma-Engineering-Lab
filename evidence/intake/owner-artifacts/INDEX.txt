@@ -18,3 +18,5 @@ sovereign-harness-audit | 2b892625-e19b-486e-9a19-15fc51b0dbb8 | 1788095612-d4e5
 phase-space-memory | 5d92b3c3-c8f0-4e44-b757-16f3b8423cb8 | 1788345442-7cba | - | skipped (660 lines)
 # Owner paper copied from a repo (byte-exact, verified by sha256 against source): ../owner-papers/distillation-protocol/SOURCE.txt
 distillation-protocol/ | repo MetaSuperIntelligenceLabs-GlobalHack-A-thon-SoloDevTrack @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a | - | per file in SOURCE.txt | teacher-agnostic minting rules; see ../distillation/CARRY.txt "OWNER ANSWER 2026-12-15".
+
+CERTIFIER NOTE 2026-12-15: atlas-paper.html was removed before merge. It had been retyped from tool output, not copied byte for byte, so it could not be reproduced. The artifacts stay listed by slug and version only, until an exact export exists.
