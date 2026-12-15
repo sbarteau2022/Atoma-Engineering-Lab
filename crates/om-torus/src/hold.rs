@@ -1,5 +1,8 @@
 //! Residual hold and its forgetting (ONE_MIND.md §3.7.5 P-1 to P-3, §3.7.6 X-c, X-d).
 //!
+//! Provenance: written in this repository (packet P6-05, ONE_MIND.md §3.7.5
+//! and §3.7.6). No source file is carried.
+//!
 //! `ρ` and `θ` are arguments of [`Hold::new`]. Neither has a default. Every
 //! record takes the same factor `(1 − ρ)`. A record has no rate of its own.
 //! The leak is applied at read: `a · (1 − ρ)^Δt`. Below `θ` the record is

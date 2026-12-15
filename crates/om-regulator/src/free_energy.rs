@@ -1,5 +1,11 @@
 //! Free energy F of one plan option and the choice among options.
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.6). The
+//! source (record IR-C-REG-01, audit `evidence/intake/regulator/AUDIT.txt`)
+//! had no receipts, verdict, F, modes, replay or drift types; the conviction
+//! law it does have is carried in `law.rs`, `fixed.rs`, `observe.rs` and
+//! `operator.rs`. No source file is carried.
+//!
 //! F is expected surprise plus expected cost (Question Q18, the assumed
 //! ruling), in Q32.31 raw units, in integer arithmetic only:
 //!

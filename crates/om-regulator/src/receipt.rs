@@ -1,5 +1,11 @@
 //! Sealed receipts and their chained log.
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.6). The
+//! source (record IR-C-REG-01, audit `evidence/intake/regulator/AUDIT.txt`)
+//! had no receipts, verdict, F, modes, replay or drift types; the conviction
+//! law it does have is carried in `law.rs`, `fixed.rs`, `observe.rs` and
+//! `operator.rs`. No source file is carried.
+//!
 //! A [`Receipt`] is a [`ReceiptBody`] and its SHA-256 in a sealed wrapper. It
 //! has private fields and no public constructor. The only function that makes
 //! one from a body is private to the crate and its only caller is the

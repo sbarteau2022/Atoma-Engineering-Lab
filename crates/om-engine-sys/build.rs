@@ -6,6 +6,12 @@
 //! executor is compiled in (`RT_HAVE_MLX_EXECUTOR`) and MLX's C++ library is
 //! linked from `OM_MLX_ROOT`; a missing or wrong `OM_MLX_ROOT` stops the build
 //! with the path it looked at. `RT_TESTING` is never defined.
+//!
+//! Provenance: written in this repository: the hardware probe binding of
+//! ONE_MIND.md §3.4.3 and §3.4.4, added with AtomaIntelligence (2026-12-12)
+//! and extended by packets P2-15 and P2-37. It binds the C ABI of
+//! `native/rt`, which is carried under record IR-A-ENG-01 (§4.6) and has its
+//! own provenance there. No Rust source file is carried.
 
 use std::path::PathBuf;
 

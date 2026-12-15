@@ -2,6 +2,12 @@
 //! model (ONE_MIND.md §3.6). Kappa is state; F is the objective; the only
 //! output is a [`Verdict`] naming one of the options of a [`Decision`].
 //!
+//! Provenance: written in this repository (2026-12-13, ONE_MIND.md §3.6). The
+//! source (record IR-C-REG-01, audit `evidence/intake/regulator/AUDIT.txt`)
+//! had no receipts, verdict, F, modes, replay or drift types; the conviction
+//! law it does have is carried in `law.rs`, `fixed.rs`, `observe.rs` and
+//! `operator.rs`. No source file is carried.
+//!
 //! Every state change is one typed event ([`EventBody`]): `admit`, `observe`,
 //! `skip`, `release`, `decide`. Each returns one sealed [`Receipt`] chained to
 //! the one before. [`replay`] rebuilds a regulator from a [`RegulatorLog`] by

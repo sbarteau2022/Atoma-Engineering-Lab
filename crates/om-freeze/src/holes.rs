@@ -1,5 +1,9 @@
 //! G-HOLE: the hole ids in `om_ir::HoleId` equal the rows of ONE_MIND.md §8.6.
 //!
+//! Provenance: written in this repository (packet P7-04, ONE_MIND.md §8.4.3).
+//! The hole checker of packet P0-04 was never built, so this is its first
+//! implementation. No source file is carried.
+//!
 //! Only the first cell of the §8.6 table counts. Later cells name other ids
 //! in prose, and a heading after §8.6 closes the section.
 

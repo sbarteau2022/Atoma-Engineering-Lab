@@ -1,5 +1,8 @@
 //! The ledger's feed from a regulator receipt (packet P7-01).
 //!
+//! Provenance: written in this repository (packet P7-01, ONE_MIND.md §3.7.1).
+//! No source file is carried.
+//!
 //! This is the only caller of the receipt's surprise field. The gain of one
 //! committed outcome is `p' / p`, computed with [`om_fixed::cordic::div`].
 //! A receipt that names no probability does not step the ledger. An old

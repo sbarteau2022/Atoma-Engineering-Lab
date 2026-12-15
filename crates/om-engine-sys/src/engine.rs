@@ -1,6 +1,10 @@
 //! The engine shell of `native/rt`, bound with the CPU reference executor
 //! (ONE_MIND.md §3.3; packet P2-37).
 //!
+//! Provenance: written in this repository (packet P2-37). It binds the C ABI
+//! of `native/rt`, which is carried under record IR-A-ENG-01 (ONE_MIND.md
+//! §4.6) and has its own provenance there. No Rust source file is carried.
+//!
 //! What is bound: create and destroy an engine, describe it, allocate and
 //! free pages and recurrent-state snapshots, copy a page or a snapshot out
 //! (and a page in), submit a step plan and collect its result with the step
