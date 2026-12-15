@@ -1,0 +1,256 @@
+DRAFT AMENDMENT TO PR-HAR-1  (packet A-2)
+=========================================
+
+Status       DRAFT. Not frozen. Not in ONE_MIND.md. Written 2026-12-15.
+Placement    Paste AFTER the line `<!-- PREREG:PR-HAR-1:END -->` in ONE_MIND.md section 6,
+             outside the block, as an amendment. The bytes between the BEGIN and END
+             markers do not change.
+Basis        FRONTIER.md, section "A-HAR-2: long-horizon task sets that run offline on 8 GB".
+             Entries are cited as LIT-C-HAR-nn. Every figure below that is not ours is
+             EXTERNAL and was read through a fetch service that returns machine summaries
+             (see FRONTIER.md A-HAR-2.0). Nothing here was run.
+Replaced by  The owner's frontier harness audit, if it arrives before freeze (ONE_MIND.md
+             section 8.4.7, packet A-2).
+Marks        PILOT = a number that comes from the pilot described in section 8 below, fixed
+             and committed before the first HELD-OUT run. UNVERIFIED = not established from a
+             primary source. CHOSEN = a design choice with no source; the owner may change it
+             before freeze. <owner> = left for the owner, as elsewhere in section 6.
+
+-----------------------------------------------------------------------------------------
+Amendment 1 to PR-HAR-1, <date of freeze>
+(after the block; the block's bytes are unchanged; written before any run)
+-----------------------------------------------------------------------------------------
+
+0. What this settles
+   The block says "Public agentic task sets frozen at freeze time (7.3 lists candidates)".
+   7.3 lists none and waits for the harness audit. This amendment names the sets, the rule
+   that picks their tasks, the split that is held out, the checkers, the budgets, what the
+   model is expected to score, and what is refused. It adds no arm, metric or falsifier.
+
+1. The chosen set (three suites at most)
+   Model and machine as fixed elsewhere: Qwen3.5-0.8B (8-bit build), Apple M1, 8 GB, one
+   local endpoint, no network at run time. Every arm uses the same suite pins, the same
+   adapter for each suite, the same budgets (section 5), greedy decoding (temperature 0),
+   and non-thinking mode, the model's default per its card (LIT-C-HAR-19).
+
+   S1  BFCL, the Berkeley function-calling suite (LIT-C-HAR-04). Apache-2.0.
+       Pool, and nothing else:
+         single turn, AST-checked:  simple_python, multiple, parallel, parallel_multiple
+         multi step, state-checked: multi_turn_base
+       Excluded from the pool: simple_java, simple_javascript, REST and SQL items, all
+       live_* categories, irrelevance, multi_turn_miss_func, multi_turn_miss_param,
+       multi_turn_long_context, the composite multi-turn category, memory_kv,
+       memory_vector, memory_rec_sum, web_search_base, web_search_no_snippet.
+       Reasons: web_search needs a SerpAPI key and the no-snippet variant needs network;
+       the memory categories were not read for their requirements (UNVERIFIED); the others
+       are variants that would add cells without adding a different kind of task.
+       BFCL's own model handlers are not used. Each task's function documents are given to
+       the harness under test as its tools through one adapter, and the calls the harness
+       emits go to BFCL's checker. So a published BFCL figure (section 6) is a floor
+       indicator only and is never a baseline for a harness cell.
+
+   S2  TALES members TextWorldExpress and ScienceWorld (LIT-C-HAR-09, -10, -11).
+       MIT (suite), Apache-2.0 (both members). Pool: the 16 TextWorldExpress games and the
+       30 ScienceWorld games of the pinned tale-suite release, each over the seeds of
+       section 3. Excluded: TextWorld, ALFWorld, Jericho. Reasons: TALES reports 0.0 for
+       both small models on TextWorld and ALFWorld; Jericho's story files are commercial
+       and its library is GPL-2.0 with no documented macOS support (LIT-C-HAR-13).
+
+   S3  MiniWoB++ (LIT-C-HAR-08), CONDITIONAL. MIT. It is run only if the pilot gate P3
+       (section 8) passes; otherwise it is dropped and the set is S1 and S2. Pool: the
+       environments of the pinned release that can be played from the DOM observation alone
+       (no screenshot input to the model), as listed in MANIFEST at pin; excluded: any
+       environment that needs a screenshot to be solvable. Reason it is conditional: no
+       figure exists below 9B (LIT-C-HAR-08), so its floor cannot be read in advance.
+
+   Pins. Before any run, the exact release or commit of each suite and the SHA-256 of each
+   data file are written to evidence/m1/har1/MANIFEST (a record, not a number chosen now).
+   A run against anything not in MANIFEST is void.
+
+2. Selection rule for tasks
+   The pool of each suite is every task the pinned release provides in the categories or
+   members named in section 1, with these removals only, applied by script and written to
+   MANIFEST with the removed ids before any run:
+     R-a  a task whose prompt (BFCL: function documents plus question) exceeds the context
+          cap of section 5 in the model's own token count;
+     R-b  a task that fails the environment determinism gate (section 8, P7);
+     R-c  a task whose checker needs the network or a key.
+   No removal is made for difficulty, for what any arm did, or after a run starts.
+
+3. The held-out split, fixed before any run
+   Task identifier string:  "PR-HAR-1|" + suite + "|" + canonical id, where the canonical
+   id is the dataset's own `id` field for S1; "<member>/<game>/seed=<n>" for S2; and
+   "<environment>/seed=<n>" for S3. Seeds n run 0 .. K-1; K is PILOT (section 8, P1).
+   Bucket = (first 8 bytes of SHA-256 of the UTF-8 identifier string, as a big-endian
+   unsigned integer) modulo 10.
+       bucket 0      PILOT      used only for the measures in section 8; never to choose
+                                among harness settings
+       buckets 1, 2  DEV        free to use for building adapters and debugging
+       buckets 3-9   HELD-OUT   the only tasks any claim is made on
+   Where an environment supplies content folds, the fold decides instead and the hash
+   decides only which seeds are drawn inside a fold: TextWorldExpress gameFold `train` is
+   DEV, `dev` is PILOT, `test` is HELD-OUT (its folds hold out content such as
+   ingredients and object lists, LIT-C-HAR-10). Whether the pinned tale-suite exposes
+   seeds and folds is UNVERIFIED; if it does not, the hash rule alone applies to the
+   fixed single instance of each game, and K is 1. For ScienceWorld, if the pinned release
+   exposes train, dev and test variation lists they map the same way (UNVERIFIED that it
+   does); otherwise the hash rule on "<task id>/variation=<v>".
+   Discipline:
+     - HELD-OUT results are read once per frozen adapter commit. Any change to an adapter
+       or to a harness after a HELD-OUT result has been seen needs a new dated amendment,
+       and the tasks seen are then treated as DEV; a fresh HELD-OUT is cut by repeating this
+       rule with the salt string "PR-HAR-1|v2|" in place of "PR-HAR-1|".
+     - Roster arms are held to the same discipline: their configuration is the one frozen
+       in 7.3, with no per-suite tuning on HELD-OUT.
+     - The pools are public data. No claim is made that the model has not seen them; the
+       claim is only that this repository never tuned on the HELD-OUT bucket (the block's
+       "Never tuned on").
+
+4. Checkers (deterministic, no model-graded judging, no network at run time)
+   S1 single turn   BFCL's AST checker on the calls the harness emitted: function name and
+                     argument values against the accepted answers. Pass or fail.
+   S1 multi step     BFCL's two end-of-turn checks, state-based (backend state against the
+                     expected state, attributes starting with "_" ignored) and
+                     response-based (the call path against the labelled minimal paths,
+                     subset matching). An entry passes only if both hold in every turn; an
+                     entry that reaches the step limit fails (LIT-C-HAR-04).
+   S2                The environment's own score, 0 to 100 by each game's rules, as TALES
+                     scores it (LIT-C-HAR-09). Reported: the mean score and the completion
+                     rate, where completion is score = 100. Whether every game exposes a
+                     separate win flag is UNVERIFIED, so completion is defined by the score.
+   S3                The environment's raw reward (no time scaling, LIT-C-HAR-08). Success is
+                     the raw reward at the value the pinned documentation gives for full
+                     success; if it names none, success is raw reward = 1 (CHOSEN).
+   All checkers run from the pinned code on the same machine with the network disabled
+   or restricted to loopback; the record states which. A run that opens any other socket
+   is void.
+
+5. Budget per task (the same for every arm; counted at the endpoint from the engine's own
+   token counts, never estimated from characters)
+   Decode speed used for the reasons below: 58.4 tok/s on this machine, 8-bit, mlx-lm
+   (MEASURED, R-009). Context cap 16,384 tokens for every suite: the published peak memory
+   at 16k is 2.4 GB on an M1 8 GB (EXTERNAL, ONE_MIND.md 3.4); a longer context competes
+   with the browser or the JVM for the rest of the memory.
+
+   Suite        Steps                     New tokens          Wall time per task      Reason
+   S1 single    at most 2 model calls     <= 512 per call     <= 60 s                 A call is short; 512 tokens is 8.8 s of decode, the
+                (a call, then finish)                                                 rest is prefill of the function documents (their
+                                                                                      length is PILOT, P2).
+   S1 multi     per user turn, the BFCL   <= 512 per call     <= 60 s x the number    Same per-call reasoning, scaled by the turns the data
+                step limit (value                              of user turns of the    file states for the entry (counted, no model).
+                UNVERIFIED; read from                          entry
+                code at pin)
+   S2           <= 100 steps              <= 256 per step,    <= 20 min               100 steps is the cap in the TALES main evaluation
+                                          <= 25,600 per task                          (LIT-C-HAR-09), so the figures are comparable.
+                                                                                      25,600 tokens is 7.3 min of decode; 20 min is 2.7
+                                                                                      times that and leaves room for prefill.
+   S3           <= 30 actions (CHOSEN;    <= 256 per action   <= 5 min                30 x 256 tokens is 2.2 min of decode; 5 min is 2.3
+                the environment's own                                                 times that. The step count has no source.
+                timer also applies,
+                its value UNVERIFIED)
+
+   Rule for the wall limits: if more than 10% of PILOT episodes of a suite end on the wall
+   limit and not on the step limit, that suite's wall limit is raised once, by amendment,
+   before any HELD-OUT run. After that it does not move.
+   A task ends on the first of: a finish accepted by the harness, the step limit, the token
+   limit, the wall limit. The reason it ended is recorded. A task that ends on a limit
+   without success is a failure, never a retry.
+   Reasoning: the primary cells run non-thinking. One PILOT-only cell runs reasoning capped
+   at 1,024 tokens, the setting of the published TALES row (section 6), to see whether the
+   floor moves. It is not part of any HELD-OUT cell unless a later amendment adds it.
+
+6. What the model is expected to score, from published figures (so the floor is visible
+   in advance)
+   None of these is a figure for this system or for a harness cell; they are what others
+   report for models of this size, under settings that differ from ours.
+
+   Suite and figure                                       Model                    Source
+   TALES, all games, 0-100: 0.7                           Qwen3.5-0.8B, reasoning  LIT-C-HAR-09
+     TextWorldExpress 0.0; ScienceWorld 2.3;              capped at 1,024 tokens
+     TextWorld 0.0; ALFWorld 0.0; Jericho 0.3
+   TALES, TextWorldExpress 19.0; ScienceWorld 2.4         Llama-3.2-1B-Instruct    LIT-C-HAR-09
+   TALES, TextWorldExpress 31.3; ScienceWorld 3.3         Qwen3.5-2B, 1,024        LIT-C-HAR-09
+   BFCL (prompt mode, third party): non-live 67.78%,      Qwen3-0.6B               LIT-C-HAR-17
+     live 58.86%, multi-turn 1.38%, overall 45.76%
+   BFCL v3 44.1 (non-thinking), 46.4 (thinking)           Qwen3-0.6B               LIT-C-HAR-18
+   BFCL-V4 25.3 and TAU2 11.6 (thinking; what V4         Qwen3.5-0.8B             LIT-C-HAR-19
+     aggregates is UNVERIFIED)
+   MiniWoB++: no figure below 9B                          -                        LIT-C-HAR-08
+   Terminal-Bench 2.0: 1 of 31 tasks resolved             Qwen3.5-4B base          LIT-C-HAR-20
+   SWE-bench Verified: 44.8% (mini-SWE-agent)             Qwen3.5-4B               LIT-C-HAR-20
+     [no figure below 4B; the 0.8B figure is UNVERIFIED]
+
+   Reading, stated before any run:
+     S1 single turn is expected to be well above zero (Qwen3-0.6B keeps most of its
+       single-turn score). It is not a long-horizon task and is reported as the
+       tool-protocol suite.
+     S1 multi step is expected at the floor: 1.38% of 200 entries is about 3 entries, which
+       cannot separate arms. It is run, and reported with the number of entries passed.
+     S2 is expected at or near zero for this model: TextWorldExpress 0.0 and ScienceWorld
+       2.3 on a 0-100 score. A cell like that cannot separate arms on success.
+     S3 has no published reading below 9B (UNVERIFIED); the pilot decides.
+   The floor rule. A suite is FLOORED when, on PILOT episodes of the best arm, the upper
+   95% Clopper-Pearson bound of the completion rate is below epsilon, epsilon = <owner>
+   (suggested 5%). For a FLOORED suite: no success claim is made; cost, replay fidelity and
+   audit completeness are still measured and reported; the PR-HAR-1 falsifier is not
+   evaluated on it. If every long-horizon suite (S2, S3, S1 multi step) is FLOORED, the
+   result is written as "PR-HAR-1 not testable at this model size on the public sets
+   found", never as a pass.
+
+7. Refused, with the reason (FRONTIER.md, A-HAR-2.2)
+   SWE-bench (Full, Lite, Verified)   Docker images, recommended 120 GB free and 16 GB RAM on
+                                      x86_64, arm64 experimental; no figure below 4B.
+   Terminal-Bench 2.0                 Docker per task; the paper lets agents use the
+                                      internet; 1 of 31 for a 4B model.
+   Long-Horizon-Terminal-Bench        no licence stated; Docker per task; scale.
+   WebArena                           1,000 GB root volume recommended, about 180 GB for the
+                                      map alone.
+   tau-bench, tau2-bench              the user is a language model, over an API by default.
+   BrowseComp-Plus                    judged by a language model; GPUs; Java 21.
+   InterCode                          Docker required.
+   Jericho                            commercial story files; GPL-2.0 library; floor 0.3.
+   TextWorld, ALFWorld                floor 0.0 for both small models; extra setup.
+   AppWorld                           floor expected: the agent writes code (UNVERIFIED, no
+                                      small-model figure); it may be reconsidered by a
+                                      later amendment if the model changes.
+   WebShop                            setup downloads and reward rule unread (UNVERIFIED).
+   PlanBench, ACPBench, RULER         one call per task, so the harness is not exercised;
+                                      no small-model figure for PlanBench.
+   Any task that needs the network at run time, a model to judge, or a service the machine
+   cannot host. Any task set added after freeze without a dated amendment.
+
+8. Numbers that come from a pilot (PILOT), and how each is obtained
+   The pilot runs the baseline arm on the PILOT bucket only, for one round, with the
+   adapters built on DEV. Its record is committed to evidence/m1/har1/pilot/ before the
+   first HELD-OUT run.
+   P1  K, seeds per game or environment (S2, S3). Measure the mean wall time per task of
+       the PILOT episodes from the receipt. K is the largest integer with
+       arms x 5 rounds x (HELD-OUT task count at K) x mean PILOT wall time <= B, where B is
+       the total wall-clock budget of the campaign, B = <owner> hours. K depends on timing
+       only, never on any success figure.
+   P2  Token length of the function documents plus question for each S1 task: counted with
+       the model's tokenizer, no model run. Feeds removal rule R-a.
+   P3  The floor gate of section 6, per suite, and the S3 entry condition: S3 enters only if
+       it is not FLOORED on PILOT and its P4 passes.
+   P4  Memory. Peak resident memory of the engine plus the browser or the JVM on PILOT
+       episodes, and whether the machine swapped. A suite that swaps is dropped.
+   P5  Read from code, not measured: whether tale-suite exposes seeds, folds and
+       variations; BFCL's per-turn step limit; the MiniWoB++ full-success reward value and
+       episode timer. Written to MANIFEST at pin.
+   P6  The number of S1 multi-step entries that survive removal rules, counted.
+   P7  Environment determinism gate (no model): for each pool task, replay one fixed
+       action list twice; observations and final score must be byte-equal. A task that
+       differs is removed (R-b); a suite in which most tasks differ is refused.
+
+9. Statistics and metrics (unchanged from the block and section 7.5, restated)
+   Cell = (suite, arm). At least 5 interleaved rounds per cell; median with bootstrap 95%
+   CI; a win needs the CI to exclude parity; losses and ties are published in the same
+   table. Per cell: task success (S1 pass rate; S2 mean score and completion rate; S3
+   success rate), total tokens, wall time, tool calls, replay fidelity, audit
+   completeness. A cell that is FLOORED is shown as FLOORED beside its cost columns.
+
+10. What this amendment does not do
+   It does not change the arms, the metrics or the falsifier of the block. It does not name
+   the roster (7.3). It does not claim any score for this system. It does not extend to the
+   second model (Qwen3.6); a different model needs a new amendment, because the floor
+   moves with size.

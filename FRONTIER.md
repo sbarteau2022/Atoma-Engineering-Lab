@@ -5287,3 +5287,507 @@ These are observations across the sources, offered as input to stage I6. They ar
 | Policy derived from the tokenizer (reusable prefix boundary from the chat template, stop set, drafter identity by tokenizer hash) | **Not searched in this pass.** Belongs with the tokenizer intake (H-TOKENIZER-01). |
 | Online adjustment of engine values under a replay requirement | **Not in the literature found.** |
 | Numbers marked ‡ | Come from a machine summary of the tail of a page. Each must be checked against the PDF before use. Where a summary contradicted verbatim text, the block says so and the verbatim text is used. |
+
+---
+
+## C-HAR — Long-horizon agent harnesses
+
+Scope (ONE_MIND.md §4.0.1): long-horizon agent harnesses: planning, tool protocols, replay, self-improvement, receipts and audit. Source components: research-grade-harness, PLE-Harness, Elle harness. This section holds only the first deepdive of the aspect, packet A-2 (ONE_MIND.md §8.4.7), called A-HAR-2 below: which public task sets can serve PR-HAR-1 on the owner's machine. The packet text says A-HAR; the aspect id in §4.0.1 is C-HAR, so LIT ids read `LIT-C-HAR-nn`. Harness protocols, roster and replay are not covered here; a later deepdive of the aspect adds them as `C-HAR.1` and on.
+
+### A-HAR-2: long-horizon task sets that run offline on 8 GB
+
+#### A-HAR-2.0 Search record
+
+| Field | Value |
+|---|---|
+| Read by | cloud session, 2026-12-15 |
+| Question | Which open, published agentic or long-horizon benchmarks run fully offline on an 8 GB Apple M1 with a 0.8-billion-parameter model served locally, with a deterministic checker (no model-graded judging, no network at run time), under a licence that allows use? For each: what a task is, how many, how success is checked, what the environment needs, licence, whether a held-out split exists or can be cut by a fixed rule, typical horizon, and published scores of small models. |
+| Families covered | SWE-bench; terminal and shell suites; tool-calling suites with executable or AST checks; web-navigation suites that run from local snapshots; text-game suites (Jericho, TextWorld, ScienceWorld, ALFWorld, TALES); planning suites with validators (PlanBench, ACPBench); long-context multi-step suites (RULER) and the agent suites that are adjacent (AppWorld, tau-bench, InterCode, BrowseComp-Plus). |
+| Sources | arXiv abstract, HTML and PDF pages; GitHub repositories and READMEs; the Berkeley function-calling project pages; Hugging Face model cards. Search was by public benchmark name and topic only. |
+| How each source was read | Every page was read through a fetch service that answers a question about the page with a machine-made summary; it did not return the page verbatim. So every number below is "as summarized" and is not a verbatim reading. The service states a stored-copy date for most pages; those dates are in A-HAR-2.6 and are earlier than the read date above. No page was a live fetch, so a page may have changed since its copy date. |
+| Marks | **UNVERIFIED** = not established from a primary source in this pass; never to be used as fact. **‡** = a figure that came from a table the summary did not show in full, or that the service flagged as truncated. |
+| Reproduced by us | Nothing. Every `repro` field says so. |
+| Fetch failures | The Berkeley repository's tree page refused automated access (robots); its README and LICENSE were read from the raw files instead. One OpenReview page returned a browser check and nothing else. |
+
+#### A-HAR-2.1 What this repository already fixes (for comparison only)
+
+| Id | Fact | Label | Where |
+|---|---|---|---|
+| H-1 | PR-HAR-1 compares `om-harness` with a frozen roster on the same model, endpoint and budgets; task sets are public and "never tuned on"; metrics are task success, tokens, wall time, tool calls, replay fidelity, audit completeness. | DESIGNED | ONE_MIND.md §6, PR-HAR-1 |
+| H-2 | The standard model is Qwen3.5-0.8B as `mlx-community/Qwen3.5-0.8B-8bit` and `-4bit`, on an Apple M1 with 8 GB. | DECIDED (owner, 2026-12-13) | ONE_MIND.md §3.4 |
+| H-3 | Measured decode on this machine with mlx-lm: 58.4 tok/s (8-bit) and 100.7 tok/s (4-bit). Published community runs of the 8-bit model on an M1 8 GB: about 62 tok/s decode and about 840 tok/s prefill at 1k context, 1.8 GB peak, 2.4 GB at 16k. | MEASURED (R-009); the published figures are EXTERNAL | ONE_MIND.md §3.4, §9 |
+| H-4 | Metal recommends a working set of 5,726,633,984 B on this machine. | MEASURED (R-006, L20) | ONE_MIND.md §9 |
+| H-5 | G-STAT: at least 5 interleaved rounds per cell, median with bootstrap 95% CI, a win needs the CI to exclude parity. | GATE | ONE_MIND.md §5, §7.5 |
+
+#### A-HAR-2.2 The candidates in one table
+
+Verdicts: **feasible** = runs on the machine as published; **feasible with cuts** = runs if named categories or components are dropped; **not feasible** = fails a stated constraint. "0.8B-class figure" is the nearest published number for a model this small, with its size. A dash means none was found.
+
+| Candidate | Task unit and count | Checker | Environment | Licence | Split | Horizon | 0.8B-class figure | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| SWE-bench (Full, Lite, Verified) | a repository issue plus a codebase; 2,294 (Full), 500 (Verified); Lite count not read | the issue's tests run in a container after the patch | Docker required; recommended x86_64, 120 GB free, 16 GB RAM, 8 cores; arm64 "experimental"; clones and registry pulls | MIT | Verified is a fixed 500 subset; a rule can cut more | long (tens of tool calls; not read in this pass) | none below 4B found; Qwen3.5-4B 44.8% on Verified (third-party card, mini-SWE-agent); SWE-Gym-7B 10.6% | **not feasible** (8 GB, Docker image set, disk) |
+| Terminal-Bench 2.0 | one terminal task with its own container; 89 | a hidden pytest run in the container | Docker (Harbor harness); the paper lets agents use the internet | Apache-2.0 (repository); paper CC BY 4.0 | none stated | long | Qwen3.5-4B base: 1 of 31 tasks resolved, mean 26.2% of tests passed (a third-party dataset card) | **not feasible** (Docker, network assumed, floor at 4B) |
+| Long-Horizon-Terminal-Bench | one terminal task, hundreds of episodes; 46 | in-container grader, weighted sub-scores | Docker, Harbor format | not stated | none stated | hundreds of episodes | none; strongest model 28.3% at R ≥ 0.95 | **not feasible** (licence not stated, Docker, scale) |
+| BFCL (Berkeley function calling) | one prompt with function docs, or a multi-turn session over a state backend | AST match for single turn; state and response checks for multi-turn; no model judge | Python ≥3.10; local server option; the web-search category needs a SerpAPI key and network | Apache-2.0 | a fixed rule can cut it (the hash rule in the amendment) | one call (single turn); several turns (multi-turn base, 200 entries) | Qwen3-0.6B (prompt): non-live 67.78%, live 58.86%, multi-turn 1.38%, overall 45.76% (third-party); Qwen3.5-0.8B BFCL-V4 25.3 (vendor card, thinking mode) | **feasible with cuts** (drop web search and memory categories; multi-turn will floor) |
+| tau-bench / tau2-bench | a customer-service dialogue in airline or retail | database state comparison (not confirmed on the page read) | an LLM plays the user; default `gpt-4o` over an API | MIT | not stated | long dialogue | Qwen3.5-0.8B TAU2 11.6 (vendor card, thinking mode) | **not feasible** (user is a model, network) |
+| AppWorld | a task in 9 simulated apps with 457 APIs; 750 | database-state unit tests, with collateral-damage checks | Python ≥3.11, runs in process, Docker optional; data download size not stated | Apache-2.0, with an encryption rule on redistribution | `train`, `dev`, `test_normal`, `test_challenge` | long; the agent writes code | none; GPT-4o about 49% (normal) and 30% (challenge) in the paper | **feasible with cuts**, not chosen (code-writing at 0.8B is expected to floor; no small-model figure) |
+| WebArena | a task on five self-hosted sites; 812 | functional-correctness evaluators (details not read) | Docker sites; 1,000 GB root volume recommended; the map backend alone needs about 180 GB | Apache-2.0 | none stated | long | none; best GPT-4 agent 14.41% in the paper | **not feasible** (disk, memory) |
+| MiniWoB++ | a small synthetic web page task; over 100 environments | reward from the page state, time-scaled by default; raw and binary variants exist | Python ≥3.10, Selenium, Chrome and a matching ChromeDriver; DOM observation (screenshot also supplied); maintenance mode | MIT | none stated; a fixed rule can cut it | short (few actions per task; not read) | none below 9B; A3-Qwen3.5-9B 69.0 on the BrowserGym MiniWoB++ leaderboard | **feasible with cuts** (browser beside the model on 8 GB; reward variant fixed) |
+| WebShop | find and buy a product; 12,087 instructions over 1.18 M products | reward rule not read | Python 3.8, Java, spaCy model, data and index build at setup; a 1,000-product small mode | MIT (sidebar); LICENSE.md not read | not stated | medium | none; best model 29% in the 2022 paper | **feasible with cuts**, not chosen (setup downloads of unread size, reward rule unread) |
+| TALES (TextWorld, TextWorldExpress, ALFWorld, ScienceWorld, Jericho) | a text game; 122 (10, 16, 12, 30, 54) | each game's own scoring, 0 to 100 | `pip install tale-suite`; Python ≥3.12; Java ≥1.8 for TextWorldExpress and ScienceWorld; a Docker image is optional | MIT | not stated; seeds and folds exist in some members | 100 steps per game in the main evaluation | **Qwen3.5-0.8B (reasoning capped at 1,024 tokens): TALES 0.7; TextWorldExpress 0.0; ScienceWorld 2.3; Jericho 0.3**; Llama-3.2-1B: TextWorldExpress 19.0, ScienceWorld 2.4 ‡ | **feasible with cuts** (TextWorldExpress and ScienceWorld only; floor expected) |
+| TextWorldExpress | 5 to 9 fast generated games (page text inconsistent) | the game's score, per-game rules partly read | `pip install textworld-express`, Java 1.8 | Apache-2.0 | `gameFold` train, dev, test; seed argument | short to medium | see TALES row | **feasible** |
+| ScienceWorld | 30 task types in 10 families; about 7,207 variations (our sum of the README table) | the environment's score | Java 1.8+, Python 3.8+; pip | Apache-2.0 | not read | long (up to the step cap) | see TALES row | **feasible** (splits UNVERIFIED) |
+| TextWorld | generated games, `tw-make` with a seed | the game's reward | Python 3.9 to 3.12, Linux or macOS, system libraries; Windows via Docker | MIT (third-party parts GPL and Artistic) | seeds | short to medium | TALES: 0.0 for both small models | **feasible with cuts**, not chosen (floor) |
+| ALFWorld | household task in text form | the game's win condition | text-only `pip install alfworld`; data via `alfworld-download` (size not stated); Python 3.9; arm Macs need an x86 conda subdirectory | MIT (Fast Downward GPL-3.0) | `train`, `valid_seen`, `valid_unseen` is standard but its counts were not on the page read | medium | TALES: 0.0 for both small models | **feasible with cuts**, not chosen (floor, setup) |
+| Jericho | a human-written interactive fiction game; 54 in TALES | in-game score | Linux and Python ≥3.12 documented; macOS not documented; you supply the story files | GPL-2.0 (library); story files are commercial | none | up to 500 steps for the strongest models | TALES: 0.3 | **not feasible** (licence of the game files, floor) |
+| PlanBench | a PDDL-derived planning question; Blocksworld 600, Logistics 285, Mystery variants | VAL plan validator | Python; VAL (BSD-3-Clause) built from source | MIT (repository) | fixed instance files | one plan, many steps in the plan | none; GPT-4 34.3% on plan generation in the paper | **feasible with cuts**, not chosen (no small-model figure; one call per task) |
+| ACPBench | multiple-choice and boolean questions on action, change and planning; 7 task types over 13 domains | answer match | not read | not read | not read | one question | none | **not chosen** (not agentic) |
+| RULER | a synthetic long-context task, seeded; 13 configurations in 4 categories | an automatic metric (string-based; not confirmed) | Python; needs downloads of essays and QA sets; Docker deprecated | Apache-2.0 | seeds | one call per task | none | **not chosen** (one call, no loop to compare) |
+| InterCode | a Bash, SQL, Python or CTF task | reward from the environment | Docker required | MIT | 24 Bash test items in the example | short | none | **not feasible** (Docker; counts not read) |
+| BrowseComp-Plus | a hard research question over a fixed 100K-document corpus; 830 | an LLM judge (Qwen3-32B) | Java 21, flash-attn, GPUs for retrieval models | MIT | not stated | long | none | **not feasible** (model-graded) |
+| BALROG | game environments (the abstract names NetHack among them) | game progress | not read | not read | not read | long | none | **not chosen** (not read beyond the abstract) |
+
+#### A-HAR-2.3 Summaries
+
+Blocks follow ONE_MIND.md §4.7. Entries 01 to 08 are the families the packet named; 09 onward are the adjacent suites and the model cards that set the floor.
+
+```text
+id            LIT-C-HAR-01
+aspect        C-HAR
+title         SWE-bench: Can Language Models Resolve Real-World GitHub Issues? (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED (the page summary did not list them)
+venue         arXiv:2310.06770 (v3); venue not stated on the page read
+date          submitted 10 Oct 2023; v3 revised 11 Nov 2024
+links         https://arxiv.org/abs/2310.06770 ; https://github.com/SWE-bench/SWE-bench (commit unknown)
+evidence      preprint (paper); code only (harness)
+claims        2,294 task instances from 12 Python repositories; best model in the original paper, 1.96%. Repository: MIT licence; Verified is 500 problems that engineers confirmed are solvable; Docker required; recommended x86_64 with at least 120 GB free storage, 16 GB RAM and 8 CPU cores; arm64 support is "experimental" and needs a local image build. Data is loaded from Hugging Face and the task repositories are cloned during setup, and an image check talks to a registry, so the harness assumes network at setup. How success is checked was not on either page; the paper's abstract says only that the model edits the codebase to address the issue.
+value_to_us   Bears on PR-HAR-1 task choice only: it is the standard long-horizon agent suite, and it fails the machine constraint. Small-model reference points found (none below 4B): Qwen3.5-4B 44.8% on Verified with mini-SWE-agent, 500 issues (LIT-C-HAR-20, a third-party card); SWE-Gym-7B 10.6% on Verified (LIT-C-HAR-21).
+disposition   reject for this machine (Docker image set, disk, RAM); a cloud tier could run it, which is outside packet A-2
+repro         code public; not reproduced by us
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the page (‡ for sizes)
+```
+
+```text
+id            LIT-C-HAR-02
+aspect        C-HAR
+title         Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line Interfaces
+authors       UNVERIFIED (author list was cut off in the page read)
+venue         arXiv:2601.11868 (v1); ICLR 2026 per the proceedings listing found by search
+date          submitted 17 Jan 2026 per the search result; v1 read
+links         https://arxiv.org/abs/2601.11868 ; https://github.com/laude-institute/terminal-bench (commit unknown)
+evidence      peer reviewed (ICLR 2026, per the listing); code only for the harness
+claims        Terminal-Bench 2.0 has 89 tasks selected from 229 contributed ones; each has its own environment, a human-written solution and tests. Frontier agents score below 65%: GPT-5.2 with Codex CLI about 63%, another frontier model with Terminus 2 58%; the best open-weight model, Kimi K2 Thinking, 36%; "smaller models" about 15% with none named ‡. The paper says agents may use the internet to install packages and search. Repository (v1 line, "about 100 tasks", beta): Apache-2.0; needs `uv` and Docker; every task has a test script. The paper page is marked CC BY 4.0.
+value_to_us   The standard shell-task suite, and the one most harnesses report. It needs containers per task and assumes network, so it fails "offline on 8 GB". A third-party Terminal-Bench 2.0 run of Qwen3.5-4B base with the Terminus-2 prompt on 31 tasks resolved 1 task (LIT-C-HAR-20), so a 0.8B model is expected to sit on the floor (UNVERIFIED: no 0.8B run found).
+disposition   reject for this machine
+repro         code public; not reproduced by us
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract, HTML and PDF pages (‡ for the table figures, which were cut off)
+```
+
+```text
+id            LIT-C-HAR-03
+aspect        C-HAR
+title         Long-Horizon-Terminal-Bench: Testing the Limits of Agents on Long-Horizon Terminal Tasks with Dense Reward-Based Grading
+authors       UNVERIFIED
+venue         arXiv:2607.08964
+date          unknown (id implies 2026-07)
+links         https://arxiv.org/pdf/2607.08964 ; project page https://zli12321.github.io/LHTB/
+evidence      preprint
+claims        46 long-horizon tasks in nine categories; each task is meant to take hundreds of episodes and tens of minutes to hours. An in-container grader scores weighted sub-tasks in [0, 1]; a task counts as resolved at 0.95. Each task is a Harbor-format Docker task with a hidden verifier. Strongest model 28.3% at 0.95; the mean over 17 models 6.4%; the cheapest model about $3.62 per task. No licence was stated; the code was announced as to be released.
+value_to_us   Confirms that the long end of terminal work floors even large models. No small-model figures, no licence, Docker per task.
+disposition   reject
+repro         not released at the time of the page copy; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the PDF
+```
+
+```text
+id            LIT-C-HAR-04
+aspect        C-HAR
+title         The Berkeley Function Calling Leaderboard (BFCL): From Tool Use to Agentic Evaluation of Large Language Models
+authors       Patil et al.; full list UNVERIFIED
+venue         ICML 2025, PMLR 267 (the page title carries the id "patil25a")
+date          2025; leaderboard page states "V4, last updated 2026-04-12"
+links         https://proceedings.mlr.press/v267/patil25a.html ; https://github.com/ShishirPatil/gorilla (the `berkeley-function-call-leaderboard` folder; commit unknown); https://gorilla.cs.berkeley.edu/blogs/13_bfcl_v3_multi_turn.html ; https://gorilla.cs.berkeley.edu/blogs/8_berkeley_function_calling_leaderboard.html ; https://pypi.org/project/bfcl-eval/2025.8.5/
+evidence      peer reviewed (paper); code only (harness)
+claims        The paper's abstract names an AST evaluation method, serial and parallel calls across languages, abstention, and stateful multi-step settings. Categories in the repository: `simple_python`, `simple_java`, `simple_javascript`, `multiple`, `parallel`, `parallel_multiple`, `irrelevance`, `live_*` (user-contributed), `multi_turn_base`, `multi_turn_miss_func`, `multi_turn_miss_param`, `multi_turn_long_context`, `memory_kv`, `memory_vector`, `memory_rec_sum`, `web_search_base`, `web_search_no_snippet`; the web-search tests need a SerpAPI key and the no-snippet variant needs network. Multi-turn (V3 blog): 200 entries in each of base, missing function, missing parameter and long context, plus 200 composite, 800 augmented in all; backends are Vehicle Control, Trading, Travel Booking, a file system, Message, Twitter, Ticket and Math; each entry is checked at the end of every turn by a state check (backend state against the expected state, attributes starting with "_" ignored) and a response check (the call path against labelled minimal paths, subset matching), and an entry passes only if both pass in all turns; an entry that hits the step limit is marked wrong (the limit's value was not on the page). Single-turn counts on the V1 blog page: simple Python 400, multiple 200, parallel 200, parallel multiple 200; those counts were for V1 and the blog's own totals did not reconcile, so current counts are UNVERIFIED. Local models: `bfcl generate --backend vllm` or `sglang`, or an existing server with `--skip-server-setup`; Python ≥3.10; the repository's data and statistics are stated as Apache-2.0 and the LICENSE file is Apache-2.0.
+value_to_us   The only candidate with a deterministic checker, an offline local-server path, a permissive licence and a published figure for a model in the same size range. Its single-turn categories are not long-horizon; its multi-turn base category is the multi-step part and is expected to floor (LIT-C-HAR-17).
+disposition   adopt as the first suite, with cuts (drop web search and memory; fix the category list before any run)
+repro         code public; not reproduced by us
+conflicts     LIT-C-HAR-17 and LIT-C-HAR-18 disagree on Qwen3-0.6B (45.76% overall in prompt mode against 44.1 to 46.4 on V3); the two use different BFCL versions and modes
+read_by       cloud session, 2026-12-15; summaries of the paper page, the repository README, TEST_CATEGORIES.md and the two blog pages
+```
+
+```text
+id            LIT-C-HAR-05
+aspect        C-HAR
+title         tau-bench (repository)
+authors       Sierra Research; paper not read in this pass
+venue         code only; no paper read
+date          unknown
+links         https://github.com/sierra-research/tau-bench (commit unknown)
+evidence      code only
+claims        MIT. Airline and retail environments. The user is played by an LLM, default `gpt-4o` through an API, and runs need provider keys. The README says its tasks are not updated and points to a successor repository (tau2/tau3) with fixed tasks. Task count and reward rule were not on the page.
+value_to_us   The user is a model and the default path needs a network. A deterministic, offline run would have to replace the simulated user, which changes the benchmark. Qwen3.5-0.8B's vendor-reported TAU2 figure is 11.6 (thinking mode; LIT-C-HAR-19), produced with whatever user model the vendor used (UNVERIFIED).
+disposition   reject
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the README
+```
+
+```text
+id            LIT-C-HAR-06
+aspect        C-HAR
+title         AppWorld: A Controllable World of Apps and People for Benchmarking Interactive Coding Agents (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED
+venue         arXiv:2407.18901
+date          unknown
+links         https://arxiv.org/abs/2407.18901 ; https://github.com/StonyBrookNLP/appworld (commit unknown)
+evidence      preprint (paper); code only
+claims        9 apps through 457 APIs, about 100 fictitious users, 750 tasks; success by state-based unit tests that also detect collateral damage; GPT-4o solves about 49% of normal and 30% of challenge tasks. Repository: Apache-2.0 with an added rule that redistribution, derivatives included, must be encrypted; Python ≥3.11; `pip install appworld`, `appworld install`, `appworld download data`; the environment runs in process with no server; splits `train`, `dev`, `test_normal`, `test_challenge`, where only train and dev expose ground truth; users are asked not to tune on test sets. Download size and RAM were not stated.
+value_to_us   A true long-horizon tool-use suite with a state-based checker that runs offline once installed. The agent writes code against APIs, which a 0.8B model is not expected to do (UNVERIFIED: no small-model figure found; the page read for a leaderboard listed only 33B and larger models).
+disposition   idea only for a larger model; not chosen at 0.8B
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract, the README and a leaderboard page
+```
+
+```text
+id            LIT-C-HAR-07
+aspect        C-HAR
+title         WebArena: A Realistic Web Environment for Building Autonomous Agents (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED
+venue         arXiv:2307.13854
+date          unknown
+links         https://arxiv.org/abs/2307.13854 ; https://github.com/web-arena-x/webarena ; https://github.com/web-arena-x/webarena/blob/main/environment_docker/README.md
+evidence      preprint (paper); code only
+claims        812 examples scored by functional correctness; best GPT-4 agent 14.41% against 78.24% for humans (paper). Repository: Apache-2.0; Playwright; self-hosted shopping, shopping-admin, forum, GitLab, Wikipedia (Kiwix), map and homepage sites on fixed ports; a recommended 1,000 GB root volume; the map backend alone about 180 GB; the environment must be rebuilt from its images after a full evaluation. Evaluator rules were not on the pages read.
+value_to_us   The standard web-navigation suite and the model for "run from local snapshots", but its snapshots are far beyond 8 GB.
+disposition   reject for this machine
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract, the README and the environment README
+```
+
+```text
+id            LIT-C-HAR-08
+aspect        C-HAR
+title         MiniWoB++ (miniwob-plusplus) and its BrowserGym leaderboard slice
+authors       Farama Foundation (library); the extension paper is arXiv:1802.08802, Liu, Guu, Pasupat, Shi, Liang
+venue         library docs and a leaderboard page; the arXiv paper is ICLR 2018 (the docs name it as the MiniWoB++ citation)
+date          leaderboard page: released 2023-08-14, updated 2026-08-11
+links         https://github.com/Farama-Foundation/miniwob-plusplus ; https://miniwob.farama.org/ ; https://miniwob.farama.org/content/reward/ ; https://miniwob.farama.org/content/observation_space/ ; https://benchmarklist.com/benchmarks/miniwob/ ; https://github.com/ServiceNow/BrowserGym
+evidence      code only; the leaderboard page is a third-party listing
+claims        MIT; "over 100 web interaction environments"; Python ≥3.10 on Linux or macOS; Selenium with Chrome or Chromium and a matching ChromeDriver; the library is in maintenance mode. Observations carry the task text, the fields, a screenshot and the visible DOM elements. The reward is 0 during an episode and in [-1, 1] at termination; by default a positive reward is scaled by the time left, and `get_raw_reward`, `get_binary_reward` and `get_thresholded_reward` remove the time scaling or the partial credit; whether a fixed seed reproduces the task was not on the page. BrowserGym lists MiniWoB beside WebArena and others and needs Playwright. Leaderboard (BrowserGym MiniWoB++ slice): best 74.9, A3-Qwen3.5-9B 69.0, GPT-5-nano 64.8, GPT-4o-mini 56.6, the lowest listed; no model under 9B.
+value_to_us   The cheapest web-interaction suite to run from local pages. The time-scaled default reward is not deterministic, so a fixed variant (raw or binary) must be named before any run. No figure exists for a sub-9B model, so a floor cannot be read in advance (UNVERIFIED).
+disposition   challenger arm for the third suite, conditional on a pilot
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the README, three documentation pages, the BrowserGym README and the leaderboard page
+```
+
+```text
+id            LIT-C-HAR-09
+aspect        C-HAR
+title         TALES: Text Adventure Learning Environment Suite
+authors       Christopher Zhang Cui, Xingdi Yuan, Ziang Xiao, Prithviraj Ammanabrolu, Marc-Alexandre Côté
+venue         arXiv:2504.14128 (v5)
+date          submitted 2025-04-22; v5 dated 2026-12-01
+links         https://arxiv.org/abs/2504.14128 ; https://github.com/microsoft/tale-suite (commit unknown)
+evidence      preprint; code only for the suite
+claims        122 games: TextWorld 10, TextWorldExpress 16, ALFWorld 12, ScienceWorld 30, Jericho 54. Each game is scored 0 to 100 by its own rules and tasks are weighted equally; 100 steps per game in the main evaluation, with some 300-step and two 500-step runs. Top agents "fail to achieve 25%" on the human-written games within 100 steps. Table 4 (as summarized, read twice with the same figures): Qwen3.5-0.8B with reasoning capped at 1,024 tokens: TextWorld 0.0, TextWorldExpress 0.0, ALFWorld 0.0, ScienceWorld 2.3, Jericho 0.3, TALES 0.7; Qwen3.5-2B (1,024): 0.0, 31.3, 0.0, 3.3, 0.5, 5.1; Llama-3.2-1B-Instruct: 0.0, 19.0, 0.0, 2.4, 0.6, 3.3; Qwen2.5-7B-Instruct: 27.7, 45.6, 0.0, 12.6, 0.7, 11.7; Llama-3.1-8B-Instruct: 29.7, 50.3, 0.0, 15.7, 2.3, 13.9. For games with restrictive licences the authors release only actions, seeds and scores. The repository: MIT; Python ≥3.12; Java ≥1.8 for TextWorldExpress and ScienceWorld; an optional Docker image; replay from a log with `--continue-from` is deterministic and re-checks observations against the logged trajectory; wandb and API access are optional uses.
+value_to_us   The one published long-horizon figure for the exact model: TALES 0.7 out of 100 for Qwen3.5-0.8B. It says plainly where the floor is. TextWorldExpress and ScienceWorld are the members that run from pip with Java only. The suite's scoring is not a success rate; a full-completion rate must be derived from the environment's own terminal flag (UNVERIFIED that every member exposes one).
+disposition   adopt as the second suite, TextWorldExpress and ScienceWorld members only
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract page, the PDF, the HTML page and the repository README
+```
+
+```text
+id            LIT-C-HAR-10
+aspect        C-HAR
+title         TextWorld: A Learning Environment for Text-based Games, and TextWorldExpress (title from memory, not on the page read: UNVERIFIED)
+authors       TextWorld: Microsoft authors, list UNVERIFIED; TextWorldExpress: cognitiveailab
+venue         arXiv:1806.11532 (TextWorld); repositories for both
+date          unknown for both
+links         https://arxiv.org/abs/1806.11532 ; https://github.com/microsoft/TextWorld ; https://github.com/cognitiveailab/TextWorldExpress
+evidence      preprint (TextWorld); code only (both)
+claims        TextWorld: a sandbox for RL agents on text games that tracks state and assigns reward, with a generator that controls difficulty and scope; `tw-make custom` takes room count, object count, quest length and a seed; MIT, with Inform7 (Artistic 2.0), Jericho (GPL-2.0) and Fast Downward (GPL-3.0) named as third-party parts; Python 3.9 to 3.12 on Linux and macOS. TextWorldExpress: Apache-2.0; Java 1.8; `pip install textworld-express`; `reset` takes a `seed` and a `gameFold` of train, dev or test; the page lists CookingWorld, TextWorld Commonsense, Coin Collector, Map Reader, Arithmetic, Sorting, Simon Says and Pecking Order (its own count of "4" does not match its list); scoring rules were given for Map Reader, Arithmetic and Sorting only; it states the core runs millions of steps per second and the Python interface about ten times slower. Whether the same seed always gives the same game was not stated.
+value_to_us   The cheapest source of an unbounded, seedable, held-out-able task stream: folds already separate the content (for CookingWorld, ingredients; for TWC, object lists), which is the nearest thing to a held-out split by construction. Reproducibility from a seed must be tested before any run (UNVERIFIED).
+disposition   adopt (TextWorldExpress) inside the second suite; TextWorld itself not chosen (0.0 for both small models in LIT-C-HAR-09)
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the two READMEs and the abstract page
+```
+
+```text
+id            LIT-C-HAR-11
+aspect        C-HAR
+title         ScienceWorld: Is your Agent Smarter than a 5th Grader? (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED
+venue         arXiv:2203.07540
+date          unknown
+links         https://arxiv.org/abs/2203.07540 ; https://github.com/allenai/ScienceWorld (commit unknown)
+evidence      preprint; code only
+claims        An interactive text environment at an elementary-science level; the abstract's headline is that a 1.5-million-parameter agent trained interactively for 100k steps beat an 11-billion-parameter model trained on millions of expert demonstrations. Repository: Apache-2.0; Java 1.8+ and Python 3.8+; 30 task IDs in 10 families; per-task variation counts from 10 (task 8-2) to 1,386 (task 9-2), about 7,207 in all by our sum of the README table; the page did not state splits, scoring or offline use, and the macOS steps were not shown.
+value_to_us   A long-horizon, deterministic-by-construction suite with thousands of variations. At 0.8B the TALES figure is 2.3 average score (LIT-C-HAR-09). Whether train, dev and test variation lists exist in the pinned release is UNVERIFIED.
+disposition   adopt inside the second suite, with its split rule fixed by the amendment
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract page and the README
+```
+
+```text
+id            LIT-C-HAR-12
+aspect        C-HAR
+title         ALFWorld (repository)
+authors       the ALFWorld authors; paper not read in this pass
+venue         code only
+date          unknown
+links         https://github.com/alfworld/alfworld
+evidence      code only
+claims        MIT (Fast Downward is GPL-3.0). `pip install alfworld[full]` in Python 3.9; the plain install is the text version, the visual and embodied modes need more; data from `alfworld-download` into `~/.cache/alfworld/` with the size not stated; on arm Macs the page suggests an x86 conda subdirectory; its tested hardware was 16 GB RAM with a GPU. Counts of games and the six task types were not on the page.
+value_to_us   TALES scores both small models 0.0 on its 12 ALFWorld games (LIT-C-HAR-09), so it adds cost and setup and no signal at this size.
+disposition   reject for now (floor)
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the README
+```
+
+```text
+id            LIT-C-HAR-13
+aspect        C-HAR
+title         Interactive Fiction Games: A Colossal Adventure (Jericho) (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED (the abstract page summary did not state them)
+venue         arXiv:1909.05398; repository https://github.com/microsoft/jericho
+date          unknown
+links         https://arxiv.org/abs/1909.05398 ; https://github.com/microsoft/jericho
+evidence      preprint; code only
+claims        The abstract describes a learning environment for human-made interactive fiction; no game count on the page read. Repository: GPL-2.0; Linux and Python ≥3.12 are the stated requirements and macOS is not documented; users supply the story files (the example loads `zork1.z5`). TALES: 54 Jericho games; the strongest agents stay under 25% of the maximum score in 100 steps, and non-thinking models hit the 100-step cap unfinished in 99.2% of trajectories.
+value_to_us   Fails on two counts here: the story files are commercial or restricted (TALES says it releases only actions, seeds and scores for such games), and the 0.8B figure is 0.3.
+disposition   reject (licence of the game files; floor)
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract page, the README and LIT-C-HAR-09
+```
+
+```text
+id            LIT-C-HAR-14
+aspect        C-HAR
+title         PlanBench: An Extensible Benchmark for Evaluating Large Language Models on Planning and Reasoning about Change (title from memory, not on the page read: UNVERIFIED)
+authors       UNVERIFIED
+venue         arXiv:2206.10498; repository https://github.com/karthikv792/LLMs-Planning
+date          unknown
+links         https://arxiv.org/abs/2206.10498 ; https://github.com/karthikv792/LLMs-Planning ; https://github.com/KCL-Planning/VAL
+evidence      preprint; code only
+claims        Eight test cases (plan generation, cost-optimal planning, plan verification, reasoning about plan execution, robustness to goal reformulation, plan reuse, replanning, plan generalization). Blocksworld 600 instances, Logistics 285, plus obfuscated Mystery variants; the paper states "We used the Fast-Downward system as the planner and VAL as the plan validator". Paper results: GPT-4 34.3% (206 of 600) and InstructGPT-3 6.8% on Blocksworld plan generation. Repository: MIT; its later table lists 600 each for Blocksworld, Mystery and Randomized Mystery and 110 for Blocksworld Hard, with the smallest listed model LLaMA-3 70B (34.16% Blocksworld). VAL: BSD-3-Clause; builds on macOS with Xcode tools, cmake, make and bison, with a flex workaround.
+value_to_us   The planning suite with a real validator and a permissive licence. One plan per task, so the harness has little to do; no figure below 70B on the benchmark itself.
+disposition   idea only
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract, the PDF (first 100,000 characters), the repository README and the VAL README
+```
+
+```text
+id            LIT-C-HAR-15
+aspect        C-HAR
+title         ACPBench: Reasoning about Action, Change, and Planning
+authors       UNVERIFIED
+venue         arXiv:2410.05669
+date          unknown
+links         https://arxiv.org/abs/2410.05669 ; https://ibm.github.io/ACPBench (named on the page, not read)
+evidence      preprint
+claims        7 reasoning task types over 13 planning domains; problems come from formal-language domain descriptions so answers are provably correct and more can be generated; 22 LLMs and one reasoning model were tested; multiple-choice and boolean formats. Question counts, protocol and small-model results were not on the page.
+value_to_us   Planning knowledge questions, not agent episodes; the harness is not exercised.
+disposition   reject for PR-HAR-1 (not agentic)
+repro         code not checked; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the abstract page
+```
+
+```text
+id            LIT-C-HAR-16
+aspect        C-HAR
+title         Two small-model planning papers: VOLTS (PMLR v318) and "Exploring and Benchmarking the Planning Capabilities of Large Language Models"
+authors       VOLTS: Massad et al. (page id "massad26a"); the second: UNVERIFIED
+venue         PMLR 318; arXiv:2406.13094
+date          unknown
+links         https://proceedings.mlr.press/v318/massad26a.html ; https://arxiv.org/pdf/2406.13094
+evidence      peer reviewed (VOLTS); preprint
+claims        VOLTS: Llama 3.1 8B at 4 bits on 2,000 problems (500 each from Blocksworld, Logistics, DriverLog, Rover) with a symbolic validator inside decoding: valid plans for 76% of tasks, against 7% for GPT-4o and 0.13% for a fine-tuned baseline without in-loop validation. The second paper: Blocksworld, Logistics and Mini-Grid in PDDL and natural language, plans checked with a PDDL verifier that cites VAL; models are Gemini and GPT-4 Turbo and Gemma 2 27B; no dataset licence on the page.
+value_to_us   Shows that a validator inside the loop moves small-model planning from near zero to most tasks. That is a harness effect, which is what PR-HAR-1 wants to see, but it was measured at 8B and only in planning.
+disposition   idea only
+repro         not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the abstract page and the PDF
+```
+
+```text
+id            LIT-C-HAR-17
+aspect        C-HAR
+title         TinyLLM: Evaluation and Optimization of Small Language Models for Agentic Tasks on Edge Devices
+authors       UNVERIFIED
+venue         arXiv:2511.22138
+date          unknown
+links         https://arxiv.org/pdf/2511.22138
+evidence      preprint
+claims        BFCL results, Table I (as summarized; the page flags its own column labels and Tables III and IV as inconsistent with the text): Qwen3-1.7B (prompt) overall 55.49%, live 63.48%, non-live 80.03%, multi-turn 16.88%; xLAM-2-1b-fc-r (function-calling mode) 53.97%, 61.57%, 72.42%, 8.38%; Qwen3-0.6B (prompt) 45.76%, 58.86%, 67.78%, 1.38%; TinyLlama-1.1B 19.73% with 0.00% multi-turn.
+value_to_us   The best third-party figure for a sub-1B model on BFCL by category: single-turn well above zero, multi-turn at the floor.
+disposition   baseline (expected-floor evidence)
+repro         not reproduced
+conflicts     LIT-C-HAR-18 (different BFCL version and mode)
+read_by       cloud session, 2026-12-15; summary of the PDF
+```
+
+```text
+id            LIT-C-HAR-18
+aspect        C-HAR
+title         Qwen3 Technical Report
+authors       Qwen Team
+venue         arXiv:2505.09388
+date          unknown
+links         https://arxiv.org/pdf/2505.09388
+evidence      technical report
+claims        BFCL v3, Tables 19 and 20 (as summarized; the page copy covered the first 100,000 of 117,912 characters): Qwen3-0.6B 46.4 (thinking) and 44.1 (non-thinking); Qwen3-1.7B 56.6 and 52.2.
+value_to_us   Vendor figures for the previous generation of the same size class.
+disposition   baseline
+repro         not reproduced
+conflicts     LIT-C-HAR-17
+read_by       cloud session, 2026-12-15; summary of the PDF
+```
+
+```text
+id            LIT-C-HAR-19
+aspect        C-HAR
+title         Model cards: Qwen3.5-0.8B, Qwen3.5-2B, Qwen3.5-4B
+authors       Qwen Team
+venue         Hugging Face model cards
+date          unknown (copies dated 2026-12-12 to 2026-12-14)
+links         https://huggingface.co/Qwen/Qwen3.5-0.8B ; https://huggingface.co/Qwen/Qwen3.5-2B ; https://huggingface.co/Qwen/Qwen3.5-4B
+evidence      vendor documentation
+claims        Qwen3.5-0.8B: BFCL-V4 25.3 and TAU2-Bench 11.6, both under a "General Agent (Thinking)" heading; Apache-2.0; native context 262,144 tokens; non-thinking is the default. The 2B card: BFCL-V4 43.6, TAU2-Bench 48.8. The 4B card: BFCL-V4 50.3, TAU2-Bench 79.9 (this last figure is as summarized and unusually high next to the 9B figure of 79.1; read ‡). None of the three cards had a SWE-bench or Terminal-Bench row in the pages read. How the vendor aggregates BFCL-V4 (which categories, which handler) was not on the pages.
+value_to_us   Vendor-reported agent figures for the exact model, in thinking mode. Not comparable with a local run in non-thinking mode, and not by category.
+disposition   baseline (expected-floor evidence)
+repro         not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the three cards
+```
+
+```text
+id            LIT-C-HAR-20
+aspect        C-HAR
+title         Third-party small-model SWE and terminal records (a model card and a dataset card)
+authors       Hugging Face users `AxiaoDBL` and `violetxi`
+venue         Hugging Face model card; dataset card
+date          unknown
+links         https://huggingface.co/AxiaoDBL/qwen3.5-4b-swebench-sft ; https://huggingface.co/datasets/violetxi/tb2-eval-qwen35-4b-base
+evidence      code only; unreviewed third-party cards
+claims        Model card: Qwen3.5-4B with the mini-SWE-agent harness resolves 224 of 500 SWE-bench Verified issues (44.8%); after supervised tuning on 2,784 trajectories, 275 of 500 (55.0%). Dataset card: Qwen3.5-4B base with the Terminus-2 prompt, run through Harbor on Apptainer, on 31 Terminal-Bench 2.0 tasks: 1 task fully resolved, mean 26.2% of test cases passed.
+value_to_us   Gives the nearest sub-5B points on SWE and terminal suites; they differ widely between the two suites. Neither covers 0.8B. Unreviewed, so used only as a bound on what is plausible.
+disposition   idea only
+repro         not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of the two cards
+```
+
+```text
+id            LIT-C-HAR-21
+aspect        C-HAR
+title         From SWE-Zero to SWE-Hero: Execution-free to Execution-based Fine-tuning for Software Engineering Agents
+authors       NVIDIA authors; list UNVERIFIED
+venue         arXiv:2604.01496 (v1)
+date          unknown
+links         https://arxiv.org/html/2604.01496v1
+evidence      preprint
+claims        Table 2 (SWE-bench Verified), "about 7B" group: SWE-Hero-7B 52.7%, SWE-Gym-7B 10.6%. The visible text had no model below 7B; the last 20,000 characters were not read.
+value_to_us   The smallest SWE-bench Verified figures with a named model below 8B in this pass, after distillation from a 480B model; shows that small SWE agents come from trained trajectories, which this plan does not do at the harness comparison.
+disposition   idea only
+repro         not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summary of the HTML (first 100,000 characters)
+```
+
+```text
+id            LIT-C-HAR-22
+aspect        C-HAR
+title         RULER, InterCode, BrowseComp-Plus and BALROG (adjacent suites)
+authors       NVIDIA (RULER); Princeton NLP (InterCode); the BrowseComp-Plus authors; BALROG authors UNVERIFIED
+venue         repositories; arXiv:2411.13543 (BALROG, abstract only)
+date          unknown
+links         https://github.com/NVIDIA/RULER ; https://github.com/princeton-nlp/intercode ; https://github.com/texttron/BrowseComp-Plus ; https://arxiv.org/abs/2411.13543
+evidence      code only; preprint (BALROG)
+claims        RULER: Apache-2.0; 4 categories and 13 task configurations; data generated from a seed, a tokenizer and a length; contexts of 4K to 128K; includes variable tracking with configurable chains and hops, and aggregation tasks; needs downloaded essays and QA sets. InterCode: MIT; Bash, CTF, Python and SQL; Docker required; success rate is the fraction of final scores equal to 1.0; the page showed 24 Bash test items in its example and no small-model results. BrowseComp-Plus: MIT; 830 queries over a fixed corpus of about 100K documents with retrieval run offline (BM25 or Qwen3-Embedding), judged by Qwen3-32B, Java 21, flash-attn; its sample result is gpt-oss-20b at 32.17% accuracy. BALROG: games of varying difficulty up to NetHack; several models do worse with visual input than with text.
+value_to_us   RULER's variable tracking is the one long-context multi-step item that is seeded and string-checked, but it is one call per task so no harness differs from another. The other three fail on Docker or on a model judge.
+disposition   idea only (RULER); reject (InterCode, BrowseComp-Plus); not read (BALROG)
+repro         code public; not reproduced
+conflicts     none
+read_by       cloud session, 2026-12-15; summaries of three READMEs and one abstract page
+```
+
+#### A-HAR-2.4 What the summaries say when read together
+
+1. **The long-horizon suites that carry a deterministic checker are the ones with heavy environments, and the light ones are short.** SWE-bench, Terminal-Bench, WebArena, InterCode and the long terminal suite need Docker, disks or both (01, 02, 03, 07, 22). The suites that install with pip and a JVM or a browser (TextWorldExpress, ScienceWorld, MiniWoB++, BFCL, AppWorld, PlanBench) are the ones that fit.
+2. **The floor is real and published for this exact model.** TALES reports 0.7 out of 100 for Qwen3.5-0.8B, with TextWorldExpress 0.0 and ScienceWorld 2.3 (09). The nearest Llama 1B model reaches 19.0 on TextWorldExpress, so the floor on that member is not the same for every model. On BFCL a 0.6B model keeps most of its single-turn score and loses almost all of its multi-turn score (1.38%) (17). A third-party run of a 4B model resolves 1 of 31 Terminal-Bench 2.0 tasks (20).
+3. **So the only signal at 0.8B in advance is single-turn tool calling and perhaps MiniWoB++.** Neither is long-horizon in the strict sense. Nothing in the published record shows a long-horizon suite where Qwen3.5-0.8B scores above a few points. A PR-HAR-1 claim about success on long-horizon work at this model size is therefore not testable on the evidence found, and a pilot must say so before the campaign is paid for.
+4. **A harness effect on small models has been shown, but in planning at 8B.** A validator inside the decode loop took valid plans from near zero to 76% (16). That supports measuring cost and fidelity even where success floors, but it does not show that a loop alone lifts a 0.8B model.
+5. **Held-out cuts are available by construction in the generated suites** (TextWorldExpress folds and seeds, ScienceWorld variations, BFCL and MiniWoB task lists by a hash rule), and in AppWorld by its own split. SWE-bench and Terminal-Bench offer only a fixed list.
+6. **Thinking mode matters to every figure.** The vendor's agent figures for the model are thinking-mode figures; the TALES row caps reasoning at 1,024 tokens; the default of the model is non-thinking (19). A local run must state which mode it used.
+
+#### A-HAR-2.5 Gaps and UNVERIFIED
+
+| Item | Status |
+|---|---|
+| Any run of a 0.8B model on SWE-bench, Terminal-Bench, AppWorld, MiniWoB++, BFCL multi-turn or PlanBench | **UNVERIFIED**: none found. The only 0.8B-class agent figures found are the vendor's (BFCL-V4 25.3, TAU2 11.6) and TALES (0.7). |
+| What the vendor's BFCL-V4 25.3 aggregates | **UNVERIFIED**: categories and handler not on the card. |
+| Current BFCL category sizes in V4 | **UNVERIFIED**: the counts read are from the V1 blog and do not reconcile; the V3 multi-turn base count (200) was read. The step limit for multi-turn entries is UNVERIFIED. |
+| Whether BFCL's non-live and live categories run with no network and no key | **UNVERIFIED** in the pages read; only web search was stated to need a key and network. Memory categories were not read for requirements. |
+| Seed determinism of TextWorldExpress and of the tale-suite wrapper; whether tale-suite exposes seeds, folds or variations | **UNVERIFIED**. |
+| ScienceWorld train, dev and test variation lists | **UNVERIFIED**: the README summary did not mention them. |
+| The reward and "success" definition of each TALES member as a terminal flag | **UNVERIFIED**; scores are 0 to 100 by per-game rules. |
+| MiniWoB++: reproducibility of a task from a seed; step limits and episode timer; memory use of Chrome beside the model on 8 GB | **UNVERIFIED**. |
+| MiniWoB++ origin paper: the docs name arXiv:1802.08802 as its citation; the abstract page itself did not name MiniWoB++ | Taken from the docs page; the paper was not read beyond its abstract. |
+| WebShop reward rule, WebShop LICENSE.md, setup download sizes | **UNVERIFIED**. |
+| SWE-bench Lite size (300 is the usual figure, not read here); how SWE-bench success is checked | **UNVERIFIED** from the pages read. |
+| Whether Docker Desktop plus the model fits 8 GB | **UNVERIFIED** and not measured; the SWE and terminal verdicts rest on the published requirements and the licence and task assumptions above, not on a local test. |
+| Author lists and exact dates for most arXiv entries | **UNVERIFIED**: the summaries did not return them. |
+| The tau-bench paper, the BFCL paper's PDF, the AppWorld paper beyond its abstract | **Not read.** |
+| Numbers marked ‡ | Came from a summary of a truncated page or an unread table; check against the PDF before use. |
+
+#### A-HAR-2.6 Sources read, with copy dates
+
+"Copy date" is the stored-copy date the fetch service stated; "not stated" means it gave none. All pages were read on 2026-12-15.
+
+| Source | Copy date |
+|---|---|
+| https://github.com/SWE-bench/SWE-bench | 2026-10-30 |
+| https://arxiv.org/abs/2310.06770 | 2026-11-19 |
+| https://arxiv.org/abs/2504.21798 (SWE-smith abstract, read to look for small models) | 2026-10-07 |
+| https://arxiv.org/html/2604.01496v1 | 2026-11-21 |
+| https://arxiv.org/html/2606.16038 (no model under 4B found) | 2026-12-05 |
+| https://github.com/laude-institute/terminal-bench | 2026-11-10 |
+| https://arxiv.org/abs/2601.11868 ; /html/2601.11868v1 ; /pdf/2601.11868 | 2026-12-02 ; 2026-09-19 ; 2026-09-20 |
+| https://arxiv.org/pdf/2607.08964 | 2026-10-20 |
+| https://huggingface.co/datasets/violetxi/tb2-eval-qwen35-4b-base | 2026-11-25 |
+| https://huggingface.co/AxiaoDBL/qwen3.5-4b-swebench-sft | 2026-11-28 |
+| https://raw.githubusercontent.com/ShishirPatil/gorilla/main/berkeley-function-call-leaderboard/README.md ; .../LICENSE (repository root) ; .../TEST_CATEGORIES.md | 2026-11-17 ; 2026-10-19 ; 2026-12-02 |
+| https://proceedings.mlr.press/v267/patil25a.html ; https://gorilla.cs.berkeley.edu/leaderboard.html | 2026-12-14 ; 2026-12-14 |
+| https://pypi.org/project/bfcl-eval/2025.8.5/ | 2026-11-10 |
+| https://gorilla.cs.berkeley.edu/blogs/13_bfcl_v3_multi_turn.html ; .../8_berkeley_function_calling_leaderboard.html | not stated ; not stated |
+| https://arxiv.org/pdf/2511.22138 ; https://arxiv.org/pdf/2505.09388 | 2026-12-13 ; 2026-10-24 |
+| https://huggingface.co/Qwen/Qwen3.5-0.8B ; /Qwen3.5-2B ; /Qwen3.5-4B | 2026-12-14 ; 2026-12-12 ; 2026-12-14 |
+| https://github.com/sierra-research/tau-bench | 2026-12-03 |
+| https://arxiv.org/abs/2407.18901 ; https://github.com/StonyBrookNLP/appworld ; https://hal.cs.princeton.edu/appworld_test_normal | 2026-10-07 ; not stated ; not stated |
+| https://arxiv.org/abs/2307.13854 ; https://github.com/web-arena-x/webarena ; .../environment_docker/README.md | 2026-10-07 ; 2026-12-02 ; 2026-09-18 |
+| https://github.com/Farama-Foundation/miniwob-plusplus ; https://miniwob.farama.org/ ; /content/reward/ ; /content/observation_space/ | 2026-09-26 ; not stated ; not stated ; not stated |
+| https://benchmarklist.com/benchmarks/miniwob/ ; https://github.com/ServiceNow/BrowserGym ; https://arxiv.org/abs/1802.08802 | not stated (page says updated 2026-08-11) ; 2026-12-02 ; 2026-11-30 |
+| https://github.com/princeton-nlp/WebShop ; https://arxiv.org/abs/2207.01206 | 2026-12-06 ; 2026-10-07 |
+| https://arxiv.org/abs/2504.14128 ; /pdf/2504.14128 (two offsets) ; /html/2504.14128v5 ; https://github.com/microsoft/tale-suite | 2026-12-08 ; 2026-12-08 ; not stated ; 2026-10-13 |
+| https://github.com/microsoft/TextWorld ; https://arxiv.org/abs/1806.11532 ; https://textworld.readthedocs.io/en/stable/ | 2026-09-24 ; 2026-10-07 ; not stated |
+| https://github.com/cognitiveailab/TextWorldExpress | 2026-12-08 |
+| https://github.com/allenai/ScienceWorld ; https://arxiv.org/abs/2203.07540 | 2026-12-11 ; 2026-10-07 |
+| https://github.com/alfworld/alfworld | 2026-12-07 |
+| https://github.com/microsoft/jericho ; https://arxiv.org/abs/1909.05398 | 2026-10-02 ; 2026-10-07 |
+| https://arxiv.org/abs/2206.10498 ; /pdf/2206.10498 ; https://github.com/karthikv792/LLMs-Planning ; https://github.com/KCL-Planning/VAL | 2026-10-07 ; 2026-12-14 ; 2026-12-12 ; 2026-09-21 |
+| https://arxiv.org/abs/2410.05669 ; https://proceedings.mlr.press/v318/massad26a.html ; https://arxiv.org/pdf/2406.13094 | 2026-10-07 ; 2026-12-07 ; 2026-09-26 |
+| https://github.com/NVIDIA/RULER ; https://github.com/princeton-nlp/intercode ; https://github.com/texttron/BrowseComp-Plus ; https://arxiv.org/abs/2411.13543 | 2026-11-17 ; 2026-09-16 ; 2026-11-26 ; 2026-10-07 |
