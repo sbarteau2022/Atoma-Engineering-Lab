@@ -1,0 +1,273 @@
+Intake T-3: the owner's distillation protocol and the engine code it describes. Stages I2 to I4 (reading only; no code built, nothing copied to sandbox/).
+Written 2026-12-15 in a cloud sandbox (Linux x86_64). The author of this audit wrote none of the sources. R15 (independent review) is still owed for every line.
+
+SOURCES (both read only; `git status --short` was empty in both clones before and after every command below)
+  [P] MetaHackathon repository @ 3a2ceca9f1132ab94c7a141bdd6ab2346c598d4a (git rev-parse HEAD). DistillationProtocol/ was last changed by 37de2de (2026-10-31).
+      Read in full: PROTOCOL.md (66 lines), CONVERSION_MATH.md (81), AUDIT.md (64), TWIN_FINGERPRINT_TEST_SPEC.md (17), ENGINE_BUILD_CHECKLIST.md (61),
+      DISTILLATION_V1_V2_DEPTH_PROOF.md (109), PER_MODEL_KNOWLEDGE_AND_TRAJECTORY_WALKS_PARAM_PROOF.md (154), model_roster.json, model_roster.template.json,
+      distillation_run_2026-10-28.json (the run record), the six *_fingerprint_receipt.json files, ablation_sweep.py, ablation_sweep_results.json,
+      scripts/{fingerprint_models,validate_roster,validate_taps,twin_fingerprint_run}.py, scripts/twin_fingerprint_result.json.
+      Read because the protocol names them as its in-repo enforcement: research-grade-harness/src/distill_judge.rs (255 lines), research-grade-harness/src/distillation.rs (245),
+      PreRegistrations/distillation_ablation.md (15).
+  [E] atoma-rust-runtime @ d31b11f6fe7e00f2e2c412e18a6919f0b957e59f (git rev-parse HEAD). immune_system/implementation/src/distill_engine.rs, 2,210 lines, last changed by 143c29c
+      (2026-10-18). Read in full. Read in part, where distill_engine.rs calls them: silo.rs (keep_and_carve_novel_only, keep_and_carve_with_origin, record_*_arc,
+      save_to_binary_vault), refraction.rs (TeacherTapRecord, FrozenShard, TangentProjector::project, lorentz_inner_product_wide), map_native.rs (constants, encode_binary),
+      orchestrator/src/lib.rs (every distill_* wrapper), orchestrator/src/bin/monster_hybrid_server.rs (the callers), immune_system/implementation/Cargo.toml.
+
+HOW TO READ THIS FILE
+  Citations are FILE:LINE or FILE:FIRST-LAST against the pinned commits above. Files of [P] are named by their name inside DistillationProtocol/ unless a longer path is given;
+  files of [E] by their name inside immune_system/implementation/src/ unless a longer path is given. PER_MODEL... is PER_MODEL_KNOWLEDGE_AND_TRAJECTORY_WALKS_PARAM_PROOF.md,
+  DEPTH_PROOF is DISTILLATION_V1_V2_DEPTH_PROOF.md, CHECKLIST is ENGINE_BUILD_CHECKLIST.md, TWIN_SPEC is TWIN_FINGERPRINT_TEST_SPEC.md.
+  READ = seen in the file at the cited line. INFERRED = follows from cited READ lines but was not executed or not stated by the source. RUN = executed here on a scratch copy.
+  Teachers are named by roster row, never by model name: R1 = model_roster.json:3-14 (52 layers), R2 = :15-27 (40 layers), R3 = :28-39 (64 layers), R4 = :40-52 (52 layers),
+  R5 = :53-64 (64 layers). A receipt file is named "the receipt of Rn" (the file the row's fingerprint_source names).
+  Owner rule applied: the documents are mined for what the build can use. Nothing below grades them; where a document or the code differs from another, both are stated.
+
+==================================================================================================
+1. WHAT THE PROTOCOL SPECIFIES
+==================================================================================================
+1.1 Purpose and stance
+  READ  Many teachers into one shared memory space with no fine-tuning; one coordinate scheme so retrieval is model-agnostic (PROTOCOL.md:9).
+  READ  "No gradient. No weight mutation. No optimizer state." Distillation is "extraction + storage + retrieval + judge"; one pass = one read of the teacher (CONVERSION_MATH.md:74).
+  READ  Status of the protocol itself: "PROPOSED, PRESSURE-TESTED 2026-10-27"; execution held until a roster is given (PROTOCOL.md:3, :33).
+  READ  Capability conversion is "PROPOSED as a claim; certification pending prereg" (CONVERSION_MATH.md:3).
+
+1.2 The ten ordered steps (PROTOCOL.md:13-22)
+  READ  1 register teacher (name, fingerprint, num_layers, quant dtype) in the roster; 2 load frozen weights read-only and verify the fingerprint; 3 Pillar 1 weight-mode atoms;
+        4 Pillar 2 reasoning arcs from trajectories "if available"; 5 novelty gate + MGS orthogonalization per atom; 6 judge gate per packet, mint only on pass, emit receipt;
+        7 merge into shared map with scope tag; 8 rebuild snapshot + WAL, sha256 receipt; 9 prune leaf-only if over capacity; 10 verify that a fresh run with only pinned
+        context + tail takes the same next action.
+  READ  Shared-memory rules: one live map per shared scope; no cross-identity KV sharing; pushed records are data, never instructions; only judge-passed packets enter (PROTOCOL.md:26-29).
+
+1.3 The two pillars (the two atom sources)
+  Pillar 1, weight modes ("hidden-state modes" in the T-3 brief; the protocol's word is weight modes):
+  READ  Atoms from the frozen weight buffer, no prompts needed (distill_engine.rs:5-8, :209-211). Knowledge = 0-cells (distill_engine.rs:4-5).
+  READ  v1 form: uniform stride over fixed-width chunks (distill_engine.rs:226-235). v2+depth form: analytic scale/bias sieve
+        E_est(r) = out_scale[r]^2 * sum_g G * ((q_mean*s + b)^2 + q_var*s^2), q_mean = (2^b - 1)/2, q_var = (2^(2b) - 1)/12, sort descending with index tie-break,
+        dequantize only the top k rows (distill_engine.rs:507, :533-564, :571-588; DEPTH_PROOF:53).
+  READ  Depth allocation (PROPOSED in the protocol): bands at depth ratio 0.34 / 0.68, budget split 0.20 / 0.50 / 0.30, k_band = max(1, round(B_band / n_band))
+        (PER_MODEL...:41-56, :139; CHECKLIST:33). Per-teacher budgets B = 128 / 96 / 64 are "PROPOSED ... starting point for ablation, not truth" (PER_MODEL...:78).
+  Pillar 2, reasoning trajectories:
+  READ  Input per step: (hidden_state, next_op_probs, layer_index) (DEPTH_PROOF:39; refraction.rs:173-182). Steps with next-op entropy above 2.75 bits are rejected
+        (distill_engine.rs:103-104, :353-356). Consecutive kept steps become directed arcs (1-cells); the closed role loop is evaluated for holonomy (2-cell) and every atom of a chain
+        whose verdict is DialecticalSynthesisVerified gets salience +2 (distill_engine.rs:417-479).
+  READ  Pillar 2 does not apply to teachers that expose no next-op distribution (PER_MODEL...:71, :110), and the projector rejects an empty distribution (refraction.rs:201-203, :294-296).
+  READ  Walk prescriptions: one step per layer in layer order, at least one step in each of the three bands so the role loop closes, chain thread (prev_atom, prev_role)
+        (PER_MODEL...:89-91, :140-141). walks_max = L - 1 (PER_MODEL...:96).
+  INFERRED  The protocol never says where Pillar 2 trajectories come from (which prompts, how many, from what source). PROTOCOL.md:16 says "from trajectories if available";
+        no document names a prompt set. This is the largest unspecified input for a hidden-state trajectory run.
+
+1.4 The gates
+  Teacher invariance (PROTOCOL.md section 8, binding):
+  READ  From the projector output on, no tensor, coordinate, score, rank or gate may be a function of teacher identity; the fingerprint enters the lineage table, the atom's
+        origin_model_fingerprint audit field and receipt chains only, "write-only for execution and read-only for audit" (PROTOCOL.md:58, :65).
+  READ  Two identical trajectories from different teachers MUST coalesce to one atom (salience +1); teacher-duplicate atoms are "swamp" (PROTOCOL.md:61).
+  READ  Verification, three parts: grep of mint/retrieval paths; behavioural twin test; a run-manifest field invariance_check: pass/fail with the grep output and the twin
+        receipt. "Fail -> run void." (PROTOCOL.md:66).
+  READ  Twin-fingerprint test: same hidden-state + next-op sequence through distill_reasoning_chain twice under fp_A and fp_B; assert (1) byte-identical coordinates for every step,
+        (2) single-atom coalescence, (3) identical retrieval ranking; plus the identity grep; pass only if all hold (TWIN_SPEC:5-17).
+  Novelty:
+  READ  An atom mints only if its nearest existing atom distance >= delta, OR it raises retained energy of an existing well (reinforcement); distance over (coordinate, invariant)
+        only, teacher tag excluded (CONVERSION_MATH.md:18; PROTOCOL.md:17, :61 adds payload class to the comparison key).
+  READ  delta is an open calibration, "sweep in ablation" (CONVERSION_MATH.md:80; AUDIT.md:42).
+  READ  The engine's number: coalesce when the Lorentz inner product <= 1.0000001 (cosh d) and the invariant class n matches, searched in the 27 neighbouring buckets of a
+        coordinate quantized by >>15 on x1, x2 and >>21 on x3 of Q32.31 (silo.rs:957-994). The protocol's own parameter text says keep that default (PER_MODEL...:93).
+  READ  "raises retained energy of an existing well" has no definition anywhere in [P] or in distill_engine.rs (searched: every occurrence of "reinforce" in the protocol files and the engine).
+  Entropy sieve:
+  READ  H(p) = -sum p log2 p over next_op_probs (refraction.rs:329-335); reject if H > 2.75 bits, compared as Q32.31 integers (distill_engine.rs:104, :353, :1996).
+  READ  Weight-mode paths have no sieve: Pillar 1 (AUDIT.md:35) and the streaming file path (distill_engine.rs:1135-1971 contain no comparison with max_entropy_bits_q32).
+  INFERRED  In weight-mode paths next_op_probs is the energy split of the row over four sub-bands (distill_engine.rs:237-245, :590-607), not a next-token distribution.
+  Judge:
+  READ  Per-packet judge, mint only on pass; the judge sees content, never identity (PROTOCOL.md:18).
+  READ  No judge exists in the engine: "0 judge refs" (AUDIT.md:35, DEPTH_PROOF:57). The per-atom judge's content is never defined; the four-gate run check stands in "until
+        the in-engine judge lands" (CONVERSION_MATH.md:70).
+  READ  Interim run gates (CONVERSION_MATH.md:64-67, enforced by research-grade-harness/src/distill_judge.rs:69-144):
+        G1 knowledge_atoms_minted == modes_scanned (trajectory) or == modes_scanned * f within a filed tolerance (weight mode, fan-out f);
+        G2 novel_atoms_minted + coalesced_atoms == knowledge_atoms_minted;
+        G3 sum(role_counts) == knowledge_atoms_minted;
+        G4 0 <= mean_retained_energy <= 1.
+  READ  Two texts carry the earlier G2 form "== modes_scanned": CHECKLIST:18 and the module comment distill_judge.rs:8. The code (distill_judge.rs:100) and CONVERSION_MATH.md:65
+        carry the corrected form (CORR-2026-10-29, AUDIT.md:48).
+  INFERRED  With f computed from the same run's counts, G1 holds by construction (the test at distill_judge.rs:218-226 sets f = 4468/1183 from the filed run). For G1 to test
+        anything in a minting run, f and its tolerance must be declared before the run.
+  Other gates named:
+  READ  Capability: after the pass a fresh model run with the map installed must show DeltaCap >= 0 and no regression on held-out tasks (CONVERSION_MATH.md:59;
+        PreRegistrations/distillation_ablation.md:6).
+  READ  Volume floor: >= 8,644 atoms / 104,312 arcs of an earlier map, counted only under novelty accounting (PROTOCOL.md:54).
+  READ  Rank: keep >= 8 independent directions through MGS (epsilon 0.08) (CHECKLIST:44; map_native.rs:80, :84).
+  READ  Capacity: N_max = B_map / mem(atom); prune leaf-only (CONVERSION_MATH.md:42-47; PROTOCOL.md:21). B_map is "from C21" (CONVERSION_MATH.md:81); no figure is given.
+
+1.5 Atom record format (what the engine stores)
+  READ  GlobalAtom (silo.rs:275-286, built at silo.rs:1020-1030): id, clock, poincare_ball, lorentz, phase, invariant, payload (bytes), origin_model_fingerprint, salience_count.
+  READ  DistilledReasoningArc (distill_engine.rs:44-62): arc_id, chain_id, step_index, from_atom, to_atom, from_role, to_role, cosh_action_q32, wigner_frame (3x3 Q32.31),
+        compiled_mlir_op, teacher_certainty_q32, origin_model_fingerprint.
+  READ  Payloads: Pillar 1 "weight_mode:" + layer + mode index + first 16 floats (distill_engine.rs:247-254); quantized path "q_mode:" + layer + row + bits + 16 floats (:609-616);
+        streaming file path an ATOMA_OP chart (map_native.rs:36, :472-484) built at distill_engine.rs:1281-1294 and :1680-1732.
+  READ  Receipts: WeightDistillationReceipt (distill_engine.rs:66-73), ReasoningChainDistillationReceipt (:78-89), QuantizedDistillationReceipt (:701-711),
+        FullModelDistillationReceipt (:2092-2104), LiveNoveltyDistillationReceipt (:2109-2118). None carries a per-atom receipt, a judge result or a hash chain (AUDIT.md:44 says the same).
+  READ  The projection's loss is recorded: input bits d*16, output 256 bits, retained and discarded energy ratio, entropy (refraction.rs:236-249, :344-352).
+  READ  Persistence: one binary file "ATOMA_MAP_V1" with lineage, ingested tensor digests, atoms, arcs (silo.rs:1548-1614).
+  INFERRED  The coordinate is lossy by design (d*16 bits in, 256 bits out, refraction.rs:237-240). The atom payload keeps 16 floats (Pillar 1, quantized path) or a 256-wide sketch
+        and two 512-wide effectors (file path), not the source row. Re-verification of an atom from its source therefore needs the source locator, which no receipt stores
+        (selected_row_indices and tensor_name are kept per tensor in QuantizedDistillationReceipt, :702-710, but not per atom and not with the shard digest).
+
+1.6 Conversion math (CONVERSION_MATH.md)
+  READ  mint = carve(project(content)) x audit(teacher); d(coordinate)/d(teacher) must be 0 (:16).
+  READ  cov(T) = |{u in U(T) : exists carved well + arc covering u}| / |U(T)| (:27).
+  READ  Cap(T) = Cap0(T) + alpha * cov(T) * Rbar; Cap0 measured; alpha PROPOSED, to be calibrated; Rbar = mean retained energy of minted atoms (:33-40).
+  READ  N_max = B_map / mem(atom); cov_ceil = min(1, N_max * p_useful / |U(T)|); p_useful measured by judge (:45-49).
+  READ  Units: [alpha] = [Cap]; dimensionless iff Cap is normalized; the A/B must state the rubric scale at prereg (:78; AUDIT.md:49).
+  READ  Open: alpha, p_useful (blocked on the judge, AUDIT.md:41), delta, B_map (:78-81).
+  READ  DeltaCap = E[JudgePass(T, pi_M) - JudgePass(T, pi_0)] + eta * EffGain, cited from a vault document not in [P] (DEPTH_PROOF:44). eta and EffGain are not defined in [P].
+
+1.7 Theorems (DEPTH_PROOF section 4)
+  READ  T1 greedy top-k retains more energy than stride (Zipf simulation); T2 v1 counts inflate by 1/(1 - dup_rate); T3 salience-stratified allocation beats a uniform sweep
+        (simulation, 1.17x at L=52); T4 no gradient exists in the engine (grep); T5 teacher invariance, conditional on the twin run (DEPTH_PROOF:75-88).
+  READ  The documents label their own magnitudes: spectral skew is "Zipf models ... not a fresh teacher-checkpoint measurement" (DEPTH_PROOF:106); the T1 x T3 product is
+        "NOT measured jointly" (PER_MODEL...:104); the sweep is "SIMULATION ONLY" (ablation_sweep.py:2, ablation_sweep_results.json "scope").
+
+==================================================================================================
+2. WHAT THE ENGINE IMPLEMENTS VERSUS WHAT IS ONLY SPECIFIED
+==================================================================================================
+2.1 Entry points of OpenWeightsDistillationEngine (distill_engine.rs) and who calls them
+  READ  classify_icosahedral_well :118-207 (12 roles, +0.35 depth bonus at 0.34/0.68, certainty 1/(1+H) clamped to [0.05, 1], offset norm (1 - certainty)*0.05).
+  READ  distill_static_weight_modes :212-314 (Pillar 1, v1 stride). Caller: orchestrator/src/lib.rs:408-423, called by monster_hybrid_server.rs:656 with a synthetic cosine buffer
+        (:651-655) and by orchestrator/tests/full_chain_qualification.rs:896.
+  READ  distill_reasoning_chain :328-498 (Pillar 2). Caller: orchestrator/src/lib.rs:630-648, called by monster_hybrid_server.rs:709 with five hand-written sin/cos taps
+        (:671-707) and by full_chain_qualification.rs:935.
+  READ  distill_quantized_layer_zero_copy :515-677 (analytic sieve + top-k). Callers: lib.rs:429-444; monster_hybrid_server.rs:739, :747; full_chain_qualification.rs:998, :1016.
+  READ  distill_safetensors_shard_bytes :959-1080. Caller: lib.rs:449-464 (no caller of that wrapper found in [E] outside lib.rs).
+  READ  distill_safetensors_file_streaming :1090-1108 -> distill_safetensors_file_novel_only :1119-1971 (streaming seek, novelty counted, layer-anchor arcs, in-layer triangles).
+        Callers: lib.rs:470-487 and lib.rs:491-594 (distill_full_checkpoint_novel_only, directory scan of model-*.safetensors, saves the vault), called by
+        monster_hybrid_server.rs:838 (flags --distill-safetensors / --distill-model-dir / --distill-full, defaults top_k 6, max_layers 100,000, :821-835) and :1382
+        (a hard-coded list of three absolute model directories, :1360-1376).
+  READ  distill_live_step_novel_only :1982-2087. Caller: lib.rs:600-626 (observe_and_distill_live_step), called by lib.rs:1286 inside query_swarm_map when learn_novel_query is set,
+        by monster_hybrid_server.rs:781-784 (synthetic taps :760-780) and by full_chain_qualification.rs:1048-1067.
+  READ  distill_engine.rs contains no #[test] (count 0). Its behaviour is exercised only through the orchestrator test file and the demo binary, both with synthetic inputs.
+  READ  The crate atoma_immune has no dependencies (immune_system/implementation/Cargo.toml:7 is the last line). distill_engine.rs reads files with std only and has no network,
+        process or serde use (grep of std::net, http, Command::new, serde, python: 0 hits).
+
+2.2 Specified and implemented
+  READ  Frozen read: weights enter as &FrozenBaseWeights or byte slices; no &mut on weights (distill_engine.rs:214, :517-521, :959-966).
+  READ  Entropy sieve at 2.75 bits on Pillar 2 and the live step (:353, :1996).
+  READ  Analytic sieve + greedy top-k with a stable index tie-break (:538-564, :1596-1600). Determinism: index arithmetic and BTreeMap (:1175-1182); no RNG (AUDIT.md:34).
+  READ  Novelty boolean threaded to the receipt in the file path and live step (:1322-1332, :1773-1784, :2026-2031; receipt :2097-2100).
+  READ  Chained live pass via previous_atom_and_role (:1987, :2036-2075).
+  READ  Tensor-level idempotency: a digest of (shard fingerprint, tensor name, bits, group size, top_k) skips re-ingest (:1459-1471, :1817). The run record's re-run shows it
+        (distillation_run_2026-10-28.json:80-86).
+  READ  MGS with epsilon 0.08 to rank 8, but only on the ATOMA_OP chart of the file path, built from perturbed copies of one row (:1693-1731); not on Pillar 1 or Pillar 2
+        (AUDIT.md:35 says the same for Pillar 1).
+
+2.3 Specified and not implemented (READ unless marked)
+  - Per-atom judge gate (PROTOCOL.md:18): absent (AUDIT.md:35, :51).
+  - Twin-fingerprint test on the engine: absent ("spec only, no runner in engine", distillation_run_2026-10-28.json:88). A Python reference smoke exists (section 4).
+  - invariance_check run-manifest field (PROTOCOL.md:66): no such field in any receipt struct (distill_engine.rs:66-73, :78-89, :701-711, :2092-2118).
+  - Per-atom receipt and sha chain (CONVERSION_MATH.md:58; AUDIT.md:44): absent.
+  - Depth-stratified budget across bands: only the +0.35 scoring bonus exists in the engine (distill_engine.rs:154-184); the allocator exists only in
+    research-grade-harness/src/distillation.rs:55-96, which nothing calls (its only references are the re-export at research-grade-harness/src/lib.rs:57).
+  - The interim judge (distill_judge.rs) likewise has no caller beyond its re-export (research-grade-harness/src/lib.rs:9, :53).
+  - Scope tag private/shared at merge (PROTOCOL.md:19): no scope field in GlobalAtom (silo.rs:1020-1030).
+  - Snapshot + WAL (PROTOCOL.md:20): only whole-file save (silo.rs:1548). INFERRED: no WAL in the distill path (lib.rs:587-590 saves once at the end).
+  - Post-pass verification "same next action" (PROTOCOL.md:22): no code found in the distill path.
+  - Capability A/B (DeltaCap >= 0): not run ("A39 pending", DEPTH_PROOF:57, :97).
+  - Pillar 1 novelty counting: keep_and_carve_with_origin drops the boolean (silo.rs:1043-1052) and minted += 1 is unconditional (distill_engine.rs:297). (The protocol cites :312
+    and :300-306; the file at [E] has these at :297 and :285-290. INFERRED: the protocol audited a different revision of this file, see 2.5.)
+
+2.4 What the code does that the protocol text does not say (stated, not graded)
+  READ  Coordinates are not a free function of content. In every path the 3-D tangent is overwritten to (role well direction * 0.8047355) + offset (distill_engine.rs:276-281,
+        :381-387, :644-650, :1314-1320, :1763-1769, :2017-2023). The offset is the 3-D moment direction of the state times (1 - certainty) * 0.05 (:125-136, :199-204).
+        INFERRED: two states that pick the same role and have the same 3-D moment direction and entropy land on the same coordinate, whatever else differs.
+  READ  In the file path the tangent also gets mode_hash = tensor_digest[0]/255 - 0.5 and a row jitter (:1312-1320, :1761-1769), and tensor_digest is computed from
+        shard_fingerprint (:1236-1241, :1460-1466). INFERRED: in that path the coordinate is a function of the shard digest, which section 8 of PROTOCOL.md forbids
+        (PROTOCOL.md:60). The 2026-10-28 run used this path (2.5).
+  READ  The "teacher fingerprint" the file path records is SHA-256 of the 8-byte length plus the JSON header of one shard file (distill_engine.rs:1152), and in the
+        in-memory shard path SHA-256 of the first 64 KiB (:968). The roster fingerprint is SHA-256 over all shard bytes (scripts/fingerprint_models.py:40-56).
+        INFERRED: an atom's origin_model_fingerprint does not equal its roster row's digest, and nothing stored links the two.
+  READ  0-cell coalescence is skipped for any payload that begins with "ATOMA_OP" (silo.rs:968-970, :982-985), and the file path's payloads begin with "ATOMA_OP"
+        (map_native.rs:36, :484; distill_engine.rs:1294, :1732). The comment says such atoms are deduplicated "by 256d receptor sketch cosine per layer in map_native.rs" (silo.rs:965-966);
+        the file path calls keep_and_carve_novel_only directly (:1322, :1773). INFERRED: in the file path every 0-cell is counted novel; the run record shows dedup_0cells 0 for
+        every teacher (distillation_run_2026-10-28.json:22, :33, :45, :56, :67).
+  READ  The silo.rs comment says the threshold is cosh(d) <= 1.0005 (silo.rs:936); the code uses 1.0000001 (silo.rs:957).
+  READ  "Reasoning arcs" in the file path are not teacher trajectories: they join the highest-certainty row of each (layer, sub-stage, tensor) key in key order (:1786-1797,
+        :1835-1895) and close triangles of role anchors within one layer (:1897-1968). In Pillar 2 they join consecutive steps of a supplied trajectory (:421-456).
+  READ  Constants written into atom payloads that do not come from the teacher: spine_certainty 0.94 / 0.96 (:1288, :1687), token_id_hint = row % 200,000 (:1284, :1683),
+        next_mlir_id from layer % 64 (:1285, :1684), mlp effector built from rotations of the attention effector (:1277-1280, :1670-1673), MGS ranks 2-8 from cosine
+        perturbations of one row (:1697-1720), rows shorter than 64 padded with scaled copies (:798-803), I64 tensors read as (value % 1024) / 1024 (:765-771),
+        U8 scales read as a power of two (:752-763).
+  READ  Unsupported or malformed tensors are skipped with `continue` and not counted (e.g. :971-998, :1019-1021, :1378-1428, :1455); the safetensors header parser skips entries
+        it cannot read (:904-912). Only digest re-ingest skips are counted (:1243, :1469).
+  READ  Model-specific defaults: total_layers 64 unless a config gives num_hidden_layers; 40 and group size 64 whenever an optiq_metadata.json is found (:2129, :2136-2140).
+
+2.5 Which code produced the run of 2026-10-28
+  READ  Runner: "monster-hybrid-server/orchestrator/target/release/monster_hybrid_server (built 2026-10-27 00:09; orchestrator lib.rs modified 2026-10-27 12:08, after binary)"
+        (distillation_run_2026-10-28.json:4). [E] carries orchestrator/src/bin/monster_hybrid_server.rs and its --distill-full path (:821-843).
+  READ  The run's output fields (novel_0cells, dedup_0cells, novel_arcs, dedup_arcs, silos) match the fields that path prints (monster_hybrid_server.rs:851) and
+        FullModelDistillationReceipt (distill_engine.rs:2092-2104).
+  INFERRED  The run used the streaming weight-mode path (distill_safetensors_file_novel_only), not Pillar 2: no trajectory was distilled from any teacher in the record.
+  INFERRED  [E] is a revision of the engine the protocol audited, not necessarily the binary that ran: the protocol's line anchors (:312, :1997, :2107, :2124) fall at :297, :1982,
+        :2092, :2109 here, and distill_engine.rs at [E] was last changed 2026-10-18, before the run. Whether the binary of 2026-10-27 was built from this text is not determined.
+
+==================================================================================================
+3. EXTERNAL DEPENDENCIES
+==================================================================================================
+  READ  Python 3 for all five protocol scripts (fingerprint_models.py, validate_roster.py, validate_taps.py, twin_fingerprint_run.py, ablation_sweep.py); recorded
+        interpreter 3.15.2 on darwin arm64 (scripts/twin_fingerprint_result.json:5-10).
+  READ  JSON: the roster (model_roster.json), the tap tape contract (validate_taps.py:20-44: chain_id, teacher_fingerprint, total_teacher_layers, steps[layer_index,
+        hidden_state, next_op_probs]), every receipt and the run record. In [E], hand-rolled readers of the safetensors JSON header (distill_engine.rs:844-953) and of
+        config.json / optiq_metadata.json (:2120-2210) inside the engine crate.
+  READ  serde in the interim judge and allocator (research-grade-harness/src/distill_judge.rs:15, distillation.rs:8).
+  READ  Servers: the run used the monster_hybrid_server binary and a local vault file (distillation_run_2026-10-28.json:4-5). The engine itself opens no socket (2.1).
+        query_swarm_map reads a fixed local shard path for its query sketch (orchestrator/src/lib.rs:1059-1068).
+  READ  Machine-specific absolute paths: every roster path (model_roster.json:5, :17, :30, :42, :55, including an external volume at :55) and the three directories in
+        monster_hybrid_server.rs:1360-1376.
+  READ  Network: none in any [P] script (they read local files) and none in distill_engine.rs. INFERRED: the teachers' weights were obtained earlier by download (R3's path is a
+        hub cache snapshot, model_roster.json:30); no download step is part of the protocol.
+  READ  Hardware recorded for the reference runs: darwin arm64, no nvcc, no nvidia-smi (ablation_sweep_results.json "hardware"; scripts/twin_fingerprint_result.json:5-10).
+  READ  Teacher sizes on disk (receipts, total_bytes): R1 18,012,468,854; R2 19,509,023,921; R3 16,054,541,349; R4 17,775,425,213; R5 18,431,478,459.
+
+==================================================================================================
+4. WHAT WAS RUN AND RECORDED VERSUS ONLY PROPOSED
+==================================================================================================
+4.1 Run and recorded
+  READ  Fingerprint receipts for all five roster rows, per shard and combined (the six *_fingerprint_receipt.json; R1 has two files with identical shard lists, one with a "sha256:"
+        prefix on the combined digest, AUDIT.md:58).
+  READ  The run of 2026-10-28, 06:51-06:53 CDT (distillation_run_2026-10-28.json): R3 1,183 tensors -> 4,468 novel 0-cells, 1,078 novel / 2,574 dedup arcs; R1 836 -> 2,666 0-cells,
+        684 / 1,882 arcs; R2 19 distilled, 754 skipped -> 74 0-cells, 17 / 37 arcs; R4 0 distilled, 401 skipped; R5 0 distilled, 449 skipped. Totals 2,038 tensors,
+        7,208 novel 0-cells, 1,779 novel arcs, 4,493 dedup arcs (:15-79; the totals equal the sums of the rows, checked by hand). Idempotency re-run of R3: 0 distilled,
+        1,183 skipped, file digest unchanged (:80-86). Vault after: 32,675 0-cells, 109,300 arcs, all locked, file SHA-256 e14d6417...fa2710, 576 MB -> 706 MB (:7-14, :93-94).
+        Listed as not run: twin test, judge gate, two other store imports (:87-92).
+  INFERRED  R4 and R5 produced nothing because every tensor's ingest digest was already in the vault (only that case is counted as skipped, distill_engine.rs:1243, :1469);
+        why they were already there is not in the record. Not determined.
+  READ  The vault file named by the run is not in [E] (design/ holds global_active_mind.atoma_map.outcomes but no .atoma_map) and not in [P]. The run cannot be re-verified from either repository.
+  READ  Interim judge applied to the filed run: G1, G2 pass under filed fan-out for all five; G3 and G4 "UNFILED" because the run record has no role counts or mean retained energy, so
+        "the run is NOT judge-certified" (AUDIT.md:48).
+  READ  Ablation sweep, simulation only: probe greedy/stride 3.626 >= 3.0, 9/9 rows pass (ablation_sweep_results.json; AUDIT.md:62). Not a teacher measurement.
+  READ  Twin-fingerprint reference smoke, pure Python, 8 steps, verdict PASS (scripts/twin_fingerprint_result.json). INFERRED: its projector hashes the step content with
+        SHA-256 (twin_fingerprint_run.py:44-55), so assertion 1 holds by construction for that projector; it does not exercise the engine (the record says so at :27).
+  READ  The roster validator rejects an empty roster and malformed JSON (AUDIT.md:36).
+  RUN   validate_taps.py on a valid one-step tape (scratch copy, python3 -I): prints status ok, then exits 1 with NameError at its line 75 (a stray "PY" line after main()).
+        A valid tape therefore exits non-zero.
+4.2 Only proposed or prescribed
+  READ  Engine judge, twin run on the engine, depth allocator in the engine, explicit cosh gate threaded end to end, live chained pass on a real teacher (CHECKLIST:13-40, :59-61
+        "Nothing executed").
+  READ  Per-model budgets and band splits (PER_MODEL...:66-72, :118 "No distillation executed").
+  READ  Pre-registered predictions 1-4 (PreRegistrations/distillation_ablation.md:8-12); only prediction 1 has a simulated number.
+  READ  The capability A/B (PROTOCOL.md:41; CONVERSION_MATH.md:59). No A/B receipt exists in [P] (searched: no ab_receipt.json, PROTOCOL.md:49 lists it as an artifact to produce).
+  READ  Roster drift recorded by the owner's own audit: R2-R5 roster fingerprints match no receipt (AUDIT.md:60).
+  READ  Precisely: the roster's fingerprint strings for R2, R3, R4, R5 are 63, 59, 62 and 61 hex characters after "sha256:" (model_roster.json:24, :36, :49, :61; counted here);
+        R1's is 64 and equals its receipt (model_roster.json:11). The receipts' combined digests are 64 hex.
+
+==================================================================================================
+5. WHAT THE NEW BUILD CAN USE, AND WHAT EACH PIECE NEEDS (detail in CARRY.txt)
+==================================================================================================
+  - Usable as definitions: the two atom sources; section 8 invariance with the twin test's three assertions; the entropy formula and 2.75 bits; the analytic sieve; the four run gates;
+    the conversion formulas; the fingerprint method (all shard bytes, sorted names).
+  - Needs before a minting run: a prompt set for trajectories (1.3); a per-atom judge with a definition (1.4); a source locator and full weights digest in every atom receipt (1.5, 2.4);
+    a coordinate free of shard-derived terms if section 8 is kept (2.4); coalescence that applies to every payload class (2.4); counted skips (2.4);
+    a declared fan-out f (1.4); the hyperbolic coordinate question settled by M-1 before any coordinate is fixed.
+  - For an 8 GB M1: the streaming weight-mode path reads one header, scale slabs capped at 256 KiB and one row at a time (distill_engine.rs:1499, :1602-1613), so INFERRED it needs
+    disk for the shards but not RAM for the model; every roster teacher is 16.0 to 19.5 GB on disk (section 3). A hidden-state trajectory needs the teacher's forward pass in memory;
+    INFERRED none of R1-R5 fits in 8 GB at the recorded sizes.
+  - For API teachers: no logits or hidden states are guaranteed, and the projector refuses an empty distribution (refraction.rs:201-203). INFERRED: nothing in [P] or [E] can mint from
+    text alone; a text-trajectory class needs its own definition (PREREG-DRAFT.txt).
+  - Not covered here and owed by T-3's own row: I1 (a sandbox copy with MANIFEST.sha256). This packet was text only.
