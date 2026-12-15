@@ -1202,8 +1202,34 @@ impl Verdict {
                 format!("terms={}, expected={want_terms}", terms.len()),
             ));
         }
-        for t in terms {
+        let objective = decision.beta().is_some();
+        for (i, t) in terms.iter().enumerate() {
             t.terms.check()?;
+            // The encoder writes each term by its own kind and the decoder
+            // reads every term by the receipt version, so a term of the other
+            // kind would encode to bytes that decode to something else.
+            if t.terms.is_objective() != objective {
+                return Err(refuse(
+                    site,
+                    "a term is not of the decision's version",
+                    format!("option={i}, objective_decision={objective}"),
+                ));
+            }
+        }
+        if !objective {
+            // A version-1 receipt has no info_gain field: a value here would
+            // be dropped from the receipt without a trace.
+            if let Some(i) = decision
+                .options()
+                .iter()
+                .position(|o| o.cost().info_gain.is_some())
+            {
+                return Err(refuse(
+                    site,
+                    "a version-1 decision carries an information gain it cannot record",
+                    format!("option={i}"),
+                ));
+            }
         }
         match mode {
             Mode::Off | Mode::Shadow => {

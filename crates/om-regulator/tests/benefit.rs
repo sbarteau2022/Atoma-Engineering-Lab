@@ -123,6 +123,10 @@ fn refusals_name_the_cause() {
     );
     // A negative numerator is scored. E[N] = 0 leaves it unchanged.
     assert_eq!(per_token(-5, Q32_31(0)).unwrap(), -5);
+    // Certifier (J-10a audit): the documented floor holds for a negative F.
+    // -5 / (1 + 1) is -2.5; the floor is -3 (truncation would give -2).
+    assert_eq!(per_token(-5, Q32_31(ONE)).unwrap(), -3);
+    assert_eq!(per_token(5, Q32_31(ONE)).unwrap(), 2);
     assert_eq!(
         per_token(5, Q32_31(16 * ONE + 1)),
         Err(BenefitRefusal::ExpectedOutOfRange { raw: 16 * ONE + 1 })

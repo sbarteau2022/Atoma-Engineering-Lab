@@ -73,6 +73,11 @@ pub enum BenefitRefusal {
     InformationGainNull,
     /// A draft needs the holding governor's acceptance, and none was given.
     AcceptanceNull,
+    /// `I` is below zero. Information gain is a mutual information and is
+    /// not negative; a negative value is refused, not clamped.
+    InformationGainNegative { raw: i64 },
+    /// `β` is below zero, which would reward cost (POSTULATE C needs `β ≥ 0`).
+    BetaNegative { raw: i64 },
     /// Mode Off computes nothing.
     ModeOff,
     /// A sum left its range.
@@ -117,6 +122,10 @@ impl fmt::Display for BenefitRefusal {
             Self::AcceptanceNull => {
                 write!(f, "{s}: acceptance is null")
             }
+            Self::InformationGainNegative { raw } => {
+                write!(f, "{s}: information gain is negative (raw={raw})")
+            }
+            Self::BetaNegative { raw } => write!(f, "{s}: beta is negative (raw={raw})"),
             Self::ModeOff => write!(f, "{s}: mode Off computes nothing"),
             Self::Overflow { what } => write!(f, "{s}: {what} overflows"),
             Self::Refused(e) => write!(f, "{s}: {e}"),
@@ -162,7 +171,9 @@ pub fn per_token(f_total: i64, expected: Q32_31) -> Result<i64, BenefitRefusal> 
         return Err(BenefitRefusal::ExpectedOutOfRange { raw: expected.0 });
     }
     let g = i128::from(Q32_31::ONE.0) + i128::from(expected.0);
-    let q = (i128::from(f_total) << 31) / g;
+    // Floor, as documented: `/` truncates toward zero, which differs for the
+    // negative F that J-10a admits. `g > 0`, so `div_euclid` is the floor.
+    let q = (i128::from(f_total) << 31).div_euclid(g);
     i64::try_from(q).map_err(|_| BenefitRefusal::Overflow {
         what: "F per token",
     })
@@ -192,6 +203,12 @@ pub fn objective(
         _ => 0,
     };
     let info = cost.info_gain.ok_or(BenefitRefusal::InformationGainNull)?;
+    if info.0 < 0 {
+        return Err(BenefitRefusal::InformationGainNegative { raw: info.0 });
+    }
+    if beta.0 < 0 {
+        return Err(BenefitRefusal::BetaNegative { raw: beta.0 });
+    }
     let level = if draft_len == 0 {
         Q32_31::ZERO
     } else {
