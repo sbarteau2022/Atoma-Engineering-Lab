@@ -6,6 +6,8 @@
 //! Usage: parity decode <checkpoint dir> <weights digest hex> <u32le ids file>
 //!        <prompt tokens> <new tokens> <gather-sdpa|paged-decode>
 //!        <pages out file|-> <ignored prefix ...>
+//! `,content-check` after the attention read turns the engine's content check
+//! on (packet SV-7b).
 //!
 //! stdout: `ready`, then `step <j> <start ns> <end ns> <token>` (the clock is
 //! CLOCK_UPTIME_RAW, the one the bus meter stamps with), then `done`. With an
@@ -51,7 +53,11 @@ pub fn main(args: &[String]) -> ! {
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect();
-    let attn_read = match args[5].as_str() {
+    let (attn, content_check) = match args[5].strip_suffix(",content-check") {
+        Some(attn) => (attn, true),
+        None => (args[5].as_str(), false),
+    };
+    let attn_read = match attn {
         "gather-sdpa" => AttnRead::GatherSdpa,
         "paged-decode" => AttnRead::PagedDecode,
         other => stop(&format!("unknown attention read (got={other})")),
@@ -77,8 +83,13 @@ pub fn main(args: &[String]) -> ! {
         snapshot_count: 2,
         max_in_flight: 1,
     };
-    let engine = Engine::mlx(&ck.description, &weights, &settings, dir, digest, pool)
+    let mut engine = Engine::mlx(&ck.description, &weights, &settings, dir, digest, pool)
         .unwrap_or_else(|e| stop(&e.to_string()));
+    if content_check {
+        engine
+            .set_content_check(true)
+            .unwrap_or_else(|e| stop(&e.to_string()));
+    }
     let mut run = Runner {
         engine,
         vocab: ck.description.vocab_size as usize,

@@ -35,6 +35,7 @@ clang++ -std=c++20 -O2 -Wall -Wextra -Werror \
     native/rt/rt_paged_sdpa.cpp \
     native/rt/rt_attention_reference.cpp \
     native/rt/rt_page_pool.cpp \
+    native/rt/rt_content_tag.cpp \
     native/rt/rt_sha256.cpp \
     native/rt/rt_plan_validator.cpp \
     -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -lobjc \

@@ -287,6 +287,9 @@ struct rt_engine {
             rt::fail(RT_INTERNAL, Diag("engine: executor page size disagrees with the KV layout")
                                       .kv("executor_page_floats", executor->page_floats())
                                       .kv("layout_page_floats", layout.page_floats()));
+        const auto key = rt::ContentKey::from_os();  // this engine's own, in memory only (packet SV-7b)
+        pages.set_content_key(key);
+        snapshots.set_content_key(key);
         worker = std::thread([this] { worker_loop(); });
     }
 

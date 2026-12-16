@@ -993,6 +993,8 @@ private:
                                      .kv("need", RT_DTYPE_BF16));
         if (recurrent && snapshots.is_bf16())
             fail(RT_UNSUPPORTED, Diag("mlx executor: the snapshot pool is not float32").kv("need", RT_DTYPE_F32));
+        // The graph reads this row from the device array, past the store's own checked reads (packet SV-7b).
+        if (has_snap_in) snapshots.check_read(s.snapshot_in);
         // S2: the read of past K/V is the setting's rule and nothing else decides it.
         const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;
         std::optional<mx::array> idx_arr;
