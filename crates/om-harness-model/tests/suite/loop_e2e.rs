@@ -404,11 +404,11 @@ fn failures_that_retrying_cannot_mend_end_the_run_at_once_with_their_kind() {
 
 #[test]
 fn a_reply_slower_than_the_call_wall_is_a_timeout_and_is_retried() {
-    // The peer serves one connection at a time: the slow fixture is over
-    // before the retry is accepted, and the retry then gets its answer.
-    let peer = Peer::start(&["slow\t600", "finish-call"]);
+    // The peer serves one connection at a time and holds the first until our
+    // wall closes it, so the retry never waits on a clock of the peer's.
+    let peer = Peer::start(&["hold", "finish-call"]);
     let mut world = World::new(Shape {
-        model_call_wall: 300,
+        model_call_wall: 2_000,
         ..Shape::default()
     });
     let (run, _) = world.run(&peer);

@@ -253,9 +253,36 @@ impl Trace {
     }
 }
 
+/// The trace file under its writer lock. Dropping it unlocks first: a lock
+/// belongs to the open file, not to this handle, so closing alone leaves it
+/// held for as long as a child process started meanwhile has a copy.
+struct Locked(File);
+
+impl Locked {
+    fn take(file: File, path: &Path) -> Result<Locked, OmError> {
+        match file.try_lock() {
+            Ok(()) => Ok(Locked(file)),
+            Err(TryLockError::WouldBlock) => Err(refuse(
+                "the trace file is already attached by another writer",
+                format!("path={}", path.display()),
+            )),
+            Err(TryLockError::Error(e)) => Err(refuse(
+                "cannot lock the trace file",
+                format!("path={}, error=\"{e}\"", path.display()),
+            )),
+        }
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 struct OpenFile {
     path: PathBuf,
-    file: File,
+    file: Locked,
     /// Digest of the last step written, or zero when none has been.
     prev: Digest32,
     /// Sequence number of the next step.
@@ -266,12 +293,6 @@ struct OpenFile {
     vocab: Option<Vocab>,
     /// Tokens noted and not yet placed on a step.
     pending: Vec<TokenEntry>,
-}
-
-impl Drop for OpenFile {
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
-    }
 }
 
 thread_local! {
@@ -412,20 +433,12 @@ fn open_file(
     let io = |what: &str, e: std::io::Error| {
         refuse(what, format!("path={}, error=\"{e}\"", path.display()))
     };
-    let lock = |file: &File| match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(TryLockError::WouldBlock) => Err(refuse(
-            "the trace file is already attached by another writer",
-            format!("path={}", path.display()),
-        )),
-        Err(TryLockError::Error(e)) => Err(io("cannot lock the trace file", e)),
-    };
     if path.exists() {
         let file = OpenOptions::new()
             .append(true)
             .open(path)
             .map_err(|e| io("cannot open the trace file", e))?;
-        lock(&file)?;
+        let file = Locked::take(file, path)?;
         let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
         let trace = decode_verified(&bytes, held)?;
         match (vocab, trace.vocab()) {
@@ -491,14 +504,15 @@ fn open_file(
             format!("path={}, held_head={held}", path.display()),
         ));
     }
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|e| io("cannot create the trace file", e))?;
-    lock(&file)?;
-    file.write_all(&header_bytes(vocab))
-        .and_then(|()| file.sync_data())
+    let mut file = Locked::take(file, path)?;
+    file.0
+        .write_all(&header_bytes(vocab))
+        .and_then(|()| file.0.sync_data())
         .map_err(|e| io("cannot write the trace file", e))?;
     Ok(OpenFile {
         path: path.to_path_buf(),
@@ -759,9 +773,11 @@ fn write_step(open: &mut OpenFile, step: &TraceStep) -> Result<(), OmError> {
         refuse(what, format!("path={}, error=\"{e}\"", open.path.display()))
     };
     open.file
+        .0
         .write_all(&frame)
         .map_err(|e| io("cannot append a trace step", e))?;
     open.file
+        .0
         .sync_data()
         .map_err(|e| io("cannot sync the trace file", e))?;
     open.prev = digest;
@@ -1045,4 +1061,24 @@ pub fn stopped_falling<T: Ord>(trace: &Trace, scalars: &[T]) -> Result<Option<u6
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_attach_frees_the_lock_while_a_copy_of_the_file_is_open() {
+        let path = std::env::temp_dir().join(format!("om-trace-lock-{}", std::process::id()));
+        let file = File::create(&path).unwrap();
+        // What a child process started at this moment holds until it execs.
+        let copy = file.try_clone().unwrap();
+        let held = Locked::take(file, &path).unwrap();
+        assert!(Locked::take(File::open(&path).unwrap(), &path).is_err());
+        drop(held);
+        let again = Locked::take(File::open(&path).unwrap(), &path);
+        assert!(again.is_ok(), "still locked after the holder was dropped");
+        drop(copy);
+        std::fs::remove_file(&path).unwrap();
+    }
 }

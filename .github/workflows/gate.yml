@@ -13,9 +13,19 @@
 
 name: gate
 
+# Runs once for a commit: on main when it lands, on a branch through its pull
+# request, and by hand (`gh workflow run gate.yml --ref <branch>`) on a branch
+# that has none. A newer push to a pull request stops the run it replaces; runs
+# on main are never stopped.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: gate-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'latest' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

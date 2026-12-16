@@ -32,7 +32,7 @@
 //! `no-finish-reason`, `tool-calls-empty`, `args-object`, `call-no-id`,
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
-//! `reset`, `stall`. See `fixture` below for each.
+//! `reset`, `stall`, `hold`. See `fixture` below for each.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -128,6 +128,8 @@ enum Serve {
     Reset,
     /// Read the request and never answer: hold the connection this long.
     Stall(u64),
+    /// Read the request and never answer: hold until the client hangs up.
+    Hold,
 }
 
 fn fixture(fields: &[&str]) -> Serve {
@@ -324,6 +326,7 @@ fn fixture(fields: &[&str]) -> Serve {
         }
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
+        "hold" => Serve::Hold,
         other => {
             let body = format!("unknown fixture {other}");
             Serve::Bytes(http(
@@ -435,6 +438,10 @@ fn main() {
             }
             Serve::Reset => {}
             Serve::Stall(ms) => std::thread::sleep(Duration::from_millis(ms)),
+            Serve::Hold => {
+                let mut rest = [0u8; 64];
+                while matches!(stream.read(&mut rest), Ok(n) if n > 0) {}
+            }
         }
         let _ = stream.flush();
     }
