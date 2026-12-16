@@ -1813,7 +1813,14 @@ Status: **DRAFT**, written 2026-12-16 on the owner's approval of an offset-remov
 
 **The pass.** Gates 1 to 6 on both checkpoints, on the nine old cases and, read separately, on the four held-out prompts: each part must pass alone, and gate 6 (at least half of the positions decided) is counted in each part alone. One failing position in either part is a failure. The kill rule of PR-MLX-2 applies with this pass in the place of its own. A failure is recorded, and the gate is not changed again after a run of ours under this block.
 
-**Calibration.** `sandbox/mlx-executor/parity/calibrate_mlx3.py` runs S, O and R32 on the thirteen cases on this M1 and writes one row per position and arm. `scripts/verify/pr_mlx3.py bounds` applies the rule above. Rows, script and summary are in `evidence/m1/mlx3/calibration/`. The per-position bounds of gate 1a it lists hold for the ids S chose; where ours chooses others, the run computes them on ours. Values: not computed when this text was committed.
+**Calibration.** `sandbox/mlx-executor/parity/calibrate_mlx3.py` runs S, O and R32 on the thirteen cases on this M1 and writes one row per position and arm. `scripts/verify/pr_mlx3.py bounds` applies the rule above. Rows, script and summary are in `evidence/m1/mlx3/calibration/`. The per-position bounds of gate 1a it lists hold for the ids S chose; where ours chooses others, the run computes them on ours. The rule and the held-out prompts were committed at `0564da6`, before any of this was computed; the values below came after.
+
+| Checkpoint | `B_max` | `B_avg` | largest offset, S / O | mean offset, S / O | gate 1a bound on the old cases, median | on the held-out prompts, median | decided, old / held-out |
+|---|---|---|---|---|---|---|---|
+| 8-bit | 0.415857 | 0.029673 | 0.2079 / 0.1481 | 0.0133 / 0.0148 | 0.0537 | 0.0569 | 232 of 297 / 114 of 132 |
+| 4-bit | 0.358169 | 0.028471 | 0.1610 / 0.1791 | 0.0134 / 0.0142 | 0.0503 | 0.0544 | 248 of 297 / 114 of 132 |
+
+Read for the reviewer: `B_max` is wide. One position of one arm sets it on each checkpoint, and it is 12 times the offset R-022 failed on (8-bit), so it catches only a gross constant. `B_avg` is the tighter of the two, about twice the size of the mean offset ours had in R-022. On the held-out prompts neither arm passes 0.0516 anywhere. The rule was not changed after these values were seen. Judged by twice the other arm's shape error alone, mlx-lm's own arms fail at 3 of 858 readings on 8-bit and 0 of 858 on 4-bit; the gate's bound takes the larger of the two arms, so this does not decide anything, and it shows how close to rounding the gate sits.
 
 **Before the run of ours.** The runner and the judge, which read nine cases, are extended to the thirteen and to gates 1a and 1b by the functions of `scripts/verify/pr_mlx3.py`, with planted faults, and someone other than their author reviews them. The reference is run again and not reused from the calibration.
 <!-- PREREG:PR-MLX-3:END -->
