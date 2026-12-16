@@ -349,6 +349,7 @@ pub fn plan(
         prefix_cache: false,
         max_waiting: cfg.max_waiting,
         persist: false,
+        prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: has_recurrent.then_some(context_pages),
     })
 }

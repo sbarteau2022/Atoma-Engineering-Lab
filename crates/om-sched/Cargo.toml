@@ -10,5 +10,6 @@ description = "The request scheduler's planning core: a deterministic state mach
 workspace = true
 
 [dependencies]
+om-dag = { path = "../om-dag" }
 om-ir = { path = "../om-ir" }
 sha2 = "0.10.9"

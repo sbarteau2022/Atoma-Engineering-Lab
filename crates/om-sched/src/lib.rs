@@ -76,4 +76,4 @@ pub use policy::{FcfsLazyLru, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};
 pub use replay::{replay, verify, Replayed};
-pub use types::{Completion, FinishReason, Request, RequestSampling, SchedulerConfig};
+pub use types::{Completion, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig};

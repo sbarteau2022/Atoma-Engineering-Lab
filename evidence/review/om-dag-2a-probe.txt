@@ -1,0 +1,116 @@
+Provenance: written by the M1 session (reviewer) for PR 76; consumer: evidence/review/om-dag-2a-R15.txt, whose B1 and N1 it reproduces.
+To run: save the code below as crates/om-sched/src/machine/zz_probe.rs, add '#[cfg(test)] mod zz_probe;' to the end of
+crates/om-sched/src/machine.rs, then: cargo test --offline -p om-sched --lib zz_probe -- --nocapture --test-threads=1
+
+use super::support::*;
+use super::*;
+use crate::types::PrefixIndex;
+use om_ir::text::SpanKind;
+fn dag_cfg(recurrent: bool) -> SchedulerConfig { SchedulerConfig { prefix_index: PrefixIndex::Dag, ..cfg(recurrent, true) } }
+fn sp(kind: SpanKind, start: u32, end: u32) -> Span { Span { kind, start, end } }
+/// Which step (context, end) wrote each id of each page, and each snapshot.
+#[derive(Default)]
+struct Oracle { page: BTreeMap<(u32, u32), (u32, u32)>, snap: BTreeMap<u32, Vec<u32>>, seen: BTreeSet<u64>, ends: BTreeMap<u64, Vec<u32>>, cuts: BTreeMap<u64, Vec<u32>>, bad: Vec<String> }
+impl Oracle {
+    fn step(&mut self, s: &Session, plan: &StepPlan, pt: u32) {
+        for row in plan.seqs() {
+            let run = s.core.running.iter().find(|r| r.req.id == row.seq_id).unwrap();
+            let cuts = self.cuts[&row.seq_id].clone();
+            if self.seen.insert(row.seq_id) && row.context_len > 0 {
+                let mut ok = 0;
+                for p in 0..row.context_len {
+                    let want_end = *cuts.iter().find(|&&c| c > p).unwrap();
+                    let want = (cuts.iter().rev().find(|&&c| c <= p).copied().unwrap_or(0), want_end);
+                    let got = self.page[&(run.pages[(p / pt) as usize].index, p % pt)];
+                    if got == want { ok += 1 } else { self.bad.push(format!("req {} id {p}: page written by step {got:?}, a fresh prefill uses {want:?}", row.seq_id)); }
+                }
+                let _ = ok;
+                if row.snapshot_in.generation != 0 {
+                    let got = self.snap[&row.snapshot_in.index].clone();
+                    let want: Vec<u32> = cuts.iter().copied().filter(|&c| c <= row.context_len).collect();
+                    if got != want { self.bad.push(format!("req {} snapshot: steps ended at {got:?}, a fresh prefill's end at {want:?}", row.seq_id)); }
+                    self.ends.insert(row.seq_id, want);
+                }
+            }
+            for p in row.context_len..row.context_len + row.query_len { self.page.insert((run.pages[(p / pt) as usize].index, p % pt), (row.context_len, row.context_len + row.query_len)); }
+            let e = self.ends.entry(row.seq_id).or_default(); e.push(row.context_len + row.query_len);
+            if row.snapshot_out.generation != 0 { self.snap.insert(row.snapshot_out.index, e.clone()); }
+        }
+    }
+    fn go(&mut self, s: &mut Session, r: Request, spans: Option<Vec<Span>>) -> Vec<u32> {
+        let id = r.id; let n = r.prompt.len();
+        let sp2 = spans.clone().unwrap_or_else(|| vec![sp(SpanKind::Span, 0, n as u32)]);
+        let chunk = eff_chunk(&s.core.cfg); let pt = s.core.cfg.page_tokens;
+        self.cuts.insert(id, om_dag::chunk_ends(&sp2, n, chunk).unwrap());
+        match spans { Some(x) => s.submit_typed(r, x).unwrap(), None => s.submit(r).unwrap() }
+        let mut out = vec![];
+        while let Some(plan) = s.next_step().unwrap() {
+            self.step(s, &plan, pt);
+            let a = scripted_answers(&plan);
+            for c in s.complete_step(result_of(&plan, &a)).unwrap() { if c.id == id { out = c.tokens; } }
+        }
+        out
+    }
+}
+fn hit_of(s: &Session, request: u64) -> u32 {
+    decisions(s).iter().rev().find_map(|d| match d { Decision::Admitted { request: r, hit_tokens, .. } if *r == request => Some(*hit_tokens), _ => None }).unwrap()
+}
+fn three_turns(recurrent: bool) -> (u32, u32, Vec<String>) {
+    let mut s = session(dag_cfg(recurrent)); let mut o = Oracle::default();
+    let a: Vec<u32> = (1..=14).collect();
+    let at = [sp(SpanKind::System, 0, 12), sp(SpanKind::UserTurn, 12, 14)];
+    let r = o.go(&mut s, req(1, a.clone(), 7), Some(at.to_vec()));
+    let mut b = a; b.extend(&r[..6]); b.extend([30, 31]);
+    let mut bt = at.to_vec(); bt.extend([sp(SpanKind::AssistantTurn, 14, 20), sp(SpanKind::UserTurn, 20, 22)]);
+    o.go(&mut s, req(2, b.clone(), 2), Some(bt.clone()));
+    let h2 = hit_of(&s, 2);
+    o.go(&mut s, req(3, b, 2), Some(bt));
+    (h2, hit_of(&s, 3), o.bad)
+}
+#[test] fn p1_decode_state_reused_on_third_request() { println!("P1 {:?}", three_turns(false)); }
+#[test] fn p1r_recurrent() { println!("P1R {:?}", three_turns(true)); }
+#[test] fn p2_same_ids_other_spans() {
+    let mut s = session(dag_cfg(false)); let mut o = Oracle::default();
+    let a: Vec<u32> = (1..=13).collect();
+    o.go(&mut s, req(1, a.clone(), 2), None);
+    let t = vec![sp(SpanKind::System, 0, 3), sp(SpanKind::Document, 3, 12), sp(SpanKind::UserTurn, 12, 13)];
+    o.go(&mut s, req(2, a.clone(), 2), Some(t.clone()));
+    o.go(&mut s, req(3, a, 2), Some(t));
+    println!("P2 hits {} {} {:?}", hit_of(&s, 2), hit_of(&s, 3), o.bad);
+}
+#[test] fn p3_chunk_over_leftover_budget_waits_for_decodes() {
+    let mut s = session(SchedulerConfig { token_budget: 6, ..dag_cfg(false) });
+    s.submit(req(1, vec![1, 2, 3], 30)).unwrap();
+    let p = s.next_step().unwrap().unwrap(); let a = scripted_answers(&p); s.complete_step(result_of(&p, &a)).unwrap();
+    s.submit(req(2, (1..=12).map(|x| x + 50).collect(), 2)).unwrap();
+    let mut n = 0;
+    while let Some(p) = s.next_step().unwrap() { if p.seqs().iter().any(|r| r.seq_id == 2) { break; } n += 1; let a = scripted_answers(&p); s.complete_step(result_of(&p, &a)).unwrap(); }
+    println!("P3 steps request 2 waited while request 1 decoded: {n}");
+}
+#[test] fn p4_unfull_checkpoint() {
+    let mut s = session(dag_cfg(true)); let mut o = Oracle::default();
+    let a: Vec<u32> = (1..=13).collect();
+    let t = |n| vec![sp(SpanKind::System, 0, 10), sp(SpanKind::UserTurn, 10, n)];
+    o.go(&mut s, req(1, a[..10].to_vec(), 2), Some(vec![sp(SpanKind::System, 0, 10)]));
+    o.go(&mut s, req(2, a.clone(), 2), Some(t(13)));
+    println!("P4 hit {} {:?}", hit_of(&s, 2), o.bad);
+}
+#[test] fn p0_oracle_is_quiet_on_plain_reuse() {
+    let mut s = session(dag_cfg(false)); let mut o = Oracle::default();
+    let t = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 12), sp(SpanKind::UserTurn, 12, 14)];
+    let mut a: Vec<u32> = (1..=14).collect();
+    o.go(&mut s, req(1, a.clone(), 2), Some(t.clone())); a[13] = 77;
+    o.go(&mut s, req(2, a, 2), Some(t));
+    println!("P0 hit {} {:?}", hit_of(&s, 2), o.bad);
+}
+#[test] fn p5_page_evicted_then_written_again_by_decode() {
+    let mut s = session(SchedulerConfig { page_count: 10, ..dag_cfg(false) }); let mut o = Oracle::default();
+    let d: Vec<u32> = (1..=14).collect();
+    let mut a = d.clone(); a.extend((13..19).map(|l| scripted_token(3, l))); a.extend([30, 31]);
+    let t = vec![sp(SpanKind::System, 0, 12), sp(SpanKind::UserTurn, 12, 14), sp(SpanKind::AssistantTurn, 14, 20), sp(SpanKind::UserTurn, 20, 22)];
+    o.go(&mut s, req(1, a.clone(), 2), Some(t.clone()));
+    o.go(&mut s, req(2, vec![60, 61, 62, 63], 34), None);
+    o.go(&mut s, req(3, d, 7), Some(t[..2].to_vec()));
+    o.go(&mut s, req(4, a, 2), Some(t));
+    println!("P5 hit {} {:?}", hit_of(&s, 4), o.bad);
+}

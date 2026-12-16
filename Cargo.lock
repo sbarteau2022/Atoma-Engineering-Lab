@@ -444,6 +444,7 @@ dependencies = [
 name = "om-sched"
 version = "0.1.0"
 dependencies = [
+ "om-dag",
  "om-ir",
  "sha2",
 ]
