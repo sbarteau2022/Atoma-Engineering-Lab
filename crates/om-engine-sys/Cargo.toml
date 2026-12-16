@@ -22,6 +22,9 @@ unsafe_code = "deny"
 # rt_engine_create_mlx answers RT_UNSUPPORTED. With it the build needs
 # OM_MLX_ROOT, a directory holding include/mlx/mlx.h and lib/libmlx.dylib.
 mlx = []
+# Packet T-K1. Off by default: the default build does not compile the Metal
+# torus kernel, and a default test does not need it.
+torus-kernel = []
 
 [dependencies]
 om-ir = { path = "../om-ir" }
