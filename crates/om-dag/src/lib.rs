@@ -30,7 +30,13 @@
 //!   ([`Policy`]): `Lru` (arm H0 of PR-MEM-1) and `Value` (arm R1: the chance
 //!   that a node of this kind is reused, counted online, times the ids it
 //!   would cost to recompute, compared in exact integers; recency only breaks
-//!   ties). Arm S0 (session-aware) is not built here.
+//!   ties; a decode-written node is worth 0). Arm S0 (session-aware) is not
+//!   built here. Eviction refuses, evicting nothing, when the pinned nodes
+//!   and their ancestors alone are above the ceiling.
+//! - **Restart.** [`Dag::export`] writes a [`Store`]: the chunk length, the
+//!   clock, the per-kind counts and every node's record with its hits and
+//!   last use. [`Dag::from_store`] re-derives every identity, refuses a store
+//!   written under another chunk length, and restores the rest exactly.
 //!
 //! Not built here: the scheduler wiring (pages, snapshots and the served
 //! path, packet DAG-2), the PR-MEM-1 simulator and run, and any geometry
@@ -49,5 +55,5 @@ mod dag;
 mod policy;
 
 pub use chunk::chunk_ends;
-pub use dag::{path_of, Dag, Hit, Node, NodeRecord, PathSpan, Writer};
+pub use dag::{path_of, Dag, Hit, Node, NodeRecord, PathSpan, Store, Writer, KINDS};
 pub use policy::Policy;

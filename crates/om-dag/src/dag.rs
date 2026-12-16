@@ -11,7 +11,7 @@ use om_ir::OmError;
 use om_transduce::{span_identities, span_identity};
 use std::collections::BTreeMap;
 
-const KINDS: usize = SpanKind::ALL.len();
+pub const KINDS: usize = SpanKind::ALL.len();
 
 /// Who wrote a node's stored state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +77,7 @@ impl Node {
 }
 
 /// What a restart needs to rebuild a node; the ids re-derive its identity.
+/// Pins are not kept: the requests that held them did not survive.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeRecord {
     pub parent: Option<SpanId>,
@@ -86,6 +87,20 @@ pub struct NodeRecord {
     pub ids: Vec<TokenId>,
     pub writer: Writer,
     pub id: SpanId,
+    pub hits: u64,
+    pub last_use: u64,
+}
+
+/// Everything [`Dag::from_store`] needs to rebuild the DAG exactly: the
+/// chunk length its stored state was written under, the logical clock, the
+/// per-kind counts the `Value` policy reads, and the nodes, parents first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Store {
+    pub chunk: u32,
+    pub clock: u64,
+    pub seen: [u64; KINDS],
+    pub reused: [u64; KINDS],
+    pub records: Vec<NodeRecord>,
 }
 
 /// The result of [`Dag::lookup`].
@@ -103,8 +118,11 @@ pub struct Hit {
 }
 
 /// The typed context DAG.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Dag {
+    /// The chunk length of [`crate::chunk_ends`] the stored state was
+    /// written under. State written under another length is other bytes.
+    chunk: u32,
     nodes: BTreeMap<SpanId, Node>,
     records: BTreeMap<SpanId, NodeRecord>,
     clock: u64,
@@ -120,8 +138,24 @@ fn refused(what: &str, detail: String) -> OmError {
 }
 
 impl Dag {
-    pub fn new() -> Self {
-        Self::default()
+    /// An empty DAG whose state is written in chunks of `chunk` ids.
+    pub fn new(chunk: u32) -> Result<Self, OmError> {
+        if chunk == 0 {
+            return Err(refused("the chunk length is 0", "chunk=0".to_string()));
+        }
+        Ok(Self {
+            chunk,
+            nodes: BTreeMap::new(),
+            records: BTreeMap::new(),
+            clock: 0,
+            held_ids: 0,
+            seen: [0; KINDS],
+            reused: [0; KINDS],
+        })
+    }
+
+    pub fn chunk(&self) -> u32 {
+        self.chunk
     }
 
     pub fn len(&self) -> usize {
@@ -165,7 +199,28 @@ impl Dag {
         writer: Writer,
         now: u64,
     ) -> Result<(), OmError> {
-        let end = start + ids.len() as u32;
+        let end = u32::try_from(ids.len())
+            .ok()
+            .and_then(|len| start.checked_add(len))
+            .ok_or_else(|| {
+                refused(
+                    "a node ends past the id range",
+                    format!("node={id:?}, start={start}, len={}", ids.len()),
+                )
+            })?;
+        // Prefill state under decode state is not what a prefill writes: the
+        // parent's bytes feed the child's. insert_prompt upgrades a path
+        // parents first, so only a broken caller or store reaches this.
+        if writer == Writer::Prefill {
+            if let Some(p) = parent {
+                if self.nodes.get(&p).map(|pn| pn.writer) == Some(Writer::Decode) {
+                    return Err(refused(
+                        "a prefill-written node under a decode-written parent",
+                        format!("node={id:?}, parent={p:?}"),
+                    ));
+                }
+            }
+        }
         if let Some(n) = self.nodes.get_mut(&id) {
             if n.parent != parent || n.kind != kind || n.start != start || n.end != end {
                 return Err(refused(
@@ -230,6 +285,8 @@ impl Dag {
                 ids: ids.to_vec(),
                 writer,
                 id,
+                hits: 0,
+                last_use: now,
             },
         );
         self.seen[kind.index() as usize] += 1;
@@ -361,59 +418,104 @@ impl Dag {
         Ok(())
     }
 
-    /// Holds every node of `ids` against eviction (a running request).
+    /// Holds every node of `ids` against eviction (a running request). An id
+    /// named twice is held twice. Checks every id before changing any.
     pub fn pin(&mut self, ids: &[SpanId]) -> Result<(), OmError> {
-        for id in ids {
-            if !self.nodes.contains_key(id) {
-                return Err(refused(
-                    "a pinned node is not in the DAG",
-                    format!("node={id:?}"),
-                ));
-            }
-        }
-        for id in ids {
-            self.nodes.get_mut(id).expect("checked").pins += 1;
-        }
-        Ok(())
-    }
-
-    /// Releases one hold on every node of `ids`.
-    pub fn unpin(&mut self, ids: &[SpanId]) -> Result<(), OmError> {
-        for id in ids {
+        let counts = count_ids(ids);
+        for (id, c) in &counts {
             match self.nodes.get(id) {
-                Some(n) if n.pins > 0 => {}
-                _ => {
+                Some(n) if n.pins.checked_add(*c).is_some() => {}
+                Some(n) => {
                     return Err(refused(
-                        "an unpinned node is not pinned",
+                        "a node's pin count would overflow",
+                        format!("node={id:?}, pins={}, asked={c}", n.pins),
+                    ))
+                }
+                None => {
+                    return Err(refused(
+                        "a pinned node is not in the DAG",
                         format!("node={id:?}"),
                     ))
                 }
             }
         }
-        for id in ids {
-            self.nodes.get_mut(id).expect("checked").pins -= 1;
+        for (id, c) in counts {
+            self.nodes.get_mut(&id).expect("checked").pins += c;
         }
         Ok(())
     }
 
+    /// Releases one hold on every node of `ids`, an id named twice twice.
+    /// Checks every id before changing any.
+    pub fn unpin(&mut self, ids: &[SpanId]) -> Result<(), OmError> {
+        let counts = count_ids(ids);
+        for (id, c) in &counts {
+            match self.nodes.get(id) {
+                Some(n) if n.pins >= *c => {}
+                Some(n) => {
+                    return Err(refused(
+                        "a node is released more times than it is pinned",
+                        format!("node={id:?}, pins={}, released={c}", n.pins),
+                    ))
+                }
+                None => {
+                    return Err(refused(
+                        "an unpinned node is not in the DAG",
+                        format!("node={id:?}"),
+                    ))
+                }
+            }
+        }
+        for (id, c) in counts {
+            self.nodes.get_mut(&id).expect("checked").pins -= c;
+        }
+        Ok(())
+    }
+
+    /// The fewest ids eviction can leave: every pinned node and its
+    /// ancestors, which keep a child that cannot go.
+    fn floor_ids(&self) -> u64 {
+        let mut kept: BTreeMap<SpanId, u32> = BTreeMap::new();
+        for n in self.nodes.values().filter(|n| n.pins > 0) {
+            let mut at = Some(n.id);
+            while let Some(id) = at {
+                if kept.contains_key(&id) {
+                    break;
+                }
+                let m = &self.nodes[&id];
+                kept.insert(id, m.len());
+                at = m.parent;
+            }
+        }
+        kept.values().map(|&l| u64::from(l)).sum()
+    }
+
     /// Evicts leaves, lowest first under `policy`, until the DAG holds at
     /// most `ceiling_ids` ids. Returns the evicted nodes in order. Refuses,
-    /// evicting nothing more, when no leaf is free to go.
+    /// evicting nothing, when the pinned nodes and their ancestors alone hold
+    /// more than `ceiling_ids`.
     pub fn evict(&mut self, policy: Policy, ceiling_ids: u64) -> Result<Vec<SpanId>, OmError> {
+        let floor = self.floor_ids();
+        if floor > ceiling_ids {
+            return Err(refused(
+                "the pinned nodes and their ancestors alone are above the ceiling",
+                format!(
+                    "held_ids={}, floor_ids={floor}, ceiling_ids={ceiling_ids}",
+                    self.held_ids
+                ),
+            ));
+        }
         let mut out = Vec::new();
         while self.held_ids > ceiling_ids {
+            // Above the floor some unpinned leaf exists: a node outside the
+            // kept set with no child outside it has no child at all.
             let victim = self
                 .nodes
                 .values()
                 .filter(|n| n.children == 0 && n.pins == 0)
                 .min_by(|a, b| policy.order(a, b, &self.seen, &self.reused))
                 .map(|n| n.id)
-                .ok_or_else(|| {
-                    refused(
-                        "the DAG is above its ceiling and every leaf is pinned",
-                        format!("held_ids={}, ceiling_ids={ceiling_ids}", self.held_ids),
-                    )
-                })?;
+                .expect("held above the floor leaves an unpinned leaf");
             let n = self.nodes.remove(&victim).expect("chosen from the map");
             self.records.remove(&victim);
             self.held_ids -= u64::from(n.len());
@@ -428,21 +530,44 @@ impl Dag {
         Ok(out)
     }
 
-    /// Every node's record, parents before children (by depth, then id).
-    pub fn export(&self) -> Vec<NodeRecord> {
+    /// The whole DAG for a restart: records parents before children (by
+    /// depth, then id), with the clock and counts.
+    pub fn export(&self) -> Store {
         let mut v: Vec<(u32, SpanId)> = self.nodes.values().map(|n| (n.depth, n.id)).collect();
         v.sort();
-        v.into_iter()
-            .map(|(_, id)| self.records[&id].clone())
-            .collect()
+        let records = v
+            .into_iter()
+            .map(|(_, id)| {
+                let n = &self.nodes[&id];
+                NodeRecord {
+                    hits: n.hits,
+                    last_use: n.last_use,
+                    ..self.records[&id].clone()
+                }
+            })
+            .collect();
+        Store {
+            chunk: self.chunk,
+            clock: self.clock,
+            seen: self.seen,
+            reused: self.reused,
+            records,
+        }
     }
 
-    /// Rebuilds nodes from records, parents first. Every identity is derived
-    /// again from the record's ids; the first record that does not verify is
-    /// refused by index and nothing after it is read. Counts and use times
-    /// start again from zero.
-    pub fn import(&mut self, records: &[NodeRecord]) -> Result<(), OmError> {
-        for (i, r) in records.iter().enumerate() {
+    /// Rebuilds a DAG from a store written under chunk length `chunk`. Every
+    /// identity is derived again from the record's ids; the first record that
+    /// does not verify is refused by index and nothing is returned. Counts,
+    /// hits and use times come back exactly as exported.
+    pub fn from_store(store: &Store, chunk: u32) -> Result<Dag, OmError> {
+        if store.chunk != chunk {
+            return Err(refused(
+                "a store was written under another chunk length",
+                format!("stored={}, asked={chunk}", store.chunk),
+            ));
+        }
+        let mut dag = Dag::new(chunk)?;
+        for (i, r) in store.records.iter().enumerate() {
             let id = span_identity(r.parent.as_ref(), r.kind, &r.salt, &r.ids);
             if r.ids.is_empty() || id != r.id {
                 return Err(refused(
@@ -456,10 +581,55 @@ impl Dag {
                     format!("record={i}, start={}", r.start),
                 ));
             }
-            self.put(
-                r.id, r.parent, r.kind, r.start, &r.salt, &r.ids, r.writer, 0,
-            )?;
+            if dag.nodes.contains_key(&r.id) {
+                return Err(refused(
+                    "a record is held twice",
+                    format!("record={i}, node={:?}", r.id),
+                ));
+            }
+            if r.last_use > store.clock {
+                return Err(refused(
+                    "a record was used after the store's clock",
+                    format!("record={i}, last_use={}, clock={}", r.last_use, store.clock),
+                ));
+            }
+            dag.put(
+                r.id, r.parent, r.kind, r.start, &r.salt, &r.ids, r.writer, r.last_use,
+            )
+            .map_err(|e| refused("a record does not fit the DAG", format!("record={i}, {e}")))?;
+            let n = dag.nodes.get_mut(&r.id).expect("just put");
+            n.hits = r.hits;
+            if r.hits > 0 {
+                dag.reused[r.kind.index() as usize] += 1;
+            }
         }
-        Ok(())
+        // `dag.seen` and `dag.reused` now count the held nodes; the store's
+        // counts also cover evicted ones, so they can only be larger.
+        for k in 0..KINDS {
+            let (s, u) = (store.seen[k], store.reused[k]);
+            if u > s || s < dag.seen[k] || u < dag.reused[k] {
+                return Err(refused(
+                    "a store's counts do not cover its records",
+                    format!(
+                        "kind={}, seen={s}, reused={u}, held={}, held_reused={}",
+                        SpanKind::ALL[k].name(),
+                        dag.seen[k],
+                        dag.reused[k]
+                    ),
+                ));
+            }
+        }
+        dag.seen = store.seen;
+        dag.reused = store.reused;
+        dag.clock = store.clock;
+        Ok(dag)
     }
+}
+
+fn count_ids(ids: &[SpanId]) -> BTreeMap<SpanId, u32> {
+    let mut m = BTreeMap::new();
+    for id in ids {
+        *m.entry(*id).or_insert(0u32) += 1;
+    }
+    m
 }
