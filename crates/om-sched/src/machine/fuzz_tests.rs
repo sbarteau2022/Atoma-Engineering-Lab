@@ -210,7 +210,7 @@ fn fuzz() {
             if r.n(2) == 0 && !pool.is_empty() {
                 let (ids, _) = pool[r.n(pool.len() as u64) as usize].clone();
                 let mut parent = None;
-                for b in ids.chunks_exact(4) {
+                for b in (0..ids.len() / 4).map(|i| &ids[4 * i..4 * i + 4]) {
                     let h = BlockManager::chain_hash(parent.as_ref(), b, b"test");
                     if !s.core.hash_page.contains_key(&h) {
                         if s.adopt_block(parent, b, b"test", rec).is_err() {
