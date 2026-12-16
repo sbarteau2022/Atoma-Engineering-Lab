@@ -1,0 +1,8 @@
+2026-12-16T02:19:46Z
+Now drawing from 'AC Power'
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+vm.loadavg: { 5.89 5.85 5.58 }
+vm.swapusage: total = 5120.00M  used = 3840.88M  free = 1279.12M  (encrypted)
+/dev/disk3s1   239362496 206830576   2708128    99% 2143130 27081280    7%   /System/Volumes/Data
