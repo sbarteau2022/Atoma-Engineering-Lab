@@ -2045,6 +2045,52 @@ Logits are compared as the engine returns them, float32. Where the model's are b
 
 <!-- PREREG:PR-VERIFY-M-1:END -->
 
+### PR-IEX-1 — integer-exact 4-bit weights on the M1: where exact sums remove an order dependence, and what they cost
+
+<!-- PREREG:PR-IEX-1:BEGIN -->
+
+Status: **DRAFT 2026-12-16**, written by the certifier (engine thread) for the owner's question of 2026-12-16 20:22Z: show, not assume, where fixed point adds value beyond the regulator, the geometry and recall. To be reviewed by the M1 device session (who builds it) and frozen before any build commit. Source: LIT-A-KERN-15, arXiv:2611.00486 v2 (read 2026-12-16, §3.5 and appendix G); we take its weight format and quantizer only.
+
+**Question.** (E) If every linear layer of Qwen3.5-0.8B sums integers exactly, which of the order dependences we have met (several rows against one row, U-1's MLX several-row product at M of 3 and more; chunked prefill against token by token, the hole `chunked-prefill-equals-default`; batch against solo, the hole `batch band`; GPU against CPU) are gone from the logits, and which operation is the first that still differs? (Q) What does the integer-exact format cost against a float32 ground, next to the 4-bit and 8-bit affine checkpoints we serve now?
+
+**What its author expects, said before any number.** E: the linear layers stop being a source of difference by construction (integer sums do not depend on order), so any difference left comes from attention, the gated-delta recurrence, the norms or the softmax, which stay float; the test names which. Q: from the paper's Table 1 (Qwen3-1.7B layer-output error: MLX affine g64 14.27, E2M1 16-wide m 1..10 7.36, both ×10⁻³) the 16-wide format should be closer to the ground than our 4-bit checkpoint at 0.24 fewer bits; INT8 activations add a loss of their own (paper: Qwen3-1.7B perplexity 9.40 bf16 against 9.64 with INT8 activations alone). Nothing here is timed: the M1's GPU has no INT8 matrix unit, so this is not a speed question on this machine.
+
+**Weights.** The original `Qwen/Qwen3.5-0.8B` at revision `2fc06364` (bf16, `evidence/m1/mtp-checkpoint/`), the vision tower and `mtp.*` ignored. Every linear layer of the 24 blocks and the output head is packed; the embedding lookup reads the head's dequantized rows where the two are tied, else the bf16 table.
+- *Format X16*: `w = β_n · m · c`, `c` in ±{0,1,2,3,4,6,8,12} (doubled E2M1), one multiplier `m` in 1..10 per 16 weights of a row, `β_n` one float32 per row. `|m·c| ≤ 120`. 4 + 4/16 bits per weight plus the row scale.
+- *Format X8*: the same with 8-wide blocks (4.5 bits plus the row scale), the width that matches our affine 4-bit checkpoint's 4.5 bits.
+- *Quantizer* (the paper's §3.5, calibration-free): per row `β_max = max|w| / 120`; for `j = 0..7` try `β = β_max · 2^(−j/8)`; per block take the `m` with the least squared error after rounding each weight to the nearest `±c·β·m`; per row take the `β` with the least total squared error. Ties go to the smaller `j`, then the smaller `m`, then the smaller `|c|`. Float64 throughout; the packed codes, multipliers and scales are written with their SHA-256, and packing twice gives the same bytes.
+
+**Activations.** Per token and per linear input, symmetric INT8: `s = max|x| / 127` in float32, `q = round_half_even(x / s)` clipped to ±127. A row of zeros gives `s = 0` and `q = 0`.
+
+**The exact sum.** Output `n` of a linear layer is `y_n = (β_n · s) · Σ_k q_k · (m·c)_{n,k}`, the sum in integers. Each product is at most 127 · 120 = 15,240 in magnitude, so any partial sum of at most 1,100 products is below 2^24 and exact in float32 whatever the order. The build may sum in int32 or in float32 over chunks of at most 1,024 of K, joined in int32; either is exact. The one rescale is two float32 multiplies in a fixed order.
+
+**Ground G32.** The bf16 weights widened to float32, run in float32 by the reference of PR-MLX-2 (`sandbox/mlx-executor/parity/reference.py`, extended to read this checkpoint; it loads the model with mlx-lm, which is reinstalled from `evidence/m1/inf1/baseline-installs.txt`), on the thirteen cases of `evidence/m1/mlx3/cases-mlx3.txt`: the prefill, then 32 greedy ids of G32's own. Every arm is fed G32's ids (teacher forcing), so all arms are read at the same 429 positions (13 cases × 33 rows).
+
+**Arms.** Each gives float32 logits at the 429 positions.
+- `A8`, `A4`: the served affine checkpoints (`Qwen3.5-0.8B-8bit`, `-4bit`, the weights digests of R-034) on our executor, paged read, as served (the S-2b path).
+- `X16`, `X8`: the integer-exact formats, INT8 activations, exact sums.
+- `X16w`: X16's weights dequantized to float32, float32 activations: the weight format alone.
+- `BFa`: the bf16 weights with INT8 activations and the sum in float32: the activation quantization alone.
+All arms other than A8 and A4 run in one script beside the reference, on MLX float32 with the integer linear above (`scripts/quant/iex_run.py`, to be written); no change to `native/rt` is in this block.
+
+**Properties.**
+- *E1. The sums are exact.* For one case (held-a) every linear call of X16 and X8 is written with its INT8 inputs, and an int64 sum on the CPU from those bytes equals the GPU's sum, every output, every call. One difference voids the X arms (a kernel fault, not a result).
+- *E2. The order map.* For X16 and A4, the logits of held-a, chat-b02 and held-d are computed four ways: token by token; the prompt in one pass; the prompt in pieces of 64; and the 32 generated positions as verify passes of M = 2, 4, 8 and 16 rows (U-1's semantics, full accept). Per arm and per pair of ways the record says whether the logits are equal byte for byte, and where not, the first operation in model order whose output differs (each layer's linear outputs, attention output, gated-delta output and norm output are digested per row). Also GPU against MLX's CPU stream for the same arms, one case. This is a map, not a pass or fail: its result is the list of operations that stay order dependent when the linear layers are exact.
+- *Q1. Distance to the ground.* Per arm and position: KL(G32 ‖ arm) over the 248,320 ids, the shape error of PR-MLX-3 (offset removed), and whether the arm's highest logit is G32's id. Per arm: the mean of each over the 429 positions, and over the four held-out prompts alone.
+- *Q2. Paired comparisons.* X8 against A4 (equal bits) and X16 against A4 (fewer bits): the difference of mean KL, with a 95% interval from 10,000 bootstrap resamples of the thirteen cases (whole cases, seed 20261216). *Better*: the interval lies below zero. *Worse*: above zero. Otherwise *undecided*. The same reading for X16w against A4 and BFa against G32 says how much of the difference is the weights and how much the activations.
+
+**What decides what.**
+- E1 fails: nothing else is read; the fault is fixed under a new commit and the whole run taken again.
+- E2's list is the result for the owner's question. If the linear layers are the only operation that differs in A4 and none differs in X16 for a pair of ways, that pair's hole (several rows, chunked prefill, batch) can be closed for linear layers by format, and the block that closes it on the served engine is written next (an executor arm behind a flag, judged like PR-VERIFY-M-1). If other operations differ, they are named as the next places where fixed point is needed, with no claim for them here.
+- Q2: an integer-exact format enters the engine's plan only if it is not *worse* than A4. *Better* or *undecided* at equal bits (X8) says exactness costs nothing measurable here; *worse* closes the format on this model, recorded with its size.
+- INT8 activations are lossy against bf16 activations. This block chooses a weight and activation format against a ground, as choosing the 4-bit checkpoint did; it does not open the regulator's lossy class (Q12).
+
+**Before the first run.** Packer, runner and reader are written by the M1 device session and reviewed by the certifier, developed on the development texts of U-1 (`evidence/m1/verify-m/dev/cases-dev.txt`), none of the thirteen. Planted and caught, with output committed: in the packer, one block's multiplier off by one (packing twice from bf16 and comparing digests with an independent re-derivation of three matrices by the reviewer); in the sum, float16 accumulation in place of the exact sum (E1 fails); one INT8 weight changed on the GPU side only (E1 fails); in the reader, one changed logit byte, one case missing, two arms' labels swapped, and the bootstrap's seed changed (the interval it prints differs).
+
+**Procedure and labels.** G32 and every arm on the M1, one process per arm, each starting with the engine's warm-up and kernel answer where the engine is used (the S-2 rule). Records, digests and the reader's output to `evidence/m1/iex/`; logits stay on the M1 and go to the drive after. MEASURED on the M1 at a named commit that contains this block frozen. No case, arm, format, quantizer rule, threshold or seed is changed after the first run. A later block may run X16 on NVIDIA (Kaggle T4) to test GPU-against-GPU equality of the linear sums across vendors; it is not part of this one.
+
+<!-- PREREG:PR-IEX-1:END -->
+
 
 ### PR-PAGED-1 — Paged decode attention and row-invariant verify attention on the M1, against MLX's own attention
 
