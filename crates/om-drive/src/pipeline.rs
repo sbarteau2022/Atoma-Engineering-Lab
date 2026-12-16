@@ -376,6 +376,7 @@ impl Pipeline {
         self.alive()?;
         let submitted: Option<Request> = match &event {
             InputEvent::Submit(r) => Some(r.clone()),
+            InputEvent::SubmitTyped { request, .. } => Some(request.clone()),
             _ => None,
         };
         let applied = self.core.apply(event);

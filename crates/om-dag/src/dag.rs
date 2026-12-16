@@ -9,6 +9,7 @@ use crate::policy::Policy;
 use om_ir::text::{check_tiling, Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
 use om_transduce::{span_identities, span_identity};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const KINDS: usize = SpanKind::ALL.len();
@@ -89,6 +90,54 @@ pub struct NodeRecord {
     pub id: SpanId,
     pub hits: u64,
     pub last_use: u64,
+    /// [`record_digest`] of the fields above, written by [`Dag::export`].
+    pub digest: [u8; 32],
+}
+
+/// Domain of [`record_digest`].
+const RECORD_DOMAIN: &[u8] = b"om-dag-record-v1";
+
+/// Packet DAG-2b (ONE_MIND.md §3.5.2, item d). SHA-256 over every field of a
+/// record but the digest itself, in a fixed order with lengths: the span
+/// identity covers the parent, kind, salt and ids, and this also covers the
+/// start, the writer, the hits and the last use, so a record whose writer was
+/// flipped from decode to prefill is refused before it can be reused. It
+/// finds a changed record, not a forged one: whoever can write the store can
+/// write the digest too (a keyed tag is SV-7b's).
+pub fn record_digest(r: &NodeRecord) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(RECORD_DOMAIN);
+    match &r.parent {
+        None => h.update([0u8]),
+        Some(p) => {
+            h.update([1u8]);
+            h.update(p.as_bytes());
+        }
+    }
+    h.update(r.kind.index().to_le_bytes());
+    h.update(r.start.to_le_bytes());
+    h.update((r.salt.len() as u64).to_le_bytes());
+    h.update(&r.salt);
+    h.update((r.ids.len() as u64).to_le_bytes());
+    for id in &r.ids {
+        h.update(id.to_le_bytes());
+    }
+    h.update([match r.writer {
+        Writer::Prefill => 0u8,
+        Writer::Decode => 1,
+    }]);
+    h.update(r.id.as_bytes());
+    h.update(r.hits.to_le_bytes());
+    h.update(r.last_use.to_le_bytes());
+    h.finalize().into()
+}
+
+impl NodeRecord {
+    /// The record with its digest written.
+    pub fn sealed(mut self) -> NodeRecord {
+        self.digest = record_digest(&self);
+        self
+    }
 }
 
 /// Everything [`Dag::from_store`] needs to rebuild the DAG exactly: the
@@ -287,6 +336,8 @@ impl Dag {
                 id,
                 hits: 0,
                 last_use: now,
+                // Written by `export`, where hits and use times are final.
+                digest: [0; 32],
             },
         );
         self.seen[kind.index() as usize] += 1;
@@ -544,6 +595,7 @@ impl Dag {
                     last_use: n.last_use,
                     ..self.records[&id].clone()
                 }
+                .sealed()
             })
             .collect();
         Store {
@@ -568,6 +620,12 @@ impl Dag {
         }
         let mut dag = Dag::new(chunk)?;
         for (i, r) in store.records.iter().enumerate() {
+            if record_digest(r) != r.digest {
+                return Err(refused(
+                    "a record's digest does not match its fields",
+                    format!("record={i}, node={:?}", r.id),
+                ));
+            }
             let id = span_identity(r.parent.as_ref(), r.kind, &r.salt, &r.ids);
             if r.ids.is_empty() || id != r.id {
                 return Err(refused(

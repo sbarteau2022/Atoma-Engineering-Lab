@@ -55,5 +55,5 @@ mod dag;
 mod policy;
 
 pub use chunk::chunk_ends;
-pub use dag::{path_of, Dag, Hit, Node, NodeRecord, PathSpan, Store, Writer, KINDS};
+pub use dag::{path_of, record_digest, Dag, Hit, Node, NodeRecord, PathSpan, Store, Writer, KINDS};
 pub use policy::Policy;

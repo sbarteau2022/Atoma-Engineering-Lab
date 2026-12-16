@@ -67,6 +67,7 @@ fn spec(seed: u32, len: u32, max_new: u32) -> SubmitSpec {
         stop_tokens: Vec::new(),
         cache_salt: Vec::new(),
         deadline: None,
+        spans: None,
     }
 }
 
