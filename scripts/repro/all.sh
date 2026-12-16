@@ -629,6 +629,29 @@ def check_row(row):
             return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), missing)
         return "ok", "verdict FAIL on both reads (logits absent: %d hashes not checked)" % missing
 
+    if rid == "R-030":
+        report = check_sums("evidence/m1/mlx3/run/SHA256SUMS")
+        if report is None:
+            return "absent", "run files are absent"
+        if report["fail"]:
+            return "fail", report["fail"]
+        no_numpy = []
+        for setting in ("gather-sdpa", "paged-decode"):
+            files = [resolve("evidence/m1/mlx3/run/%s/%s-judgement.txt" % (setting, bit)) for bit in ("8bit", "4bit")]
+            if not all(f.is_file() for f in files):
+                return "absent", "judgement files are absent"
+            args = [sys.executable, str(REPO / "scripts/verify/pr_mlx3_judge.py"), "verdict"] + [str(f) for f in files]
+            proc = subprocess.run(args, capture_output=True, text=True)
+            if "No module named 'numpy'" in proc.stderr:
+                no_numpy.append(setting)
+                continue
+            want = ["%s %s PASS (old PASS, held-out PASS)" % (bit, setting) for bit in ("8bit", "4bit")] + ["PR-MLX-3 PASS"]
+            if proc.returncode != 0 or proc.stdout.splitlines() != want:
+                return "fail", "%s verdict disagrees with the committed PASS (%s)" % (setting, proc.stderr.strip() or proc.stdout.strip())
+        if no_numpy:
+            return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), report["missing"])
+        return "ok", "verdict PASS on both reads (logits absent: %d hashes not checked)" % report["missing"]
+
     if rid == "R-024":
         receipt = resolve("evidence/mem3/run/receipt.txt")
         edges = resolve("evidence/mem3/graphs/code-atoma-engineering-lab.edges")

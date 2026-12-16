@@ -1,0 +1,32 @@
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx3 ~/models/Qwen3.5-0.8B-8bit evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/A ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/ref 8bit
+cases=13 positions=429 decided=343 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py judge evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/ref/8bit-reference3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/ref ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/A ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/B 8bit ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/8bit-judgement.txt
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx3 ~/models/Qwen3.5-0.8B-4bit evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/A ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/ref 4bit
+cases=13 positions=429 decided=363 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py judge evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/ref/4bit-reference3.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/ref ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/A ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/B 4bit ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/4bit-judgement.txt
+exit=0
+read gather-sdpa
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py verdict ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/8bit/8bit-judgement.txt ~/dev/atoma-fixtures/mlx3-run/gather-sdpa/4bit/4bit-judgement.txt
+8bit gather-sdpa PASS (old PASS, held-out PASS)
+4bit gather-sdpa PASS (old PASS, held-out PASS)
+PR-MLX-3 PASS
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx3 ~/models/Qwen3.5-0.8B-8bit evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/A ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/ref 8bit
+cases=13 positions=429 decided=343 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py judge evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/ref/8bit-reference3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/ref ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/A ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/B 8bit ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/8bit-judgement.txt
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B sandbox/mlx-executor/parity/reference.py mlx3 ~/models/Qwen3.5-0.8B-4bit evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/A ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/ref 4bit
+cases=13 positions=429 decided=363 R32=mlx.core.float32
+exit=0
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py judge evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/ref/4bit-reference3.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/ref ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/A ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/B 4bit ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/4bit-judgement.txt
+exit=0
+read paged-decode
+$ ~/baselines/mlx-lm/bin/python -I -B scripts/verify/pr_mlx3_judge.py verdict ~/dev/atoma-fixtures/mlx3-run/paged-decode/8bit/8bit-judgement.txt ~/dev/atoma-fixtures/mlx3-run/paged-decode/4bit/4bit-judgement.txt
+8bit paged-decode PASS (old PASS, held-out PASS)
+4bit paged-decode PASS (old PASS, held-out PASS)
+PR-MLX-3 PASS
+exit=0
