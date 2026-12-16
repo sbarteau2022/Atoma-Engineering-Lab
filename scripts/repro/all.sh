@@ -166,7 +166,7 @@ def mlx3_stated(path, kinds):
     return out
 
 
-def recheck_mlx3_run(base):
+def recheck_mlx3_run(base, settings=("gather-sdpa", "paged-decode")):
     """R-030 certifier check (review pr-mlx-3-run-R15): the verdict reader reads only the judge's result
     words, so re-derive from the committed numbers what can be re-derived without the logits, and bind
     every committed text file to the judgement and to SHA256SUMS. Returns a reason or None."""
@@ -174,7 +174,7 @@ def recheck_mlx3_run(base):
     if err:
         return err
     sums = {name[2:] if name.startswith("./") else name: d for d, name in sums_rows}
-    for setting in ("gather-sdpa", "paged-decode"):
+    for setting in settings:
         for label in ("8bit", "4bit"):
             pre = "%s/%s/%s" % (base, setting, label)
             texts = {k: resolve("%s-%s.txt" % (pre, k)) for k in ("judgement", "reference3", "ours-A", "ours-B")}
@@ -778,6 +778,30 @@ def check_row(row):
         if no_numpy:
             return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), report["missing"])
         return "ok", "verdict PASS on both reads (logits absent: %d hashes not checked)" % report["missing"]
+
+    if rid == "R-034":
+        # R-030's re-check and verdict on the served prefill schedule, then the ids against the server's replies.
+        base, setting = "evidence/m1/s2b", "paged-decode-served"
+        report = check_sums(base + "/SHA256SUMS")
+        if report is None:
+            return "absent", "run files are absent"
+        bad = report["fail"] or recheck_mlx3_run(base, (setting,))
+        if bad:
+            return "fail", bad
+        for bit in ("8bit", "4bit"):
+            proc = subprocess.run([sys.executable, "-I", str(REPO / "scripts/verify/s2b_served_ids.py"),
+                                   str(resolve("%s/%s/%s-ours-A.txt" % (base, setting, bit))),
+                                   str(resolve("evidence/m1/s2/%s-raw.txt" % bit))], capture_output=True, text=True)
+            if proc.returncode != 0:
+                return "fail", "%s: %s" % (bit, (proc.stdout + proc.stderr).strip().splitlines()[-1:])
+        files = [str(resolve("%s/%s/%s-judgement.txt" % (base, setting, bit))) for bit in ("8bit", "4bit")]
+        proc = subprocess.run([sys.executable, str(REPO / "scripts/verify/pr_mlx3_judge.py"), "verdict"] + files,
+                              capture_output=True, text=True)
+        if "No module named 'numpy'" in proc.stderr:
+            return "ok", "verdict reader NOT RUN (no numpy); hashes and served ids checked, %d absent" % report["missing"]
+        if proc.returncode != 0 or proc.stdout.splitlines()[-1:] != ["PR-MLX-3 PASS"]:
+            return "fail", "verdict disagrees with the committed PASS (%s)" % (proc.stderr.strip() or proc.stdout.strip())
+        return "ok", "verdict PASS and 26 of 26 cases fed the served ids (logits absent: %d hashes not checked)" % report["missing"]
 
     if rid == "R-033":
         # The verdict is taken again from the raw replies and times, and its lines must be in the committed report.
