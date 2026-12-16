@@ -38,7 +38,9 @@
  *    sequence's status in plan order; per-sequence statuses in out->seqs).
  *  - A capacity error (RT_INVALID_ARGUMENT) does not consume the ticket.
  *  - logits_capacity and logits_count are counted in floats; each sequence
- *    with emit_logits contributes exactly vocab_size floats, in plan order.
+ *    with emit_logits contributes exactly vocab_size floats, in plan order;
+ *    with drafts, (1 + draft_count) * vocab_size, one row a position, the
+ *    rows after the first rejected draft included.
  *  - in_flight counts a ticket from submit until it is collected.
  *  - rt_complete_fn runs on the engine's completion thread. It must not block
  *    and must not call any rt_* function. It only signals the waiting task.
@@ -286,7 +288,7 @@ typedef struct rt_seq_plan {
     rt_sample_spec sample;
     uint32_t draft_offset; /* into plan.draft_tokens */
     uint32_t draft_count;
-    uint32_t emit_logits;  /* 0 or 1: copy final-row logits into the result */
+    uint32_t emit_logits;  /* 0 or 1: copy final-row logits (with drafts, every row's) into the result */
     uint32_t reserved;     /* must be 0 */
     uint32_t embed_offset; /* into plan.embed_spans (ABI v3) */
     uint32_t embed_count;
@@ -496,6 +498,11 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
  * same kernel reading the plain scales and biases. */
 #define RT_MLX_ARM_SCALE_TABLE 2u
 #define RT_MLX_ARM_SCALE_PORT 3u
+/* Packet U-1's gate, PR-VERIFY-M-1: the only setting under which draft tokens
+ * run. A plan of one sequence, one query token with context and 1, 3, 7 or 15
+ * drafts goes through the model in one pass; everything else is as with NONE.
+ * Until that gate is passed no other setting accepts a draft. */
+#define RT_MLX_ARM_VERIFY 4u
 /* K-11 arm (b): RT_MLX_ARM_CPU_HEAD + p, 0 < p < 100: the CPU computes the
  * first p percent of the output head's rows while the GPU computes the rest. */
 #define RT_MLX_ARM_CPU_HEAD 256u
@@ -506,7 +513,7 @@ typedef struct rt_mlx_settings {
     uint32_t moe_path;             /* RT_MLX_MOE_*; read only when the model has MoE layers */
     uint32_t profile;              /* 0/1: one timing line per sequence step on stderr */
     uint32_t ignored_prefix_count;
-    uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside the timed arms of packets K-10 and K-11 */
+    uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside the arms of packets K-10, K-11 and U-1 */
     /* Tensor-name prefixes of towers this executor does not run (a vision
      * tower, for example). A tensor outside weights.prefix and under none of
      * these is RT_INVALID_ARGUMENT naming it. */

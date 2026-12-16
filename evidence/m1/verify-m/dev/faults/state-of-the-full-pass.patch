@@ -1,0 +1,11 @@
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -1722,7 +1722,7 @@
+         so.accepted_drafts = accepted;
+         const uint32_t commit_len = Q_len + accepted;
+         // After a rejection the state is the last accepted row's own: nothing of a rejected row is in it.
+-        const std::vector<StOut>& st_out = D_draft > 0 && !g.st_rows.empty() ? g.st_rows[accepted] : g.st_out;
++        const std::vector<StOut>& st_out = D_draft > 0 && !g.st_rows.empty() ? g.st_rows.back() : g.st_out;
+ 
+         // S1, S13: committed K/V rows go straight into the persistent PagePool rows on the host (the pool array is
+         // never taken, re-formed or re-evaluated). Addressing is per page: one block-table entry, slot = t % P; no

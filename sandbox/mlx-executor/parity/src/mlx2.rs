@@ -63,7 +63,7 @@ extern "C" {
 
 /// The string the executor's paged-kernel selection reads, asked of MLX in
 /// this process. Refuses when MLX names none.
-fn gpu_architecture() -> String {
+pub(crate) fn gpu_architecture() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: the callee writes at most `cap` bytes into `buf`, which lives
     // for the call, and reports how many it wrote.

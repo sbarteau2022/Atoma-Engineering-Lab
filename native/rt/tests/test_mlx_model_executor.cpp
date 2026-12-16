@@ -137,7 +137,7 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 9; }), RT_INVALID_ARGUMENT, "moe_path", "got=9");
     REFUSES(with([](rt_mlx_settings& s) { s.profile = 2; }), RT_INVALID_ARGUMENT, "profile", "got=2");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 1; }), RT_INVALID_ARGUMENT, "test_arm", "got=1");  // K-11 arm (a)
-    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 4; }), RT_INVALID_ARGUMENT, "test_arm", "got=4");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 5; }), RT_INVALID_ARGUMENT, "test_arm", "got=5");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD; }), RT_INVALID_ARGUMENT, "test_arm", "got=256");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD + 100; }), RT_INVALID_ARGUMENT, "test_arm", "got=356");
     REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
@@ -247,6 +247,29 @@ RT_TEST(unproven_steps_are_refused_by_name) {
             "seq_id=7", "embed_count=2");
     REFUSES(with([](rt_seq_plan& s) { s.sample.kind = RT_SAMPLE_SEEDED; }), RT_UNSUPPORTED, "only greedy",
             "no parity run", "seq_id=7", "kind=1");
+}
+
+// PR-VERIFY-M-1's arm lets through the drafts that gate asks for and no others.
+RT_TEST(the_verify_arm_takes_only_the_gates_drafts) {
+    auto step = [](uint32_t drafts, size_t seqs = 1, uint32_t query = 1, uint32_t context = 34, bool arm = true) {
+        return [=] {
+            rt_seq_plan s{};
+            s.seq_id = 7;
+            s.query_len = query;
+            s.context_len = context;
+            s.draft_count = drafts;
+            s.sample.kind = RT_SAMPLE_GREEDY;
+            rt::validate_mlx_step(s, arm, seqs);
+        };
+    };
+    for (uint32_t d : {0u, 1u, 3u, 7u, 15u}) step(d)();
+    step(0, 3, 64, 0)();  // without drafts the arm asks nothing more
+    for (uint32_t d : {2u, 4u, 5u, 6u, 8u, 14u, 16u})
+        REFUSES(step(d), RT_UNSUPPORTED, "draft tokens", "2, 4, 8 or 16 rows", "seq_id=7");
+    REFUSES(step(3, 2), RT_UNSUPPORTED, "draft tokens", "one sequence", "sequences=2");
+    REFUSES(step(3, 1, 2), RT_UNSUPPORTED, "draft tokens", "one token of its own", "query_len=2");
+    REFUSES(step(3, 1, 1, 0), RT_UNSUPPORTED, "draft tokens", "follows a prefill", "context_len=0");
+    REFUSES(step(3, 1, 1, 34, false), RT_UNSUPPORTED, "draft tokens", "hole U-1/G-INF-3 verify-equals-solo");
 }
 
 // ---- construction: what is found in the shards ----------------------------------------------------------------
