@@ -779,6 +779,24 @@ def check_row(row):
             return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), report["missing"])
         return "ok", "verdict PASS on both reads (logits absent: %d hashes not checked)" % report["missing"]
 
+    if rid == "R-033":
+        # The verdict is taken again from the raw replies and times, and its lines must be in the committed report.
+        for q in ("8bit", "4bit"):
+            raw, report = (resolve("evidence/m1/s2/%s-%s.txt" % (q, n)) for n in ("raw", "report"))
+            if not raw.is_file() or not report.is_file():
+                return "absent", "the run files of %s are absent" % q
+            proc = subprocess.run([sys.executable, str(REPO / "scripts/verify/s2_accept.py"), str(raw), str(REPO), q],
+                                  capture_output=True, text=True)
+            if proc.returncode != 0 or not proc.stdout.endswith("verdict: PASS\n"):
+                return "fail", "%s: %s" % (q, (proc.stdout + proc.stderr).strip().splitlines()[-2:])
+            said = report.read_text()
+            if "verify-run: verified;" not in said:
+                return "fail", "%s: the report has no verified replay" % q
+            for line in proc.stdout.splitlines():
+                if line.startswith("stream ") and line not in said:
+                    return "fail", "%s: not what the report says: %s" % (q, line)
+        return "ok", "both verdicts taken again from the raw replies and token times"
+
     if rid in ("R-031", "R-032"):
         # The reader is run again on the committed samples and steps; its output must be the committed summary.
         base = "evidence/m1/k11-arms" if rid == "R-031" else "evidence/m1/bytes/condense"
