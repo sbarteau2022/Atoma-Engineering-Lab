@@ -1,0 +1,84 @@
+//! The hold state machine of the MTP and speculative loop (ONE_MIND.md
+//! §3.7.8 "Step rule", packet J-9).
+//!
+//! Provenance: ours, written from the state machine of
+//! `evidence/intake/owner-papers/superpositionholding.md` §3 (phases 1 to 4,
+//! cited as SP), as §3.7.8 takes it. No code was ported: the runtime's
+//! `superposition.rs` is not in this repository. The governor it consumes is
+//! [`crate::holding`] (packet J-8); the forward plan it must fit is
+//! [`om_ir::regulator::ForwardPolicy`] (packet S-7).
+//!
+//! # States
+//!
+//! Four, and no retry state: [`Emitting`], [`Holding`], [`Collapsed`],
+//! [`FailedClosed`] (the [`State`] tags). Each is its own type and every
+//! transition consumes the state it leaves, so a state cannot be re-entered
+//! by keeping an old copy. [`Collapsed`] and [`FailedClosed`] have no method
+//! that yields an [`Emitting`] except [`Collapsed::next_request`] and
+//! [`FailedClosed::next_request`], which take a strictly greater request id:
+//! no path returns to Emit within a request. A hold round whose held set is
+//! byte-identical to the round before is refused ([`Refusal::RepeatedRound`]),
+//! so an identical retry cannot be expressed either.
+//!
+//! # Triggers (§3.7.8, each a formula over a recorded field of [`StepInput`])
+//!
+//! With `F_(1) <= F_(2)` the two least totals among `options` (the
+//! `OptionTerms.terms.total` of the regulator's verdict, admissible options
+//! only), `x` the request's emitted tokens followed by `verified`:
+//!
+//! - `NoContinuation`: `stored == Some(0)`;
+//! - `Cycle { period: p }`: the least `p` in `1..=cycle_period` with
+//!   `x[n-p..n] == x[n-2p..n-p]`;
+//! - `Ambiguous`: `|options| >= 2` and `F_(2) - F_(1) < margin`;
+//! - `OverLine`: `|options| >= 1` and `F_(1) > line`.
+//!
+//! Checked in that order; the first that fires is the one recorded. With no
+//! trigger the verified token is emitted. All decisions are integer
+//! comparisons of raw Q32.31 values.
+//!
+//! # The governor and the forward plan
+//!
+//! On a trigger the hold's length is `H' = throttle.apply(h_max)` from
+//! [`Governor::throttle`] and its width `M' = m_max` (0 when `H' = 0`). The
+//! governor's acceptance estimate is recorded in the receipt, not used: the
+//! gain equation (PR-SPEC-1 amendment) is not built here. A hold of width
+//! `M'` and length `H'` needs the plan `draft on, width M', length H',
+//! verify_rows 1 + H'`, which the [`LosslessGate`] must admit. The only
+//! implementation in this crate, [`ServedGate`], is [`ForwardPolicy::new`]
+//! itself. **While every lossless set is the default alone, the plan is
+//! refused (`NotLossless`, field `draft`, hole U-1/G-INF-3) and every
+//! trigger ends in [`FailedClosed`] with that refusal named.** The machine
+//! then emits exactly the verified tokens up to the first trigger and stops:
+//! it never requests a value outside a lossless set.
+//!
+//! # Stated limits
+//!
+//! - It never picks which tokens stand: the emitted run of a collapse is the
+//!   held option's tokens cut at the count the verifier accepted (§3.7.8
+//!   limit 1, G-INF-3).
+//! - The store write of a collapse is recorded in the receipt, not performed.
+//! - SP's geodesic, frame and holonomy terms of F and its statutory gates are
+//!   not here (§3.7.8, "Not carried").
+
+use crate::holding::{Governor, HoldingRefusal};
+use om_ir::regulator::{ForwardField, ForwardPolicy, ForwardRefusal, MAX_DRAFTS, Q32_31};
+use sha2::{Digest, Sha256};
+
+/// First bytes of a hold receipt.
+pub const HOLD_RECEIPT_MAGIC: &[u8] = b"om-hold-receipt";
+/// The hold-receipt encoding version this build writes and reads.
+pub const HOLD_RECEIPT_VERSION: u16 = 1;
+
+/// The four states, as tags. There is no fifth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Emit,
+    Hold,
+    Collapse,
+    FailClosed,
+}
+
+impl State {
+    pub const ALL: [State; 4] = [State::Emit, State::Hold, State::Collapse, State::FailClosed];
+}
+

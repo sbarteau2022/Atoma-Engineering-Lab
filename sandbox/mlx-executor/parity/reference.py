@@ -32,6 +32,11 @@ choosing its 32 ids greedily. Its setting line reads standin-b16-stepwise, which
 made from it carries, so it cannot be read as a run of ours. Its weights_digest line is computed
 from the checkpoint directory by weights_digest.py (om-weights-digest-v1), so the verdict, which
 binds each label to its checkpoint's digest, can be reached by a stand-in of the real checkpoints.
+
+PR-MLX-3 has the same two modes over its thirteen cases, with the functions of
+scripts/verify/pr_mlx3_judge.py, and writes <label>-reference3.txt:
+  python -I -B reference.py mlx3 <checkpoint dir> <cases file> <ours dir of run A> <out dir> <label>
+  python -I -B reference.py mlx3-standin <checkpoint dir> <cases file> <out dir> <label>
 """
 import hashlib
 import sys
@@ -229,13 +234,13 @@ def as_rows(a, vocab):
     return raw, np.frombuffer(raw, dtype="<f4").reshape(FED + 1, vocab)
 
 
-def load_judge():
+def load_judge(name="pr_mlx2"):
     import importlib.util
     import os
 
     here = os.path.dirname(os.path.abspath(__file__))
-    judge_path = os.path.normpath(os.path.join(here, "..", "..", "..", "scripts", "verify", "pr_mlx2.py"))
-    spec = importlib.util.spec_from_file_location("pr_mlx2", judge_path)
+    judge_path = os.path.normpath(os.path.join(here, "..", "..", "..", "scripts", "verify", name + ".py"))
+    spec = importlib.util.spec_from_file_location(name, judge_path)
     g = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(g)
     assert g.FED == FED
@@ -254,9 +259,9 @@ def load_weights_digest():
     return w
 
 
-def standin():
+def standin(judge="pr_mlx2", criterion="PR-MLX-2"):
     ckpt, cases_path, outdir, label = sys.argv[2:6]
-    g, _ = load_judge()
+    g, _ = load_judge(judge)
     cases = g.read_cases(cases_path)
     # The digest of the directory loaded below, computed, never stated: the verdict refuses a
     # judgement whose digest is not its checkpoint's (pr_mlx2.py WEIGHTS_DIGEST), and the
@@ -264,12 +269,12 @@ def standin():
     digest = load_weights_digest().weights_digest(ckpt)
     model, _ = load(ckpt)
     lines = [
-        "PR-MLX-2 ours",
+        criterion + " ours",
         "checkpoint_label " + label,
         "weights_digest " + digest,
         "setting standin-b16-stepwise",
         "commit none",
-        "cases_sha256 " + g.sha256_file(cases_path),
+        "cases_sha256 " + hashlib.sha256(open(cases_path, "rb").read()).hexdigest(),
     ]
     body = []
     joint = []
@@ -374,13 +379,89 @@ def main2():
     print("cases=%d positions=%d decided=%d R32=%s" % (len(g.CASES), total, decided, r32_dtype))
 
 
-if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
-    if len(sys.argv) != 6:
-        raise SystemExit(__doc__)
-    standin()
-elif len(sys.argv) > 1 and sys.argv[1] == "mlx2":
-    if len(sys.argv) != 7:
-        raise SystemExit(__doc__)
-    main2()
-else:
-    main()
+def main3():
+    """The reference of PR-MLX-3 on the ids ours chose. Never looks at our logits."""
+    import mlx_lm
+
+    ckpt, cases_path, ours_dir, outdir, label = sys.argv[2:7]
+    g, _ = load_judge("pr_mlx3_judge")
+    cases = g.read_cases(cases_path)
+    b_max, _ = g.bounds_1b(label)
+    ours_path = "%s/%s-ours.txt" % (ours_dir, label)
+    head, ours, _ = g.g2.parse_blocks(ours_path, "PR-MLX-3 ours")
+    if head.get("checkpoint_label") != label or head.get("cases_sha256") != g.CASES_SHA256:
+        raise SystemExit("reference: %s is for another checkpoint or another case file" % ours_path)
+    if tuple(ours) != g.CASES:
+        raise SystemExit("reference: %s does not hold the thirteen cases in order" % ours_path)
+    found = load_weights_digest().weights_digest(ckpt)
+    if found != g.g2.WEIGHTS_DIGEST[label]:
+        raise SystemExit("reference: %s is not the %s checkpoint (weights_digest=%s)" % (ckpt, label, found))
+
+    model, _ = load(ckpt)
+    model32, _ = load(ckpt)
+    model32.update(
+        tree_map(
+            lambda p: p.astype(mx.float32) if mx.issubdtype(p.dtype, mx.floating) else p,
+            model32.parameters(),
+        )
+    )
+    mx.eval(model32.parameters())
+    body = []
+    decided = 0
+    for name in g.CASES:
+        ids = cases[name]
+        fed = g.g2.ints(ours[name]["fed32"])
+        if len(fed) != FED:
+            raise SystemExit("reference: case %s does not hold 32 ids of ours" % name)
+        out32 = model32(mx.array([ids + fed]))
+        r32_dtype = str(out32.dtype)
+        r = out32[0, len(ids) - 1 :, :].astype(mx.float32)
+        mx.eval(r)
+        vocab = r.shape[1]
+        body += ["case " + name, "fed32 " + " ".join(map(str, fed))]
+        rows = {}
+        for kind, a in (("R32", r), ("S", fed_stepwise(model, ids, fed)), ("O", one_pass(model, ids, fed))):
+            raw, rows[kind] = as_rows(a, vocab)
+            open("%s/%s-%s.%s.f32" % (outdir, label, name, kind), "wb").write(raw)
+            body.append("%s_sha256 %s" % (kind, hashlib.sha256(raw).hexdigest()))
+        for j in range(FED + 1):
+            q, text = g.reference_pos(j, rows["R32"][j], rows["S"][j], rows["O"][j], b_max)
+            body.append(text)
+            decided += q["decided"]
+        body.append("end")
+        del r, out32, rows, raw, a
+        mx.clear_cache()
+    lines = [
+        "PR-MLX-3 reference",
+        "checkpoint_label " + label,
+        "cases_sha256 " + g.CASES_SHA256,
+        "ours_sha256 " + g.g2.sha256_file(ours_path),
+        "mlx %s" % mx.__version__,
+        "mlx_lm %s" % mlx_lm.__version__,
+        "judge_sha256 " + g.judge_sha256(),
+        "vocab %d" % vocab,
+        "R32_output_dtype " + r32_dtype,
+    ]
+    open("%s/%s-reference3.txt" % (outdir, label), "w").write("\n".join(lines + body) + "\n")
+    print("cases=%d positions=%d decided=%d R32=%s" % (len(g.CASES), len(g.CASES) * (FED + 1), decided, r32_dtype))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
+        if len(sys.argv) != 6:
+            raise SystemExit(__doc__)
+        standin()
+    elif len(sys.argv) > 1 and sys.argv[1] == "mlx2":
+        if len(sys.argv) != 7:
+            raise SystemExit(__doc__)
+        main2()
+    elif len(sys.argv) > 1 and sys.argv[1] == "mlx3-standin":
+        if len(sys.argv) != 6:
+            raise SystemExit(__doc__)
+        standin("pr_mlx3_judge", "PR-MLX-3")
+    elif len(sys.argv) > 1 and sys.argv[1] == "mlx3":
+        if len(sys.argv) != 7:
+            raise SystemExit(__doc__)
+        main3()
+    else:
+        main()

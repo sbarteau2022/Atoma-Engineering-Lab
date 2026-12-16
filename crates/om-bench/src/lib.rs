@@ -16,6 +16,7 @@ pub mod corpus_code;
 pub mod graph;
 pub mod hyperbolicity;
 pub mod mem3;
+pub mod signature;
 
 pub use graph::{
     largest_component, parse_edge_file, Component, Graph, Refuse, MAX_COMPONENT_NODES,

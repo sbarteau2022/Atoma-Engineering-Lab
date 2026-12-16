@@ -1,0 +1,2 @@
+target/release/om-bench sig run evidence/mem3/graphs/code-elle-worker.edges --out evidence/mem/signature
+target/release/om-bench sig read evidence/mem/signature
