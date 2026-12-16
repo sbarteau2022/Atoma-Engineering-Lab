@@ -1,5 +1,5 @@
 # Provenance: written in this repository for packet S-6 (PR-INF-1-M1), 2026-12-16. Consumer: scripts/bench/inf1_m1.sh.
-"""One cell of PR-INF-1-M1: N requests sent together to one server, timed by this process alone.
+"""One cell of PR-INF-1-M1 or PR-INF-1-M1b: N requests sent together to one server, timed by this process alone.
 
     python3 -I inf1_client.py <arm> <url port> <model> <prompt source> <bytes> <streams|warmup> <label> [dry]
 
@@ -16,6 +16,8 @@ import threading
 import time
 
 NEW_TOKENS = 256
+# Arms served by om-server: R-035's name, then A0, A1 and A2 of PR-INF-1-M1b.
+OURS = ("ours", "before", "after", "nooverlap")
 LIMIT_S = 900
 
 
@@ -32,7 +34,7 @@ def prompt(source, size, k):
 
 def body(arm, model, text):
     b = {"model": model, "prompt": text, "max_tokens": NEW_TOKENS, "temperature": 0, "stream": True}
-    if arm != "ours":  # ours always reports usage on the last chunk and refuses the field
+    if arm not in OURS:  # ours always reports usage on the last chunk and refuses the field
         b["stream_options"] = {"include_usage": True}
     return json.dumps(b).encode()
 
@@ -85,7 +87,7 @@ def ask(port, data, head, gate, out):
 
 
 def main(arm, port, model, source, size, streams, label, dry=None):
-    if arm not in ("ours", "mlxlm", "omlx") or dry not in (None, "dry"):
+    if arm not in (*OURS, "mlxlm", "omlx") or dry not in (None, "dry"):
         raise SystemExit("refused: unknown arm or mode")
     with open(source, "rb") as f:
         source = f.read()
