@@ -1,0 +1,68 @@
+Review: PR #57, submit/inf1-m1-scripts (head 5cd695a), packet S-6: the runner, client and reader of the frozen
+block PR-INF-1-M1, and the two untimed trial rounds (evidence/m1/inf1/dry/).
+Reviewer: engine thread (certifier). Author and runner: the M1 side. R15: not the author.
+Date: 2026-12-16
+Ruling: ACCEPTED for the sitting, with the two certifier additions below. No timed number of any arm has been read.
+
+Read against the block, clause by clause
+  Arms       (A) built at HEAD with --features mlx, commit and binary SHA-256 recorded in env.txt; --run-dir is the
+             run record the block asks to verify. (B) --prompt-cache-size 0, model "default_model". (C) --memory-guard
+             aggressive and X-oMLX-Cache-Store: off on every request (client headers()). Versions and command lines
+             recorded (env.txt, commands.txt).
+  Prompts    ONE_MIND.md at 651cb11; stream k sends bytes [k*size, (k+1)*size) moved back to a character boundary;
+             the warm-up is the 4,000-byte run of stream 3. Matches the block.
+  Cells      2 x 2 x {1,2,4}, /v1/completions, streamed, temperature 0, 256 tokens, no stop strings. Matches.
+  Order      5 rounds; arms rotated by one per round; first checkpoint alternates; each arm starts fresh per
+             checkpoint, warm-up discarded, stopped before the next. Reading of point 4 accepted.
+  One clock  TTFT from the return of request() (last byte written) to the first chunk carrying text; decode
+             (n-1)/(last-first); aggregate = tokens / (last chunk - first send of the cell); n is the server's
+             usage count. Median TTFT and mean decode over streams; slowest stream recorded.
+  Conditions 256 tokens with finish "length", same prompt count from every arm, no reused tokens; a breach voids
+             the cell for that arm and round; fewer than 5 rounds standing is INCOMPLETE, not judged; a refusal is
+             the result. A prompt-count mismatch voids all three arms of the cell-round, because the block cannot
+             say which arm broke it; conservative, accepted.
+  Machine    m1_gate.sh before each arm; swap, busiest processes and pmset therm before and after; a speed limit
+             voids the arm's round, both checkpoints (point 5, accepted); apps recorded per arm.
+  Verdict    G-STAT: median paired ratio over rounds, bootstrap 10,000 resamples, seed 20261215. Directions right
+             (time: other/ours; rates: ours/other).
+
+Consequence of the frozen statistic, stated before the sitting so it is not read as a surprise afterwards:
+with 5 rounds the 2.5% and 97.5% points of the bootstrap median are the smallest and largest round ratio (a
+resample's median is the smallest value with probability 0.058 > 0.025). So WIN needs all five rounds on our
+side, LOSS all five on the other, and anything else is PARITY. The certifier's mutant that widened the interval
+to the full range survived for exactly this reason: it is equivalent at 5 rounds.
+
+Checks run in the cloud (all hold)
+  1. scripts/bench/tests/test_inf1_read.sh: ok (author's cases and the two added below).
+  2. inf1_read.py on evidence/m1/inf1/dry/ reproduces dry/summary.txt.
+  3. bash -n on the runner; the sitting mode's FROZEN check reads the block's own Status line.
+  4. The seven om-freeze gates on the merge tree.
+
+Mutants planted by the certifier in inf1_read.py (restored after)
+  caught   TTFT ratio direction flipped; cached tokens ignored; 4 rounds judged; aggregate timed from the first
+           chunk instead of the first send; speed limit ignored; prompt counts unchecked; decode n instead of n-1.
+  SURVIVED TTFT mean instead of median; decode median instead of mean; slowest stream as the fastest; a one-chunk
+           reply not voided (the reader would have divided by zero instead of voiding the cell).
+           -> Certifier added cases `skew` (four streams with unequal first token and step: median 100.00 ms, mean
+           decode 43.75, slowest 25.00) and `piece` (a reply in one chunk is VOID). All four now caught.
+  equivalent  interval widened to [min, max]: same answer at 5 rounds (above).
+
+Findings
+  F1 (secret hygiene, fixed by the certifier in the runner): server logs were scrubbed of the oMLX key, but a
+     reply's error text goes from the server into raw.jsonl unscrubbed, and raw.jsonl is committed. The runner now
+     refuses to finish if the key occurs in any file of the out dir (grep -F -f on the key file, so the key is in
+     no process list). The author's manual search found 0 hits in the trials.
+  F2 (point 1, the oMLX refusals; RULING): no memory condition is added. The block is frozen and a new condition
+     is a new block. What decides is procedure, not a rule: the sitting starts on a Mac restarted (which empties
+     swap) with only Claude open, on power, after Stewart's other agents have pushed. The trials ran with other
+     apps open and 2.8 to 5.0 GB in swap; oMLX's aggressive guard measures against what the machine has left.
+     If oMLX still refuses on a cleared Mac, the refusal is its result and its cell is INCOMPLETE, as the block
+     says, and the ledger row states it. (A) against (B) is unaffected.
+  F3 (recorded, not judged): at 8-bit, 4,000 bytes, one stream, our text shares 168 of 942 characters with
+     mlx-lm's; at 4-bit the texts mostly agree in full. Equal text is not a condition (R-011), and the served
+     long-prompt path is what S-2b judges against float32.
+  F4 (scope, for the ledger row): standard K/V, the whole model computed every step, one token per stream per
+     step, no MTP or drafts on any arm (ONE_MIND design log, main d299dc7). The row also states s2-R15 F1 and F2.
+
+Before the sitting: PR-INF-1-M1 names arm (A)'s commit (this merge or later) in env.txt; versions of mlx-lm and
+oMLX are checked again on the day (point 7).
