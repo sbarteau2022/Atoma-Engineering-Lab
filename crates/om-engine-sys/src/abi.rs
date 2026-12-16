@@ -83,7 +83,6 @@ pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
-pub const RT_MLX_ARM_OVERLAP: u32 = 1;
 pub const RT_MLX_ARM_SCALE_TABLE: u32 = 2;
 pub const RT_MLX_ARM_SCALE_PORT: u32 = 3;
 pub const RT_MLX_ARM_CPU_HEAD: u32 = 256;
@@ -201,6 +200,17 @@ pub struct rt_mlx_settings {
     pub ignored_prefix_count: u32,
     pub test_arm: u32,
     pub ignored_prefixes: *const *const c_char,
+}
+
+/// `rt_overlap_stats`: what became of the steps enqueued ahead.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rt_overlap_stats {
+    pub on: u32,
+    pub held: u32,
+    pub enqueued: u64,
+    pub used: u64,
+    pub dropped: u64,
 }
 
 /// `rt_error`: a status and a NUL-terminated message.
@@ -406,6 +416,7 @@ const _: () = {
     assert!(size_of::<rt_quant_rule>() == 16);
     assert!(size_of::<rt_weights_desc>() == 104);
     assert!(size_of::<rt_mlx_settings>() == 32);
+    assert!(size_of::<rt_overlap_stats>() == 32);
     assert!(size_of::<rt_error>() == 260);
     assert!(size_of::<rt_pool_desc>() == 24);
     assert!(size_of::<rt_engine_caps>() == 72);
@@ -459,6 +470,7 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm,
         ignored_prefixes,
     }
+    rt_overlap_stats { on, held, enqueued, used, dropped }
     rt_error { status, message }
     rt_pool_desc { page_tokens, page_count, host_page_count, snapshot_count, max_in_flight, executor }
     rt_engine_caps {
@@ -540,7 +552,7 @@ mod tests {
         verify_layout().unwrap();
         let (_, header) = crate::ffi::abi_layout();
         assert_eq!(header.len(), LAYOUT.len());
-        assert_eq!(header.len(), 218, "193 fields and 25 struct sizes");
+        assert_eq!(header.len(), 224, "198 fields and 26 struct sizes");
     }
 
     #[test]
@@ -558,7 +570,7 @@ mod tests {
         assert_eq!(
             compare(&header).unwrap_err().to_string(),
             "abi.layout: the Rust mirror and rt_abi.h list a different number of fields \
-             (rust=218, header=217)"
+             (rust=224, header=223)"
         );
     }
 }

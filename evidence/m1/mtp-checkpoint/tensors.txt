@@ -1,0 +1,19 @@
+group model.language_model tensors 320 bytes 1504791232 dtypes {'F32': 36, 'BF16': 284}
+group model.visual tensors 153 bytes 201185792 dtypes {'BF16': 153}
+group mtp tensors 15 bytes 40905728 dtypes {'BF16': 15}
+mtp.fc.weight BF16 1024x2048
+mtp.layers.0.input_layernorm.weight BF16 1024
+mtp.layers.0.mlp.down_proj.weight BF16 1024x3584
+mtp.layers.0.mlp.gate_proj.weight BF16 3584x1024
+mtp.layers.0.mlp.up_proj.weight BF16 3584x1024
+mtp.layers.0.post_attention_layernorm.weight BF16 1024
+mtp.layers.0.self_attn.k_norm.weight BF16 256
+mtp.layers.0.self_attn.k_proj.weight BF16 512x1024
+mtp.layers.0.self_attn.o_proj.weight BF16 1024x2048
+mtp.layers.0.self_attn.q_norm.weight BF16 256
+mtp.layers.0.self_attn.q_proj.weight BF16 4096x1024
+mtp.layers.0.self_attn.v_proj.weight BF16 512x1024
+mtp.norm.weight BF16 1024
+mtp.pre_fc_norm_embedding.weight BF16 1024
+mtp.pre_fc_norm_hidden.weight BF16 1024
+mtp tensors 15 of 488

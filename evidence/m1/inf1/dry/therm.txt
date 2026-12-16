@@ -1,0 +1,6 @@
+r0-8bit-ours therm 0
+r0-8bit-mlxlm therm 0
+r0-8bit-omlx therm 0
+r0-4bit-ours therm 0
+r0-4bit-mlxlm therm 0
+r0-4bit-omlx therm 0

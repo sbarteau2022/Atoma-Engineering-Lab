@@ -1,0 +1,45 @@
+Review: PR #62, submit/inf1-m1-sitting (head 8f1b7e5), packet S-6: the timed sitting of PR-INF-1-M1 (frozen),
+ledger R-035.
+Reviewer: engine thread (certifier). Author of the scripts and runner of the sitting: the M1 side. R15: not the author.
+Date: 2026-12-16
+Ruling: CERTIFIED. 72 of 72 verdicts LOSS; the row publishes all 12 cells and 3 metrics against both baselines.
+
+Checks run in the cloud (all hold)
+  1. The diff touches only evidence/m1/inf1/ (sitting/ and one README line). No script, crate or native file.
+     env.txt names commit 0344473..., the certified scripts' merge.
+  2. python3 -I scripts/bench/inf1_read.py evidence/m1/inf1/sitting reproduces summary.txt byte for byte.
+  3. Re-derived by hand from raw.jsonl, with my own code and not the reader's: decode tok/s and aggregate tok/s
+     of 8bit 4000x1, 8bit 16000x4 and 4bit 4000x2 for all three arms equal the summary to 0.01. (First token with
+     a mean over streams differs at 16000x4, as it should: the frozen block takes the median.)
+  4. 420 requests: every one status 200, finish length, 256 new tokens. Prompt token counts equal across the three
+     arms for every stream.
+  5. key-check.txt: grep of the oMLX key over the 45 files exits 1. therm.txt: code 0 for all 30 runs.
+     verify-run.txt: all 10 of our run records replay (records stay on the M1; SHA256SUMS-runs names 60 files).
+  6. gate.txt: 30 passes, 46 refusals each retried 30 s later; the refusals are the previous server's GPU tail.
+  7. scripts/repro/all.sh gains row R-035: the reader is run again and must equal summary.txt, with 180 standing
+     cell-rounds and 72 verdicts.
+  8. The seven om-freeze gates on the merge tree.
+
+Mutants planted by the certifier on a copy of the folder, each caught by the reader
+  M1 speed-limit code 5 on r2-8bit-ours          -> that arm-round voided; the cells read 4 rounds
+  M2 one round of ours 8bit 4000x1 10x faster     -> decode verdict becomes PARITY [0.525, 5.234]
+  M3 one stream line deleted                     -> exit 1, "streams [0, 1, 2], wanted each of 4 once"
+  M4 one prompt token count changed in ours       -> the cell-round VOID for all three arms
+  M5 one reply cut to 200 new tokens              -> that cell-round VOID, 179 of 180 stand
+
+Findings (recorded, none blocks)
+  F1 Deviation from the design-log ruling of 0344473: the Mac was not restarted (up 3 days; swap 1,765 MB at start,
+     3,974 MB at end) and GeminiAppLauncher (about 5 MB) stayed open for all 30 runs. The frozen block holds no
+     memory condition. Swap rose 0.2 to 2.4 GB during each of our runs, at most 0.7 GB during mlx-lm's and not
+     during oMLX's, so the pressure came mostly from our own arm. Every interval is far from 1 (highest upper bound
+     0.813), so the deviation cannot change a verdict. Stated in the row.
+  F2 oMLX's first prompt step is not recorded: its log is kept as the last 20,000 characters. Recorded as a hole in
+     the row; any later sitting keeps the head of each server log.
+  F3 Our footprint is 4.3 to 4.7 GB from the start (pages=512 x 64 tokens allocated up front) against 1.5 to 2.4 GB
+     resting for the others. Not judged by the block; a later packet sizes the pool from the request load.
+  F4 Our aggregate tok/s is flat over 1, 2 and 4 streams: the scheduler batches, the executor computes each
+     sequence's row as its own pass (s2-R15 F2). This is the expected loss the block named.
+
+What the loss decides (from the frozen block, unchanged): the run record's digest off the step's path, the
+overlapped step (R-031 arm (a), under F2), rows of several sequences computed in one pass. Each is timed against
+this sitting as the baseline.

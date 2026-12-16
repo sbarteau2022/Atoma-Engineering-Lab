@@ -1,0 +1,35 @@
+Review: PR #64 (S-7a, head 0803ba7), with PR #63 (MTP checkpoint record, 6d4e06a) and PR #65 (baseline installs,
+5ff16dc) in the same pass.
+Reviewer: engine thread (certifier). Author: the M1 side. R15: not the author.
+Date: 2026-12-16
+Ruling: all three CERTIFIED. S-7a is built and correct; it makes no timed claim and none is read here.
+
+PR 64, S-7a: the run record's state digest and the chained receipts made on one ordered writer thread
+  Read: crates/om-drive/src/writer.rs in full; record.rs, pipeline.rs, driver.rs, run.rs diffs. The step still copies
+  the snapshot (the next step may reuse it); SHA-256 of the state and the receipt chain move to one thread fed over a
+  bounded queue of 4, in order, so the log's bytes are unchanged. A refusal by the log's rules reaches the driver at
+  its next call (stated consequence: a token may already have left; no run record is written after one).
+  Checks (cloud, all hold): cargo test -p om-drive (13 groups, all ok, including the new verify test and three writer
+  unit tests); cargo fmt --check; clippy -D warnings on om-drive all targets; the seven om-freeze gates on the merge.
+  Mutants planted by the certifier:
+    M1 writer drops the state digest                 -> caught (the_writers_log_is_the_one_written_in_line)
+    M5 the step reads the snapshot but sends no state -> caught (a_planted_state_digest..., "planted > 1")
+    M3 writer stops instead of draining after a refusal -> NOT caught. Near-equivalent: send() checks the stored
+       refusal before sending, so only a driver already blocked in send at the moment of refusal sees the difference,
+       and it then gets "the log writer's thread ended early" in place of the refusal's own text. Recorded, not fixed:
+       the error still fails loud, only its text is less exact in that race.
+  Finding F1 (owed, not blocking): the time S-7a saves is not measured. It is timed against R-035 in the next
+  sitting under its own frozen block, with the overlapped step and rows-in-one-pass as further arms.
+
+PR 63: the original Qwen/Qwen3.5-0.8B, revision 2fc06364..., recorded with no weights committed
+  Cross-checked from the cloud through the Hugging Face hub: the safetensors file is 1,746,942,600 bytes and
+  tokenizer.json 12,807,982 bytes at the hub, as hub-check.txt says; config.json (2,907 bytes) has
+  mtp_num_hidden_layers 1 and mtp_use_dedicated_embeddings false, as the README says. The SHA-256 match against the
+  hub's LFS ids was done on the M1 (hub-check.txt); the cloud cannot fetch huggingface.co files directly.
+  tensors.py reads the header only and refuses a header over 100 MB. The 15 mtp.* tensors are one full-attention
+  layer, mtp.fc 2048 -> 1024 and three norms. The README's warning stands: an MTP head from this bf16 checkpoint
+  beside our 8-bit or 4-bit body is unjudged and needs its own parity row before U-1 relies on it.
+
+PR 65: exact versions of mlx-lm 0.32.2 and oMLX 0.8.5 (wheel URL, size, SHA-256, full pip freezes), and the list of
+  scripts that need mlx-lm back. Its text says the removal is still to come; it happened at about 17:50Z the same day
+  (oMLX and the mlx-lm package removed; the mlx 0.32.5 venv kept, since om-server links it via OM_MLX_ROOT).

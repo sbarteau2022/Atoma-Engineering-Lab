@@ -36,7 +36,8 @@
 //!   std channels, no runtime.
 //! - [`map`]: the ABI mapping, field by field.
 //! - [`policy`]: the regulated policy, and every decision point's options.
-//! - [`record`]: how steps become `om_core` receipts.
+//! - [`record`]: how steps become `om_core` receipts. They are digested and
+//!   appended on a thread of their own (`writer`), off the step's path.
 //! - [`run`]: the run directory, the manifest, [`run::verify_run`].
 //!
 //! # Stated limits
@@ -67,6 +68,7 @@ mod pipeline;
 pub mod policy;
 pub mod record;
 pub mod run;
+mod writer;
 
 pub use config::{regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor, MlxSource};
 pub use driver::{

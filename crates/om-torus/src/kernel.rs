@@ -203,6 +203,26 @@ impl RunningQ {
         self.z.len() + self.s.len() + 2
     }
 
+    /// State word `z`. Packet T-B reads it into the vector file.
+    pub fn z(&self) -> &[Q32_31] {
+        &self.z
+    }
+
+    /// State word `s`.
+    pub fn s(&self) -> &[Q32_31] {
+        &self.s
+    }
+
+    /// State word `w`, the leaked sum of weights.
+    pub fn weight_sum(&self) -> Q32_31 {
+        self.w
+    }
+
+    /// State word `wv`, the leaked sum of weight times value.
+    pub fn value_sum(&self) -> Q32_31 {
+        self.wv
+    }
+
     /// Leak, then add the key. Every product and sum is checked. On
     /// [`Refuse::Overflow`] the state is the one before the call.
     pub fn push(
@@ -238,7 +258,10 @@ impl RunningQ {
         Ok(())
     }
 
-    pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
+    /// The readout as a Q32.31 word, before it is widened to `f64`.
+    ///
+    /// Packet T-B pins this raw word. [`Self::readout`] is that word as `f64`.
+    pub fn readout_q(&self, kernel: Kernel, phase: f64) -> Result<Q32_31, Refuse> {
         if kernel != self.kernel {
             return Err(Refuse::Degree);
         }
@@ -260,7 +283,11 @@ impl RunningQ {
             return Err(Refuse::Empty);
         }
         // The quotient lies inside the hull of the values (K4), which fit.
-        Ok(om_fixed::cordic::div(num, z).to_f64())
+        Ok(om_fixed::cordic::div(num, z))
+    }
+
+    pub fn readout(&self, kernel: Kernel, phase: f64) -> Result<f64, Refuse> {
+        Ok(self.readout_q(kernel, phase)?.to_f64())
     }
 }
 

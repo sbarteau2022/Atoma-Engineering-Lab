@@ -1,0 +1,13 @@
+equal .gitattributes 1570 git blob id
+equal LICENSE 11544 git blob id
+equal README.md 61705 git blob id
+equal chat_template.jinja 7755 git blob id
+equal config.json 2907 git blob id
+equal merges.txt 3353259 git blob id
+equal model.safetensors-00001-of-00001.safetensors 1746942600 sha256
+equal model.safetensors.index.json 50900 git blob id
+equal preprocessor_config.json 390 git blob id
+equal tokenizer.json 12807982 sha256
+equal tokenizer_config.json 16709 git blob id
+equal video_preprocessor_config.json 385 git blob id
+equal vocab.json 6722759 git blob id

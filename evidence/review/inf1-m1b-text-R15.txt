@@ -1,0 +1,55 @@
+Review: the DRAFT block PR-INF-1-M1b (ONE_MIND.md §6 at 7ca3672), packet S-8 step 1.
+Reviewer: the M1 device session. Author of the block: the engine thread (certifier). R15: not the author.
+Interest, stated: the reviewer wrote S-7a, S-7b and S-7c, whose value this block measures.
+Date: 2026-12-16
+No timed number of any S-7 change has been read. Every figure below is from R-035's committed files or is arithmetic.
+Ruling: NOT READY TO FREEZE. F1 to F4 change what the block can say; F5 to F9 are small.
+
+F1 (attribution). The block says "A2 against A0 is S-7a with S-7c" and that a parity or loss "names the packet that
+   did not pay", but A2 against A0 is not among the four comparisons, so it would be read with no verdict and no
+   rule. With it, S-7a can be read alone at one stream, where no pass is shared; at 2 and 4 streams S-7a and S-7c stay
+   joined and the block should say so. Asked: add A2 against A0 (5 x 12 x 3 = 180 verdicts), or drop both sentences.
+F2 (more than S-7 differs). 86da9e6..dc507cc also holds T-A (ab58488): crates/om-drive/src/policy.rs and driver.rs,
+   crates/om-ir/src/regulator.rs. The server runs the regulator in Shadow by default, so T-A's code is on the step's
+   path in A1 and A2 and not in A0. "The measured value of the S-7 packets" is then the value of S-7 with T-A.
+   Asked: say so. A1 against A2 is not touched, since both are one binary.
+F3 (the statistic and expected parities). With 5 rounds the bootstrap interval of the median is the lowest and highest
+   round ratio (inf1-m1-scripts-R15). If two arms are equal, all five rounds still fall on one side with probability
+   2/32, so about 1 verdict in 16 is a WIN or LOSS from noise. R-035 expected no parities and its losses were large.
+   This block expects parities in many cells: 144 verdicts hold 9 false ones if nothing differs, 180 hold 11. More
+   rounds do not cure it by themselves: at 7 the interval drops to the 2nd and 6th ratio and the rate rises to 1 in 8.
+   R-035's own arm moved 1.4 to 3.4 percent between rounds on one-stream decode. Asked: state the rate in the block,
+   publish the five ratios with each verdict, and fix now that a verdict whose median ratio is within 0.965 to 1.035
+   is reported but decides no packet. The band is chosen from R-035's spread above, before any number of this block.
+F4 (order). Rotating five arms by one puts A0 right before A1 in 4 of 5 rounds and A1 right before A2 in 4 of 5. The
+   machine is a MacBook Air (MacBookAir10,1), which has no fan, and the gate reads load, GPU use and the speed limit,
+   not temperature, so heat left by one arm would fall on the same next arm. The two comparisons that matter are
+   exactly these neighbours. Asked: this fixed order, found by search over Latin squares of order 5. Each arm still
+   takes each place once, and no arm follows the same arm in more than 2 rounds:
+       round 0  A0 A1 A2 B  C
+       round 1  A1 A2 B  C  A0
+       round 2  A2 C  A0 A1 B
+       round 3  B  A0 C  A2 A1
+       round 4  C  B  A1 A0 A2
+F5 (the commit of A1). "At or after dc507cc" would allow U-1 or T-S1 code in a block that says it times S-7. Asked:
+   dc507cc itself, or a later commit whose crates/, native/ and Cargo.lock are those of dc507cc.
+F6 (an expectation that looks wrong). "TTFT at parity, since prefill pieces are unchanged": S-7a moves the digest of
+   the recurrent state off every step that writes it, and a prefill piece is such a step (16 of them at 4,000 bytes).
+   Expected by this reviewer: a win of A1 and A2 over A0 on TTFT, of a size not known. It changes no rule, but the
+   block states its expectations to be held to them.
+F7 (the commit of A0). The ledger names 0344473 for R-035, the block 86da9e6. crates/, native/ and the Cargo files are
+   identical between the two (git diff is empty), so either serves. Asked: say that, so a reader does not stop on it.
+F8 (one MLX for all). Reinstalling mlx-lm goes into the venv that om-server loads MLX from. Asked: the SHA-256 of
+   libmlx.dylib and mlx.metallib recorded before and after the reinstall and at the sitting, and the sitting refused
+   if they differ from those before it. The runner will do this.
+F9 (a record needs its own binary). Each om-server record is verified by the binary that wrote it: A0's by A0's.
+
+Checked and holds
+  - 4 comparisons x 12 cells x 3 metrics = 144. The order puts each arm in each place once.
+  - The stop line of dc507cc prints shared passes and rows and the early steps; A0 has neither, and that is right.
+  - --overlap on|off exists in om-server and defaults to on. A0 has no such flag.
+  - Prompts, cells, clock and conditions match PR-INF-1-M1. Only the seed changed (20261215 to 20261216), and at 5
+    rounds no seed can change an interval.
+  - The last paragraph keeps it a control: nothing about recall, the regulator or fixed point.
+
+For planning, not a finding: R-035 took 88 minutes, 38 of them in our arm. Five arms should take 2 to 3 hours.

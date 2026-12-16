@@ -1,0 +1,20 @@
+commit 2a4577659bd15c6fda330a47136559b095e1bb4ca9cdb4fd7ac145bcca1534e2
+71683c95af513288004ad9fbf4126d92d08ccd7356ad59f4e99b4bb06449751a  sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/s2b-run/paged-decode-served/8bit/A 8bit paged-decode-served 2a4577659bd15c6fda330a47136559b095e1bb4ca9cdb4fd7ac145bcca1534e2 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/s2b-run/paged-decode-served/8bit/A/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-8bit 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/s2b-run/paged-decode-served/8bit/B 8bit paged-decode-served 2a4577659bd15c6fda330a47136559b095e1bb4ca9cdb4fd7ac145bcca1534e2 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/s2b-run/paged-decode-served/8bit/B/8bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/s2b-run/paged-decode-served/4bit/A 4bit paged-decode-served 2a4577659bd15c6fda330a47136559b095e1bb4ca9cdb4fd7ac145bcca1534e2 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/s2b-run/paged-decode-served/4bit/A/4bit-ours.txt
+exit=0
+$ sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 ~/models/Qwen3.5-0.8B-4bit b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 evidence/m1/mlx3/cases-mlx3.txt ~/dev/atoma-fixtures/s2b-run/paged-decode-served/4bit/B 4bit paged-decode-served 2a4577659bd15c6fda330a47136559b095e1bb4ca9cdb4fd7ac145bcca1534e2 vision_tower.
+parity mlx2: wrote ~/dev/atoma-fixtures/s2b-run/paged-decode-served/4bit/B/4bit-ours.txt
+exit=0
+$ python3 -I scripts/verify/s2b_served_ids.py ~/dev/atoma-fixtures/s2b-run/paged-decode-served/8bit/A/8bit-ours.txt evidence/m1/s2/8bit-raw.txt
+8bit: 13 of 13 cases fed the tokens the server replied with
+exit=0
+$ python3 -I scripts/verify/s2b_served_ids.py ~/dev/atoma-fixtures/s2b-run/paged-decode-served/4bit/A/4bit-ours.txt evidence/m1/s2/4bit-raw.txt
+4bit: 13 of 13 cases fed the tokens the server replied with
+exit=0

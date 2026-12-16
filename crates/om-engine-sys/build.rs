@@ -25,6 +25,7 @@ const MLX: &[&str] = &[
 ];
 const MLX_HEADERS: &[&str] = &[
     "rt_cpu_head.h",
+    "rt_qmv_rows.h",
     "rt_scale_table.h",
     "rt_mlx_executor.h",
     "rt_mlx_model_executor.h",
@@ -152,6 +153,30 @@ fn main() {
             .file(rt.join("rt_accel_metal.mm"))
             .flag("-fobjc-arc")
             .compile("om_rt_accel_metal");
+        println!("cargo:rustc-link-lib=framework=Metal");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=objc");
+    }
+    // Packet T-K1. Off unless `--features torus-kernel`. The default build
+    // does not compile the shader and does not need Metal for it.
+    if std::env::var_os("CARGO_FEATURE_TORUS_KERNEL").is_some() {
+        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+            panic!(
+                "om-engine-sys: feature torus-kernel needs Metal (packet T-K1); this target has none"
+            );
+        }
+        println!(
+            "cargo:rerun-if-changed={}",
+            rt.join("rt_torus_kernel.mm").display()
+        );
+        println!(
+            "cargo:rerun-if-changed={}",
+            rt.join("rt_torus_kernel.h").display()
+        );
+        native()
+            .file(rt.join("rt_torus_kernel.mm"))
+            .flag("-fobjc-arc")
+            .compile("om_rt_torus_kernel");
         println!("cargo:rustc-link-lib=framework=Metal");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=objc");

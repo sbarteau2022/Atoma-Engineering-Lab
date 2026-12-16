@@ -1,0 +1,33 @@
+== conditions: every cell and round that does not stand
+VOID 8bit 4000 bytes x2 round 0 omlx: stream 0: request failed: {"message": "oMLX memory guard aborted this request mid-prefill: Request aborted: process memory limit exceeded (usage 1.8 GB, abort threshold (hard watermark) ; stream 1: request failed: {"message": "oMLX memory guard aborted this request mid-prefill: Request aborted: process memory limit exceeded (usage 1.8 GB, abort threshold (hard watermark) 
+VOID 8bit 4000 bytes x4 round 0 omlx: stream 0: request failed: {"message": "oMLX prefill memory guard rejected this prompt: Prefill would require ~1.85 GB peak (current 1.64 GB + KV+SDPA 217.53 MB) but the prefill limit is ; stream 1: request failed: {"message": "oMLX prefill memory guard rejected this prompt: Prefill would require ~1.85 GB peak (current 1.64 GB + KV+SDPA 216.29 MB) but the prefill limit is ; stream 2: request failed: {"message": "oMLX prefill memory guard rejected this prompt: Prefill would require ~1.85 GB peak (current 1.64 GB + KV+SDPA 215.89 MB) but the prefill limit is ; stream 3: request failed: {"message": "oMLX prefill memory guard rejected this prompt: Prefill would require ~1.85 GB peak (current 1.64 GB + KV+SDPA 216.42 MB) but the prefill limit is 
+VOID 8bit 16000 bytes x1 round 0 omlx: stream 0: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 251.92 MB) but the prefill l
+VOID 8bit 16000 bytes x2 round 0 omlx: stream 0: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 251.92 MB) but the prefill l; stream 1: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 252.03 MB) but the prefill l
+VOID 8bit 16000 bytes x4 round 0 omlx: stream 0: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 251.92 MB) but the prefill l; stream 1: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 252.03 MB) but the prefill l; stream 2: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 253.78 MB) but the prefill l; stream 3: request failed: {"error":{"message":"oMLX prefill memory guard rejected this prompt: Prefill would require ~1.89 GB peak (current 1.64 GB + KV+SDPA 251.54 MB) but the prefill l
+31 of 36 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+8bit 4000 bytes x1 ours: 168/942
+8bit 4000 bytes x1 omlx: 76/942
+8bit 4000 bytes x2 ours: 76/1030 201/892
+8bit 4000 bytes x4 ours: 76/980 201/892 32/676 682/682
+8bit 16000 bytes x1 ours: 860/860
+8bit 16000 bytes x2 ours: 860/860 979/979
+8bit 16000 bytes x4 ours: 860/860 148/975 17/961 372/916
+4bit 4000 bytes x1 ours: 1226/1226
+4bit 4000 bytes x1 omlx: 1226/1226
+4bit 4000 bytes x2 ours: 1226/1226 1097/1097
+4bit 4000 bytes x2 omlx: 1226/1226 1097/1097
+4bit 4000 bytes x4 ours: 504/874 1097/1097 423/423 726/726
+4bit 4000 bytes x4 omlx: 282/874 1097/1097 423/423 726/726
+4bit 16000 bytes x1 ours: 726/726
+4bit 16000 bytes x1 omlx: 726/726
+4bit 16000 bytes x2 ours: 726/726 70/963
+4bit 16000 bytes x2 omlx: 726/726 70/963
+4bit 16000 bytes x4 ours: 726/726 942/942 1067/1067 788/788
+4bit 16000 bytes x4 omlx: 726/726 942/942 44/1067 108/788
+== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most
+ours: 256 to 256 pieces; first piece up to 4 characters
+mlxlm: 253 to 256 pieces; first piece up to 4 characters
+omlx: 25 to 100 pieces; first piece up to 4 characters
+dry run: no time was kept, so there is no figure and no verdict

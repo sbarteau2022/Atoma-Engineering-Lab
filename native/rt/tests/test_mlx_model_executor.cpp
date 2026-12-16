@@ -136,6 +136,7 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 0; }), RT_INVALID_ARGUMENT, "moe_path", "got=0");
     REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 9; }), RT_INVALID_ARGUMENT, "moe_path", "got=9");
     REFUSES(with([](rt_mlx_settings& s) { s.profile = 2; }), RT_INVALID_ARGUMENT, "profile", "got=2");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 1; }), RT_INVALID_ARGUMENT, "test_arm", "got=1");  // K-11 arm (a)
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 4; }), RT_INVALID_ARGUMENT, "test_arm", "got=4");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD; }), RT_INVALID_ARGUMENT, "test_arm", "got=256");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD + 100; }), RT_INVALID_ARGUMENT, "test_arm", "got=356");

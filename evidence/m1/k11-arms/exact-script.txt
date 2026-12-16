@@ -1,0 +1,32 @@
+scripts/bench/k11_exact.sh 8 4, run whole: the 13 prompts at both widths, every arm against main. differences: 0.
+Provenance: ours, on the M1, 2026-12-15 local time, at commit 3b383f1 (PR 55's head, so with the kernel warm-up: prompt
+`one` ran on the chunk-8 kernel the parity rows judged, which exact.txt's run of it did not). Owed by the review of
+PR 54, F1. Not timed. Consumer: rows R-031 and R-032. Below is what the script printed.
+
+8bit chat-b02 prompt 13 main tokens 9bba2e83174f4f4d state 4a08d8f753089c86 logits a6284b065a3c5e30 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit chat-b04 prompt 24 main tokens a001aca7026f8e01 state b1d00e263924cbcd logits fccec55cc1190d85 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit held-a prompt 34 main tokens b45938061d4b8c4e state 3d133a62b14feaab logits 6b4914de9be1062d : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit held-b prompt 256 main tokens d2b205b42610515f state dc50922ed7c5b3c6 logits 957513e800c075ea : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit held-c prompt 512 main tokens 87a5b3bcfb4336c7 state dce562d5b772c755 logits 80e8df8362c0b7a6 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit held-d prompt 1024 main tokens 7a0d010487e62327 state 78f2e1ed0dd2c35a logits 9410bf02375d4b9c : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit new-a prompt 128 main tokens 3c0c0497dd1e51cf state 56f897b9c04d568f logits 40171cac7701a082 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit new-b prompt 512 main tokens 9953b7297aa9777f state a3e13a144e7d3655 logits 3e2165d5be729d84 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit new-c prompt 1024 main tokens 07e58ca6056365b4 state 70075298df651a77 logits 9cfc3b560318c8fa : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit one prompt 1 main tokens 946fadedd4abf109 state 8768d2b2502e63f3 logits 110d3058ccff9044 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit p1-1024 prompt 1024 main tokens 909b7d91d3bce01d state aa855d7b6bef60f9 logits b38d49b5c56493d3 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit p1-256 prompt 256 main tokens c260c4e412dd3377 state 06b813a4789daee7 logits b7fb101d7585419d : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+8bit p1-64 prompt 64 main tokens d1c5c763bbc1d805 state aaed41504a30379e logits c8994e334daa9ccb : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit chat-b02 prompt 13 main tokens 011cdb6b02a442db state 2bebede121ba8136 logits 0734a26ad7ac5850 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit chat-b04 prompt 24 main tokens 61c3ea83f4a71873 state 47794040b7fae958 logits 73486a7d28fe5575 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit held-a prompt 34 main tokens 3a504a7233cc513e state ca4c2da66f4c7965 logits 61f3768c18c9d3ce : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit held-b prompt 256 main tokens ed6429360496348f state 8bdc4afa39abd744 logits 080efecf3452884b : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit held-c prompt 512 main tokens d46573075c642492 state 641bd3079a0e23df logits 1f9644360ca3ef26 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit held-d prompt 1024 main tokens d3e3438fd7f0a2cb state 0cfb896911936dbd logits 344319d0919330ed : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit new-a prompt 128 main tokens f33422711c76e89d state 9af23a5645f75e48 logits 12de456bf0089592 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit new-b prompt 512 main tokens fa4e439a77ce2bc3 state 6cf2a1386c3ca6dd logits efe0ba13a6f65b69 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit new-c prompt 1024 main tokens 5f6adf85d408fc64 state 6b772d13bb1fc1bd logits 23cc72c1af7be408 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit one prompt 1 main tokens daab5e18b1a43e26 state e26f3f460149783c logits 5d2c2c11fcd9185d : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit p1-1024 prompt 1024 main tokens 42db566f1b0348b7 state 02be7042b5fb83e1 logits 7d4c6bf1eef3ebc1 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit p1-256 prompt 256 main tokens 5e617e0fe9f70978 state abe3d7728ea56d16 logits 374421387d4aaa92 : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+4bit p1-64 prompt 64 main tokens 6e31fec8f8fc13ec state 28ade03b157d674a logits a9dcb68b10d6cc3b : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+differences: 0

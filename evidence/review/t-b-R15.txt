@@ -1,0 +1,80 @@
+Review t-b-R15: packets T-B (PR 66, head 0e095aa) and T-K1 (PR 68, head 0fa7e6a, stacked)
+Certifier: engine thread. Author: owner's agent (M1). Date 2026-12-16.
+Provenance: ONE_MIND.md §8.4.12, §3.7.7, §3.7.8, packet rows T-B and T-K1.
+
+VERDICT: CERTIFIED with one certifier fix (F2) and four recorded findings.
+
+What was checked
+- recall.rs read in full. Read is Recall(word) or Miss; Miss comes only from
+  RunningQ::readout_q's Refuse::Empty (no positive weight, or a non-positive
+  normaliser after the query). Other refusals propagate. Hold::of maps a
+  Miss to Hold and a Recall to itself.
+- kernel.rs additions (z, s, weight_sum, value_sum accessors; readout_q
+  returning the Q32.31 word, readout widening it). No behaviour change to
+  the existing 49 lib tests.
+- Vector file: 177 lines, degrees 1, 2, 4, 8, 32 by leaks 0 and 2^-10, three
+  pushes and two readout phases per case, one overflow (degree 2, third
+  push, state unchanged). SHA-256 946bf734... pinned in kernel_vectors.rs.
+- rt_torus_kernel.metal: Q32.31 on 64-bit integers, checked products, an
+  i128 path for the cordic lift at degree 32, cordic sin_cos_pi, wrap_pi and
+  div ported with constants cited by line from om-fixed/src/cordic.rs. Host
+  quantisation is from_f64 (round half away from zero). Threadgroup size is
+  read from the pipeline (maxTotalThreadsPerThreadgroup), min with batch.
+- om-engine-sys: feature torus-kernel off by default; build.rs panics by
+  name on a non-macOS target with the feature on. Default build unchanged.
+
+Gates (cloud, after the fix and the merge of origin/main)
+- cargo test -p om-torus: lib 49, kernel_vectors 2, platform_math 13,
+  recall 4 (author 3 + certifier 1), all ok. fmt ok. clippy -D warnings ok.
+- 7 om-freeze gates: see the merge commit.
+
+Certifier mutants
+- M1 drop the query phase from the receipt digest: caught by
+  the_receipt_binds_phase_state_and_kernel (after F2).
+- M2 drop prev from the digest: SURVIVED the author's tests (they compare the
+  prev field and index-distinct digests only). Caught after F2's test adds a
+  relinked-receipt check.
+- M3 one word of the vector file (first "leak_raw 0" to 1): refused by
+  the_vector_file_regenerates_and_its_hash_is_pinned.
+- Author's own: vector word 2147483648 -> ...49 refused; Miss mapped to
+  Recall refused; Metal nz[i]+1 caught by the M1 compare.
+
+Findings
+F1 (packet text, resolved by ruling). The done-when asks for three verdicts
+   each at its own edge. The sources give two read outcomes: §3.7.7 recall
+   first, a miss is a gap and options are held; §3.7.8 Hold is emission
+   stopping with no degraded token. No source gives a third numeric
+   threshold, and inventing one would be a guess. The author correctly did
+   not. Ruling: Recall and Miss are the two edges, Hold is the hold rule's
+   image of Miss; the row says so.
+F2 (FIXED by certifier). The receipt bound only prev, index, tags and the
+   readout word, so a replay could not check an answer against its inputs:
+   two answers at different phases, or over different stores, with the same
+   word had receipts differing only by index. Now the digest covers degree,
+   floor and leak bits, the query phase bits and the SHA-256 of the state
+   words (slots, z, s, weight sum, value sum), under the domain tag
+   "om-torus-recall 2". chain() and state_digest() are public so a replayer
+   can recompute. Test isolates phase, state, kernel and prev.
+F3 (owed, recorded on the T-B row). recall.rs takes (weight, phase, value)
+   from the caller (POSTULATE P-KV). Arm B of PR-RECALL-1 needs a map from a
+   stored K/V position to that triple and from a readout word to a token.
+   Neither exists; arm B cannot run until both are written and judged.
+F4 (owed, M1). T-K1's Metal compare cannot run in the cloud. The author's M1
+   run is accepted (every word matches, overflow at the same push, state
+   unchanged; planted nz+1 caught). One certifier mutant run is owed on the
+   M1: change the last digit of kCircularGain in rt_torus_kernel.metal; the
+   degree >= 1 readouts must fail the compare.
+F5 (consumer). crates/om-engine-sys/src/torus_kernel.rs declares the C entry
+   points but no Rust code calls them. Accepted as the binding T-S1 will
+   consume; if T-S1 does not call it, it is removed at T-S1's audit.
+
+Timing: the PR prints about 0.8 ms per push and 0.7 ms per readout (host
+wait, batch of the vector cases). Not a claim; no ledger row.
+
+F4 RESULT (2026-12-16, M1 run, evidence/review/t-k1-gain-fault/, PR 72). My predicted mutant was wrong: a one-unit
+change of kCircularGain is NOT caught by the vector file. The gain has 60 binary places and sine and cosine keep 31,
+so changes up to 2^22 units pass and 2^23 and up fail. The vector file proves the kernel on its own inputs, not the
+constants to the last digit. Fixed by the certifier: crates/om-torus/tests/metal_constants.rs reads the shader's
+declarations of kCircularGain and kAtanPi (comments stripped) and compares them with om-fixed's CIRCULAR_GAIN and
+ATAN_PI, made pub for this. It runs in the default cargo test with no Metal. Planted and caught: gain +1, last atan
+entry +1, a wrong declaration beside a correct one left in a comment. F4 closed.

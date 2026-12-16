@@ -5,7 +5,7 @@
 # Builds and runs every native/rt test under ASan + UBSan. PROPOSED.
 # Usage: native/rt/tests/run_tests.sh [test_name ...]   (CXX overrides the compiler)
 #
-# The MLX suites (test_mlx_executor, test_paged_decode, test_mlx_model_executor) need MLX's C++ library. They run
+# The MLX suites (test_mlx_executor, test_paged_decode, test_qmv_rows, test_mlx_model_executor) need MLX's C++ library. They run
 # when OM_MLX_ROOT names a directory holding include/mlx/mlx.h and lib/libmlx.dylib. With OM_MLX_ROOT unset they
 # are reported as not run and the portable suites decide the result; with OM_MLX_ROOT set to a directory that
 # does not hold the library the script fails before building anything.
@@ -20,7 +20,7 @@ FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-saniti
 
 ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate)
 
-MLX_TESTS=(test_mlx_executor test_paged_decode test_mlx_model_executor)
+MLX_TESTS=(test_mlx_executor test_paged_decode test_qmv_rows test_mlx_model_executor)
 MLX_NOTE=""
 if [ -n "${OM_MLX_ROOT:-}" ]; then
     for part in include/mlx/mlx.h lib/libmlx.dylib; do
@@ -37,7 +37,7 @@ else
 fi
 
 is_mlx_test() {
-    case "$1" in test_mlx_executor | test_paged_decode | test_mlx_model_executor) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_mlx_executor | test_paged_decode | test_qmv_rows | test_mlx_model_executor) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
@@ -45,6 +45,7 @@ sources_for() {
         test_mlx_executor)
             echo "rt_mlx_executor.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
+        test_qmv_rows) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_plan_validator) echo "rt_plan_validator.cpp" ;;

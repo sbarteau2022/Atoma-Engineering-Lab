@@ -1,0 +1,10 @@
+r0-4bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+r0-8bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit
+r1-4bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+r1-8bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit
+r2-4bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+r2-8bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit
+r3-4bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+r3-8bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit
+r4-4bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit
+r4-8bit-ours verified   the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit

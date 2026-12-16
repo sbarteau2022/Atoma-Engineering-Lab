@@ -33,7 +33,7 @@ const USAGE: &str =
                   [--ref-ingress N]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
-                  [--working-reserve BYTES]]
+                  [--working-reserve BYTES] [--overlap on|off]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx]
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
@@ -70,6 +70,10 @@ const USAGE: &str =
                   once (default: what the device's working set holds, at most
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
+  --overlap       with --engine mlx: on (default) or off. On, a sequence that
+                  runs alone has its next step enqueued before the token of
+                  this one is read. A step past a reply's end is discarded.
+                  The replies are the same either way.
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
@@ -314,6 +318,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 let v = args.next().ok_or("--working-reserve needs a byte count")?;
                 mlx_config.working_reserve_bytes = parse_bytes("--working-reserve", &v)?;
                 engine_flags.push(("--working-reserve", Some(EngineName::Mlx)));
+            }
+            "--overlap" => {
+                mlx_config.overlap = match args.next().ok_or("--overlap needs on or off")?.as_str()
+                {
+                    "on" => true,
+                    "off" => false,
+                    v => return Err(format!("--overlap {v}: need on or off")),
+                };
+                engine_flags.push(("--overlap", Some(EngineName::Mlx)));
             }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
@@ -992,6 +1005,18 @@ async fn run(
                         end.stats.refused,
                         end.stats.ended
                     );
+                    let o = end.overlap;
+                    eprintln!(
+                        "om-server: steps enqueued ahead: overlap={} enqueued={} used={} dropped={}",
+                        if o.on { "on" } else { "off" },
+                        o.enqueued,
+                        o.used,
+                        o.dropped
+                    );
+                    eprintln!(
+                        "om-server: several sequences in one pass: passes={} rows={}",
+                        end.rows.0, end.rows.1
+                    );
                 }
             }
             Err(e) => {
@@ -1194,6 +1219,8 @@ mod tests {
             "2GiB",
             "--regulator",
             "off",
+            "--overlap",
+            "off",
         ])
         else {
             panic!("the MLX engine is selected");
@@ -1206,6 +1233,7 @@ mod tests {
                 max_running: Some(8),
                 max_waiting: 9,
                 regulator: RegulatorChoice::Off,
+                overlap: false,
                 ..MlxConfig::default()
             })
         );

@@ -5,7 +5,8 @@
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
-//!          <label> <gather-sdpa|paged-decode> <commit hex> [--only <case>]
+//!          <label> <gather-sdpa|paged-decode|paged-decode-served> <commit hex>
+//!          [--only <case>]
 //!          [ignored prefix ...]
 //!
 //! The ignored prefixes are the tensor name prefixes the executor is told not
@@ -16,6 +17,11 @@
 //! chooses each next id greedily: the id the engine returns, which must attain
 //! the maximum of the row it was chosen from. Row 0 is the last position of
 //! the case; row j is the position after ours fed the j-th id it chose.
+//!
+//! `paged-decode-served` (packet S-2b) is the paged read with the case fed as
+//! `om-server` feeds a prompt: om-sched's `take` gives a recurrent model one
+//! page of tokens a step, then what is left. Row 0 is still the last position
+//! of the case. The pieces before the last ask for no logits.
 //!
 //! Then p1-64 and chat-b02 are stepped together, both in every plan, each on
 //! its own ids, and their rows are written as the JOINT files.
@@ -75,9 +81,18 @@ fn gpu_architecture() -> String {
 
 /// One case alone, free-running through the engine: 33 rows and the 32 ids
 /// ours fed (`free_run` holds the loop and its checks).
-fn solo(run: &mut Runner, case: &Case) -> Rows {
+/// `served` feeds the case in pieces of one page.
+fn solo(run: &mut Runner, case: &Case, served: bool) -> Rows {
     let mut seq = run.new_seq(case.ids.len() + FED);
-    let out = free_run(case, run.vocab, |tokens| run.step(&mut seq, tokens));
+    let out = free_run(case, run.vocab, |tokens| {
+        let mut left = tokens;
+        while served && left.len() > PAGE_TOKENS as usize {
+            let (piece, rest) = left.split_at(PAGE_TOKENS as usize);
+            run.feed(&mut seq, piece)?;
+            left = rest;
+        }
+        run.step(&mut seq, left)
+    });
     seq.free(&mut run.engine);
     out.unwrap_or_else(|e| stop(&e))
 }
@@ -122,7 +137,8 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode> <commit hex> [--only <case>] \
+                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served> <commit hex> \
+                         [--only <case>] \
                          [ignored prefix ...]";
     if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
         stop(USAGE);
@@ -144,9 +160,10 @@ pub fn main(args: &[String]) -> ! {
     let (criterion, cases, cases_sha) = read_cases(&case_bytes).unwrap_or_else(|e| stop(&e));
     let out_dir = PathBuf::from(&args[3]);
     let label = &args[4];
-    let attn_read = match args[5].as_str() {
-        "gather-sdpa" => AttnRead::GatherSdpa,
-        "paged-decode" => AttnRead::PagedDecode,
+    let (attn_read, served) = match args[5].as_str() {
+        "gather-sdpa" => (AttnRead::GatherSdpa, false),
+        "paged-decode" => (AttnRead::PagedDecode, false),
+        "paged-decode-served" => (AttnRead::PagedDecode, true),
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let commit = &args[6];
@@ -228,7 +245,7 @@ pub fn main(args: &[String]) -> ! {
         criterion,
         label,
         weights_digest: &digest_hex,
-        setting: attn_read.name(),
+        setting: &args[5],
         commit,
         cases_sha256: &cases_sha,
         vocab,
@@ -239,7 +256,7 @@ pub fn main(args: &[String]) -> ! {
     };
     let mut out = Run::new(&out_dir, &head, only.is_some()).unwrap_or_else(|e| stop(&e));
     for case in cases.iter().filter(|c| only.is_none_or(|n| n == c.name)) {
-        let (rows, fed) = solo(&mut run, case);
+        let (rows, fed) = solo(&mut run, case, served);
         out.case(&case.name, &rows, &fed)
             .unwrap_or_else(|e| stop(&e));
         eprintln!("parity mlx2: case {} written", case.name);
@@ -251,7 +268,12 @@ pub fn main(args: &[String]) -> ! {
                 .find(|c| c.name == n)
                 .unwrap_or_else(|| stop("a joint case is missing"))
         };
-        let both = joint(&mut run, find(JOINT[0]), find(JOINT[1]));
+        // Both fit in one page, so the served schedule feeds them whole too.
+        let pair = [find(JOINT[0]), find(JOINT[1])];
+        if served && pair.iter().any(|c| c.ids.len() > PAGE_TOKENS as usize) {
+            stop("a joint case is longer than one served piece");
+        }
+        let both = joint(&mut run, pair[0], pair[1]);
         for (name, (rows, _)) in JOINT.iter().zip(&both) {
             out.joint(name, rows).unwrap_or_else(|e| stop(&e));
         }

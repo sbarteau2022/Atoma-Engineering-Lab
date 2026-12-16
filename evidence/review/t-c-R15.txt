@@ -1,0 +1,46 @@
+Review R15: packet T-C (PR-RECALL-1 DRAFT block), branch submit/t-c-pr-recall-1, head 27725d2
+Author: engine-thread cloud subagent. Reviewer (certifier): engine thread. Date 2026-12-16.
+
+What was submitted
+- ONE_MIND §6 PR-RECALL-1 block replaced (J-6's unfrozen text of 2026-12-15, readable at 748bb6b),
+  plus one design-log row. No code. No measured number (checked: the block quotes R-035 and R-034
+  by id only and gives no figure of any arm).
+
+Checks
+- Every metric and every one of the six meters names its reader script and its input file (T-C's
+  done-when). All readers are marked "to be written"; that is correct for a DRAFT.
+- Preconditions name T-A, T-B, the A-3 corpus at trace step version 3, and reviewed readers.
+- Held-out rule kept: store written from HOME only; recall1_heldout.py writes heldout-absent.txt
+  before the first HELD-OUT run; a failed check voids every HELD-OUT cell.
+- Replay ablation (arm C, empty store) kept; gap record kept via A-0 token sources.
+- Verdict rule, bootstrap (tasks resampled, 10,000, seed 20261216) and outcome table stated before
+  any number.
+
+Findings (fixed by the certifier in this merge)
+F1 (blocking, project rule) J-6's arm D, the published exact-suffix drafter (SuffixDecoding / prompt
+   lookup, FRONTIER LIT-A-SPEC-03, -08), was dropped and left "to the owner at freeze". The project
+   instructions require data proven against the top implementations of each aspect; that is not an
+   owner's option. Restored as arm D with P-ACC (greedy verify, output equal to A by construction),
+   B must beat D on cost; verdicts 32 -> 48; a win needs a win against D too; a new outcome line for
+   "win against A, not against D"; D added to meter 6 and to the round rotation.
+F2 J-6's precondition (e) (verify-batch scaling curve, widths 1 to 17, LIT-A-SPEC-16/17) was dropped.
+   Restored, scoped to arm D, together with U-1 (multi-row verify bit-identical, exact rollback),
+   which D needs. Until (e) holds, D is refused by name and its 16 verdicts are marked refused.
+F3 Exclusions: J-6 required every excluded task listed by id with its reason. Restored as a
+   validity rule.
+F4 J-6's "what a pass does not open" list was dropped. Restored as "What a win does not open".
+
+Kept as the author wrote it (rulings)
+- Arm B emits a recalled token without a verify pass, judged by byte-identity of every reply to A's
+  on all-exact tasks (one failure voids B for that checkpoint). This tests the thesis (recall skips
+  the pass) and is lossless-or-void, consistent with Q12. J-6's P-ACC on B is not restored: it would
+  make B a drafter and erase the difference from D. P-ACC stays on D.
+- Workload moved from the PR-HAR-1 amendment hash split to the A-3 manifest split; A-3 is the corpus
+  ONE_MIND §8.4 names for PR-RECALL-1.
+
+Open at freeze (owner): rounds above 5; kernel n, eps, rho; store byte cap; D's largest draft length;
+warm-up task; whether the exactness-void severity stands. Missing before any run: joule capture
+(powermetrics) in the runner; A-3 corpus; meters 2 and 4 may read "not implemented".
+
+Gates: om-freeze 7 gates run on the merge commit (see commit message).
+Verdict: CERTIFIED as a DRAFT block with F1-F4 fixed. Not frozen; no run is permitted under it.

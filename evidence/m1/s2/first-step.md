@@ -20,7 +20,8 @@ engine makes that call itself with 64 tokens and checks the result.
 
 Named: **R-031 and R-032, prompt `one` of the exactness check, both widths, every arm and main.** Main and the arms
 were compared on the same kernel, so "equal to main" was a fair comparison, but it was made on the kernel R-030 did
-not judge. The check is owed once more over all 13 prompts (PR 54, finding F1) and will run on the fixed engine.
+not judge. The check was owed once more over all 13 prompts (PR 54, finding F1). It has since
+run on the fixed engine: 26 of 26, differences 0 (`evidence/m1/k11-arms/exact-script.txt`).
 
 Not in the table, because they never reach this operation: R-021 and R-027 (the attention kernels called directly);
 R-002, R-004 and R-013 (the CPU oracle); R-009, R-010 and R-011 and every mlx-lm arm or reference pass (mlx-lm 0.32.2
