@@ -1,0 +1,9 @@
+om-server: tokenizer and chat template loaded from ~/models/Qwen3.5-0.8B-4bit
+om-server: reading ~/models/Qwen3.5-0.8B-4bit and hashing its weight files (om-weights-digest-v1)
+om-server: machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+om-server: accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+om-server: edge_threads=6 [AI-T1 designed]
+om-server: listening on 127.0.0.1:4811 (HTTP/1.1 and h2c); engine: MLX executor, Qwen3.5-0.8B 4-bit (weights_digest=b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469, proven by R-030); driven through om-drive (regulator=shadow, pages=512, page_tokens=64, max_running=4, token_budget=256, max_waiting=128, ingress=64); run record -> ~/dev/atoma-fixtures/inf1-m1-sitting/runs/r4-4bit-ours at shutdown
+om-server: run record written to ~/dev/atoma-fixtures/inf1-m1-sitting/runs/r4-4bit-ours (MLX executor, Qwen3.5-0.8B 4-bit (weights_digest=b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469, proven by R-030))
+om-server: manifest digest 006b22218204e7d9840586d2e1f8956da3b38af6c8e46aba1730b9f18d3276a9
+om-server: run: steps=2049 steps_failed=0 tokens_out=3840 submitted=15 refused=0 ended=15
