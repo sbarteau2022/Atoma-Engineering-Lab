@@ -1338,7 +1338,7 @@ All are **DRAFT** until the owner freezes them (§0.3). Each states the question
 <!-- PREREG:PR-INF-1-M1:BEGIN -->
 ### PR-INF-1-M1 — The M1 cells of PR-INF-1: this server against mlx-lm and oMLX on Qwen3.5-0.8B
 
-Status: **DRAFT**, written 2026-12-15 by the author of packet S-2 for packet S-6. Not frozen by its author. The certifier reads it under R15 and freezes it or sends it back, and no timed number of any arm is read before that.
+Status: **FROZEN 2026-12-16** by the certifier (review `evidence/review/s2-R15.txt`), at the commit that introduced this line, before any timed number of any arm. Written 2026-12-15 by the author of packet S-2 for packet S-6. From that commit no arm, cell, metric, condition or verdict rule changes; a change is a new block. The runner and reader are reviewed by the certifier before the sitting. Served-path parity for prompts over 64 tokens is owed (S-2b, review F1) and the ledger row says so.
 
 **What its author has already seen.** R-009 to R-011 (both baselines, one stream), R-031 (a step of our executor outside the server, 1.12 and 1.19 times mlx-lm's at best), and, from S-2's acceptance, the gaps between tokens of our own server at the client. No run of two servers on the same requests exists, and none with more than one stream.
 

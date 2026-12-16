@@ -1,0 +1,47 @@
+Review: PR #55, submit/s2-engine-mlx (head 3b383f1), packet S-2: om-server --engine mlx on the proven
+checkpoints, continuous batching through om-sched, prefill and decode as separate phases (ledger R-033);
+and the draft block PR-INF-1-M1 for packet S-6.
+Reviewer: engine thread (certifier). Author and runner: the M1 side. R15: not the author.
+Date: 2026-12-16
+
+Checks run in the cloud (all hold)
+  1. scripts/verify/s2_accept.py on 4bit-raw.txt and 8bit-raw.txt: PASS both; on before-fix/: FAIL both (held-a at
+     4-bit, one at 8-bit: a prompt that fits one prefill step gives other tokens than R-030).
+  2. scripts/repro/all.sh: R-030..R-033 OK; test_all.sh ok.
+  3. cargo fmt --check; clippy --workspace --all-targets -D warnings; tests of om-server (mlx feature off),
+     om-drive, om-freeze, om-engine-sys, om-ir: all pass on Linux. The MLX test (mlx_server.rs) needs Apple silicon.
+  4. The seven om-freeze gates on the merge tree: ok. H-KERNEL-PIN-01 is registered.
+  5. first-step.md read against the committed run scripts: every MLX ledger row's processes began with more than 8
+     tokens (chunk 8, the judged kernel) except prompt `one` of the K-11 exactness table (R-031/R-032), where main and
+     arms were compared on the same kernel. Owed and already queued as PR 54 F1.
+
+Mutants planted by the certifier in the raw files (restored after)
+  M1 one token of one reply in the first concurrent pass (8-bit)            -> FAIL first pass: replies ['0'] differ
+  M2 one token of R-030 case chat-b02, a one-prefill-step prompt (4-bit)      -> FAIL, named twice (R-030 tokens; a decided position)
+  The author's planted faults (planted.txt) include the warm-up removed: the server refuses to start (H-KERNEL-PIN-01).
+
+Findings
+  F1 (correctness scope, owed): the served path prefills long prompts in chunks (largest step 256 tokens), which
+     is not the arithmetic R-030 judged (whole-prompt prefill). For prompts that fit one 64-token step the served
+     tokens equal R-030's exactly; for longer ones 12 of 13 (4-bit) and 8 of 13 (8-bit) cases match in full, and
+     each first difference is at a position the float32 pass does not decide. After the first difference, the R-030
+     reference no longer applies (it was taken on R-030's ids), so nothing beyond that point is judged. So: the
+     server is PROVEN byte-equal under load to itself alone, and PROVEN against float32 for prompts up to 64 tokens;
+     for longer prompts its chunked prefill is a near-tie-equivalent path NOT yet judged. Owed: packet S-2b, one
+     PR-MLX-3 run of the served chunk schedule (references on the served ids, the frozen judge unchanged). S-6's
+     timing does not depend on this; its ledger row must state it.
+  F2 (design, owed): "several sequences in one step plan" holds at the scheduler; the executor computes each
+     sequence of a step as its own pass. Aggregate speed at 2 and 4 streams will reflect that. The block lists
+     one-pass rows as an answer to a loss; S-6 ranks it.
+  F3 (scope): the kernel pins are taken on one Apple M1; another GPU is refused until it has its own parity row
+     and pin. Correct, fail-loud.
+  F4 (overlap): the overlapped step (PR 54, F2) is left out of S-2 as allowed.
+
+PR-INF-1-M1 (draft in this PR): read in full. Arms, checkpoints, prompts (derived from PR-BASE-1's file, no new
+prompt), 12 cells, 5 rotated rounds, one client clock, void conditions, the machine gate, G-STAT verdict with a
+seeded bootstrap, the expected losses stated first, and what a loss decides. Its author has seen no two-server
+number. Frozen by the certifier at the merge (status line and om-freeze entry). The runner and reader
+(scripts/bench/inf1_m1.sh and its reader) are not written yet; the block requires their review by someone other
+than their author before the sitting, and the certifier will do it.
+
+Verdict: CERTIFIED (S-2, R-033), with F1 and F2 owed. PR-INF-1-M1 FROZEN.
