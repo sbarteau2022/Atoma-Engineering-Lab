@@ -96,6 +96,10 @@ fn refuses_an_unreadable_row_in_section_8_6() {
 
     let bad_rows = [
         "| H-BAD | §3.4 | missing numeric suffix | later |\n",
+        "| H-01 | §3.4 | no name | later |\n",
+        "| H-KERNEL-PIN | §3.4 | two words, no numeric suffix | later |\n",
+        "| H-KERNEL--01 | §3.4 | an empty word | later |\n",
+        "| H-KERNEL-PIN-01-02 | §3.4 | a number inside the name | later |\n",
         "| `H-EXTRA-01` | §3.4 | backticks around id | later |\n",
         "| | §3.4 | empty first cell | later |\n",
         "| H-EXTRA-01 | §3.4 | missing closing pipe\n",

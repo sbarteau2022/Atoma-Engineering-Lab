@@ -46,8 +46,10 @@ fn repo() -> PathBuf {
 fn passage(name: &str) -> Vec<u32> {
     let path = repo().join(format!("evidence/m1/mlx3/held-out/{name}.u32"));
     let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    raw.chunks_exact(4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    raw.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
         .collect()
 }
 
@@ -202,12 +204,13 @@ fn digest(replies: &[Vec<u32>]) -> String {
 }
 
 /// Milliseconds between one token and the next, over the pairs whose later
-/// token came in `[from, to)`.
-fn gaps(times: &[Instant], from: Instant, to: Instant) -> Vec<f64> {
+/// token came in `[from, to)`. Times are the microseconds the raw file keeps,
+/// so the report can be derived from that file.
+fn gaps(times: &[i64], from: i64, to: i64) -> Vec<f64> {
     times
         .windows(2)
         .filter(|w| w[1] >= from && w[1] < to)
-        .map(|w| (w[1] - w[0]).as_secs_f64() * 1e3)
+        .map(|w| (w[1] - w[0]) as f64 / 1e3)
         .collect()
 }
 
@@ -413,8 +416,13 @@ fn acceptance(variable: &str, bits: &str) {
             let after: Vec<u32> = s.times.iter().filter(|t| **t >= sent).map(micros).collect();
             raw_line(&mut raw, "stream-before-us", i, &before);
             raw_line(&mut raw, "stream-after-us", i, &after);
-            let (m0, x0) = median_and_max(gaps(&s.times, s.times[0], sent));
-            let during = gaps(&s.times, sent, first);
+            let times: Vec<i64> = before
+                .iter()
+                .map(|t| -i64::from(*t))
+                .chain(after.iter().map(|t| i64::from(*t)))
+                .collect();
+            let (m0, x0) = median_and_max(gaps(&times, times[0], 0));
+            let during = gaps(&times, 0, i64::from(micros(&first)));
             let n = during.len();
             // 1,024 tokens are 16 chunks, so 16 steps, and every running
             // stream is in each.

@@ -834,7 +834,7 @@ mod tests {
         };
         assert_eq!(
             text,
-            "server.reference: the driver did not take the cancel of a departed client's request (request=7, reason=\"sched.cancel: the request is already being finished (request=7)\")"
+            "server.backend: the driver did not take the cancel of a departed client's request (request=7, reason=\"sched.cancel: the request is already being finished (request=7)\")"
         );
         // Whatever else the scheduler or the driver says is said too.
         for e in [
@@ -887,7 +887,7 @@ mod tests {
         };
         assert!(
             text.starts_with(
-                "server.reference: the pump of a request ended abnormally (request=9, error=\""
+                "server.backend: the pump of a request ended abnormally (request=9, error=\""
             ) && text.contains("the pump broke"),
             "{text}"
         );

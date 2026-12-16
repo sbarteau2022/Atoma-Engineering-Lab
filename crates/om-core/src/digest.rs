@@ -261,7 +261,7 @@ mod tests {
     /// Every length across two SHA-256 blocks, and one of a state's size.
     #[test]
     fn the_system_hash_and_the_portable_one_agree() {
-        let bytes: Vec<u8> = (0..3_000_001u32).map(|i| (i * 31 >> 3) as u8).collect();
+        let bytes: Vec<u8> = (0..3_000_001u32).map(|i| ((i * 31) >> 3) as u8).collect();
         for n in (0..=130).chain([bytes.len()]) {
             for scheme in [PAGE_CONTENT_SCHEME, STATE_CONTENT_SCHEME] {
                 assert_eq!(

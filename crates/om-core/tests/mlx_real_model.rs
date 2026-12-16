@@ -441,9 +441,11 @@ fn phases_meet_only_in_the_pool(variable: &str) {
         .join("../../evidence/m1/mlx3/held-out/held-c.u32");
     let prompt: Vec<u32> = std::fs::read(&path)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .take(150)
-        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .map(|b| u32::from_le_bytes(*b))
         .collect();
     let pool = PoolConfig {
         page_tokens: 64,
