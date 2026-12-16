@@ -3,6 +3,7 @@
 # One sitting of PR-INF-1-M1: om-server on MLX, mlx_lm.server and oMLX on the same requests, one server at a time.
 #   scripts/bench/inf1_m1.sh <out dir>        the sitting: 5 rounds, 12 cells an arm. Refused while the block is a DRAFT.
 #   scripts/bench/inf1_m1.sh <out dir> dry    one round that keeps no time: counts, refusals and texts only
+#   A dry run writes no clock time, and of a server's log only our arm's manifest digest: the servers log their speeds.
 # Order: the arms rotate by one each round and the checkpoint that goes first alternates. For each checkpoint each arm
 # in turn passes the gate, starts its server, answers one discarded warm-up, runs its 6 cells and is stopped.
 set -euo pipefail
@@ -26,7 +27,7 @@ trap '[ -z "$PID" ] || kill "$PID" 2> /dev/null || true; rm -rf "$W"' EXIT
 git show 651cb11:ONE_MIND.md > "$W/prompts"
 
 state() {
-    echo "=== $1 ==="; date -u +%Y-%m-%dT%H:%M:%SZ; sysctl vm.loadavg vm.swapusage; pmset -g batt; pmset -g therm
+    echo "=== $1 ==="; [ "$MODE" = dry ] || date -u +%Y-%m-%dT%H:%M:%SZ; sysctl vm.loadavg vm.swapusage; pmset -g batt; pmset -g therm
     ps -Aro pcpu=,rss=,comm= | head -5
 }
 {
@@ -70,7 +71,9 @@ stop() { # tag
     # Whatever a server wrote, the key must not reach a file that is committed.
     KEY=$(cat "$INF1_OMLX_KEY_FILE") python3 -I -c 'import os, sys
 t = sys.stdin.read().replace(os.environ["KEY"], "<key>").replace(os.environ["HOME"], "~"); print(t[-20000:], end="")' \
-        < "$W/server.log" > "$OUT/servers/$1.log"
+        < "$W/server.log" > "$W/clean.log"
+    if [ "$MODE" = dry ]; then grep '^om-server: manifest digest' "$W/clean.log" > "$OUT/servers/$1.log" || true
+    else cp "$W/clean.log" "$OUT/servers/$1.log"; fi
 }
 
 RUNS="$OUT/runs"; ARMS=(ours mlxlm omlx)
