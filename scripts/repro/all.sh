@@ -144,6 +144,128 @@ def check_sums(sums_rel):
     return {"fail": "; ".join(fails), "ok": ok, "missing": missing}
 
 
+MLX3_HELD = ("held-a", "held-b", "held-c", "held-d")
+MLX3_BOUNDS = {"8bit": (0.415857, 0.029673), "4bit": (0.358169, 0.028471)}  # calibration/summary.txt, 6 places
+
+
+def mlx3_stated(path, kinds):
+    """{(case, kind): sha256} stated in an ours or reference text of PR-MLX-3."""
+    out, case = {}, None
+    for line in path.read_text().splitlines():
+        t = line.split()
+        if len(t) == 2 and t[0] == "case":
+            case = t[1]
+        elif len(t) == 2 and t[0] == "end":
+            case = None
+        elif len(t) == 2 and case and t[0][:-7] in kinds and t[0].endswith("_sha256"):
+            out[(case, t[0][:-7])] = t[1]
+        elif len(t) == 4 and t[0] == "joint" and t[2] == "JOINT_sha256" and "JOINT" in kinds:
+            out[(t[1], "JOINT")] = t[3]
+    return out
+
+
+def recheck_mlx3_run(base):
+    """R-030 certifier check (review pr-mlx-3-run-R15): the verdict reader reads only the judge's result
+    words, so re-derive from the committed numbers what can be re-derived without the logits, and bind
+    every committed text file to the judgement and to SHA256SUMS. Returns a reason or None."""
+    sums_rows, err = parse_sums(resolve(base + "/SHA256SUMS").read_text())
+    if err:
+        return err
+    sums = {name[2:] if name.startswith("./") else name: d for d, name in sums_rows}
+    for setting in ("gather-sdpa", "paged-decode"):
+        for label in ("8bit", "4bit"):
+            pre = "%s/%s/%s" % (base, setting, label)
+            texts = {k: resolve("%s-%s.txt" % (pre, k)) for k in ("judgement", "reference3", "ours-A", "ours-B")}
+            if not all(f.is_file() for f in texts.values()):
+                return "%s %s: a committed text is absent" % (setting, label)
+            head, lines = {}, texts["judgement"].read_text().splitlines()
+            for line in lines:
+                k, _, v = line.partition(" ")
+                if not line.startswith(("pos ", "gate ", "case ", "part_result ")):
+                    head.setdefault(k, v)
+            if head.get("checkpoint_label") != label or head.get("setting") != setting:
+                return "%s %s: the judgement names another checkpoint or setting" % (setting, label)
+            for key, name in (("reference_sha256", "reference3"), ("ours_A_sha256", "ours-A"), ("ours_B_sha256", "ours-B")):
+                if head.get(key) != sha256_file(texts[name]):
+                    return "%s %s: %s is not the committed %s text" % (setting, label, key, name)
+            # every logits hash a text states is the one SHA256SUMS lists, and nothing else is listed
+            stated = {}
+            for run, text, kinds in (("A", "ours-A", ("OURS", "JOINT")), ("B", "ours-B", ("OURS", "JOINT")),
+                                     ("ref", "reference3", ("R32", "S", "O"))):
+                for (case, kind), d in mlx3_stated(texts[text], kinds).items():
+                    stated["%s/%s/%s/%s-%s.%s.f32" % (setting, label, run, label, case, kind)] = d
+            listed = {k: v for k, v in sums.items() if k.startswith("%s/%s/" % (setting, label))}
+            if stated != listed:
+                return "%s %s: the texts and SHA256SUMS state different logits (%d stated, %d listed)" % (
+                    setting, label, len(stated), len(listed))
+            b_max, b_avg = (float(head.get("B_max", "nan")), float(head.get("B_avg", "nan")))
+            want = MLX3_BOUNDS[label]
+            if round(b_max, 6) != want[0] or round(b_avg, 6) != want[1]:
+                return "%s %s: the judgement states other offset bounds than the frozen ones" % (setting, label)
+            parts, case = {"old": [], "held-out": []}, None
+            for line in lines:
+                t = line.split()
+                if t[:1] == ["case"]:
+                    case = t[1]
+                if t[:1] != ["pos"]:
+                    continue
+                if len(t) != 26 or t[2] != "decided" or t[6] != "shape" or t[12] != "worst":
+                    return "%s %s: unreadable position line: %s" % (setting, label, line[:60])
+                shape, b1, off, worst, b2 = (float(t[i]) for i in (7, 9, 11, 13, 15))
+                said = dict(zip(t[16::2], t[17::2]))
+                derived = {"1a": shape <= b1, "1b": abs(off) <= b_max, "2": worst <= b2}
+                for g, ok in derived.items():
+                    if said.get(g) != ("ok" if ok else "FAIL"):
+                        return "%s %s %s pos %s: gate %s says %s, its numbers say %s" % (
+                            setting, label, case, t[1], g, said.get(g), "ok" if ok else "FAIL")
+                parts["held-out" if case in MLX3_HELD else "old"].append((t[3] == "yes", said, abs(off)))
+            if [len(parts["old"]), len(parts["held-out"])] != [297, 132]:
+                return "%s %s: the judgement holds %d and %d positions, want 297 and 132" % (
+                    setting, label, len(parts["old"]), len(parts["held-out"]))
+            gate, detail = {}, {}
+            for line in lines:
+                m = re.match(r"^gate (\d\w?) (.+?), (old|held-out): (PASS|FAIL) \((.*)\)$", line)
+                if m:
+                    gate[(m.group(3), m.group(1), m.group(2))] = m.group(4) == "PASS"
+                    detail[(m.group(3), m.group(1), m.group(2))] = m.group(5)
+            same = head.get("ours_A_sha256") == head.get("ours_B_sha256")
+            all_pass = True
+            for part, rows in parts.items():
+                n = len(rows)
+                derived = {
+                    ("1a", "shape error"): all(s.get("1a") == "ok" for _, s, _ in rows),
+                    ("1b", "offset at every position"): all(s.get("1b") == "ok" for _, s, _ in rows),
+                    ("1b", "offset on average"): math.fsum(o for _, _, o in rows) / n <= b_avg,
+                    ("2", "error where it matters"): all(s.get("2") == "ok" for _, s, _ in rows),
+                    ("3", "the token"): all(s.get("3") == "ok" for _, s, _ in rows),
+                    ("4", "the top ten"): all(s.get("4") == "ok" for _, s, _ in rows),
+                    ("5", "same twice"): same,
+                    ("6", "not empty"): 2 * sum(d for d, _, _ in rows) >= n,
+                }
+                said_detail = {
+                    ("1b", "offset on average"): "mean %.17g bound %.17g" % (math.fsum(o for _, _, o in rows) / n, b_avg),
+                    ("5", "same twice"): "logits and ids of A and B %s" % ("equal" if same else "DIFFER"),
+                    ("6", "not empty"): "%d of %d positions decided" % (sum(d for d, _, _ in rows), n),
+                }
+                for g, title in (("1a", "shape error"), ("1b", "offset at every position"), ("2", "error where it matters"),
+                                 ("3", "the token"), ("4", "the top ten")):
+                    said_detail[(g, title)] = "%d of %d positions fail" % (sum(s.get(g) != "ok" for _, s, _ in rows), n)
+                for key, text in said_detail.items():
+                    if detail.get((part,) + key) != text:
+                        return "%s %s: gate %s %s, %s states other figures than its positions give" % (
+                            setting, label, key[0], key[1], part)
+                for (g, title), ok in derived.items():
+                    if gate.get((part, g, title)) != ok:
+                        return "%s %s: gate %s %s, %s does not follow from its positions" % (setting, label, g, title, part)
+                good = all(derived.values())
+                if ("part_result %s %s" % (part, "PASS" if good else "FAIL")) not in lines:
+                    return "%s %s: part_result %s does not follow from its gates" % (setting, label, part)
+                all_pass = all_pass and good
+            if ("checkpoint_result %s" % ("PASS" if all_pass else "FAIL")) not in lines:
+                return "%s %s: checkpoint_result does not follow from its parts" % (setting, label)
+    return None
+
+
 def load_ledger():
     text = (REPO / "ONE_MIND.md").read_text()
     start = text.index("## 9. Results ledger")
@@ -635,6 +757,9 @@ def check_row(row):
             return "absent", "run files are absent"
         if report["fail"]:
             return "fail", report["fail"]
+        bad = recheck_mlx3_run("evidence/m1/mlx3/run")
+        if bad:
+            return "fail", bad
         no_numpy = []
         for setting in ("gather-sdpa", "paged-decode"):
             files = [resolve("evidence/m1/mlx3/run/%s/%s-judgement.txt" % (setting, bit)) for bit in ("8bit", "4bit")]

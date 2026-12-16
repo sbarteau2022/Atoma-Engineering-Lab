@@ -3,6 +3,9 @@
 # Runs scripts/repro/all.sh on this tree (exit 0), then once
 # more against a temporary copy of evidence/m1/bytes/SHA256SUMS whose first
 # recorded hash is wrong. That run must exit non-zero and name R-023.
+# Then once against a copy of one PR-MLX-3 judgement whose gate 2 figure at
+# one position is raised over its bound while its words still say ok
+# (review pr-mlx-3-run-R15): that run must exit non-zero and name R-030.
 # The repository's evidence files are not modified.
 
 set -euo pipefail
@@ -61,6 +64,40 @@ if [ "$status2" -eq 0 ]; then
 fi
 if ! printf '%s\n' "$out2" | grep -q 'FAIL R-023'; then
     echo "test_all.sh: planted failure did not name R-023" >&2
+    exit 1
+fi
+tmp3=$(mktemp -d)
+trap 'rm -rf "$tmp" "$tmp3"' EXIT
+judgement=evidence/m1/mlx3/run/paged-decode/4bit-judgement.txt
+mkdir -p "$tmp3/$(dirname "$judgement")"
+python3 - "$repo/$judgement" "$tmp3/$judgement" << 'PY'
+import sys
+from pathlib import Path
+
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+lines = src.read_text().splitlines()
+for i, line in enumerate(lines):
+    t = line.split()
+    if t[:1] == ["pos"] and t[16:18] == ["1a", "ok"] and float(t[13]) < float(t[15]):
+        t[13] = repr(float(t[15]) * 1.01)
+        lines[i] = " ".join(t)
+        break
+else:
+    raise SystemExit("test_all.sh: the judgement has no position to plant into")
+dst.write_text("\n".join(lines) + "\n")
+PY
+
+set +e
+out3=$(bash "$all" --root "$tmp3" 2>&1)
+status3=$?
+set -e
+printf '%s\n' "$out3" | grep 'R-030'
+if [ "$status3" -eq 0 ]; then
+    echo "test_all.sh: planted gate 2 figure exited 0" >&2
+    exit 1
+fi
+if ! printf '%s\n' "$out3" | grep -q 'FAIL R-030'; then
+    echo "test_all.sh: planted gate 2 figure did not name R-030" >&2
     exit 1
 fi
 echo "test_all.sh: ok"
