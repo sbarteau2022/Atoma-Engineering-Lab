@@ -206,7 +206,10 @@ fn two_thirds_at_the_boundary_opens_and_one_below_does_not() {
 
 #[test]
 fn one_flatter_graph_closes_k_code() {
-    let dir = ten("one-flatter", &[("0.1", "0.5"), ("0.1", "0.5"), ("0.9", "0.5")]);
+    let dir = ten(
+        "one-flatter",
+        &[("0.1", "0.5"), ("0.1", "0.5"), ("0.9", "0.5")],
+    );
     let out = read(&dir);
     assert!(out.contains("reading FLATTER"), "{out}");
     assert!(out.contains("K-CODE closed\n"), "{out}");
