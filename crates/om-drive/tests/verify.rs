@@ -273,3 +273,135 @@ fn the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter() {
         "{e}"
     );
 }
+
+/// The core log of `run`, whose requests were each admitted once, made again
+/// through the log's own calls, with `edit` applied to each step first. Every
+/// digest and link after an edit is recomputed, as a forger would.
+fn relog(
+    logs: &Logs,
+    prompts: &[om_sched::types::Request],
+    mut edit: impl FnMut(usize, &mut om_core::StepDraft),
+) -> om_core::CoreLog {
+    let mut out = om_core::CoreLog::new(logs.core.identity());
+    let mut n = 0;
+    for (at, e) in logs.core.entries().iter().enumerate() {
+        match e {
+            om_core::Entry::Step(s) => {
+                let b = s.body().clone();
+                if b.step_index == 0 {
+                    let end = logs.core.request(b.request_id).expect("it ended").body();
+                    let asked = prompts.iter().find(|r| r.id == b.request_id).unwrap();
+                    out.begin(om_core::RequestOpen {
+                        request_id: b.request_id,
+                        prompt: asked.prompt.clone(),
+                        sampling: b.sampling,
+                        token_budget: end.token_budget,
+                        time_budget_ms: end.time_budget_ms,
+                        pages_restored: end.pages_restored.clone(),
+                        snapshots_restored: end.snapshots_restored.clone(),
+                    })
+                    .unwrap();
+                }
+                let mut d = om_core::StepDraft {
+                    phase: b.phase,
+                    position_start: b.position_start,
+                    input_tokens: b.input_tokens,
+                    outputs: b.outputs,
+                    plan_id: b.plan_id,
+                    engine_receipt: b.engine_receipt,
+                    band: b.band,
+                    launches: b.launches,
+                    weight_bytes_read: b.weight_bytes_read,
+                    pages_read: b.pages_read,
+                    pages_appended: b.pages_appended,
+                    state_after: b.state_after,
+                    logits: b.logits,
+                    store_calls: b.store_calls,
+                    compiles: b.compiles,
+                    graph_builds: b.graph_builds,
+                    refusal: b.refusal,
+                };
+                edit(n, &mut d);
+                n += 1;
+                out.record_step(b.request_id, d, s.measured().clone())
+                    .unwrap();
+            }
+            om_core::Entry::Request(r) => {
+                let b = r.body();
+                let close = om_core::RequestClose {
+                    stop: b.stop,
+                    pages_published: b.pages_published.clone(),
+                    snapshots_published: b.snapshots_published.clone(),
+                    kv_bytes_read: b.kv_bytes_read.clone(),
+                };
+                out.finish(b.request_id, close, r.measured().clone())
+                    .unwrap_or_else(|e| panic!("entry {at}: {e}"));
+            }
+        }
+    }
+    out
+}
+
+/// Packet S-7a: the state's digest is computed off the step's path, and a
+/// record holding another digest is still refused. The forger has the whole
+/// log's chain, the manifest and its digest recomputed, so only the replay
+/// can tell.
+#[test]
+fn a_planted_state_digest_is_refused_by_the_replay_at_every_step() {
+    use om_ir::core::Reported;
+    let f = Fixture::new(true);
+    let reqs: Vec<_> = workload()
+        .into_iter()
+        .filter(|r| matches!(r.id, 2 | 8))
+        .collect();
+    let mut s = Shape::small();
+    s.pages = 24;
+    let run = run_requests(&f, s, Mode::Shadow, "v-state", reqs.clone());
+    verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    let logs = read_logs(&run.record);
+    let core = fs::read(run.record.dir.join(FILE_CORE)).unwrap();
+    assert_eq!(
+        relog(&logs, &reqs, |_, _| ()).encode().unwrap(),
+        core,
+        "unedited, the log made again is the log of the run"
+    );
+    let steps = logs
+        .core
+        .entries()
+        .iter()
+        .filter(|e| matches!(e, om_core::Entry::Step(_)))
+        .count();
+    let mut planted = 0;
+    for at in 0..steps {
+        let mut hit = false;
+        let forged = relog(&logs, &reqs, |n, d| {
+            if let (true, Reported::Value(Some(digest))) = (n == at, &mut d.state_after) {
+                digest.0[0] ^= 1;
+                hit = true;
+            }
+        });
+        if !hit {
+            continue;
+        }
+        planted += 1;
+        let scratch = Dir::new("v-state-forged");
+        let dir = scratch.file("run");
+        fs::create_dir(&dir).unwrap();
+        for name in FILES {
+            fs::copy(run.record.dir.join(name), dir.join(name)).unwrap();
+        }
+        fs::write(dir.join(FILE_CORE), forged.encode().unwrap()).unwrap();
+        let mut manifest = run.record.manifest;
+        manifest.heads.core = forged.head();
+        fs::write(dir.join(FILE_MANIFEST), manifest.encode()).unwrap();
+        let e = verify_run(&dir, manifest.digest(), &f.spec)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("the core log does not reproduce") && e.contains(FILE_CORE),
+            "step {at}: {e}"
+        );
+        assert!(e.contains("state_after"), "step {at}: {e}");
+    }
+    assert!(planted > 1, "{planted} of {steps} steps hold a state");
+}

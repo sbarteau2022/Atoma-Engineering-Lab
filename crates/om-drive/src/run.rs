@@ -928,7 +928,8 @@ fn verify_run_inner(
     // is named rather than reported as a different file.
     check_forward(pipe.forward_log(), &forward)?;
     // The persistent core's log.
-    let report = compare(&recorded, pipe.core_log()).map_err(|e| named(FILE_CORE, e))?;
+    let replayed = pipe.core_log().map_err(|e| named(FILE_CORE, e))?;
+    let report = compare(&recorded, &replayed).map_err(|e| named(FILE_CORE, e))?;
     if let Some(d) = report.first_difference {
         return Err(refuse(
             "drive.verify",

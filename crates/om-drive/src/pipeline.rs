@@ -312,7 +312,7 @@ impl Pipeline {
             core,
             shared,
             engine,
-            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick),
+            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
             completions: Vec::new(),
@@ -744,7 +744,7 @@ impl Pipeline {
         }
     }
 
-    pub fn core_log(&self) -> &CoreLog {
+    pub fn core_log(&self) -> Result<CoreLog, OmError> {
         self.rec.log()
     }
 
