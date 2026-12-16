@@ -181,7 +181,7 @@ Atoma-Engineering-Lab/
     om-sched             Tokio scheduler, admission, batching, governors, unified spec loop
     om-drive             scheduler driver: runs om-sched plans on the engine, regulator at the four decision points, one run record
     om-core              persistent core records: identity at attach, step and request receipts, replay (§3.4.5)
-    om-dag               (planned) recurrent context-relational typed IR DAG and its storage policy
+    om-dag               typed context DAG v1: span-identity nodes, reuse of prefill-written prefixes along DAG paths, one chunk plan, value eviction (§3.5.2); no scheduler caller yet (DAG-2)
     om-store             (planned) KV tiers, embedded graph store, receipt store
     om-regulator         FEP regulator: F objective, kappa state, active-inference policy
     om-torus             D-2 state: toroidal kernel, 2:1 clock, stored amplitude and restoration, leak (§3.7, batch D-A)
@@ -528,6 +528,23 @@ Rules that follow, each one a gate when it is built:
 **What is not built anywhere.** The embedded SurrealDB copy (chosen by the owner 2026-11-19, no SurrealDB crate in any lockfile), so the cold-start and clone gates have never run. The start-up clone policy for the mind: what is cloned, what is written back and when, what is evicted (owner, 2026-12-13: "the policy is still to be built, it was how i theorized removing the lazy graphs"). The Rust API of Qdrant Edge in place of the Python package. Scale past 2,079 atoms was never measured in the source.
 
 **Order.** This section is design only. The owner's roadmap holds the store work until the regulator, the persistent core, the served small model and the unified loop are done (§8). Intake of the representation follows `om-fixed` (P1-01 to P1-03) and PR-MEM-3.
+
+### 3.5.2 The typed context DAG, version 1 (`om-dag`, 2026-12-16)
+
+Built at the owner's request (2026-12-16 21:12Z: "we still have to implement the recurrent typed dag (or test it in the cache so we don't read every token to find what we need to reuse) and consider it for how we store and search for other things"). Packets in §8.4.13.
+
+**State it starts from.** The served MLX path reuses nothing between requests: `prefix_cache` is off in `om-server/src/mlx.rs`, because a block written by decode steps could be handed to a prompt that would have prefilled the same ids, and the two are not the same bytes. The reference path's prefix cache (`om-sched`, ported from the source engine) hashes the prompt page by page from the first id.
+
+**Rules of version 1.**
+1. *Node.* One typed span; identity = the tokenizer's span identity (§3.4.6 item 5), so a node names its whole prefix. A request carries its path (one identity per span, computed once at tokenization). Lookup is one map probe per span and reads no id.
+2. *Reuse.* Only along DAG paths, and only state written by prefill under the chunk plan of rule 3. A node records its writer; the reusable prefix stops at the first decode-written node even when later nodes are found. A request that prefills a decode-written node makes it reusable. Rationale, measured: chunking alone changed 5 of 13 greedy replies at 8 bits (S-2b), so decode-written or differently chunked state cannot stand in for a fresh prefill.
+3. *One chunk plan.* Cut at every span start, then every `chunk` ids inside a span (`chunk_ends`). The cuts inside a prompt's first k spans depend on those spans only, and every node end is a cut, so recurrent state saved at span ends is the state a fresh prefill of any prompt through that node writes. This replaces alignment to page edges for recurrent snapshots once DAG-2 wires it.
+4. *Eviction.* Leaf-first under an id ceiling; pinned nodes (running requests) never go. Arm H0: least recently used. Arm R1 rule v1: `V = P(reuse | kind) x C(recompute)` with `P = (reused_k + 1)/(seen_k + 2)` counted online per kind (Laplace; no constant of ours) and `C` = the leaf's id count; exact integer comparison; recency and identity only break ties. Arm S0 (session-aware) is not built.
+5. *Restart.* Records carry the ids; every identity is derived again on import and the first record that fails is refused by index.
+
+**Gate before the served path uses it (G-DAG-1, run in DAG-2 on the M1).** For every case of PR-MLX-3, a reply served with reused state equals the same request computed from nothing under the same chunk plan, byte for byte (logits and ids), at 8 and 4 bits, with a reused prefix that ends at each span kind present. One differing byte keeps `prefix_cache` off.
+
+**Storing and searching other things.** The same identity scheme can name tool results, code, receipts, traces and atoms, so the cache and the mind point at the same item, and a search walks typed edges first (exact, no scan) and ranks only the candidates it reaches. Exact K/V reuse still needs an identical prefix; the same document after a different conversation is *found* through the DAG but its state is not reusable, which is recall's case (PR-RECALL-1). Whether geometry adds anything over the typed edges is PR-MEM-2. Nothing of this paragraph is built.
 
 ### 3.6 Pillar C: the regulator and the harness
 
@@ -2869,6 +2886,17 @@ Until S-7c (one-pass rows, on the M1 device session) is merged, write only NEW f
   under its own frozen block, written by the engine thread before the sitting.
 - Branch: submit/t-s1-step-program.
 
+### 8.4.13 Batch DAG: the typed context DAG (2026-12-16)
+
+Design in §3.5.2. The engine thread builds DAG-1 and DAG-2 in the cloud; the M1 runs G-DAG-1. An outside review (R15) precedes each merge.
+
+| Id | Work | Where | Done when | Needs |
+|---|---|---|---|---|
+| DAG-1 | Crate `om-dag`: nodes by span identity, lookup by path with no id read, reuse of prefill-written prefixes only, `chunk_ends`, H0 and R1 eviction, pins, export and verified import. | cloud | tests and planted faults on `submit/om-dag-1`, outside review | nothing |
+| DAG-2 | Wire `om-dag` into `om-sched`: requests carry spans and path; prefill chunks by `chunk_ends`; recurrent snapshots at span ends; a stored partial last page is copied, not shared; served path keeps `prefix_cache` off until G-DAG-1 passes on the M1. | cloud build, M1 gate | G-DAG-1 byte-equal on PR-MLX-3's cases at 8 and 4 bits | DAG-1 |
+| DAG-3 | PR-MEM-1 run: port the `m6_*` simulators for the precondition (ORACLE headroom over H0), add S0, record real `om-harness` agent sessions above the crossover, then the live run. The owner's headroom percentage is still open in the block. | cloud and M1 | the block's verdict | DAG-2, recorded sessions |
+| DAG-4 | The mind on the same identities: atoms and tool results as typed nodes, search by typed edges then rank; PR-MEM-2 judges any geometry. | cloud | a written block first | DAG-1, PR-MEM-3 |
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
@@ -3162,6 +3190,7 @@ What changed and why, kept for the preprint.
 | 2026-12-16 | The kernel of S-7c gets a test of its own, `native/rt/tests/test_qmv_rows.cpp`, beside the test on the served model. | The reviewer's fault C1 (review `evidence/review/s7c-R15.txt`, F1: the 8-bit sum added from the other end) was run on the M1 and `rows.rs` did NOT catch it. Measured on the 8-bit weights: with the token embeddings after each layer's own norm, none of 141,312 sums of eight neighbours depended on the order and none of 2,806,272 outputs changed, because few bfloat16 values of like size add up exactly in float32. So the test on the model cannot see the order of that sum. The new test gives the kernel values spread over 24 powers of two and holds every row to MLX's own product of that row alone; it catches C1 and the same change at 4 bits. |
 | 2026-12-16 | U-1: the gate text PR-VERIFY-M-1 is rewritten before any build, still a DRAFT. It rests on PR-MLX-3's thirteen cases and on the run's own solo logits being R-034's byte for byte, in place of PR-MLX-2 at an old commit; the served path (GPU argmax, overlap on) is compared beside the path that returns logits; one later start is added. | PR-MLX-2 failed at 8-bit and `native/rt` has changed since every parity run, so the old precondition could never be met. None of the thirteen prompts ends where a draft of up to 15 tokens reaches a second page, so a rollback across a page boundary would have gone unasked. The seven changes are listed in the block. |
 | 2026-12-16 | The CI gate after its red runs, read one by one (51 of 187 runs since 2026-12-14, every one `gate.yml`). Two tests that failed on timing are fixed at the cause, and the gate now runs once for a commit: on `main`, on a pull request, or by hand. | 17 runs stopped at the format step (two of them planted on purpose by H-5; the last ten on one unformatted file, `crates/om-engine-sys/build.rs`, merged while its pull request was red; `main` has it fixed), 3 at fetching this SHA-256 repository while H-5 was being written, and the others at a test, a checker or the reproduction kit, all mended by later commits except two. (1) `om-harness/src/trace.rs`: an attach refused after its lock was taken closed the file without unlocking it, so a child process started at that moment kept the lock and the next attach was refused; the lock is now a value that unlocks when dropped, on every path, and its test fails without that. (2) `a_reply_slower_than_the_call_wall_is_a_timeout_and_is_retried`: the peer slept 600 ms while our two attempts ended at about 610; it now holds until we hang up. Before: 1 of 25 repeats failed on the M1, as on the runner. The lock failure was seen on the runner only (0 of 200 repeats on the M1). What stays open: `main` is not protected, so a red pull request can still be merged. |
+| 2026-12-16 | `om-dag` v1 built (DAG-1, §3.5.2): typed span nodes, lookup by path with no id read, reuse only of prefill-written state, one chunk plan cut at span starts, H0 and R1 eviction. | The owner asked for the typed DAG in the cache. Reading the code found the served MLX path reuses nothing, because decode-written and prefill-written state differ; the DAG makes that rule explicit (a node records its writer) instead of turning reuse off, and the chunk plan makes span ends the points where reuse is exact. |
 
 ---
 

@@ -321,6 +321,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-dag"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-transduce",
+]
+
+[[package]]
 name = "om-discover"
 version = "0.1.0"
 dependencies = [
