@@ -23,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 FILES = os.path.join(HERE, "files")
 JUDGE = os.path.join(TOP, "scripts", "verify", "pr_mlx2.py")
+JUDGE_3 = os.path.join(TOP, "scripts", "verify", "pr_mlx3_judge.py")
+CASES_3 = os.path.join(TOP, "evidence", "m1", "mlx3", "cases-mlx3.txt")
 DIGEST = os.path.join(HERE, "weights_digest.py")
 CRATE = "sandbox-mlx-executor-parity-files"
 
@@ -155,6 +157,22 @@ class RunnerFiles(unittest.TestCase):
                 r = subprocess.run([exe, cases, run, "8bit", setting, str(vocab)], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 2)
                 self.assertEqual(get("%s/8bit-ours.txt" % run), before)
+            # PR-MLX-3, from its committed case file, as its own judge reads a run.
+            g3 = load(JUDGE_3, "pr_mlx3_judge")
+            run = os.path.join(root, "mlx3")
+            os.makedirs(run)
+            r = subprocess.run([exe, CASES_3, run, "8bit", "gather-sdpa", str(vocab)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            ours = g3.read_ours(run, "8bit", g3.CASES_SHA256, vocab)
+            self.assertEqual(tuple(ours["fed"]), g3.CASES)
+            for name in g3.CASES:
+                x = g.load_rows("%s/8bit-%s.OURS.f32" % (run, name), vocab)
+                for row in range(g.FED):
+                    self.assertEqual(g.our_token(x[row], row, ours["fed"][name]), ours["fed"][name][row])
+            for name in g3.JOINT:
+                self.assertEqual(ours["joint"][name], ours["sha"][name])
+            with self.assertRaises(g3.Refused):
+                g3.read_ours(os.path.join(root, "gather-sdpa"), "8bit", g.sha256_file(cases), vocab)
 
 
 # Planted faults: (file under files/ or the stand-in digest, text, replacement). Each must make
@@ -164,7 +182,7 @@ STRAY_ARM = """            (_, Some((name, _))) => {
                     "case file: case {name} holds a line it should not ({line:?})"
                 ))
             }
-            // The header lines (the two source digests) are the judge's to check.
+            // The header lines (the source digests) are the judge's to check.
             (_, None) => {}
 """
 RUST_FAULTS = [
@@ -186,7 +204,11 @@ RUST_FAULTS = [
     ("the case reader skips a stray line inside a case (as mlx2.rs did before review part 6)",
      "src/lib.rs", STRAY_ARM, "            _ => {}\n"),
     ("joint lines before the cases are complete", "src/lib.rs",
-     "        if self.partial || self.cases.len() != CASES.len() {", "        if self.partial {"),
+     "        if self.partial || self.cases.len() != self.criterion.cases.len() {", "        if self.partial {"),
+    ("a run of PR-MLX-3 is filed under PR-MLX-2's name", "src/lib.rs",
+     'writeln!(t, "{} ours", head.criterion.name);', 'writeln!(t, "PR-MLX-2 ours");'),
+    ("a run may stop after the nine", "src/lib.rs",
+     "        let want = self.criterion.cases.len();", "        let want = CASES.len();"),
 ]
 PY_FAULTS = [
     ("the digest omits the scheme's 0x00", 'h.update(SCHEME + b"\\x00")', "h.update(SCHEME)"),
