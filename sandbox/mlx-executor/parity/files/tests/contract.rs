@@ -388,3 +388,22 @@ fn a_run_of_pr_mlx_3_holds_the_thirteen_cases_under_its_own_name() {
     assert!(run.joint("p1-64", &rows).is_err());
     assert!(run.finish().is_err());
 }
+
+#[test]
+fn a_development_file_may_hold_no_judged_case() {
+    let judged = [case("held-a", &[5, 6, 7])];
+    let file = |name: &str, ids: &str| {
+        format!("PR-VERIFY-M-1 development cases\nsource here\ncase {name}\nids {ids}\nend\n")
+    };
+    let read = |t: &str| read_development(t.as_bytes(), &judged).map(|(c, _)| c.len());
+    assert_eq!(read(&file("dev", "2 5 6")), Ok(1));
+    for bad in [
+        file("dev", "3 5 6 7"),
+        file("held-a", "2 5 6"),
+        file("dev", "3 5 6"),
+        "PR-MLX-3 cases\ncase dev\nids 1 5\nend\n".to_string(),
+        "PR-VERIFY-M-1 development cases\n".to_string(),
+    ] {
+        assert!(read(&bad).is_err(), "taken: {bad}");
+    }
+}

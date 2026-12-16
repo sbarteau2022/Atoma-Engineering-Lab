@@ -1,0 +1,10 @@
+--- a/crates/om-drive/src/pipeline.rs
++++ b/crates/om-drive/src/pipeline.rs
+@@ -459,7 +459,6 @@
+     /// A request gave up its pages: it ended, for whatever cause, or it was
+     /// preempted. The engine is told before the next plan can reuse them.
+     fn release(&mut self, request: u64) -> Result<(), OmError> {
+-        self.engine.end_sequence(request)?;
+         if self.regulated.remove(&request) {
+             self.shared
+                 .borrow_mut()

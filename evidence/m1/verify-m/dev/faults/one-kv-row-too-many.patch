@@ -1,0 +1,11 @@
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -1720,7 +1720,7 @@
+             }
+         }
+         so.accepted_drafts = accepted;
+-        const uint32_t commit_len = Q_len + accepted;
++        const uint32_t commit_len = Q_len + accepted + (accepted < D_draft ? 1 : 0);
+         // After a rejection the state is the last accepted row's own: nothing of a rejected row is in it.
+         const std::vector<StOut>& st_out = D_draft > 0 && !g.st_rows.empty() ? g.st_rows[accepted] : g.st_out;
+ 

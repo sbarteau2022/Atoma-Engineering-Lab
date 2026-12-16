@@ -34,8 +34,9 @@ rt_mlx_settings default_mlx_settings();
 
 // Refuses what a sequence step asks and no parity run of this executor covers:
 // draft tokens, embed spans, seeded sampling. Throws Failure(RT_UNSUPPORTED)
-// naming it. No MLX.
-void validate_mlx_step(const rt_seq_plan& seq);
+// naming it. With `verify_arm` (RT_MLX_ARM_VERIFY) the drafts PR-VERIFY-M-1
+// asks for are let through, and no others. No MLX.
+void validate_mlx_step(const rt_seq_plan& seq, bool verify_arm = false, size_t seqs_in_plan = 1);
 
 // Loads every shard, checks every tensor the forward reads and refuses every
 // tensor it does not, builds and runs the compiled functions once, then returns.

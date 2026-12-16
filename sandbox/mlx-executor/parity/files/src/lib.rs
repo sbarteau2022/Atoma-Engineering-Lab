@@ -96,6 +96,48 @@ pub fn read_cases(bytes: &[u8]) -> Result<(&'static Criterion, Vec<Case>, String
             "the case file does not start with `PR-MLX-2 cases` or `PR-MLX-3 cases`".into(),
         );
     };
+    let cases = parse_cases(lines)?;
+    let names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
+    if names != criterion.cases {
+        return Err(format!(
+            "the case file does not hold the {} cases of {} in order (got={names:?})",
+            criterion.cases.len(),
+            criterion.name
+        ));
+    }
+    Ok((criterion, cases, sha))
+}
+
+/// The first line of a file of development texts (packet U-1).
+pub const DEVELOPMENT: &str = "PR-VERIFY-M-1 development cases";
+
+/// Texts to develop U-1 on, in the case file's form under [`DEVELOPMENT`].
+/// `judged` are PR-VERIFY-M-1's cases: none of them may be among the texts,
+/// so no number of that gate is seen before its run. Returns the file's
+/// sha256 too.
+pub fn read_development(bytes: &[u8], judged: &[Case]) -> Result<(Vec<Case>, String), String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "the case file is not UTF-8".to_string())?;
+    let mut lines = text.lines();
+    if lines.next() != Some(DEVELOPMENT) {
+        return Err(format!("the file does not start with `{DEVELOPMENT}`"));
+    }
+    let cases = parse_cases(lines)?;
+    if cases.is_empty() {
+        return Err("the file holds no text".into());
+    }
+    for c in &cases {
+        if let Some(j) = judged.iter().find(|j| j.ids == c.ids || j.name == c.name) {
+            return Err(format!(
+                "development text {} is case {} of PR-VERIFY-M-1, or has its name",
+                c.name, j.name
+            ));
+        }
+    }
+    Ok((cases, sha256_hex(bytes)))
+}
+
+/// The `case` / `ids` / `end` lines of a case file, after its first line.
+fn parse_cases<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Vec<Case>, String> {
     let mut cases: Vec<Case> = Vec::new();
     let mut open: Option<(String, bool)> = None;
     for line in lines {
@@ -154,15 +196,7 @@ pub fn read_cases(bytes: &[u8]) -> Result<(&'static Criterion, Vec<Case>, String
     if let Some((name, _)) = open {
         return Err(format!("case file: case {name} has no end"));
     }
-    let names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
-    if names != criterion.cases {
-        return Err(format!(
-            "the case file does not hold the {} cases of {} in order (got={names:?})",
-            criterion.cases.len(),
-            criterion.name
-        ));
-    }
-    Ok((criterion, cases, sha))
+    Ok(cases)
 }
 
 /// The engine's token must attain the maximum of the row it returned, and

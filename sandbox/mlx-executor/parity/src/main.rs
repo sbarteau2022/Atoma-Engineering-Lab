@@ -21,6 +21,7 @@
 //! sequence and step code below and none of the gates.
 //!
 //! Third mode, K-10 and K-11: `parity decode ...`, in `decode_loop.rs`.
+//! PR-VERIFY-M-1's runner is `parity verify-m ...`, in `verify_m.rs`.
 
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{
@@ -35,6 +36,7 @@ use std::path::{Path, PathBuf};
 mod decode_loop;
 mod history;
 mod mlx2;
+mod verify_m;
 
 const PAGE_TOKENS: u32 = 64;
 const FED: usize = 32;
@@ -312,8 +314,13 @@ impl Runner {
 
     /// One token in, the engine's greedy token out, no logits (packet K-11).
     fn step_token(&mut self, seq: &mut Seq, token: u32) -> Result<u32, String> {
+        self.step_tokens(seq, &[token])
+    }
+
+    /// The same for the last piece of a prompt, as the server runs it.
+    fn step_tokens(&mut self, seq: &mut Seq, tokens: &[u32]) -> Result<u32, String> {
         self.plan_id += 1;
-        let mut s = seq.plan(&[token]);
+        let mut s = seq.plan(tokens);
         s.emit_logits = false;
         let plan = StepPlan {
             plan_id: self.plan_id,
@@ -327,7 +334,7 @@ impl Runner {
                 out.seqs.len()
             ));
         }
-        seq.advance(1);
+        seq.advance(tokens.len());
         Ok(out.seqs[0].tokens[0])
     }
 
@@ -439,6 +446,9 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("history") {
         history::main(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("verify-m") {
+        verify_m::main(&args[2..]);
     }
     if args.len() < 8 {
         stop(

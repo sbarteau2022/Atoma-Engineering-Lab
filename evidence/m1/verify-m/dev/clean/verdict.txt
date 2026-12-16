@@ -1,0 +1,13 @@
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 8 text(s), runs 8bit-A 8bit-B 4bit-A 4bit-B
+8bit-A: first step of 1 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 1688 used 1410 dropped 278
+8bit-B: first step of 1 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 1688 used 1410 dropped 278
+4bit-A: first step of 1 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 1688 used 1410 dropped 278
+4bit-B: first step of 1 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 1688 used 1410 dropped 278
+8bit-A: 540 verify passes; 0 left a byte changed past the live positions (no property reads this)
+8bit-B: 540 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-A: 540 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-B: 540 verify passes; 0 left a byte changed past the live positions (no property reads this)
+M=2 pass  1:ok 2:ok 3:ok 4:ok
+M=4 pass  1:ok 2:ok 3:ok 4:ok
+M=8 pass  1:ok 2:ok 3:ok 4:ok
+M=16 pass  1:ok 2:ok 3:ok 4:ok

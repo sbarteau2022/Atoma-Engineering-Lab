@@ -1,0 +1,10 @@
+8-bit M=2: 0 of 139 matrices differ from one row at a time, 0 outputs
+8-bit M=3: 84 of 139 matrices differ from one row at a time, 326 outputs
+8-bit M=4: 88 of 139 matrices differ from one row at a time, 428 outputs
+8-bit M=8: 91 of 139 matrices differ from one row at a time, 967 outputs
+8-bit M=16: 139 of 139 matrices differ from one row at a time, 46990 outputs
+4-bit M=2: 0 of 139 matrices differ from one row at a time, 0 outputs
+4-bit M=3: 10 of 139 matrices differ from one row at a time, 12 outputs
+4-bit M=4: 13 of 139 matrices differ from one row at a time, 16 outputs
+4-bit M=8: 19 of 139 matrices differ from one row at a time, 32 outputs
+4-bit M=16: 80 of 139 matrices differ from one row at a time, 42237 outputs
