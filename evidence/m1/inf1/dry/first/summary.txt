@@ -1,0 +1,29 @@
+== conditions: every cell and round that does not stand
+36 of 36 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+8bit 4000 bytes x1 ours: 168/942
+8bit 4000 bytes x1 omlx: 168/942
+8bit 4000 bytes x2 ours: 76/1030 201/892
+8bit 4000 bytes x2 omlx: 76/1030 201/892
+8bit 4000 bytes x4 ours: 76/980 201/892 0/676 682/682
+8bit 4000 bytes x4 omlx: 159/980 201/892 94/676 682/682
+8bit 16000 bytes x1 ours: 860/860
+8bit 16000 bytes x1 omlx: 860/860
+8bit 16000 bytes x2 ours: 860/860 979/979
+8bit 16000 bytes x2 omlx: 860/860 148/979
+8bit 16000 bytes x4 ours: 860/860 148/975 17/961 372/916
+8bit 16000 bytes x4 omlx: 860/860 59/975 5/961 372/916
+4bit 4000 bytes x1 ours: 1226/1226
+4bit 4000 bytes x1 omlx: 1226/1226
+4bit 4000 bytes x2 ours: 1226/1226 1097/1097
+4bit 4000 bytes x2 omlx: 1226/1226 1097/1097
+4bit 4000 bytes x4 ours: 504/874 1097/1097 0/423 726/726
+4bit 4000 bytes x4 omlx: 39/874 1097/1097 423/423 726/726
+4bit 16000 bytes x1 ours: 726/726
+4bit 16000 bytes x1 omlx: 726/726
+4bit 16000 bytes x2 ours: 726/726 70/963
+4bit 16000 bytes x2 omlx: 726/726 70/963
+4bit 16000 bytes x4 ours: 726/726 942/942 1067/1067 788/788
+4bit 16000 bytes x4 omlx: 726/726 942/942 1067/1067 788/788
+dry run: no time was kept, so there is no figure and no verdict

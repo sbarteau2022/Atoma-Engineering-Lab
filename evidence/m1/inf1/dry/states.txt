@@ -1,0 +1,168 @@
+=== before r0-8bit-ours ===
+vm.loadavg: { 2.49 2.45 2.39 }
+vm.swapusage: total = 5120.00M  used = 3383.75M  free = 1736.25M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+108.9 111168 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/corespotlightd
+  1.4  93760 claude
+  0.5 227248 ~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude
+  0.3 206640 /Applications/Claude.app/Contents/MacOS/Claude
+  0.2  32384 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN
+=== after r0-8bit-ours ===
+vm.loadavg: { 2.38 2.55 2.44 }
+vm.swapusage: total = 6144.00M  used = 5043.88M  free = 1100.12M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 91.7 697008 target/release/om-server
+  1.9  79760 claude
+  0.6   4336 /usr/libexec/syspolicyd
+  0.4   3216 /usr/sbin/notifyd
+  0.3   1568 /usr/libexec/thermalmonitord
+=== before r0-8bit-mlxlm ===
+vm.loadavg: { 2.38 2.55 2.44 }
+vm.swapusage: total = 6144.00M  used = 5003.88M  free = 1140.12M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+  0.4   1584 /usr/libexec/clocksyncd
+  0.4  68352 ~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude
+  0.3  79760 claude
+  0.3  18672 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+  0.2   2064 bash
+=== after r0-8bit-mlxlm ===
+vm.loadavg: { 4.44 2.92 2.57 }
+vm.swapusage: total = 4096.00M  used = 3134.44M  free = 961.56M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 87.5  20304 /System/Library/PrivateFrameworks/AppleNeuralEngine.framework/XPCServices/ANECompilerService.xpc/Contents/MacOS/ANECompilerService
+ 63.6 379616 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+ 39.3  42544 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 37.7  75936 ~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude
+ 37.3  12816 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd
+=== before r0-8bit-omlx ===
+vm.loadavg: { 4.44 2.92 2.57 }
+vm.swapusage: total = 4096.00M  used = 2910.44M  free = 1185.56M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+292.0 843680 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+ 91.3  30672 /System/Library/PrivateFrameworks/AppleNeuralEngine.framework/XPCServices/ANECompilerService.xpc/Contents/MacOS/ANECompilerService
+ 41.0  40640 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 29.1  11408 /System/Library/PrivateFrameworks/ReplicatorCore.framework/Support/replicatord
+ 24.2   6864 /System/Library/PrivateFrameworks/IntelligencePlatformCompute.framework/Versions/A/XPCServices/IntelligencePlatformComputeService.xpc/Contents/MacOS/IntelligencePlatformComputeService
+=== after r0-8bit-omlx ===
+vm.loadavg: { 4.30 3.04 2.63 }
+vm.swapusage: total = 4096.00M  used = 2822.44M  free = 1273.56M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 88.4 528032 omlx-server
+  2.8 103728 claude
+  0.9  33408 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  0.2   1520 /usr/libexec/clocksyncd
+  0.2  11120 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter
+=== before r0-4bit-ours ===
+vm.loadavg: { 4.30 3.04 2.63 }
+vm.swapusage: total = 4096.00M  used = 2822.44M  free = 1273.56M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+  1.8   1968 bash
+  1.0  33456 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  0.8  58128 ~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude
+  0.6  16128 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow
+  0.4   1536 /usr/libexec/clocksyncd
+=== after r0-4bit-ours ===
+vm.loadavg: { 3.90 3.59 2.96 }
+vm.swapusage: total = 5120.00M  used = 4598.19M  free = 521.81M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+137.4  34928 ~/Atoma Engineering Lab Unified Repo/Atoma-Engineering-Lab/target/debug/build/om-drive/db555f61cdcfaa75/out/threaded-db555f61cdcfaa75
+ 80.2 1047904 target/release/om-server
+ 24.2 345264 claude
+  9.7  33232 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  6.0  37136 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+=== before r0-4bit-mlxlm ===
+vm.loadavg: { 3.74 3.56 2.96 }
+vm.swapusage: total = 5120.00M  used = 4526.12M  free = 593.88M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 64.6  49264 ~/Atoma Engineering Lab Unified Repo/Atoma-Engineering-Lab/target/debug/build/om-drive/db555f61cdcfaa75/out/threaded-db555f61cdcfaa75
+ 10.4 344992 claude
+  9.2  33824 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  4.0  36864 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+  0.7  54656 ~/Library/Application Support/Claude/claude-code-fixed/a/claude.app/Contents/MacOS/claude
+=== after r0-4bit-mlxlm ===
+vm.loadavg: { 3.30 3.45 2.97 }
+vm.swapusage: total = 5120.00M  used = 4389.25M  free = 730.75M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 98.1   6320 ~/Atoma Engineering Lab Unified Repo/Atoma-Engineering-Lab/target/debug/build/om-drive/0bc2d2a7b1459c46/out/verify-0bc2d2a7b1459c46
+ 32.5 453360 /opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python
+ 28.6 238976 claude
+  8.7  31344 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  6.1  23056 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+=== before r0-4bit-omlx ===
+vm.loadavg: { 3.20 3.43 2.96 }
+vm.swapusage: total = 5120.00M  used = 4373.25M  free = 746.75M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 98.1   6320 ~/Atoma Engineering Lab Unified Repo/Atoma-Engineering-Lab/target/debug/build/om-drive/0bc2d2a7b1459c46/out/verify-0bc2d2a7b1459c46
+ 11.1 239184 claude
+  8.4  31392 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  6.4  23712 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+  4.1   2720 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd
+=== after r0-4bit-omlx ===
+vm.loadavg: { 2.50 3.12 2.88 }
+vm.swapusage: total = 5120.00M  used = 3765.19M  free = 1354.81M  (encrypted)
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=24051811)	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+busiest:
+ 45.8 809728 omlx-server
+ 33.6 360848 claude
+ 10.9  32960 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
+ 10.7  34320 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  0.5  12096 /usr/sbin/bluetoothd
