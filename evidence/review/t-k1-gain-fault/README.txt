@@ -15,3 +15,7 @@ cordic.rs. They are equal as committed, and one unit in either is caught (consta
 is not part of any gate.
 
 Offered, not done: run the same comparison inside run_torus_kernel.sh, so a wrong digit is refused there.
+
+Correction: the first commit of this folder held a constants.txt that said NOT EQUAL for the unmodified shader, beside
+this text saying equal. constants.py had matched the names in a comment of cordic.rs and not their declarations. It now
+reads the declarations; constants.txt is that run, and a second, separate parse of both files agrees.

@@ -3,7 +3,8 @@
 import re, sys
 shader, rust = (open(p).read() for p in sys.argv[1:])
 def table(text, name):
-    body = re.search(name + r"[^=]*=\s*(\[[^\]]*\]|\{[^}]*\}|[^;]*);", text)[1]
+    # The declaration, not a mention in a comment.
+    body = re.search(r"(?m)^(?:pub )?const(?:ant long)? " + name + r"[^=]*=\s*(\[[^\]]*\]|\{[^}]*\}|[^;]*);", text)[1]
     return [int(n.replace("_", "")) for n in re.findall(r"-?\d[\d_]*", re.sub(r"//.*|(?<=\d)_?(?:i128|i64|L)\b", "", body))]
 bad = 0
 for s, r in (("kCircularGain", "CIRCULAR_GAIN"), ("kAtanPi", "ATAN_PI")):
