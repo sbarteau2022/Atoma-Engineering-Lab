@@ -1,6 +1,7 @@
-//! Our side of PR-MLX-2 (ONE_MIND.md §6): the MLX executor, reached through
-//! the engine, free-running. This mode computes no gate; the judge is
-//! `scripts/verify/pr_mlx2.py`, whose head names every file written here.
+//! Our side of PR-MLX-2 and PR-MLX-3 (ONE_MIND.md §6): the MLX executor, reached through
+//! the engine, free-running. This mode computes no gate. The case file's first
+//! line names the criterion; the judges are `scripts/verify/pr_mlx2.py`, whose
+//! head names every file written here, and `scripts/verify/pr_mlx3_judge.py`.
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
@@ -41,7 +42,7 @@ use super::{hex, stop, Runner, PAGE_TOKENS};
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
 use sandbox_mlx_executor_parity_files::{
-    free_run, joint_run, read_cases, Case, Head, Rows, Run, CASES, FED, JOINT,
+    free_run, joint_run, read_cases, Case, Head, Rows, Run, FED, JOINT,
 };
 use std::ffi::c_char;
 use std::path::PathBuf;
@@ -140,7 +141,7 @@ pub fn main(args: &[String]) -> ! {
     let want_digest = &args[1];
     let case_bytes = std::fs::read(&args[2])
         .unwrap_or_else(|e| stop(&format!("cannot read the case file ({}: {e})", args[2])));
-    let (cases, cases_sha) = read_cases(&case_bytes).unwrap_or_else(|e| stop(&e));
+    let (criterion, cases, cases_sha) = read_cases(&case_bytes).unwrap_or_else(|e| stop(&e));
     let out_dir = PathBuf::from(&args[3]);
     let label = &args[4];
     let attn_read = match args[5].as_str() {
@@ -159,7 +160,7 @@ pub fn main(args: &[String]) -> ! {
         ));
     }
     let only = args.get(8).filter(|_| has_only).map(|name| {
-        if !CASES.contains(&name.as_str()) {
+        if !criterion.cases.contains(&name.as_str()) {
             stop(&format!("--only names no case (got={name})"));
         }
         name.as_str()
@@ -223,6 +224,7 @@ pub fn main(args: &[String]) -> ! {
 
     let digest_hex = hex(&digest);
     let head = Head {
+        criterion,
         label,
         weights_digest: &digest_hex,
         setting: attn_read.name(),

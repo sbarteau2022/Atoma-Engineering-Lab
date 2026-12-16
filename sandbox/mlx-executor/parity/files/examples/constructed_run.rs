@@ -10,7 +10,7 @@
 //! Usage: constructed_run <cases file> <out dir> <label> <setting> <vocab>
 
 use sandbox_mlx_executor_parity_files::{
-    free_run, joint_run, read_cases, Answer, Head, Run, CASES, JOINT,
+    free_run, joint_run, read_cases, Answer, Head, Run, JOINT,
 };
 use std::path::Path;
 
@@ -39,10 +39,11 @@ fn main() {
         std::process::exit(2)
     };
     let bytes = std::fs::read(&a[1]).unwrap_or_else(|e| fail(e.to_string()));
-    let (cases, sha) = read_cases(&bytes).unwrap_or_else(|e| fail(e));
+    let (criterion, cases, sha) = read_cases(&bytes).unwrap_or_else(|e| fail(e));
     let vocab: usize = a[5].parse().unwrap_or_else(|_| fail("vocab".into()));
     let none: Vec<String> = Vec::new();
     let head = Head {
+        criterion,
         label: &a[3],
         weights_digest: &"ab".repeat(32),
         setting: &a[4],
@@ -79,7 +80,7 @@ fn main() {
     let (path, same) = run.finish().unwrap_or_else(|e| fail(e));
     println!(
         "constructed_run: {} cases, wrote {} {same:?}",
-        CASES.len(),
+        cases.len(),
         path.display()
     );
 }

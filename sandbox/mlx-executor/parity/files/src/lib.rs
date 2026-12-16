@@ -1,7 +1,10 @@
-//! PR-MLX-2 (ONE_MIND.md §6), our side, without the engine: the case file the
-//! runner reads, the two decode loops it drives, and the files it writes. The
-//! judge, `scripts/verify/pr_mlx2.py`, names every one of those files in its
-//! head (FILES); this crate writes them and nothing else does on our side.
+//! PR-MLX-2 and PR-MLX-3 (ONE_MIND.md §6), our side, without the engine: the
+//! case file the runner reads, the two decode loops it drives, and the files it
+//! writes. `scripts/verify/pr_mlx2.py` names every one of those files in its
+//! head (FILES); this crate writes them and nothing else does on our side. The
+//! first line of the case file says which of the two criteria a run is of
+//! (`Criterion`); they differ in the list of cases and in the name the files
+//! carry, and the judge of PR-MLX-3 is `scripts/verify/pr_mlx3_judge.py`.
 //!
 //! Provenance: ours, written for this repository. Moved out of
 //! `sandbox/mlx-executor/parity/src/mlx2.rs` (where it was first written by
@@ -25,6 +28,31 @@ pub const ROWS: usize = FED + 1;
 pub const CASES: [&str; 9] = [
     "chat-b02", "chat-b04", "p1-64", "p1-256", "p1-1024", "one", "new-a", "new-b", "new-c",
 ];
+/// The thirteen cases of PR-MLX-3: the nine, then its held-out prompts.
+pub const CASES_3: [&str; 13] = [
+    "chat-b02", "chat-b04", "p1-64", "p1-256", "p1-1024", "one", "new-a", "new-b", "new-c",
+    "held-a", "held-b", "held-c", "held-d",
+];
+
+/// Which preregistration a run is of.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Criterion {
+    /// The name the case file and the run's text file start with.
+    pub name: &'static str,
+    /// Its cases, in the order its judge requires.
+    pub cases: &'static [&'static str],
+}
+pub const CRITERIA: [Criterion; 2] = [
+    Criterion {
+        name: "PR-MLX-2",
+        cases: &CASES,
+    },
+    Criterion {
+        name: "PR-MLX-3",
+        cases: &CASES_3,
+    },
+];
+
 /// The two cases stepped together, in the order the judge reads them
 /// (`JOINT` of the judge; gate 7 of the frozen block).
 pub const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
@@ -51,17 +79,21 @@ pub struct Case {
     pub ids: Vec<u32>,
 }
 
-/// The case file as `pr_mlx2.py cases` writes it: a first line, two source
-/// digests, then `case <name>` / `ids <n> <id ...>` / `end`, nine times in the
-/// judge's order. Returns the cases and the file's sha256 (the `cases_sha256`
-/// line). Any other line inside a case is refused, not skipped.
-pub fn read_cases(bytes: &[u8]) -> Result<(Vec<Case>, String), String> {
+/// The case file as `pr_mlx2.py cases` or `pr_mlx3.py cases` writes it: a first
+/// line naming the criterion, its source digests, then `case <name>` /
+/// `ids <n> <id ...>` / `end` per case, in the judge's order. Returns the
+/// criterion, the cases and the file's sha256 (the `cases_sha256` line). Any
+/// other line inside a case is refused, not skipped.
+pub fn read_cases(bytes: &[u8]) -> Result<(&'static Criterion, Vec<Case>, String), String> {
     let sha = sha256_hex(bytes);
     let text = std::str::from_utf8(bytes).map_err(|_| "the case file is not UTF-8".to_string())?;
     let mut lines = text.lines();
-    if lines.next() != Some("PR-MLX-2 cases") {
-        return Err("the case file does not start with `PR-MLX-2 cases`".into());
-    }
+    let first = lines.next().and_then(|l| l.strip_suffix(" cases"));
+    let Some(criterion) = CRITERIA.iter().find(|c| Some(c.name) == first) else {
+        return Err(
+            "the case file does not start with `PR-MLX-2 cases` or `PR-MLX-3 cases`".into(),
+        );
+    };
     let mut cases: Vec<Case> = Vec::new();
     let mut open: Option<(String, bool)> = None;
     for line in lines {
@@ -113,7 +145,7 @@ pub fn read_cases(bytes: &[u8]) -> Result<(Vec<Case>, String), String> {
                     "case file: case {name} holds a line it should not ({line:?})"
                 ))
             }
-            // The header lines (the two source digests) are the judge's to check.
+            // The header lines (the source digests) are the judge's to check.
             (_, None) => {}
         }
     }
@@ -121,12 +153,14 @@ pub fn read_cases(bytes: &[u8]) -> Result<(Vec<Case>, String), String> {
         return Err(format!("case file: case {name} has no end"));
     }
     let names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
-    if names != CASES {
+    if names != criterion.cases {
         return Err(format!(
-            "the case file does not hold the nine cases in order (got={names:?})"
+            "the case file does not hold the {} cases of {} in order (got={names:?})",
+            criterion.cases.len(),
+            criterion.name
         ));
     }
-    Ok((cases, sha))
+    Ok((criterion, cases, sha))
 }
 
 /// The engine's token must attain the maximum of the row it returned, and
@@ -224,6 +258,7 @@ where
 /// contract, in its order; the last four are ours, which the judge reads into
 /// its header and compares with nothing.
 pub struct Head<'a> {
+    pub criterion: &'static Criterion,
     pub label: &'a str,
     pub weights_digest: &'a str,
     pub setting: &'a str,
@@ -244,9 +279,10 @@ fn lower_hex(text: &str, lens: &[usize]) -> bool {
 }
 
 /// One run of ours being written into its directory. The text file is
-/// written last, by `finish`, and only when the run holds the nine cases in
+/// written last, by `finish`, and only when the run holds every case in
 /// order and, unless it is a partial run, the two joint cases after them.
 pub struct Run {
+    criterion: &'static Criterion,
     dir: PathBuf,
     label: String,
     vocab: usize,
@@ -298,6 +334,7 @@ impl Run {
             return Err(format!("the out dir does not exist ({})", dir.display()));
         }
         let run = Run {
+            criterion: head.criterion,
             dir: dir.to_path_buf(),
             label: head.label.to_string(),
             vocab: head.vocab,
@@ -315,7 +352,7 @@ impl Run {
         }
         let mut run = run;
         let t = &mut run.text;
-        let _ = writeln!(t, "PR-MLX-2 ours");
+        let _ = writeln!(t, "{} ours", head.criterion.name);
         let _ = writeln!(t, "checkpoint_label {}", head.label);
         let _ = writeln!(t, "weights_digest {}", head.weights_digest);
         let _ = writeln!(t, "setting {}", head.setting);
@@ -361,9 +398,9 @@ impl Run {
     pub fn case(&mut self, name: &str, rows: &[f32], fed: &[u32]) -> Result<(), String> {
         let at = self.cases.len();
         let expect = if self.partial {
-            CASES.contains(&name) && at == 0
+            self.criterion.cases.contains(&name) && at == 0
         } else {
-            CASES.get(at) == Some(&name)
+            self.criterion.cases.get(at) == Some(&name)
         };
         if !expect || !self.joint.is_empty() {
             return Err(format!("case {name} is out of the judge's order"));
@@ -389,11 +426,11 @@ impl Run {
         Ok(())
     }
 
-    /// One of the two cases of the joint run, after the nine, in `JOINT`'s
+    /// One of the two cases of the joint run, after the solo cases, in `JOINT`'s
     /// order.
     pub fn joint(&mut self, name: &str, rows: &[f32]) -> Result<(), String> {
-        if self.partial || self.cases.len() != CASES.len() {
-            return Err("a joint run is written after the nine cases of a full run only".into());
+        if self.partial || self.cases.len() != self.criterion.cases.len() {
+            return Err("a joint run is written after every case of a full run only".into());
         }
         if JOINT.get(self.joint.len()) != Some(&name) {
             return Err(format!("joint case {name} is out of the judge's order"));
@@ -407,12 +444,13 @@ impl Run {
     /// Writes the text file; returns its path and whether each joint case is
     /// bit-identical to the same case alone (what gate 7 will read).
     pub fn finish(self) -> Result<(PathBuf, Vec<(String, bool)>), String> {
-        if !self.partial && (self.cases.len() != CASES.len() || self.joint.len() != JOINT.len()) {
+        let want = self.criterion.cases.len();
+        if !self.partial && (self.cases.len() != want || self.joint.len() != JOINT.len()) {
             return Err(format!(
                 "the run holds {} cases and {} joint cases, not {} and {}",
                 self.cases.len(),
                 self.joint.len(),
-                CASES.len(),
+                want,
                 JOINT.len()
             ));
         }

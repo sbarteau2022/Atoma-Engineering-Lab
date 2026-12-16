@@ -49,8 +49,15 @@ fn case(name: &str, ids: &[u32]) -> Case {
 }
 
 fn cases_text() -> String {
-    let mut t = String::from("PR-MLX-2 cases\nsource_reference_sha256 00\nsource_ids_sha256 11\n");
-    for (i, n) in CASES.iter().enumerate() {
+    cases_text_of(&CRITERIA[0])
+}
+
+fn cases_text_of(criterion: &Criterion) -> String {
+    let mut t = format!(
+        "{} cases\nsource_reference_sha256 00\nsource_ids_sha256 11\n",
+        criterion.name
+    );
+    for (i, n) in criterion.cases.iter().enumerate() {
         t += &format!("case {n}\nids 2 {} {}\nend\n", i + 1, i + 2);
     }
     t
@@ -58,6 +65,7 @@ fn cases_text() -> String {
 
 fn head<'a>(setting: &'a str, sha: &'a str, none: &'a [String]) -> Head<'a> {
     Head {
+        criterion: &CRITERIA[0],
         label: "8bit",
         weights_digest: "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
         setting,
@@ -73,9 +81,20 @@ fn head<'a>(setting: &'a str, sha: &'a str, none: &'a [String]) -> Head<'a> {
 
 /// A full run, written the way mlx2.rs writes it.
 fn full_run(dir: &Dir, setting: &str) -> (String, Vec<(String, Vec<u32>, String)>) {
-    let (cases, sha) = read_cases(cases_text().as_bytes()).unwrap();
+    full_run_of(&CRITERIA[0], dir, setting)
+}
+
+fn full_run_of(
+    which: &Criterion,
+    dir: &Dir,
+    setting: &str,
+) -> (String, Vec<(String, Vec<u32>, String)>) {
+    let (criterion, cases, sha) = read_cases(cases_text_of(which).as_bytes()).unwrap();
+    assert_eq!(criterion, which);
     let prefixes = vec!["vision_tower.".to_string()];
-    let mut run = Run::new(&dir.0, &head(setting, &sha, &prefixes), false).unwrap();
+    let mut h = head(setting, &sha, &prefixes);
+    h.criterion = criterion;
+    let mut run = Run::new(&dir.0, &h, false).unwrap();
     let mut seen = Vec::new();
     for c in &cases {
         let mut hist = Vec::new();
@@ -139,7 +158,7 @@ fn the_text_file_is_the_judges_contract_line_for_line() {
         // Little-endian float32, row 0 first.
         let first = f32::from_le_bytes(raw[..4].try_into().unwrap());
         assert_eq!(first.to_bits(), {
-            let c = read_cases(cases_text().as_bytes()).unwrap().0;
+            let c = read_cases(cases_text().as_bytes()).unwrap().1;
             let ids = &c.iter().find(|c| &c.name == name).unwrap().ids;
             constructed(ids).0[0].to_bits()
         });
@@ -243,7 +262,7 @@ fn a_token_that_is_not_the_rows_maximum_or_a_logit_not_finite_is_refused() {
 #[test]
 fn the_writer_refuses_what_the_judge_would_and_writes_a_run_once() {
     let dir = Dir::new("refuse");
-    let (_, sha) = read_cases(cases_text().as_bytes()).unwrap();
+    let (_, _, sha) = read_cases(cases_text().as_bytes()).unwrap();
     let none: Vec<String> = Vec::new();
     for setting in ["gather", "", "paged-decode "] {
         assert!(
@@ -331,4 +350,41 @@ fn the_case_file_reader_refuses_and_does_not_skip() {
         .replace("case p1-256", "case p1-64")
         .replace("case X", "case p1-256");
     assert!(read_cases(swapped.as_bytes()).is_err());
+}
+
+/// PR-MLX-3 is the same contract over its thirteen cases, under its own name:
+/// what it writes for the nine is what PR-MLX-2 writes, and a file that names
+/// one criterion with the other's cases is refused.
+#[test]
+fn a_run_of_pr_mlx_3_holds_the_thirteen_cases_under_its_own_name() {
+    let (two, three) = (&CRITERIA[0], &CRITERIA[1]);
+    assert_eq!(three.cases[..9], *two.cases);
+    let (a, b) = (Dir::new("two"), Dir::new("three"));
+    let (text2, seen2) = full_run_of(two, &a, "gather-sdpa");
+    let (text3, seen3) = full_run_of(three, &b, "gather-sdpa");
+    assert!(text2.starts_with("PR-MLX-2 ours\n"));
+    assert!(text3.starts_with("PR-MLX-3 ours\n"));
+    assert_eq!(seen3[..9], seen2[..]);
+    let names: Vec<&str> = text3
+        .lines()
+        .filter_map(|l| l.strip_prefix("case "))
+        .collect();
+    assert_eq!(names, three.cases);
+
+    let wrong2 = cases_text_of(three).replace("PR-MLX-3 cases", "PR-MLX-2 cases");
+    assert!(read_cases(wrong2.as_bytes()).is_err());
+    let wrong3 = cases_text_of(two).replace("PR-MLX-2 cases", "PR-MLX-3 cases");
+    assert!(read_cases(wrong3.as_bytes()).is_err());
+
+    // A run that stops after the nine writes no text file.
+    let c = Dir::new("short");
+    let mut h = head("gather-sdpa", "00", &[]);
+    h.criterion = three;
+    let mut run = Run::new(&c.0, &h, false).unwrap();
+    let (rows, fed) = free_run(&case("x", &[1]), V, |t| Ok(constructed(t))).unwrap();
+    for n in two.cases {
+        run.case(n, &rows, &fed).unwrap();
+    }
+    assert!(run.joint("p1-64", &rows).is_err());
+    assert!(run.finish().is_err());
 }
