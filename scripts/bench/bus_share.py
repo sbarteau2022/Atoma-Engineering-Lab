@@ -3,7 +3,7 @@ Provenance: written in this repository for batch V3, 2026-12-15. Consumer: scrip
 A window is steps 16 to the last of a run. The counters are cumulative; their value at a window's
 edge is interpolated between the two samples around it, and a window the samples do not cover stops
 the reader. Bytes a step expects come from evidence/m1/bytes (K-10): what the model must read once.
-Usage: python3 bus_share.py <sitting dir>"""
+Usage: python3 bus_share.py <sitting dir> [arm the tokens are compared with, without its -8bit]"""
 import bisect
 import statistics
 import sys
@@ -16,7 +16,7 @@ REST = 47990976 + 20201472 + 12288 * (1024 + (16 + 256) // 2)
 STEP = {"8bit": 751894528 + REST, "4bit": 375947264 + REST}
 
 
-def main(d):
+def main(d, base="ours-gather"):
     times, rows = [], []
     for line in open(d + "/bus.log"):
         f = line.split()
@@ -77,10 +77,10 @@ def main(d):
         print(line)
     for q in ("8bit", "4bit"):
         seqs = {a: t for a, t in tokens.items() if a.endswith(q)}
-        ref = seqs["ours-gather-" + q]
+        ref = seqs[base + "-" + q]
         for a, t in seqs.items():
             same = next((i for i, (x, y) in enumerate(zip(ref, t)) if x != y), len(t))
-            print("tokens of %-18s equal ours-gather for the first %d of %d" % (a, same, len(t)))
+            print("tokens of %-18s equal %s for the first %d of %d" % (a, base, same, len(t)))
 
 
-main(sys.argv[1])
+main(*sys.argv[1:])

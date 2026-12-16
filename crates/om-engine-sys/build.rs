@@ -24,6 +24,7 @@ const MLX: &[&str] = &[
     "rt_paged_sdpa.cpp",
 ];
 const MLX_HEADERS: &[&str] = &[
+    "rt_cpu_head.h",
     "rt_mlx_executor.h",
     "rt_mlx_model_executor.h",
     "rt_paged_sdpa.h",
@@ -134,6 +135,7 @@ fn main() {
         let lib = root.join("lib");
         println!("cargo:rustc-link-search=native={}", lib.display());
         println!("cargo:rustc-link-lib=dylib=mlx");
+        println!("cargo:rustc-link-lib=framework=Accelerate");
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
         println!("cargo:mlx_lib={}", lib.display());
     }
