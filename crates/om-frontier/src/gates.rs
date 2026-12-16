@@ -1,0 +1,254 @@
+//! Gates: run through the harness's fail-closed process executor (C89 a),
+//! read a metric, compare with the baseline (C90 a, C91).
+//!
+//! Provenance: written in this repository for packet PH-3 against rules C88
+//! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here,
+//! recorded in ONE_MIND.md §8.4.8 PH-3 status:
+//! - a gate is a program and its arguments, never `bash -c` text; it runs in
+//!   the directory named, with only the environment the caller gives;
+//! - only `Exited(0)` can pass; a program that cannot be started is
+//!   `NotRun`, a metric gate whose output has no `<metric>=<number>` line is
+//!   `NoMetric`, both a fail (fail closed);
+//! - a gate runs `repeats` times every time it is read: it passes when every
+//!   run passes and the mean value is at least `min`; its value is the mean;
+//!   its noise is max − min of the values (0 for one run);
+//! - a holdout gate is left out of what the model is shown and out of the
+//!   completion test, and it decides merges like any other gate (C90 a: a
+//!   holdout failure vetoes a merge);
+//! - regression after a merge: a gate that passed in the reference and fails
+//!   now, or a metric that fell by more than the baseline's noise (strictly),
+//!   a missing value counting as minus infinity (C91).
+
+use crate::codec::{refuse, sha};
+use crate::types::{Gate, GateEnd, GateReading};
+use om_harness::{Executor, ProcessConfig, ProcessExecutor};
+use om_ir::harness::{Budget, Command, Ended};
+use om_ir::OmError;
+use std::path::Path;
+
+/// Most stdout bytes kept from one gate run.
+pub const GATE_OUTPUT_LIMIT: u64 = 1 << 20;
+
+/// Runs gates. The production runner is [`ProcessGates`]; a test may give
+/// another, and the log records what any runner returned.
+pub trait GateRunner {
+    fn run(&mut self, gate: &Gate, dir: &Path) -> Result<GateReading, OmError>;
+}
+
+/// Runs each gate as a process with a fixed environment.
+pub struct ProcessGates {
+    pub env: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+/// The value of the last stdout line `<metric>=<number>`, if any.
+pub fn metric_value(output: &[u8], metric: &[u8]) -> Option<f64> {
+    let mut found = None;
+    for line in output.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.len() > metric.len() && line.starts_with(metric) && line[metric.len()] == b'=' {
+            let v = std::str::from_utf8(&line[metric.len() + 1..])
+                .ok()
+                .and_then(|s| s.trim().parse::<f64>().ok());
+            if let Some(x) = v.filter(|x| x.is_finite()) {
+                found = Some(x);
+            }
+        }
+    }
+    found
+}
+
+fn one_run(env: &[(Vec<u8>, Vec<u8>)], gate: &Gate, dir: &Path) -> (GateEnd, Vec<u8>) {
+    let abs = match dir.canonicalize() {
+        Ok(p) => p,
+        Err(_) => return (GateEnd::NotRun, Vec::new()),
+    };
+    let exec = match ProcessExecutor::new(ProcessConfig {
+        working_dir: abs,
+        env: env.to_vec(),
+        max_output_bytes: GATE_OUTPUT_LIMIT,
+    }) {
+        Ok(e) => e,
+        Err(_) => return (GateEnd::NotRun, Vec::new()),
+    };
+    let cmd = Command {
+        program: gate.program.clone(),
+        args: gate.args.clone(),
+    };
+    let budget = Budget {
+        tool_calls: 1,
+        wall_millis: gate.timeout_millis,
+    };
+    match exec.execute(&cmd, &budget) {
+        Err(_) => (GateEnd::NotRun, Vec::new()),
+        Ok(x) => {
+            let end = match x.ended {
+                Ended::Exited(c) => GateEnd::Exited(c),
+                Ended::Signaled => GateEnd::Signaled,
+                Ended::TimedOut => GateEnd::TimedOut,
+                Ended::OutputLimit => GateEnd::OutputLimit,
+                Ended::ToolReturned | Ended::ToolFailed => GateEnd::NotRun,
+            };
+            (end, x.output)
+        }
+    }
+}
+
+impl GateRunner for ProcessGates {
+    fn run(&mut self, gate: &Gate, dir: &Path) -> Result<GateReading, OmError> {
+        let runs = gate.repeats.max(1);
+        let mut values = Vec::new();
+        let mut all_ok = true;
+        let mut last_end = GateEnd::NotRun;
+        let mut last_out = Vec::new();
+        for _ in 0..runs {
+            let (mut end, out) = one_run(&self.env, gate, dir);
+            if let (GateEnd::Exited(0), Some(m)) = (end, &gate.metric) {
+                match metric_value(&out, m) {
+                    Some(v) => values.push(v),
+                    None => end = GateEnd::NoMetric,
+                }
+            }
+            if end != GateEnd::Exited(0) {
+                all_ok = false;
+            }
+            last_end = end;
+            last_out = out;
+        }
+        Ok(reading_from(gate, all_ok, &values, last_end, &last_out))
+    }
+}
+
+/// A reading from the runs of one gate (public so a test runner can build
+/// readings by the same rule).
+pub fn reading_from(
+    gate: &Gate,
+    all_ok: bool,
+    values: &[f64],
+    end: GateEnd,
+    output: &[u8],
+) -> GateReading {
+    let (value, noise) = if gate.metric.is_some() && !values.is_empty() && all_ok {
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
+        (Some(mean), hi - lo)
+    } else {
+        (None, 0.0)
+    };
+    let passed = all_ok
+        && match (&gate.metric, gate.min) {
+            (None, _) => true,
+            (Some(_), None) => value.is_some(),
+            (Some(_), Some(m)) => value.is_some_and(|v| v >= m),
+        };
+    GateReading {
+        name: gate.name.clone(),
+        holdout: gate.holdout,
+        passed,
+        value,
+        noise,
+        output: sha(output),
+        ended: end,
+    }
+}
+
+/// Whether every visible gate passed (the completion test, C92).
+pub fn visible_pass(readings: &[GateReading]) -> bool {
+    readings.iter().filter(|r| !r.holdout).all(|r| r.passed)
+}
+
+/// The first regression of `now` against `reference`, holdouts included,
+/// with metric noise from `baseline` (C91). `None` when nothing regressed.
+pub fn regressed(
+    reference: &[GateReading],
+    now: &[GateReading],
+    baseline: &[GateReading],
+) -> Option<String> {
+    for r in reference {
+        let name = String::from_utf8_lossy(&r.name).to_string();
+        let Some(n) = now.iter().find(|x| x.name == r.name) else {
+            return Some(format!("gate {name} has no reading"));
+        };
+        if r.passed && !n.passed {
+            return Some(format!("gate {name} went from pass to fail"));
+        }
+        if let Some(old) = r.value {
+            let noise = baseline
+                .iter()
+                .find(|b| b.name == r.name)
+                .map(|b| b.noise)
+                .unwrap_or(0.0);
+            let new = n.value.unwrap_or(f64::NEG_INFINITY);
+            if old - new > noise {
+                return Some(format!(
+                    "gate {name} metric fell from {old} to {new}, noise {noise}"
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Checks of a gate list (C88): names valid and unique, at least one visible
+/// gate when `need_visible`, no program or argument naming a path in `scope`.
+pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Result<(), String> {
+    let mut seen: Vec<&[u8]> = Vec::new();
+    for g in gates {
+        if g.name.is_empty()
+            || g.name.len() > 64
+            || !g
+                .name
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+        {
+            return Err(format!(
+                "gate name `{}` is not 1..=64 bytes of [A-Za-z0-9_-]",
+                String::from_utf8_lossy(&g.name)
+            ));
+        }
+        if seen.contains(&g.name.as_slice()) {
+            return Err(format!(
+                "gate name `{}` appears twice",
+                String::from_utf8_lossy(&g.name)
+            ));
+        }
+        seen.push(&g.name);
+        if g.timeout_millis == 0 {
+            return Err(format!(
+                "gate `{}` has no time limit",
+                String::from_utf8_lossy(&g.name)
+            ));
+        }
+        if g.min.is_some() && g.metric.is_none() {
+            return Err(format!(
+                "gate `{}` has a min and no metric",
+                String::from_utf8_lossy(&g.name)
+            ));
+        }
+        for word in std::iter::once(&g.program).chain(g.args.iter()) {
+            let w = String::from_utf8_lossy(word);
+            let w = w.trim_start_matches("./");
+            if crate::tree::path_allowed(w, scope) {
+                return Err(format!(
+                    "gate `{}` runs `{w}`, which the builders may change",
+                    String::from_utf8_lossy(&g.name)
+                ));
+            }
+        }
+    }
+    if need_visible && !gates.iter().any(|g| !g.holdout) {
+        return Err("no gate is visible: at least one gate must not be a holdout".into());
+    }
+    Ok(())
+}
+
+/// Refuse a reading list whose names are not the gates' names in order.
+pub fn check_readings(gates: &[Gate], readings: &[GateReading]) -> Result<(), OmError> {
+    if gates.len() != readings.len() || gates.iter().zip(readings).any(|(g, r)| g.name != r.name) {
+        return Err(refuse(
+            "a gate runner returned readings that are not the gates",
+            "names",
+        ));
+    }
+    Ok(())
+}
