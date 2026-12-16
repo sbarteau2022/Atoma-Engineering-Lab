@@ -57,10 +57,21 @@ pub struct Answer {
 }
 
 /// A chained receipt. `prev` is 32 zero bytes for the first answer.
+///
+/// The digest binds every input of the answer, so a replay can check the
+/// answer against them: the kernel (degree, floor and leak as `f64` bits),
+/// the query phase (as `f64` bits), and `state`, the SHA-256 of the stored
+/// state words (z, s, weight sum, value sum, as raw Q32.31 words) the read
+/// was taken from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub prev: [u8; 32],
     pub index: u64,
+    pub degree: u32,
+    pub floor_bits: u64,
+    pub leak_bits: u64,
+    pub phase_bits: u64,
+    pub state: [u8; 32],
     pub read_tag: u8,
     pub hold_tag: u8,
     pub readout_raw: i64,
@@ -113,15 +124,21 @@ impl Sequence {
         let read = self.read(phase)?;
         let hold = Hold::of(read);
         let (read_tag, hold_tag, raw) = tags(read, hold);
-        let digest = chain(&self.prev, self.index, read_tag, hold_tag, raw);
-        let receipt = Receipt {
+        let mut receipt = Receipt {
             prev: self.prev,
             index: self.index,
+            degree: self.kernel.degree(),
+            floor_bits: self.kernel.floor().to_bits(),
+            leak_bits: self.kernel.leak().to_bits(),
+            phase_bits: phase.to_bits(),
+            state: state_digest(&self.state),
             read_tag,
             hold_tag,
             readout_raw: raw,
-            digest,
+            digest: [0; 32],
         };
+        let digest = chain(&receipt);
+        receipt.digest = digest;
         self.prev = digest;
         self.index += 1;
         Ok(Answer {
@@ -148,14 +165,34 @@ fn tags(read: Read, hold: Hold) -> (u8, u8, i64) {
     (read_tag, hold_tag, raw)
 }
 
-fn chain(prev: &[u8; 32], index: u64, read_tag: u8, hold_tag: u8, raw: i64) -> [u8; 32] {
+/// SHA-256 of the state words, in the order z, s, weight sum, value sum.
+pub fn state_digest(state: &RunningQ) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(prev);
-    hasher.update(index.to_le_bytes());
-    hasher.update([read_tag, hold_tag]);
-    hasher.update(raw.to_le_bytes());
-    let dig = hasher.finalize();
+    hasher.update((state.slots() as u64).to_le_bytes());
+    for word in state.z().iter().chain(state.s()) {
+        hasher.update(word.0.to_le_bytes());
+    }
+    hasher.update(state.weight_sum().0.to_le_bytes());
+    hasher.update(state.value_sum().0.to_le_bytes());
     let mut out = [0u8; 32];
-    out.copy_from_slice(&dig);
+    out.copy_from_slice(&hasher.finalize());
+    out
+}
+
+/// The digest of a receipt over every field but the digest itself.
+pub fn chain(r: &Receipt) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"om-torus-recall 2");
+    hasher.update(r.prev);
+    hasher.update(r.index.to_le_bytes());
+    hasher.update(r.degree.to_le_bytes());
+    hasher.update(r.floor_bits.to_le_bytes());
+    hasher.update(r.leak_bits.to_le_bytes());
+    hasher.update(r.phase_bits.to_le_bytes());
+    hasher.update(r.state);
+    hasher.update([r.read_tag, r.hold_tag]);
+    hasher.update(r.readout_raw.to_le_bytes());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&hasher.finalize());
     out
 }
