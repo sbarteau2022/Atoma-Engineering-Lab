@@ -93,6 +93,8 @@ def verdict(low, high):
 
 
 def common(a, b):
+    """Characters in common, one leading space aside: mlx-lm and oMLX drop it from a reply and we do not."""
+    a, b = a.removeprefix(" "), b.removeprefix(" ")
     n = 0
     while n < min(len(a), len(b)) and a[n] == b[n]:
         n += 1
@@ -140,7 +142,14 @@ def main(out):
             a, b = good.get((arm, 0, cell)), good.get(("mlxlm", 0, cell))
             if a and b:
                 print("%s %d bytes x%d %s: %s" % (*cell, arm, " ".join(
-                    "%d/%d" % (common(x["text"], y["text"]), len(y["text"])) for x, y in zip(a, b))))
+                    "%d/%d" % (common(x["text"], y["text"]), len(y["text"].removeprefix(" "))) for x, y in zip(a, b))))
+    print("== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most")
+    for arm in ARMS:
+        asked = [d for key, rs in good.items() if key[0] == arm for d in rs]
+        if asked:
+            print("%s: %d to %d pieces; first piece up to %d characters" % (
+                arm, min(d["chunks"] for d in asked), max(d["chunks"] for d in asked),
+                max(d["chunk_chars"][0] for d in asked)))
     if dry:
         print("dry run: no time was kept, so there is no figure and no verdict")
         return

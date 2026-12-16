@@ -22,7 +22,7 @@ with open(out + "/raw.jsonl", "w") as raw, open(out + "/therm.txt", "w") as ther
                     for n in (1, 2, 4):
                         for k in range(n):
                             d = {"label": "%s %d %d" % (tag, size, n), "arm": arm, "stream": k, "status": 200,
-                                 "done": True, "finish": "length", "chunks": 256, "text": "same", "sent_ns": 0,
+                                 "done": True, "finish": "length", "chunks": 256, "text": "same", "chunk_chars": [4], "sent_ns": 0,
                                  "usage": {"prompt_tokens": size // 4 + k, "completion_tokens": 256},
                                  "chunk_ns": [(first + step * i) * 10**6 for i in range(256)]}
                             here = arm == "ours" and r == 2 and q == "4bit" and size == 4000 and n == 2 and k == 1
@@ -65,6 +65,9 @@ make lost 'd = None if here else d'
 want "a missing stream stops the reader" lost "wanted each of 2 once"
 make swing 'if arm == "ours" and r < 2: d["chunk_ns"] = [t // 4 for t in d["chunk_ns"]]'
 want "rounds that disagree are parity" swing "8bit 4000 bytes x1 ours against mlxlm, decode tok/s: 0.500 [0.500, 2.000] PARITY"
+make pieces 'if arm == "omlx": d["chunks"], d["chunk_chars"], d["text"] = 34, [30], " same"'
+want "bundled tokens and a leading space are said" pieces "omlx: 34 to 34 pieces; first piece up to 30 characters" \
+    "8bit 4000 bytes x1 omlx: 4/4"
 make dry 'del d["chunk_ns"], d["sent_ns"]'
 want "a dry run makes no figure" dry "no figure and no verdict"
 if grep -q 'tok/s' "$W/got"; then echo "FAIL a dry run printed a rate"; BAD=1; fi

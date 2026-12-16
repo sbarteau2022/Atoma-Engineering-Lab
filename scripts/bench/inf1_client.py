@@ -75,6 +75,7 @@ def ask(port, data, head, gate, out):
                 if text:
                     out["times"].append(now)
                     out["text"] += text
+                    out["chunk_chars"].append(len(text))
                 if choice.get("finish_reason"):
                     out["finish"] = choice["finish_reason"]
         c.close()
@@ -89,7 +90,7 @@ def main(arm, port, model, source, size, streams, label, dry=None):
     with open(source, "rb") as f:
         source = f.read()
     which = [3] if streams == "warmup" else list(range(int(streams)))
-    outs = [{"label": label, "arm": arm, "stream": k, "times": [], "text": ""} for k in which]
+    outs = [{"label": label, "arm": arm, "stream": k, "times": [], "chunk_chars": [], "text": ""} for k in which]
     gate = threading.Barrier(len(which))
     head = headers(arm)
     threads = [threading.Thread(target=ask, args=(int(port), body(arm, model, prompt(source, int(size), k)), head,

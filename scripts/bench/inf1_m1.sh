@@ -28,11 +28,11 @@ git show 651cb11:ONE_MIND.md > "$W/prompts"
 
 state() {
     echo "=== $1 ==="; [ "$MODE" = dry ] || date -u +%Y-%m-%dT%H:%M:%SZ; sysctl vm.loadavg vm.swapusage; pmset -g batt; pmset -g therm
-    echo "busiest:"; ps -Aro pcpu=,rss=,comm= | awk 'NR <= 5'
+    echo "busiest:"; ps -Aro pcpu=,rss=,comm= | awk 'NR <= 5' | sed "s|$HOME|~|g"
 }
 apps() { ps -Axo comm= | grep -o '^/Applications/[^/]*\.app' | sort -u | tr '\n' ' '; }
 {
-    echo "mode=$MODE commit=$(git rev-parse HEAD)"; sw_vers; uname -a; sysctl hw.model hw.memsize
+    echo "mode=$MODE commit=$(git rev-parse HEAD)"; sw_vers; uname -srm; sysctl hw.model hw.memsize
     shasum -a 256 "$OURS" "$W/prompts" "$MODELS"/Qwen3.5-0.8B-{8,4}bit/model.safetensors
     "$BASE/mlx-lm/bin/python" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__)'
     echo "omlx $("$BASE/omlx/bin/omlx" --version)"
@@ -41,7 +41,7 @@ apps() { ps -Axo comm= | grep -o '^/Applications/[^/]*\.app' | sort -u | tr '\n'
 for k in ("version", "server", "model", "memory", "scheduler", "cache", "sampling"): print(k, json.dumps(d.get(k), sort_keys=True))' \
         "$HOME/.omlx/settings.json" | sed "s|$HOME|~|g"
     echo "mlx_lm.server options and defaults:"; "$BASE/mlx-lm/bin/mlx_lm.server" --help
-} > "$OUT/env.txt"
+} | sed "s|$HOME|~|g" > "$OUT/env.txt"
 
 start() { # arm width round -> PID, MODEL
     local m="$MODELS/Qwen3.5-0.8B-${2}bit" tag="r$3-${2}bit-$1" cmd
