@@ -21,12 +21,19 @@ ok   one repeated cell: is there twice
 ok   one unexpected cell: the verify passes are not the gate's
 ok   one missing logits file: the files on disk are not the gate's
 ok   a record cut short: refused:
+ok   one byte of the step after a full pass: M=4 FAIL  1:1 2:ok 3:ok 4:1
+ok   one byte of the step after a full pass: logits row 4 differs from solo's in 1 of 248320 values
+ok   a prompt fed in other pieces: dev-late was not fed as the server feeds it
 ok   run B differs in one word: M=16 FAIL  1:ok 2:ok 3:ok 4:1
 ok   run B differs in one word: run B differs from run A at
 ok   a served single step with another id: solo step 3's id differs as served
 ok   another checkpoint: weights_digest is 0000
 R-034 holds all 33 rows of each of the 8 cases at both checkpoints, runs A and B (16 files, as hashed)
 property 0 FAILS: 4bit-A dev-1 differs from R-034 run A at rows [5]
+R-034 holds all 33 rows of each of the 8 cases at both checkpoints, runs A and B (16 files, as hashed)
+property 0 FAILS: 4bit-A dev-1 differs from R-034 run A at rows [0]
+R-034 holds all 33 rows of each of the 8 cases at both checkpoints, runs A and B (16 files, as hashed)
+property 0 FAILS: 4bit-A dev-1 differs from R-034 run A at rows [32]
 R-034 holds all 33 rows of each of the 8 cases at both checkpoints, runs A and B (16 files, as hashed)
 ok   property 0 holds on equal files and fails on one changed byte
 test_verify_m_read.sh: ok

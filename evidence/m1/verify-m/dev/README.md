@@ -7,3 +7,10 @@ Development of U-1 on texts that are none of the gate's thirteen cases. Nothing 
 - `clean/`: `scripts/bench/verify_m_sitting.sh dev` on `cases-dev.txt`, both checkpoints, runs A and B: environment, records, the reader's output. The logits stayed on the M1.
 - `faults/`: the planted changes; `engine-faults.txt` is the output of `scripts/bench/tests/verify_m_engine_faults.sh`, `reader-faults.txt` that of `scripts/bench/tests/test_verify_m_read.sh`.
 - `engine-faults-first.txt`: the first run of that script, at 16b3db2. It expected MLX's own several-row product to fail at all four widths; it failed at 4, 8 and 16 and passed at 2. `mlx-rows-bits.txt` (`scripts/bench/tests/mlx_rows_bits.py`) says why: for 2 rows MLX runs its one-row kernel, and none of 139 matrices gives another bit; from 3 rows on they do. The script's expectation was corrected for that one width and the whole script run again: `engine-faults.txt`.
+
+`reader-faults.txt` is the rerun with the three faults the certifier added (review `u1-build-R15.txt`).
+`reader-mutants.txt` is `scripts/bench/tests/verify_m_reader_mutants.sh`: nine changes to the reader itself, each caught,
+with the checks that caught it. As first pushed (e8a3c56) that script handed the mutant's name and text to the test as
+its first arguments, so the test stopped on a missing directory and every mutant looked caught, as did no mutant at all.
+It now passes the three directories only, requires the unchanged reader to pass first, and counts a mutant as caught only
+when a check of the test says FAIL. The reader was not changed.
