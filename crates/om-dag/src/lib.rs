@@ -21,11 +21,11 @@
 //!   prefix stops at the first decode-written node even when later nodes are
 //!   found. A decode-written node becomes reusable once a request has
 //!   prefilled it ([`Dag::insert_prompt`]).
-//! - **One chunk plan.** [`chunk_ends`] cuts a prompt at every span start and
-//!   then every `chunk` ids inside a span. The cuts up to a span's end depend
-//!   on that span and those before it only, so the state stored at a node's
-//!   end is the state a fresh prefill of any prompt through that node writes.
-//!   Recurrent state is saved at span ends for that reason.
+//! - **One chunk plan.** [`chunk_ends`] cuts a prompt at every multiple of
+//!   `chunk` (the page edges) and at every span end. The cuts up to a span's
+//!   end depend on that span and those before it only, so the state stored
+//!   at a node's end, or at any page edge inside it, is the state a fresh
+//!   prefill of any prompt through that node writes.
 //! - **Eviction.** Leaf-first, under a token ceiling, by one of two policies
 //!   ([`Policy`]): `Lru` (arm H0 of PR-MEM-1) and `Value` (arm R1: the chance
 //!   that a node of this kind is reused, counted online, times the ids it
