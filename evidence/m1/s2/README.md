@@ -22,6 +22,12 @@ Make the files again (Apple silicon, MLX 0.32.5, the two checkpoints):
     export OM_MLX_ROOT=<site-packages>/mlx OM_MLX_MODEL_4BIT=<dir> OM_MLX_MODEL_8BIT=<dir> OM_S2_REPORT=<out dir>
     cargo test --release -p om-server --features mlx --test mlx_server -- --nocapture --test-threads=1
 
+The 8-bit files are from commit `58f02cb`, the 4-bit files from `d1c347e`; the two differ in tests and the document
+checker only, not in served code. The 4-bit run was first taken at `58f02cb` too, with the same replies (sha256
+`3c29631dc0575f1d...`) and 2,664 ms to the prompt's first token; its files are in the history at `da08439`. It was replaced because one token came in the same
+microsecond as that first token, the test counted it by the nanosecond clock and the raw file could not show it, so
+the report said 17 tokens where the file gives 16. The test now computes its report from the recorded microseconds.
+
 The token times are not a benchmark: no thermal gate, no repeats, no other server. The head-to-head is PR-INF-1.
 
 ## The fault that byte-equality against solo did not see
