@@ -1,0 +1,83 @@
+Provenance: written by the M1 session (reviewer, not the author) for PR 76; consumer: the engine thread's merge decision and the audit record.
+Review R15: PR 76, submit/om-dag-2a (author: engine thread; reviewer: M1 session)
+Date: 2026-12-16. Head reviewed: 3ad2f35.
+
+VERDICT: NOT CERTIFIED. B1 breaks the property this packet exists for. Nothing served is affected:
+om-server sets PrefixIndex::Pages at both places (mlx.rs, reference.rs), no setting reaches it, and the
+MLX path has prefix_cache off.
+
+BLOCKER
+B1. Pages written by decode, or under another chunk plan, are reused as if a fresh prefill wrote them.
+    Cause: the DAG records the writer of a SPAN; the page is found by the hash of its TOKENS.
+    register_full_blocks keeps the first page registered under a hash, whoever wrote it, and note_block
+    lists that hash for the node even when this request's own page was not the one kept (`ok` false).
+    Re-deriving the chain hash cannot see it: the tokens are the same, only the writer differs.
+    Reproduced with an oracle that records which step wrote each id of each page and compares every
+    reused id with the planned chunk a fresh prefill would use (evidence/review/om-dag-2a-probe.txt):
+    a. Third request (P1). 1: prompt of 14 ids, 7 generated. 2: prompt, reply, user turn (22 ids): reuses
+       12, rightly, and prefills the rest, but ids 12..20 stay registered to request 1's pages. 3: the
+       same 22 ids: reuses 20. Ids 14..20 come from request 1's decode steps, one id each, where a fresh
+       prefill uses steps 14..18 and 18..20.
+    b. The same on a recurrent model (P1R): the checkpoint read at 20 is also request 1's, reached
+       through single steps.
+    c. Same ids, other spans (P2). An untyped prompt, then the same 13 ids typed as three spans, twice:
+       the third request reuses 12 ids; ids 0..6 were written by one step 0..6 where its plan cuts at 3.
+    d. Page evicted, hash registered again by decode (P5). The node still lists the hash, the decode page
+       now answers to it, and the request reuses 20. So refusing to list a block when `ok` is false
+       closes a to c but not d.
+    Control (P0): a plain shared prefix reuses 12 and the oracle reports nothing.
+    The PR's test state_written_by_decode_is_never_reused... stops at request 2, one request too early.
+    Fix, the author's choice; what must hold: the cached page (and checkpoint) carries what wrote it, and
+    reuse checks that, not only the tokens. One way: under Dag, key pages and checkpoints by the chain
+    hash plus the cuts inside the block's whole prefix, register decode-written blocks under a separate
+    key or not at all, and list that key in the node. Recompute after preemption past the prompt is the
+    same case: its cuts are multiples of the chunk, not a later prompt's. The oracle should become a
+    permanent test, run on the small-pool workload as well.
+    §3.5.2 "DAG-2a" and the PR text say reuse is never of decode-written state. That is not true yet.
+
+NOTES
+N1. Waiting. A planned chunk larger than the budget left is skipped while anything decodes, because
+    decodes come first. Budget 6, chunk 6, one request decoding 30 ids: a 12-id prompt waited 29 steps
+    (P3), where Pages would trim and proceed. Not a deadlock, since it is taken once it is first. The served
+    figures (budget max_running x 64, chunk 64) avoid it. Open should refuse, or the text state, a Dag
+    configuration with token_budget < chunk + max_running - 1.
+N2. Record version. The config gained a byte at its end and 0x09 is new, but RECORD_VERSION stays 1, so a
+    log written before this change fails as a malformed record, not as an old version. The repository's
+    stored runs and verify-run are affected. Say so, or raise the version.
+N3. Policy digest. FcfsLazyLru::take now answers differently under Dag while its rules text still says
+    min(pending, chunk, budget) with trimming. The argument in the code (the core enforces it, Open
+    names the index) is sound for replay, but the digest's text is wrong for Dag. Add the sentence when
+    the golden pins are next renewed.
+N4. Tests missing for what survived below: M6, M7 and M13 are unbounded growth, M11 is the LRU signal
+    PR-MEM-1's H0 arm needs, M12 is the typed log's content, M14 is a fault stop under the regulator.
+N5. Adopt is still accepted under Dag when idle. Such a block has no recorded writer. No node lists it
+    until a request notes the same hash, and then it is B1 again.
+
+ASKED AND ANSWERED
+- Wrong-prompt state: no. Node identity and the chain re-check both cover the whole prefix and the salt.
+- Planned cuts under pressure and after preemption: yes, each chunk is whole; the core refuses any other.
+- Re-check covers every reused block: yes, all of them, from block 0.
+- Typed log replays: yes; spans and index are in the log and reading is strict. But see M12.
+- Golden pin: justified. One byte was added to the config encoding, the decision head is unchanged.
+- Anything that can turn Dag on in om-server: nothing found.
+
+PLANTED FAULTS (mine; `cargo test --offline -p om-sched`, M14 with -p om-drive): 15, caught 8
+    caught    M1 reuse may cover the whole prompt       M2 block at a span's end listed under the next span
+    caught    M3 recompute cuts counted from `computed` M4 checkpoint not required
+    caught    M5 listed page not checked as cached      M8 path ignores the salt
+    caught    M10 recurrent plan uses prefill_chunk     M15 DAG ceiling of one page
+    SURVIVED  M6 a finished request's block lists are never dropped
+    SURVIVED  M7 DAG not bounded by the pool
+    SURVIVED  M9 admission sizes the first chunk by the old rule (pages reserved, not what is computed)
+    SURVIVED  M11 reuse not recorded in the DAG
+    SURVIVED  M12 every span logged as the first kind
+    SURVIVED  M13 a cancelled waiting request keeps its path
+    SURVIVED  M14 the regulator ignores the planned cut
+    M14 needs a Dag configuration in om-drive's tests, which have none. The tree was restored after each.
+
+COMMANDS at 3ad2f35, on the M1
+    cargo fmt --all -- --check                                              ok
+    cargo clippy --offline --workspace --all-targets -- -D warnings         ok
+    cargo test --offline -p om-sched -p om-drive -p om-server -p om-dag     315 passed, 0 failed
+    om-freeze verify; check holes, boundary, doc, claims, prov syn, intake parity    exit 0
+    Nothing was timed and no model was run.
