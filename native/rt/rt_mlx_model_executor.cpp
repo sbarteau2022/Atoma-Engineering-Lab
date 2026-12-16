@@ -42,6 +42,7 @@
 #include "rt_cpu_head.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
+#include "rt_scale_table.h"
 
 #include <mlx/mlx.h>
 #include <mlx/primitives.h>
@@ -315,6 +316,7 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
     if (st.profile > 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
     if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_OVERLAP &&
+        st.test_arm != RT_MLX_ARM_SCALE_TABLE && st.test_arm != RT_MLX_ARM_SCALE_PORT &&
         !(st.test_arm > RT_MLX_ARM_CPU_HEAD && st.test_arm < RT_MLX_ARM_CPU_HEAD + 100))
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.test_arm is not a known value").kv("got", st.test_arm));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
@@ -367,6 +369,7 @@ public:
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
         profile_ = st.profile != 0;
         overlap_ = st.test_arm == RT_MLX_ARM_OVERLAP;
+        if (st.test_arm == RT_MLX_ARM_SCALE_TABLE || st.test_arm == RT_MLX_ARM_SCALE_PORT) scale_arm_ = st.test_arm;
         cpu_head_percent_ = st.test_arm > RT_MLX_ARM_CPU_HEAD ? st.test_arm - RT_MLX_ARM_CPU_HEAD : 0;
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
         if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
@@ -410,6 +413,7 @@ public:
         check_tensors();
         refuse_unread_tensors();
         resolve_weights();
+        if (scale_arm_ != RT_MLX_ARM_NONE) condense();
         t_.clear();
         read_.clear();
         // A stream that is not tied to this thread: the engine constructs here and runs execute() on its one
@@ -453,6 +457,7 @@ private:
     struct QLinear {
         mx::array weight, scales, biases;
         int group, bits;
+        std::optional<mx::array> packed = std::nullopt;  // SCALE_TABLE: 22 bits a group, see rt_scale_table.h
     };
 
     struct LayerWeights {
@@ -733,8 +738,47 @@ private:
         });
     }
 
+    // Every quantized matrix of the forward, for the condense test. The plain scales and biases stay loaded: the
+    // embedding row and multi-token steps read them, so this arm saves bus bytes in decode and no memory.
+    void condense() {
+        std::vector<QLinear*> all{&w_->embed_tokens};
+        if (w_->lm_head) all.push_back(&*w_->lm_head);
+        for (LayerWeights& l : w_->layers)
+            for (std::optional<QLinear>* q :
+                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
+                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
+                if (*q) all.push_back(&**q);
+        for (const QLinear* q : all) {
+            if (!rt_scale_table_takes(q->scales, q->group, q->bits))
+                fail(RT_UNSUPPORTED, Diag("mlx executor: the condense arm has no kernel for a matrix of this shape")
+                                         .kv("rows", q->weight.shape(0)).kv("groups", q->scales.shape(1))
+                                         .kv("group", q->group).kv("bits", q->bits));
+            if (scale_arm_ == RT_MLX_ARM_SCALE_TABLE && !table_.add(q->scales, q->biases))
+                fail(RT_UNSUPPORTED, Diag("mlx executor: the condense arm's 11-bit index cannot name every value")
+                                         .kv("scales", uint64_t(table_.scale_count()))
+                                         .kv("biases", uint64_t(table_.bias_count())));
+        }
+        if (scale_arm_ != RT_MLX_ARM_SCALE_TABLE) return;
+        table_.finish();
+        std::vector<mx::array> made{*table_.scale_values, *table_.bias_values};
+        for (QLinear* q : all) {
+            q->packed.emplace(table_.pack(q->scales, q->biases));
+            made.push_back(*q->packed);
+        }
+        mx::eval(made);
+    }
+
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     mx::array linear(const mx::array& x, const QLinear& q) const {
+        // K-10's condense test: single-token steps only; a longer step is MLX's.
+        if (scale_arm_ != RT_MLX_ARM_NONE && x.size() == size_t(x.shape(-1))) {
+            auto y = rt_scale_table_qmv(x, q.weight, q.packed ? *table_.scale_values : q.scales,
+                                        q.packed ? *table_.bias_values : q.biases, q.packed, q.weight.shape(0), q.bits,
+                                        *s_);
+            mx::Shape shape = x.shape();
+            shape.back() = q.weight.shape(0);
+            return shape == y.shape() ? y : mx::reshape(y, shape, *s_);
+        }
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
     }
 
@@ -1483,6 +1527,8 @@ private:
     bool profile_ = false;
     bool overlap_ = false;           // packet K-11 arm (a)
     mutable std::optional<Ahead> ahead_;
+    uint32_t scale_arm_ = RT_MLX_ARM_NONE;  // packet K-10's condense test
+    ScaleTable table_;
     uint32_t cpu_head_percent_ = 0;  // packet K-11 arm (b)
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction

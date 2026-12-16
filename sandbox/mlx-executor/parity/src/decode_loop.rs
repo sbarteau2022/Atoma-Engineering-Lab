@@ -8,7 +8,10 @@
 //!        <pages out file|-> <ignored prefix ...>
 //! `,content-check` after the attention read turns the engine's content check
 //! on (packet SV-7b). `,token-only` asks for no logits; `,overlap` and
-//! `,cpu-head=<percent>` are packet K-11's arms and ask for none either.
+//! `,cpu-head=<percent>` are packet K-11's arms, `,scale-table` and
+//! `,scale-port` packet K-10's; they ask for none either.
+//! `,logits-fnv` asks for the logits under any arm and prints a hash of their
+//! bits after each step: a check of exactness, not a timing.
 //!
 //! stdout: `ready`, then `step <j> <start ns> <end ns> <token>` (the clock is
 //! CLOCK_UPTIME_RAW, the one the bus meter stamps with), then `done`. With an
@@ -57,11 +60,15 @@ pub fn main(args: &[String]) -> ! {
     let mut words = args[5].split(',');
     let attn = words.next().unwrap_or_default();
     let (mut content_check, mut token_only, mut test_arm) = (false, false, TestArm::Off);
+    let mut logits_fnv = false;
     for word in words {
         match (word, word.strip_prefix("cpu-head=")) {
             ("content-check", _) => content_check = true,
             ("token-only", _) => token_only = true,
+            ("logits-fnv", _) => logits_fnv = true,
             ("overlap", _) => (token_only, test_arm) = (true, TestArm::Overlap),
+            ("scale-table", _) => (token_only, test_arm) = (true, TestArm::ScaleTable),
+            ("scale-port", _) => (token_only, test_arm) = (true, TestArm::ScalePort),
             (_, Some(p)) => {
                 let p = p
                     .parse()
@@ -122,12 +129,22 @@ pub fn main(args: &[String]) -> ! {
     for j in 0..new {
         let t0 = now_ns();
         let fed = token;
-        token = if token_only {
+        let mut fnv = 0xcbf2_9ce4_8422_2325_u64;
+        token = if token_only && !logits_fnv {
             run.step_token(&mut seq, fed).unwrap_or_else(|e| stop(&e))
         } else {
-            run.step(&mut seq, &[fed]).unwrap_or_else(|e| stop(&e)).1
+            let (logits, token) = run.step(&mut seq, &[fed]).unwrap_or_else(|e| stop(&e));
+            if logits_fnv {
+                for v in &logits {
+                    fnv = (fnv ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            token
         };
         lines.push_str(&format!("step {j} {t0} {} {token}\n", now_ns()));
+        if logits_fnv {
+            lines.push_str(&format!("logits {j} {fnv:016x}\n"));
+        }
     }
     print!("{lines}");
     if args[6] != "-" {

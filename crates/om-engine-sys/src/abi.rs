@@ -84,6 +84,8 @@ pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
 pub const RT_MLX_ARM_OVERLAP: u32 = 1;
+pub const RT_MLX_ARM_SCALE_TABLE: u32 = 2;
+pub const RT_MLX_ARM_SCALE_PORT: u32 = 3;
 pub const RT_MLX_ARM_CPU_HEAD: u32 = 256;
 
 /// Per-layer geometry; the rules are written above the struct in `rt_abi.h`.
