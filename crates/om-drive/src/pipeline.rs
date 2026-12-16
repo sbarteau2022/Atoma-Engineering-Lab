@@ -31,7 +31,7 @@ use om_ir::model::{
     RotaryPairs,
 };
 use om_ir::regulator::{Mode, PlanAction, ProposerKey, SeqId, SkipReason, MAX_DRAFTS};
-use om_ir::substrate::{Accelerator, Substrate};
+use om_ir::substrate::{Accelerator, Backend, Substrate};
 use om_ir::HoleId;
 use om_ir::OmError;
 use om_regulator::operator::pooled_key;
@@ -268,16 +268,20 @@ impl Pipeline {
         engine: Engine,
         identity: Identity,
         reg: RegSide,
+        backend: Backend,
     ) -> Result<Pipeline, OmError> {
         let env = ForwardEnv::shipped()?;
-        Pipeline::open_with(cfg, engine, identity, reg, &env)
+        Pipeline::open_with(cfg, engine, identity, reg, backend, &env)
     }
 
+    /// `backend` is the executor `engine` was built with; an acting
+    /// regulator is held to its lossless sets.
     pub fn open_with(
         cfg: &DriveConfig,
         engine: Engine,
         identity: Identity,
         reg: RegSide,
+        backend: Backend,
         env: &ForwardEnv,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
@@ -304,6 +308,7 @@ impl Pipeline {
             reg,
             know: Knowledge::new(),
             fault: None,
+            backend,
         }));
         let policy = RegulatedPolicy::new(Rc::clone(&shared), mode);
         let (core, applied) =
@@ -506,8 +511,19 @@ impl Pipeline {
                     EnumOutcome::Refused { hole, cause } => refused_enumeration(hole, cause),
                     EnumOutcome::Offered { actions } => {
                         let mut shared = self.shared.borrow_mut();
-                        let crate::policy::Shared { reg, know, .. } = &mut *shared;
-                        speculation_choice(mode, reg, know, seq_id, context, page_tokens, &actions)?
+                        let crate::policy::Shared {
+                            reg, know, backend, ..
+                        } = &mut *shared;
+                        speculation_choice(
+                            mode,
+                            *backend,
+                            reg,
+                            know,
+                            seq_id,
+                            context,
+                            page_tokens,
+                            &actions,
+                        )?
                     }
                 }
             };
@@ -587,8 +603,9 @@ impl Pipeline {
     /// is recorded yet. An `Err` is a broken engine contract.
     pub fn execute(&mut self, plan: &StepPlan) -> Result<Executed, OmError> {
         self.alive()?;
-        // Acting with two or more lossless options refuses here, before the
-        // engine runs. The records themselves are written in `conclude`.
+        // Acting on a set with an option outside the lossless sets refuses
+        // here, before the engine runs. The records themselves are written
+        // in `conclude`.
         self.prepare_forward(plan)?;
         let eplan = match map::engine_plan(plan) {
             Ok(p) => p,
