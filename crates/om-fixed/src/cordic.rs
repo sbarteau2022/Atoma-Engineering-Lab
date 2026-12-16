@@ -24,7 +24,7 @@ pub const HYP_GAIN_60: i128 = 1_392_149_336_173_756_979;
 pub const LN2_60: i128 = 799_144_290_325_165_979;
 const ONE_60: i128 = 1i128 << 60;
 /// Source `cordic_tables.rs` `CIRCULAR_GAIN`, the circular CORDIC scale.
-const CIRCULAR_GAIN: i128 = 700_114_967_507_363_238;
+pub const CIRCULAR_GAIN: i128 = 700_114_967_507_363_238;
 
 pub const ATANH: [i64; 48] = [
     0,
@@ -78,7 +78,7 @@ pub const ATANH: [i64; 48] = [
 ];
 
 /// Source `cordic_tables.rs` `ATAN_PI`: `atan(2^-i) / π` in the 60-bit scale.
-const ATAN_PI: [i64; 48] = [
+pub const ATAN_PI: [i64; 48] = [
     288230376151711744,
     170152326516859148,
     89903816322610129,
