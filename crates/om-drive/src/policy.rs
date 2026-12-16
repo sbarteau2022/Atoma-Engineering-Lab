@@ -837,6 +837,7 @@ impl Policy for RegulatedPolicy {
                 || view.phase != om_sched::policy::Phase::Prefill
                 || view.recurrent
                 || view.align
+                || view.cut.is_some()
             {
                 return Ok(default);
             }

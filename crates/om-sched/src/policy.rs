@@ -147,6 +147,11 @@ pub struct SeqView {
     pub budget_left: u64,
     /// This is the first sequence of the step.
     pub first: bool,
+    /// Under the typed-DAG prefix index (packet DAG-2), a prefill runs whole
+    /// planned chunks: the only query the core accepts is this one (the ids
+    /// up to the next cut of the request's chunk plan), or a skip. The core
+    /// skips it, as over budget, when it does not fit. `None` otherwise.
+    pub cut: Option<u32>,
 }
 
 /// The batching answer for one sequence.
@@ -285,6 +290,16 @@ impl Policy for FcfsLazyLru {
         if view.phase == Phase::Decode {
             return Take::Query(1);
         }
+        if let Some(c) = view.cut {
+            // A planned chunk is not trimmed by the budget: the state at a
+            // cut must not depend on load (§3.5.2, finding b of the DAG-1
+            // review). The core skips a chunk that does not fit what is left
+            // (recorded as over budget); the first of a step always fits.
+            // The rule is the core's (it refuses any other answer, and the
+            // Open record names the index), so DEFAULT_RULES and the policy
+            // digest are unchanged.
+            return Take::Query(c);
+        }
         let avail = if view.first {
             view.budget_left.max(1)
         } else {
@@ -343,6 +358,7 @@ mod tests {
             align: false,
             budget_left,
             first,
+            cut: None,
         }
     }
 

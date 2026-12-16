@@ -1,0 +1,343 @@
+//! The typed-DAG prefix index of the scheduling core (packet DAG-2, version
+//! a; ONE_MIND.md §3.5.2 and §8.4.13).
+//!
+//! Under `PrefixIndex::Dag` a request carries the typed spans that tile its
+//! prompt. The core computes the request's path (one identity per span) and
+//! its chunk plan once, at submit. Then:
+//! - **Lookup** walks the path through the DAG (one map probe per span, no
+//!   id read), gathers the cached blocks that end inside the reusable spans,
+//!   and reuses up to the deepest point that is a cut of the request's chunk
+//!   plan, a page edge, at most the prompt length less one, with every block
+//!   before it cached and, for a recurrent model, a checkpoint at it.
+//! - **Prefill** runs whole planned chunks (`SeqView::cut`): the state at a
+//!   cut is then the state a fresh prefill writes whatever the load.
+//! - **Insert** happens as prefill passes a span's end. Only prompt spans are
+//!   inserted, so every node is prefill-written; replies and their template
+//!   span wait for version b (§3.5.2 item a).
+//!
+//! The DAG holds names, not pages: a block a node lists may have been evicted
+//! since, and lookup checks every block it uses. The DAG is bounded by the
+//! ids the page pool can hold and evicted least recently used first (arm H0).
+//!
+//! Provenance: written in this repository for packet DAG-2. No source file.
+
+use crate::pages::BlockHash;
+use om_dag::{chunk_ends, path_of, Dag, PathSpan, Policy};
+use om_ir::text::{Span, SpanId, SpanKind, TokenId};
+use om_ir::OmError;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What the index keeps for one live request.
+struct ReqPath {
+    spans: Vec<Span>,
+    path: Vec<PathSpan>,
+    /// The chunk plan over the original prompt (ends `orig_len`).
+    cuts: Vec<u32>,
+    orig_len: u32,
+    /// Leading spans already inserted into the DAG.
+    inserted: usize,
+}
+
+pub(super) struct TypedIndex {
+    dag: Dag,
+    chunk: u32,
+    page_tokens: u32,
+    ceiling_ids: u64,
+    reqs: BTreeMap<u64, ReqPath>,
+    /// For each node, the cached blocks that end inside it, by block index.
+    node_blocks: BTreeMap<SpanId, BTreeMap<u32, BlockHash>>,
+}
+
+/// One reuse the lookup found.
+pub(super) struct TypedHit {
+    /// Block hashes of the reused prefix, in order, `ids / page_tokens` long.
+    pub hashes: Vec<BlockHash>,
+}
+
+impl TypedIndex {
+    pub(super) fn new(chunk: u32, page_tokens: u32, ceiling_ids: u64) -> Result<Self, OmError> {
+        Ok(TypedIndex {
+            dag: Dag::new(chunk)?,
+            chunk,
+            page_tokens,
+            ceiling_ids,
+            reqs: BTreeMap::new(),
+            node_blocks: BTreeMap::new(),
+        })
+    }
+
+    /// The single untyped span (`SpanKind::Span`) an untyped prompt is read as.
+    pub(super) fn raw_span(len: usize) -> Vec<Span> {
+        vec![Span {
+            kind: SpanKind::Span,
+            start: 0,
+            end: len as u32,
+        }]
+    }
+
+    /// Whether `spans` tile a prompt of `len` ids. Checked before any change.
+    pub(super) fn tiles(spans: &[Span], len: usize) -> bool {
+        om_ir::text::check_tiling(spans, len).is_ok()
+    }
+
+    /// Records a request's path and chunk plan. The spans tile the prompt.
+    pub(super) fn add(
+        &mut self,
+        id: u64,
+        spans: Vec<Span>,
+        prompt: &[TokenId],
+        salt: &[u8],
+    ) -> Result<(), OmError> {
+        let path = path_of(&spans, prompt, salt)?;
+        let cuts = chunk_ends(&spans, prompt.len(), self.chunk)?;
+        self.reqs.insert(
+            id,
+            ReqPath {
+                spans,
+                path,
+                cuts,
+                orig_len: prompt.len() as u32,
+                inserted: 0,
+            },
+        );
+        Ok(())
+    }
+
+    /// Drops a finished request, and the block lists of its nodes that are
+    /// neither in the DAG nor on another live request's path.
+    pub(super) fn remove(&mut self, id: u64) {
+        let Some(r) = self.reqs.remove(&id) else {
+            return;
+        };
+        let live: BTreeSet<SpanId> = self
+            .reqs
+            .values()
+            .flat_map(|o| o.path.iter().map(|p| p.id))
+            .collect();
+        for p in &r.path {
+            if self.dag.get(&p.id).is_none() && !live.contains(&p.id) {
+                self.node_blocks.remove(&p.id);
+            }
+        }
+    }
+
+    /// The end of the planned chunk that starts at `computed`, for a request
+    /// whose tokens are `total` long. Past the original prompt (a preempted
+    /// request recomputing what it generated) the plan is every multiple of
+    /// the chunk length.
+    pub(super) fn next_cut(&self, id: u64, computed: u32, total: u32) -> Option<u32> {
+        let r = self.reqs.get(&id)?;
+        let end = if computed < r.orig_len {
+            *r.cuts.iter().find(|&&c| c > computed)?
+        } else {
+            (computed / self.chunk + 1).saturating_mul(self.chunk)
+        };
+        Some(end.min(total))
+    }
+
+    /// The deepest reusable prefix for request `id` whose tokens are `total`
+    /// long. `cached` says whether a block is cached now; `checkpoint`
+    /// whether a recurrent checkpoint is stored at the end of a block (always
+    /// true for a model with no recurrent layer).
+    pub(super) fn lookup(
+        &self,
+        id: u64,
+        total: u32,
+        cached: impl Fn(&BlockHash) -> bool,
+        checkpoint: impl Fn(&BlockHash) -> bool,
+    ) -> Result<TypedHit, OmError> {
+        let none = TypedHit { hashes: Vec::new() };
+        let Some(r) = self.reqs.get(&id) else {
+            return Ok(none);
+        };
+        let hit = self.dag.lookup(&r.path)?;
+        // The blocks that end inside the reusable spans, contiguous from 0.
+        let mut blocks: Vec<BlockHash> = Vec::new();
+        'walk: for p in &r.path[..hit.reusable] {
+            if let Some(list) = self.node_blocks.get(&p.id) {
+                for (&b, h) in list {
+                    if b as usize != blocks.len() || !cached(h) {
+                        break 'walk;
+                    }
+                    blocks.push(*h);
+                }
+            }
+        }
+        let pt = self.page_tokens;
+        let limit = hit.reusable_ids.min(total.saturating_sub(1));
+        for &c in r.cuts.iter().rev() {
+            if c > limit || c == 0 || !c.is_multiple_of(pt) {
+                continue;
+            }
+            let n = (c / pt) as usize;
+            if n <= blocks.len() && checkpoint(&blocks[n - 1]) {
+                blocks.truncate(n);
+                return Ok(TypedHit { hashes: blocks });
+            }
+        }
+        Ok(none)
+    }
+
+    /// Counts the spans a request reused (those ending at or before `ids`).
+    pub(super) fn record_reuse(&mut self, id: u64, ids: u32) -> Result<(), OmError> {
+        let Some(r) = self.reqs.get(&id) else {
+            return Ok(());
+        };
+        let count = r.path.iter().take_while(|p| p.end <= ids).count();
+        if count > 0 {
+            self.dag.record_reuse(&r.path, count)?;
+        }
+        Ok(())
+    }
+
+    /// Notes that block `b` of request `id` (ids `b*pt .. (b+1)*pt`) is
+    /// cached under `hash`, under the span it ends in. A block that ends past
+    /// the original prompt ends in no span (the path ends at `orig_len`), so
+    /// only prefill-written blocks are ever listed.
+    pub(super) fn note_block(&mut self, id: u64, b: u32, hash: BlockHash) {
+        let Some(r) = self.reqs.get(&id) else {
+            return;
+        };
+        let end = (b + 1) * self.page_tokens;
+        if let Some(p) = r.path.iter().find(|p| p.end >= end) {
+            self.node_blocks
+                .entry(p.id)
+                .or_default()
+                .entry(b)
+                .or_insert(hash);
+        }
+    }
+
+    /// Inserts every span of request `id` that prefill has now passed
+    /// (`computed` ids of `tokens`), then evicts nodes above the ceiling.
+    pub(super) fn progress(
+        &mut self,
+        id: u64,
+        computed: u32,
+        tokens: &[TokenId],
+        salt: &[u8],
+    ) -> Result<(), OmError> {
+        let Some(r) = self.reqs.get(&id) else {
+            return Ok(());
+        };
+        let done = r
+            .spans
+            .iter()
+            .take_while(|s| s.end <= computed.min(r.orig_len))
+            .count();
+        if done <= r.inserted {
+            return Ok(());
+        }
+        let spans = r.spans[..done].to_vec();
+        let end = spans[done - 1].end as usize;
+        self.dag.insert_prompt(&spans, &tokens[..end], salt)?;
+        if let Some(r) = self.reqs.get_mut(&id) {
+            r.inserted = done;
+        }
+        let gone = self.dag.evict(Policy::Lru, self.ceiling_ids)?;
+        if !gone.is_empty() {
+            // A node on a live path keeps its block list: progress may insert
+            // it again, and a lost list would leave a gap no lookup passes.
+            let live: BTreeSet<SpanId> = self
+                .reqs
+                .values()
+                .flat_map(|o| o.path.iter().map(|p| p.id))
+                .collect();
+            for g in gone {
+                if !live.contains(&g) {
+                    self.node_blocks.remove(&g);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The block lists, for tests that plant a fault in them.
+    #[cfg(test)]
+    pub(super) fn blocks_mut(&mut self) -> &mut BTreeMap<SpanId, BTreeMap<u32, BlockHash>> {
+        &mut self.node_blocks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of the index alone: states the core's tests cannot reach
+    //! without a fault, and the eviction window between two requests.
+    use super::*;
+    use crate::pages::BlockManager;
+
+    fn sp(kind: SpanKind, start: u32, end: u32) -> Span {
+        Span { kind, start, end }
+    }
+
+    /// System 0..4, document 4..12, and a user turn after it when `user`.
+    fn prompt(first: u32, user: bool) -> (Vec<TokenId>, Vec<Span>) {
+        let mut ids: Vec<TokenId> = (first..first + 12).collect();
+        let mut spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 12)];
+        if user {
+            ids.push(99);
+            spans.push(sp(SpanKind::UserTurn, 12, 13));
+        }
+        (ids, spans)
+    }
+
+    /// Notes the chain hashes of the first `n` blocks of `ids` for `id`.
+    fn note(t: &mut TypedIndex, id: u64, ids: &[TokenId], n: u32) -> Vec<BlockHash> {
+        let mut out: Vec<BlockHash> = Vec::new();
+        for b in 0..n {
+            let blk = &ids[(b * 4) as usize..((b + 1) * 4) as usize];
+            let h = BlockManager::chain_hash(out.last(), blk, b"s");
+            t.note_block(id, b, h);
+            out.push(h);
+        }
+        out
+    }
+
+    fn hit(t: &TypedIndex, id: u64, total: u32) -> usize {
+        t.lookup(id, total, |_| true, |_| true)
+            .unwrap()
+            .hashes
+            .len()
+    }
+
+    #[test]
+    fn a_gap_in_a_block_list_stops_the_reuse_before_it() {
+        // Chunk 4 = page: every page edge is a cut.
+        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let (a, a_spans) = prompt(1, false);
+        t.add(1, a_spans, &a, b"s").unwrap();
+        note(&mut t, 1, &a, 3);
+        t.progress(1, 12, &a, b"s").unwrap();
+        let (b, b_spans) = prompt(1, true);
+        t.add(2, b_spans, &b, b"s").unwrap();
+        assert_eq!(hit(&t, 2, 13), 3);
+        for list in t.blocks_mut().values_mut() {
+            list.remove(&1);
+        }
+        assert_eq!(hit(&t, 2, 13), 1, "block 1 is missing: only block 0");
+    }
+
+    #[test]
+    fn a_node_evicted_while_a_live_request_holds_it_keeps_its_blocks() {
+        // Ceiling 12 ids: one prompt's two nodes fit, two prompts' do not.
+        let mut t = TypedIndex::new(6, 4, 12).unwrap();
+        let (a, a_spans) = prompt(1, false);
+        t.add(1, a_spans.clone(), &a, b"s").unwrap();
+        note(&mut t, 1, &a, 3);
+        t.progress(1, 12, &a, b"s").unwrap();
+        // Request 2 holds the same path, not yet inserted by it.
+        t.add(2, a_spans.clone(), &a, b"s").unwrap();
+        t.remove(1);
+        // Another prompt evicts request 1's nodes, which request 2 holds.
+        let (c, c_spans) = prompt(50, false);
+        t.add(3, c_spans, &c, b"s").unwrap();
+        note(&mut t, 3, &c, 3);
+        t.progress(3, 12, &c, b"s").unwrap();
+        assert_eq!(hit(&t, 2, 12), 0, "the nodes are gone");
+        // Request 2 passes its spans: they are inserted again.
+        t.progress(2, 12, &a, b"s").unwrap();
+        let (d, d_spans) = prompt(1, true);
+        t.add(4, d_spans, &d, b"s").unwrap();
+        assert_eq!(hit(&t, 4, 13), 3, "the blocks request 2 computed are found");
+    }
+}

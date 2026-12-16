@@ -362,6 +362,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
                 prefix_cache: true,
                 max_waiting: 64,
                 persist: false,
+                prefix_index: om_sched::PrefixIndex::Pages,
                 checkpoint_stride: None,
             },
             regulator: om_drive::regulator_policy(

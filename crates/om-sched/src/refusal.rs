@@ -52,6 +52,8 @@ pub enum InvariantSite {
     /// first number is the input's code, the second the output's (see
     /// `machine::Session`).
     UnexpectedOutput = 12,
+    /// The typed DAG refused a path the core built itself.
+    Dag = 13,
 }
 
 impl InvariantSite {
@@ -75,6 +77,7 @@ impl InvariantSite {
             10 => InvariantSite::CachedSnapshot,
             11 => InvariantSite::LogChain,
             12 => InvariantSite::UnexpectedOutput,
+            13 => InvariantSite::Dag,
             _ => return None,
         })
     }
@@ -93,6 +96,7 @@ impl InvariantSite {
             Some(InvariantSite::CachedSnapshot) => "cached-snapshot",
             Some(InvariantSite::LogChain) => "log-chain",
             Some(InvariantSite::UnexpectedOutput) => "unexpected-output",
+            Some(InvariantSite::Dag) => "dag",
             None => "unknown",
         }
     }
@@ -185,6 +189,9 @@ kinds! {
     PolicyAnswer = 38, "sched.policy", "a policy answered outside the options it was given", ["point", "answer", "options"];
     ZeroId = 40, "sched.submit", "request id 0 is reserved", ["", "", ""];
     AlreadyOpen = 39, "sched.open", "the scheduler is already open", ["", "", ""];
+    ConfigPrefixIndex = 43, "sched.open", "the typed-DAG prefix index needs the prefix cache on and persistence off", ["prefix_cache", "persist", ""];
+    SpansNotTiled = 44, "sched.submit", "the spans do not tile the prompt in order", ["spans", "prompt_len", ""];
+    TypedNeedsDag = 45, "sched.submit", "a typed submit needs the typed-DAG prefix index", ["", "", ""];
 }
 
 /// One refusal: what, for which request, and three numbers.

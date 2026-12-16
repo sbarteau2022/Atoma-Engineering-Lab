@@ -36,10 +36,12 @@
 //!          | 0x06 step_result                 StepResult
 //!          | 0x07 plan_id:u64 status:i32      StepFailed
 //!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
+//!          | 0x09 request spans                 SubmitTyped
+//! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
 //! deadline = 0x01 | 0x02 tick:u64
-//! config   = page_tokens vocab.. (see `encode_config`)
+//! config   = page_tokens vocab.. prefix_index:u8 (see `put_config`)
 //! ```
 //!
 //! `bool` is `0x01` false, `0x02` true; an optional digest is `0x01` or `0x02`
@@ -62,10 +64,11 @@ use crate::determinism::Mode;
 use crate::policy::Placement;
 use crate::refusal::{Refusal, RefusalKind};
 use crate::types::{
-    FinishReason, Request, RequestSampling, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS,
-    MAX_SALT_BYTES, MAX_STOP_TOKENS,
+    FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig, MAX_POOL_ENTRIES,
+    MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
 use om_ir::harness::Digest32;
+use om_ir::text::{Span, SpanKind};
 use om_ir::OmError;
 
 /// First bytes of an input body.
@@ -225,6 +228,9 @@ pub enum InputEvent {
         salt: Vec<u8>,
         with_snapshot: bool,
     },
+    /// A request arrives with the typed spans that tile its prompt (packet
+    /// DAG-2). Only under `PrefixIndex::Dag`.
+    SubmitTyped { request: Request, spans: Vec<Span> },
 }
 
 /// One thing the core decided because of an input.
@@ -400,6 +406,40 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
             w.u32(s);
         }
     }
+    // Packet DAG-2, ONE_MIND.md §8.4.13.
+    w.u8(c.prefix_index.raw());
+}
+
+fn put_spans(w: &mut Writer, spans: &[Span]) {
+    w.u32(spans.len() as u32);
+    for s in spans {
+        w.u8(s.kind.index() as u8);
+        w.u32(s.start);
+        w.u32(s.end);
+    }
+}
+
+fn get_spans(r: &mut Reader<'_>) -> Result<Vec<Span>, OmError> {
+    let at = r.at();
+    let n = r.u32("span count")? as usize;
+    if n > MAX_PROMPT_TOKENS {
+        return Err(r.refuse_at(at, "too many spans", format!("spans={n}")));
+    }
+    let mut v = Vec::with_capacity(n.min(4096));
+    for _ in 0..n {
+        let at = r.at();
+        let k = r.u8("span kind")?;
+        let kind = SpanKind::ALL
+            .get(k as usize)
+            .copied()
+            .ok_or_else(|| r.unknown_tag("span kind", at, k))?;
+        v.push(Span {
+            kind,
+            start: r.u32("span start")?,
+            end: r.u32("span end")?,
+        });
+    }
+    Ok(v)
 }
 
 fn put_request(w: &mut Writer, r: &Request) {
@@ -525,6 +565,11 @@ impl InputEvent {
                 w.u32s(tokens);
                 w.bytes(salt);
                 w.bool(*with_snapshot);
+            }
+            InputEvent::SubmitTyped { request, spans } => {
+                w.u8(0x09);
+                put_request(w, request);
+                put_spans(w, spans);
             }
         }
     }
@@ -860,6 +905,11 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
                 tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
             }
         },
+        prefix_index: {
+            let at = r.at();
+            let raw = r.u8("prefix_index")?;
+            PrefixIndex::from_raw(raw).ok_or_else(|| r.unknown_tag("prefix_index", at, raw))?
+        },
     })
 }
 
@@ -990,6 +1040,10 @@ impl InputEvent {
                 tokens: r.u32s("block tokens", MAX_BLOCK_TOKENS)?,
                 salt: r.bytes("cache salt", MAX_SALT_BYTES)?,
                 with_snapshot: r.bool("with_snapshot")?,
+            },
+            0x09 => InputEvent::SubmitTyped {
+                request: get_request(r)?,
+                spans: get_spans(r)?,
             },
             tag => return Err(r.unknown_tag("event", at, tag)),
         })

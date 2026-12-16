@@ -179,6 +179,7 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         prefix_cache: true,
         max_waiting: cfg.max_waiting,
         persist: false,
+        prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: if has_recurrent {
             cfg.checkpoint_stride
         } else {

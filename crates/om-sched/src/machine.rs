@@ -70,11 +70,15 @@ use crate::record::{
 };
 use crate::refusal::{InvariantSite, Refusal, RefusalKind};
 use crate::types::{
-    CachedBlock, Completion, FinishReason, IoAction, Request, RequestSampling, SchedStats,
-    SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
+    CachedBlock, Completion, FinishReason, IoAction, PrefixIndex, Request, RequestSampling,
+    SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES,
+    MAX_STOP_TOKENS,
 };
 use om_ir::harness::Digest32;
+use om_ir::text::Span;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod typed;
 
 /// The policy decision point a [`RefusalKind::PolicyAnswer`] names.
 pub const POINT_EVICT: u64 = 2;
@@ -192,6 +196,10 @@ struct CachedSnap {
     page: PageRef,
 }
 
+/// A lookup's answer: the hit blocks' hashes, their pages, and the
+/// checkpoint at the hit's end for a recurrent model.
+type Hit = (Vec<BlockHash>, Vec<PageRef>, Option<SnapRef>);
+
 struct InFlightEntry {
     seq_id: u64,
     query_len: u32,
@@ -289,6 +297,8 @@ pub struct SchedulerCore {
     /// Preemptions per live request (the thrash count).
     times_preempted: BTreeMap<u64, u32>,
     blocks_info: BTreeMap<BlockHash, BlockInfo>,
+    /// The typed-DAG prefix index, under `PrefixIndex::Dag` only (DAG-2).
+    typed: Option<typed::TypedIndex>,
     /// Requests put back by preemption, at the front of `waiting`.
     requeued: BTreeSet<u64>,
     fault: Option<Refusal>,
@@ -299,11 +309,28 @@ pub struct SchedulerCore {
     finished: Vec<Completion>,
 }
 
+/// The prefill chunk length the batching rule uses: a page for a recurrent
+/// model, `prefill_chunk` otherwise. The typed index plans with the same.
+fn eff_chunk(cfg: &SchedulerConfig) -> u32 {
+    if cfg.has_recurrent {
+        cfg.page_tokens
+    } else {
+        cfg.prefill_chunk
+    }
+}
+
 fn validate_open(
     cfg: &SchedulerConfig,
     pages: &[PageRef],
     snapshots: &[SnapRef],
 ) -> Result<(), Refusal> {
+    if cfg.prefix_index == PrefixIndex::Dag && (!cfg.prefix_cache || cfg.persist) {
+        return Err(Refusal::new(
+            RefusalKind::ConfigPrefixIndex,
+            0,
+            [u64::from(cfg.prefix_cache), u64::from(cfg.persist), 0],
+        ));
+    }
     if cfg.page_tokens == 0 || !cfg.page_tokens.is_power_of_two() {
         return Err(Refusal::new(
             RefusalKind::ConfigPageTokens,
@@ -413,6 +440,17 @@ impl SchedulerCore {
         policy: Box<dyn Policy>,
     ) -> Result<(SchedulerCore, Applied), Refusal> {
         validate_open(&cfg, &pages, &snapshots)?;
+        let typed = match cfg.prefix_index {
+            PrefixIndex::Pages => None,
+            PrefixIndex::Dag => Some(
+                typed::TypedIndex::new(
+                    eff_chunk(&cfg),
+                    cfg.page_tokens,
+                    u64::from(cfg.page_count) * u64::from(cfg.page_tokens),
+                )
+                .map_err(|_| inv(InvariantSite::Dag, 0, 0))?,
+            ),
+        };
         let free_pages: BTreeSet<_> = pages.iter().map(|&p| pkey(p)).collect();
         let free_snaps: BTreeSet<_> = snapshots.iter().map(|&s| skey(s)).collect();
         let digest = policy_digest(policy.as_ref());
@@ -448,6 +486,7 @@ impl SchedulerCore {
             generated_offset: BTreeMap::new(),
             times_preempted: BTreeMap::new(),
             blocks_info: BTreeMap::new(),
+            typed,
             requeued: BTreeSet::new(),
             fault: None,
             input_chain: Chain::new(),
@@ -708,7 +747,8 @@ impl SchedulerCore {
         }
         let result = match event {
             InputEvent::Open { .. } => Err(Refusal::of(RefusalKind::AlreadyOpen)),
-            InputEvent::Submit(req) => self.handle_submit(req),
+            InputEvent::Submit(req) => self.handle_submit(req, None),
+            InputEvent::SubmitTyped { request, spans } => self.handle_submit(request, Some(spans)),
             InputEvent::Cancel { request } => self.handle_cancel(request),
             InputEvent::Tick { now } => self.handle_tick(now),
             InputEvent::RequestStep => self.handle_request_step(),
@@ -731,13 +771,21 @@ impl SchedulerCore {
 
     /// Source `submit_typed`, 709-757. Every check runs before the first
     /// change, so a refusal leaves the core as it was.
-    fn handle_submit(&mut self, req: Request) -> Result<Output, Refusal> {
-        match self.check_submit(&req) {
+    fn handle_submit(&mut self, req: Request, spans: Option<Vec<Span>>) -> Result<Output, Refusal> {
+        match self
+            .check_submit(&req)
+            .and_then(|()| self.check_spans(&req, spans.as_deref()))
+        {
             Ok(()) => {}
             Err(r) => {
                 self.stats.rejected += 1;
                 return Err(r);
             }
+        }
+        if let Some(t) = self.typed.as_mut() {
+            let spans = spans.unwrap_or_else(|| typed::TypedIndex::raw_span(req.prompt.len()));
+            t.add(req.id, spans, &req.prompt, &req.cache_salt)
+                .map_err(|_| inv(InvariantSite::Dag, req.id, 1))?;
         }
         let position = self.waiting.len() as u32;
         let (prompt_len, max_new, id) = (req.prompt.len() as u32, req.max_new_tokens, req.id);
@@ -751,6 +799,25 @@ impl SchedulerCore {
             max_new,
         });
         Ok(Output::Queued)
+    }
+
+    /// Packet DAG-2. A typed submit needs the typed index, and its spans must
+    /// tile the prompt.
+    fn check_spans(&self, req: &Request, spans: Option<&[Span]>) -> Result<(), Refusal> {
+        let Some(spans) = spans else {
+            return Ok(());
+        };
+        if self.typed.is_none() {
+            return Err(Refusal::new(RefusalKind::TypedNeedsDag, req.id, [0; 3]));
+        }
+        if !typed::TypedIndex::tiles(spans, req.prompt.len()) {
+            return Err(Refusal::new(
+                RefusalKind::SpansNotTiled,
+                req.id,
+                [spans.len() as u64, req.prompt.len() as u64, 0],
+            ));
+        }
+        Ok(())
     }
 
     fn check_submit(&self, req: &Request) -> Result<(), Refusal> {
@@ -951,9 +1018,52 @@ impl SchedulerCore {
 
     /// Longest usable cached prefix for `req`: block hashes, pages, snapshot.
     /// Source `lookup`, 760-782.
-    fn lookup(&self, req: &Request) -> (Vec<BlockHash>, Vec<PageRef>, Option<SnapRef>) {
+    fn lookup(&self, req: &Request) -> Result<Hit, Refusal> {
         if !self.cfg.prefix_cache {
-            return (Vec::new(), Vec::new(), None);
+            return Ok((Vec::new(), Vec::new(), None));
+        }
+        if let Some(t) = &self.typed {
+            // Packet DAG-2: by span path, at a planned cut, never past the
+            // prompt less one id.
+            let recurrent = self.cfg.has_recurrent;
+            let hit = t
+                .lookup(
+                    req.id,
+                    req.prompt.len() as u32,
+                    |h| self.hash_page.contains_key(h),
+                    |h| !recurrent || self.snap_cache.contains_key(h),
+                )
+                .map_err(|_| inv(InvariantSite::Dag, req.id, 2))?;
+            // The DAG names blocks by span identity; the pages are keyed by
+            // the token chain. Every reused block must be the chain of this
+            // prompt, or the index has listed a block it does not own.
+            let pt = self.cfg.page_tokens as usize;
+            let mut parent: Option<&BlockHash> = None;
+            for (i, h) in hit.hashes.iter().enumerate() {
+                let ids = &req.prompt[i * pt..(i + 1) * pt];
+                if BlockManager::chain_hash(parent, ids, &req.cache_salt) != *h {
+                    return Err(inv(InvariantSite::Dag, req.id, 6));
+                }
+                parent = Some(h);
+            }
+            let pages = hit
+                .hashes
+                .iter()
+                .map(|h| {
+                    self.hash_page
+                        .get(h)
+                        .copied()
+                        .ok_or_else(|| inv(InvariantSite::Dag, req.id, 3))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let snap = if recurrent {
+                hit.hashes
+                    .last()
+                    .and_then(|h| self.snap_cache.get(h).map(|c| c.snap))
+            } else {
+                None
+            };
+            return Ok((hit.hashes, pages, snap));
         }
         let pt = self.cfg.page_tokens as usize;
         // At least one prompt token must remain to compute (the step samples).
@@ -981,7 +1091,7 @@ impl SchedulerCore {
         }
         let hashes = hits.iter().map(|(h, _)| *h).collect();
         let pages = hits.iter().map(|(_, p)| *p).collect();
-        (hashes, pages, snap)
+        Ok((hashes, pages, snap))
     }
 
     // -------------------------------------------------------------- pools
@@ -1230,16 +1340,18 @@ impl SchedulerCore {
             let Some(front) = self.waiting.front() else {
                 break;
             };
-            let (hashes, hit_pages, hit_snap) = self.lookup(front);
+            let (hashes, hit_pages, hit_snap) = self.lookup(front)?;
             let (request, prompt_len) = (front.id, front.prompt.len() as u32);
             let was_requeued = self.requeued.contains(&request);
             let hit_tokens = (hit_pages.len() as u32) * pt;
-            let eff_chunk = if self.cfg.has_recurrent {
-                pt
-            } else {
-                self.cfg.prefill_chunk
+            let first_q = match self
+                .typed
+                .as_ref()
+                .and_then(|t| t.next_cut(request, hit_tokens, prompt_len))
+            {
+                Some(cut) => cut - hit_tokens,
+                None => (prompt_len - hit_tokens).min(eff_chunk(&self.cfg)).max(1),
             };
-            let first_q = (prompt_len - hit_tokens).min(eff_chunk).max(1);
             let need_pages =
                 ((hit_tokens + first_q).div_ceil(pt) as usize).saturating_sub(hit_pages.len());
             let need_snaps = if self.cfg.has_recurrent { 2 } else { 0 };
@@ -1315,6 +1427,10 @@ impl SchedulerCore {
             } else {
                 None
             };
+            if let Some(t) = self.typed.as_mut() {
+                t.record_reuse(request, hit_tokens)
+                    .map_err(|_| inv(InvariantSite::Dag, request, 4))?;
+            }
             self.stats.admitted += 1;
             self.stats.prefix_hit_tokens += u64::from(hit_tokens);
             self.pending.push(Decision::Admitted {
@@ -1496,6 +1612,15 @@ impl SchedulerCore {
                     align,
                     budget_left: budget,
                     first: chosen.is_empty(),
+                    cut: if phase_decode {
+                        None
+                    } else {
+                        self.typed.as_ref().and_then(|t| {
+                            let s = &self.running[i];
+                            t.next_cut(seq_id, s.computed, s.tokens.len() as u32)
+                                .map(|c| c - s.computed)
+                        })
+                    },
                 };
                 let q = match self.policy.take(&view) {
                     Take::Skip => {
@@ -1507,7 +1632,11 @@ impl SchedulerCore {
                     }
                     Take::Query(q) => q,
                 };
-                if q == 0 || q > pending || (phase_decode && q != 1) {
+                if q == 0
+                    || q > pending
+                    || (phase_decode && q != 1)
+                    || view.cut.is_some_and(|c| q != c)
+                {
                     return Err(Refusal::new(
                         RefusalKind::PolicyAnswer,
                         seq_id,
@@ -1763,6 +1892,10 @@ impl SchedulerCore {
                 count += 1;
             }
             last_registered_here = ok;
+            let id = self.running[idx].req.id;
+            if let Some(t) = self.typed.as_mut() {
+                t.note_block(id, b as u32, h);
+            }
             self.running[idx].hashes.push(h);
         }
         Ok((last_registered_here, count))
@@ -1774,6 +1907,9 @@ impl SchedulerCore {
         let seq = self.running.remove(idx);
         let id = seq.req.id;
         self.requeued.remove(&id);
+        if let Some(t) = self.typed.as_mut() {
+            t.remove(id);
+        }
         let orig_len = self
             .orig_prompt_len
             .remove(&id)
@@ -1835,6 +1971,9 @@ impl SchedulerCore {
             .ok_or_else(|| inv(InvariantSite::RunningLookup, pos as u64, 6))?;
         let id = req.id;
         self.requeued.remove(&id);
+        if let Some(t) = self.typed.as_mut() {
+            t.remove(id);
+        }
         let orig_len = self
             .orig_prompt_len
             .remove(&id)
@@ -2025,6 +2164,11 @@ impl SchedulerCore {
             if self.cfg.prefix_cache {
                 let (boundary_registered, n) = self.register_full_blocks(idx)?;
                 blocks_cached += n;
+                if let Some(t) = self.typed.as_mut() {
+                    let s = &self.running[idx];
+                    t.progress(e.seq_id, s.computed, &s.tokens, &s.req.cache_salt)
+                        .map_err(|_| inv(InvariantSite::Dag, e.seq_id, 5))?;
+                }
                 let seq = &self.running[idx];
                 let at_boundary = seq.computed.is_multiple_of(self.cfg.page_tokens)
                     && seq.hashes.len() as u32 * self.cfg.page_tokens == seq.computed;
@@ -2416,6 +2560,19 @@ impl Session {
         }
     }
 
+    /// Submits a request with the typed spans that tile its prompt (packet
+    /// DAG-2; only under `PrefixIndex::Dag`).
+    pub fn submit_typed(&mut self, req: Request, spans: Vec<Span>) -> Result<(), Refusal> {
+        match self.apply(InputEvent::SubmitTyped {
+            request: req,
+            spans,
+        }) {
+            Output::Refused(r) => Err(r),
+            Output::Queued => Ok(()),
+            other => Err(unexpected(InputCode::Submit, &other)),
+        }
+    }
+
     /// Cancels a request, waiting or running. The completions are those that
     /// finished at once; a request in flight finishes when its step does.
     pub fn cancel(&mut self, id: u64) -> Result<Vec<Completion>, Refusal> {
@@ -2504,3 +2661,5 @@ mod log_tests;
 mod source_tests;
 #[cfg(test)]
 mod support;
+#[cfg(test)]
+mod typed_tests;
