@@ -1,0 +1,79 @@
+Provenance: written by the M1 session (reviewer, not the author) for PR 74; consumer: the engine thread's merge decision and the audit record.
+Review R15: PR 74, submit/om-dag-1 (author: engine thread; reviewer: M1 session)
+Date: 2026-12-16. Head reviewed: 64b7806 (a2121ba read first, then the change to chunk_ends).
+
+VERDICT: NOT CERTIFIED at 64b7806. The reuse rule, the chunk plan and the R1 comparison are right as
+designed. B1 to B4 are small and should be fixed before the merge. C1 to C5 do not block this crate,
+which has no caller, but DAG-2 must not start without them written down.
+
+RE-DERIVED
+- Reuse rule. A node is reusable only if it and every node before it were written by prefill. Holds in
+  lookup. insert_prompt always writes a whole path, so a prefill node under a decode node can only
+  come from import.
+- Chunk plan. The cuts up to id e are the multiples of `chunk` up to e plus the span ends up to e, a
+  function of the spans up to e alone. Each step moves forward, a span end on a page edge is not
+  repeated, and the saturating product cannot loop.
+- R1. (ra+1)*la/(sa+2) < (rb+1)*lb/(sb+2) is compared as (ra+1)*la*(sb+2) < (rb+1)*lb*(sa+2); both
+  denominators are positive, so the order is kept. The product fits u128 while counts stay under 2^48.
+
+BLOCKING (each one run, not only read)
+B1. evict loses what it evicted when it refuses. A system leaf pinned, its document child free, ceiling
+    0: the document node is removed, then Err is returned and the list of evicted nodes is dropped
+    (nodes left 1). The caller cannot free those pages: a leak. Return the list with the refusal, or
+    check that the ceiling can be met before removing anything.
+B2. unpin with the same node twice in one call, held once, passes its check and then subtracts twice:
+    panic "attempt to subtract with overflow" (dag.rs:394); without overflow checks the count wraps
+    and the node is pinned for good. Count the repeats, or refuse them.
+B3. import panics on a record whose start is near u32::MAX ("attempt to add with overflow",
+    dag.rs:168) where the contract is a refusal by index. Use checked addition; insert_reply takes the
+    same path.
+B4. import says "Counts and use times start again from zero". They do not: after importing one
+    document the counts are (seen 1, reused 0), because put adds to seen. After a restart every kind
+    is scored as seen and never reused, which changes R1's order. Fix the code or the sentence.
+
+TESTS MISSING (faults I planted that the PR's tests do not catch; add a test for each with the fixes)
+    A7  insert does not refresh last_use        LRU would not be LRU for a repeated prompt
+    A8  record_reuse does not refresh last_use  LRU would not be LRU for a reused prefix
+    A9  a child may start anywhere              `pn.end != start` never true
+    A15 import accepts a first span not at 0
+    A3  Decode to Prefill not written to the record (safe direction: reuse is lost after a restart)
+    A1  reusable not sticky: `reusable = ...` for `reusable &= ...`. Only import can build the state
+        that shows it, so the test needs a prefill record under a decode record.
+A7 and A8 matter most: arm H0 of PR-MEM-1 is recency, and nothing tests that recency is recorded.
+
+CONDITIONS FOR DAG-2 (not blocking here)
+C1. The served chat path never finds a stored reply. The prompt ends with an AssistantTurn span that
+    holds only the generation prompt, so a reply becomes a child of that span, while the next turn
+    renders header and reply as ONE AssistantTurn span. Run on om-transduce's small test template: the
+    second turn finds the user turn and stops (found 1). With the Qwen3.5 template
+    (om-discover/src/template.rs) the ids differ too, read not run: the generation prompt carries an
+    empty think block and an earlier assistant turn is rendered without one. Reuse stays correct; it
+    ends at the last user turn. But both nodes are dead weight, and they raise seen for AssistantTurn
+    with no chance of reuse, which lowers R1's P for that kind. The PR's reply test uses a hand-made
+    path with no generation prompt, so it does not show this.
+C2. The chunk length is not recorded. Neither a node, a record nor the identity holds `chunk`, so a
+    store written under chunk 64 imports under chunk 32 and is called reusable. insert_prompt also
+    takes the caller's word that the plan was followed, while FcfsLazyLru::take trims a chunk by the
+    budget left (om-sched/src/policy.rs:281), so today's cuts can depend on load. DAG-2 must run whole
+    planned chunks or none, and the store must refuse another chunk length (in the salt or a header).
+C3. The writer is not covered by the identity. A Decode record relabelled Prefill imports without
+    complaint and becomes reusable (run: reusable 2 of 2). The identity proves the ids, not the
+    state. A stored DAG needs a digest over the whole record.
+C4. An identical prompt is fully reusable: 3 ids, reusable_ids 3, nothing left to prefill and so no
+    logits for the first token. DAG-2 must keep the last logits or stop at an earlier cut.
+C5. R1 scores leaves that cannot be reused. A decode-written leaf of 5 ids was kept and a
+    prefill-written, reusable leaf of 4 ids of the same kind was evicted. For the K/V cache the value of
+    a decode-written leaf is 0 until it is prefilled. Settle this in PR-MEM-1's arm before it runs.
+
+PLANTED FAULTS (one at a time, `cargo test --offline -p om-dag`, none on the PR's list): 15, caught 9
+    caught: A2 path ends unchecked in lookup; A4 reuse counted at every hit; A5 held_ids off by one;
+            A6 export not parents first; A10 no page-edge cuts; A11 the plan of a2121ba; A12 no +2 in
+            one denominator; A13 evict at the ceiling, not above it; A14 salt dropped from the record
+    missed: A1, A3, A7, A8, A9, A15
+    The tree was restored after each one; git diff empty.
+
+CHECKS at 64b7806 on the M1: cargo test -p om-dag 13 pass (11 + 2); cargo fmt --all --check ok; clippy
+-p om-dag --all-targets -D warnings ok; om-freeze verify, check holes, boundary, doc, claims, prov syn,
+intake parity: exit 0. Workspace tests not run by me.
+
+ALSO: the PR text still describes the plan of a2121ba ("cut at every span start, then every chunk ids").
