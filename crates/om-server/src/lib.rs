@@ -39,8 +39,7 @@ pub mod text;
 
 pub use engine::{
     BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, GenerateRequest,
-    Submission,
-    REFERENCE_HEADER, REFERENCE_LABEL,
+    Submission, REFERENCE_HEADER, REFERENCE_LABEL,
 };
 pub use http::{serve, ServerConfig};
 pub use text::{Prepared, TextEdge, TextRoute};

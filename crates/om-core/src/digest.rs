@@ -100,18 +100,32 @@ pub fn identity_digest(record: &IdentityRecord) -> Digest32 {
     finish(h)
 }
 
-/// The digest of a page's bytes alone.
-pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
-    let mut h = tagged(PAGE_CONTENT_SCHEME);
+/// `scheme`, 0x00, `u64 length`, `bytes`: the preimage [`tagged`] and
+/// [`put_bytes`] write, hashed by the system's SHA-256 where one is bound.
+/// Pages and states are the only large buffers digested while serving.
+fn content_digest(scheme: &str, bytes: &[u8]) -> Digest32 {
+    let length = (bytes.len() as u64).to_le_bytes();
+    if let Some(d) = om_engine_sys::sha256::sha256_parts(&[scheme.as_bytes(), &[0], &length, bytes])
+    {
+        return Digest32(d);
+    }
+    content_digest_portable(scheme, bytes)
+}
+
+fn content_digest_portable(scheme: &str, bytes: &[u8]) -> Digest32 {
+    let mut h = tagged(scheme);
     put_bytes(&mut h, bytes);
     finish(h)
 }
 
+/// The digest of a page's bytes alone.
+pub fn page_content_digest(bytes: &[u8]) -> Digest32 {
+    content_digest(PAGE_CONTENT_SCHEME, bytes)
+}
+
 /// The digest of a recurrent-state snapshot's bytes alone.
 pub fn state_content_digest(bytes: &[u8]) -> Digest32 {
-    let mut h = tagged(STATE_CONTENT_SCHEME);
-    put_bytes(&mut h, bytes);
-    finish(h)
+    content_digest(STATE_CONTENT_SCHEME, bytes)
 }
 
 pub(crate) fn page_digest(identity: Digest32, content: Digest32) -> Digest32 {
@@ -242,6 +256,21 @@ mod tests {
 
     fn hex(d: Digest32) -> String {
         d.0.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Every length across two SHA-256 blocks, and one of a state's size.
+    #[test]
+    fn the_system_hash_and_the_portable_one_agree() {
+        let bytes: Vec<u8> = (0..3_000_001u32).map(|i| (i * 31 >> 3) as u8).collect();
+        for n in (0..=130).chain([bytes.len()]) {
+            for scheme in [PAGE_CONTENT_SCHEME, STATE_CONTENT_SCHEME] {
+                assert_eq!(
+                    content_digest(scheme, &bytes[..n]),
+                    content_digest_portable(scheme, &bytes[..n]),
+                    "{scheme}, {n} bytes"
+                );
+            }
+        }
     }
 
     fn ascending(from: u8) -> Digest32 {

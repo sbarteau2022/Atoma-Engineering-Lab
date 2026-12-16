@@ -28,10 +28,14 @@ fn main() {
         .unwrap_or_else(|e| panic!("om-server build: cannot read {}: {e}", header.display()));
     let part = |name: &str| -> u32 {
         text.lines()
-            .find_map(|l| l.strip_prefix("#define ")?.strip_prefix(name)?.trim().parse().ok())
-            .unwrap_or_else(|| {
-                panic!("om-server build: no {name} in {}", header.display())
+            .find_map(|l| {
+                l.strip_prefix("#define ")?
+                    .strip_prefix(name)?
+                    .trim()
+                    .parse()
+                    .ok()
             })
+            .unwrap_or_else(|| panic!("om-server build: no {name} in {}", header.display()))
     };
     println!(
         "cargo:rustc-env=OM_MLX_VERSION={}.{}.{}",

@@ -858,10 +858,7 @@ fn start(
     attached: AttachedEngine,
     device_budget_bytes: Option<u64>,
     run_dir: &std::path::Path,
-) -> (
-    String,
-    Result<(Backend, EngineHandle), om_ir::OmError>,
-) {
+) -> (String, Result<(Backend, EngineHandle), om_ir::OmError>) {
     match attached {
         AttachedEngine::Reference(pair, config) => {
             let (identity, spec) = *pair;
@@ -1114,7 +1111,10 @@ mod tests {
             args.config,
             EngineConfig::Reference(ReferenceConfig::default())
         );
-        assert_eq!(ReferenceConfig::default().regulator, RegulatorChoice::Shadow);
+        assert_eq!(
+            ReferenceConfig::default().regulator,
+            RegulatorChoice::Shadow
+        );
         let Ok(Command::Serve {
             engine: Some(args), ..
         }) = parse(&[
@@ -1220,6 +1220,7 @@ mod tests {
                 "/m"
             ]),
             Ok(Command::VerifyRun {
+                engine: EngineName::Reference,
                 run_dir: "/r".into(),
                 manifest_digest: [0xab; 32],
                 model: "/m".into(),

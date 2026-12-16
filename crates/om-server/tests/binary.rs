@@ -13,145 +13,10 @@
 
 mod common;
 
+use common::process::*;
 use common::*;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::time::Duration;
-
-const BIN: &str = env!("CARGO_BIN_EXE_om-server");
-
-/// Runs the binary to its end and returns its exit code and both outputs.
-fn run(args: &[&str]) -> (i32, String, String) {
-    let out = Command::new(BIN).args(args).output().unwrap();
-    (
-        out.status.code().unwrap(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-/// A running server process: its stderr lines arrive on a channel.
-struct Server {
-    child: Child,
-    lines: mpsc::Receiver<String>,
-    seen: Vec<String>,
-}
-
-impl Server {
-    fn start(args: &[&str]) -> Server {
-        let mut child = Command::new(BIN)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let (tx, lines) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines() {
-                match line {
-                    Ok(l) => {
-                        if tx.send(l).is_err() {
-                            return;
-                        }
-                    }
-                    Err(_) => return,
-                }
-            }
-        });
-        Server {
-            child,
-            lines,
-            seen: Vec::new(),
-        }
-    }
-
-    /// Waits for a stderr line containing `needle` and returns it.
-    fn wait_for(&mut self, needle: &str) -> String {
-        loop {
-            match self.lines.recv_timeout(Duration::from_secs(60)) {
-                Ok(l) => {
-                    self.seen.push(l.clone());
-                    if l.contains(needle) {
-                        return l;
-                    }
-                }
-                Err(e) => panic!(
-                    "no line with {needle:?} ({e}); stderr so far: {:#?}",
-                    self.seen
-                ),
-            }
-        }
-    }
-
-    /// SIGTERM, as a process manager sends it; returns the exit code.
-    fn terminate(mut self) -> (i32, Vec<String>) {
-        let status = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let code = self
-            .child
-            .wait()
-            .unwrap()
-            .code()
-            .expect("exited, not killed");
-        self.seen.extend(self.lines.try_iter());
-        // The reader thread may still hold the last lines.
-        std::thread::sleep(Duration::from_millis(50));
-        self.seen.extend(self.lines.try_iter());
-        (code, std::mem::take(&mut self.seen))
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        // A test that failed before terminate() must not leave the process.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// One HTTP/1.1 request on a fresh connection; returns the status line, the
-/// header block and the body.
-fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> (String, String, String) {
-    let mut s = TcpStream::connect(addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-    write!(
-        s,
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let mut raw = String::new();
-    s.read_to_string(&mut raw).unwrap();
-    let (head, body) = raw.split_once("\r\n\r\n").expect("a response");
-    let (status, headers) = head.split_once("\r\n").unwrap_or((head, ""));
-    (status.to_string(), headers.to_string(), body.to_string())
-}
-
-/// A free loopback port, found by binding and letting go.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-fn listen_addr(line: &str) -> SocketAddr {
-    let after = line
-        .split("listening on ")
-        .nth(1)
-        .expect("a listening line");
-    after.split(' ').next().unwrap().parse().unwrap()
-}
 
 #[test]
 fn without_the_flag_the_start_line_and_every_generation_request_are_unchanged() {
@@ -528,9 +393,7 @@ fn the_real_qwen_files_cannot_be_served_by_the_reference_executor_and_the_refusa
         .build()
         .unwrap();
     let e = rt
-        .block_on(async {
-            start(identity, spec, ReferenceConfig::default(), &run_dir.0)
-        })
+        .block_on(async { start(identity, spec, ReferenceConfig::default(), &run_dir.0) })
         .err()
         .expect("refused");
     assert!(

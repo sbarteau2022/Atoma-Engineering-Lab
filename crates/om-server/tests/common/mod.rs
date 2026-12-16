@@ -15,6 +15,8 @@
 //! 2026-12-13, "om-server: tests for the reference engine backend").
 #![allow(dead_code)]
 
+pub mod process;
+
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, StatusCode, Version};
@@ -28,7 +30,7 @@ use om_ir::text::{
     Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_server::backend::Backend;
-use om_server::reference::{attach, start, ReferenceConfig};
+use om_server::reference::{attach, start as start_reference, ReferenceConfig};
 use om_server::{serve, ServerConfig, TextEdge};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -237,7 +239,7 @@ pub async fn start(name: &str, mut opts: Options) -> Running {
     // The record is written once into a directory that is new.
     std::fs::remove_dir_all(&run_dir.0).unwrap();
     let (backend, engine) =
-        start(identity.clone(), spec.clone(), opts.reference, &run_dir.0)
+        start_reference(identity.clone(), spec.clone(), opts.reference, &run_dir.0)
             .unwrap_or_else(|e| panic!("start: {e}"));
     if opts.tokenizer {
         opts.server.text = Some(text_edge());

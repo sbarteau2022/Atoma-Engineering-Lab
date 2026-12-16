@@ -368,3 +368,113 @@ fn an_empty_ignored_prefix_is_refused_before_the_engine() {
         "{text}"
     );
 }
+
+/// Prefills `prompt` as `first`, a page a step, then decodes `new` tokens as
+/// `second`. With `copy`, the pages are copied to other slots and the first
+/// ones freed in between, as a second device would receive them. Returns every
+/// decode step's token and logits.
+fn prefill_then_decode(
+    engine: &mut Engine,
+    (first, second): (u64, u64),
+    copy: bool,
+    prompt: &[u32],
+    new: usize,
+) -> Vec<(u32, Vec<u32>)> {
+    let pt = engine.caps().page_tokens as usize;
+    let count = (prompt.len() + new).div_ceil(pt) as u32;
+    let mut pages = engine.alloc_pages(count).unwrap();
+    let snaps = engine.alloc_snapshots(2).unwrap();
+    let (mut at, mut steps) = (0usize, 0usize);
+    let mut last = 0u32;
+    let mut out = Vec::new();
+    while out.len() < new {
+        let prefill = at < prompt.len();
+        let tokens = if prefill {
+            prompt[at..prompt.len().min(at + pt)].to_vec()
+        } else {
+            vec![last]
+        };
+        if at == prompt.len() && copy {
+            let moved = engine.alloc_pages(count).unwrap();
+            for (from, to) in pages.iter().zip(&moved).take(at.div_ceil(pt)) {
+                let bytes = engine.read_page(*from).unwrap();
+                engine.write_page(*to, &bytes).unwrap();
+            }
+            engine.free_pages(&pages).unwrap();
+            pages = moved;
+        }
+        let end = at + tokens.len();
+        let got = engine
+            .run(&StepPlan {
+                plan_id: first * 1000 + steps as u64,
+                seqs: vec![SeqPlan {
+                    seq_id: if prefill { first } else { second },
+                    context_len: at as u32,
+                    tokens,
+                    pages: pages[..end.div_ceil(pt)].to_vec(),
+                    snapshot_in: (steps > 0).then(|| snaps[(steps + 1) % 2]),
+                    snapshot_out: Some(snaps[steps % 2]),
+                    sample: Sample::Greedy,
+                    emit_logits: !prefill,
+                }],
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        last = got.seqs[0].tokens[0];
+        if !prefill {
+            out.push((last, got.logits.iter().map(|v| v.to_bits()).collect()));
+        }
+        at = end;
+        steps += 1;
+    }
+    engine.free_pages(&pages).unwrap();
+    engine.free_snapshots(&snaps).unwrap();
+    out
+}
+
+/// Packet S-2: K/V and recurrent state cross from prefill to decode only
+/// through the page pool and the snapshot store. A decode under a sequence id
+/// the engine has never seen, on copies of the pages, gives the same bits.
+fn phases_meet_only_in_the_pool(variable: &str) {
+    let Some(real) = real(variable) else { return };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../evidence/m1/mlx3/held-out/held-c.u32");
+    let prompt: Vec<u32> = std::fs::read(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .chunks_exact(4)
+        .take(150)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    let pool = PoolConfig {
+        page_tokens: 64,
+        page_count: 8,
+        ..POOL
+    };
+    let mut engine = mlx_engine(
+        &real.identity,
+        real.checkpoint(),
+        &settings(AttnRead::PagedDecode),
+        pool,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let one = prefill_then_decode(&mut engine, (1, 1), false, &prompt, 16);
+    let handed = prefill_then_decode(&mut engine, (2, 99), true, &prompt, 16);
+    assert!(
+        one == handed,
+        "another sequence id or page slot, other bits"
+    );
+    // The comparison can fail: one other prompt token does.
+    let mut other = prompt;
+    other[100] ^= 1;
+    let changed = prefill_then_decode(&mut engine, (3, 3), false, &other, 16);
+    assert!(one != changed);
+}
+
+#[test]
+fn the_8bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool() {
+    phases_meet_only_in_the_pool("OM_MLX_MODEL_8BIT");
+}
+
+#[test]
+fn the_4bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool() {
+    phases_meet_only_in_the_pool("OM_MLX_MODEL_4BIT");
+}

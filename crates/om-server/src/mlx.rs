@@ -49,10 +49,10 @@ use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_weights, template, vocabulary};
 use om_drive::{EngineSpec, Executor, MlxSource};
-use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath};
-use om_intel::{size_memory, Operator, Purpose, PAGE_TOKENS};
+use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_intel::{size_memory, Operator, Purpose};
 use om_ir::core::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
+    AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
 use om_ir::model::{Dtype, ModelFacts};
 use om_ir::{HoleId, OmError};
@@ -90,11 +90,19 @@ pub const PROVEN_MLX_VERSION: &str = "0.32.5";
 /// The MLX version this build links; `None` without the `mlx` feature.
 pub const LINKED_MLX_VERSION: Option<&str> = option_env!("OM_MLX_VERSION");
 
+/// Tokens in a page, and in a prefill chunk: the size R-030 was taken at
+/// (`page_tokens 64` in its run files).
+pub const PAGE_TOKENS: u32 = 64;
+
 /// The towers R-030 ran without. A text request never reaches them.
 const IGNORED_PREFIXES: &[&str] = &["vision_tower."];
 
-/// The element type the executor stores K/V and state in for these models.
-const STORE: Dtype = Dtype::Bf16;
+/// The element type of the executor's K/V pages for these models.
+const PAGES: Dtype = Dtype::Bf16;
+
+/// The element type its snapshot store keeps recurrent state in. Memory is
+/// sized as if the pages were this wide too, which overstates them.
+const STATE: Dtype = Dtype::F32;
 
 /// Sequences run at once unless the operator asks for another number or the
 /// memory holds fewer. Chosen, not tuned.
@@ -192,14 +200,18 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     let weights_digest = checkpoint.weights_digest()?;
     let proof = proven(&weights_digest)?;
     let weights = discover_weights(dir)?;
-    let elements = ElementTypes::for_model(
+    let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
-            store: STORE,
-            activation: STORE,
+            store: PAGES,
+            activation: PAGES,
             accumulation: Dtype::F32,
         },
     );
+    // `for_model` states one type for pages and state; this executor has two.
+    if elements.state != Fact::NotApplicable {
+        elements.state = Fact::Known(STATE);
+    }
     let identity = Identity::attach(Attach {
         weights_digest,
         vocabulary: &vocabulary(dir)?,
@@ -225,11 +237,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     attn_read: AttnRead::PagedDecode,
                     moe_path: MoePath::DecodeFast,
                     profile: false,
+                    test_arm: TestArm::Off,
                     ignored_prefixes: IGNORED_PREFIXES.iter().map(|p| p.to_string()).collect(),
                 },
             })),
             model: checkpoint.description,
-            kv_dtype: STORE,
+            kv_dtype: PAGES,
         },
         proof,
         weights_bytes,
@@ -246,17 +259,21 @@ pub fn plan(
 ) -> Result<SchedulerConfig, OmError> {
     let has_recurrent = facts.has_recurrent();
     let context_pages = cfg.context_tokens.div_ceil(PAGE_TOKENS).max(1);
+    // `om-intel` counts in pages of its own size, so it is given whole pages of
+    // this one. A stride of the whole context asks for one checkpoint each.
+    let reserved_tokens = context_pages.saturating_mul(PAGE_TOKENS);
     let memory = size_memory(
         facts,
-        STORE,
+        STATE,
         &Operator {
             purpose: Purpose::Serve,
-            context_tokens: cfg.context_tokens,
+            context_tokens: reserved_tokens,
             device_budget_bytes,
             working_reserve_bytes: Some(cfg.working_reserve_bytes),
             weights_bytes: Some(weights_bytes),
             max_running: cfg.max_running,
-            checkpoint_stride: has_recurrent.then_some(context_pages),
+            checkpoint_stride: has_recurrent
+                .then_some(reserved_tokens.div_ceil(om_intel::PAGE_TOKENS)),
         },
     )?;
     let max_running = match cfg.max_running {
@@ -313,12 +330,7 @@ pub fn start(
         proof,
         weights_bytes,
     } = attached;
-    let sched = plan(
-        &spec.model.facts(),
-        weights_bytes,
-        device_budget_bytes,
-        cfg,
-    )?;
+    let sched = plan(&spec.model.facts(), weights_bytes, device_budget_bytes, cfg)?;
     let backend = BackendConfig {
         sched,
         ingress: cfg.ingress,
@@ -358,5 +370,73 @@ mod tests {
             let e = check_build(linked).unwrap_err().to_string();
             assert!(e.contains("H-ENGINE-01"), "{e}");
         }
+    }
+
+    /// A real hybrid configuration: gated-delta layers with attention between.
+    fn hybrid() -> ModelFacts {
+        let json = include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json");
+        om_discover::from_config_json(json).unwrap().facts()
+    }
+
+    fn budget(gib: u64) -> Option<u64> {
+        Some(gib << 30)
+    }
+
+    /// The three settings the module documentation rests on, at every width:
+    /// no chunk is cut, no sequence is short of a page or a snapshot, and no
+    /// block is reused.
+    #[test]
+    fn the_plan_leaves_nothing_of_a_reply_to_the_load() {
+        let facts = hybrid();
+        assert!(facts.has_recurrent());
+        for n in [2, 3, 4, 16] {
+            for context_tokens in [64, 65, 2048] {
+                let cfg = MlxConfig {
+                    max_running: Some(n),
+                    context_tokens,
+                    ..MlxConfig::default()
+                };
+                let s = plan(&facts, 1 << 30, budget(1024), &cfg).unwrap();
+                assert_eq!((s.max_running, s.max_seqs_per_step), (n, n));
+                assert!(s.token_budget >= n * s.prefill_chunk);
+                assert_eq!((s.prefill_chunk, s.page_tokens), (PAGE_TOKENS, PAGE_TOKENS));
+                assert_eq!(s.page_count, n * context_tokens.div_ceil(PAGE_TOKENS));
+                assert_eq!(s.snapshot_count, n * 2);
+                assert!(!s.prefix_cache && !s.persist);
+                assert_eq!(s.mode, DetMode::Deterministic);
+            }
+        }
+    }
+
+    #[test]
+    fn the_width_is_what_the_device_holds_and_never_one() {
+        let facts = hybrid();
+        let cfg = MlxConfig::default();
+        let wide = plan(&facts, 1 << 30, budget(1024), &cfg).unwrap();
+        assert_eq!(wide.max_running, DEFAULT_MAX_RUNNING);
+        let memory = |bytes| plan(&facts, 1 << 30, Some(bytes), &cfg);
+        // The first budget that starts is the one that holds two.
+        let (mut none, mut some) = (2u64 << 30, 1024u64 << 30);
+        while some - none > 1 {
+            let mid = none + (some - none) / 2;
+            match memory(mid) {
+                Ok(_) => some = mid,
+                Err(_) => none = mid,
+            }
+        }
+        assert_eq!(memory(some).unwrap().max_running, MIN_RUNNING);
+        let one = MlxConfig {
+            max_running: Some(1),
+            ..cfg.clone()
+        };
+        let e = plan(&facts, 1 << 30, budget(1024), &one).unwrap_err();
+        assert!(e.to_string().contains("at least 2"), "{e}");
+        // A width the memory does not hold, and a device that told no budget.
+        let many = MlxConfig {
+            max_running: Some(1000),
+            ..cfg.clone()
+        };
+        assert!(plan(&facts, 1 << 30, budget(8), &many).is_err());
+        assert!(plan(&facts, 1 << 30, None, &cfg).is_err());
     }
 }

@@ -18,8 +18,9 @@
 //! hands over what it read (`Checkpoint::description`,
 //! `Checkpoint::weights_digest`, `discover_weights`).
 //!
-//! Proven by PR-MLX-1 (ONE_MIND.md §6) or not at all: until a run of record
-//! passes for a setting, an engine built here is not linked into `om-server`.
+//! Proven by a ledger row or not at all: `om-server` serves an engine built
+//! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
+//! `om_server::mlx::PROVEN`).
 
 use crate::Identity;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};

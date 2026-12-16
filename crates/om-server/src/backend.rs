@@ -807,7 +807,7 @@ mod tests {
         assert_eq!(RegulatorChoice::Shadow.name(), "shadow");
         assert_eq!(RegulatorChoice::Off.name(), "off");
         assert_eq!(
-            ReferenceConfig::default().regulator,
+            crate::reference::ReferenceConfig::default().regulator,
             RegulatorChoice::Shadow
         );
     }

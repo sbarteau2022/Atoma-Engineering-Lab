@@ -8,8 +8,8 @@
 //!
 //! # What this is, and what it is not
 //!
-//! The only engine in this repository is the CPU **reference executor** bound
-//! in `om-engine-sys`. It loads no weights: its tokens are a deterministic
+//! The CPU **reference executor** bound in `om-engine-sys`; the engine that
+//! runs a model is [`crate::mlx`]. It loads no weights: its tokens are a deterministic
 //! function of the step plan, so they prove the machinery (admission,
 //! scheduling, stepping, streaming, cancellation, the logs and their replay),
 //! not a model's numbers. This backend is therefore opt-in
@@ -149,7 +149,7 @@ pub fn engine_spec(dir: &Path) -> Result<EngineSpec, OmError> {
     Ok(EngineSpec {
         model: discover(dir)?.description,
         kv_dtype: REFERENCE_DTYPE,
-            executor: Executor::Reference,
+        executor: Executor::Reference,
     })
 }
 

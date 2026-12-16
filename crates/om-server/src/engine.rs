@@ -231,10 +231,7 @@ impl EngineHandle {
     /// As [`EngineHandle::channel`], for a backend over the scheduler driver:
     /// `GET /v1/engine` reports `info`, and the edge labels every reply when
     /// the executor is the reference one.
-    pub fn driven_channel(
-        queue: usize,
-        info: BackendInfo,
-    ) -> (Self, mpsc::Receiver<Submission>) {
+    pub fn driven_channel(queue: usize, info: BackendInfo) -> (Self, mpsc::Receiver<Submission>) {
         let (tx, rx) = mpsc::channel(queue.max(1));
         (
             Self {
