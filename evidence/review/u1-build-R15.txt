@@ -74,3 +74,23 @@ F2 (nit). verify_m_sitting.sh: `exit 2` in digest() runs inside "$(...)", so an 
 
 Gates in the cloud: native/rt run_tests.sh (non-MLX suites) pass. The parity crate and the MLX suites need
 OM_MLX_ROOT and run on the M1 (the author reports fmt, clippy, 1,764 tests and the 7 om-freeze checks).
+
+Gate audit (certifier, 2026-12-16 ~23:45Z), on submit/u1-build at 18c722d
+- The gate ran at d2c3cec. Between the reviewed e8a3c56 and d2c3cec only evidence/m1/verify-m/dev/* and
+  scripts/bench/tests/verify_m_reader_mutants.sh change (git diff --stat): no runner, sitting script, reader or
+  native/rt line. So the code that ran is the code reviewed above.
+- The certifier's own mutant script was wrong as pushed at e8a3c56: plant() passed the mutant's name and texts to
+  test_verify_m_read.sh as its arguments, so the test stopped on a missing directory and every mutant "was caught",
+  as would none. The M1 side found and fixed it: the unchanged reader must pass first, a mutant counts as caught only
+  when a check prints FAIL, and the catching checks are listed. Read the fix; it is correct. reader-mutants.txt
+  shows all nine caught, each by a named FAIL line; reader-faults.txt passes every planted input fault including the
+  three I added. Lesson kept: a mutant script must first show that the unmutated code passes.
+- verdict.txt read line by line: property 0 holds (R-034 hashed, 52 files); 840 verify passes per run, 0 bytes changed
+  past the live positions; M = 2, 4, 8, 16 pass with properties 1 to 4 ok; kernel answer as served equals the warm-up's
+  per checkpoint (block note N2); first step 13 tokens in every process; overlap counts equal across runs A and B.
+  env.txt names d2c3cec, the binary, libmlx and metallib hashes, macOS 27.2.1, M1 8 GB.
+- Not re-derived in the cloud: the logits (11 GB) are on the owner's offload drive; the M1 reports 1,736 files
+  matching their hashes. Accepted on the committed records and the reader's output, as for every M1-only gate.
+- F1 stands: draft, length and verify band stay the default alone in ForwardField::lossless until a test runs a
+  verify pass after single steps of the same sequence. F2 (nit) stands.
+Verdict: CERTIFIED. R-036 in the ledger; U-1 status row and the §3.6 draft row updated. Merge PR 78.
