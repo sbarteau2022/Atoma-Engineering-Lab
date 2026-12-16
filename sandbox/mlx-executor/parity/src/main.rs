@@ -33,6 +33,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod decode_loop;
+mod history;
 mod mlx2;
 
 const PAGE_TOKENS: u32 = 64;
@@ -420,6 +421,9 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("decode") {
         decode_loop::main(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("history") {
+        history::main(&args[2..]);
     }
     if args.len() < 8 {
         stop(

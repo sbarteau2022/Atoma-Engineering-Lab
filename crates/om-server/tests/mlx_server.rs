@@ -331,6 +331,11 @@ fn acceptance(variable: &str, bits: &str) {
                 fed.len()
             )
             .unwrap();
+            // One prefill step, as R-030 had it: then nothing differs, the bits included.
+            assert!(
+                ids.len() > om_server::mlx::PAGE_TOKENS as usize,
+                "R-030 case {name} fits one prefill step and its reply still differs"
+            );
         }
     }
     writeln!(

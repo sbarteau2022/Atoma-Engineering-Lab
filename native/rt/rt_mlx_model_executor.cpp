@@ -1499,6 +1499,25 @@ private:
             true);
     }
 
+    // MLX 0.32.5 chooses the chunk of its gated-delta kernel at the first call in the process and keeps it: 8 if that
+    // call has more than 8 tokens, else 1. The two give different bits, so without this call the length of the first
+    // request would decide the bits of every later reply. R-030 judged chunk 8. The call must be the first one.
+    void fix_gated_delta_chunk() {
+        for (const char* name : {"MLX_GATED_DELTA_CHUNK", "MLX_GATED_DELTA_FALLBACK"})
+            if (std::getenv(name))
+                fail(RT_UNSUPPORTED, Diag("mlx executor: an environment variable replaces MLX's gated-delta kernel, and "
+                                          "no parity run judged the other one")
+                                         .kv("variable", name));
+        const int L = 64, Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                  Dv = int(cfg_.gd_value_dim);
+        auto qk = mx::zeros({1, L, Hk, Dk}, mx::bfloat16, *s_);
+        auto res = mx::fast::gated_delta_update(
+            qk, qk, mx::zeros({1, L, Hv, Dv}, mx::bfloat16, *s_), mx::zeros({1, L, Hv}, mx::float32, *s_),
+            mx::zeros({1, L, Hv}, mx::bfloat16, *s_), mx::zeros({1, Hv, Dv, Dk}, mx::float32, *s_), std::nullopt, *s_);
+        mx::eval(res);
+        mx::synchronize(*s_);
+    }
+
     // Runs each compiled function the model's layer kinds use once, on single-token shapes, so that its trace and
     // its fused kernel exist before the first step. MLX's own primitives (quantized matmul, attention, RoPE,
     // the gated-delta update) still build their kernels at first use: 3.4.5 K-R4 is not met by this.
@@ -1507,6 +1526,7 @@ private:
         std::vector<mx::array> outs{c_silu_({x})[0], c_swiglu_({x, x})[0], c_sig_mul_({x, x})[0]};
         if (cfg_.gd_key_dim > 0) {
             const int Hv = int(cfg_.gd_value_heads);
+            fix_gated_delta_chunk();
             outs.push_back(c_scale_({x, *gd_inv_scale_})[0]);
             auto a = mx::zeros({1, 1, Hv}, mx::bfloat16, *s_);
             auto f = mx::zeros({Hv}, mx::float32, *s_);
