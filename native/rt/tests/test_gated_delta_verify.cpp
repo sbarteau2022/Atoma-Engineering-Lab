@@ -1,4 +1,5 @@
 // Intake IR-A-ENG-01 (ONE_MIND.md 4.6). Packet V2-3 / SV-3.
+// Provenance: written for packet V2-3 / SV-3 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt.
 // Gated-delta verify that never writes live state. PROPOSED.
 //
 // Tests for native/rt/rt_gated_delta_verify.{h,cpp}. Three arms (ring +

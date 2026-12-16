@@ -1,4 +1,5 @@
 // Intake IR-A-ENG-01 (ONE_MIND.md 4.6). Packet V2-3 / SV-3.
+// Provenance: written for packet V2-3 / SV-3 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt.
 // Gated-delta verify that never writes live state. PROPOSED.
 //
 // Three arms on the oracle for the hybrid model's recurrent layers:
@@ -34,9 +35,12 @@
 // place, the reference executor). The drive hash domain is 4 for gated-
 // delta and 7 for Mamba2, matching the oracle.
 //
-// The call site is the reference executor's verify path (added alongside
-// the existing live-state path, which is untouched on non-gated-delta
-// kinds; see rt_reference_executor.cpp).
+// Consumer (corrected by the certifier, review v2-R15 F4): no executor
+// calls this yet. The submitted text named a verify path in
+// rt_reference_executor.cpp that the change did not add. Today its caller is
+// tests/test_gated_delta_verify.cpp. U-1 (PR-VERIFY-M-1) builds the real
+// rollback on the MLX executor; at U-1's audit this file is either called by
+// it as the oracle of the arm U-1 chose, or removed.
 #pragma once
 #include "rt_internal.h"
 

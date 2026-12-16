@@ -1,4 +1,5 @@
 // Intake IR-A-ENG-01 (ONE_MIND.md 4.6). Packet V2-3 / SV-3.
+// Provenance: written for packet V2-3 / SV-3 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt.
 // Gated-delta verify that never writes live state. PROPOSED.
 //
 // The three arms (ring + fold, parity-row, replay) are implemented here.
@@ -15,6 +16,17 @@
 #include "rt_gated_delta_verify.h"
 
 #include <cstring>
+
+namespace {
+// memcpy with a null pointer is undefined even for zero bytes, and a state of
+// zero floats has empty buffers (data() may be null). UBSan on Linux found it
+// in zero_state_shape_is_a_noop (certifier, review v2-R15 F3).
+void copy_floats(float* dst, const float* src, size_t n) {
+    if (n != 0) {
+        std::memcpy(dst, src, n * sizeof(float));
+    }
+}
+}  // namespace
 
 namespace rt {
 namespace {
@@ -63,10 +75,10 @@ float GatedDeltaVerify::drive(const GatedDeltaLayerShape& L, uint64_t id, uint64
 }
 
 void GatedDeltaVerify::snapshot_pre(const float* live) {
-    std::memcpy(parity_A_.data(), live, snapshot_floats_ * sizeof(float));
+    copy_floats(parity_A_.data(), live, snapshot_floats_);
     // Parity B starts equal to A; the draft walk will advance it.
-    std::memcpy(parity_B_.data(), live, snapshot_floats_ * sizeof(float));
-    std::memcpy(replay_s0_.data(), live, snapshot_floats_ * sizeof(float));
+    copy_floats(parity_B_.data(), live, snapshot_floats_);
+    copy_floats(replay_s0_.data(), live, snapshot_floats_);
 }
 
 void GatedDeltaVerify::push(uint32_t r, uint64_t id) {
@@ -127,7 +139,7 @@ void GatedDeltaVerify::commit(GatedDeltaArm arm, uint32_t k, float* live) const 
                     }
                 }
             }
-            std::memcpy(live, scratch.data(), snapshot_floats_ * sizeof(float));
+            copy_floats(live, scratch.data(), snapshot_floats_);
             return;
         }
 
@@ -148,7 +160,7 @@ void GatedDeltaVerify::commit(GatedDeltaArm arm, uint32_t k, float* live) const 
                     }
                 }
             }
-            std::memcpy(live, B.data(), snapshot_floats_ * sizeof(float));
+            copy_floats(live, B.data(), snapshot_floats_);
             return;
         }
 
@@ -169,7 +181,7 @@ void GatedDeltaVerify::commit(GatedDeltaArm arm, uint32_t k, float* live) const 
                     }
                 }
             }
-            std::memcpy(live, s.data(), snapshot_floats_ * sizeof(float));
+            copy_floats(live, s.data(), snapshot_floats_);
             return;
         }
     }

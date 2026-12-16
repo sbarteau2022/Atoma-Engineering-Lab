@@ -1,4 +1,5 @@
 //! Integration tests for packet V2-4 / SV-8 cloud half (ONE_MIND.md §8.4.9
+//! Provenance: written for packet V2-4 / SV-8 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt.
 //! SV-8 rewritten 2026-12-15).
 //!
 //! The packet's done-when clause asks for:
@@ -337,11 +338,11 @@ fn a_different_seed_changes_the_recorded_choice_when_exploration_is_on() {
 /// is modelled by `require_receipt` which the admission path uses.
 #[test]
 fn a_variant_without_a_receipt_is_refused_as_a_candidate_by_name() {
-    let name = VariantName::new("stub").unwrap();
+    let name = VariantName::new("uncertified").unwrap();
     let err = require_receipt(&name, None).unwrap_err();
     let msg = err.to_string();
     assert!(
-        msg.contains("stub") && msg.contains("without a lossless receipt"),
+        msg.contains("uncertified") && msg.contains("without a lossless receipt"),
         "refusal message did not name the variant or the cause: {msg}"
     );
     // A variant WITH a receipt passes.

@@ -1,4 +1,5 @@
 //! The mind-read operator (ONE_MIND.md §3.7.10 part 2, packet T-6 PR-DECOUPLE-1).
+//! Provenance: written for packet V2-2 / T-6 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt. Caller: tests/mind_read_vectors.rs.
 //!
 //! The §3.7.10 end state reads a feed-forward block as a soft top-K attention
 //! over key-value atoms: the rows of the layer's input projection `W_in` act as
@@ -284,8 +285,8 @@ mod tests {
         let w: Vec<f64> = w.iter().map(|x| x / z).collect();
         let mut y_ref = vec![0.0f64; d];
         for (i, wi) in w.iter().enumerate() {
-            for j in 0..d {
-                y_ref[j] += wi * t.values[i][j];
+            for (yj, vj) in y_ref.iter_mut().zip(&t.values[i]) {
+                *yj += wi * vj;
             }
         }
         for j in 0..d {

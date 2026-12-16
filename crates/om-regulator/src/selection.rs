@@ -665,6 +665,17 @@ pub fn require_receipt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Certifier addition (review `evidence/review/v2-R15.txt` F5): the
+    /// stated weight of 1/4 on the new observation is pinned, since the
+    /// controller tests passed with a weight of 3/4.
+    #[test]
+    fn the_ewma_weight_is_one_quarter_on_the_new_observation() {
+        assert_eq!(ewma_update(100, 200), 125);
+        assert_eq!(ewma_update(200, 100), 175);
+        assert_eq!(ewma_update(0, 4), 1);
+        assert_eq!(ewma_update(u64::MAX, u64::MAX), u64::MAX);
+    }
     use crate::receipt::policy_digest;
     use om_ir::regulator::{
         Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,

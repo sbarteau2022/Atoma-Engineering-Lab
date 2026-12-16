@@ -1,4 +1,5 @@
 //! `mind_read_vectors.rs` — PR-DECOUPLE-1 stage (a) pinned reference vectors.
+//! Provenance: written for packet V2-2 / T-6 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt.
 //!
 //! The file `scripts/verify/mind_read_vectors.txt` is produced by
 //! `scripts/verify/mind_read_check.py` in 60-digit decimal, rounded once. Its
