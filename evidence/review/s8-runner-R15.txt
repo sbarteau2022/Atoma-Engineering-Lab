@@ -1,0 +1,32 @@
+Review s8-runner-R15: packet S-8, the runner, client and reader of the frozen PR-INF-1-M1b (submit/s8-runner, 4332f65).
+Certifier: engine thread (author of the block, not of these scripts). Author of the scripts: the M1 device session.
+Date 2026-12-16. Provenance: ONE_MIND.md §6 PR-INF-1-M1b (frozen main 764b041).
+
+VERDICT: APPROVED for the sitting, with one certifier test added and two notes on how it is taken.
+
+Checked against the frozen text
+- Arms: before = om-server built at 86da9e6, after = the named commit, refused unless dc507cc is its ancestor and
+  crates/, native/, Cargo.lock equal dc507cc's (F5); nooverlap = after's binary with --overlap off. Each binary is
+  built from its own detached worktree and target folder and kept by commit.
+- Order table: equal to the block's Latin square, round by round (checked by hand, then by the new test below).
+- MLX: libmlx.dylib and mlx.metallib checked against evidence/m1/inf1b/mlx.sha256 before anything runs (F8).
+- Only the Claude app open is refused otherwise in a sitting; kern.boottime and the hashes go to env.txt.
+- Every run record is verified by the binary that wrote it (F9).
+- Reader: five pairs in the block's order and direction, 180 verdicts, each with its five round ratios, the band
+  0.965..1.035 inclusive marked and counted apart (F3); A1 and A2 texts against A0 byte for byte, a difference listed
+  as a defect that voids nothing; engine counts at stop checked against each arm (old binary prints none; after = on;
+  nooverlap = off). R-035's reading (m1 mode) unchanged: test_inf1_read.sh ok.
+- test_inf1b_read.sh: all ok in the cloud.
+
+Certifier mutants (reader)
+- band widened to 0.96..1.04: caught (2 band rows).
+- pair 3 reversed (before against nooverlap): caught (known figures).
+Certifier addition: scripts/bench/tests/test_inf1b_order.sh reads the Latin square from the frozen block and holds the
+runner's ORDER to it; swapping two arms of round 3 is caught.
+
+Notes on taking it (no code change asked)
+N1. The block asks for the MLX hashes before the reinstall, after it, and at the sitting. "Before" is the committed
+    file; run the runner's check (or shasum -c of that file) once right after mlx-lm is reinstalled and keep its output
+    beside env.txt, so the "after" line exists separately from the sitting's.
+N2. The block says the Mac is restarted before the sitting. The runner records kern.boottime but does not refuse; the
+    ledger row states the boot time against the sitting's first timestamp.
