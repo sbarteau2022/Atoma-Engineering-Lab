@@ -131,6 +131,9 @@ def main(out):
                 else:
                     good[arm, r, cell] = rows[arm, r, cell]
     print("%d of %d cell-rounds stand" % (len(good), len(good) + void))
+    with open(out + "/apps.txt") as f:
+        apps = dict(line.rstrip("\n").split(" ", 1) for line in f)
+    print("apps open: %s" % ("the same for every arm" if len(set(apps.values())) == 1 else "NOT THE SAME: %s" % apps))
     print("== greedy text: characters in common with mlx-lm's, round 0, by stream")
     for cell in CELLS:
         for arm in ("ours", "omlx"):

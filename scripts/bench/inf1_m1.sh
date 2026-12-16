@@ -28,14 +28,19 @@ git show 651cb11:ONE_MIND.md > "$W/prompts"
 
 state() {
     echo "=== $1 ==="; [ "$MODE" = dry ] || date -u +%Y-%m-%dT%H:%M:%SZ; sysctl vm.loadavg vm.swapusage; pmset -g batt; pmset -g therm
-    ps -Aro pcpu=,rss=,comm= | head -5
+    echo "busiest:"; ps -Aro pcpu=,rss=,comm= | awk 'NR <= 5'
 }
+apps() { ps -Axo comm= | grep -o '^/Applications/[^/]*\.app' | sort -u | tr '\n' ' '; }
 {
     echo "mode=$MODE commit=$(git rev-parse HEAD)"; sw_vers; uname -a; sysctl hw.model hw.memsize
     shasum -a 256 "$OURS" "$W/prompts" "$MODELS"/Qwen3.5-0.8B-{8,4}bit/model.safetensors
     "$BASE/mlx-lm/bin/python" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__)'
     echo "omlx $("$BASE/omlx/bin/omlx" --version)"
-    echo "apps open:"; ps -Axo comm= | grep -o '/Applications/[^/]*\.app' | sort -u
+    echo "oMLX settings file, the parts that govern a request (no key, no account):"
+    python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1]))
+for k in ("version", "server", "model", "memory", "scheduler", "cache", "sampling"): print(k, json.dumps(d.get(k), sort_keys=True))' \
+        "$HOME/.omlx/settings.json" | sed "s|$HOME|~|g"
+    echo "mlx_lm.server options and defaults:"; "$BASE/mlx-lm/bin/mlx_lm.server" --help
 } > "$OUT/env.txt"
 
 start() { # arm width round -> PID, MODEL
@@ -58,7 +63,8 @@ start() { # arm width round -> PID, MODEL
         kill -0 "$PID" 2> /dev/null || break
         sleep 0.5
     done
-    tail -20 "$W/server.log" >&2; echo "refused: $tag did not start" >&2; exit 1
+    # A server that does not start is the result of its cells: the client writes the refused connections down.
+    echo "$tag did not open its port" | tee -a "$OUT/commands.txt" >&2; tail -5 "$W/server.log" >&2
 }
 stop() { # tag
     footprint "$PID" 2> /dev/null | grep 'phys_footprint' | sed "s/^/$1 /" >> "$OUT/footprint.txt" \
@@ -85,7 +91,7 @@ for r in $(seq 0 $((ROUNDS - 1))); do
             if [ "$MODE" = sitting ]; then
                 scripts/bench/m1_gate.sh "$OUT/gate.txt" 60 || { echo "refused: the gate never passed before $tag" >&2; exit 1; }
             fi
-            state "before $tag" >> "$OUT/states.txt"
+            state "before $tag" >> "$OUT/states.txt"; echo "$tag $(apps)" >> "$OUT/apps.txt"
             start "$a" "$q" "$r"
             ask() { python3 -I scripts/bench/inf1_client.py "$a" $PORT "$MODEL" "$W/prompts" "$1" "$2" "$tag $1 $2" ${DRY[@]+"${DRY[@]}"}; }
             ask 4000 warmup >> "$OUT/warmups.jsonl"

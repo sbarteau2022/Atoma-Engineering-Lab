@@ -11,12 +11,13 @@ make() { # dir edit: every arm sends a token each `step` ms after a first one at
 import json, sys
 out, edit = sys.argv[1:]
 speed = {"ours": (100, 20), "mlxlm": (200, 10), "omlx": (100, 20)}
-with open(out + "/raw.jsonl", "w") as raw, open(out + "/therm.txt", "w") as therm:
+with open(out + "/raw.jsonl", "w") as raw, open(out + "/therm.txt", "w") as therm, \
+        open(out + "/apps.txt", "w") as apps:
     for r in range(5):
         for q in ("8bit", "4bit"):
             for arm, (first, step) in speed.items():
                 tag = "r%d-%s-%s" % (r, q, arm)
-                code = 0
+                code, opened = 0, "/Applications/Claude.app"
                 for size in (4000, 16000):
                     for n in (1, 2, 4):
                         for k in range(n):
@@ -28,6 +29,7 @@ with open(out + "/raw.jsonl", "w") as raw, open(out + "/therm.txt", "w") as ther
                             exec(edit)
                             if d is not None:
                                 raw.write(json.dumps(d) + "\n")
+                apps.write("%s %s\n" % (tag, opened))
                 therm.write("%s therm %d\n" % (tag, code))
 PY
 }
@@ -40,7 +42,7 @@ want() { # name dir text...
     done
 }
 make base 'pass'
-want "known figures" base "180 of 180 cell-rounds stand" \
+want "known figures" base "180 of 180 cell-rounds stand" "apps open: the same for every arm" \
     "8bit 4000 bytes x1 ours against mlxlm, ttft ms: 2.000 [2.000, 2.000] WIN" \
     "8bit 4000 bytes x1 ours against mlxlm, decode tok/s: 0.500 [0.500, 0.500] LOSS" \
     "8bit 4000 bytes x1 ours against omlx, aggregate tok/s: 1.000 [1.000, 1.000] PARITY" \
@@ -57,6 +59,8 @@ for e in 'd["usage"]["completion_tokens"] = 255 if here else 256|255 new tokens'
 done
 make hot 'code = 1 if arm == "ours" and r == 2 and q == "4bit" else 0'
 want "a speed limit voids the arm's round" hot "VOID 8bit 4000 bytes x1 round 2 ours: a speed limit" "168 of 180"
+make apps 'opened = "/Applications/Other.app" if arm == "omlx" else opened'
+want "another app open is said" apps "apps open: NOT THE SAME"
 make lost 'd = None if here else d'
 want "a missing stream stops the reader" lost "wanted each of 2 once"
 make swing 'if arm == "ours" and r < 2: d["chunk_ns"] = [t // 4 for t in d["chunk_ns"]]'
