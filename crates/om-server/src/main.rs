@@ -8,16 +8,17 @@
 //! AtomaIntelligence size the edge runtime from that record (ONE_MIND.md
 //! §3.4.4). `om-server intel` prints the record and everything resolved from
 //! it. Without `--engine` no engine is linked (hole `H-ENGINE-01`), so
-//! generation requests answer 501 and name the hole. `--engine reference`
-//! links the CPU reference executor, which loads no weights, through the
-//! scheduler driver, and says so everywhere. The transport, limits and
+//! generation requests answer 501 and name the hole. `--engine mlx` serves a
+//! checkpoint whose weights digest has a passing PR-MLX-3 row and refuses any
+//! other. `--engine reference` links the CPU reference executor, which loads
+//! no weights, and says so everywhere. Both run through the scheduler driver. The transport, limits and
 //! shutdown path are real.
 
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
-use om_server::reference::{
-    attach_checkpoint, engine_spec, Reference, ReferenceConfig, RegulatorChoice,
-};
+use om_server::backend::{Backend, RegulatorChoice};
+use om_server::mlx::{self, MlxConfig};
+use om_server::reference::{self, ReferenceConfig};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -30,7 +31,11 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N]]
+                 [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
+                  [--context TOKENS] [--max-running N] [--max-waiting N]
+                  [--working-reserve BYTES]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
+                 [--engine reference|mlx]
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
@@ -44,11 +49,8 @@ const USAGE: &str =
                   text routes answer the hole H-TOKENIZER-01. A file the build
                   does not implement stops the start and is named. The final
                   component of DIR is the model name requests may ask for and
-                  GET /v1/models lists. On the reference executor the text
-                  routes answer ids, never text. No engine that runs a model
-                  can be linked from this command line yet (H-ENGINE-01), so
-                  today no start of this program answers text; the code that
-                  writes text replies is reached only through the library.
+                  GET /v1/models lists. On --engine mlx the text routes
+                  answer text; on the reference executor they answer ids.
   --engine reference
                   OPT IN. Link the CPU reference executor of om-engine-sys
                   through the scheduler driver om-drive. THE REFERENCE
@@ -57,14 +59,25 @@ const USAGE: &str =
                   Without this flag every generation request answers the hole
                   H-ENGINE-01. The reference executor refuses a vocabulary
                   above 4096 ids, so a real checkpoint cannot be served by it.
-  --model DIR     with --engine reference: the checkpoint folder whose shape,
-                  weights digest (every weight file is read once to hash it),
+  --engine mlx    run the checkpoint in --model on the MLX executor, greedy,
+                  several requests at once. Only a checkpoint whose weights
+                  digest has a passing PR-MLX-3 row is served; any other, and a
+                  build without the cargo feature mlx, is refused at start with
+                  H-ENGINE-01.
+  --context, --max-running, --max-waiting, --working-reserve
+                  with --engine mlx: most positions one request may take
+                  (default 8192; a longer request is refused), sequences run at
+                  once (default: what the device's working set holds, at most
+                  4; at least 2), requests that may wait (default 128) and
+                  bytes kept free for activations (default 1GiB, not measured)
+  --model DIR     with --engine: the checkpoint folder whose shape, weights
+                  digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
-  --run-dir DIR   with --engine reference: where the run record (four logs and
+  --run-dir DIR   with --engine: where the run record (four logs and
                   a manifest) is written at shutdown, in Drain mode; the
                   directory must be new or empty. The manifest digest is
                   printed.
-  --regulator     with --engine reference: shadow (default) or off. The server
+  --regulator     with --engine: shadow (default) or off. The server
                   does not offer acting.
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
@@ -85,8 +98,8 @@ const USAGE: &str =
                   two machines part.
   verify-run      check a run directory with om_drive::verify_run: the manifest
                   against HEX, each log against its head, and a replay of the
-                  inputs on a fresh reference engine built from the --model
-                  folder
+                  inputs on a fresh engine built from the --model folder: the
+                  reference one unless --engine mlx is given
   intel           identify this machine, print what AtomaIntelligence resolves
                   for it and the hole behind everything it cannot resolve yet
   intel --model   read the checkpoint in DIR (config.json and the safetensors
@@ -111,10 +124,11 @@ enum Command {
         listen: SocketAddr,
         edge_threads: EdgeThreads,
         tokenizer_dir: Option<PathBuf>,
-        engine: Option<ReferenceArgs>,
+        engine: Option<EngineArgs>,
     },
-    /// `verify-run`: check a run record written by a reference-executor server.
+    /// `verify-run`: check a run record written by a server with an engine.
     VerifyRun {
+        engine: EngineName,
         run_dir: PathBuf,
         manifest_digest: [u8; 32],
         model: PathBuf,
@@ -135,12 +149,44 @@ enum Command {
     },
 }
 
-/// `--engine reference` and what goes with it.
+/// The engines `--engine` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EngineName {
+    Reference,
+    Mlx,
+}
+
+impl EngineName {
+    const fn name(self) -> &'static str {
+        match self {
+            EngineName::Reference => "reference",
+            EngineName::Mlx => "mlx",
+        }
+    }
+
+    fn parse(v: &str) -> Result<EngineName, String> {
+        match v {
+            "reference" => Ok(EngineName::Reference),
+            "mlx" => Ok(EngineName::Mlx),
+            _ => Err(format!(
+                "--engine {v}: need mlx (real weights, only a checkpoint with a passing PR-MLX-3 row) or reference (the CPU reference executor, which loads no weights); no other engine exists"
+            )),
+        }
+    }
+}
+
+/// `--engine` and what goes with it.
 #[derive(Debug, PartialEq, Eq)]
-struct ReferenceArgs {
+struct EngineArgs {
     model: PathBuf,
     run_dir: PathBuf,
-    config: ReferenceConfig,
+    config: EngineConfig,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EngineConfig {
+    Reference(ReferenceConfig),
+    Mlx(MlxConfig),
 }
 
 /// A count of at least 1.
@@ -155,13 +201,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
     let mut edge_threads = EdgeThreads::Auto;
     let mut tokenizer_dir = None;
-    let mut engine = false;
+    let mut engine = None;
     let mut model: Option<PathBuf> = None;
     let mut run_dir: Option<PathBuf> = None;
     let mut config = ReferenceConfig::default();
-    // The reference-only flags given, so that one without `--engine reference`
-    // is refused by name instead of ignored.
-    let mut reference_flags: Vec<&'static str> = Vec::new();
+    let mut mlx_config = MlxConfig::default();
+    // The engine flags given and the one engine each belongs to (`None`:
+    // either), so that a flag that would do nothing is refused by name.
+    let mut engine_flags: Vec<(&'static str, Option<EngineName>)> = Vec::new();
     let mut args = args.into_iter().peekable();
     if args.peek().map(String::as_str) == Some("intel") {
         args.next();
@@ -200,27 +247,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 tokenizer_dir = Some(PathBuf::from(v));
             }
             "--engine" => {
-                let v = args.next().ok_or("--engine needs reference")?;
-                if v != "reference" {
-                    return Err(format!(
-                        "--engine {v}: need reference (the CPU reference executor, which loads no weights; no other engine exists)"
-                    ));
-                }
-                engine = true;
+                let v = args.next().ok_or("--engine needs mlx or reference")?;
+                engine = Some(EngineName::parse(&v)?);
             }
             "--model" => {
                 let v = args.next().ok_or("--model needs a checkpoint directory")?;
                 model = Some(PathBuf::from(v));
-                reference_flags.push("--model");
+                engine_flags.push(("--model", None));
             }
             "--run-dir" => {
                 let v = args.next().ok_or("--run-dir needs a directory")?;
                 run_dir = Some(PathBuf::from(v));
-                reference_flags.push("--run-dir");
+                engine_flags.push(("--run-dir", None));
             }
             "--regulator" => {
                 let v = args.next().ok_or("--regulator needs shadow or off")?;
-                config.regulator = match v.as_str() {
+                let choice = match v.as_str() {
                     "shadow" => RegulatorChoice::Shadow,
                     "off" => RegulatorChoice::Off,
                     "acting" => return Err(
@@ -229,47 +271,84 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     ),
                     _ => return Err(format!("--regulator {v}: need shadow or off")),
                 };
-                reference_flags.push("--regulator");
+                config.regulator = choice;
+                mlx_config.regulator = choice;
+                engine_flags.push(("--regulator", None));
             }
             "--ref-pages" => {
                 let v = args.next().ok_or("--ref-pages needs a count")?;
                 config.pages = parse_count("--ref-pages", &v)?;
-                reference_flags.push("--ref-pages");
+                engine_flags.push(("--ref-pages", Some(EngineName::Reference)));
             }
             "--ref-max-running" => {
                 let v = args.next().ok_or("--ref-max-running needs a count")?;
                 config.max_running = parse_count("--ref-max-running", &v)?;
-                reference_flags.push("--ref-max-running");
+                engine_flags.push(("--ref-max-running", Some(EngineName::Reference)));
             }
             "--ref-max-waiting" => {
                 let v = args.next().ok_or("--ref-max-waiting needs a count")?;
                 config.max_waiting = parse_count("--ref-max-waiting", &v)?;
-                reference_flags.push("--ref-max-waiting");
+                engine_flags.push(("--ref-max-waiting", Some(EngineName::Reference)));
             }
             "--ref-ingress" => {
                 let v = args.next().ok_or("--ref-ingress needs a count")?;
                 config.ingress = parse_count("--ref-ingress", &v)? as usize;
-                reference_flags.push("--ref-ingress");
+                engine_flags.push(("--ref-ingress", Some(EngineName::Reference)));
+            }
+            "--context" => {
+                let v = args.next().ok_or("--context needs a token count")?;
+                mlx_config.context_tokens = parse_count("--context", &v)?;
+                engine_flags.push(("--context", Some(EngineName::Mlx)));
+            }
+            "--max-running" => {
+                let v = args.next().ok_or("--max-running needs a count")?;
+                mlx_config.max_running = Some(parse_count("--max-running", &v)?);
+                engine_flags.push(("--max-running", Some(EngineName::Mlx)));
+            }
+            "--max-waiting" => {
+                let v = args.next().ok_or("--max-waiting needs a count")?;
+                mlx_config.max_waiting = parse_count("--max-waiting", &v)?;
+                engine_flags.push(("--max-waiting", Some(EngineName::Mlx)));
+            }
+            "--working-reserve" => {
+                let v = args.next().ok_or("--working-reserve needs a byte count")?;
+                mlx_config.working_reserve_bytes = parse_bytes("--working-reserve", &v)?;
+                engine_flags.push(("--working-reserve", Some(EngineName::Mlx)));
             }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let engine = if engine {
-        let model = model.ok_or("--engine reference needs --model DIR")?;
-        let run_dir = run_dir.ok_or("--engine reference needs --run-dir DIR")?;
-        Some(ReferenceArgs {
-            model,
-            run_dir,
-            config,
-        })
-    } else {
-        if let Some(flag) = reference_flags.first() {
-            return Err(format!(
-                "{flag} belongs to --engine reference; without it no engine is linked (hole H-ENGINE-01)"
-            ));
+    let engine = match engine {
+        Some(chosen) => {
+            let named = chosen.name();
+            if let Some((flag, Some(owner))) = engine_flags
+                .iter()
+                .find(|(_, owner)| owner.is_some_and(|o| o != chosen))
+            {
+                return Err(format!(
+                    "{flag} belongs to --engine {}, not to --engine {named}",
+                    owner.name()
+                ));
+            }
+            Some(EngineArgs {
+                model: model.ok_or(format!("--engine {named} needs --model DIR"))?,
+                run_dir: run_dir.ok_or(format!("--engine {named} needs --run-dir DIR"))?,
+                config: match chosen {
+                    EngineName::Reference => EngineConfig::Reference(config),
+                    EngineName::Mlx => EngineConfig::Mlx(mlx_config),
+                },
+            })
         }
-        None
+        None => {
+            if let Some((flag, owner)) = engine_flags.first() {
+                return Err(format!(
+                    "{flag} belongs to --engine{}; without it no engine is linked (hole H-ENGINE-01)",
+                    owner.map_or(String::new(), |o| format!(" {}", o.name()))
+                ));
+            }
+            None
+        }
     };
     Ok(Command::Serve {
         listen,
@@ -284,6 +363,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut run_dir = None;
     let mut digest = None;
     let mut model = None;
+    let mut engine = EngineName::Reference;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -296,10 +376,12 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
                 );
             }
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
+            "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
     Ok(Command::VerifyRun {
+        engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
         model: model.ok_or("verify-run needs --model DIR")?,
@@ -519,12 +601,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if let Command::VerifyRun {
+        engine,
         run_dir,
         manifest_digest,
         model,
     } = &command
     {
-        return verify(run_dir, *manifest_digest, model);
+        return verify(*engine, run_dir, *manifest_digest, model);
     }
     if let Command::D2Verify {
         vectors,
@@ -565,7 +648,7 @@ fn main() -> ExitCode {
     // probe answers with a hole, which is reported and does not stop the
     // edge: nothing here runs on the device yet.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
-    let (listen, edge_threads, tokenizer_dir, reference) = match command {
+    let (listen, edge_threads, tokenizer_dir, engine) = match command {
         Command::Help
         | Command::VerifyRun { .. }
         | Command::D2Verify { .. }
@@ -620,15 +703,19 @@ fn main() -> ExitCode {
             }
         },
     };
-    // The reference executor's identity is attached before anything listens:
-    // a checkpoint it cannot stand for stops the start, naming why.
-    let reference = match reference {
+    // The engine's identity is attached before anything listens: a checkpoint
+    // it cannot stand for, or may not serve, stops the start, naming why.
+    let engine = match engine {
         None => None,
-        Some(args) => match attach_reference(&args, tokenizer_dir.as_deref()) {
-            Ok(attached) => Some((args, attached)),
+        Some(args) => match attach(&args, tokenizer_dir.as_deref()) {
+            Ok(attached) => Some((args.run_dir, attached)),
             Err(e) => {
                 eprintln!(
-                    "om-server: cannot start the reference executor from {}: {e}",
+                    "om-server: cannot start the {} from {}: {e}",
+                    match args.config {
+                        EngineConfig::Reference(_) => "reference executor",
+                        EngineConfig::Mlx(_) => "MLX engine",
+                    },
                     args.model.display()
                 );
                 return ExitCode::FAILURE;
@@ -656,32 +743,53 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(run(listen, machine, accelerator, text, reference))
+    runtime.block_on(run(listen, machine, accelerator, text, engine))
 }
 
-/// The identity and engine spec of the checkpoint folder, and the proof that
-/// a tokenizer given beside it is the same one.
-fn attach_reference(
-    args: &ReferenceArgs,
+/// An engine whose checkpoint is read and whose identity is attached.
+enum AttachedEngine {
+    Reference(
+        Box<(om_core::Identity, om_drive::EngineSpec)>,
+        ReferenceConfig,
+    ),
+    Mlx(Box<mlx::Attached>, MlxConfig),
+}
+
+/// Reads the checkpoint folder and attaches its identity, and proves that a
+/// tokenizer given beside it is the same one.
+fn attach(
+    args: &EngineArgs,
     tokenizer_dir: Option<&std::path::Path>,
-) -> Result<(om_core::Identity, om_drive::EngineSpec), om_ir::OmError> {
+) -> Result<AttachedEngine, om_ir::OmError> {
+    let model = args.model.as_path();
     eprintln!(
-        "om-server: reading {} and hashing its weight files (om-weights-digest-v1); the reference executor loads none of them",
-        args.model.display()
+        "om-server: reading {} and hashing its weight files (om-weights-digest-v1){}",
+        model.display(),
+        match args.config {
+            EngineConfig::Reference(_) => "; the reference executor loads none of them",
+            EngineConfig::Mlx(_) => "",
+        }
     );
-    let attached = attach_checkpoint(&args.model)?;
+    let attached = match &args.config {
+        EngineConfig::Reference(c) => {
+            AttachedEngine::Reference(Box::new(reference::attach_checkpoint(model)?), c.clone())
+        }
+        EngineConfig::Mlx(c) => {
+            AttachedEngine::Mlx(Box::new(mlx::attach_checkpoint(model)?), c.clone())
+        }
+    };
     if let Some(dir) = tokenizer_dir {
         // The text routes tokenize with --tokenizer-dir; the engine's identity
         // binds the tokenizer of --model. They must be the same one.
         let same = om_discover::vocabulary(dir)?.digest()
-            == om_discover::vocabulary(&args.model)?.digest()
+            == om_discover::vocabulary(model)?.digest()
             && om_discover::template(dir)?.source_digest()
-                == om_discover::template(&args.model)?.source_digest();
+                == om_discover::template(model)?.source_digest();
         if !same {
             return Err(om_ir::OmError::Refused(format!(
-                "server.reference: --tokenizer-dir is not the tokenizer of --model (tokenizer_dir={}, model={})",
+                "server.engine: --tokenizer-dir is not the tokenizer of --model (tokenizer_dir={}, model={})",
                 dir.display(),
-                args.model.display()
+                model.display()
             )));
         }
     }
@@ -689,8 +797,17 @@ fn attach_reference(
 }
 
 /// `verify-run`: `om_drive::verify_run` on a run directory.
-fn verify(run_dir: &std::path::Path, digest: [u8; 32], model: &std::path::Path) -> ExitCode {
-    let spec = match engine_spec(model) {
+fn verify(
+    engine: EngineName,
+    run_dir: &std::path::Path,
+    digest: [u8; 32],
+    model: &std::path::Path,
+) -> ExitCode {
+    let spec = match engine {
+        EngineName::Reference => reference::engine_spec(model),
+        EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| a.spec),
+    };
+    let spec = match spec {
         Ok(s) => s,
         Err(e) => {
             eprintln!(
@@ -720,7 +837,10 @@ fn verify(run_dir: &std::path::Path, digest: [u8; 32], model: &std::path::Path) 
                 "  regulator_mode={:?} identity={}",
                 v.manifest.regulator_mode, v.manifest.identity
             );
-            println!("  {REFERENCE_LABEL}; the replay ran on a fresh reference executor and says nothing about any model");
+            match engine {
+                EngineName::Reference => println!("  {REFERENCE_LABEL}; the replay ran on a fresh reference executor and says nothing about any model"),
+                EngineName::Mlx => println!("  the replay ran every plan again on a fresh MLX engine over {}", model.display()),
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -733,12 +853,36 @@ fn verify(run_dir: &std::path::Path, digest: [u8; 32], model: &std::path::Path) 
     }
 }
 
+/// Starts the backend of an attached engine. The words say what it is.
+fn start(
+    attached: AttachedEngine,
+    device_budget_bytes: Option<u64>,
+    run_dir: &std::path::Path,
+) -> (String, Result<(Backend, EngineHandle), om_ir::OmError>) {
+    match attached {
+        AttachedEngine::Reference(pair, config) => {
+            let (identity, spec) = *pair;
+            (
+                REFERENCE_LABEL.to_string(),
+                reference::start(identity, spec, config, run_dir),
+            )
+        }
+        AttachedEngine::Mlx(attached, config) => (
+            format!(
+                "MLX executor, {} (weights_digest={}, proven by {})",
+                attached.proof.name, attached.proof.weights_digest, attached.proof.row
+            ),
+            mlx::start(*attached, device_budget_bytes, &config, run_dir),
+        ),
+    }
+}
+
 async fn run(
     listen: SocketAddr,
     machine: om_ir::substrate::Substrate,
     accelerator: intel::AcceleratorAnswer,
     text: Option<Arc<TextEdge>>,
-    reference: Option<(ReferenceArgs, (om_core::Identity, om_drive::EngineSpec))>,
+    engine: Option<(PathBuf, AttachedEngine)>,
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -747,35 +891,43 @@ async fn run(
             return ExitCode::FAILURE;
         }
     };
-    let (engine, backend) = match reference {
+    let (engine, label, backend) = match engine {
         None => {
             eprintln!(
                 "om-server: listening on {listen} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
             );
-            (EngineHandle::unlinked(), None)
+            (EngineHandle::unlinked(), String::new(), None)
         }
-        Some((args, (identity, spec))) => {
-            let (backend, engine) =
-                match Reference::start(identity, spec, args.config.clone(), &args.run_dir) {
-                    Ok(x) => x,
-                    Err(e) => {
-                        eprintln!("om-server: cannot start the reference executor: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                };
+        Some((run_dir, attached)) => {
+            let budget = match &accelerator {
+                intel::AcceleratorAnswer::Device(a) => a.working_set_bytes,
+                _ => None,
+            };
+            let (label, started) = match start(attached, budget, &run_dir) {
+                (label, Ok(x)) => (label, x),
+                (label, Err(e)) => {
+                    eprintln!("om-server: cannot start the engine ({label}): {e}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (backend, engine) = started;
             let bound = listener.local_addr().unwrap_or(listen);
-            eprintln!(
-                "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {REFERENCE_LABEL}; \
-                 driven through om-drive (regulator={}, pages={}, max_running={}, max_waiting={}, ingress={}); \
-                 run record -> {} at shutdown",
-                args.config.regulator.name(),
-                args.config.pages,
-                args.config.max_running,
-                args.config.max_waiting,
-                args.config.ingress,
-                args.run_dir.display()
-            );
-            (engine, Some(backend))
+            if let Some(i) = engine.backend_info() {
+                eprintln!(
+                    "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
+                     driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
+                     token_budget={}, max_waiting={}, ingress={}); run record -> {} at shutdown",
+                    i.regulator,
+                    i.pages,
+                    i.page_tokens,
+                    i.max_running,
+                    i.token_budget,
+                    i.max_waiting,
+                    i.ingress,
+                    i.run_dir
+                );
+            }
+            (engine, label, Some(backend))
         }
     };
     let shutdown = async {
@@ -827,7 +979,7 @@ async fn run(
             Ok(end) => {
                 if let Some(rec) = end.record {
                     eprintln!(
-                        "om-server: run record written to {} ({REFERENCE_LABEL})",
+                        "om-server: run record written to {} ({label})",
                         rec.dir.display()
                     );
                     eprintln!("om-server: manifest digest {}", rec.digest);
@@ -955,8 +1107,14 @@ mod tests {
         assert_eq!(listen, default);
         assert_eq!(args.model, PathBuf::from("/m"));
         assert_eq!(args.run_dir, PathBuf::from("/r"));
-        assert_eq!(args.config, ReferenceConfig::default());
-        assert_eq!(args.config.regulator, RegulatorChoice::Shadow);
+        assert_eq!(
+            args.config,
+            EngineConfig::Reference(ReferenceConfig::default())
+        );
+        assert_eq!(
+            ReferenceConfig::default().regulator,
+            RegulatorChoice::Shadow
+        );
         let Ok(Command::Serve {
             engine: Some(args), ..
         }) = parse(&[
@@ -982,7 +1140,7 @@ mod tests {
         };
         assert_eq!(
             args.config,
-            ReferenceConfig {
+            EngineConfig::Reference(ReferenceConfig {
                 pages: 9,
                 max_running: 2,
                 max_waiting: 3,
@@ -990,7 +1148,7 @@ mod tests {
                 queue: ReferenceConfig::default().queue,
                 regulator: RegulatorChoice::Off,
                 checkpoint_stride: None,
-            }
+            })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
         assert_eq!(
@@ -1008,11 +1166,48 @@ mod tests {
         );
         assert_eq!(
             parse(&["--regulator", "off"]),
-            Err("--regulator belongs to --engine reference; without it no engine is linked (hole H-ENGINE-01)".into())
+            Err("--regulator belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".into())
         );
         assert_eq!(
             parse(&["--engine", "mlx"]),
-            Err("--engine mlx: need reference (the CPU reference executor, which loads no weights; no other engine exists)".into())
+            Err("--engine mlx needs --model DIR".into())
+        );
+        assert!(parse(&["--engine", "real"])
+            .unwrap_err()
+            .starts_with("--engine real: need mlx"));
+        let Ok(Command::Serve {
+            engine: Some(args), ..
+        }) = parse(&[
+            "--engine",
+            "mlx",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--context",
+            "2048",
+            "--max-running",
+            "8",
+            "--max-waiting",
+            "9",
+            "--working-reserve",
+            "2GiB",
+            "--regulator",
+            "off",
+        ])
+        else {
+            panic!("the MLX engine is selected");
+        };
+        assert_eq!(
+            args.config,
+            EngineConfig::Mlx(MlxConfig {
+                context_tokens: 2048,
+                working_reserve_bytes: 2 << 30,
+                max_running: Some(8),
+                max_waiting: 9,
+                regulator: RegulatorChoice::Off,
+                ..MlxConfig::default()
+            })
         );
         assert_eq!(
             parse(&[
@@ -1025,6 +1220,7 @@ mod tests {
                 "/m"
             ]),
             Ok(Command::VerifyRun {
+                engine: EngineName::Reference,
                 run_dir: "/r".into(),
                 manifest_digest: [0xab; 32],
                 model: "/m".into(),

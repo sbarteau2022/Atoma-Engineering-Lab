@@ -20,7 +20,8 @@ use om_core::{CoreLog, Entry};
 use om_ir::core::StopReason;
 use om_ir::regulator::Mode;
 use om_sched::{InputEvent, InputLog};
-use om_server::reference::{ReferenceConfig, RegulatorChoice};
+use om_server::backend::RegulatorChoice;
+use om_server::reference::ReferenceConfig;
 use om_server::{serve, EngineHandle, ServerConfig};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -849,14 +850,15 @@ async fn the_regulator_is_shadow_by_default_and_can_be_off() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_backend_refuses_to_start_naming_the_cause() {
-    use om_server::reference::{attach, Reference, MAX_LIVE};
+    use om_server::backend::MAX_LIVE;
+    use om_server::reference::{attach, start};
     let ck = checkpoint("start-refusals", 260);
     let (identity, spec) = attached(&ck);
 
     // A run directory that already holds something is never written over.
     let busy = Dir::new("start-busy");
     std::fs::write(busy.file("old.log"), b"x").unwrap();
-    let e = Reference::start(
+    let e = start(
         identity.clone(),
         spec.clone(),
         ReferenceConfig::default(),
@@ -874,7 +876,7 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
 
     // More live requests than the pump threads allow.
     let fresh = Dir::new("start-live");
-    let e = Reference::start(
+    let e = start(
         identity.clone(),
         spec.clone(),
         ReferenceConfig {
@@ -888,14 +890,14 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
     assert_eq!(
         e.to_string(),
         format!(
-            "server.reference: the scheduler could hold more live requests than the pump threads allow (max_waiting={MAX_LIVE}, max_running=4, max_live={MAX_LIVE})"
+            "server.backend: the scheduler could hold more live requests than the pump threads allow (max_waiting={MAX_LIVE}, max_running=4, max_live={MAX_LIVE})"
         )
     );
 
     // The bound is inclusive: exactly MAX_LIVE live requests start, one more
     // does not.
     let edge = Dir::new("start-edge");
-    let (backend, _engine) = Reference::start(
+    let (backend, _engine) = start(
         identity.clone(),
         spec.clone(),
         ReferenceConfig {
@@ -911,7 +913,7 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
         .await
         .expect("an idle backend shuts down");
     let over = Dir::new("start-over");
-    let e = Reference::start(
+    let e = start(
         identity.clone(),
         spec.clone(),
         ReferenceConfig {
@@ -935,7 +937,7 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
     )
     .unwrap();
     let fresh = Dir::new("start-big-run");
-    let e = Reference::start(e.0, e.1, ReferenceConfig::default(), &fresh.0)
+    let e = start(e.0, e.1, ReferenceConfig::default(), &fresh.0)
         .err()
         .expect("refused");
     assert!(

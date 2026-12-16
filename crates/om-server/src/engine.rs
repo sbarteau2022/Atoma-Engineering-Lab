@@ -20,10 +20,11 @@
 //! A handle is one of three things: **unlinked** (no engine in this process;
 //! every submission is hole `H-ENGINE-01`), **linked** to whatever reads the
 //! other end of its channel (the transport tests read it themselves), or
-//! linked to the **reference executor** through the scheduler driver
-//! ([`crate::reference`]). Only the last is labelled: a reply that came from
-//! the reference executor says so wherever the edge speaks (see
-//! [`REFERENCE_LABEL`]).
+//! **driven**: linked to an executor through the scheduler driver
+//! ([`crate::backend`]). A reply that came from the reference executor
+//! ([`crate::reference`]) says so wherever the edge speaks (see
+//! [`REFERENCE_LABEL`]); one from the MLX executor ([`crate::mlx`]) is a
+//! model's output and carries no label.
 
 use om_ir::{HoleId, OmError};
 use serde_json::{json, Value};
@@ -53,7 +54,7 @@ pub(crate) fn reference_label_json() -> Value {
     })
 }
 
-/// What the reference backend could not tell anyone, counted so that no reason
+/// What a backend could not tell anyone, counted so that no reason
 /// vanishes. Each count is also written to stderr, with its reason, when it
 /// happens. `GET /v1/engine` reports all three.
 #[derive(Debug, Default)]
@@ -93,15 +94,32 @@ impl Faults {
     }
 }
 
-/// What `GET /v1/engine` reports of a reference-executor backend: what was
-/// asked of it, as numbers and words the operator gave, and the faults it
-/// could not pass on.
+/// Which executor a backend drives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineKind {
+    /// The CPU stand-in, which loads no weights.
+    Reference,
+    /// The MLX executor over a checkpoint with a passing PR-MLX-3 row.
+    Mlx {
+        /// `om-weights-digest-v1` of the loaded files, in hex.
+        weights_digest: String,
+        /// The ledger row that admits it.
+        row: &'static str,
+        /// The MLX version this build links.
+        mlx_version: &'static str,
+    },
+}
+
+/// What `GET /v1/engine` reports of a backend: what was asked of it, as
+/// numbers and words the operator gave, and the faults it could not pass on.
 #[derive(Clone, Debug)]
-pub struct ReferenceInfo {
+pub struct BackendInfo {
+    pub kind: EngineKind,
     /// `shadow` or `off`. The server cannot offer acting.
     pub regulator: &'static str,
-    /// The combined identity digest the run stands for, in hex. The weights
-    /// are not loaded; the digest is the statement of which weights.
+    /// The combined identity digest the run stands for, in hex. On the
+    /// reference executor no weights are loaded; the digest is the statement
+    /// of which weights.
     pub identity: String,
     /// Where the run record is written at shutdown.
     pub run_dir: String,
@@ -109,6 +127,10 @@ pub struct ReferenceInfo {
     pub page_tokens: u32,
     pub max_running: u32,
     pub max_waiting: u32,
+    /// Query tokens per step plan, prefill chunks and decode rows together.
+    pub token_budget: u32,
+    /// Most positions one request may take; `None` when only the pool bounds it.
+    pub max_positions: Option<u32>,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }
@@ -173,8 +195,8 @@ enum Link {
     /// No engine in this process: every submission is hole `H-ENGINE-01`.
     Unlinked,
     Linked(mpsc::Sender<Submission>),
-    /// The reference executor behind the scheduler driver.
-    Reference(mpsc::Sender<Submission>, Arc<ReferenceInfo>),
+    /// An executor behind the scheduler driver ([`crate::backend`]).
+    Driven(mpsc::Sender<Submission>, Arc<BackendInfo>),
 }
 
 /// Cloneable handle the edge uses to reach the engine.
@@ -206,16 +228,14 @@ impl EngineHandle {
         )
     }
 
-    /// As [`EngineHandle::channel`], for the reference executor: the edge
-    /// labels every reply and `GET /v1/engine` reports `info`.
-    pub fn reference_channel(
-        queue: usize,
-        info: ReferenceInfo,
-    ) -> (Self, mpsc::Receiver<Submission>) {
+    /// As [`EngineHandle::channel`], for a backend over the scheduler driver:
+    /// `GET /v1/engine` reports `info`, and the edge labels every reply when
+    /// the executor is the reference one.
+    pub fn driven_channel(queue: usize, info: BackendInfo) -> (Self, mpsc::Receiver<Submission>) {
         let (tx, rx) = mpsc::channel(queue.max(1));
         (
             Self {
-                link: Link::Reference(tx, Arc::new(info)),
+                link: Link::Driven(tx, Arc::new(info)),
                 next_id: Arc::new(AtomicU64::new(1)),
             },
             rx,
@@ -223,18 +243,19 @@ impl EngineHandle {
     }
 
     pub fn is_linked(&self) -> bool {
-        matches!(self.link, Link::Linked(_) | Link::Reference(..))
+        matches!(self.link, Link::Linked(_) | Link::Driven(..))
     }
 
     /// Whether the engine behind this handle is the reference executor.
     pub fn is_reference(&self) -> bool {
-        matches!(self.link, Link::Reference(..))
+        self.backend_info()
+            .is_some_and(|i| i.kind == EngineKind::Reference)
     }
 
-    /// What the reference backend was started with, when it is one.
-    pub fn reference_info(&self) -> Option<&ReferenceInfo> {
+    /// What the backend was started with, when there is one.
+    pub fn backend_info(&self) -> Option<&BackendInfo> {
         match &self.link {
-            Link::Reference(_, info) => Some(info),
+            Link::Driven(_, info) => Some(info),
             _ => None,
         }
     }
@@ -249,7 +270,7 @@ impl EngineHandle {
     ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
-            Link::Linked(tx) | Link::Reference(tx, _) => tx,
+            Link::Linked(tx) | Link::Driven(tx, _) => tx,
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (events, rx) = mpsc::channel(event_buffer.max(1));

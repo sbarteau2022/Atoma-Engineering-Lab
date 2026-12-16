@@ -6,6 +6,8 @@
 # Then once against a copy of one PR-MLX-3 judgement whose gate 2 figure at
 # one position is raised over its bound while its words still say ok
 # (review pr-mlx-3-run-R15): that run must exit non-zero and name R-030.
+# Then once against a copy of one S-2 raw file with one token of one
+# concurrent reply changed: that run must exit non-zero and name R-033.
 # The repository's evidence files are not modified.
 
 set -euo pipefail
@@ -98,6 +100,24 @@ if [ "$status3" -eq 0 ]; then
 fi
 if ! printf '%s\n' "$out3" | grep -q 'FAIL R-030'; then
     echo "test_all.sh: planted gate 2 figure did not name R-030" >&2
+    exit 1
+fi
+
+tmp4=$(mktemp -d)
+trap 'rm -rf "$tmp" "$tmp3" "$tmp4"' EXIT
+mkdir -p "$tmp4/evidence/m1/s2"
+sed -E 's/^(second 57 [0-9 ]*[0-9]) [0-9]+$/\1 1/' "$repo/evidence/m1/s2/8bit-raw.txt" > "$tmp4/evidence/m1/s2/8bit-raw.txt"
+if cmp -s "$repo/evidence/m1/s2/8bit-raw.txt" "$tmp4/evidence/m1/s2/8bit-raw.txt"; then
+    echo "test_all.sh: the S-2 raw file has no reply to plant into" >&2
+    exit 1
+fi
+set +e
+out4=$(bash "$all" --root "$tmp4" 2>&1)
+status4=$?
+set -e
+printf '%s\n' "$out4" | grep 'R-033'
+if [ "$status4" -eq 0 ] || ! printf '%s\n' "$out4" | grep -q 'FAIL R-033'; then
+    echo "test_all.sh: a planted token in an S-2 reply did not fail R-033" >&2
     exit 1
 fi
 echo "test_all.sh: ok"

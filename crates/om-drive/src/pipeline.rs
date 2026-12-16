@@ -13,7 +13,7 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
-use crate::config::{DriveConfig, EngineSpec};
+use crate::config::{DriveConfig, EngineSpec, Executor, MlxSource};
 use crate::map;
 use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
@@ -118,18 +118,29 @@ pub(crate) fn build_engine(
     identity: &Identity,
 ) -> Result<Engine, OmError> {
     let s = &cfg.sched;
-    let engine = Engine::reference(
-        &spec.model,
-        spec.kv_dtype,
-        identity.record().parts().weights.0,
-        PoolConfig {
-            page_tokens: s.page_tokens,
-            page_count: s.page_count,
-            snapshot_count: s.snapshot_count,
-            max_in_flight: 1,
-        },
-    )?;
+    let pool = PoolConfig {
+        page_tokens: s.page_tokens,
+        page_count: s.page_count,
+        snapshot_count: s.snapshot_count,
+        max_in_flight: 1,
+    };
+    let engine = match &spec.executor {
+        Executor::Reference => Engine::reference(
+            &spec.model,
+            spec.kv_dtype,
+            identity.record().parts().weights.0,
+            pool,
+        )?,
+        Executor::Mlx(source) => mlx_engine(identity, spec, source, pool)?,
+    };
     let caps = engine.caps();
+    if caps.attention_layers > 0 && caps.page_dtype != spec.kv_dtype {
+        return Err(refuse(
+            "drive.open",
+            "the engine's page pool does not hold the element type the spec states",
+            format!("spec={:?}, engine={:?}", spec.kv_dtype, caps.page_dtype),
+        ));
+    }
     let parts = identity.record().parts();
     if parts.geometry.vocab_size != engine.vocab() || s.vocab_size != engine.vocab() {
         return Err(refuse(
@@ -176,6 +187,43 @@ pub(crate) fn build_engine(
         ));
     }
     Ok(engine)
+}
+
+/// The MLX executor through the one entry that checks the files against the
+/// identity.
+#[cfg(feature = "mlx")]
+fn mlx_engine(
+    identity: &Identity,
+    spec: &EngineSpec,
+    source: &MlxSource,
+    pool: PoolConfig,
+) -> Result<Engine, OmError> {
+    om_core::mlx::mlx_engine(
+        identity,
+        om_core::mlx::MlxCheckpoint {
+            dir: &source.dir,
+            description: &spec.model,
+            weights: &source.weights,
+            weights_digest: source.weights_digest,
+            kernel_answer: source.kernel_answer,
+        },
+        &source.settings,
+        pool,
+    )
+}
+
+#[cfg(not(feature = "mlx"))]
+fn mlx_engine(
+    _identity: &Identity,
+    _spec: &EngineSpec,
+    source: &MlxSource,
+    _pool: PoolConfig,
+) -> Result<Engine, OmError> {
+    Err(refuse(
+        "drive.open",
+        "this build has no MLX executor; it needs the cargo feature mlx",
+        format!("model={}", source.dir.display()),
+    ))
 }
 
 fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {

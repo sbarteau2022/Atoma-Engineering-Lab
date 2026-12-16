@@ -9,6 +9,12 @@ description = "Process edge of the One Mind engine: HTTP/1.1 and HTTP/2 with str
 [lints]
 workspace = true
 
+[features]
+# `--engine mlx`: the MLX executor behind the scheduler driver. Off by default;
+# needs OM_MLX_ROOT, as om-engine-sys's `mlx` does. Without it the flag is
+# refused with H-ENGINE-01.
+mlx = ["om-drive/mlx", "om-engine-sys/mlx"]
+
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
@@ -31,3 +37,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync",
 [dev-dependencies]
 hyper = { version = "1", default-features = false, features = ["client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client", "client-legacy"] }
+
+[[test]]
+name = "mlx_server"
+required-features = ["mlx"]

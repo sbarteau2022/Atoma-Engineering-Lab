@@ -5,22 +5,50 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 
+use om_engine_sys::engine::MlxSettings;
+use om_engine_sys::weights::WeightsDesc;
 use om_ir::model::{Dtype, ModelDescription};
 use om_ir::regulator::{
     Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
 };
 use om_ir::OmError;
 use om_sched::types::SchedulerConfig;
+use std::path::PathBuf;
 
-/// The engine a run builds: the model the CPU reference executor is driven
-/// with and the element type of its page pool. The reference executor loads
-/// no weights; the fingerprint that goes into every engine receipt is the
-/// identity's weights digest, the caller's statement of which weights the run
-/// stands for.
+/// The engine a run builds: the model, the element type of its page pool, and
+/// the executor that runs it. The fingerprint that goes into every engine
+/// receipt is the identity's weights digest.
 #[derive(Clone, Debug)]
 pub struct EngineSpec {
     pub model: ModelDescription,
+    /// The pool's element type. The MLX executor chooses its own, so there
+    /// this is what the caller expects and a difference is refused.
     pub kv_dtype: Dtype,
+    pub executor: Executor,
+}
+
+/// Which executor runs the steps.
+#[derive(Clone, Debug)]
+pub enum Executor {
+    /// The CPU reference executor. It loads no weights: the identity's
+    /// weights digest is the caller's statement of which weights the run
+    /// stands for.
+    Reference,
+    /// The MLX executor over the files of a checkpoint folder. Needs the
+    /// `mlx` feature; without it opening the engine is refused by name.
+    Mlx(Box<MlxSource>),
+}
+
+/// What the MLX executor loads, as `om-discover` read it from the folder.
+#[derive(Clone, Debug)]
+pub struct MlxSource {
+    pub dir: PathBuf,
+    pub weights: WeightsDesc,
+    /// `om-weights-digest-v1` of the files. It must be the identity's.
+    pub weights_digest: [u8; 32],
+    /// The known answer the engine must give (`om_core::mlx::MlxCheckpoint`).
+    pub kernel_answer: Option<[u8; 32]>,
+    pub settings: MlxSettings,
 }
 
 /// Configuration of a driver.

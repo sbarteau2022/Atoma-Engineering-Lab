@@ -150,22 +150,18 @@ fn is_separator_row(cells: &[&str], cols: usize) -> bool {
         })
 }
 
-/// `H-ENGINE-01`: `H`, an uppercase name, a numeric suffix.
+/// `H-ENGINE-01`, `H-KERNEL-PIN-01`: `H`, one or more uppercase words, a
+/// numeric suffix.
 fn is_hole_id(cell: &str) -> bool {
-    let mut parts = cell.split('-');
-    let Some(h) = parts.next() else {
+    let parts: Vec<&str> = cell.split('-').collect();
+    let [h, words @ .., num] = parts.as_slice() else {
         return false;
     };
-    let Some(name) = parts.next() else {
-        return false;
-    };
-    let Some(num) = parts.next() else {
-        return false;
-    };
-    parts.next().is_none()
-        && h == "H"
-        && !name.is_empty()
-        && name.bytes().all(|b| b.is_ascii_uppercase())
+    *h == "H"
+        && !words.is_empty()
+        && words
+            .iter()
+            .all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_uppercase()))
         && !num.is_empty()
         && num.bytes().all(|b| b.is_ascii_digit())
 }

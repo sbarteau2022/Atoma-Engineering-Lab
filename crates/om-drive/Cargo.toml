@@ -16,6 +16,9 @@ workspace = true
 # verify_run_with}`. The scorer-facing build never has it; this crate's own
 # integration tests turn it on through the dev-dependency below.
 test-seam = []
+# The MLX executor as an engine a run can be opened on (`Executor::Mlx`). Off
+# by default; needs OM_MLX_ROOT, as om-engine-sys's `mlx` does.
+mlx = ["om-core/mlx"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }

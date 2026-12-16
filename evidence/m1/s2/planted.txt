@@ -1,0 +1,18 @@
+Faults planted for S-2, 2026-12-15 (local time), Apple M1, at 58f02cb. One change, rebuilt, run, put back.
+Provenance: ours. Consumers: ONE_MIND.md row R-033. Command for 1 to 3:
+  cargo test --release -p om-server --features mlx --test mlx_server -- --nocapture --test-threads=1 the_4bit
+
+1. MLX_GATED_DELTA_CHUNK=1 in the environment, code unchanged.
+   FAILED in 4.91 s, the server does not start: "an environment variable replaces MLX's gated-delta kernel, and no
+   parity run judged the other one (variable=MLX_GATED_DELTA_CHUNK)", status UNSUPPORTED.
+
+2. rt_mlx_model_executor.cpp: the warm-up call fix_gated_delta_chunk() taken out.
+   FAILED in 4.49 s, the server does not start: "core.mlx: H-KERNEL-PIN-01: MLX runs another recurrent kernel than
+   the one this checkpoint was judged on (pinned=efc9f28742677c91..., found=698061edc496d2b2...)".
+
+3. rt_mlx_model_executor.cpp: in a step with two or more sequences, a one-token row reads the last sequence's token.
+   FAILED after the first pass: 1 of 100 replies equal the same prompt served alone.
+
+4. The verdict script on changed copies of the committed files (scripts/repro/test_all.sh runs the first in CI):
+   one token of a concurrent reply changed: FAIL. A token of R-030's case p1-64 changed at a position the float32
+   pass decides: FAIL. The two runs in before-fix/: FAIL.

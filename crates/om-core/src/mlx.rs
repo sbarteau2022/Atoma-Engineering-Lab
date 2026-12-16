@@ -18,15 +18,16 @@
 //! hands over what it read (`Checkpoint::description`,
 //! `Checkpoint::weights_digest`, `discover_weights`).
 //!
-//! Proven by PR-MLX-1 (ONE_MIND.md §6) or not at all: until a run of record
-//! passes for a setting, an engine built here is not linked into `om-server`.
+//! Proven by a ledger row or not at all: `om-server` serves an engine built
+//! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
+//! `om_server::mlx::PROVEN`).
 
 use crate::Identity;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
 use om_engine_sys::weights::WeightsDesc;
 use om_ir::core::Geometry;
 use om_ir::model::ModelDescription;
-use om_ir::OmError;
+use om_ir::{HoleId, OmError};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -50,13 +51,17 @@ pub struct MlxCheckpoint<'a> {
     pub weights: &'a WeightsDesc,
     /// `om-weights-digest-v1` of the files (`Checkpoint::weights_digest`).
     pub weights_digest: [u8; 32],
+    /// The [`Engine::kernel_answer`] the checkpoint's parity row stands on.
+    /// `None` runs whatever kernel MLX chose: for measuring, not for serving.
+    pub kernel_answer: Option<[u8; 32]>,
 }
 
 /// Creates the engine for `identity` over `checkpoint`.
 ///
 /// Refuses, naming the cause and both values: a weights digest that is not
 /// the identity's; a layer list, vocabulary size or hidden size that is not
-/// the identity's; and whatever [`Engine::mlx`] refuses.
+/// the identity's; whatever [`Engine::mlx`] refuses; and, as `H-KERNEL-PIN-01`,
+/// an engine whose known answer is not the pinned one.
 pub fn mlx_engine(
     identity: &Identity,
     checkpoint: MlxCheckpoint<'_>,
@@ -113,12 +118,25 @@ pub fn mlx_engine(
             ),
         ));
     }
-    Engine::mlx(
+    let engine = Engine::mlx(
         checkpoint.description,
         checkpoint.weights,
         settings,
         checkpoint.dir,
         parts.weights.0,
         pool,
-    )
+    )?;
+    if let Some(pinned) = checkpoint.kernel_answer {
+        let found = engine.kernel_answer()?;
+        if found != pinned {
+            return Err(refuse(
+                &format!(
+                    "{}: MLX runs another recurrent kernel than the one this checkpoint was judged on",
+                    HoleId::KernelPin01.code()
+                ),
+                format!("pinned={}, found={}", hex(&pinned), hex(&found)),
+            ));
+        }
+    }
+    Ok(engine)
 }

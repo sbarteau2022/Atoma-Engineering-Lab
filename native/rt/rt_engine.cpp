@@ -958,6 +958,19 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
     });
 }
 
+int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_error* err) {
+    static const char kSite[] = "rt_engine_kernel_answer";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        const auto answer = engine->executor->kernel_answer();
+        if (!answer)
+            rt::fail(RT_UNSUPPORTED, Diag("this executor has no known-answer input for this model")
+                                         .kv("executor", engine->pool_desc.executor));
+        std::copy(answer->begin(), answer->end(), out);
+    });
+}
+
 int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err) {
     static const char kSite[] = "rt_engine_completion_set";
     if (!engine) return null_arg(err, kSite, "engine");

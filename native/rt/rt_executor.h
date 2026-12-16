@@ -9,6 +9,8 @@
 #include "rt_plan_validator.h"
 #include "rt_snapshot_store.h"
 
+#include <optional>
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -37,6 +39,8 @@ public:
     virtual uint32_t determinism_modes() const = 0;  // RT_MODE_* bitmask
     virtual uint64_t page_floats() const = 0;
     virtual uint64_t snapshot_floats() const = 0;
+    // The known answer of rt_engine_kernel_answer, taken once at construction; nullopt when there is none.
+    virtual std::optional<std::array<uint8_t, 32>> kernel_answer() const { return std::nullopt; }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:

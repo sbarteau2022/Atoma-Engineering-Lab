@@ -35,6 +35,8 @@ pub enum HoleId {
     /// Surprise retired on a committed, checked outcome. The regulator does
     /// not emit it, so the ledger has no gain from a source.
     Ledger01,
+    /// A recurrent kernel of MLX other than the one a parity row judged.
+    KernelPin01,
 }
 
 impl HoleId {
@@ -49,6 +51,7 @@ impl HoleId {
         HoleId::Harness01,
         HoleId::Regulator01,
         HoleId::Ledger01,
+        HoleId::KernelPin01,
     ];
 
     /// Registry id, as written in ONE_MIND.md §8.6.
@@ -63,13 +66,14 @@ impl HoleId {
             HoleId::Harness01 => "H-HARNESS-01",
             HoleId::Regulator01 => "H-REGULATOR-01",
             HoleId::Ledger01 => "H-LEDGER-01",
+            HoleId::KernelPin01 => "H-KERNEL-PIN-01",
         }
     }
 
     /// The ONE_MIND.md section that specifies the missing capability.
     pub const fn section(self) -> &'static str {
         match self {
-            HoleId::Engine01 => "3.4",
+            HoleId::Engine01 | HoleId::KernelPin01 => "3.4",
             HoleId::Tokenizer01 => "3.4.2",
             HoleId::Discover01 | HoleId::Kernel01 | HoleId::Accel01 | HoleId::Calib01 => "3.4.4",
             HoleId::Harness01 | HoleId::Regulator01 => "3.6",

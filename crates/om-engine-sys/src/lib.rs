@@ -31,6 +31,7 @@
 pub mod abi;
 pub mod engine;
 pub mod raw;
+pub mod sha256;
 pub mod weights;
 
 use om_ir::substrate::{

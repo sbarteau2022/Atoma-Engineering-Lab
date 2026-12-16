@@ -702,6 +702,11 @@ mod sys {
             on: u32,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_kernel_answer(
+            engine: *const RtEngine,
+            out: *mut u8,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_collect_detail(
             engine: *mut RtEngine,
             ticket: u64,
@@ -898,6 +903,12 @@ mod sys {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
         unsafe { rt_engine_set_content_check(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; `out` is 32 writable bytes, which is what the
+        // callee writes; `err` is an exclusive reference.
+        unsafe { rt_engine_kernel_answer(h.0.as_ptr(), out.as_mut_ptr(), err) }
     }
 
     /// Collects a ticket into `buf`. The `rt_step_result` pointers are set
@@ -1115,6 +1126,17 @@ impl Engine {
             return Err(engine_error("set_content_check", status, &err));
         }
         Ok(())
+    }
+
+    /// What the executor's recurrent layer gives for fixed inputs, hashed
+    /// (`rt_engine_kernel_answer`): it tells the kernels MLX may choose apart.
+    pub fn kernel_answer(&self) -> Result<[u8; 32], OmError> {
+        let (mut out, mut err) = ([0u8; 32], blank_error());
+        let status = sys::kernel_answer(&self.handle, &mut out, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("kernel_answer", status, &err));
+        }
+        Ok(out)
     }
 
     pub fn caps(&self) -> Caps {
