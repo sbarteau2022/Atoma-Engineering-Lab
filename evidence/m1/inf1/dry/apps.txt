@@ -1,0 +1,6 @@
+r0-8bit-ours /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 
+r0-8bit-mlxlm /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 
+r0-8bit-omlx /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 
+r0-4bit-ours /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 
+r0-4bit-mlxlm /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 
+r0-4bit-omlx /Applications/Antigravity.app /Applications/Claude.app /Applications/Gemini.app 

@@ -1,0 +1,10 @@
+r0-8bit-ours: target/release/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir /private/tmp/claude-501/s/609775713349/scratchpad/s6-dry2/runs/r0-8bit-ours
+r0-8bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-8bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-8bit-mlxlm exit 143
+r0-8bit-omlx: ~/baselines/omlx/bin/omlx serve --model-dir ~/models --host 127.0.0.1 --port 4811 --memory-guard aggressive
+r0-8bit-omlx exit 143
+r0-4bit-ours: target/release/om-server --listen 127.0.0.1:4811 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir /private/tmp/claude-501/s/609775713349/scratchpad/s6-dry2/runs/r0-4bit-ours
+r0-4bit-mlxlm: ~/baselines/mlx-lm/bin/mlx_lm.server --model ~/models/Qwen3.5-0.8B-4bit --host 127.0.0.1 --port 4811 --prompt-cache-size 0
+r0-4bit-mlxlm exit 143
+r0-4bit-omlx: ~/baselines/omlx/bin/omlx serve --model-dir ~/models --host 127.0.0.1 --port 4811 --memory-guard aggressive
+r0-4bit-omlx exit 143
