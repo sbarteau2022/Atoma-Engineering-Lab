@@ -1,0 +1,90 @@
+Provenance: written by the M1 session, which will build this block, as its reviewer; consumer: the certifier's final text
+of PR-IEX-1 (ONE_MIND.md section 6) before it is frozen.
+Review R15: the DRAFT of PR-IEX-1, as on main (text of 4d32896). Date: 2026-12-16.
+
+VERDICT: not ready to freeze. The question, the weight format, the exact sum and the arms are sound and buildable on
+this Mac. Five points need a change of text (B1 to B5), because as written a property cannot be read, or reads the
+same whatever happens. The rest (N) fills in things the builder would otherwise have to choose. Nothing was built.
+
+MUST CHANGE
+B1. E2 cannot name the operations it is asked for. Once one operation's output differs, every later one gets other
+    inputs, so "the first operation whose output differs" names one operation and says nothing about the rest. The
+    decision rule needs "the linear layers are the ONLY operation that differs in A4", which no first difference
+    shows. Change: record the first difference, and beside it an isolated test. Take each operation's inputs from the
+    token-by-token way, give the same input bytes to that operation in each way, and compare its outputs. The list of
+    order-dependent operations is the isolated test's; the first difference stays as a cross-check.
+B2. E2 compares A4 and X16 through two different programs. By "Arms", A4 runs on our executor and X16 in an mlx-lm
+    script. Our executor has no per-operation digests, and the block allows no change to native/rt. A difference
+    between the two maps could then come from the program: our executor reads attention one row at a time and, since
+    U-1, gives equal bytes for M rows; mlx-lm feeds M rows as one chunk. Change: E2's A4 runs in the same script as
+    X16 (call it A4s). Say that "verify passes of M rows" there means M tokens fed in one cached call, not U-1's
+    kernel, and that the map describes mlx-lm's operations. It then says what the format removes, not what our
+    executor still lacks, and the rule that says a hole "can be closed" must say so too.
+B3. E2's pairs of ways are not defined. Three ways cover the prompt and the fourth only the 32 generated positions, at
+    four widths. Change, for instance: prompt ways {token by token, one pass, pieces of 64}, each compared with token
+    by token on every prompt row; then, from the token-by-token state, the 32 generated tokens at M = 1, 2, 4, 8, 16,
+    each width compared with M = 1. With per-operation digests per row.
+B4. Q2's "BFa against G32" cannot come out other than worse. KL(G32 || G32) is 0, so the difference is KL(G32 || BFa),
+    which is never negative. Change: the cost of INT8 activations is X16 - X16w (weights fixed) and BFa on its own,
+    as a size and not a verdict; the cost of the weight format is X16w against A4.
+B5. The bootstrap treats the thirteen cases as independent and they are not. p1-64 is the start of p1-256, p1-1024 and
+    new-a, and p1-256 the start of p1-1024 (checked on the case file's ids), so one text is counted up to four times
+    and the interval comes out too narrow. Change: resample ten groups, {p1-64, p1-256, p1-1024, new-a} being one.
+    Fix the rest of the rule as well: numpy Generator(PCG64(20261216)), mean per case first, percentile interval at
+    2.5 and 97.5 with linear interpolation. With ten groups "undecided" is likely. Say that undecided is not evidence
+    of equality: "exactness costs nothing measurable here" should read "no cost was resolved", with the interval.
+
+SHOULD BE STATED
+N1. Feeding G32's ids to A8 and A4. The runner of the S-2b path only runs free: it feeds the ids it chose itself. A
+    mode that takes the fed ids from a file is needed in sandbox/mlx-executor/parity (no native/rt change). List it
+    under "written by the M1 device session". R-034's logits cannot be reused, since their ids are the arm's own.
+N2. How G32 is computed. reference.py takes ids chosen elsewhere and does one float32 pass over case + ids. Here G32
+    picks its own ids, so say: prefill in one pass, then 32 cached steps, greedy, ties to the lowest id; the 33 rows
+    are those of one float32 pass over case + ids (PR-MLX-3's way) or of the steps. I suggest the one pass.
+N3. mlx-lm. reference.py needs mlx-lm 0.32.2, which is not installed. The venv also holds the mlx 0.32.5 that
+    om-server links against. Install with "--no-deps mlx-lm==0.32.2" after comparing the other packages with the
+    recorded freeze, and check the hashes of libmlx.dylib and mlx.metallib against evidence/m1/verify-m/env.txt
+    before and after. It is a download from PyPI, so it needs the owner's word. Whether mlx-lm loads the original
+    checkpoint as it is (tensor names model.language_model.*, conv1d stored (6144, 1, 4) where the converted copies
+    have (6144, 4, 1), vision and mtp.* tensors) could not be checked without it; the runner must refuse a tensor it
+    neither uses nor was told to ignore.
+N4. The embedding is tied (tie_word_embeddings true, both levels of config.json; no separate head tensor). So the
+    "else" branch is dead. State that the lookup reads beta * m * c as float32 in X16, X8 and X16w, and the bf16 rows
+    in BFa.
+N5. The quantizer's open cases. (a) A row of zeros has beta_max = 0: store beta = 0, m = 1, c = 0. (b) beta is stored
+    in float32: round it to float32 before the search, so the errors compared are those of the stored value.
+    (c) Codes past the end: c is clipped to 12, which happens for j > 0. (d) An exact tie between two codes goes to
+    the smaller |c|, already said; (e) which rows: each output row of the matrix as stored.
+N6. The rescale. The joined int32 sum can reach 3584 x 15240 = 54,620,160, above 2^24, so its conversion to float32
+    can round. That is still one fixed rounding of an exact integer, independent of order, but it is a third rounding
+    beside the "two multiplies": write y = (beta * s) * float32(S), ties to even.
+N7. MLX has no integer matmul (int32 is refused: "Only inexact types are supported"). So the float32 route over chunks
+    of at most 1,024 is the one to name. Dry check on this GPU with random codes, K = 3584, 1024 outputs: equal to
+    int64 for 16 rows at once and for one row at a time.
+N8. INT8 scale and rounding, checked the same way: max|x|/127, x/s and the rounded q are equal on MLX's GPU, MLX's CPU
+    and numpy for 4,096,000 normal random values. So GPU against CPU should differ only outside the linear layers.
+    E2 should still digest q beside the sums, so that a difference there is not booked to the sum.
+N9. Memory. The Mac has 8 GB. The language model is 751,894,528 weights in the linear layers and the head: 3.0 GB in
+    float32. Keep m * c as int8 (0.75 GB) and widen per call; one process per arm, as written, is needed.
+N10. Bits. The row scales cost 0.028 bit per weight over this model. X16 is 4.28 against A4's 4.50: 0.22 fewer, not
+    0.24. X8 is 4.53, so it has 0.03 more bits than A4, not equal. Say "about equal".
+N11. "Every linear layer": name them. In 18 blocks in_proj_qkv, in_proj_z, in_proj_a, in_proj_b, out_proj; in 6 blocks
+    q, k, v, o; in all 24 gate, up, down; the head. The same set is quantized in A4 and A8. conv1d (depthwise, 4 wide)
+    is not among them and stays float. The "expects" paragraph should name conv1d as one more possible source.
+N12. E1's size is fine if it keeps the INT8 inputs once per call and the integer sums as digests, except for the first
+    difference, which is kept whole. Say whether prompt rows are included: the head's sums at every prompt row of
+    held-a are 34 x 248,320 values.
+N13. Labels swapped. The reader can catch two swapped arms only if each record names the digest of the weights it ran
+    and whether the activations were INT8. Require both.
+
+DISK. One arm is 429 x 993,280 bytes = 0.43 GB of logits; G32 and six arms are 3.0 GB. E2 adds digests, and if its
+logits are kept for 32 positions, three cases, two arms and eight ways, about 1.6 GB. There are 69 GB free.
+
+DERIVABLE FROM FILES. E1: yes (inputs, weights and sums). Q1 and Q2: yes, from the logits. E2: yes after B1 to B3, from
+the digests. The packing: yes; the reviewer can take three matrices again from the hub's copy at 2fc06364.
+
+ORDER OF BUILD, once frozen. Packer and its independent check; integer linear and E1 on the development texts; G32 and
+the fed-ids mode; arms; reader with its planted faults; then review, then the run.
+
+NOT CHECKED. The numbers quoted from arXiv 2611.00486 were not read again here. How long the packer takes is not known;
+it is to be measured on the development texts.
