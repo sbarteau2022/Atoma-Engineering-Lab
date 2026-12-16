@@ -25,6 +25,7 @@ use om_ir::core::{Fact, Phase};
 use om_ir::harness::Digest32;
 use om_ir::model::Dtype;
 use om_ir::regulator::{Mode, PlanAction};
+use om_ir::substrate::Backend;
 use om_ir::{HoleId, OmError};
 use om_sched::record::InputEvent;
 use std::fs;
@@ -121,7 +122,7 @@ fn the_option_set_digest_is_independent_of_order() {
 
 #[test]
 fn one_option_is_recorded_by_count_and_is_not_a_choice() {
-    let class = classify_forward(Mode::Shadow, &[draft(0)]).unwrap();
+    let class = classify_forward(Mode::Shadow, Backend::Reference, &[draft(0)]).unwrap();
     let ForwardClass::NoChoice { count, .. } = class else {
         panic!("one option was treated as a choice: {class:?}");
     };
@@ -130,13 +131,17 @@ fn one_option_is_recorded_by_count_and_is_not_a_choice() {
 
 #[test]
 fn acting_on_a_speculation_option_is_refused() {
-    let err = classify_forward(Mode::Acting, &[draft(0), draft(3)])
+    let err = classify_forward(Mode::Acting, Backend::Reference, &[draft(0), draft(3)])
         .unwrap_err()
         .to_string();
     assert!(err.contains("acting"), "{err}");
     assert!(
+        err.contains("option=1") && err.contains("field=draft") && err.contains("U-1/G-INF-3"),
+        "the refusal names the option, its field and the hole: {err}"
+    );
+    assert!(
         !err.contains("draft_len"),
-        "the refusal names an option to run: {err}"
+        "the refusal names an action to run: {err}"
     );
     // A run in Acting still finishes: with the shipped registry there is no
     // option to act on, and none is executed.
@@ -224,7 +229,7 @@ fn a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice() {
 #[test]
 fn seventeen_options_are_classified_and_recorded_as_too_many_to_ask() {
     let actions: Vec<PlanAction> = (0..=16u8).map(draft).collect();
-    let class = classify_forward(Mode::Shadow, &actions).unwrap();
+    let class = classify_forward(Mode::Shadow, Backend::Reference, &actions).unwrap();
     let ForwardClass::TooManyToAsk { count, digest } = class else {
         panic!("17 options must be TooManyToAsk, not NoChoice: {class:?}");
     };
@@ -232,7 +237,7 @@ fn seventeen_options_are_classified_and_recorded_as_too_many_to_ask() {
     assert_ne!(digest, Digest32::ZERO);
 
     // Acting on 17 options is still refused.
-    let err = classify_forward(Mode::Acting, &actions)
+    let err = classify_forward(Mode::Acting, Backend::Reference, &actions)
         .unwrap_err()
         .to_string();
     assert!(err.contains("acting"), "{err}");

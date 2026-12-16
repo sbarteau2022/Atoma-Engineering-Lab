@@ -490,7 +490,14 @@ pub fn run_with_env(
 ) -> Result<EnvRun, OmError> {
     let ms = cfg.ms_per_tick;
     let engine = build_engine(&cfg, spec, &identity)?;
-    let mut pipe = Pipeline::open_with(&cfg, engine, identity, RegSide::live(cfg.regulator), env)?;
+    let mut pipe = Pipeline::open_with(
+        &cfg,
+        engine,
+        identity,
+        RegSide::live(cfg.regulator),
+        spec.executor.backend(),
+        env,
+    )?;
     let mut completions = Vec::new();
     for req in requests {
         if req.id > MAX_REQUEST_ID {
@@ -750,6 +757,7 @@ fn verify_run_inner(
         engine,
         identity,
         RegSide::replaying(&reg_log),
+        spec.executor.backend(),
         forward_env,
     )
     .map_err(|e| named(FILE_INPUTS, e))?;

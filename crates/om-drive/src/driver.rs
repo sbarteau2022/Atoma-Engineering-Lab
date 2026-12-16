@@ -38,6 +38,8 @@ use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
 use om_engine_sys::engine::Engine;
+use om_ir::regulator::Mode;
+use om_ir::substrate::Backend;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::record::{InputEvent, NoPlanReason};
@@ -167,18 +169,43 @@ impl Driver {
         identity: Identity,
     ) -> Result<Driver, OmError> {
         let engine = build_engine(&cfg, spec, &identity)?;
-        Driver::open_with(cfg, engine, identity)
+        Driver::open_on(cfg, engine, identity, spec.executor.backend())
     }
 
     /// As [`Driver::open`] with an engine the caller built (it must have
     /// been built as [`Driver::open`] would, and not have allocated pages).
+    ///
+    /// The driver cannot read which executor a caller-built engine runs, so
+    /// it cannot hold an acting regulator to that executor's lossless sets
+    /// (G-REG-5): a configuration whose regulator mode is `Acting` is
+    /// refused here. Off and Shadow return the default at every point.
     pub fn open_with(
         cfg: DriveConfig,
         engine: Engine,
         identity: Identity,
     ) -> Result<Driver, OmError> {
+        if cfg.regulator.mode() == Mode::Acting {
+            return Err(refuse(
+                "drive.open",
+                "an acting regulator needs the executor the driver built, to read its lossless sets; a caller-built engine names none",
+                "mode=Acting",
+            ));
+        }
+        // The narrowest sets (every scheduler point at its default). Off and
+        // Shadow never read them: neither acts on an option.
+        Driver::open_on(cfg, engine, identity, Backend::Mlx)
+    }
+
+    /// Opens on an engine built for `backend`, the executor whose lossless
+    /// sets an acting regulator is held to.
+    fn open_on(
+        cfg: DriveConfig,
+        engine: Engine,
+        identity: Identity,
+        backend: Backend,
+    ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg)?;
+        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend)?;
         Ok(Driver {
             pipe,
             cfg,

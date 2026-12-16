@@ -91,6 +91,7 @@
 //! `encode(decode(b)) == b` for every accepted `b`.
 
 use crate::harness::Digest32;
+use crate::substrate::Backend;
 use crate::OmError;
 use std::fmt;
 
@@ -890,7 +891,10 @@ impl Policy {
 // ------------------------------------------------------------ decisions
 
 /// What one option does. Each variant belongs to exactly one
-/// [`DecisionPoint`]; every one is an exact plan (ONE_MIND.md §5.0 item 1).
+/// [`DecisionPoint`]; every one is offered as an exact plan (ONE_MIND.md
+/// §5.0 item 1), and an acting regulator is held to that by
+/// [`acting_lossless`]: only when every option of a decision is in its
+/// point's lossless set on the run's executor is a choice among them taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanAction {
     /// Admit this many waiting requests.
@@ -1973,6 +1977,10 @@ pub enum LosslessBasis {
     Proved,
     /// A measured ledger row puts the other values in.
     Measured { row: &'static str },
+    /// PROVED from how the named executor computes: every option of the
+    /// point leaves each sequence's numbers unchanged by construction
+    /// ([`ScheduleField::lossless`]).
+    Construction { executor: &'static str },
 }
 
 impl ForwardField {
@@ -2056,6 +2064,14 @@ pub enum LosslessHole {
     /// Q12: the lossy class `Π_ε` (skipping layers) stays closed until
     /// PR-REG-2.
     LossyClassClosed,
+    /// U-1: a prompt prefilled in chunks of another size is not yet shown to
+    /// give, bit for bit, the K/V, the state and the tokens of the default
+    /// chunking on the served executor.
+    ChunkEqualsDefault,
+    /// U-1: K/V and state computed again after an eviction or a preemption
+    /// are not yet shown bit-identical to the ones kept, on the served
+    /// executor.
+    RecomputeEqualsKept,
 }
 
 impl LosslessHole {
@@ -2065,6 +2081,10 @@ impl LosslessHole {
             LosslessHole::LaneRowsUndefined => "lane-rows-undefined",
             LosslessHole::BatchWiderThanMeasured => "U-1 batch-equals-solo on the served executor",
             LosslessHole::LossyClassClosed => "Q12 lossy class closed",
+            LosslessHole::ChunkEqualsDefault => {
+                "U-1 chunked-prefill-equals-default on the served executor"
+            }
+            LosslessHole::RecomputeEqualsKept => "U-1 recompute-equals-kept on the served executor",
         }
     }
 }
@@ -2307,6 +2327,241 @@ fn forward_consistent(
             value: u32::from(verify_rows),
             with: ForwardField::Length,
         });
+    }
+    Ok(())
+}
+
+impl ForwardPolicy {
+    /// The forward-pass policy of one speculation option of a sequence:
+    /// draft on exactly when `draft_len > 0`, `lanes` as the width,
+    /// `draft_len` as the length, and the verify band `1 + draft_len`. An
+    /// option sets only these; batch and depth are not its to set and are
+    /// read at `π₀`'s value, as `om_regulator::hold::ServedGate` reads them.
+    pub fn speculation(draft_len: u8, lanes: u8) -> Result<ForwardPolicy, ForwardRefusal> {
+        ForwardPolicy::new(
+            draft_len > 0,
+            lanes,
+            draft_len,
+            draft_len.saturating_add(1),
+            1,
+            0,
+        )
+    }
+}
+
+// ------------------------------------- acting on a decision (packet T-A)
+
+/// The scheduler's three decision points of ONE_MIND.md §3.6 (admission,
+/// step budget, page residency), each as the property of a plan its options
+/// change. Packet T-A.
+///
+/// An option of these points never changes a sequence's forward pass: its
+/// [`ForwardPolicy`] stays [`ForwardPolicy::DEFAULT`]. What it changes is
+/// which sequences share a plan (admission), how a prompt is cut into
+/// prefill chunks (step budget), and whether a past position's K/V and state
+/// are kept or computed again (page residency, for eviction and preemption).
+/// Every option of a point is lossless (G-REG-5: the bytes of every reply
+/// are those of the default) exactly when the executor's numbers for a
+/// sequence do not depend on that property. That is a fact of the executor,
+/// so the set is read per [`Backend`] ([`ScheduleField::lossless`]).
+///
+/// # The sets, and the proof obligation of each
+///
+/// | Point | Reference executor | MLX executor (the served one) |
+/// |---|---|---|
+/// | admission | every option | the default alone: [`LosslessHole::BatchWiderThanMeasured`] |
+/// | step budget | every option | the default alone: [`LosslessHole::ChunkEqualsDefault`] |
+/// | page residency | every option | the default alone: [`LosslessHole::RecomputeEqualsKept`] |
+///
+/// *Reference executor, PROVED by construction*
+/// ([`LosslessBasis::Construction`]). `native/rt/rt_reference_executor.cpp`
+/// computes every q, k and v value as a hash of (token, position, layer,
+/// head, dim); a sequence's attention reads only its own pages, keys in
+/// ascending position; its recurrence updates only its own state, one token
+/// at a time in order; its logits are accumulated in a fixed order from
+/// those. So, for every sequence: (admission) its numbers do not depend on
+/// which other sequences share its plan; (step budget) a position's k and v
+/// depend on its token and position only and a row's attention on the keys
+/// at or before it, so the chunk a position falls in changes no number;
+/// (page residency) K/V computed again after an eviction or a preemption is
+/// the same hash of the same token and position as the K/V kept, and state
+/// computed again is the same recurrence in the same order. Sampling seeds
+/// are a function of the request's seed, its id and the index of the token
+/// generated (`om_sched::determinism::derive_seed`; the executor adds the
+/// sequence id and the position), none of which an option of these points
+/// changes. The check that would catch a break of any of this is the
+/// byte comparison of every reply in Off, Shadow and Acting
+/// (`crates/om-drive/tests/greg5.rs`, `crates/om-drive/tests/acting.rs`).
+///
+/// *MLX executor, OPEN.* Nothing in this build shows, on the served
+/// executor, a sequence's tokens unchanged by the plan's other rows beyond
+/// one sequence (the open fact of [`LOSSLESS_BATCH`]), by the chunking of
+/// its prompt, or by recomputing its K/V and state. The set is the default
+/// alone. A set widens only on a new PROVED or MEASURED fact, here and in
+/// ONE_MIND.md §3.6 together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ScheduleField {
+    Admission,
+    StepBudget,
+    PageResidency,
+}
+
+/// The lossless set of a scheduler decision point on one executor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleSet {
+    /// Every option the caller enumerates for the point.
+    Every { basis: LosslessBasis },
+    /// The caller's default alone; `hole` is the open fact that keeps every
+    /// other option out.
+    DefaultOnly { hole: LosslessHole },
+}
+
+impl ScheduleField {
+    pub const ALL: &'static [ScheduleField] = &[
+        ScheduleField::Admission,
+        ScheduleField::StepBudget,
+        ScheduleField::PageResidency,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ScheduleField::Admission => "admission",
+            ScheduleField::StepBudget => "step_budget",
+            ScheduleField::PageResidency => "page_residency",
+        }
+    }
+
+    /// The field of a decision point; `None` for speculation, whose options
+    /// are read against the [`ForwardPolicy`] sets instead.
+    pub const fn of(point: DecisionPoint) -> Option<ScheduleField> {
+        match point {
+            DecisionPoint::Admission => Some(ScheduleField::Admission),
+            DecisionPoint::StepBudget => Some(ScheduleField::StepBudget),
+            DecisionPoint::PageResidency => Some(ScheduleField::PageResidency),
+            DecisionPoint::Speculation => None,
+        }
+    }
+
+    /// The open fact that keeps the served executor's set at the default.
+    pub const fn hole(self) -> LosslessHole {
+        match self {
+            ScheduleField::Admission => LosslessHole::BatchWiderThanMeasured,
+            ScheduleField::StepBudget => LosslessHole::ChunkEqualsDefault,
+            ScheduleField::PageResidency => LosslessHole::RecomputeEqualsKept,
+        }
+    }
+
+    /// The point's lossless set on `backend` (see the table above).
+    pub const fn lossless(self, backend: Backend) -> ScheduleSet {
+        match backend {
+            Backend::Reference => ScheduleSet::Every {
+                basis: LosslessBasis::Construction {
+                    executor: "native/rt/rt_reference_executor.cpp",
+                },
+            },
+            Backend::Mlx => ScheduleSet::DefaultOnly { hole: self.hole() },
+        }
+    }
+}
+
+/// Why a decision may not be acted on. Every variant names the option and,
+/// where one applies, the field and the open fact that keeps it out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActingRefusal {
+    /// The default index is past the options.
+    NoDefault { default: usize, count: usize },
+    /// A speculation option outside the [`ForwardPolicy`] sets.
+    Forward {
+        option: usize,
+        refusal: ForwardRefusal,
+    },
+    /// An option of a scheduler point, other than the default, on an
+    /// executor whose set for the point is the default alone.
+    Schedule {
+        option: usize,
+        field: ScheduleField,
+        backend: Backend,
+        hole: LosslessHole,
+    },
+}
+
+impl fmt::Display for ActingRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            ActingRefusal::NoDefault { default, count } => write!(
+                f,
+                "regulator.acting: the default index is past the options (default={default}, count={count})"
+            ),
+            ActingRefusal::Forward { option, refusal } => write!(
+                f,
+                "regulator.acting: acting is refused, an option is outside the forward-pass lossless sets (option={option}; {refusal})"
+            ),
+            ActingRefusal::Schedule {
+                option,
+                field,
+                backend,
+                hole,
+            } => write!(
+                f,
+                "regulator.acting: acting is refused, an option other than the default is outside the lossless set (option={option}, field={}, executor={}, hole={})",
+                field.name(),
+                backend.name(),
+                hole.code()
+            ),
+        }
+    }
+}
+
+impl From<ActingRefusal> for OmError {
+    fn from(r: ActingRefusal) -> OmError {
+        OmError::Refused(r.to_string())
+    }
+}
+
+/// Whether the regulator may act on a decision of `actions` with the
+/// caller's default at `default`, on an engine run by `backend`: `Ok` only if
+/// every option, the default included, is in its point's lossless set, so
+/// that whatever the regulator chooses the bytes of every reply are the
+/// default's (G-REG-5). The first option outside is refused by name.
+///
+/// A speculation option must build a [`ForwardPolicy`]
+/// ([`ForwardPolicy::speculation`]); those sets are the served executor's
+/// and are read on every backend (the reference executor refuses any draft).
+/// An option of a scheduler point other than the default must be in
+/// [`ScheduleField::lossless`] for `backend`.
+pub fn acting_lossless(
+    backend: Backend,
+    actions: &[PlanAction],
+    default: usize,
+) -> Result<(), ActingRefusal> {
+    if default >= actions.len() {
+        return Err(ActingRefusal::NoDefault {
+            default,
+            count: actions.len(),
+        });
+    }
+    for (option, action) in actions.iter().enumerate() {
+        let field = match *action {
+            PlanAction::Speculate { draft_len, lanes } => {
+                ForwardPolicy::speculation(draft_len, lanes)
+                    .map_err(|refusal| ActingRefusal::Forward { option, refusal })?;
+                continue;
+            }
+            PlanAction::Admit { .. } => ScheduleField::Admission,
+            PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
+            PlanAction::Pages { .. } => ScheduleField::PageResidency,
+        };
+        if option == default {
+            continue;
+        }
+        if let ScheduleSet::DefaultOnly { hole } = field.lossless(backend) {
+            return Err(ActingRefusal::Schedule {
+                option,
+                field,
+                backend,
+                hole,
+            });
+        }
     }
     Ok(())
 }
@@ -3560,5 +3815,183 @@ mod tests {
             }
         );
         assert!(OmError::from(e).to_string().contains("with=length"));
+    }
+
+    // ------------------------------------------------- acting (packet T-A)
+
+    fn draft(draft_len: u8, lanes: u8) -> PlanAction {
+        PlanAction::Speculate { draft_len, lanes }
+    }
+
+    /// Two options of each scheduler point, the default first.
+    fn schedule_pairs() -> [(ScheduleField, [PlanAction; 2]); 3] {
+        [
+            (
+                ScheduleField::Admission,
+                [
+                    PlanAction::Admit { requests: 1 },
+                    PlanAction::Admit { requests: 0 },
+                ],
+            ),
+            (
+                ScheduleField::StepBudget,
+                [
+                    PlanAction::StepBudget { tokens: 8 },
+                    PlanAction::StepBudget { tokens: 4 },
+                ],
+            ),
+            (
+                ScheduleField::PageResidency,
+                [
+                    PlanAction::Pages { keep: 0, spill: 2 },
+                    PlanAction::Pages { keep: 1, spill: 1 },
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn schedule_sets_are_every_option_on_the_reference_and_the_default_on_mlx() {
+        for &f in ScheduleField::ALL {
+            assert_eq!(
+                f.lossless(Backend::Reference),
+                ScheduleSet::Every {
+                    basis: LosslessBasis::Construction {
+                        executor: "native/rt/rt_reference_executor.cpp"
+                    }
+                },
+                "{f:?}"
+            );
+            assert_eq!(
+                f.lossless(Backend::Mlx),
+                ScheduleSet::DefaultOnly { hole: f.hole() },
+                "{f:?}"
+            );
+        }
+        assert_eq!(
+            ScheduleField::Admission.hole(),
+            LosslessHole::BatchWiderThanMeasured,
+            "the open fact of LOSSLESS_BATCH"
+        );
+        assert_eq!(
+            ScheduleField::StepBudget.hole(),
+            LosslessHole::ChunkEqualsDefault
+        );
+        assert_eq!(
+            ScheduleField::PageResidency.hole(),
+            LosslessHole::RecomputeEqualsKept
+        );
+        assert_eq!(ScheduleField::of(DecisionPoint::Speculation), None);
+        for (f, pair) in schedule_pairs() {
+            assert_eq!(ScheduleField::of(pair[0].point()), Some(f));
+        }
+    }
+
+    #[test]
+    fn acting_on_the_reference_takes_every_scheduler_option() {
+        for (f, pair) in schedule_pairs() {
+            assert_eq!(
+                acting_lossless(Backend::Reference, &pair, 0),
+                Ok(()),
+                "{f:?}"
+            );
+            assert_eq!(
+                acting_lossless(Backend::Reference, &pair, 1),
+                Ok(()),
+                "{f:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn acting_on_mlx_refuses_every_scheduler_option_but_the_default_by_name() {
+        for (f, pair) in schedule_pairs() {
+            // The default alone is no choice and passes, wherever it stands.
+            assert_eq!(acting_lossless(Backend::Mlx, &pair[..1], 0), Ok(()));
+            for default in [0, 1] {
+                let other = 1 - default;
+                let e = acting_lossless(Backend::Mlx, &pair, default).unwrap_err();
+                assert_eq!(
+                    e,
+                    ActingRefusal::Schedule {
+                        option: other,
+                        field: f,
+                        backend: Backend::Mlx,
+                        hole: f.hole()
+                    },
+                    "{f:?}"
+                );
+                let t = message(e.into());
+                assert!(t.contains(&format!("option={other}")), "{t}");
+                assert!(t.contains(&format!("field={}", f.name())), "{t}");
+                assert!(t.contains("executor=mlx"), "{t}");
+                assert!(t.contains(f.hole().code()), "{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn acting_on_a_speculation_option_reads_the_forward_sets_on_every_backend() {
+        for backend in [Backend::Reference, Backend::Mlx] {
+            assert_eq!(acting_lossless(backend, &[draft(0, 0)], 0), Ok(()));
+            // A draft: field draft is the first one outside its set.
+            let e = acting_lossless(backend, &[draft(0, 0), draft(3, 0)], 0).unwrap_err();
+            assert_eq!(
+                e,
+                ActingRefusal::Forward {
+                    option: 1,
+                    refusal: ForwardRefusal::NotLossless {
+                        field: ForwardField::Draft,
+                        value: 1,
+                        hole: LosslessHole::VerifyEqualsSolo
+                    }
+                }
+            );
+            let t = message(e.into());
+            assert!(t.contains("option=1") && t.contains("field=draft"), "{t}");
+            assert!(t.contains(LosslessHole::VerifyEqualsSolo.code()), "{t}");
+            // A lane: field width.
+            let e = acting_lossless(backend, &[draft(0, 0), draft(0, 2)], 0).unwrap_err();
+            assert_eq!(
+                e,
+                ActingRefusal::Forward {
+                    option: 1,
+                    refusal: ForwardRefusal::NotLossless {
+                        field: ForwardField::Width,
+                        value: 2,
+                        hole: LosslessHole::LaneRowsUndefined
+                    }
+                }
+            );
+            // The default is checked too: a draft named the default is refused.
+            let e = acting_lossless(backend, &[draft(2, 0), draft(0, 0)], 0).unwrap_err();
+            assert!(
+                matches!(e, ActingRefusal::Forward { option: 0, .. }),
+                "{e:?}"
+            );
+        }
+        assert_eq!(
+            ForwardPolicy::speculation(0, 0).unwrap(),
+            ForwardPolicy::DEFAULT
+        );
+    }
+
+    #[test]
+    fn acting_refuses_a_default_past_the_options() {
+        let pair = schedule_pairs()[0].1;
+        assert_eq!(
+            acting_lossless(Backend::Reference, &pair, 2),
+            Err(ActingRefusal::NoDefault {
+                default: 2,
+                count: 2
+            })
+        );
+        assert_eq!(
+            acting_lossless(Backend::Reference, &[], 0),
+            Err(ActingRefusal::NoDefault {
+                default: 0,
+                count: 0
+            })
+        );
     }
 }
