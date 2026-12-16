@@ -1,0 +1,44 @@
+Review R15: packet S-7c (rows of several sequences in one pass), PR 69, branch submit/s7c-rows-one-pass, head a122e20
+Author: M1 device session. Reviewer (certifier): engine thread. Date 2026-12-16.
+
+What it does: single-token steps of up to 8 sequences share one pass through every quantized matrix
+(native/rt/rt_qmv_rows.h, a Metal port of MLX 0.32.5 affine_qmv_fast for group 64 at 4/8 bits);
+attention and the gated-delta recurrence still run per sequence on its own pages and state; all rows
+are computed before any is written; prompt pieces, expert layers and unsupported matrices run alone.
+rt_engine_rows_get added (ABI stays 3); om-server prints the counts at stop.
+
+Read by the certifier against MLX 0.32.5 source (cloud venv mlx/include/.../kernels/quantized.h):
+- load_vector, bits 8: sum += x[i]; x_thread[i] = x[i]. bits 4: sum += U(x[i])+...+U(x[i+3]);
+  x_thread scaled by 1, 1/16, 1/256, 1/4096. Port: identical order and operands.
+- qdot: accum over values_per_thread (8-bit x*w; 4-bit uint16 masks 0x000f..0xf000), returns
+  scale*accum + sum*bias. Port: identical expression per row m.
+- qmv_fast_impl: out_row = tid.y*8 + simd_gid*4; ws += out_row*row_bytes + simd_lid*8; group index
+  out_row*K/64 + simd_lid/(64/vpt); 4 results per simdgroup; simd_sum then lane 0 stores T. Port matches.
+  The tail block of MLX is a no-op for >=2 bits when K % 512 == 0, which rt_qmv_rows_takes requires
+  (scales.shape(1) % 8), and out % 8 == 0 (no partial rows). Grid {32, out/4}, threadgroup {32, 2}
+  gives out/8 threadgroups as MLX's.
+So each row's arithmetic is MLX's single-row arithmetic, in the same order; bit identity to the solo
+path follows if the batched non-matmul MLX ops (rms_norm, conv1d, rotation, scale) are row-independent,
+which the author checked on real weights and rows.rs checks every step.
+
+Re-run in the cloud (after merging origin/main 1a4a77d): cargo fmt --check ok; clippy -D warnings
+(om-engine-sys, om-drive, om-server, all targets) ok; cargo test om-engine-sys, om-drive, om-server:
+all ok, 0 failed (rows.rs prints "not run" without the MLX feature and weights, as the repo's other
+real-weight tests do). om-freeze 7 gates ok. MLX code cannot be built here (macOS headers).
+
+Author's evidence (M1, both widths, PR body): rows.rs 200 sequence steps in 42 shared passes equal solo
+in tokens, logits, pages, snapshots; 4 planted faults caught (MLX's own multi-row product, wrong
+position, wrong conv tail, shared pass never taken); S-2 workload 100 requests unchanged vs main,
+1,451 shared passes per width, both run records verify.
+
+Findings
+F1 (owed, M1) No certifier mutant could be run (no MLX in the cloud). Certifier mutant C1, to be run by
+   the M1 with S-7b and reported: in rt_qmv_rows_body, 8-bit branch, accumulate sum[m] over i from
+   values_per_thread-1 down to 0 (a pure rounding-order change). rows.rs at 8-bit must fail.
+F2 (limit, stated) rows.rs passes silently in the cloud; its result is the M1's. Same convention as
+   the repo's other real-weight tests.
+F3 (limit, accepted) an MLX error inside a shared pass fails every sequence in it, counted in the message.
+F4 (scope) prefill still one sequence at a time; no timing claim; R-035's batching loss is answered
+   only when timed under its own block.
+
+Verdict: CERTIFIED (build and bit-identity), F1 owed before any timed sitting.
