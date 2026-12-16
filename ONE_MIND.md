@@ -1430,7 +1430,7 @@ Status: written 2026-12-15 by the engine thread before any corpus graph of PR-ME
 <!-- PREREG:PR-SIG-1:BEGIN -->
 ### PR-SIG-1 — Curvature signature of the admitted K-CODE graph (packet M-9, batch V4-2)
 
-Status: written 2026-12-16 by the cloud thread that ran V4-1, after R-028 and before any embedding was fitted; frozen by the same thread at the commit that introduced it, with no independent reader first. From that commit no space, split, seed, step count, rate or reading changes; a change is a new block.
+Status: **FROZEN 2026-12-16** by its author, the cloud thread that ran V4-1, after R-028 and before any embedding was fitted, at the commit that introduced this line, with no independent reader first. From that commit no space, split, seed, step count, rate or reading changes; a change is a new block.
 
 **Question.** On the one K-CODE graph PR-MEM-3 admitted (R-028: elle-worker, TREE-LIKE), does a product of a hyperbolic and a flat factor at fixed total dimension preserve graph distance on held-out pairs better than all-flat and better than all-hyperbolic? The owner's bet (2026-12-15) is that the mixed product wins.
 
