@@ -1,0 +1,170 @@
+Provenance: ours, read on 2026-12-16 on the M1, before the two baseline servers of PR-INF-1-M1 (R-035) were
+removed to free disk space. Consumer: any later sitting that needs the same baselines.
+
+Both lived in venvs of Homebrew python@3.12 (3.12.13): ~/baselines/mlx-lm and ~/baselines/omlx.
+
+Install again
+  mlx-lm   <python of ~/baselines/mlx-lm> -m pip install mlx-lm==0.32.2          (PyPI)
+  oMLX     python3.12 -m venv ~/baselines/omlx, then pip install this wheel with the freeze below as constraints:
+           https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl
+           41,764,404 bytes, sha256 97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf
+           Checked on 2026-12-16: the release lists this digest, and the four git commits in the freeze still resolve.
+
+Kept, because om-server is built against it and loads it when it runs
+  ~/baselines/mlx-lm  the venv with mlx 0.32.5 and mlx-metal 0.32.5 (OM_MLX_ROOT). Only the mlx-lm package goes.
+
+What needs mlx-lm put back first
+  sandbox/mlx-executor/parity/reference.py  (imports mlx_lm)
+  scripts/bench/inf1_m1.sh                  (both baselines)
+
+== pip freeze, ~/baselines/mlx-lm
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+filelock==4.5.2
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+huggingface_hub==2.7.0
+idna==3.22
+Jinja2==3.1.6
+kernels==0.19.1
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+mlx==0.32.5
+mlx-lm==0.32.2
+mlx-metal==0.32.5
+numpy==2.5.5
+packaging==26.4
+protobuf==7.37.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+PyYAML==6.0.4
+regex==2026.12.10
+rich==15.0.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+shellingham==1.5.4
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.27.1
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+
+== pip freeze, ~/baselines/omlx
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cobble==0.1.4
+cohere_melody==0.15.3
+cryptography==51.0.1
+datasets==5.2.0
+ddgs==9.16.1
+defusedxml==0.7.1
+dill==0.4.1
+fastapi==0.168.0
+filelock==4.5.2
+flatbuffers==26.12.11
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore==1.0.9
+httpcore2==2.18.1
+httpx==0.29.0
+httpx2==2.18.1
+huggingface_hub==2.7.0
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+kernels==0.19.1
+llguidance==1.9.1
+lxml==6.2.1
+magika==1.0.3
+mammoth==1.13.1
+markdown-it-py==4.3.0
+markdownify==1.2.4
+markitdown==0.1.9
+MarkupSafe==3.0.4
+mdurl==0.1.2
+miniaudio==1.73
+mistral_common==1.13.1
+mlx==0.32.5
+mlx-audio @ git+https://github.com/Neywa-Labs/mlx-audio@1157775c1999654b1ebde41ed03d88108e23f88b
+mlx-embeddings @ git+https://github.com/Blaizzy/mlx-embeddings@32981fa4e8064ed664b52071789dd18271fe4206
+mlx-lm @ git+https://github.com/ml-explore/mlx-lm@0d4d3d04f8ab7ce4a51e7209e8615755a48ba94d
+mlx-metal==0.32.5
+mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm@36494b42c7676081aa3c14878b3175b90c2fedf4
+multiprocess==0.70.19
+numpy==2.3.5
+omlx @ file://~/baselines/dl/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl#sha256=97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf
+onnxruntime==1.32.0
+openai-harmony==0.0.8
+opencv-python==5.1.0.95
+opentelemetry-api==1.46.1
+packaging==26.4
+pandas==3.1.2
+pdfminer.six==20260107
+pdfplumber==0.11.11
+pillow==13.0.0
+primp==2.0.2
+protobuf==7.37.0
+psutil==7.2.2
+pyarrow==26.0.1
+pycountry==26.2.16
+pycparser==3.12
+pydantic==2.14.4
+pydantic-extra-types==2.11.1
+pydantic_core==2.50.5
+Pygments==2.21.0
+pypdfium2==5.15.2
+python-dateutil==4.0.0
+python-multipart==0.0.34
+python-pptx==1.0.2
+PyYAML==6.0.4
+referencing==0.37.0
+regex==2026.12.10
+requests==2.34.2
+rich==15.0.0
+rpds-py==2026.9.1
+safetensors==0.8.0
+scipy==1.18.1
+sentencepiece==0.2.3
+setproctitle==1.3.8
+shellingham==1.5.4
+socksio==1.0.0
+sounddevice==0.5.6
+soupsieve==4.1.5
+starlette==1.10.0
+tabulate==0.10.0
+tiktoken==0.14.0
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.25.1
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
+uvicorn==0.56.0
+websockets==17.4
+xlsxwriter==3.3.5
+xxhash==4.1.0
+
