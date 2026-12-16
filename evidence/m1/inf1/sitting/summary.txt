@@ -1,0 +1,142 @@
+== conditions: every cell and round that does not stand
+180 of 180 cell-rounds stand
+apps open: the same for every arm
+== greedy text: characters in common with mlx-lm's, round 0, by stream
+8bit 4000 bytes x1 ours: 168/942
+8bit 4000 bytes x1 omlx: 168/942
+8bit 4000 bytes x2 ours: 76/1030 201/892
+8bit 4000 bytes x2 omlx: 76/1030 201/892
+8bit 4000 bytes x4 ours: 76/980 201/892 32/676 682/682
+8bit 4000 bytes x4 omlx: 76/980 201/892 94/676 682/682
+8bit 16000 bytes x1 ours: 860/860
+8bit 16000 bytes x1 omlx: 860/860
+8bit 16000 bytes x2 ours: 860/860 979/979
+8bit 16000 bytes x2 omlx: 860/860 979/979
+8bit 16000 bytes x4 ours: 860/860 148/975 17/961 372/916
+8bit 16000 bytes x4 omlx: 860/860 148/975 99/961 372/916
+4bit 4000 bytes x1 ours: 1226/1226
+4bit 4000 bytes x1 omlx: 504/1226
+4bit 4000 bytes x2 ours: 1226/1226 1097/1097
+4bit 4000 bytes x2 omlx: 504/1226 1097/1097
+4bit 4000 bytes x4 ours: 504/874 1097/1097 423/423 726/726
+4bit 4000 bytes x4 omlx: 874/874 1097/1097 423/423 726/726
+4bit 16000 bytes x1 ours: 726/726
+4bit 16000 bytes x1 omlx: 726/726
+4bit 16000 bytes x2 ours: 726/726 70/963
+4bit 16000 bytes x2 omlx: 726/726 70/963
+4bit 16000 bytes x4 ours: 726/726 942/942 1067/1067 788/788
+4bit 16000 bytes x4 omlx: 726/726 70/942 1067/1067 788/788
+== pieces: text chunks a request of 256 tokens came in, fewest to most; characters in the first, most
+ours: 256 to 256 pieces; first piece up to 4 characters
+mlxlm: 253 to 256 pieces; first piece up to 4 characters
+omlx: 23 to 100 pieces; first piece up to 4 characters
+== figures: median over rounds (lowest to highest)
+8bit 4000 bytes x1 ours, 5 rounds: ttft ms 1613.93 (1607.14 to 1626.55); decode tok/s 27.80 (27.49 to 27.86); aggregate tok/s 23.70 (23.51 to 23.79); slowest stream 27.49 tok/s
+8bit 4000 bytes x1 mlxlm, 5 rounds: ttft ms 1234.60 (1221.70 to 1252.72); decode tok/s 52.32 (51.46 to 52.52); aggregate tok/s 41.96 (41.24 to 42.12); slowest stream 51.46 tok/s
+8bit 4000 bytes x1 omlx, 5 rounds: ttft ms 1295.23 (1159.25 to 1307.98); decode tok/s 62.63 (61.68 to 62.72); aggregate tok/s 47.74 (47.04 to 48.72); slowest stream 61.68 tok/s
+8bit 4000 bytes x2 ours, 5 rounds: ttft ms 3006.30 (2961.75 to 3027.40); decode tok/s 14.09 (13.85 to 14.18); aggregate tok/s 24.21 (23.87 to 24.38); slowest stream 13.77 tok/s
+8bit 4000 bytes x2 mlxlm, 5 rounds: ttft ms 2343.07 (2338.46 to 2356.62); decode tok/s 49.72 (49.22 to 50.37); aggregate tok/s 68.53 (67.96 to 69.17); slowest stream 49.21 tok/s
+8bit 4000 bytes x2 omlx, 5 rounds: ttft ms 1943.43 (1838.93 to 1990.74); decode tok/s 49.87 (49.24 to 50.39); aggregate tok/s 70.54 (69.82 to 71.00); slowest stream 43.23 tok/s
+8bit 4000 bytes x4 ours, 5 rounds: ttft ms 5821.71 (5747.64 to 5974.72); decode tok/s 6.92 (6.90 to 7.11); aggregate tok/s 23.95 (23.86 to 24.54); slowest stream 6.81 tok/s
+8bit 4000 bytes x4 mlxlm, 5 rounds: ttft ms 4593.37 (4582.21 to 4666.28); decode tok/s 39.19 (38.71 to 39.41); aggregate tok/s 92.23 (91.38 to 92.63); slowest stream 38.71 tok/s
+8bit 4000 bytes x4 omlx, 5 rounds: ttft ms 3732.57 (3491.63 to 3885.69); decode tok/s 37.78 (35.79 to 38.00); aggregate tok/s 93.21 (91.13 to 94.24); slowest stream 28.02 tok/s
+8bit 16000 bytes x1 ours, 5 rounds: ttft ms 6848.85 (6800.72 to 6890.59); decode tok/s 18.58 (18.49 to 18.86); aggregate tok/s 12.45 (12.38 to 12.57); slowest stream 18.49 tok/s
+8bit 16000 bytes x1 mlxlm, 5 rounds: ttft ms 4507.51 (4485.47 to 4539.26); decode tok/s 50.21 (49.34 to 50.26); aggregate tok/s 26.64 (26.43 to 26.78); slowest stream 49.34 tok/s
+8bit 16000 bytes x1 omlx, 5 rounds: ttft ms 4429.24 (4396.42 to 4527.41); decode tok/s 59.92 (57.97 to 60.10); aggregate tok/s 29.28 (28.68 to 29.63); slowest stream 57.97 tok/s
+8bit 16000 bytes x2 ours, 5 rounds: ttft ms 13978.43 (13788.34 to 14420.97); decode tok/s 8.97 (8.88 to 9.36); aggregate tok/s 11.99 (11.99 to 12.48); slowest stream 8.84 tok/s
+8bit 16000 bytes x2 mlxlm, 5 rounds: ttft ms 8976.98 (8974.28 to 8993.16); decode tok/s 45.49 (44.58 to 45.83); aggregate tok/s 35.08 (34.79 to 35.21); slowest stream 44.58 tok/s
+8bit 16000 bytes x2 omlx, 5 rounds: ttft ms 7332.20 (7092.47 to 7510.51); decode tok/s 39.11 (37.63 to 39.29); aggregate tok/s 33.68 (32.72 to 34.78); slowest stream 26.47 tok/s
+8bit 16000 bytes x4 ours, 5 rounds: ttft ms 29205.71 (28262.93 to 40738.79); decode tok/s 4.59 (4.59 to 4.64); aggregate tok/s 12.07 (10.62 to 12.32); slowest stream 4.52 tok/s
+8bit 16000 bytes x4 mlxlm, 5 rounds: ttft ms 18168.97 (18144.57 to 18302.21); decode tok/s 35.70 (32.96 to 35.76); aggregate tok/s 40.40 (39.27 to 40.43); slowest stream 32.92 tok/s
+8bit 16000 bytes x4 omlx, 5 rounds: ttft ms 13356.96 (13117.18 to 13629.85); decode tok/s 24.78 (24.54 to 25.48); aggregate tok/s 37.11 (36.39 to 37.54); slowest stream 13.16 tok/s
+4bit 4000 bytes x1 ours, 5 rounds: ttft ms 1583.62 (1583.38 to 1605.02); decode tok/s 33.22 (32.22 to 33.32); aggregate tok/s 27.64 (26.95 to 27.72); slowest stream 32.22 tok/s
+4bit 4000 bytes x1 mlxlm, 5 rounds: ttft ms 1231.66 (1225.81 to 1235.55); decode tok/s 84.23 (81.97 to 85.42); aggregate tok/s 60.06 (58.90 to 60.79); slowest stream 81.97 tok/s
+4bit 4000 bytes x1 omlx, 5 rounds: ttft ms 1164.96 (1157.65 to 1167.12); decode tok/s 102.61 (98.79 to 102.93); aggregate tok/s 70.14 (68.47 to 70.26); slowest stream 98.79 tok/s
+4bit 4000 bytes x2 ours, 5 rounds: ttft ms 2914.79 (2911.26 to 3022.50); decode tok/s 17.00 (16.76 to 17.05); aggregate tok/s 28.51 (28.05 to 28.57); slowest stream 16.74 tok/s
+4bit 4000 bytes x2 mlxlm, 5 rounds: ttft ms 2365.25 (2357.11 to 2367.59); decode tok/s 58.82 (58.09 to 60.07); aggregate tok/s 76.42 (75.76 to 77.43); slowest stream 58.08 tok/s
+4bit 4000 bytes x2 omlx, 5 rounds: ttft ms 1926.61 (1877.56 to 1955.32); decode tok/s 61.81 (61.19 to 62.69); aggregate tok/s 80.94 (80.18 to 82.21); slowest stream 52.26 tok/s
+4bit 4000 bytes x4 ours, 5 rounds: ttft ms 5764.42 (5724.08 to 5992.31); decode tok/s 8.11 (8.05 to 8.62); aggregate tok/s 27.49 (27.20 to 29.03); slowest stream 7.97 tok/s
+4bit 4000 bytes x4 mlxlm, 5 rounds: ttft ms 4635.50 (4629.16 to 4643.05); decode tok/s 46.85 (46.50 to 48.37); aggregate tok/s 101.58 (101.20 to 103.26); slowest stream 46.50 tok/s
+4bit 4000 bytes x4 omlx, 5 rounds: ttft ms 3580.40 (3374.93 to 3664.57); decode tok/s 43.55 (43.13 to 43.66); aggregate tok/s 104.92 (104.59 to 106.27); slowest stream 32.85 tok/s
+4bit 16000 bytes x1 ours, 5 rounds: ttft ms 6731.90 (6728.93 to 6838.00); decode tok/s 20.82 (20.63 to 21.04); aggregate tok/s 13.46 (13.38 to 13.58); slowest stream 20.63 tok/s
+4bit 16000 bytes x1 mlxlm, 5 rounds: ttft ms 4527.98 (4521.15 to 4542.09); decode tok/s 78.72 (78.51 to 78.92); aggregate tok/s 32.97 (32.86 to 32.99); slowest stream 78.51 tok/s
+4bit 16000 bytes x1 omlx, 5 rounds: ttft ms 4482.59 (4432.13 to 4491.86); decode tok/s 95.75 (91.48 to 95.96); aggregate tok/s 35.80 (35.17 to 35.92); slowest stream 91.48 tok/s
+4bit 16000 bytes x2 ours, 5 rounds: ttft ms 13919.04 (13536.57 to 14527.01); decode tok/s 9.85 (9.62 to 10.24); aggregate tok/s 12.71 (12.66 to 13.30); slowest stream 9.62 tok/s
+4bit 16000 bytes x2 mlxlm, 5 rounds: ttft ms 9064.59 (9057.63 to 9077.35); decode tok/s 53.64 (53.45 to 54.63); aggregate tok/s 37.05 (37.01 to 37.25); slowest stream 53.45 tok/s
+4bit 16000 bytes x2 omlx, 5 rounds: ttft ms 7085.41 (7072.50 to 7212.96); decode tok/s 48.05 (47.60 to 48.19); aggregate tok/s 37.58 (37.04 to 37.77); slowest stream 30.15 tok/s
+4bit 16000 bytes x4 ours, 5 rounds: ttft ms 28182.12 (27264.77 to 28435.85); decode tok/s 5.12 (4.98 to 5.15); aggregate tok/s 13.15 (12.89 to 13.26); slowest stream 4.95 tok/s
+4bit 16000 bytes x4 mlxlm, 5 rounds: ttft ms 18324.11 (18289.29 to 18351.27); decode tok/s 41.44 (40.50 to 42.21); aggregate tok/s 41.74 (41.60 to 41.98); slowest stream 40.45 tok/s
+4bit 16000 bytes x4 omlx, 5 rounds: ttft ms 12979.26 (12896.20 to 13313.31); decode tok/s 28.55 (28.15 to 29.07); aggregate tok/s 39.96 (39.90 to 40.74); slowest stream 14.00 tok/s
+== verdicts: median paired ratio, over 1 is better for us; 95% interval, 10000 resamples
+8bit 4000 bytes x1 ours against mlxlm, ttft ms: 0.764 [0.757, 0.770] LOSS
+8bit 4000 bytes x1 ours against mlxlm, decode tok/s: 0.533 [0.523, 0.540] LOSS
+8bit 4000 bytes x1 ours against mlxlm, aggregate tok/s: 0.567 [0.558, 0.575] LOSS
+8bit 4000 bytes x2 ours against mlxlm, ttft ms: 0.778 [0.773, 0.794] LOSS
+8bit 4000 bytes x2 ours against mlxlm, decode tok/s: 0.282 [0.275, 0.288] LOSS
+8bit 4000 bytes x2 ours against mlxlm, aggregate tok/s: 0.353 [0.345, 0.359] LOSS
+8bit 4000 bytes x4 ours against mlxlm, ttft ms: 0.792 [0.769, 0.797] LOSS
+8bit 4000 bytes x4 ours against mlxlm, decode tok/s: 0.178 [0.176, 0.181] LOSS
+8bit 4000 bytes x4 ours against mlxlm, aggregate tok/s: 0.261 [0.259, 0.267] LOSS
+8bit 16000 bytes x1 ours against mlxlm, ttft ms: 0.659 [0.651, 0.663] LOSS
+8bit 16000 bytes x1 ours against mlxlm, decode tok/s: 0.372 [0.368, 0.382] LOSS
+8bit 16000 bytes x1 ours against mlxlm, aggregate tok/s: 0.467 [0.462, 0.474] LOSS
+8bit 16000 bytes x2 ours against mlxlm, ttft ms: 0.642 [0.623, 0.651] LOSS
+8bit 16000 bytes x2 ours against mlxlm, decode tok/s: 0.199 [0.194, 0.204] LOSS
+8bit 16000 bytes x2 ours against mlxlm, aggregate tok/s: 0.343 [0.341, 0.354] LOSS
+8bit 16000 bytes x4 ours against mlxlm, ttft ms: 0.622 [0.446, 0.647] LOSS
+8bit 16000 bytes x4 ours against mlxlm, decode tok/s: 0.129 [0.128, 0.141] LOSS
+8bit 16000 bytes x4 ours against mlxlm, aggregate tok/s: 0.299 [0.263, 0.314] LOSS
+4bit 4000 bytes x1 ours against mlxlm, ttft ms: 0.777 [0.769, 0.780] LOSS
+4bit 4000 bytes x1 ours against mlxlm, decode tok/s: 0.391 [0.382, 0.406] LOSS
+4bit 4000 bytes x1 ours against mlxlm, aggregate tok/s: 0.456 [0.448, 0.470] LOSS
+4bit 4000 bytes x2 ours against mlxlm, ttft ms: 0.811 [0.782, 0.813] LOSS
+4bit 4000 bytes x2 ours against mlxlm, decode tok/s: 0.285 [0.284, 0.293] LOSS
+4bit 4000 bytes x2 ours against mlxlm, aggregate tok/s: 0.369 [0.367, 0.376] LOSS
+4bit 4000 bytes x4 ours against mlxlm, ttft ms: 0.804 [0.774, 0.809] LOSS
+4bit 4000 bytes x4 ours against mlxlm, decode tok/s: 0.174 [0.167, 0.184] LOSS
+4bit 4000 bytes x4 ours against mlxlm, aggregate tok/s: 0.271 [0.265, 0.285] LOSS
+4bit 16000 bytes x1 ours against mlxlm, ttft ms: 0.672 [0.662, 0.673] LOSS
+4bit 16000 bytes x1 ours against mlxlm, decode tok/s: 0.265 [0.263, 0.267] LOSS
+4bit 16000 bytes x1 ours against mlxlm, aggregate tok/s: 0.410 [0.405, 0.412] LOSS
+4bit 16000 bytes x2 ours against mlxlm, ttft ms: 0.651 [0.625, 0.669] LOSS
+4bit 16000 bytes x2 ours against mlxlm, decode tok/s: 0.184 [0.179, 0.189] LOSS
+4bit 16000 bytes x2 ours against mlxlm, aggregate tok/s: 0.343 [0.340, 0.358] LOSS
+4bit 16000 bytes x4 ours against mlxlm, ttft ms: 0.650 [0.645, 0.671] LOSS
+4bit 16000 bytes x4 ours against mlxlm, decode tok/s: 0.124 [0.118, 0.127] LOSS
+4bit 16000 bytes x4 ours against mlxlm, aggregate tok/s: 0.314 [0.307, 0.319] LOSS
+8bit 4000 bytes x1 ours against omlx, ttft ms: 0.799 [0.721, 0.810] LOSS
+8bit 4000 bytes x1 ours against omlx, decode tok/s: 0.444 [0.440, 0.447] LOSS
+8bit 4000 bytes x1 ours against omlx, aggregate tok/s: 0.497 [0.488, 0.500] LOSS
+8bit 4000 bytes x2 ours against omlx, ttft ms: 0.652 [0.607, 0.665] LOSS
+8bit 4000 bytes x2 ours against omlx, decode tok/s: 0.282 [0.275, 0.284] LOSS
+8bit 4000 bytes x2 ours against omlx, aggregate tok/s: 0.342 [0.338, 0.346] LOSS
+8bit 4000 bytes x4 ours against omlx, ttft ms: 0.639 [0.592, 0.672] LOSS
+8bit 4000 bytes x4 ours against omlx, decode tok/s: 0.183 [0.182, 0.197] LOSS
+8bit 4000 bytes x4 ours against omlx, aggregate tok/s: 0.258 [0.254, 0.268] LOSS
+8bit 16000 bytes x1 ours against omlx, ttft ms: 0.651 [0.638, 0.661] LOSS
+8bit 16000 bytes x1 ours against omlx, decode tok/s: 0.315 [0.308, 0.322] LOSS
+8bit 16000 bytes x1 ours against omlx, aggregate tok/s: 0.425 [0.418, 0.433] LOSS
+8bit 16000 bytes x2 ours against omlx, ttft ms: 0.521 [0.514, 0.525] LOSS
+8bit 16000 bytes x2 ours against omlx, decode tok/s: 0.229 [0.226, 0.240] LOSS
+8bit 16000 bytes x2 ours against omlx, aggregate tok/s: 0.357 [0.352, 0.367] LOSS
+8bit 16000 bytes x4 ours against omlx, ttft ms: 0.449 [0.335, 0.473] LOSS
+8bit 16000 bytes x4 ours against omlx, decode tok/s: 0.185 [0.180, 0.188] LOSS
+8bit 16000 bytes x4 ours against omlx, aggregate tok/s: 0.321 [0.286, 0.338] LOSS
+4bit 4000 bytes x1 ours against omlx, ttft ms: 0.736 [0.724, 0.737] LOSS
+4bit 4000 bytes x1 ours against omlx, decode tok/s: 0.324 [0.324, 0.326] LOSS
+4bit 4000 bytes x1 ours against omlx, aggregate tok/s: 0.394 [0.393, 0.395] LOSS
+4bit 4000 bytes x2 ours against omlx, ttft ms: 0.646 [0.621, 0.671] LOSS
+4bit 4000 bytes x2 ours against omlx, decode tok/s: 0.274 [0.271, 0.278] LOSS
+4bit 4000 bytes x2 ours against omlx, aggregate tok/s: 0.349 [0.341, 0.356] LOSS
+4bit 4000 bytes x4 ours against omlx, ttft ms: 0.624 [0.574, 0.636] LOSS
+4bit 4000 bytes x4 ours against omlx, decode tok/s: 0.186 [0.185, 0.198] LOSS
+4bit 4000 bytes x4 ours against omlx, aggregate tok/s: 0.262 [0.258, 0.276] LOSS
+4bit 16000 bytes x1 ours against omlx, ttft ms: 0.660 [0.657, 0.667] LOSS
+4bit 16000 bytes x1 ours against omlx, decode tok/s: 0.220 [0.217, 0.227] LOSS
+4bit 16000 bytes x1 ours against omlx, aggregate tok/s: 0.378 [0.375, 0.380] LOSS
+4bit 16000 bytes x2 ours against omlx, ttft ms: 0.514 [0.491, 0.523] LOSS
+4bit 16000 bytes x2 ours against omlx, decode tok/s: 0.205 [0.202, 0.215] LOSS
+4bit 16000 bytes x2 ours against omlx, aggregate tok/s: 0.341 [0.337, 0.354] LOSS
+4bit 16000 bytes x4 ours against omlx, ttft ms: 0.468 [0.459, 0.476] LOSS
+4bit 16000 bytes x4 ours against omlx, decode tok/s: 0.180 [0.174, 0.182] LOSS
+4bit 16000 bytes x4 ours against omlx, aggregate tok/s: 0.326 [0.318, 0.332] LOSS

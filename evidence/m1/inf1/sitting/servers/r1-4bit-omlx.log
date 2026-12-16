@@ -1,0 +1,128 @@
+s for stateful non-sliceable cache layers
+2026-12-16 09:14:02,465 - omlx.patches.qwen35_gdn_prework - INFO - Qwen B1/T1 fused GDN prework engaged
+2026-12-16 09:14:05,279 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.0ms/1
+2026-12-16 09:14:05,280 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 3.87s (103.7 tok/s), prompt: 998
+2026-12-16 09:14:08,979 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.1ms/2
+2026-12-16 09:14:08,979 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 3.64s (103.0 tok/s), prompt: 1093
+2026-12-16 09:14:10,966 - omlx.scheduler - INFO - Reserved prefill capacity for 1093 tokens across 6 caches (+0.01GB)
+2026-12-16 09:14:14,939 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.1ms/3
+2026-12-16 09:14:14,939 - omlx.patches.mlx_lm_mtp.batch_generator - INFO - MTP singleton recovery: multirow marker cleared (compact cache)
+2026-12-16 09:14:15,050 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 6.01s (52.5 tok/s), prompt: 987
+2026-12-16 09:14:15,373 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.2ms/4
+2026-12-16 09:14:15,375 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 6.34s (70.3 tok/s), prompt: 1093
+2026-12-16 09:14:15,441 - omlx.scheduler - INFO - Request f055266e-69dd-4c49-989e-354a5d018861 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=1.98GB, target=2.78GB)
+2026-12-16 09:14:15,441 - omlx.scheduler - INFO - Paused request f055266e-69dd-4c49-989e-354a5d018861 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:15,441 - omlx.engine_core - INFO - Running prefill LRU eviction for request f055266e-69dd-4c49-989e-354a5d018861
+2026-12-16 09:14:15,496 - omlx.engine_pool - INFO - Reclaimed 4.27KB of pooled Metal buffers for prefill request f055266e-69dd-4c49-989e-354a5d018861 (no idle model to evict)
+2026-12-16 09:14:15,498 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request f055266e-69dd-4c49-989e-354a5d018861
+2026-12-16 09:14:15,498 - omlx.engine_pool - INFO - [prefill-eviction] request=f055266e-69dd-4c49-989e-354a5d018861 retry=1 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=False mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=1.98GB target=2.78GB evicted=0
+2026-12-16 09:14:15,498 - omlx.engine_core - INFO - No idle model evicted for request f055266e-69dd-4c49-989e-354a5d018861; scheduler will fall back to throttling
+2026-12-16 09:14:15,499 - omlx.scheduler - INFO - Request f055266e-69dd-4c49-989e-354a5d018861 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=1.98GB, target=2.78GB)
+2026-12-16 09:14:15,499 - omlx.scheduler - INFO - Paused request f055266e-69dd-4c49-989e-354a5d018861 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:15,499 - omlx.engine_core - INFO - Running prefill LRU eviction for request f055266e-69dd-4c49-989e-354a5d018861
+2026-12-16 09:14:15,501 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request f055266e-69dd-4c49-989e-354a5d018861
+2026-12-16 09:14:15,554 - omlx.engine_pool - INFO - Reclaimed 4.27KB of pooled Metal buffers for prefill request f055266e-69dd-4c49-989e-354a5d018861 (no idle model to evict)
+2026-12-16 09:14:15,554 - omlx.engine_pool - INFO - [prefill-eviction] request=f055266e-69dd-4c49-989e-354a5d018861 retry=2 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=True mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=1.98GB target=2.78GB evicted=0
+2026-12-16 09:14:15,554 - omlx.engine_core - INFO - No idle model evicted for request f055266e-69dd-4c49-989e-354a5d018861; scheduler will fall back to throttling
+2026-12-16 09:14:15,554 - omlx.scheduler - INFO - Prefill throttled for f055266e-69dd-4c49-989e-354a5d018861: chunk 1092 -> 832 (usage 1.23GB vs sizing target 2.78GB, dynamic ceiling 2.87GB, per_token=1902.6KB, floor=32). Prefill runs slower until usage drops. Close other apps to free RAM (macOS and other apps leave oMLX 2.87 GB of the 6.50 GB static cap, and oMLX itself uses 1.23 GB of that), raise memory_guard_tier (safe → balanced → aggressive), or reduce context length.
+2026-12-16 09:14:16,147 - omlx.scheduler - INFO - Reserved prefill capacity for 1093 tokens across 6 caches (+0.01GB)
+2026-12-16 09:14:17,429 - omlx.scheduler - INFO - Reserved prefill capacity for 953 tokens across 6 caches (+0.01GB)
+2026-12-16 09:14:18,596 - omlx.scheduler - INFO - Reserved prefill capacity for 987 tokens across 6 caches (+0.01GB)
+2026-12-16 09:14:19,642 - omlx.scheduler - INFO - Reserved prefill capacity for 998 tokens across 6 caches (+0.01GB)
+2026-12-16 09:14:24,345 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.2ms/5
+2026-12-16 09:14:24,349 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 8.91s (33.6 tok/s), prompt: 1093
+2026-12-16 09:14:24,934 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.3ms/6
+2026-12-16 09:14:24,979 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 9.54s (39.7 tok/s), prompt: 953
+2026-12-16 09:14:25,109 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.4ms/7
+2026-12-16 09:14:25,110 - omlx.patches.mlx_lm_mtp.batch_generator - INFO - MTP singleton recovery: multirow marker cleared (compact cache)
+2026-12-16 09:14:25,110 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 9.67s (46.8 tok/s), prompt: 987
+2026-12-16 09:14:25,212 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.4ms/8
+2026-12-16 09:14:25,213 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 9.78s (55.1 tok/s), prompt: 998
+2026-12-16 09:14:25,278 - omlx.scheduler - INFO - Request 9b646225-f8a8-4768-90f8-05061f3dda63 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=3.69GB, target=2.87GB)
+2026-12-16 09:14:25,278 - omlx.scheduler - INFO - Paused request 9b646225-f8a8-4768-90f8-05061f3dda63 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:25,278 - omlx.engine_core - INFO - Running prefill LRU eviction for request 9b646225-f8a8-4768-90f8-05061f3dda63
+2026-12-16 09:14:25,334 - omlx.engine_pool - INFO - Reclaimed 15.73KB of pooled Metal buffers for prefill request 9b646225-f8a8-4768-90f8-05061f3dda63 (no idle model to evict)
+2026-12-16 09:14:25,336 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request 9b646225-f8a8-4768-90f8-05061f3dda63
+2026-12-16 09:14:25,336 - omlx.engine_pool - INFO - [prefill-eviction] request=9b646225-f8a8-4768-90f8-05061f3dda63 retry=1 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=False mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=3.69GB target=2.87GB evicted=0
+2026-12-16 09:14:25,337 - omlx.engine_core - INFO - No idle model evicted for request 9b646225-f8a8-4768-90f8-05061f3dda63; scheduler will fall back to throttling
+2026-12-16 09:14:25,337 - omlx.scheduler - INFO - Request 9b646225-f8a8-4768-90f8-05061f3dda63 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=3.69GB, target=2.87GB)
+2026-12-16 09:14:25,337 - omlx.scheduler - INFO - Paused request 9b646225-f8a8-4768-90f8-05061f3dda63 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:25,337 - omlx.engine_core - INFO - Running prefill LRU eviction for request 9b646225-f8a8-4768-90f8-05061f3dda63
+2026-12-16 09:14:25,339 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request 9b646225-f8a8-4768-90f8-05061f3dda63
+2026-12-16 09:14:25,392 - omlx.engine_pool - INFO - Reclaimed 15.73KB of pooled Metal buffers for prefill request 9b646225-f8a8-4768-90f8-05061f3dda63 (no idle model to evict)
+2026-12-16 09:14:25,392 - omlx.engine_pool - INFO - [prefill-eviction] request=9b646225-f8a8-4768-90f8-05061f3dda63 retry=2 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=True mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=3.69GB target=2.87GB evicted=0
+2026-12-16 09:14:25,392 - omlx.engine_core - INFO - No idle model evicted for request 9b646225-f8a8-4768-90f8-05061f3dda63; scheduler will fall back to throttling
+2026-12-16 09:14:25,392 - omlx.scheduler - INFO - Prefill throttled for 9b646225-f8a8-4768-90f8-05061f3dda63: chunk 2048 -> 896 (usage 1.23GB vs sizing target 2.87GB, dynamic ceiling 2.96GB, per_token=1887.3KB, floor=32). Prefill runs slower until usage drops. Close other apps to free RAM (macOS and other apps leave oMLX 2.96 GB of the 6.50 GB static cap, and oMLX itself uses 1.23 GB of that), raise memory_guard_tier (safe → balanced → aggressive), or reduce context length.
+2026-12-16 09:14:26,306 - omlx.scheduler - INFO - Reserved prefill capacity for 4028 tokens across 6 caches (+0.04GB)
+2026-12-16 09:14:32,402 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.5ms/9
+2026-12-16 09:14:32,403 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 7.13s (96.2 tok/s), prompt: 4028
+2026-12-16 09:14:32,483 - omlx.scheduler - INFO - Request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=2.74GB, target=2.93GB)
+2026-12-16 09:14:32,484 - omlx.scheduler - INFO - Paused request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:32,484 - omlx.engine_core - INFO - Running prefill LRU eviction for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c
+2026-12-16 09:14:32,536 - omlx.engine_pool - INFO - Reclaimed 15.77KB of pooled Metal buffers for prefill request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c (no idle model to evict)
+2026-12-16 09:14:32,538 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c
+2026-12-16 09:14:32,538 - omlx.engine_pool - INFO - [prefill-eviction] request=61baf5c7-0349-49d8-b2f3-1165e6f76a4c retry=1 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=False mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=2.74GB target=2.93GB evicted=0
+2026-12-16 09:14:32,539 - omlx.engine_core - INFO - No idle model evicted for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c; scheduler will fall back to throttling
+2026-12-16 09:14:32,540 - omlx.scheduler - INFO - Request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.23GB, predicted=2.74GB, target=2.93GB)
+2026-12-16 09:14:32,540 - omlx.scheduler - INFO - Paused request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:32,540 - omlx.engine_core - INFO - Running prefill LRU eviction for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c
+2026-12-16 09:14:32,542 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c
+2026-12-16 09:14:32,595 - omlx.engine_pool - INFO - Reclaimed 15.77KB of pooled Metal buffers for prefill request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c (no idle model to evict)
+2026-12-16 09:14:32,595 - omlx.engine_pool - INFO - [prefill-eviction] request=61baf5c7-0349-49d8-b2f3-1165e6f76a4c retry=2 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=True mx_active=0.58GB phys_footprint=1.23GB hot_cache=0.00GB model_memory=0.61GB predicted=2.74GB target=2.93GB evicted=0
+2026-12-16 09:14:32,595 - omlx.engine_core - INFO - No idle model evicted for request 61baf5c7-0349-49d8-b2f3-1165e6f76a4c; scheduler will fall back to throttling
+2026-12-16 09:14:32,595 - omlx.scheduler - INFO - Prefill throttled for 61baf5c7-0349-49d8-b2f3-1165e6f76a4c: chunk 2048 -> 1248 (usage 1.23GB vs sizing target 2.93GB, dynamic ceiling 3.03GB, per_token=1401.2KB, floor=32). Prefill runs slower until usage drops. Close other apps to free RAM (macOS and other apps leave oMLX 3.03 GB of the 6.50 GB static cap, and oMLX itself uses 1.23 GB of that), raise memory_guard_tier (safe → balanced → aggressive), or reduce context length.
+2026-12-16 09:14:33,876 - omlx.scheduler - INFO - Reserved prefill capacity for 4037 tokens across 6 caches (+0.03GB)
+2026-12-16 09:14:37,685 - omlx.scheduler - INFO - Reserved prefill capacity for 4028 tokens across 6 caches (+0.04GB)
+2026-12-16 09:14:42,057 - omlx.patches.qwen35_padded_row_attention - INFO - [padded-row] batch-1 attention per row engaged (rows=2, q_len=1)
+2026-12-16 09:14:45,160 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.5ms/10
+2026-12-16 09:14:45,160 - omlx.patches.mlx_lm_mtp.batch_generator - INFO - MTP singleton recovery: multirow marker cleared (compact cache)
+2026-12-16 09:14:45,161 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 12.69s (31.2 tok/s), prompt: 4037
+2026-12-16 09:14:46,005 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.6ms/11
+2026-12-16 09:14:46,006 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 13.53s (65.2 tok/s), prompt: 4028
+2026-12-16 09:14:46,110 - omlx.scheduler - INFO - Request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.24GB, predicted=2.45GB, target=2.94GB)
+2026-12-16 09:14:46,111 - omlx.scheduler - INFO - Paused request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:46,111 - omlx.engine_core - INFO - Running prefill LRU eviction for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9
+2026-12-16 09:14:46,163 - omlx.engine_pool - INFO - Reclaimed 15.73KB of pooled Metal buffers for prefill request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 (no idle model to evict)
+2026-12-16 09:14:46,166 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9
+2026-12-16 09:14:46,166 - omlx.engine_pool - INFO - [prefill-eviction] request=bafc6c4f-95da-42ab-b77d-fb22a8c043c9 retry=1 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=False mx_active=0.58GB phys_footprint=1.24GB hot_cache=0.00GB model_memory=0.61GB predicted=2.45GB target=2.94GB evicted=0
+2026-12-16 09:14:46,166 - omlx.engine_core - INFO - No idle model evicted for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9; scheduler will fall back to throttling
+2026-12-16 09:14:46,166 - omlx.scheduler - INFO - Request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 needs prefill headroom before throttling (reason=adaptive_prefill_throttle, current=1.24GB, predicted=2.45GB, target=2.94GB)
+2026-12-16 09:14:46,167 - omlx.scheduler - INFO - Paused request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 for prefill LRU eviction (reason=adaptive_prefill_throttle)
+2026-12-16 09:14:46,167 - omlx.engine_core - INFO - Running prefill LRU eviction for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9
+2026-12-16 09:14:46,169 - omlx.engine_pool - INFO - No ANE prefill slices to release on 'Qwen3.5-0.8B-4bit' for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9
+2026-12-16 09:14:46,221 - omlx.engine_pool - INFO - Reclaimed 15.60KB of pooled Metal buffers for prefill request bafc6c4f-95da-42ab-b77d-fb22a8c043c9 (no idle model to evict)
+2026-12-16 09:14:46,221 - omlx.engine_pool - INFO - [prefill-eviction] request=bafc6c4f-95da-42ab-b77d-fb22a8c043c9 retry=2 reason=adaptive_prefill_throttle action=release_ane outcome=insufficient_headroom recurring=True mx_active=0.58GB phys_footprint=1.24GB hot_cache=0.00GB model_memory=0.61GB predicted=2.45GB target=2.94GB evicted=0
+2026-12-16 09:14:46,222 - omlx.engine_core - INFO - No idle model evicted for request bafc6c4f-95da-42ab-b77d-fb22a8c043c9; scheduler will fall back to throttling
+2026-12-16 09:14:46,222 - omlx.scheduler - INFO - Prefill throttled for bafc6c4f-95da-42ab-b77d-fb22a8c043c9: chunk 2048 -> 1408 (usage 1.24GB vs sizing target 2.94GB, dynamic ceiling 3.03GB, per_token=1252.4KB, floor=32). Prefill runs slower until usage drops. Close other apps to free RAM (macOS and other apps leave oMLX 3.03 GB of the 6.50 GB static cap, and oMLX itself uses 1.24 GB of that), raise memory_guard_tier (safe → balanced → aggressive), or reduce context length.
+2026-12-16 09:14:47,666 - omlx.scheduler - INFO - Reserved prefill capacity for 3995 tokens across 6 caches (+0.03GB)
+2026-12-16 09:14:51,119 - omlx.scheduler - INFO - Reserved prefill capacity for 4186 tokens across 6 caches (+0.05GB)
+2026-12-16 09:14:51,125 - omlx.scheduler - INFO - Reserved prefill capacity for 4028 tokens across 6 caches (+0.04GB)
+2026-12-16 09:15:01,044 - omlx.patches.qwen35_padded_row_attention - INFO - [padded-row] batch-1 attention per row engaged (rows=3, q_len=1)
+2026-12-16 09:15:01,101 - omlx.scheduler - INFO - Reserved prefill capacity for 4037 tokens across 6 caches (+0.04GB)
+2026-12-16 09:15:06,538 - omlx.patches.qwen35_padded_row_attention - INFO - [padded-row] batch-1 attention per row engaged (rows=4, q_len=1)
+2026-12-16 09:15:08,515 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.6ms/12
+2026-12-16 09:15:08,520 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 22.43s (14.2 tok/s), prompt: 3995
+2026-12-16 09:15:09,865 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.7ms/13
+2026-12-16 09:15:09,900 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 23.81s (19.7 tok/s), prompt: 4028
+2026-12-16 09:15:10,550 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.8ms/14
+2026-12-16 09:15:10,551 - omlx.patches.mlx_lm_mtp.batch_generator - INFO - MTP singleton recovery: multirow marker cleared (compact cache)
+2026-12-16 09:15:10,551 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 24.46s (27.0 tok/s), prompt: 4186
+2026-12-16 09:15:11,287 - omlx.scheduler - INFO - Cache phase timings: cleanup_finished_sync=0.8ms/15
+2026-12-16 09:15:11,288 - omlx.server - INFO - Completion: model=Qwen3.5-0.8B-4bit, 256 tokens in 25.20s (54.2 tok/s), prompt: 4037
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-12-16 09:15:11,577 - omlx.process_memory_enforcer - INFO - Process memory enforcer stopped
+2026-12-16 09:15:11,577 - omlx.server - INFO - Process memory enforcer stopped
+2026-12-16 09:15:11,578 - omlx.admin.hf_downloader - INFO - HF Downloader shut down
+2026-12-16 09:15:11,578 - omlx.server - INFO - HF Downloader stopped
+2026-12-16 09:15:11,578 - omlx.engine_pool - INFO - Unloading model: Qwen3.5-0.8B-4bit (immediate abort)
+2026-12-16 09:15:11,579 - omlx.engine_core - INFO - Engine stopped
+2026-12-16 09:15:11,596 - omlx.scheduler - INFO - Scheduler shutdown initiated...
+2026-12-16 09:15:11,596 - omlx.scheduler - INFO - Scheduler shutdown completed
+2026-12-16 09:15:11,694 - omlx.scheduler - INFO - Deep reset completed - all caches cleared
+2026-12-16 09:15:11,818 - omlx.engine.vlm - INFO - VLMBatchedEngine stopped
+2026-12-16 09:15:11,867 - omlx.engine_pool - INFO - Unloaded model: Qwen3.5-0.8B-4bit, freed=598.35MB (expected>=0.00B), active_memory: 199.75KB (settled)
+2026-12-16 09:15:11,962 - omlx.engine_pool - INFO - Engine pool shutdown complete
+2026-12-16 09:15:11,962 - omlx.server - INFO - Engine pool shutdown
+INFO:     Application shutdown complete.
+INFO:     Finished server process [82761]

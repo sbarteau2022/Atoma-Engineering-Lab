@@ -1,0 +1,38 @@
+2026-12-16T14:53:29Z
+arm A commit 03444730a88f3604fd841416261c61b1b1ddbe70f4098984fce8ecaaa3c66bba
+not restarted:  8:53  up 3 days, 15:37, 1 user, load averages: 3.06 2.78 2.17
+vm.swapusage: total = 3072.00M  used = 1765.12M  free = 1306.88M  (encrypted)
+vm.loadavg: { 3.06 2.78 2.17 }
+System-wide memory free percentage: 57%
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                    24900.
+Pages active:                                 127986.
+Pages inactive:                               110780.
+Pages speculative:                             16544.
+Pages throttled:                                   0.
+Pages wired down:                              97245.
+Pages purgeable:                                2474.
+"Translation faults":                     1558293709.
+Pages copy-on-write:                        47276632.
+Pages zero filled:                         902900507.
+Pages reactivated:                         238751375.
+Pages purged:                               15291763.
+File-backed pages:                             90382.
+Anonymous pages:                              164928.
+Pages stored in compressor:                   222060.
+Pages occupied by compressor:                 111207.
+Decompressions:                            214323618.
+Compressions:                              271126500.
+Pageins:                                   129628389.
+Pageouts:                                    1069060.
+Swapins:                                    13975467.
+Swapouts:                                   23154139.
+Now drawing from 'AC Power'
+ -InternalBattery-0 	100%; charged; 0:00 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+newest stable on the day: oMLX v0.8.5 (2026-12-04), mlx-lm 0.32.2; installed:
+0.8.5
+mlx-lm 0.32.2
+closed before the run: Antigravity, Gemini, Terminal (two idle agents in it). Left: the Claude app and its helper processes, Finder, macOS.

@@ -1,0 +1,3 @@
+$ grep -rlF -f ~/baselines/omlx_api_key evidence/m1/inf1/sitting
+exit 1   (1: the key is in no file)
+files searched: 45

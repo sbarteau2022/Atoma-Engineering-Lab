@@ -2,4 +2,4 @@
 
 Provenance: ours. Consumer: packet S-6 and its ledger row in ONE_MIND.md.
 
-`dry/` holds the trial rounds, which kept no times. The sitting has not been run.
+`dry/` holds the trial rounds, which kept no times. `sitting/` is the sitting of 2026-12-16, not yet audited.
