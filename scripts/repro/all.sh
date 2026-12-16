@@ -649,6 +649,32 @@ def check_row(row):
                 return "fail", "reader.txt does not contain %s" % line
         return "ok", "edge sha256 matches the receipt; the 16-node component is excluded"
 
+    if rid == "R-029":
+        raw = resolve("evidence/mem/signature/raw.txt")
+        reading = resolve("evidence/mem/signature/reading.txt")
+        sums = check_sums("evidence/mem/signature/SHA256SUMS")
+        if not raw.is_file() or not reading.is_file() or sums is None:
+            return "absent", "signature files are absent"
+        if sums["fail"]:
+            return "fail", sums["fail"]
+        edges = resolve("evidence/mem3/graphs/code-elle-worker.edges")
+        body = raw.read_text()
+        if ("edge_file_sha256 %s" % sha256_file(edges)) not in body:
+            return "fail", "raw.txt was not fitted on the committed elle-worker edge file"
+        fits = [l for l in body.splitlines() if l.startswith("fit a ")]
+        if len(fits) != 25:
+            return "fail", "raw.txt holds %d fits, want 25" % len(fits)
+        text = reading.read_text()
+        for line in (
+            "best a 8 flat 0",
+            "vs_flat a 8 preferred to flat",
+            "owner_bet mixed_curvature FAILS",
+            "note best split has 5 not-converged fits",
+        ):
+            if line not in text:
+                return "fail", "signature/reading.txt does not contain %s" % line
+        return "ok", "25 fits on the committed edge file; reader says all-hyperbolic best, bet FAILS"
+
     if rid == "R-028":
         receipt = resolve("evidence/mem3/run-v4/receipt.txt")
         reader = resolve("evidence/mem3/run-v4/reader.txt")

@@ -1,0 +1,14 @@
+split a 0 flat 8 mean_d_held 0.1271202045104391 fits 5 not_converged 0
+split a 2 flat 6 mean_d_held 0.12337721828491947 fits 5 not_converged 3
+split a 4 flat 4 mean_d_held 0.1059293214432578 fits 5 not_converged 5
+split a 6 flat 2 mean_d_held 0.0957422553109574 fits 5 not_converged 5
+split a 8 flat 0 mean_d_held 0.09177340825889754 fits 5 not_converged 5
+best a 8 flat 0
+margin a 0 over best min 0.03406386353505357 max 0.03680550222345429
+margin a 2 over best min 0.030260795940924748 max 0.032975765273279764
+margin a 4 over best min 0.012772250820478115 max 0.015182064007436769
+margin a 6 over best min 0.0029365017899092294 max 0.004974261754971995
+vs_flat a 8 preferred to flat
+owner_bet mixed_curvature FAILS
+note best split has 5 not-converged fits
+scope one K-CODE graph (elle-worker); not K-MIND, not retrieval, not the transformer; a distortion is not a quality score
