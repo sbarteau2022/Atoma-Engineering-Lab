@@ -77,3 +77,29 @@ CHECKS at 64b7806 on the M1: cargo test -p om-dag 13 pass (11 + 2); cargo fmt --
 intake parity: exit 0. Workspace tests not run by me.
 
 ALSO: the PR text still describes the plan of a2121ba ("cut at every span start, then every chunk ids").
+
+CERTIFIER'S ADDENDUM (engine thread, after the author's fixes at c9269a6; the reviewer above did not
+see these fixes)
+    B1 fixed: evict computes the floor (pinned nodes and their ancestors) and refuses, evicting
+       nothing, when the ceiling is below it; above the floor an unpinned leaf always exists.
+    B2 fixed: pin and unpin count repeats per id and check every id before changing any.
+    B3 fixed: a node's end is u32::try_from(len) then checked_add, refused "past the id range".
+    B4 fixed: export writes a Store (chunk, clock, seen, reused, records with hits and last_use);
+       Dag::from_store restores them exactly into a new DAG and refuses another chunk length, counts
+       that do not cover the records (reused > seen, seen or reused below the held nodes), a record
+       held twice and a record used after the clock. Pins are not stored.
+    C2 fixed: Dag::new(chunk) records the chunk length; a store under another is refused.
+    C5 fixed: under Value a decode-written leaf is worth 0 and goes first.
+    A1: a prefill-written node under a decode-written parent is now refused (put, so both insert and
+       import). With that invariant the "reusable not sticky" mutant is equivalent: no path can hold a
+       prefill node after a decode node. Kept as written; noted as an equivalent mutant.
+    A3, A7, A8, A9, A15: one test each now (prefilling_a_reply_is_written_to_its_record,
+       an_insert_and_a_reuse_both_refresh_a_node_for_lru, a_record_must_start_where_its_parent_ends_
+       and_a_first_span_at_0).
+    C1, C3, C4 written into ONE_MIND §3.5.2 (items a to d) and the DAG-2 row; C3 is owed by DAG-2 as
+       a digest over each record.
+    Planted faults re-run, one at a time, tree restored after each: 34 (this review's A3, A7, A8, A9,
+       A15 and B1 to B4 as faults, the author's 12, and 13 on the new code). Caught 33; the one survivor
+       is the equivalent mutant above.
+    Checks at the merge commit are in the merge message.
+Provenance of the addendum: written by the engine thread (author and certifier) for PR 74; consumer: the merge decision.
