@@ -1427,6 +1427,32 @@ Status: written 2026-12-15 by the engine thread before any corpus graph of PR-ME
 
 **Owner prediction recorded with the hyperbolic reading, 2026-12-15 (after both blocks; neither block's bytes are changed).** The owner, assigning batch V1: mixed curvature, hyperbolic with a Euclidean inner, will beat hyperbolic alone. It is printed by `mem3 read` under `prediction mixed_curvature` and its status is NOT MEASURED. This run measures graph hyperbolicity. It does not train a model and it does not score a geometry. PR-MEM-3's decision is unchanged. PR-MEM-3S, the split of K-MIND, is not measured here: the mind export is packet P8-04. No number is given for a dimension split, for β, or for a quality score.
 
+<!-- PREREG:PR-SIG-1:BEGIN -->
+### PR-SIG-1 — Curvature signature of the admitted K-CODE graph (packet M-9, batch V4-2)
+
+Status: written 2026-12-16 by the cloud thread that ran V4-1, after R-028 and before any embedding was fitted; frozen by the same thread at the commit that introduced it, with no independent reader first. From that commit no space, split, seed, step count, rate or reading changes; a change is a new block.
+
+**Question.** On the one K-CODE graph PR-MEM-3 admitted (R-028: elle-worker, TREE-LIKE), does a product of a hyperbolic and a flat factor at fixed total dimension preserve graph distance on held-out pairs better than all-flat and better than all-hyperbolic? The owner's bet (2026-12-15) is that the mixed product wins.
+
+**Graph.** The largest connected component of `evidence/mem3/graphs/code-elle-worker.edges` (SHA-256 `620ef1d840f65bc24dbba8c5a4ed45bd0f3ed02089cfd6a62d65845582fd6e91`): 392 nodes, exact shortest-path distances g by breadth-first search, every unordered pair of distinct nodes. No other graph is fitted under this block: the other nine K-CODE graphs were not admitted.
+
+**Spaces.** Total dimension 8. Five splits, named by the hyperbolic dimension a in {0, 2, 4, 6, 8}, flat dimension 8 − a; a = 0 is all-flat and a = 8 is all-hyperbolic, so the bet can lose both ways. The hyperbolic factor is the hyperboloid of curvature −1/s², s = exp(σ) fitted: a point is given by free coordinates x in R^a as (sqrt(1 + |x|²), x), and d_H = s · arccosh(max(1, sqrt(1+|x|²) sqrt(1+|y|²) − x·y)). The flat factor is Euclidean, d_E = |u − v|. The product distance is d = sqrt(d_H² + d_E²). Radius and angle of every point are fitted together, as free coordinates; nothing is placed by depth.
+
+**Held-out pairs, initial points, seeds.** Five fits per split, r = 1 to 5. The seed of fit r is the first eight bytes, little-endian, of SHA-256(the 32 bytes of the edge file's SHA-256, the ASCII bytes `signature`, r as eight little-endian bytes); one SplitMix64 stream per r. In the order (i, j), i < j, component-local indices ascending, one draw `below(10)` per pair; the pair is held out when the draw is 0. The same stream then gives the initial coordinates node by node, the a hyperbolic coordinates first and then the flat ones, each `(below(2^20) / 2^20 − 0.5) × 0.2`; σ starts at 0. All five splits of one r share its held-out set and its stream (paired fits).
+
+**Fit.** Loss: mean over training pairs of (d / g − 1)². Full-batch Adam, rate 0.01, β1 0.9, β2 0.999, ε 1e-8, 4,000 steps, f64, sums in pair order, one thread, so a fit replays to the same bytes. Recorded per fit: the training loss at steps 3,600 and 4,000 (a fit whose loss moved by more than 1% over those last 400 steps is marked not-converged and still reported) and the held-out distortion D = mean over held-out pairs of |d / g − 1|.
+
+**Reading.** For each split, D̄ = mean of its five D. The best split is the least D̄. For a comparison split c, the per-seed margin is m_r = D(c, r) − D(best, r) and its interval is [min m_r, max m_r].
+- *Preference over all-flat* (the M-9 row): if the best is all-flat, "flat preferred"; else if the least margin over all-flat is above 0, the best split is preferred to flat; otherwise "no preference".
+- *Owner's bet:* HOLDS if the best split is mixed (a in {2, 4, 6}) and the least margin over all-flat and the least margin over all-hyperbolic are both above 0. FAILS if the best split is all-flat or all-hyperbolic with every margin of the others above 0. Otherwise NO PREFERENCE. A not-converged fit in the best or a compared split is printed beside the reading.
+
+**What a reading is not.** One graph of code imports. It says nothing about K-MIND, about retrieval or K/V reuse (PR-MEM-2), or about the new transformer's geometry, and it builds nothing. A distortion is not a quality score.
+
+**Procedure.** One command (`om-bench sig run`) fits and writes the raw lines to `evidence/mem/signature/`; one reader (`om-bench sig read`) prints the reading. Nothing is edited between. Every outcome is published, the losing one included, with a ledger row in §9.
+
+**Labels.** MEASURED on the machine named in the receipt; Rust (`om-bench`); outside the model boundary; no throughput figure.
+<!-- PREREG:PR-SIG-1:END -->
+
 <!-- PREREG:PR-MEM-4:BEGIN -->
 ### PR-MEM-4 — Does the mind make a model better with no retraining?
 
