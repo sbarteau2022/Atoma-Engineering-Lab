@@ -8,7 +8,8 @@
 //! tokens one at a time), or `hold:<pages>:<snapshots>`, which takes slots and
 //! keeps them, so that later items get other ones.
 //!
-//! stdout, per step of each item: the token, an FNV-1a hash of the logits' bits
+//! stdout: the engine's known answer (the value `om_server::mlx::PROVEN` pins),
+//! then per step of each item: the token, an FNV-1a hash of the logits' bits
 //! and one of the recurrent state's bytes after the step.
 
 use crate::{hex, stop, Runner};
@@ -69,6 +70,7 @@ pub fn main(args: &[String]) -> ! {
         digest,
         pool,
     ));
+    println!("kernel answer {}", hex(&or_stop(engine.kernel_answer())));
     let mut run = Runner {
         engine,
         vocab: ck.description.vocab_size as usize,

@@ -631,6 +631,7 @@ fn hole_tag(id: HoleId) -> u8 {
         HoleId::Harness01 => 7,
         HoleId::Regulator01 => 8,
         HoleId::Ledger01 => 9,
+        HoleId::KernelPin01 => 10,
     }
 }
 
@@ -645,6 +646,7 @@ fn hole_of(tag: u8) -> Option<HoleId> {
         7 => Some(HoleId::Harness01),
         8 => Some(HoleId::Regulator01),
         9 => Some(HoleId::Ledger01),
+        10 => Some(HoleId::KernelPin01),
         _ => None,
     }
 }

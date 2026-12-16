@@ -205,6 +205,7 @@ fn mlx_engine(
             description: &spec.model,
             weights: &source.weights,
             weights_digest: source.weights_digest,
+            kernel_answer: source.kernel_answer,
         },
         &source.settings,
         pool,

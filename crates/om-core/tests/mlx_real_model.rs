@@ -115,6 +115,7 @@ impl Real {
             description: &self.ck.description,
             weights: &self.weights,
             weights_digest: self.digest,
+            kernel_answer: None,
         }
     }
 }
@@ -477,4 +478,35 @@ fn the_8bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool() {
 #[test]
 fn the_4bit_checkpoint_hands_a_prefilled_sequence_over_through_the_pool() {
     phases_meet_only_in_the_pool("OM_MLX_MODEL_4BIT");
+}
+
+/// `H-KERNEL-PIN-01`: the known answer is the same whatever steps ran before
+/// and whichever attention read is asked for; pinned, it is accepted, and one
+/// bit off it is refused with both values.
+#[test]
+fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let open = |pin: Option<[u8; 32]>, read: AttnRead| {
+        let mut checkpoint = real.checkpoint();
+        checkpoint.kernel_answer = pin;
+        mlx_engine(&real.identity, checkpoint, &settings(read), POOL)
+    };
+    let mut engine = open(None, AttnRead::PagedDecode).unwrap_or_else(|e| panic!("{e}"));
+    let answer = engine.kernel_answer().unwrap_or_else(|e| panic!("{e}"));
+    step(&mut engine, 1, &[248_045]);
+    drop(engine);
+    let again = open(Some(answer), AttnRead::GatherSdpa).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(again.kernel_answer().ok(), Some(answer));
+    drop(again);
+    let mut other = answer;
+    other[31] ^= 1;
+    let text = refusal(open(Some(other), AttnRead::PagedDecode));
+    assert!(
+        text.starts_with("core.mlx: H-KERNEL-PIN-01:")
+            && text.contains("pinned=")
+            && text.contains("found="),
+        "{text}"
+    );
 }

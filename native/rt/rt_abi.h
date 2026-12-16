@@ -710,6 +710,16 @@ int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err
  * SHA-256. The MLX executor's read of past K/V by the GPU is not checked.
  * Added without a struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* err);
+
+/* Packet S-2, hole H-KERNEL-PIN-01. SHA-256 over what the executor's first
+ * recurrent layer gives, with the loaded weights, for two fixed inputs of 1
+ * and 13 tokens (its output, convolution tail and state, every bit). Taken
+ * once when the engine is created, after its warm-up. MLX chooses a kernel of
+ * that layer by rules it does not document, and the kernels differ in bits;
+ * a caller that serves compares this with the value pinned for the checkpoint.
+ * RT_UNSUPPORTED for an executor or a model without such a layer. Added
+ * without a struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_error* err);
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to

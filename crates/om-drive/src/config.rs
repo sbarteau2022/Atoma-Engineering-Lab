@@ -46,6 +46,8 @@ pub struct MlxSource {
     pub weights: WeightsDesc,
     /// `om-weights-digest-v1` of the files. It must be the identity's.
     pub weights_digest: [u8; 32],
+    /// The known answer the engine must give (`om_core::mlx::MlxCheckpoint`).
+    pub kernel_answer: Option<[u8; 32]>,
     pub settings: MlxSettings,
 }
 

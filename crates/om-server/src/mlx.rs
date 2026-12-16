@@ -67,6 +67,10 @@ pub struct Proven {
     pub weights_digest: &'static str,
     pub name: &'static str,
     pub row: &'static str,
+    /// The engine's known answer (`Engine::kernel_answer`) with the recurrent
+    /// kernel the row judged, taken on [`PROVEN_MLX_VERSION`] and the M1. Any
+    /// other answer is refused at start with `H-KERNEL-PIN-01`.
+    pub kernel_answer: &'static str,
 }
 
 /// Every checkpoint that may be served. A line is added only with a ledger row
@@ -76,11 +80,13 @@ pub const PROVEN: &[Proven] = &[
         weights_digest: "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
         name: "Qwen3.5-0.8B 8-bit",
         row: "R-030",
+        kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
     },
     Proven {
         weights_digest: "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469",
         name: "Qwen3.5-0.8B 4-bit",
         row: "R-030",
+        kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
     },
 ];
 
@@ -151,6 +157,29 @@ fn unproven(what: &str, detail: impl std::fmt::Display) -> OmError {
 
 fn hex(bytes: &[u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Proven {
+    /// The pinned known answer as bytes.
+    pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
+        let text = self.kernel_answer;
+        let mut out = [0u8; 32];
+        let parsed = text.len() == 64
+            && text.is_ascii()
+            && out.iter_mut().enumerate().all(|(i, b)| {
+                u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
+                    .map(|v| *b = v)
+                    .is_ok()
+            });
+        if !parsed || hex(&out) != text {
+            return Err(OmError::Refused(format!(
+                "server.mlx: {}: the pinned known answer is not 64 hex digits (checkpoint={}, pinned={text})",
+                HoleId::KernelPin01.code(),
+                self.name
+            )));
+        }
+        Ok(out)
+    }
 }
 
 /// The proof of a weights digest, or the refusal that names the digest.
@@ -233,6 +262,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 dir: checkpoint.dir,
                 weights,
                 weights_digest,
+                kernel_answer: Some(proof.pinned_answer()?),
                 settings: MlxSettings {
                     attn_read: AttnRead::PagedDecode,
                     moe_path: MoePath::DecodeFast,
@@ -360,6 +390,21 @@ mod tests {
             other[31] ^= 1;
             let e = proven(&other).unwrap_err().to_string();
             assert!(e.contains("H-ENGINE-01") && e.contains(&hex(&other)), "{e}");
+        }
+    }
+
+    #[test]
+    fn every_pinned_answer_reads_back_and_a_bad_one_is_refused_by_name() {
+        for p in PROVEN {
+            assert_eq!(hex(&p.pinned_answer().unwrap()), p.kernel_answer);
+        }
+        for text in ["", "77", &"g".repeat(64), &"+1".repeat(32)] {
+            let bad = Proven {
+                kernel_answer: Box::leak(text.to_string().into_boxed_str()),
+                ..PROVEN[0]
+            };
+            let e = bad.pinned_answer().unwrap_err().to_string();
+            assert!(e.contains("H-KERNEL-PIN-01"), "{e}");
         }
     }
 

@@ -43,6 +43,7 @@
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
 #include "rt_scale_table.h"
+#include "rt_sha256.h"
 
 #include <mlx/mlx.h>
 #include <mlx/primitives.h>
@@ -427,7 +428,10 @@ public:
             gd_rms_eps_ = float(1e-6 * inv_d * inv_d);
         }
         warm_compiled();
+        take_kernel_answer();
     }
+
+    std::optional<std::array<uint8_t, 32>> kernel_answer() const override { return kernel_answer_; }
 
     // Weights are the bulk of memory: hand MLX's buffer cache back on teardown
     // so a following engine (e.g. the G3 fresh-engine run) starts clean.
@@ -1522,6 +1526,11 @@ private:
     // its fused kernel exist before the first step. MLX's own primitives (quantized matmul, attention, RoPE,
     // the gated-delta update) still build their kernels at first use: 3.4.5 K-R4 is not met by this.
     void warm_compiled() {
+        const std::string built = std::to_string(MLX_VERSION_MAJOR) + "." + std::to_string(MLX_VERSION_MINOR) + "." +
+                                  std::to_string(MLX_VERSION_PATCH);
+        if (built != mx::version())
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the MLX library loaded is not the version this was built with")
+                                     .kv("built", built).kv("loaded", mx::version()));
         auto x = mx::zeros({1, 1, hidden_}, mx::bfloat16, *s_);
         std::vector<mx::array> outs{c_silu_({x})[0], c_swiglu_({x, x})[0], c_sig_mul_({x, x})[0]};
         if (cfg_.gd_key_dim > 0) {
@@ -1537,6 +1546,37 @@ private:
         mx::eval(outs);
         mx::synchronize(*s_);
     }
+
+    // rt_engine_kernel_answer. The inputs are multiples of 1/128 from a fixed integer sequence, exact in bfloat16; the
+    // state is not zero, since from a zero state both kernels give the same bits for one token.
+    void take_kernel_answer() {
+        uint32_t li = 0;
+        while (li < layers_.size() && layers_[li].kind != RT_LAYER_GATED_DELTA) ++li;
+        if (li == layers_.size()) return;
+        const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
+                  Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+        uint32_t at = 0;
+        auto fixed = [&](const mx::Shape& shape, mx::Dtype type) {
+            size_t n = 1;
+            for (int d : shape) n *= size_t(d);
+            std::vector<float> v(n);
+            for (float& f : v) f = (float((++at * 2654435761u) >> 24) - 128.0f) / 128.0f;
+            return mx::astype(mx::array(v.data(), shape, mx::float32), type, *s_);
+        };
+        Sha256 h;
+        for (int L : {1, 13}) {
+            auto conv = fixed({1, K - 1, 2 * Hk * Dk + Hv * Dv}, mx::bfloat16);
+            auto state = fixed({1, Hv, Dv, Dk}, mx::float32);
+            auto y = gated_delta(fixed({1, L, hidden_}, mx::bfloat16), li, conv, state);
+            std::vector<mx::array> outs;
+            for (const mx::array& a : {y, conv, state}) outs.push_back(mx::contiguous(a, false, *s_));
+            mx::eval(outs);
+            mx::synchronize(*s_);
+            for (const mx::array& a : outs) h.update(a.data<uint8_t>(), a.nbytes());
+        }
+        kernel_answer_ = h.finish();
+    }
+    std::optional<std::array<uint8_t, 32>> kernel_answer_;
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
     CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
