@@ -45,6 +45,7 @@ use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
+use om_engine_sys::engine::OverlapStats;
 use om_ir::OmError;
 use om_sched::types::{Request, RequestSampling};
 use std::collections::{BTreeMap, VecDeque};
@@ -397,6 +398,8 @@ pub struct ShutdownEnd {
     /// The written run, when a directory was given.
     pub record: Option<RunRecord>,
     pub stats: DriveStats,
+    /// The steps the engine enqueued ahead over the whole run.
+    pub overlap: OverlapStats,
     /// Passes that computed several sequences' rows, and those rows
     /// (`Engine::rows_in_one_pass`).
     pub rows: (u64, u64),
@@ -533,6 +536,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         )
     })?;
     let stats = driver.stats();
+    let overlap = driver.overlap()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
@@ -541,6 +545,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     Ok(ShutdownEnd {
         record,
         stats,
+        overlap,
         rows,
     })
 }

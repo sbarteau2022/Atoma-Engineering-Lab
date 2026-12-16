@@ -132,6 +132,9 @@ pub struct MlxConfig {
     pub ingress: usize,
     pub queue: usize,
     pub regulator: RegulatorChoice,
+    /// The overlapped step (packet S-7b): with one sequence running, its next
+    /// step is enqueued before the token of this one is read.
+    pub overlap: bool,
 }
 
 impl Default for MlxConfig {
@@ -144,6 +147,7 @@ impl Default for MlxConfig {
             ingress: 64,
             queue: 128,
             regulator: RegulatorChoice::Shadow,
+            overlap: true,
         }
     }
 }
@@ -270,6 +274,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                     test_arm: TestArm::Off,
                     ignored_prefixes: IGNORED_PREFIXES.iter().map(|p| p.to_string()).collect(),
                 },
+                // Serving sets this from its own flag. `verify-run` leaves it
+                // off, so a record is replayed without the overlapped step.
+                overlap: false,
             })),
             model: checkpoint.description,
             kv_dtype: PAGES,
@@ -356,10 +363,13 @@ pub fn start(
 ) -> Result<(Backend, EngineHandle), OmError> {
     let Attached {
         identity,
-        spec,
+        mut spec,
         proof,
         weights_bytes,
     } = attached;
+    if let Executor::Mlx(source) = &mut spec.executor {
+        source.overlap = cfg.overlap;
+    }
     let sched = plan(&spec.model.facts(), weights_bytes, device_budget_bytes, cfg)?;
     let backend = BackendConfig {
         sched,

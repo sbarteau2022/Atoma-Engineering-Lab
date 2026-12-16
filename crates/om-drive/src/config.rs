@@ -61,6 +61,8 @@ pub struct MlxSource {
     /// The known answer the engine must give (`om_core::mlx::MlxCheckpoint`).
     pub kernel_answer: Option<[u8; 32]>,
     pub settings: MlxSettings,
+    /// The overlapped step (`Engine::set_overlap`, packet S-7b).
+    pub overlap: bool,
 }
 
 /// Configuration of a driver.

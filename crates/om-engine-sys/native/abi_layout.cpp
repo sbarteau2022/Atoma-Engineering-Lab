@@ -110,6 +110,13 @@ const uint32_t kLayout[] = {
     O(rt_mlx_settings, ignored_prefixes),
     S(rt_mlx_settings),
 
+    O(rt_overlap_stats, on),
+    O(rt_overlap_stats, held),
+    O(rt_overlap_stats, enqueued),
+    O(rt_overlap_stats, used),
+    O(rt_overlap_stats, dropped),
+    S(rt_overlap_stats),
+
     O(rt_error, status),
     O(rt_error, message),
     S(rt_error),

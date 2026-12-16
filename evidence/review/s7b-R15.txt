@@ -1,0 +1,48 @@
+Review R15: packet S-7b (the overlapped step on the served path), PR 70, branch submit/s7b-overlapped-step, head 6aba8bb
+Author: M1 device session. Reviewer (certifier): engine thread. Date 2026-12-16.
+
+What it does: for a plan of one sequence, one token, greedy, no logits, no drafts, no embeds, the MLX
+executor enqueues that sequence's next step (input = the GPU-resident argmax token) before the CPU reads
+the current token. The early step's K/V row and recurrent state live in its own arrays; nothing reaches a
+page, snapshot or record until the next plan claims it. Claim condition (ahead_is): same seq_id, context
+= ctx+1, token equal to the plan's token, snapshot_in index+generation = the previous snapshot_out, and
+every block of the early step equal in index+generation to the plan's prefix. Otherwise it is dropped
+(drop_ahead synchronizes the stream so its page reads finish before reuse). The driver calls
+rt_engine_end_sequence whenever a request gives up its pages (end for any cause, or preemption);
+pools_changed drops too; SV-7b content check + overlap refused together. om-server --overlap on|off,
+on by default. ahead_mu_ guards ahead_ between the worker and the caller's thread.
+
+Read by the certifier: the claim keys (generation-checked pages and snapshot) close k10-k11-arms-R15
+F2 (an overlap step past a reply's end is discarded, pages freed, never snapshotted): the early step
+holds no page write, and any page reuse is behind end_sequence or pools_changed, both of which
+synchronize before returning. The enqueue slices blocks[0, ceil((ctx+1)/P)), within the current plan's
+block_count. A plan of two or more sequences never hits (plan.seqs.size()==1 in arm_step) and drops.
+
+Re-run in the cloud after merging origin/main ca09d87: fmt ok; clippy -D warnings (om-engine-sys,
+om-drive, om-server, om-ir, all targets) ok; cargo test om-engine-sys, om-drive, om-server, om-ir: all
+ok, 0 failed. om-freeze 7 gates ok. MLX paths not buildable here.
+
+Author's evidence (M1, both widths, joined with S-7c): overlap.rs, after each of length, stop token,
+cancel, deadline: tokens, decision log, pool accounting and every page/snapshot byte equal overlap off;
+S-2 workload 100 requests unchanged, both records verify, 3,383 early steps, all but 126/127 used;
+3 planted faults caught before the S-7c merge (end not signalled, early step writes a page, wrong state).
+
+Owed items closed in this PR
+- s7c-R15 F1: certifier mutant C1 (8-bit sum reversed) was NOT caught by rows.rs: on served activations
+  eight neighbouring bf16 values sum exactly in float32 (0 of 141,312 order-dependent), so the mutant is
+  equivalent on that data. New native test test_qmv_rows.cpp holds each row to MLX's own single-row
+  product on inputs spread over 24 powers of two: 0 differ as written; C1 gives 28 differing outputs,
+  the 4-bit analogue 18. Accepted: the kernel now has a test that sees accumulation order.
+- t-a-R15 F2: crates/om-server/tests/acting.rs drives Acting on the MLX engine; a mid-reply arrival
+  gives admission two options and the driver refuses with point=Admission option=1 executor=mlx and runs
+  no further step; Shadow serves the same requests; fails if told the wrong executor. Closed.
+
+Findings
+F1 (open, small) The 3 overlap faults were not re-planted on the merged S-7b+S-7c code. Re-plant one
+   (end_sequence not called) with U-1's first build and report.
+F2 (limit, stated) the step past a reply's end costs its GPU time and ending a request waits for it;
+   stop strings untested (server has none).
+F3 (scope) default on: the served default changes; bit-identical by the tests above. No timed claim;
+   S-7a/b/c are timed together against R-035 under the timing block to be written.
+
+Verdict: CERTIFIED (build and bit-identity).

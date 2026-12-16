@@ -45,3 +45,11 @@ required-features = ["mlx"]
 [[test]]
 name = "mlx_server"
 required-features = ["mlx"]
+
+[[test]]
+name = "acting"
+required-features = ["mlx"]
+
+[[test]]
+name = "overlap"
+required-features = ["mlx"]

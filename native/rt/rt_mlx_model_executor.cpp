@@ -61,6 +61,7 @@
 #include <unordered_set>
 #include <time.h>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -318,8 +319,8 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
                                       .kv("known", "1=DECODE_FAST,2=GENERAL"));
     if (st.profile > 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
-    if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_OVERLAP &&
-        st.test_arm != RT_MLX_ARM_SCALE_TABLE && st.test_arm != RT_MLX_ARM_SCALE_PORT &&
+    if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_SCALE_TABLE &&
+        st.test_arm != RT_MLX_ARM_SCALE_PORT &&
         !(st.test_arm > RT_MLX_ARM_CPU_HEAD && st.test_arm < RT_MLX_ARM_CPU_HEAD + 100))
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.test_arm is not a known value").kv("got", st.test_arm));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
@@ -371,7 +372,6 @@ public:
         attn_read_ = st.attn_read;
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
         profile_ = st.profile != 0;
-        overlap_ = st.test_arm == RT_MLX_ARM_OVERLAP;
         if (st.test_arm == RT_MLX_ARM_SCALE_TABLE || st.test_arm == RT_MLX_ARM_SCALE_PORT) scale_arm_ = st.test_arm;
         cpu_head_percent_ = st.test_arm > RT_MLX_ARM_CPU_HEAD ? st.test_arm - RT_MLX_ARM_CPU_HEAD : 0;
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
@@ -441,11 +441,9 @@ public:
     // Weights are the bulk of memory: hand MLX's buffer cache back on teardown
     // so a following engine (e.g. the G3 fresh-engine run) starts clean.
     ~MlxModelExecutor() override {
-        if (ahead_) {
-            try {
-                mx::synchronize(*s_);
-            } catch (...) {
-            }
+        try {
+            drop_ahead();
+        } catch (...) {
             ahead_.reset();
         }
         w_.reset();
@@ -461,6 +459,23 @@ public:
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
     void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots, const EmbedPool& embeds,
                  ExecOutput& out) override;
+    void set_overlap(bool on) override { overlap_ = on; }
+    void end_sequence(uint64_t seq_id) override {
+        if (!overlap_) return;
+        std::lock_guard<std::mutex> lk(ahead_mu_);
+        if (ahead_ && ahead_->seq_id == seq_id) drop_ahead();
+    }
+    void pools_changed() override {
+        if (!overlap_) return;
+        std::lock_guard<std::mutex> lk(ahead_mu_);
+        drop_ahead();
+    }
+    OverlapCounts overlap_counts() const override {
+        std::lock_guard<std::mutex> lk(ahead_mu_);
+        OverlapCounts c = counts_;
+        c.held = ahead_.has_value();
+        return c;
+    }
 
 private:
     struct QLinear {
@@ -1108,11 +1123,20 @@ private:
     // [0, ctx) of the pool before the plan that names them arrives; the plan must then name the same ones.
     struct Ahead {
         uint64_t seq_id;
-        uint32_t ctx, token;
+        uint32_t ctx;
+        std::optional<uint32_t> token;  // none until the step before it has been read: nothing can claim it
         std::vector<rt_page_ref> blocks;
         rt_snapshot_ref snap;
         StepGraph graph;
     };
+    // Discards the step enqueued ahead. Its K/V rows and recurrent state are arrays of its own graph: nothing of it is
+    // in a page or a snapshot. The wait is for its reads of the pages, which the caller may be about to reuse.
+    void drop_ahead() const {
+        if (!ahead_) return;
+        mx::synchronize(*s_);
+        ahead_.reset();
+        ++counts_.dropped;
+    }
     bool ahead_is(const rt_seq_plan& s, uint32_t token, const rt_page_ref* blocks) const {
         if (!ahead_ || ahead_->seq_id != s.seq_id || ahead_->ctx != s.context_len || ahead_->token != token ||
             ahead_->blocks.size() > s.block_count || ahead_->snap.index != s.snapshot_in.index ||
@@ -1370,7 +1394,7 @@ private:
     }
 
     std::vector<StepGraph> run_rows(const std::vector<StepIn>& in, PagePool& pages, SnapshotStore& snapshots) const {
-        ahead_.reset();
+        if (overlap_) drop_ahead();
         std::vector<StepGraph> graphs = build_rows(in, pages, snapshots);
         std::vector<mx::array> outs;
         for (const StepGraph& g : graphs) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
@@ -1455,7 +1479,12 @@ private:
         StepGraph g = hit ? std::move(ahead_->graph)
                           : build_step(x, ctx, L, D_draft, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
                                        pages, snapshots, nullptr);
-        ahead_.reset();
+        if (hit) {
+            ahead_.reset();
+            ++counts_.used;
+        } else {
+            drop_ahead();
+        }
         const std::vector<mx::array>& outs = g.outs;
         mx::array head_out = outs[0];
         const auto t_built = clk::now();
@@ -1470,8 +1499,9 @@ private:
             StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, 0, true, blocks, nullptr, pages,
                                         snapshots, &g);
             mx::async_eval(next.outs);
-            ahead_.emplace(Ahead{s.seq_id, ctx + 1, 0, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
+            ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
                                  std::move(next)});
+            ++counts_.enqueued;
             for (mx::array o : outs) o.wait();
         } else if (cpu_head_percent_ > 0 && arm_step) {
             mx::async_eval(outs);
@@ -1796,8 +1826,12 @@ private:
     uint32_t attn_read_ = 0;
     bool moe_general_ = false;
     bool profile_ = false;
-    bool overlap_ = false;           // packet K-11 arm (a)
+    // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the two after it: a step runs on the
+    // engine's worker, the end of a sequence comes from the caller's thread.
+    bool overlap_ = false;
+    mutable std::mutex ahead_mu_;
     mutable std::optional<Ahead> ahead_;
+    mutable OverlapCounts counts_;
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
@@ -1819,6 +1853,8 @@ private:
 
 void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
                                const EmbedPool& embeds, ExecOutput& out) {
+    std::unique_lock<std::mutex> ahead_lk(ahead_mu_, std::defer_lock);
+    if (overlap_) ahead_lk.lock();
     const size_t n = plan.seqs.size();
     if (plan.cu_seqlens.size() != n + 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: cu_seqlens does not have seq_count + 1 entries")
@@ -1833,6 +1869,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
     out.seqs.assign(n, SeqOutput{});
     // F5: a sequence that fails says why. The message leaves with the status.
     auto refuse = [&](size_t i, int32_t status, std::string why) {
+        if (overlap_) drop_ahead();  // a sequence that fails leaves nothing enqueued
         SeqOutput& so = out.seqs[i];
         so.status = status;
         so.error = std::move(why);

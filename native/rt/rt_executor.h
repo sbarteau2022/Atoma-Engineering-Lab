@@ -31,6 +31,12 @@ struct ExecOutput {
     uint64_t gpu_ns = 0;           // 0 for CPU executors
 };
 
+// What happened to the steps an executor enqueued ahead (rt_overlap_stats).
+struct OverlapCounts {
+    bool held = false;
+    uint64_t enqueued = 0, used = 0, dropped = 0;
+};
+
 // Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them.
 struct RowCounts {
     uint64_t passes = 0, rows = 0;
@@ -47,6 +53,15 @@ public:
     virtual uint64_t snapshot_floats() const = 0;
     // The known answer of rt_engine_kernel_answer, taken once at construction; nullopt when there is none.
     virtual std::optional<std::array<uint8_t, 32>> kernel_answer() const { return std::nullopt; }
+    // Packet S-7b, rt_engine_set_overlap. An executor that cannot enqueue a step ahead refuses it.
+    virtual void set_overlap(bool on) {
+        if (on) fail(RT_UNSUPPORTED, "this executor has no overlapped step");
+    }
+    // The sequence takes no more steps: a step enqueued ahead for it is discarded, and its reads are over on return.
+    virtual void end_sequence(uint64_t) {}
+    // A page or a snapshot is about to change outside a step: whatever was enqueued ahead is discarded.
+    virtual void pools_changed() {}
+    virtual OverlapCounts overlap_counts() const { return {}; }
 };
 
 // Deterministic CPU toy model for tests (RT_EXECUTOR_REFERENCE). Contract:

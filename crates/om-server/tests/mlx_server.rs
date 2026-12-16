@@ -469,6 +469,10 @@ fn acceptance(variable: &str, bits: &str) {
     let manifest = find("manifest digest ");
     let manifest = manifest.rsplit(' ').next().unwrap();
     writeln!(report, "{}", find("om-server: run: ")).unwrap();
+    // Packet S-7b: the replies served alone went through the overlapped step.
+    let ahead = find("om-server: steps enqueued ahead: overlap=on ");
+    assert!(!ahead.contains(" used=0 "), "{ahead}");
+    writeln!(report, "{ahead}").unwrap();
     // Packet S-7c: the overlapping replies went through shared passes.
     let shared = find("om-server: several sequences in one pass: ");
     assert!(!shared.contains(" passes=0 "), "{shared}");
