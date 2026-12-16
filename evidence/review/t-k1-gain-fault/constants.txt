@@ -1,0 +1,12 @@
+$ constants.py rt_torus_kernel.metal
+kCircularGain: 1 numbers, equal to om-fixed's
+kAtanPi: 48 numbers, equal to om-fixed's
+exit 0
+$ constants.py gain.metal
+kCircularGain: 1 numbers, NOT EQUAL
+kAtanPi: 48 numbers, equal to om-fixed's
+exit 1
+$ constants.py atan.metal
+kCircularGain: 1 numbers, equal to om-fixed's
+kAtanPi: 48 numbers, NOT EQUAL
+exit 1

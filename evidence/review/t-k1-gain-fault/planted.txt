@@ -1,0 +1,6 @@
+$ bash native/rt/tests/run_torus_kernel.sh
+maxTotalThreadsPerThreadgroup 1024
+nanoseconds per push 856435 not a claim
+nanoseconds per readout 683306 not a claim
+no push overflowed earlier than the file
+exit 0

@@ -1,0 +1,29 @@
+Review u1-gate-R15: the gate text PR-VERIFY-M-1 as rewritten by U-1's author (PR 71, submit/u1-verify, ec0c49f).
+Certifier: engine thread. Author: the M1 device session. Date 2026-12-16. Text only; no U-1 code exists.
+Provenance: ONE_MIND.md §6 PR-VERIFY-M-1, §3.6 (draft, length, verify band), packet row U-1; prior review v2-5-R15.txt.
+
+VERDICT: FROZEN as written. The seven changes are each correct; two notes below bind the runner, not the text.
+
+Re-derived
+- Index arithmetic. Verify after s solo steps, M = 1 + L rows at positions P+s .. P+s+L. Full accept emits M ids,
+  state = solo after step s+M-1, next step = L_{s+M}. Reject at k (0..M-2, the L draft slots) emits k+1 ids,
+  state = solo after step s+k, then M-k-1 steps give L_{s+k+1} .. L_{s+M-1}: (s+M-1)-(s+k+1)+1 = M-k-1. Holds.
+- The late start. held-a has P = 34 (cases-mlx3.txt line 31, first word of ids). s = 31-M puts the last row at
+  34+31-M+M-1 = 64, the first slot of the second 64-token page, every other row on the first; s >= 15 >= 0 and
+  L_{s+M} = L_31 is inside solo's 32 steps. A reject at small k rolls back across the boundary. Holds.
+- The changed draft id. Rows equal solo under property 1, so argmax(row[k]) = draft[k] and draft[k]+1 mod 248320
+  cannot be accepted at k: the reject lands exactly at k. 248320 is the vocab of both checkpoints
+  (evidence/weights/m1/*-stdout-facts-20261213.txt line 8).
+- cases-mlx3.txt sha256 ca8c13df...b864 matches the committed file.
+- The gated-delta kernel trap (MLX picks its kernel at the first call per process): the engine's constructor
+  runs warm_compiled() then take_kernel_answer() (rt_mlx_model_executor.cpp ~434), so every runner process starts
+  from the pinned kernel; property 0 against R-034 also pins it.
+- Dropping the thermal conditions is right: nothing is timed.
+
+Notes binding the runner and reader (reviewed before the first run)
+N1. Property 0 compares 33 logit rows per case and checkpoint (after the prefill and after each of 32 steps) with
+    R-034's OURS files. The reader must show, from evidence/m1/s2b/SHA256SUMS and the files on the M1, that R-034
+    holds all 33 rows for each of the 13 cases at both checkpoints; if it holds fewer, property 0 covers only those,
+    and the reader says which.
+N2. The runner records, per process, the kernel answer the engine took at start-up and the first-step length,
+    so the gated-delta pick behind every row is on file (the S-2 rule for MLX ledger rows).
