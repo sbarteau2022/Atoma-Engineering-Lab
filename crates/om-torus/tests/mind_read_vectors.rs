@@ -14,8 +14,7 @@ use om_torus::mind_read::read_f64;
 use std::fs;
 use std::path::PathBuf;
 
-const EXPECTED_SHA256: &str =
-    "a49045b230f500a77c5a85573b2f9fa1a63c8fa624216f8553211a433f6cba36";
+const EXPECTED_SHA256: &str = "a49045b230f500a77c5a85573b2f9fa1a63c8fa624216f8553211a433f6cba36";
 
 const BOUND: f64 = 1e-9;
 
@@ -79,7 +78,9 @@ fn parse_case(line: &str) -> Case {
     assert_eq!(values_flat.len(), a * d);
     let y = parse_hex_row(parts[5]);
     assert_eq!(y.len(), d);
-    let keys: Vec<Vec<f64>> = (0..a).map(|i| keys_flat[i * d..(i + 1) * d].to_vec()).collect();
+    let keys: Vec<Vec<f64>> = (0..a)
+        .map(|i| keys_flat[i * d..(i + 1) * d].to_vec())
+        .collect();
     let values: Vec<Vec<f64>> = (0..a)
         .map(|i| values_flat[i * d..(i + 1) * d].to_vec())
         .collect();
@@ -108,7 +109,8 @@ fn load_cases() -> Vec<Case> {
     hasher.update(&bytes);
     let got = hex::encode(hasher.finalize());
     assert_eq!(
-        got, EXPECTED_SHA256,
+        got,
+        EXPECTED_SHA256,
         "SHA-256 of {} does not match the pinned value. \
          If you changed the vectors on purpose, run \
          `python3 scripts/verify/mind_read_check.py` and \

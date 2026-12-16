@@ -231,12 +231,7 @@ mod tests {
 
     #[test]
     fn key_row_length_mismatch_refuses() {
-        let r = read_f64(
-            &[1.0, 0.0],
-            &[vec![1.0]],
-            &[vec![1.0, 0.0]],
-            1,
-        );
+        let r = read_f64(&[1.0, 0.0], &[vec![1.0]], &[vec![1.0, 0.0]], 1);
         assert_eq!(r, Err(Refuse::DimMismatch));
     }
 
@@ -330,12 +325,18 @@ mod tests {
 
     #[test]
     fn bytes_full_search_is_the_atom_count_times_d() {
-        assert_eq!(bytes_read_per_token_full_search(4, 8, 2), 8 * 4 * 8 + 2 * 4 * 8 + 2 * 8 * 2);
+        assert_eq!(
+            bytes_read_per_token_full_search(4, 8, 2),
+            8 * 4 * 8 + 2 * 4 * 8 + 2 * 8 * 2
+        );
     }
 
     #[test]
     fn bytes_indexed_is_two_k_d() {
-        assert_eq!(bytes_read_per_token_indexed(4, 2), 2 * 4 * 8 * 2 + 2 * 8 * 2);
+        assert_eq!(
+            bytes_read_per_token_indexed(4, 2),
+            2 * 4 * 8 * 2 + 2 * 8 * 2
+        );
     }
 
     #[test]
