@@ -1,0 +1,41 @@
+Review: PR #54, submit/k10-k11-arms (head d5227ca), K-11 arms (a) overlap, (b) CPU share of the output head,
+and K-10's duplicate scan and condense step (ledger R-031, R-032)
+Reviewer: engine thread (certifier). Author and runner: the M1 side. R15: not the author.
+Date: 2026-12-16
+
+Checks run in the cloud (all hold)
+  1. scripts/repro/all.sh: R-031 and R-032 OK; the reader (scripts/bench/bus_share.py) re-reads the committed
+     bus.log and runs.log into exactly the committed summary.txt for both sittings; every arm's tokens equal
+     main's for 768 of 768 steps; every ms figure of the rows is in the summary.
+  2. cargo fmt --check; clippy -D warnings and tests of om-engine-sys (19 + 8 pass); native/rt tests on Linux
+     pass (the MLX suites need macOS and were run on the M1 only).
+  3. ABI: the settings word `reserved` becomes `test_arm`, same size and place, 0 = off; abi_layout and the Rust
+     mirror changed with it; unknown values, CPU_HEAD+0 and CPU_HEAD+100 are refused by name (tests).
+  4. Om-harness, the suite the M1 saw fail once under parallel load: two full runs on Linux, clean. Not touched
+     by this PR. Owed on the M1: run it on main the same way to see if the flake predates this change.
+
+Mutants planted by the certifier in the committed logs (restored after)
+  M1 overlap 8-bit, one token changed at step 100        -> caught (summary is not what the reader gives)
+  M2 overlap 4-bit, every step 2 ms longer               -> caught
+  The author's own planted faults (planted.txt) catch a wrong fed token in the overlapped step, an off-by-one
+  scale index, and CPU-row logits raised by 8.
+
+Findings
+  F1 (evidence, owed): exact.txt, the 13-prompt x 2-checkpoint exactness table, was taken by a shell loop; the
+     committed scripts/bench/k11_exact.sh was written from it afterwards and has been run on held-a at 8-bit only.
+     The table is plausible (the timed runs agree, 768 of 768 tokens per arm) but not reproduced by the committed
+     script. Owed: one run of k11_exact.sh over all 13 prompts and both checkpoints, output committed. Not
+     blocking: no arm is switched on by this merge.
+  F2 (design, for S-2): the overlap arm enqueues step n+1 before token n is read. In the served loop that step
+     writes K/V and recurrent state past an end the host has not yet seen (end-of-sequence, max_tokens, cancel,
+     a stop string). Carried into S-2 only if the step past the end is discarded with its pages freed and its
+     recurrent state never kept, and never taken into a snapshot or a prefix cache; with SV-7b on, the two stay
+     exclusive as the README says. Its own test: a stream ending at each of those four causes leaves the pool and
+     state exactly as with overlap off.
+  F3 (accepted as measured): the CPU share of the output head is slower at every share; the scale table saves
+     1.8% and 3.1% of bytes and no time. Both stay test arms, off by default, and are not built further.
+
+Result read: queueing the next step early (with token-only) takes 10.5% and 15.9% off main's step at 8-bit and
+4-bit; mlx-lm is still 1.12 and 1.19 times faster. One prompt and one length are timed.
+
+Verdict: CERTIFIED as measured (R-031, R-032), with F1 owed and F2 binding on S-2.

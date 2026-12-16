@@ -1,0 +1,32 @@
+4bit: 694 language model tensors, 423938240 bytes
+1. exact duplicates: 0 sets, 0 bytes that repeat (0.0000%)
+   no partner of its shape: language_model.model.embed_tokens (248320, 1024)
+2. near duplicates: 2850 pairs of same-shape matrices; cosine over 0.99: 0; over 0.999: 0; under -0.99: 0
+   top 20:
+   0.439547  language_model.model.layers.12.linear_attn.in_proj_b  language_model.model.layers.13.linear_attn.in_proj_b
+   0.380461  language_model.model.layers.10.linear_attn.in_proj_b  language_model.model.layers.13.linear_attn.in_proj_b
+   0.374130  language_model.model.layers.9.linear_attn.in_proj_a  language_model.model.layers.9.linear_attn.in_proj_b
+   0.368912  language_model.model.layers.6.linear_attn.in_proj_b  language_model.model.layers.8.linear_attn.in_proj_b
+   0.359045  language_model.model.layers.20.linear_attn.in_proj_b  language_model.model.layers.21.linear_attn.in_proj_b
+   0.356431  language_model.model.layers.14.linear_attn.in_proj_a  language_model.model.layers.14.linear_attn.in_proj_b
+   0.353345  language_model.model.layers.18.linear_attn.in_proj_a  language_model.model.layers.21.linear_attn.in_proj_a
+   0.353326  language_model.model.layers.13.linear_attn.in_proj_b  language_model.model.layers.8.linear_attn.in_proj_b
+   0.351129  language_model.model.layers.16.linear_attn.in_proj_b  language_model.model.layers.17.linear_attn.in_proj_b
+   0.350997  language_model.model.layers.16.linear_attn.in_proj_a  language_model.model.layers.16.linear_attn.in_proj_b
+   0.349943  language_model.model.layers.17.linear_attn.in_proj_b  language_model.model.layers.20.linear_attn.in_proj_b
+   0.346663  language_model.model.layers.12.linear_attn.in_proj_b  language_model.model.layers.6.linear_attn.in_proj_b
+   0.344823  language_model.model.layers.5.linear_attn.in_proj_b  language_model.model.layers.9.linear_attn.in_proj_b
+   0.339512  language_model.model.layers.13.linear_attn.in_proj_b  language_model.model.layers.6.linear_attn.in_proj_b
+   0.336264  language_model.model.layers.18.linear_attn.in_proj_b  language_model.model.layers.20.linear_attn.in_proj_b
+   0.335411  language_model.model.layers.22.linear_attn.in_proj_a  language_model.model.layers.22.linear_attn.in_proj_b
+   0.335220  language_model.model.layers.12.linear_attn.in_proj_b  language_model.model.layers.9.linear_attn.in_proj_b
+   0.334097  language_model.model.layers.18.linear_attn.in_proj_a  language_model.model.layers.20.linear_attn.in_proj_a
+   0.334050  language_model.model.layers.18.linear_attn.in_proj_b  language_model.model.layers.21.linear_attn.in_proj_b
+   0.333996  language_model.model.layers.17.linear_attn.in_proj_b  language_model.model.layers.18.linear_attn.in_proj_b
+3. distinct bit patterns in the group scales and biases
+   scales: 187 tensors, 11748352 values, 1759 distinct over all of them (0.0150%); distinct share per tensor min 0.0002 median 0.0176 max 0.8320
+   biases: 187 tensors, 11748352 values, 1810 distinct over all of them (0.0154%); distinct share per tensor min 0.0002 median 0.0185 max 0.8242
+CHECK dequantized matrices unlike mx.dequantize: 0 of 187
+EXTRA repeated code rows within a tensor: 281 of 648256, 143872 bytes
+EXTRA repeated code groups within a tensor: 4751 of 11748352, 152032 bytes
+EXTRA order-0 entropy of the codes, per tensor: 0.9236 of their stored size

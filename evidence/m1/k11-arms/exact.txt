@@ -1,0 +1,30 @@
+The 13-prompt check, both checkpoints, 2026-12-16. Columns: scale-table with logits; token-only; overlap;
+scale-table; cpu-head 10, 20, 30. ok = the tokens, pages and state (and, in the first column, every logit's
+bits) are main's. Taken by a shell loop making the comparisons scripts/bench/k11_exact.sh makes; the script was
+written from it afterwards and has itself been run on held-a at 8-bit only (planted.txt).
+8 chat-b02 n=13 ok ok ok ok ok ok ok
+8 chat-b04 n=24 ok ok ok ok ok ok ok
+8 held-a n=34 ok ok ok ok ok ok ok
+8 held-b n=256 ok ok ok ok ok ok ok
+8 held-c n=512 ok ok ok ok ok ok ok
+8 held-d n=1024 ok ok ok ok ok ok ok
+8 new-a n=128 ok ok ok ok ok ok ok
+8 new-b n=512 ok ok ok ok ok ok ok
+8 new-c n=1024 ok ok ok ok ok ok ok
+8 one n=1 ok ok ok ok ok ok ok
+8 p1-1024 n=1024 ok ok ok ok ok ok ok
+8 p1-256 n=256 ok ok ok ok ok ok ok
+8 p1-64 n=64 ok ok ok ok ok ok ok
+4 chat-b02 n=13 ok ok ok ok ok ok ok
+4 chat-b04 n=24 ok ok ok ok ok ok ok
+4 held-a n=34 ok ok ok ok ok ok ok
+4 held-b n=256 ok ok ok ok ok ok ok
+4 held-c n=512 ok ok ok ok ok ok ok
+4 held-d n=1024 ok ok ok ok ok ok ok
+4 new-a n=128 ok ok ok ok ok ok ok
+4 new-b n=512 ok ok ok ok ok ok ok
+4 new-c n=1024 ok ok ok ok ok ok ok
+4 one n=1 ok ok ok ok ok ok ok
+4 p1-1024 n=1024 ok ok ok ok ok ok ok
+4 p1-256 n=256 ok ok ok ok ok ok ok
+4 p1-64 n=64 ok ok ok ok ok ok ok

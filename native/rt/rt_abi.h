@@ -488,13 +488,26 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
 #define RT_MLX_MOE_DECODE_FAST 1u   /* MoE layers: single-token steps take the view-free path */
 #define RT_MLX_MOE_GENERAL 2u       /* MoE layers: every step takes the general path */
 
+#define RT_MLX_ARM_NONE 0u
+/* K-11 arm (a): a greedy single-token step without logits is enqueued before
+ * the token of the step before it is read. */
+#define RT_MLX_ARM_OVERLAP 1u
+/* K-10's condense test: single-token steps read each group's scale and bias
+ * through a model-wide value table and a packed 11-bit index each. PORT is the
+ * same kernel reading the plain scales and biases. */
+#define RT_MLX_ARM_SCALE_TABLE 2u
+#define RT_MLX_ARM_SCALE_PORT 3u
+/* K-11 arm (b): RT_MLX_ARM_CPU_HEAD + p, 0 < p < 100: the CPU computes the
+ * first p percent of the output head's rows while the GPU computes the rest. */
+#define RT_MLX_ARM_CPU_HEAD 256u
+
 typedef struct rt_mlx_settings {
     uint32_t abi_version;          /* RT_ABI_VERSION */
     uint32_t attn_read;            /* RT_MLX_ATTN_* */
     uint32_t moe_path;             /* RT_MLX_MOE_*; read only when the model has MoE layers */
     uint32_t profile;              /* 0/1: one timing line per sequence step on stderr */
     uint32_t ignored_prefix_count;
-    uint32_t reserved;             /* 0 */
+    uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside the timed arms of packets K-10 and K-11 */
     /* Tensor-name prefixes of towers this executor does not run (a vision
      * tower, for example). A tensor outside weights.prefix and under none of
      * these is RT_INVALID_ARGUMENT naming it. */

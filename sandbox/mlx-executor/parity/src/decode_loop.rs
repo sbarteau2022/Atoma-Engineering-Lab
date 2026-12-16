@@ -7,7 +7,11 @@
 //!        <prompt tokens> <new tokens> <gather-sdpa|paged-decode>
 //!        <pages out file|-> <ignored prefix ...>
 //! `,content-check` after the attention read turns the engine's content check
-//! on (packet SV-7b).
+//! on (packet SV-7b). `,token-only` asks for no logits; `,overlap` and
+//! `,cpu-head=<percent>` are packet K-11's arms, `,scale-table` and
+//! `,scale-port` packet K-10's; they ask for none either.
+//! `,logits-fnv` asks for the logits under any arm and prints a hash of their
+//! bits after each step: a check of exactness, not a timing.
 //!
 //! stdout: `ready`, then `step <j> <start ns> <end ns> <token>` (the clock is
 //! CLOCK_UPTIME_RAW, the one the bus meter stamps with), then `done`. With an
@@ -16,7 +20,7 @@
 
 use crate::{hex, stop, Runner, Seq, PAGE_TOKENS};
 use om_discover::{discover, discover_weights};
-use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig};
+use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, TestArm};
 use std::io::Write as _;
 use std::path::Path;
 
@@ -53,10 +57,27 @@ pub fn main(args: &[String]) -> ! {
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect();
-    let (attn, content_check) = match args[5].strip_suffix(",content-check") {
-        Some(attn) => (attn, true),
-        None => (args[5].as_str(), false),
-    };
+    let mut words = args[5].split(',');
+    let attn = words.next().unwrap_or_default();
+    let (mut content_check, mut token_only, mut test_arm) = (false, false, TestArm::Off);
+    let mut logits_fnv = false;
+    for word in words {
+        match (word, word.strip_prefix("cpu-head=")) {
+            ("content-check", _) => content_check = true,
+            ("token-only", _) => token_only = true,
+            ("logits-fnv", _) => logits_fnv = true,
+            ("overlap", _) => (token_only, test_arm) = (true, TestArm::Overlap),
+            ("scale-table", _) => (token_only, test_arm) = (true, TestArm::ScaleTable),
+            ("scale-port", _) => (token_only, test_arm) = (true, TestArm::ScalePort),
+            (_, Some(p)) => {
+                let p = p
+                    .parse()
+                    .unwrap_or_else(|_| stop(&format!("not a percentage ({p})")));
+                (token_only, test_arm) = (true, TestArm::CpuHead(p));
+            }
+            _ => stop(&format!("unknown arm (got={word})")),
+        }
+    }
     let attn_read = match attn {
         "gather-sdpa" => AttnRead::GatherSdpa,
         "paged-decode" => AttnRead::PagedDecode,
@@ -75,6 +96,7 @@ pub fn main(args: &[String]) -> ! {
         attn_read,
         moe_path: MoePath::DecodeFast,
         profile: false,
+        test_arm,
         ignored_prefixes: args[7..].to_vec(),
     };
     let pool = PoolConfig {
@@ -107,8 +129,22 @@ pub fn main(args: &[String]) -> ! {
     for j in 0..new {
         let t0 = now_ns();
         let fed = token;
-        (_, token) = run.step(&mut seq, &[fed]).unwrap_or_else(|e| stop(&e));
+        let mut fnv = 0xcbf2_9ce4_8422_2325_u64;
+        token = if token_only && !logits_fnv {
+            run.step_token(&mut seq, fed).unwrap_or_else(|e| stop(&e))
+        } else {
+            let (logits, token) = run.step(&mut seq, &[fed]).unwrap_or_else(|e| stop(&e));
+            if logits_fnv {
+                for v in &logits {
+                    fnv = (fnv ^ u64::from(v.to_bits())).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            token
+        };
         lines.push_str(&format!("step {j} {t0} {} {token}\n", now_ns()));
+        if logits_fnv {
+            lines.push_str(&format!("logits {j} {fnv:016x}\n"));
+        }
     }
     print!("{lines}");
     if args[6] != "-" {
