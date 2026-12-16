@@ -61,6 +61,11 @@ fresh; rm "$W/l/$Q/B/$C.s0.M8.k3.f32"
 want "one missing logits file" 2 "the files on disk are not the gate's"
 fresh; edit A '$d'
 want "a record cut short" 2 "refused:"
+# Added by the certifier (review u1-build-R15): the last row of a full pass (the one step more), and the pieces.
+fresh; flip "$W/l/$Q/A/$C.s0.M4.full.f32" 3973197; rehash A "$C.s0.M4.full.f32"
+want "one byte of the step after a full pass" 0 "M=4 FAIL  1:1 2:ok 3:ok 4:1" "logits row 4 differs from solo's in 1 of 248320 values"
+fresh; both 's/^(prefill logits dev-late pieces) 34 /\1 33,1 /'
+want "a prompt fed in other pieces" 2 "dev-late was not fed as the server feeds it"
 fresh; edit B "s/$L tail same/\1 tail changed/"
 want "run B differs in one word" 0 "M=16 FAIL  1:ok 2:ok 3:ok 4:1" "run B differs from run A at"
 fresh; both 's/^(solo served dev-late 3 id) [0-9]+/\1 1/'
@@ -77,7 +82,7 @@ r = importlib.util.module_from_spec(spec); spec.loader.exec_module(r)
 sha, lengths = r.read_cases(dev, "dev")
 run = r.Run("%s/%s-A.txt" % (rec, q), "%s/%s/A" % (logits, q), "dev", q, "A", sha, lengths)
 r.DIGESTS = {q: r.DIGESTS[q]}
-def prior(change):
+def prior(change, row=5):
     names = []
     for ab in "AB":
         for c in lengths:
@@ -87,12 +92,13 @@ def prior(change):
             names.append(n)
     if change:
         with open("%s/p/%s" % (w, names[0]), "r+b") as f:
-            f.seek(5 * r.ROW + 9); b = f.read(1)[0]; f.seek(5 * r.ROW + 9); f.write(bytes([b ^ 1]))
+            f.seek(row * r.ROW + 9); b = f.read(1)[0]; f.seek(row * r.ROW + 9); f.write(bytes([b ^ 1]))
     with open(w + "/sums", "w") as f:
         for n in names:
             f.write("%s  %s\n" % (hashlib.sha256(open("%s/p/%s" % (w, n), "rb").read()).hexdigest(), n))
     return r.prior([run], lengths, w + "/p", w + "/sums")
-ok = prior(False) is True and prior(True) is False
+# rows 0 (the prefill's) and 32 (the last step's) added by the certifier (review u1-build-R15)
+ok = prior(False) is True and all(prior(True, row) is False for row in (5, 0, 32))
 print("ok   property 0 holds on equal files and fails on one changed byte" if ok else "FAIL property 0")
 raise SystemExit(0 if ok else 1)
 PY
