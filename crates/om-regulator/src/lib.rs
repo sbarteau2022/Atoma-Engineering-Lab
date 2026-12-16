@@ -80,6 +80,13 @@ pub mod receipt;
 pub mod regulator;
 pub mod retired;
 pub mod select;
+pub mod selection;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 pub use regulator::{replay, Decided, Regulator};
+pub use selection::{
+    require_receipt, selection_body_digest, Candidate, Controller, ExplorationShare,
+    LosslessReceipt, SelectionLedger, SelectionReceipt, SelectionReceiptBody, SelectionRefusal,
+    StepBudget, StepState, VariantName, RECOVERY_RESPONSE_BOUND, SELECTION_MAGIC,
+    SELECTION_VERSION, SLOWDOWN_RESPONSE_BOUND,
+};

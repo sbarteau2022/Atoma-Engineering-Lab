@@ -169,6 +169,25 @@ impl Running {
 }
 
 /// The same recurrence in Q32.31, using [`om_fixed`] `sin` and `cos`.
+///
+/// **T3 state bound** (§3.7.9 T3, ONE_MIND.md line 1039).  The accumulator
+/// count is `2 · (2n + 1) + 2` (vectors `z` and `s` of length `2n+1`, plus
+/// scalars `w` and `wv`).  With all key weights in `[0, W_max]`, all stored
+/// values in `[-V_max, V_max]`, and leak `ρ = 0` over `N` tokens, each
+/// accumulator satisfies:
+///
+/// ```text
+/// |z_i|  ≤  N · W_max · sqrt(c_max)
+/// |s_i|  ≤  N · W_max · V_max · sqrt(c_max)
+/// 0  ≤  w  ≤  N · W_max
+/// |wv|  ≤  N · W_max · V_max
+/// ```
+///
+/// where `c_max = max_m c_m(n)` is the largest coefficient from [`coeffs`].
+/// At `ρ > 0` the geometric decay replaces `N` by `W_max / (1 − (1−ρ))`.
+/// All these values must fit in Q32.31, whose range is `[−2^32, 2^32)`;
+/// inputs outside Q32.31 are refused with [`Refuse::Overflow`] before the
+/// state is modified.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunningQ {
     kernel: Kernel,
@@ -670,5 +689,157 @@ mod tests {
         a.push(exact, 1.0, 0.4, 1.0).unwrap();
         b.push(leaked, 1.0, 0.4, 1.0).unwrap();
         assert!(a.w > b.w);
+    }
+
+    /// **Gate T1 (§3.7.9): Causality.**
+    ///
+    /// Two streams share a prefix of `PREFIX_LEN` keys and then differ. Each
+    /// is run from a fresh state, and the readout at every position is
+    /// recorded as it is reached. For every position inside the prefix the
+    /// two records must be equal: the Q32.31 state words and readout bit for
+    /// bit, the f64 readout bit for bit too (same operations in the same
+    /// order). A readout that saw any later key would differ here.
+    ///
+    /// Rewritten by the certifier (review `evidence/review/v2-R15.txt` F1):
+    /// the submitted version read one unchanged state twice and compared it
+    /// with itself, so it could not fail.
+    #[test]
+    fn t1_causality_q32_readout_is_bit_identical_under_suffix() {
+        const PREFIX_LEN: usize = 20;
+        const SUFFIX_LEN: usize = 10;
+        let eps = 1e-3;
+        let query = 0.3;
+        let key = |t: usize| {
+            let x = t as f64;
+            (0.05 + 0.01 * (x % 7.0), 0.17 * x, 0.5 * (x * 0.4).sin())
+        };
+        let suffix = |t: usize, sign: f64| {
+            let x = (t - PREFIX_LEN) as f64;
+            (0.1, sign * (1.0 + 0.1 * x), sign * 0.2)
+        };
+        type Record = (Vec<i64>, i64, u64);
+        let run = |k: Kernel, sign: f64| -> Vec<Record> {
+            let mut f = k.start();
+            let mut q = k.start_q();
+            let mut out = Vec::new();
+            for t in 0..PREFIX_LEN + SUFFIX_LEN {
+                let (w, ph, v) = if t < PREFIX_LEN {
+                    key(t)
+                } else {
+                    suffix(t, sign)
+                };
+                f.push(k, w, ph, v).unwrap();
+                q.push(k, w, ph, v).unwrap();
+                let words =
+                    q.z.iter()
+                        .chain(&q.s)
+                        .map(|x| x.0)
+                        .chain([q.w.0, q.wv.0])
+                        .collect();
+                out.push((
+                    words,
+                    q.readout_q(k, query).unwrap().0,
+                    f.readout(k, query).unwrap().to_bits(),
+                ));
+            }
+            out
+        };
+        for n in [1u32, 2, 4] {
+            let k = Kernel::new(n, eps, 0.0).unwrap();
+            let a = run(k, 1.0);
+            let b = run(k, -1.0);
+            for t in 0..PREFIX_LEN {
+                assert_eq!(a[t], b[t], "n={n}: position {t} depends on a later key");
+            }
+            // The suffixes are different, so the test can tell them apart.
+            assert_ne!(
+                a[PREFIX_LEN], b[PREFIX_LEN],
+                "n={n}: the suffixes do not differ"
+            );
+        }
+    }
+
+    /// **Gate T3 (§3.7.9, ONE_MIND.md line 1039): Fixed-size state.**
+    ///
+    /// Feed 10,000 tokens and assert:
+    /// 1. The accumulator count at step 10,000 equals the count at step 1
+    ///    (`2·(2n+1) + 2`; no allocation, no growth).
+    /// 2. Every Q32.31 scalar stays inside the bound stated in the
+    ///    [`RunningQ`] doc comment (quoted here verbatim):
+    ///    `|z_i| ≤ N·W_max·sqrt(c_max)`, `|s_i| ≤ N·W_max·V_max·sqrt(c_max)`,
+    ///    `0 ≤ w ≤ N·W_max`, `|wv| ≤ N·W_max·V_max`.
+    #[test]
+    fn t3_fixed_size_state_10000_tokens() {
+        const N_TOKENS: usize = 10_000;
+        // Weights ≤ W_MAX, values in [-V_MAX, V_MAX]. These must keep the
+        // Q32.31 accumulators inside the bound above.
+        const W_MAX: f64 = 0.1;
+        const V_MAX: f64 = 1.0;
+        let eps = 1e-3;
+        for n in [1u32, 2, 4, 8] {
+            let k = Kernel::new(n, eps, 0.0).unwrap();
+            let mut q = k.start_q();
+            let count_at_start = q.slots();
+            // Stated T3 bound from the RunningQ doc comment.
+            let c_max = coeffs(n).into_iter().fold(0.0_f64, f64::max);
+            let sqrt_c = c_max.sqrt();
+            // These are loose Q32.31-representable bounds; actual values are
+            // much smaller because the phases mix and the sums partly cancel.
+            let z_bound = (N_TOKENS as f64) * W_MAX * sqrt_c;
+            let s_bound = (N_TOKENS as f64) * W_MAX * V_MAX * sqrt_c;
+            let w_bound = (N_TOKENS as f64) * W_MAX;
+            let wv_bound = (N_TOKENS as f64) * W_MAX * V_MAX;
+            // All bounds must be representable in Q32.31 (< 2^32).
+            assert!(z_bound < 4_294_967_296.0, "n={n}: z_bound overflows Q32.31");
+            assert!(s_bound < 4_294_967_296.0, "n={n}: s_bound overflows Q32.31");
+            for t in 0..N_TOKENS {
+                // Deterministic stream: phase cycles over [0, 2π) with irrational step.
+                let phase = (t as f64) * 0.61803398875; // golden-ratio step
+                let weight = W_MAX * (1.0 - ((t % 7) as f64) * 0.01);
+                let value = V_MAX * ((t as f64) * 0.31416).sin();
+                q.push(k, weight, phase, value).unwrap();
+            }
+            // Accumulator count must not have changed.
+            assert_eq!(
+                q.slots(),
+                count_at_start,
+                "n={n}: accumulator count changed after {N_TOKENS} tokens"
+            );
+            assert_eq!(
+                q.slots(),
+                2 * (2 * n as usize + 1) + 2,
+                "n={n}: slots formula mismatch"
+            );
+            // Every z_i and s_i must be inside the stated bound.
+            for (i, zi) in q.z.iter().enumerate() {
+                let v = zi.0.abs() as f64 / 2_147_483_648.0;
+                assert!(
+                    v <= z_bound + 1.0,
+                    "n={n}: z[{i}]={v:.3e} outside z_bound {z_bound:.3e}"
+                );
+            }
+            for (i, si) in q.s.iter().enumerate() {
+                let v = si.0.abs() as f64 / 2_147_483_648.0;
+                assert!(
+                    v <= s_bound + 1.0,
+                    "n={n}: s[{i}]={v:.3e} outside s_bound {s_bound:.3e}"
+                );
+            }
+            let w_val = q.w.0 as f64 / 2_147_483_648.0;
+            assert!(
+                w_val >= 0.0 && w_val <= w_bound + 1.0,
+                "n={n}: w={w_val:.3e} outside [0, {w_bound:.3e}]"
+            );
+            let wv_val = q.wv.0.abs() as f64 / 2_147_483_648.0;
+            assert!(
+                wv_val <= wv_bound + 1.0,
+                "n={n}: wv={wv_val:.3e} outside wv_bound {wv_bound:.3e}"
+            );
+            println!(
+                "T3 n={n}: {N_TOKENS} tokens, slots={count_at_start}, \
+                 z_bound={z_bound:.1}, s_bound={s_bound:.1}, w_bound={w_bound:.1}, \
+                 wv_bound={wv_bound:.1}. All in range."
+            );
+        }
     }
 }

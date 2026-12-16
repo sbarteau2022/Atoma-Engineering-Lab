@@ -165,8 +165,14 @@ fn main() {
                 "om-engine-sys: feature torus-kernel needs Metal (packet T-K1); this target has none"
             );
         }
-        println!("cargo:rerun-if-changed={}", rt.join("rt_torus_kernel.mm").display());
-        println!("cargo:rerun-if-changed={}", rt.join("rt_torus_kernel.h").display());
+        println!(
+            "cargo:rerun-if-changed={}",
+            rt.join("rt_torus_kernel.mm").display()
+        );
+        println!(
+            "cargo:rerun-if-changed={}",
+            rt.join("rt_torus_kernel.h").display()
+        );
         native()
             .file(rt.join("rt_torus_kernel.mm"))
             .flag("-fobjc-arc")

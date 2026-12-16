@@ -1,0 +1,42 @@
+Review v2-R15: batch V2 cloud packets V2-1 (PR 58), V2-2 (PR 56), V2-3 (PR 60), V2-4 (PR 61).
+Certifier: engine thread. Authors: the owner's agents. Date 2026-12-16. Audited together and merged in one commit.
+Provenance: ONE_MIND.md §8.4.10 rows V2-1..V2-4, §3.7.9, §3.7.10, §8.4.9 SV-3 and SV-8.
+
+VERDICT: all four CERTIFIED with certifier fixes F1, F3, F4, F5. PR-DECOUPLE-1 merged as a DRAFT, not frozen (F2).
+
+Gates after merging all four onto main: cargo fmt --all clean; clippy -D warnings and tests for om-torus, om-intel,
+om-regulator clean; native/rt test_gated_delta_verify under ASan+UBSan on Linux passes after F3; 7 om-freeze gates ok.
+
+V2-1 (T-2: T1, T3, T5 tests in om-torus)
+F1 (FIXED). The T1 causality test could not fail: it pushed suffixes into clones and then read the unchanged
+   original state twice and compared it with itself. Rewritten: two streams from fresh states share a prefix of 20
+   keys and differ after; at every prefix position the Q32.31 state words, the Q32.31 readout and the f64 readout bits
+   must be equal, and the first suffix position must differ (so the test can tell the streams apart).
+T3 test and RunningQ bound doc kept. T5: planted the f64 readout dropping the last harmonic; caught by
+   t5_half_circle... A doubled floor was not caught, and is not expected to be: T5 runs at eps 1e-7 and 1e-10 because
+   the gate is stated at eps = 0.
+
+V2-2 (T-6: PR-DECOUPLE-1 block and the f64 mind-read reference)
+- mind_read_check.py regenerates the vector file byte-identical (sha256 a49045b2...). Inputs checked finite before
+  the sort, so the partial_cmp fallback cannot hide a NaN.
+- Mutants: tie-break to the larger index, caught; the 1/sqrt(d) scale dropped, caught.
+F2 (ruling). PR-DECOUPLE-1 is merged as written, DRAFT. Not frozen now: the owner has an open choice (2026-12-16)
+   between putting recall on the served path next and replacing attention inside the model (T-6). The block is frozen
+   only once that choice puts T-6 on the path.
+
+V2-3 (SV-3: gated-delta verify that never writes live state, three arms on the oracle)
+F3 (FIXED). Undefined behaviour: std::memcpy with a null pointer for a zero-float state (zero_state_shape_is_a_noop),
+   found by UBSan on Linux; the author's M1 run did not flag it. All six copies go through copy_floats, which skips
+   n == 0.
+F4 (FIXED, text). The header named a call site in rt_reference_executor.cpp that the change did not add. Corrected:
+   the only caller is its test; at U-1's audit the file is called as the oracle of the arm U-1 chose, or removed.
+Mutant: ring fold over k-1 drives; caught (two tests).
+Scope note: the arms are proved on the oracle's toy recurrence s = decay*s + drive, not on MLX's gated delta. The real
+rollback is U-1 under the frozen PR-VERIFY-M-1.
+
+V2-4 (SV-8 cloud half: calibration store and in-motion selection controller)
+- Mutants: exploration never taken, caught (2 tests); engine-version check deleted, caught.
+F5 (FIXED). The EWMA weight of 1/4 stated in the code survived a mutant to 3/4 (every test passed). Pinned by
+   the_ewma_weight_is_one_quarter_on_the_new_observation; the 3/4 mutant now fails.
+Open: the controller is a library with tests as its caller; no om-drive or om-server path calls it yet. Wiring it is
+the M1 half of SV-8.
