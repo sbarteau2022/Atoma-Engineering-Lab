@@ -24,6 +24,11 @@
 //! reference executor, step submission and collection, and the page and
 //! snapshot calls (packet P2-37). The real-weight executor is not bound.
 //!
+//! The toroidal kernel (packet T-K1, ONE_MIND.md §8.4.12) is behind the
+//! `torus-kernel` feature, off by default. That build declares the C entry
+//! points of `native/rt/rt_torus_kernel.h`. A default build does not compile
+//! the shader.
+//!
 //! Nothing is guessed on the way through: an operating system or CPU
 //! architecture the probe cannot name, or a missing core count or memory
 //! size, is refused with the probe's own values in the message.
@@ -32,6 +37,8 @@ pub mod abi;
 pub mod engine;
 pub mod raw;
 pub mod sha256;
+#[cfg(feature = "torus-kernel")]
+pub mod torus_kernel;
 pub mod weights;
 
 use om_ir::substrate::{
