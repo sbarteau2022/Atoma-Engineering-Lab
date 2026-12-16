@@ -38,6 +38,7 @@
 //! None of the values is claimed to be optimal. Preregistration PR-AI-1
 //! (§6) is the test of that claim.
 
+pub mod calibration;
 pub mod kernels;
 pub mod registry;
 pub mod resolve;
@@ -45,6 +46,11 @@ pub mod rule;
 pub mod speculation;
 pub mod tokenizer;
 
+pub use calibration::{
+    Band, CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineVersion, FixedCost,
+    Operation, RecordKey, RecordLabel, StepCount, StoreKey, VariantId, ENGINE_VERSION_MISMATCH,
+    STORE_MAGIC, STORE_VERSION,
+};
 pub use registry::{
     cert_key, ArchReceipt, KernelClass, KernelSet, KernelSetId, SubstrateClass, ARCH_RECEIPTS,
     REGISTRY,
