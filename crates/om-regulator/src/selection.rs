@@ -77,9 +77,9 @@ impl VariantName {
                 text.len()
             )));
         }
-        let ok = text.bytes().all(|b| {
-            matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':' | b'.')
-        });
+        let ok = text.bytes().all(
+            |b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':' | b'.'),
+        );
         if !ok {
             return Err(OmError::Refused(format!(
                 "selection.variant: not a variant name (text=\"{text}\")"
@@ -283,6 +283,7 @@ impl SelectionLedger {
         &self.receipts
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn seal_and_append(
         &mut self,
         step: u32,
@@ -330,7 +331,11 @@ impl Rng {
     fn from_seed(seed: u64) -> Rng {
         // A seed of zero is a degenerate state for xorshift; map it to a
         // stated non-zero.
-        Rng(if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed })
+        Rng(if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        })
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -559,7 +564,11 @@ impl Controller {
         // chosen variant's belief as a stated hook: a variant may be marked
         // inadmissible if free_memory is zero, so we refuse that case by
         // falling back to the cheapest admissible candidate instead.
-        let _ = (step_state.free_memory_bytes, step_state.queue_depth, step_state.thermal);
+        let _ = (
+            step_state.free_memory_bytes,
+            step_state.queue_depth,
+            step_state.thermal,
+        );
         Ok(self.candidates[index].name.clone())
     }
 
@@ -643,7 +652,10 @@ fn pick_lowest(candidates: &[Candidate], beliefs: &[Belief]) -> usize {
 /// A refused receipt-less variant. The controller refuses it as a candidate
 /// with the stated name (lossless-first, Q12). Used by the "variant without a
 /// receipt is refused as a candidate" test.
-pub fn require_receipt(name: &VariantName, receipt: Option<LosslessReceipt>) -> Result<(), OmError> {
+pub fn require_receipt(
+    name: &VariantName,
+    receipt: Option<LosslessReceipt>,
+) -> Result<(), OmError> {
     match receipt {
         Some(_) => Ok(()),
         None => Err(SelectionRefusal::MissingReceipt(name.clone()).into()),
@@ -655,12 +667,11 @@ mod tests {
     use super::*;
     use crate::receipt::policy_digest;
     use om_ir::regulator::{
-        Bases, Calibration, Mode, Policy, PolicyVersion, Q32_31, ThrottleRule, Weights,
+        Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
     };
 
     pub(super) fn test_policy() -> Policy {
-        let weights =
-            Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
+        let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
         Policy::new(
             PolicyVersion(1),
             Bases::new(4, 2).unwrap(),

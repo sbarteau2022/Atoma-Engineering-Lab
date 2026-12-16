@@ -163,9 +163,9 @@ impl VariantId {
                 text.len()
             )));
         }
-        let ok = text.bytes().all(|b| {
-            matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':' | b'.')
-        });
+        let ok = text.bytes().all(
+            |b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':' | b'.'),
+        );
         if !ok {
             return Err(OmError::Refused(format!(
                 "calibration.variant: not a variant id (text=\"{text}\")"
@@ -424,7 +424,10 @@ impl CalibrationStore {
         if &bytes[..magic] != STORE_MAGIC {
             return Err(refuse(
                 "the input is not a calibration store",
-                format!("offset=0, expected=\"{}\"", String::from_utf8_lossy(STORE_MAGIC)),
+                format!(
+                    "offset=0, expected=\"{}\"",
+                    String::from_utf8_lossy(STORE_MAGIC)
+                ),
             ));
         }
         let version = u16::from_le_bytes([bytes[magic], bytes[magic + 1]]);
@@ -473,7 +476,10 @@ impl CalibrationStore {
         if key.fingerprint != expected.fingerprint {
             return Err(refuse(
                 "the stored record was made on another device",
-                format!("store_fingerprint={}, expected={}", key.fingerprint, expected.fingerprint),
+                format!(
+                    "store_fingerprint={}, expected={}",
+                    key.fingerprint, expected.fingerprint
+                ),
             ));
         }
         if key.kernel_set != expected.kernel_set {
