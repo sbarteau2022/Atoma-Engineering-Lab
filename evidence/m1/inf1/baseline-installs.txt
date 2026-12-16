@@ -1,5 +1,5 @@
-Provenance: ours, read on 2026-12-16 on the M1, before the two baseline servers of PR-INF-1-M1 (R-035) were
-removed to free disk space. Consumer: any later sitting that needs the same baselines.
+Provenance: ours, read on 2026-12-16 on the M1, before removing the two baseline servers of
+PR-INF-1-M1 (R-035) to free disk space. Consumer: any later sitting that needs the same baselines.
 
 Both lived in venvs of Homebrew python@3.12 (3.12.13): ~/baselines/mlx-lm and ~/baselines/omlx.
 
@@ -16,6 +16,8 @@ Kept, because om-server is built against it and loads it when it runs
 What needs mlx-lm put back first
   sandbox/mlx-executor/parity/reference.py  (imports mlx_lm)
   scripts/bench/inf1_m1.sh                  (both baselines)
+  sandbox/mlx-executor/parity/state_rounding.py, scripts/bench/bus_share.sh, scripts/bench/k11_arms.sh and the
+  reference dumps in sandbox/hypercore/runtime/core_lm/tests/
 
 == pip freeze, ~/baselines/mlx-lm
 annotated-doc==0.0.7
