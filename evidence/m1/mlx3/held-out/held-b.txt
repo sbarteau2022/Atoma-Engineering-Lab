@@ -1,0 +1,53 @@
+// Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_plan_validator.cpp.
+// Intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+// Step-plan copy, validation and canonical serialization. PROPOSED.
+// Implements rt_plan_validator.h. Pure C++20, no threads, no MLX.
+#include "rt_plan_validator.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace rt {
+namespace {
+
+// Draft tokens have no dedicated kMax* limit; each sequence may use at most
+// kMaxDrafts of them, so a plan never needs more than this many.
+constexpr uint64_t kMaxDraftTokensPerPlan = uint64_t(kMaxSeqsPerPlan) * kMaxDrafts;
+
+[[noreturn]] void invalid(const std::string& message) { fail(RT_INVALID_ARGUMENT, message); }
+
+std::string seq_field(uint32_t i, const char* field) {
+    return "seqs[" + std::to_string(i) + "]." + field;
+}
+
+template <typename T>
+std::vector<T> copy_array(const T* src, uint32_t count) {
+    if (count == 0) return {};
+    return std::vector<T>(src, src + count);
+}
+
+void check_limit(const char* field, uint64_t value, uint64_t limit) {
+    if (value > limit) {
+        invalid(std::string("plan.") + field + ": " + std::to_string(value) + " exceeds limit " +
+                std::to_string(limit));
+    }
+}
+
+void check_pointer(const char* field, const void* ptr, uint32_t count) {
+    if (ptr == nullptr && count != 0) {
+        invalid(std::string("plan.") + field + ": NULL with count " + std::to_string(count));
+    }
+}
+
+bool ref_is_zero(rt_snapshot_ref r) { return r.index == 0 && r.generation == 0; }
+
+void check_sampling(uint32_t i, const rt_sample_spec& s) {
+    if (s.kind == RT_SAMPLE_GREEDY) return;
+    if (s.kind != RT_SAMPLE_SEEDED) {
+        invalid(seq_field(i, "sample.kind") + ": unknown kind " + std::to_string(s.kind));
+    }
+    if (!std::isfinite(s.temperature) || !(s.temperature > 0.0f)) {
+        invalid(seq_field(i, "sample.temperature") + ": seeded sampling needs a finite value > 0");

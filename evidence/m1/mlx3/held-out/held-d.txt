@@ -1,0 +1,86 @@
+# IR-A-SRVF-01 Frontier inference servers: source-level audit, the Atoma engine held against it, novel openings
+
+Asked by the owner, 2026-12-15: "do a deep-research run and reverse engineering audit of the best engineered
+servers so we can understand how we can make the C++/metal server ... audit these and then hold the atoma server
+against the audit and find novel implementations and lets finish the engineering that we have already decided on
+... maybe we consider being hardware agnostic, and the atomaintelligence extends not just to kernel routing and
+optimization while in motion, but to identifiying that hardware and activating the proper engineering in the server
+to run at highthroughput."
+
+This record is the "frontier server audit" that ONE_MIND §4.5 listed as missing (Q3, server half). It feeds
+aspects A-SCHED, A-ATTN, A-KERN, A-PREFIX, A-SPEC, A-DET, A-ADAPT and A-MLX, and the new aspect A-SERVE
+(FRONTIER.md A-SERVE, LIT-A-SERVE-01 to 20).
+
+NOTHING HERE IS CARRIED. No file of any audited server was copied into `crates/` or `native/`. No server was built
+or run: every statement about behaviour is READ in the source at the pin, DOC (the repo's own docs), or EXTERNAL (a
+number the repo states). Comparisons with Atoma cite this repo at main `eb2ecf0`. R15 (independent review) is owed.
+
+Labels  READ = seen in source at the pin, with path:line.  DOC = repo docs only.  EXTERNAL = others' number.
+        INFERRED = my reading of READ facts.  "Not found" always means: not found in these 20 servers at these pins,
+        by the searches recorded in the notes. It is never a claim about the whole field.
+
+## 0. Method
+
+- 22 repositories cloned shallow at their HEAD on 2026-12-15 (pins in `PINS.txt`; mlx-lm was listed twice by the
+  owner and is one entry; mlx.distributed is read inside `mlx`; TabbyAPI with ExLlamaV3; llm-d with its inference
+  scheduler; SGLang's MLX backend inside `sglang`; Mooncake added because Dynamo, LMCache and SGLang depend on it).
+- Six readers worked in parallel on server families, each against one brief (`METHOD.md`): twelve dimensions D1-D12
+  per server, every claim labelled, path:line at the pin. Their notes are `notes/<server>.md` (about 330 KB).
+- Checked before use: every `file:line` reference in the notes was resolved against the
+  pinned trees by script. 1,330 of 1,336 resolve to an existing file with at least that many lines; the 6 that do not
+  are line ranges a few lines past the end of the file (vllm `file_mapper.py`, sglang `mamba_hook.py`, exllamav3
+  `attention_fn/dispatch.py`, MAX `parallelism.py`). The claims every decision below rests on were re-read by hand:
+  MLX factored qmv (`mlx/backend/metal/kernels/quantized.h:76-85, 225-234`), oMLX row-exact qmv and the M1 verify MMA
+  gate (`omlx/patches/row_exact_qmv.py:1-22`, `m1_verify_mma.py:340-352`), vllm-metal block-keyed recurrent slabs
+  (`attention/state/align.py:1-24`), MLX architecture generation parse (`device.cpp:742, 1109-1110`), Dynamo router
+  cost (`lib/router/scheduler/src/selector/reference.rs`), TRT-LLM `steady_spec_prepare.py` and `_router_index.py`.
+
+## 1. Roster and pins
+
+| # | Server | Repo @ pin (12) | Kind | Notes file |
+|---|---|---|---|---|
+| S1 | mlx-lm | ml-explore/mlx-lm @ c99e51b51c29 | Apple, reference single-node server | notes/mlx-lm.md |
+| S2 | MLX core + mlx.distributed | ml-explore/mlx @ 533858608d37 | Apple array framework, Metal backend, ring/MPI/JACCL | notes/mlx.md |
+| S3 | vllm-metal | vllm-project/vllm-metal @ 1340078cc53f | vLLM v1 platform plugin on MLX + custom Metal | notes/vllm-metal.md |
+| S4 | vllm-mlx | waybarrios/vllm-mlx @ 214eeb3e0ea5 | continuous batching over mlx-lm | notes/vllm-mlx.md |
+| S5 | rapid-mlx | raullenchai/Rapid-MLX @ 51322ad78270 | Apple, compiled decode step, Lattice tuner | notes/rapid-mlx.md |
+| S6 | oMLX | jundot/omlx @ 21d750ab8ff4 | Apple, SSD prefix tier, verify kernels | notes/omlx.md |
+| S7 | exo | exo-explore/exo @ a60b95698ca8 | multi-device Apple cluster | notes/exo.md |
+| S8 | Parallax | GradientHQ/parallax @ 162354a03234 | heterogeneous pipeline across nodes | notes/parallax.md |
+| S9 | vLLM | vllm-project/vllm @ ce21d7a1b7a1 | CUDA reference engine (v1, Model Runner V2) | notes/vllm.md |
+| S10 | SGLang (+ MLX backend) | sgl-project/sglang @ 7aa3c2d61724 | CUDA engine, overlap scheduler, HiCache | notes/sglang.md |
+| S11 | TensorRT-LLM | NVIDIA/TensorRT-LLM @ bdae57e7c09f | C++ batch manager + PyTorch executor | notes/tensorrt-llm.md |
+| S12 | LMDeploy | InternLM/lmdeploy @ f6f2bd09a0fc | TurboMind C++ engine + PyTorch engine | notes/lmdeploy.md |
+| S13 | Modular MAX | modular/modular @ 8d17e033b587 | MLIR/Mojo graph compiler, HAL, NVIDIA/AMD/Apple | notes/modular-max.md |
+| S14 | Dynamo | ai-dynamo/dynamo @ 340f6d59f051 | Rust router/planner above engines | notes/dynamo.md |
+| S15 | llm-d (+ scheduler) | llm-d/llm-d @ 3ad35e52af26, llm-d-inference-scheduler @ 8e6ab2ff87b8 | Go endpoint picker | notes/llm-d.md |
+| S16 | LMCache | LMCache/LMCache @ ec126cea6a00 | KV cache server beside engines | notes/lmcache.md |
+| S17 | Mooncake | kvcache-ai/Mooncake @ 5bd74bcbf1d1 | transfer engine + distributed KV store | notes/mooncake.md |
+| S18 | llama.cpp | ggml-org/llama.cpp @ 08c00f2becc8 | ggml, Metal/CUDA/CPU, server slots | notes/llama.cpp.md |
+| S19 | KTransformers | kvcache-ai/ktransformers @ 7090f7c1be00 | CPU/GPU heterogeneous MoE | notes/ktransformers.md |
+| S20 | ExLlamaV3 + TabbyAPI | turboderp-org/exllamav3 @ 813d9d3f1337, theroyallab/tabbyAPI @ 9c6010884402 | EXL3 trellis quant, CUDA/ROCm | notes/exllamav3-tabbyapi.md |
+
+## 2. The frontier read together (one dimension at a time)
+
+### 2.1 The step loop and host overhead (D1, D5)
+
+1. **Everyone that serves at scale overlaps the CPU's planning of step N+1 with the device running step N.** vLLM
+   keeps a depth-2 batch queue and schedules with placeholder tokens (`v1/engine/core.py:761-890`,
+   `async_scheduler.py`). SGLang goes further: a device-resident FutureMap gathers step N+1's input ids by request
+   slot, so the CPU never touches token values (`managers/overlap_utils.py:129-345`). TensorRT-LLM (`py_executor.py`
+   overlap loop) and MAX (`overlap_text_generation.py`) do the same. On Apple: mlx-lm double-buffers with
+   `async_eval` (`generate.py:1505-1519`), SGLang's MLX backend keeps two lazy graphs in flight
+   (`hardware_backend/mlx/scheduler_mixin.py:100-270`), vllm-metal feeds the lazily sampled token to the next step as
+   a device input (`decode_pipeline.py:1-30`). READ.
+2. **Host work per step is attacked by replay, not by a faster Python.** TRT-LLM records one full input-preparation
+   pass for a steady decode batch and replays later steps by writing a few integers into a pinned ring that one kernel
+   scatters into every device input (`_torch/pyexecutor/steady_spec_prepare.py:1-18`). vLLM stages host writes and
+   applies them once (`StagedWriteTensor`). ExLlamaV3 captures CUDA graphs per module, records the pointer-parameter
+   sites, and on each launch patches only the nodes whose parameters changed (`exllamav3_ext/graph.cu:196-254`). READ.
+3. **No Apple server holds a persistent step program.** MLX has no command-buffer capture, no indirect command
+   buffers, no binary archive (searched `IndirectCommandBuffer|MTL4|BinaryArchive`, notes/mlx.md D5); `mx.compile`
+   caches a traced tape but still instantiates and dispatches a fresh graph per call (`mlx/compile/compile.cpp:298-374`).
+   llama.cpp reuses its graph object under shape predicates with n_kv padded to 256 (`src/llama-context.cpp:2026-2092`)
+   but re-encodes every Metal command buffer each step. rapid-mlx compiles the whole decode step with cache tensors as
+   explicit inputs and outputs (`compiled_decode.py:283-457`), qualified for one model only. Every other Apple server
+   rebuilds a lazy graph per step. READ (INFERRED for "no Apple server": the seven Apple codebases read).
