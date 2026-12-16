@@ -11,6 +11,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 [ -z "$(git status --porcelain -- crates native sandbox scripts evidence/m1/verify-m/dev)" ] || { echo "refused: commit first; the faults go onto HEAD" >&2; exit 2; }
 export OM_MLX_ROOT="${OM_MLX_ROOT:-$HOME/baselines/mlx-lm/lib/python3.12/site-packages/mlx}"
 export OM_MLX_MODEL_8BIT="$HOME/models/Qwen3.5-0.8B-8bit" OM_MLX_MODEL_4BIT="$HOME/models/Qwen3.5-0.8B-4bit"
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET  # each checkout builds in itself
 W=$(mktemp -d); T="$W/tree"; BAD=0
 trap 'git worktree remove --force "$T" 2> /dev/null || true; rm -rf "$W"' EXIT
 git worktree add -q --detach "$T" HEAD

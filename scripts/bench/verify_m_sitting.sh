@@ -13,6 +13,9 @@ USAGE="usage: verify_m_sitting.sh gate <logits dir> <R-034 dir> | dev <logits di
 MODE="${1:?$USAGE}"; LOGITS="${2:?$USAGE}"; THIRD="${3:?$USAGE}"
 CASES=evidence/m1/mlx3/cases-mlx3.txt
 P=sandbox/mlx-executor/parity
+# The binary is run from $P/target. A target directory set by the caller would build elsewhere and leave an older
+# binary there to be run under this commit's name.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET
 export OM_MLX_ROOT="${OM_MLX_ROOT:-$HOME/baselines/mlx-lm/lib/python3.12/site-packages/mlx}"
 digest() { case $1 in
     8bit) echo 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 ;;
