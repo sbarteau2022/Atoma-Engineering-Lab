@@ -113,5 +113,8 @@ for log in "$OUT"/servers/*-ours.log; do
         --manifest-digest "${digest:-none}" > "$W/verify" 2>&1; then R=verified; else R=FAILED; BAD=1; fi
     echo "$tag $R $(tail -1 "$W/verify")" | sed "s|$HOME|~|g" >> "$OUT/verify-run.txt"
 done
+# A reply's error text comes from the server and goes to raw.jsonl unscrubbed, so look for the key in every file.
+# Read with -f so the key is in no process list. (Added by the certifier.)
+! grep -rqF -f "$INF1_OMLX_KEY_FILE" "$OUT" || { echo "refused: the oMLX key is in a file of $OUT; nothing is committed" >&2; exit 1; }
 python3 -I scripts/bench/inf1_read.py "$OUT" | tee "$OUT/summary.txt"
 [ "$BAD" -eq 0 ] || { echo "a run record of ours did not verify, see $OUT/verify-run.txt" >&2; exit 1; }

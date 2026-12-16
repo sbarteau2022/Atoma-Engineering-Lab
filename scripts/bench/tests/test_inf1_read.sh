@@ -68,6 +68,14 @@ want "rounds that disagree are parity" swing "8bit 4000 bytes x1 ours against ml
 make pieces 'if arm == "omlx": d["chunks"], d["chunk_chars"], d["text"] = 34, [30], " same"'
 want "bundled tokens and a leading space are said" pieces "omlx: 34 to 34 pieces; first piece up to 30 characters" \
     "8bit 4000 bytes x1 omlx: 4/4"
+# Added by the certifier: streams that differ, so a median and a mean give different answers.
+make skew 'd["chunk_ns"] = [(500 + 40 * i) * 10**6 for i in range(256)] if (arm, q, size, n, k) == ("ours", "4bit", 16000, 4, 3) else d["chunk_ns"]'
+want "the round's TTFT is the median and its decode rate the mean over streams" skew \
+    "4bit 16000 bytes x4 ours, 5 rounds: ttft ms 100.00 (100.00 to 100.00); decode tok/s 43.75 (43.75 to 43.75)" \
+    "slowest stream 25.00 tok/s"
+make piece 'if here: d["chunks"], d["chunk_ns"], d["chunk_chars"] = 1, d["chunk_ns"][:1], [1000]'
+want "a reply in one piece has no decode rate and voids its cell" piece "VOID 4bit 4000 bytes x2 round 2 ours: " \
+    "1 chunks carried text"
 make dry 'del d["chunk_ns"], d["sent_ns"]'
 want "a dry run makes no figure" dry "no figure and no verdict"
 if grep -q 'tok/s' "$W/got"; then echo "FAIL a dry run printed a rate"; BAD=1; fi
