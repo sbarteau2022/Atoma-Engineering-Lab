@@ -14,6 +14,10 @@
 //! It is shared by the live driver and by [`crate::run::verify_run`], so a
 //! replay writes the log by the code that wrote it.
 //!
+//! The log itself is kept by `writer::LogWriter` on its own thread: what is
+//! read from the engine is read here, in step, and the state's digest and the
+//! chained receipts are made there, in the same order.
+//!
 //! # One core request per admission attempt
 //!
 //! The core log requires the positions of a request's steps to be contiguous.
@@ -35,7 +39,7 @@
 //! | `engine_receipt` | `receipt_sha256` of the report |
 //! | `pages_read` | the plan's context pages, read before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store) |
 //! | `pages_appended` | the pages the step's rows landed in, read after it |
-//! | `state_after` | the plan's `snapshot_out`, read after the step; `Value(None)` without one |
+//! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
 //! | `band`, `launches`, `weight_bytes_read` | `NotReported(NoKernelRegistry)`, `NotReported(NoPerKernelCounters)` (the reference executor has neither) |
 //! | `store_calls`, `compiles`, `graph_builds` | `NotReported(NoStoreCounter)`, `NotReported(NoBuildCounters)` |
@@ -51,6 +55,7 @@
 //! logs (`StepFailed`) and the regulator's (a `Skip` with `EngineError`).
 
 use crate::policy::refuse;
+use crate::writer::LogWriter;
 use om_core::{CoreLog, Identity, RequestClose, StepDraft};
 use om_engine_sys::engine::{Engine, PageId, SnapshotId, StepReport};
 use om_ir::core::{
@@ -103,7 +108,7 @@ pub(crate) struct PreRead {
 }
 
 pub(crate) struct Recorder {
-    log: CoreLog,
+    log: LogWriter,
     identity: Identity,
     page_tokens: u32,
     ms_per_tick: u32,
@@ -123,18 +128,23 @@ fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
 }
 
 impl Recorder {
-    pub fn new(identity: Identity, page_tokens: u32, ms_per_tick: u32) -> Recorder {
-        Recorder {
-            log: CoreLog::new(&identity),
+    pub fn new(
+        identity: Identity,
+        page_tokens: u32,
+        ms_per_tick: u32,
+    ) -> Result<Recorder, OmError> {
+        Ok(Recorder {
+            log: LogWriter::open(identity.clone())?,
             identity,
             page_tokens,
             ms_per_tick,
             live: BTreeMap::new(),
-        }
+        })
     }
 
-    pub fn log(&self) -> &CoreLog {
-        &self.log
+    /// A copy of the log so far. Waits for the writer.
+    pub fn log(&self) -> Result<CoreLog, OmError> {
+        self.log.copy()
     }
 
     pub fn into_log(self) -> Result<CoreLog, OmError> {
@@ -145,7 +155,7 @@ impl Recorder {
                 format!("request_id={id}, live={}", self.live.len()),
             ));
         }
-        Ok(self.log)
+        self.log.into_log()
     }
 
     /// Remembers a request the core accepted.
@@ -370,7 +380,7 @@ impl Recorder {
                     },
                 )?);
             }
-            let state_after = if s.snapshot_out.generation != 0 {
+            let state = if s.snapshot_out.generation != 0 {
                 let snap = SnapshotId {
                     index: s.snapshot_out.index,
                     generation: s.snapshot_out.generation,
@@ -382,10 +392,11 @@ impl Recorder {
                         format!("plan_id={}, request={id}", plan.plan_id()),
                     ));
                 }
-                let bytes = engine.read_snapshot(snap)?;
-                Reported::Value(Some(self.identity.tag_state(&bytes).digest()))
+                // Copied now, because the next step may reuse the snapshot;
+                // digested by the writer.
+                Some(engine.read_snapshot(snap)?)
             } else {
-                Reported::Value(None)
+                None
             };
             let produces = end == u64::from(known);
             let mut outputs = vec![RowOutput::Unused; rows as usize];
@@ -410,7 +421,7 @@ impl Recorder {
                 weight_bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
                 pages_read: read,
                 pages_appended: appended,
-                state_after,
+                state_after: Reported::Value(None),
                 logits: Reported::NotReported(NotReportedReason::LogitsNotRequested),
                 store_calls: Reported::NotReported(NotReportedReason::NoStoreCounter),
                 compiles: Reported::NotReported(NotReportedReason::NoBuildCounters),
@@ -426,7 +437,7 @@ impl Recorder {
                 gpu_ns: Reported::NotReported(NotReportedReason::NoGpuTimer),
                 launch_times: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
             };
-            self.log.record_step(core_id, draft, measured)?;
+            self.log.step(core_id, draft, state, measured)?;
             if produces {
                 let l = self.live.get_mut(&id).ok_or_else(|| {
                     refuse(

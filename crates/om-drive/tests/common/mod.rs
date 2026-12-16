@@ -24,7 +24,7 @@ use om_ir::text::{
     TemplateParts, Vocabulary, VocabularyParts,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const CONFIG: &str = include_str!("../../../om-discover/testdata/qwen3_6_moe_text_config.json");
 
@@ -35,7 +35,9 @@ impl Dir {
     pub fn new(name: &str) -> Dir {
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        let path = option_env!("CARGO_TARGET_TMPDIR")
+            // Unset for the unit tests of `src/writer.rs`, which use this file.
+            .map_or_else(std::env::temp_dir, PathBuf::from)
             .join(format!("om-drive-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();

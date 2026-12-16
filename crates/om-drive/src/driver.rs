@@ -481,8 +481,9 @@ impl Driver {
         &self.pipe.decisions
     }
 
-    /// The persistent core's log so far.
-    pub fn core_log(&self) -> &om_core::CoreLog {
+    /// A copy of the persistent core's log so far, once the log writer has
+    /// caught up.
+    pub fn core_log(&self) -> Result<om_core::CoreLog, OmError> {
         self.pipe.core_log()
     }
 
