@@ -25,6 +25,7 @@ const MLX: &[&str] = &[
 ];
 const MLX_HEADERS: &[&str] = &[
     "rt_cpu_head.h",
+    "rt_qmv_rows.h",
     "rt_scale_table.h",
     "rt_mlx_executor.h",
     "rt_mlx_model_executor.h",

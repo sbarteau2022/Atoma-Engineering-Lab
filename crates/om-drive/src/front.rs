@@ -397,6 +397,9 @@ pub struct ShutdownEnd {
     /// The written run, when a directory was given.
     pub record: Option<RunRecord>,
     pub stats: DriveStats,
+    /// Passes that computed several sequences' rows, and those rows
+    /// (`Engine::rows_in_one_pass`).
+    pub rows: (u64, u64),
 }
 
 /// A driver thread and its ingress.
@@ -530,11 +533,16 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         )
     })?;
     let stats = driver.stats();
+    let rows = driver.engine_mut().rows_in_one_pass()?;
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
     };
-    Ok(ShutdownEnd { record, stats })
+    Ok(ShutdownEnd {
+        record,
+        stats,
+        rows,
+    })
 }
 
 impl Service {
