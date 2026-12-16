@@ -15,6 +15,23 @@
 //! every receipt is the default's. In `Acting` mode the regulator's choice is
 //! the answer, and the policy reports a name and rules of its own.
 //!
+//! # Acting only on lossless options (G-REG-5, packet T-A)
+//!
+//! In `Acting`, before the regulator is asked at any point, every option of
+//! the decision, the default included, must be in its point's lossless set
+//! on the executor the run uses ([`om_ir::regulator::acting_lossless`]):
+//! the [`om_ir::regulator::ForwardPolicy`] sets for a speculation option,
+//! [`om_ir::regulator::ScheduleField::lossless`] for the three scheduler
+//! points. Then the regulator's choice is taken, and whichever it is, the
+//! bytes of every reply are the default's. When an option is outside, the
+//! decision is refused by name (the point, the option, the field and the
+//! open fact) and the driver stops after the input; no option outside a set
+//! is ever handed to the regulator in `Acting`. `Off` and `Shadow` return the
+//! default and are not gated. On the reference executor the scheduler points
+//! act; on MLX their sets are the default alone and acting there is refused;
+//! a speculation set of two or more options is refused on every executor,
+//! since every draft is outside the `draft` set today.
+//!
 //! # The options at each point, and what each cost term is
 //!
 //! A decision is asked only when it offers at least two options (one option
@@ -63,8 +80,11 @@
 //! answers, not `NoChoice`. Shadow, once a measurement exists and the set
 //! has `2..=MAX_OPTIONS` options, hands them to the regulator as a
 //! [`Decision`], records the proposal beside the default index, and does not
-//! change the plan. Acting with two or more options is refused before the
-//! engine runs.
+//! change the plan. Acting with two or more options is gated as above before
+//! the engine runs; every draft is outside the `draft` lossless set, so today
+//! the gate refuses it naming `field=draft` and the hole U-1/G-INF-3. Were a
+//! set to widen, an acting choice of a draft is still refused by name: this
+//! driver builds no plan with drafts.
 //!
 //! **No benefit term on drafts.** Each draft option `L` has cost `1 + L`
 //! expected query tokens, measured microseconds scaled by `1 + L`, pages
@@ -86,9 +106,10 @@
 use crate::record::ForwardRecordClass;
 use om_ir::harness::Digest32;
 use om_ir::regulator::{
-    Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId, Subject, Verdict,
-    MAX_OPTIONS, Q32_31,
+    acting_lossless, Decision, DecisionPoint, Mode, PlanAction, PlanCost, PlanOption, SeqId,
+    Subject, Verdict, MAX_OPTIONS, Q32_31,
 };
+use om_ir::substrate::Backend;
 use om_ir::OmError;
 use om_regulator::operator::pooled_key;
 use om_regulator::{Receipt, Regulator, RegulatorLog};
@@ -109,11 +130,12 @@ pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> 
 /// The name an acting regulated policy reports.
 pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
 /// The version an acting regulated policy reports.
-pub const ACTING_POLICY_VERSION: u32 = 1;
+pub const ACTING_POLICY_VERSION: u32 = 2;
 
 const ACTING_RULES: &str = "\
 the default policy fcfs-lazy-lru asks first and its answer is the default option of every decision; \
-once the engine has produced one timeline, a decision with two or more options is handed to the regulator and the regulator's choice is the answer; \
+once the engine has produced one timeline, a decision with two or more options is handed to the regulator and the regulator's choice is the answer, \
+only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
 admission: admit or hold the front request (hold only while a sequence is running); \
 take: q, q/2 or 1 query tokens for a prefill of a non-recurrent, unaligned sequence; \
 evict: all, half or one of the victims the default chose, in its order; \
@@ -359,6 +381,46 @@ pub(crate) struct Shared {
     /// policy cannot return one; it stores it, answers with the default, and
     /// the pipeline stops the driver after the input.
     pub fault: Option<OmError>,
+    /// The executor the run's engine was built with. An acting regulator is
+    /// held to its lossless sets.
+    pub backend: Backend,
+}
+
+/// In `Acting`, refuses a decision with an option outside its point's
+/// lossless set on `backend`, naming the point and the option; the default
+/// is option 0 at every point of this driver. `Off` and `Shadow` return the
+/// default and pass.
+pub fn acting_gate(
+    mode: Mode,
+    backend: Backend,
+    point: DecisionPoint,
+    actions: &[PlanAction],
+) -> Result<(), OmError> {
+    if mode != Mode::Acting {
+        return Ok(());
+    }
+    acting_lossless(backend, actions, 0).map_err(|refusal| {
+        refuse(
+            "drive.acting",
+            "acting on an option outside the lossless set is refused",
+            format!("point={point:?}, cause=\"{refusal}\""),
+        )
+    })
+}
+
+impl Shared {
+    /// Asks the regulator at a scheduler point. In `Acting` every option is
+    /// gated first ([`acting_gate`]); only then is the regulator asked.
+    fn ask(
+        &mut self,
+        subject: Subject,
+        point: DecisionPoint,
+        options: &[(PlanAction, PlanCost)],
+    ) -> Result<Verdict, OmError> {
+        let actions: Vec<PlanAction> = options.iter().map(|(a, _)| *a).collect();
+        acting_gate(self.reg.mode(), self.backend, point, &actions)?;
+        self.reg.decide(subject, point, options)
+    }
 }
 
 /// The default policy with the regulator attached. See the module
@@ -471,11 +533,17 @@ pub enum ForwardClass {
     Ask { count: u8, digest: Digest32 },
 }
 
-/// Classifies an option set. Acting with two or more options is refused and
-/// the error names no option to run. A count below two is
+/// Classifies an option set. In `Acting`, a set of two or more options is
+/// first gated: an option outside the [`om_ir::regulator::ForwardPolicy`]
+/// lossless sets is refused, naming the option, its field and the open fact
+/// (today every draft is, at field `draft`). A count below two is
 /// [`ForwardClass::NoChoice`]; a count above `MAX_OPTIONS` is
 /// [`ForwardClass::TooManyToAsk`].
-pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardClass, OmError> {
+pub fn classify_forward(
+    mode: Mode,
+    backend: Backend,
+    actions: &[PlanAction],
+) -> Result<ForwardClass, OmError> {
     let count = u8::try_from(actions.len()).map_err(|_| {
         refuse(
             "drive.forward",
@@ -487,11 +555,13 @@ pub fn classify_forward(mode: Mode, actions: &[PlanAction]) -> Result<ForwardCla
         return Ok(ForwardClass::Off);
     }
     if actions.len() >= 2 && mode == Mode::Acting {
-        return Err(refuse(
-            "drive.forward",
-            "acting on a speculation option is refused",
-            format!("count={count}"),
-        ));
+        acting_lossless(backend, actions, 0).map_err(|refusal| {
+            refuse(
+                "drive.forward",
+                "acting on a speculation option outside the lossless set is refused",
+                format!("count={count}, cause=\"{refusal}\""),
+            )
+        })?;
     }
     let digest = option_set_digest(actions);
     if actions.len() < 2 {
@@ -566,8 +636,10 @@ fn is_default_action(action: PlanAction) -> bool {
 /// microseconds, and extra pages, with `predicted_error = 0`), the
 /// regulator's answer equals the default (index `0`) until an acceptance
 /// term exists; no acceptance term is invented here.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn speculation_choice(
     mode: Mode,
+    backend: Backend,
     reg: &mut RegSide,
     know: &Knowledge,
     seq: u64,
@@ -575,7 +647,7 @@ pub(crate) fn speculation_choice(
     page_tokens: u32,
     actions: &[PlanAction],
 ) -> Result<SpeculationChoice, OmError> {
-    let class = classify_forward(mode, actions)?;
+    let class = classify_forward(mode, backend, actions)?;
     let (record_class, count, digest, ask) = match class {
         ForwardClass::Off => {
             return Err(refuse(
@@ -646,6 +718,15 @@ pub(crate) fn speculation_choice(
         options.push((*action, cost(tokens, know.micros(tokens), pages)));
     }
     let verdict = reg.decide(pooled(seq), DecisionPoint::Speculation, &options)?;
+    if mode == Mode::Acting && verdict.chosen() != 0 {
+        // Reached only if a forward lossless set widens: the plan the
+        // scheduler built has no drafts, and this driver builds none.
+        return Err(refuse(
+            "drive.forward",
+            "acting chose a draft and this driver builds no plan with drafts",
+            format!("seq={seq}, chosen={}", verdict.chosen()),
+        ));
+    }
     Ok(SpeculationChoice {
         class: ForwardRecordClass::Ask,
         enumerated: true,
@@ -696,8 +777,7 @@ impl Policy for RegulatedPolicy {
             );
             let hold = (PlanAction::Admit { requests: 0 }, cost(0, 0, 0));
             let chosen = sh
-                .reg
-                .decide(
+                .ask(
                     pooled(view.request),
                     DecisionPoint::Admission,
                     &[admit, hold],
@@ -739,8 +819,7 @@ impl Policy for RegulatedPolicy {
                 })
                 .collect();
             let chosen = sh
-                .reg
-                .decide(Subject::Engine, DecisionPoint::PageResidency, &options)?
+                .ask(Subject::Engine, DecisionPoint::PageResidency, &options)?
                 .chosen();
             Ok(default[..counts[chosen]].to_vec())
         })();
@@ -783,8 +862,7 @@ impl Policy for RegulatedPolicy {
                 })
                 .collect();
             let chosen = sh
-                .reg
-                .decide(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?
+                .ask(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?
                 .chosen();
             Ok(Take::Query(qs[chosen]))
         })();
@@ -832,8 +910,7 @@ impl Policy for RegulatedPolicy {
                 ));
             }
             let chosen = sh
-                .reg
-                .decide(pooled(view.growing), DecisionPoint::PageResidency, &options)?
+                .ask(pooled(view.growing), DecisionPoint::PageResidency, &options)?
                 .chosen();
             Ok(Some(reps[chosen]))
         })();
@@ -855,6 +932,7 @@ mod tests {
             reg,
             know,
             fault: None,
+            backend: Backend::Reference,
         }));
         (
             RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow),
@@ -922,7 +1000,7 @@ mod tests {
 
     #[test]
     fn one_option_is_a_count_and_not_a_choice() {
-        let class = classify_forward(Mode::Shadow, &[draft(0)]).unwrap();
+        let class = classify_forward(Mode::Shadow, Backend::Reference, &[draft(0)]).unwrap();
         let ForwardClass::NoChoice { count, digest } = class else {
             panic!("a single option was treated as a choice: {class:?}");
         };
@@ -932,23 +1010,68 @@ mod tests {
     }
 
     #[test]
-    fn acting_on_two_options_is_refused_and_names_no_option() {
-        let err = classify_forward(Mode::Acting, &[draft(0), draft(1)])
+    fn acting_on_two_options_is_refused_by_name_and_names_no_action_to_run() {
+        for backend in [Backend::Reference, Backend::Mlx] {
+            let err = classify_forward(Mode::Acting, backend, &[draft(0), draft(1)])
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("acting"), "{err}");
+            // By name: the option, its field, and the open fact.
+            assert!(err.contains("option=1"), "{err}");
+            assert!(err.contains("field=draft"), "{err}");
+            assert!(err.contains("U-1/G-INF-3"), "{err}");
+            assert!(!err.contains("draft_len"), "{err}");
+            // One option is not a choice, so Acting is not asked to execute it.
+            assert!(matches!(
+                classify_forward(Mode::Acting, backend, &[draft(0)]).unwrap(),
+                ForwardClass::NoChoice { count: 1, .. }
+            ));
+        }
+    }
+
+    // The gate of the three scheduler points, at the policy: on the
+    // reference executor the regulator's choice is taken, on MLX the decision
+    // is refused by name before the regulator is asked.
+    #[test]
+    fn a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx() {
+        let options = [
+            (PlanAction::StepBudget { tokens: 8 }, cost(8, 80, 2)),
+            (PlanAction::StepBudget { tokens: 1 }, cost(1, 10, 0)),
+        ];
+        let acting = || regulator_policy(Mode::Acting, 2, unit_weights().unwrap()).unwrap();
+        let shared = |backend| Shared {
+            reg: RegSide::live(acting()),
+            know: Knowledge::new(),
+            fault: None,
+            backend,
+        };
+        let mut reference = shared(Backend::Reference);
+        let v = reference
+            .ask(pooled(1), DecisionPoint::StepBudget, &options)
+            .unwrap();
+        assert_eq!(v.mode(), Mode::Acting);
+        assert_eq!(v.chosen(), 1, "the cheaper option is the regulator's");
+        let mut mlx = shared(Backend::Mlx);
+        let err = mlx
+            .ask(pooled(1), DecisionPoint::StepBudget, &options)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("acting"), "{err}");
-        assert!(!err.contains("draft_len"), "{err}");
-        // One option is not a choice, so Acting is not asked to execute it.
-        assert!(matches!(
-            classify_forward(Mode::Acting, &[draft(0)]).unwrap(),
-            ForwardClass::NoChoice { count: 1, .. }
-        ));
+        assert!(err.starts_with("drive.acting: "), "{err}");
+        assert!(err.contains("point=StepBudget"), "{err}");
+        assert!(err.contains("option=1"), "{err}");
+        assert!(err.contains("field=step_budget"), "{err}");
+        assert!(err.contains("executor=mlx"), "{err}");
+        assert!(err.contains("chunked-prefill-equals-default"), "{err}");
+        let RegSide::Live { log, .. } = &mlx.reg else {
+            panic!("live");
+        };
+        assert!(log.receipts().is_empty(), "the regulator was not asked");
     }
 
     #[test]
     fn off_writes_no_forward_class_of_decision() {
         assert_eq!(
-            classify_forward(Mode::Off, &[draft(0), draft(1)]).unwrap(),
+            classify_forward(Mode::Off, Backend::Reference, &[draft(0), draft(1)]).unwrap(),
             ForwardClass::Off
         );
     }
@@ -962,6 +1085,7 @@ mod tests {
         know.measure(1_000_000, 100);
         let choice = speculation_choice(
             Mode::Shadow,
+            Backend::Reference,
             &mut reg,
             &know,
             1,
@@ -1007,14 +1131,14 @@ mod tests {
     #[test]
     fn seventeen_options_is_too_many_to_ask_not_no_choice() {
         let actions: Vec<PlanAction> = (0..=16u8).map(draft).collect();
-        let class = classify_forward(Mode::Shadow, &actions).unwrap();
+        let class = classify_forward(Mode::Shadow, Backend::Reference, &actions).unwrap();
         let ForwardClass::TooManyToAsk { count, digest } = class else {
             panic!("17 options must be TooManyToAsk, not NoChoice: {class:?}");
         };
         assert_eq!(count, 17);
         assert_ne!(digest, Digest32::ZERO);
         // Acting on 17 options is still refused.
-        let err = classify_forward(Mode::Acting, &actions)
+        let err = classify_forward(Mode::Acting, Backend::Reference, &actions)
             .unwrap_err()
             .to_string();
         assert!(err.contains("acting"), "{err}");
@@ -1026,7 +1150,17 @@ mod tests {
         reg.event(|r| r.admit(SeqId(1), &[pooled_key()])).unwrap();
         let mut know = Knowledge::new();
         know.measure(1_000_000, 100);
-        let choice = speculation_choice(Mode::Shadow, &mut reg, &know, 1, 4, 4, &actions).unwrap();
+        let choice = speculation_choice(
+            Mode::Shadow,
+            Backend::Reference,
+            &mut reg,
+            &know,
+            1,
+            4,
+            4,
+            &actions,
+        )
+        .unwrap();
         assert_eq!(choice.class, ForwardRecordClass::TooManyToAsk);
         assert!(choice.enumerated);
         assert_eq!(choice.option_count, 17);

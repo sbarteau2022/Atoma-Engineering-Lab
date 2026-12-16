@@ -310,3 +310,24 @@ fn the_content_check_changes_no_output_and_is_fixed_at_the_first_step() {
     let m = on.set_content_check(false).unwrap_err().to_string();
     assert!(m.contains("BUSY"), "{m}");
 }
+
+/// Packet S-7b. The reference executor has no overlapped step: turning it on
+/// is refused, turning it off and ending a sequence are not, and it counts
+/// nothing.
+#[test]
+fn the_reference_executor_refuses_the_overlapped_step() {
+    let mut e = engine(true);
+    let m = e.set_overlap(true).unwrap_err().to_string();
+    assert!(
+        m.contains("UNSUPPORTED") && m.contains("no overlapped step"),
+        "{m}"
+    );
+    e.set_overlap(false).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    e.run(&plan).unwrap();
+    e.end_sequence(plan.seqs[0].seq_id).unwrap();
+    e.end_sequence(u64::MAX).unwrap();
+    assert_eq!(e.overlap_stats().unwrap(), Default::default());
+    let m = e.set_overlap(false).unwrap_err().to_string();
+    assert!(m.contains("BUSY"), "{m}");
+}
