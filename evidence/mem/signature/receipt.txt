@@ -1,0 +1,13 @@
+machine Linux x86_64 (cloud container)
+cpu Intel(R) Xeon(R) Processor @ 2.10GHz
+rustc 1.97.0 (2d8144b78 2026-07-07), om-bench --release
+preregistration PR-SIG-1, frozen at 6d16238 (preregistrations.freeze) before any fit
+code commit 7fd1b15 (om-bench sig run/read)
+graph evidence/mem3/graphs/code-elle-worker.edges sha256 620ef1d840f65bc24dbba8c5a4ed45bd0f3ed02089cfd6a62d65845582fd6e91 (committed at 31207b5), largest component 392 nodes, 76636 pairs
+fits 25 (5 splits x 5 seeds), 4000 full-batch Adam steps each, wall time 6m12s for the run
+result best split a 8 (all-hyperbolic), mean held-out distortion 0.09177; a 6 0.09574, a 4 0.10593, a 2 0.12338, a 0 (all-flat) 0.12712
+result every per-seed margin over the best is above 0 (least: a 6, 0.00294)
+result owner's bet (mixed curvature wins): FAILS by the frozen reading; a 8 preferred to flat
+caveat all five a 8 fits and all a 4 and a 6 fits are not converged by the 1% rule (training loss fell about 2.4% over steps 3600 to 4000); a longer fit is a new block, not this one
+fitted scale s = exp(sigma) for a 8 lies in exp(0.1185..0.1237) = 1.126..1.132
+replay: a second sig run into a fresh directory gave raw.txt byte-identical (cmp)

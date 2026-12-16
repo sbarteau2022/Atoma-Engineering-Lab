@@ -1,0 +1,326 @@
+//! The frontier log: chained entries on disk, the only state of a goal
+//! (C99 a), and the blob store beside it.
+//!
+//! Provenance: written in this repository for packet PH-3, in the form of the
+//! agent loop's log (`om-harness` `agent/log.rs`): a frame is a body and the
+//! SHA-256 of the body, and a body names the digest of the entry before it.
+//!
+//! ```text
+//! log   = "om-frontier-log" (15 bytes)  version:u16 (=1)  frame*
+//! frame = body_len:u32 (<= 1 MiB)  body  digest:32
+//! body  = prev:32  seq:u64  event   (event: `Event::encode`)
+//! ```
+//!
+//! `frontier-loop/HEAD` holds the hex of the last entry's digest and is
+//! replaced (temporary file, rename) after each entry is appended and synced.
+//! A log may hold one more frame than `HEAD` names: an entry whose append
+//! finished and whose `HEAD` write did not. Opening drops that frame (the step
+//! is redone and, the ports being the same, mints the same bytes). Any other
+//! difference from `HEAD` is a refusal: the chain detects an edit, a
+//! truncation or a reordering relative to the head, and nothing more (no
+//! secret key; the same limit as the harness's receipts).
+//!
+//! A missing log is a goal not opened. A corrupt log is a refusal, never "no
+//! goal" (C99: the Python read a corrupt file as an empty state).
+
+use crate::codec::{hex, refuse, sha, Enc};
+use crate::types::Event;
+use om_ir::harness::Digest32;
+use om_ir::OmError;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const LOG_MAGIC: &[u8; 15] = b"om-frontier-log";
+pub const LOG_VERSION: u16 = 1;
+pub const MAX_BODY: usize = 1 << 20;
+
+/// One verified entry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub seq: u64,
+    pub prev: Digest32,
+    pub event: Event,
+    pub digest: Digest32,
+}
+
+fn body_of(prev: &Digest32, seq: u64, event: &Event) -> Vec<u8> {
+    let mut e = Enc::default();
+    e.digest(prev);
+    e.u64(seq);
+    e.0.extend_from_slice(&event.encode());
+    e.0
+}
+
+/// The log of one goal, held in memory and appended to its file.
+#[derive(Debug)]
+pub struct FrontierLog {
+    dir: PathBuf,
+    entries: Vec<Entry>,
+}
+
+fn parse_hex(s: &str) -> Option<Digest32> {
+    let s = s.trim();
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(Digest32(out))
+}
+
+/// Decode a log's bytes, verifying every frame and the chain. Returns all
+/// frames; the caller decides which head is the right one.
+pub fn decode_frames(bytes: &[u8]) -> Result<Vec<Entry>, OmError> {
+    if bytes.len() < 17 || &bytes[..15] != LOG_MAGIC {
+        return Err(refuse("not a frontier log", "magic"));
+    }
+    let version = u16::from_le_bytes([bytes[15], bytes[16]]);
+    if version != LOG_VERSION {
+        return Err(refuse(
+            "frontier log version not read by this build",
+            format!("version={version}"),
+        ));
+    }
+    let mut at = 17usize;
+    let mut out: Vec<Entry> = Vec::new();
+    let mut prev = Digest32([0u8; 32]);
+    while at < bytes.len() {
+        if bytes.len() - at < 4 {
+            return Err(refuse("a frame is cut in its length", format!("at={at}")));
+        }
+        let n =
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
+        at += 4;
+        if n > MAX_BODY || bytes.len() - at < n + 32 {
+            return Err(refuse(
+                "a frame is cut or too long",
+                format!("at={at}, len={n}"),
+            ));
+        }
+        let body = &bytes[at..at + n];
+        let mut dg = [0u8; 32];
+        dg.copy_from_slice(&bytes[at + n..at + n + 32]);
+        at += n + 32;
+        let digest = Digest32(dg);
+        if sha(body) != digest {
+            return Err(refuse(
+                "a frame's digest is not the SHA-256 of its body",
+                format!("seq={}", out.len()),
+            ));
+        }
+        if body.len() < 40 {
+            return Err(refuse(
+                "a frame body is shorter than its header",
+                format!("seq={}", out.len()),
+            ));
+        }
+        let mut p = [0u8; 32];
+        p.copy_from_slice(&body[..32]);
+        let seq = u64::from_le_bytes(body[32..40].try_into().unwrap_or([0; 8]));
+        if Digest32(p) != prev || seq != out.len() as u64 {
+            return Err(refuse(
+                "the chain is broken",
+                format!("seq={seq}, want={}", out.len()),
+            ));
+        }
+        let event = Event::decode(&body[40..])?;
+        if seq == 0 && !matches!(event, Event::Open { .. }) {
+            return Err(refuse("the first entry is not Open", "seq=0"));
+        }
+        if seq > 0 && matches!(event, Event::Open { .. }) {
+            return Err(refuse("a second Open", format!("seq={seq}")));
+        }
+        prev = digest;
+        out.push(Entry {
+            seq,
+            prev: Digest32(p),
+            event,
+            digest,
+        });
+    }
+    Ok(out)
+}
+
+impl FrontierLog {
+    pub fn log_path(dir: &Path) -> PathBuf {
+        dir.join("log.bin")
+    }
+    pub fn head_path(dir: &Path) -> PathBuf {
+        dir.join("HEAD")
+    }
+
+    /// Open the log of `dir` (a `frontier-loop` folder). `Ok(None)` when no
+    /// log exists. Refuses a log that does not end at `HEAD` or one frame
+    /// after it.
+    pub fn open(dir: &Path) -> Result<Option<FrontierLog>, OmError> {
+        let lp = Self::log_path(dir);
+        if !lp.exists() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&lp).map_err(|e| refuse("cannot read the log", e))?;
+        let mut frames = decode_frames(&bytes)?;
+        let head_text =
+            fs::read_to_string(Self::head_path(dir)).map_err(|e| refuse("cannot read HEAD", e))?;
+        let head = parse_hex(&head_text)
+            .ok_or_else(|| refuse("HEAD is not 64 hex digits", head_text.trim()))?;
+        let last = frames.last().map(|e| e.digest);
+        if last != Some(head) {
+            let before = if frames.len() >= 2 {
+                Some(frames[frames.len() - 2].digest)
+            } else {
+                None
+            };
+            if before == Some(head) {
+                frames.pop();
+                let mut keep = Vec::from(&LOG_MAGIC[..]);
+                keep.extend_from_slice(&LOG_VERSION.to_le_bytes());
+                for f in &frames {
+                    let body = body_of(&f.prev, f.seq, &f.event);
+                    keep.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                    keep.extend_from_slice(&body);
+                    keep.extend_from_slice(&f.digest.0);
+                }
+                write_replace(&lp, &keep)?;
+            } else {
+                return Err(refuse(
+                    "the log does not end at HEAD",
+                    format!("head={}", hex(&head)),
+                ));
+            }
+        }
+        Ok(Some(FrontierLog {
+            dir: dir.to_path_buf(),
+            entries: frames,
+        }))
+    }
+
+    /// Create a new log in `dir` with its `Open` entry. Refuses when a log
+    /// exists.
+    pub fn create(dir: &Path, open: Event) -> Result<FrontierLog, OmError> {
+        if !matches!(open, Event::Open { .. }) {
+            return Err(refuse("a log starts with Open", "create"));
+        }
+        fs::create_dir_all(dir).map_err(|e| refuse("cannot create the loop folder", e))?;
+        let lp = Self::log_path(dir);
+        if lp.exists() {
+            return Err(refuse("a frontier log already exists", lp.display()));
+        }
+        let mut head = Vec::from(&LOG_MAGIC[..]);
+        head.extend_from_slice(&LOG_VERSION.to_le_bytes());
+        fs::write(&lp, head).map_err(|e| refuse("cannot write the log", e))?;
+        let mut log = FrontierLog {
+            dir: dir.to_path_buf(),
+            entries: Vec::new(),
+        };
+        log.append(open)?;
+        Ok(log)
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn head(&self) -> Digest32 {
+        self.entries
+            .last()
+            .map(|e| e.digest)
+            .unwrap_or(Digest32([0u8; 32]))
+    }
+
+    /// Append one event: frame, sync, then `HEAD`.
+    pub fn append(&mut self, event: Event) -> Result<Digest32, OmError> {
+        if let Some(Entry {
+            event: Event::Close { .. },
+            ..
+        }) = self.entries.last()
+        {
+            return Err(refuse("the log is closed", "append after Close"));
+        }
+        let seq = self.entries.len() as u64;
+        let prev = self.head();
+        let body = body_of(&prev, seq, &event);
+        if body.len() > MAX_BODY {
+            return Err(refuse(
+                "an entry is over 1 MiB",
+                format!("len={}", body.len()),
+            ));
+        }
+        let digest = sha(&body);
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(Self::log_path(&self.dir))
+            .map_err(|e| refuse("cannot append to the log", e))?;
+        let mut frame = Vec::with_capacity(body.len() + 36);
+        frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        frame.extend_from_slice(&body);
+        frame.extend_from_slice(&digest.0);
+        f.write_all(&frame)
+            .map_err(|e| refuse("cannot append to the log", e))?;
+        f.sync_all().map_err(|e| refuse("cannot sync the log", e))?;
+        write_replace(
+            &Self::head_path(&self.dir),
+            format!("{}\n", hex(&digest)).as_bytes(),
+        )?;
+        self.entries.push(Entry {
+            seq,
+            prev,
+            event,
+            digest,
+        });
+        Ok(digest)
+    }
+
+    /// The log file's bytes.
+    pub fn bytes(&self) -> Result<Vec<u8>, OmError> {
+        fs::read(Self::log_path(&self.dir)).map_err(|e| refuse("cannot read the log", e))
+    }
+}
+
+pub(crate) fn write_replace(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = fs::File::create(&tmp)
+            .map_err(|e| refuse("cannot write a file", format!("{}: {e}", tmp.display())))?;
+        f.write_all(bytes)
+            .map_err(|e| refuse("cannot write a file", e))?;
+        f.sync_all().map_err(|e| refuse("cannot sync a file", e))?;
+    }
+    fs::rename(&tmp, path)
+        .map_err(|e| refuse("cannot replace a file", format!("{}: {e}", path.display())))
+}
+
+/// Text and bytes the log names by digest: documents, reasons, snapshots.
+#[derive(Debug, Clone)]
+pub struct Blobs {
+    dir: PathBuf,
+}
+
+impl Blobs {
+    pub fn open(loop_dir: &Path) -> Result<Blobs, OmError> {
+        let dir = loop_dir.join("blobs");
+        fs::create_dir_all(&dir).map_err(|e| refuse("cannot create the blob folder", e))?;
+        Ok(Blobs { dir })
+    }
+
+    pub fn put(&self, bytes: &[u8]) -> Result<Digest32, OmError> {
+        let d = sha(bytes);
+        let p = self.dir.join(hex(&d));
+        if !p.exists() {
+            write_replace(&p, bytes)?;
+        }
+        Ok(d)
+    }
+
+    /// The bytes under `d`, checked against `d`.
+    pub fn get(&self, d: &Digest32) -> Result<Vec<u8>, OmError> {
+        let b = fs::read(self.dir.join(hex(d)))
+            .map_err(|e| refuse("a blob is missing", format!("{}: {e}", hex(d))))?;
+        if sha(&b) != *d {
+            return Err(refuse("a blob's bytes are not its digest", hex(d)));
+        }
+        Ok(b)
+    }
+}

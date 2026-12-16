@@ -16,12 +16,15 @@ usage: om-bench mem3 measure <edge file>
        om-bench mem3 controls <edges> --out <dir>
        om-bench mem3 extract-code <repository root> <commit> --out <dir>
        om-bench mem3 run <graphs-dir> --out <dir>
-       om-bench mem3 read <raw-dir>";
+       om-bench mem3 read <raw-dir>
+       om-bench sig run <edge file> --out <dir>
+       om-bench sig read <dir>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mem3") => dispatch_mem3(&args[1..]),
+        Some("sig") => dispatch_sig(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -36,6 +39,45 @@ fn dispatch_mem3(rest: &[String]) -> ExitCode {
         Some("extract-code") => extract_code(&rest[1..]),
         Some("run") => run(&rest[1..]),
         Some("read") => read(&rest[1..]),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// PR-SIG-1 (packet M-9): `sig run` fits and writes `raw.txt`; `sig read` prints the reading.
+fn dispatch_sig(rest: &[String]) -> ExitCode {
+    match rest.first().map(String::as_str) {
+        Some("run") => {
+            let Some((pos, out)) = split_out(&rest[1..]) else {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            };
+            if pos.len() != 1 {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+            match om_bench::signature::run_file(PathBuf::from(&pos[0]).as_path(), &out) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("refused: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Some("read") if rest.len() == 2 => {
+            match om_bench::signature::read_dir(PathBuf::from(&rest[1]).as_path()) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("refused: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

@@ -1,0 +1,1161 @@
+//! The frontier loop: stages under owner approval, a pinned preregistration,
+//! a baseline, then brigade cycles of isolated orders (C85 to C98).
+//!
+//! Provenance: written in this repository for packet PH-3 (ONE_MIND.md
+//! §8.4.8) against rules C85 to C99 of
+//! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` and their rulings in §3.6;
+//! the shape (stages, gates, orders, reviewer, strikes, budgets) is that of
+//! PLE-Harness `frontier/pipeline.py` @ `8dc2ff0b39`, read, not carried.
+//!
+//! # How a run goes
+//!
+//! [`run`] opens the goal's log, or creates it with an `Open` entry, folds the
+//! entries into a [`Progress`], and takes the one next step the progress
+//! calls for, appending what the step did. It repeats until the log closes
+//! or a stage waits for the owner. Every decision is made from the log alone,
+//! so a run killed at any point resumes from its receipts: the steps already
+//! logged are not redone, and a step that was cut off is redone from the
+//! start. A merge is the one step that changes the target before its entry is
+//! written; its `MergeIntent` entry is written first, and a resumed run
+//! restores the target from the intent's snapshot before it redoes the merge.
+//!
+//! # Rulings recorded here (each is reversible; none is the owner's)
+//!
+//! - Stage checks are typed (C86 a): research names at least
+//!   [`MIN_SOURCES`] distinct source receipts; research and audit change no
+//!   file of the target (a change is restored and the attempt fails); design
+//!   and preregistration write at least [`MIN_DOCUMENT_BYTES`]; the
+//!   preregistration is typed and meets C88; a required skill must be among
+//!   the skills the answer says it loaded and pinned when the goal opened.
+//! - An attempt that fails its checks, or that the owner rejects, counts
+//!   against [`MAX_ATTEMPTS`]; the reason is shown to the next attempt.
+//! - BLOCKED is a typed answer (C87 a); a blocked stage, plan or order closes
+//!   the run `Blocked` with the decision needed.
+//! - The reviewer fails closed (C95 a): an error or no verdict is a
+//!   rejection.
+//! - A port error other than the reviewer's is returned to the caller as is,
+//!   with nothing logged for the step; the run resumes from the log.
+//! - Budgets are checked before every port call that spends them (C98 a);
+//!   0 means unlimited and is recorded as such in `Open`.
+
+use crate::codec::{refuse, sha};
+use crate::gates::{check_gates, check_readings, regressed, visible_pass, GateRunner};
+use crate::log::{Blobs, FrontierLog};
+use crate::skills::SkillSet;
+use crate::tree::{self, LOOP_DIR};
+use crate::types::*;
+use om_ir::harness::Digest32;
+use om_ir::OmError;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Attempts a stage or a plan may take (C85, C92).
+pub const MAX_ATTEMPTS: u8 = 3;
+/// Distinct sources a research stage must name (C86).
+pub const MIN_SOURCES: usize = 3;
+/// Shortest design or preregistration document, in bytes (C86).
+pub const MIN_DOCUMENT_BYTES: usize = 200;
+/// Most orders in one plan (C92).
+pub const MAX_ORDERS: usize = 4;
+/// Cycles without a kept order before a redesign (C97).
+pub const STRIKES_BEFORE_REDESIGN: u32 = 2;
+/// The contract file written into every order's copy (C93).
+pub const CONTRACT_FILE: &str = "FRONTIER_CONTRACT.md";
+
+/// What a goal is opened with.
+#[derive(Clone, Debug)]
+pub struct GoalSpec {
+    pub goal: Vec<u8>,
+    pub entry: EntryReason,
+    pub max_rounds: u32,
+    pub max_tokens: u64,
+    pub max_millis: u64,
+    /// Skills pinned when the goal opens, by name.
+    pub skills: Vec<String>,
+    /// A skill research must have loaded (C105: `deep-research` in the
+    /// Python). `None`: no requirement.
+    pub research_skill: Option<String>,
+    /// A skill design and preregistration must have loaded (C105:
+    /// `math-olympiad-unified` in the Python). `None`: no requirement.
+    pub math_skill: Option<String>,
+}
+
+/// What a stage port is asked.
+pub struct StageRequest<'a> {
+    pub stage: Stage,
+    pub attempt: u8,
+    pub goal: &'a [u8],
+    /// Why the last attempt of this stage failed or was rejected.
+    pub feedback: Option<Vec<u8>>,
+    /// The approved documents of the earlier stages.
+    pub approved: Vec<(Stage, Vec<u8>)>,
+    pub skills: &'a SkillSet,
+    /// The target, to read. Research and audit must not change it.
+    pub target: &'a Path,
+}
+
+/// A stage port's answer.
+#[derive(Clone, Debug)]
+pub enum StageAnswer {
+    Document {
+        text: Vec<u8>,
+        sources: Vec<SourceReceipt>,
+        skills_loaded: Vec<String>,
+        /// The typed preregistration; required of the preregistration stage.
+        prereg: Option<Prereg>,
+        usage: Usage,
+    },
+    Failed {
+        reason: Vec<u8>,
+        usage: Usage,
+    },
+    Blocked {
+        decision: Vec<u8>,
+        usage: Usage,
+    },
+}
+
+/// What the orchestrator is asked.
+pub struct PlanRequest<'a> {
+    pub round: u32,
+    pub attempt: u8,
+    pub goal: &'a [u8],
+    /// The visible gates' readings on the target (holdouts left out, C90).
+    pub report: Vec<GateReading>,
+    pub scope: &'a [Vec<u8>],
+    pub failed_signatures: &'a [Digest32],
+    pub feedback: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum PlanAnswer {
+    Orders { orders: Vec<Order>, usage: Usage },
+    Blocked { decision: Vec<u8>, usage: Usage },
+}
+
+/// What a worker is asked: the order and its pinned contract.
+pub struct OrderRequest<'a> {
+    pub round: u32,
+    pub order: &'a Order,
+    pub contract: &'a [u8],
+}
+
+#[derive(Clone, Debug)]
+pub enum WorkAnswer {
+    Submitted { summary: Vec<u8>, usage: Usage },
+    Failed { reason: Vec<u8>, usage: Usage },
+    Blocked { decision: Vec<u8>, usage: Usage },
+}
+
+/// What the reviewer is shown (C95).
+pub struct ReviewRequest<'a> {
+    pub contract: &'a [u8],
+    pub preregistration: &'a [u8],
+    pub summary: &'a [u8],
+    /// Changed paths with their new bytes (`None`: deleted).
+    pub changes: Vec<(String, Option<Vec<u8>>)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReviewVerdict {
+    pub approve: bool,
+    pub reason: Vec<u8>,
+    pub usage: Usage,
+}
+
+/// The seats of the loop. In production each is an agent run of
+/// `om-harness` behind a model; none is attached yet (part of hole H-HARNESS-01),
+/// so a caller supplies its own ports.
+pub trait FrontierPorts {
+    fn stage(&mut self, req: &StageRequest) -> Result<StageAnswer, OmError>;
+    /// The owner's answer; `Ok(None)` is "not yet" and pauses the run.
+    fn approve(
+        &mut self,
+        stage: Stage,
+        attempt: u8,
+        document: &[u8],
+    ) -> Result<Option<Approval>, OmError>;
+    fn approval_reason(&mut self, _stage: Stage, _attempt: u8) -> Vec<u8> {
+        Vec::new()
+    }
+    fn plan(&mut self, req: &PlanRequest) -> Result<PlanAnswer, OmError>;
+    /// Change files in `copy`, the order's isolated copy of the target.
+    fn work(&mut self, req: &OrderRequest, copy: &Path) -> Result<WorkAnswer, OmError>;
+    /// `Ok(None)` and `Err` are both "no usable verdict" (C95 a).
+    fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError>;
+    /// The text of an amendment to DESIGN.md (C97).
+    fn redesign(
+        &mut self,
+        round: u32,
+        design: &[u8],
+        lessons: &[Vec<u8>],
+    ) -> Result<(Vec<u8>, Usage), OmError>;
+}
+
+/// How a call of [`run`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunEnd {
+    Closed(Status),
+    /// A stage result waits for the owner.
+    AwaitingApproval(Stage),
+}
+
+/// Everything the log says, folded.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    pub goal: Option<Digest32>,
+    pub max_rounds: u32,
+    pub max_tokens: u64,
+    pub max_millis: u64,
+    pub used: Usage,
+    /// Per stage: attempts, failed attempts, approved document digest,
+    /// last attempt passed its checks and awaits a decision.
+    pub stages: [StageProgress; 4],
+    pub pinned: Option<(Digest32, Digest32)>,
+    pub baseline: Option<Vec<GateReading>>,
+    /// Latest readings of the preregistered gates on the target.
+    pub reference: Vec<GateReading>,
+    pub round: u32,
+    pub cycle_open: bool,
+    pub redesigned: bool,
+    pub strikes: u32,
+    pub plan_attempts: u8,
+    pub plan_feedback: Option<Digest32>,
+    pub orders: Option<Vec<Digest32>>,
+    pub done: Vec<Vec<u8>>,
+    pub kept_this_round: bool,
+    pub failed_signatures: Vec<Digest32>,
+    /// Every failed order so far, for the redesigner (C97).
+    pub lessons: Vec<(Vec<u8>, OrderVerdict)>,
+    /// The DESIGN.md amendments so far, by round and text digest.
+    pub amendments: Vec<(u32, Digest32)>,
+    pub intent: Option<(u32, Vec<u8>, Digest32, Usage)>,
+    pub closed: Option<Status>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StageProgress {
+    pub attempts: u8,
+    pub failed: u8,
+    pub approved: Option<Digest32>,
+    /// The approved attempt's typed preregistration (preregistration only).
+    pub approved_typed: Option<Digest32>,
+    pub awaiting: Option<(u8, Digest32, Option<Digest32>)>,
+    pub feedback: Option<Digest32>,
+}
+
+fn add(u: &mut Usage, x: &Usage) {
+    u.tokens = u.tokens.saturating_add(x.tokens);
+    u.millis = u.millis.saturating_add(x.millis);
+}
+
+impl Progress {
+    pub fn fold(entries: &[crate::log::Entry]) -> Progress {
+        let mut p = Progress::default();
+        for e in entries {
+            match &e.event {
+                Event::Open {
+                    goal,
+                    max_rounds,
+                    max_tokens,
+                    max_millis,
+                    ..
+                } => {
+                    p.goal = Some(*goal);
+                    p.max_rounds = *max_rounds;
+                    p.max_tokens = *max_tokens;
+                    p.max_millis = *max_millis;
+                }
+                Event::StageAttempt {
+                    stage,
+                    attempt,
+                    document,
+                    typed,
+                    usage,
+                    check,
+                    ..
+                } => {
+                    add(&mut p.used, usage);
+                    let s = &mut p.stages[*stage as usize];
+                    s.attempts = *attempt;
+                    match check {
+                        StageCheck::Passed => s.awaiting = Some((*attempt, *document, *typed)),
+                        StageCheck::AttemptFailed(r) | StageCheck::PreregInvalid(r) => {
+                            s.failed += 1;
+                            s.feedback = Some(*r);
+                        }
+                        other => {
+                            s.failed += 1;
+                            s.feedback = Some(sha(format!("{other:?}").as_bytes()));
+                        }
+                    }
+                }
+                Event::Decision {
+                    stage, approval, ..
+                } => {
+                    let s = &mut p.stages[*stage as usize];
+                    let got = s.awaiting.take();
+                    match approval {
+                        Approval::Approved => {
+                            s.approved = got.map(|(_, d, _)| d);
+                            s.approved_typed = got.and_then(|(_, _, t)| t);
+                        }
+                        Approval::Rejected(r) => {
+                            s.failed += 1;
+                            s.feedback = Some(*r);
+                        }
+                    }
+                }
+                Event::Pinned { document, prereg } => p.pinned = Some((*document, *prereg)),
+                Event::Baseline { readings } => {
+                    p.baseline = Some(readings.clone());
+                    p.reference = readings.clone();
+                }
+                Event::CycleStart { round, readings } => {
+                    p.round = *round;
+                    p.cycle_open = true;
+                    p.redesigned = false;
+                    p.plan_attempts = 0;
+                    p.plan_feedback = None;
+                    p.orders = None;
+                    p.done.clear();
+                    p.kept_this_round = false;
+                    p.reference = readings.clone();
+                }
+                Event::Redesign {
+                    round,
+                    amendment,
+                    usage,
+                } => {
+                    add(&mut p.used, usage);
+                    p.amendments.push((*round, *amendment));
+                    p.redesigned = true;
+                    p.strikes = 0;
+                }
+                Event::Plan {
+                    attempt,
+                    orders,
+                    refused,
+                    usage,
+                    ..
+                } => {
+                    add(&mut p.used, usage);
+                    p.plan_attempts = *attempt;
+                    match refused {
+                        None => p.orders = Some(orders.clone()),
+                        Some(r) => p.plan_feedback = Some(*r),
+                    }
+                }
+                Event::MergeIntent {
+                    round,
+                    order,
+                    snapshot,
+                    usage,
+                } => p.intent = Some((*round, order.clone(), *snapshot, *usage)),
+                Event::OrderDone {
+                    order,
+                    signature,
+                    verdict,
+                    usage,
+                    readings,
+                    ..
+                } => {
+                    add(&mut p.used, usage);
+                    p.intent = None;
+                    p.done.push(order.clone());
+                    if *verdict == OrderVerdict::Kept {
+                        p.kept_this_round = true;
+                        p.reference = readings.clone();
+                    } else {
+                        p.failed_signatures.push(*signature);
+                        p.lessons.push((order.clone(), verdict.clone()));
+                    }
+                }
+                Event::CycleEnd { strikes, .. } => {
+                    p.cycle_open = false;
+                    p.strikes = *strikes;
+                }
+                Event::Close { status } => p.closed = Some(status.clone()),
+            }
+        }
+        p
+    }
+
+    fn over_budget(&self) -> bool {
+        (self.max_tokens > 0 && self.used.tokens >= self.max_tokens)
+            || (self.max_millis > 0 && self.used.millis >= self.max_millis)
+    }
+}
+
+struct Ctx<'a> {
+    target: PathBuf,
+    dir: PathBuf,
+    log: FrontierLog,
+    blobs: Blobs,
+    skills: &'a SkillSet,
+    spec: &'a GoalSpec,
+}
+
+impl Ctx<'_> {
+    fn close(&mut self, status: Status) -> Result<RunEnd, OmError> {
+        self.log.append(Event::Close {
+            status: status.clone(),
+        })?;
+        crate::views::write_views(&self.dir, &self.log, &self.blobs)?;
+        Ok(RunEnd::Closed(status))
+    }
+    fn blocked(&mut self, why: &[u8]) -> Result<RunEnd, OmError> {
+        let d = self.blobs.put(why)?;
+        self.close(Status::Blocked(d))
+    }
+    fn text(&self, d: &Digest32) -> Result<Vec<u8>, OmError> {
+        self.blobs.get(d)
+    }
+    fn prereg(&self, p: &Progress) -> Result<Prereg, OmError> {
+        let (_, pd) = p
+            .pinned
+            .ok_or_else(|| refuse("no preregistration is pinned", "cycle"))?;
+        decode_prereg(&self.blobs.get(&pd)?)
+    }
+}
+
+/// The loop folder of a target.
+pub fn loop_dir(target: &Path) -> PathBuf {
+    target.join(LOOP_DIR)
+}
+
+/// Run the goal of `target` until it closes or waits for the owner.
+///
+/// `skills` must hold the folders to search; the goal's skills are pinned
+/// into it when the goal opens and re-pinned from the log when it resumes.
+pub fn run(
+    target: &Path,
+    spec: &GoalSpec,
+    skills: &mut SkillSet,
+    ports: &mut dyn FrontierPorts,
+    gates: &mut dyn GateRunner,
+) -> Result<RunEnd, OmError> {
+    let dir = loop_dir(target);
+    fs::create_dir_all(&dir).map_err(|e| refuse("cannot create the loop folder", e))?;
+    let blobs = Blobs::open(&dir)?;
+    let log = match FrontierLog::open(&dir)? {
+        Some(l) => {
+            match &l.entries()[0].event {
+                Event::Open {
+                    goal, skills: pins, ..
+                } => {
+                    if *goal != sha(&spec.goal) {
+                        return Err(refuse("the target's log is for another goal", "open"));
+                    }
+                    if skills.pinned().is_empty() {
+                        for (n, d) in pins {
+                            skills.pin_at(n, *d);
+                        }
+                    }
+                }
+                _ => return Err(refuse("the first entry is not Open", "open")),
+            }
+            l
+        }
+        None => {
+            let mut pins = Vec::new();
+            for n in &spec.skills {
+                let d = skills.pin(n)?;
+                pins.push((n.as_bytes().to_vec(), d));
+            }
+            blobs.put(&spec.goal)?;
+            FrontierLog::create(
+                &dir,
+                Event::Open {
+                    goal: sha(&spec.goal),
+                    entry: spec.entry,
+                    max_rounds: spec.max_rounds,
+                    max_tokens: spec.max_tokens,
+                    max_millis: spec.max_millis,
+                    skills: pins,
+                },
+            )?
+        }
+    };
+    let mut cx = Ctx {
+        target: target.to_path_buf(),
+        dir,
+        log,
+        blobs,
+        skills,
+        spec,
+    };
+    loop {
+        let p = Progress::fold(cx.log.entries());
+        if let Some(s) = p.closed {
+            crate::views::write_views(&cx.dir, &cx.log, &cx.blobs)?;
+            return Ok(RunEnd::Closed(s));
+        }
+        if let Some(end) = step(&mut cx, &p, ports, gates)? {
+            crate::views::write_views(&cx.dir, &cx.log, &cx.blobs)?;
+            return Ok(end);
+        }
+    }
+}
+
+/// One step. `Some` ends this call of `run`.
+fn step(
+    cx: &mut Ctx,
+    p: &Progress,
+    ports: &mut dyn FrontierPorts,
+    gates: &mut dyn GateRunner,
+) -> Result<Option<RunEnd>, OmError> {
+    // Stages, in order.
+    for stage in Stage::ALL {
+        let s = &p.stages[stage as usize];
+        if s.approved.is_some() {
+            continue;
+        }
+        if let Some((attempt, doc, _)) = s.awaiting {
+            let text = cx.text(&doc)?;
+            return match ports.approve(stage, attempt, &text)? {
+                None => Ok(Some(RunEnd::AwaitingApproval(stage))),
+                Some(approval) => {
+                    let approval = match approval {
+                        Approval::Approved => Approval::Approved,
+                        Approval::Rejected(_) => {
+                            let mut why = ports.approval_reason(stage, attempt);
+                            if why.is_empty() {
+                                why = b"rejected by the owner".to_vec();
+                            }
+                            Approval::Rejected(cx.blobs.put(&why)?)
+                        }
+                    };
+                    cx.log.append(Event::Decision {
+                        stage,
+                        attempt,
+                        approval,
+                    })?;
+                    Ok(None)
+                }
+            };
+        }
+        if s.attempts >= MAX_ATTEMPTS {
+            let why = format!("stage {} failed {} attempts", stage.name(), s.attempts);
+            return cx.blocked(why.as_bytes()).map(Some);
+        }
+        if p.over_budget() {
+            return cx.close(Status::Capped).map(Some);
+        }
+        stage_attempt(cx, p, stage, s.attempts + 1, ports)?;
+        return Ok(None);
+    }
+    // The preregistration, pinned.
+    if p.pinned.is_none() {
+        let s = &p.stages[Stage::Preregistration as usize];
+        let doc = s
+            .approved
+            .ok_or_else(|| refuse("no approved preregistration", "pin"))?;
+        let pd = s
+            .approved_typed
+            .ok_or_else(|| refuse("the approved preregistration has no typed form", "pin"))?;
+        decode_prereg(&cx.blobs.get(&pd)?)?;
+        cx.log.append(Event::Pinned {
+            document: doc,
+            prereg: pd,
+        })?;
+        return Ok(None);
+    }
+    let prereg = cx.prereg(p)?;
+    // The baseline (C91).
+    if p.baseline.is_none() {
+        let readings = read_gates(gates, &prereg.gates, &cx.target)?;
+        cx.log.append(Event::Baseline { readings })?;
+        return Ok(None);
+    }
+    // A merge that was cut off: restore, then redo it.
+    if let Some((round, order_id, snap, usage)) = &p.intent {
+        let snap_bytes = cx.blobs.get(snap)?;
+        tree::restore(&cx.target, &snap_bytes)?;
+        let order = current_orders(cx, p)?
+            .into_iter()
+            .find(|o| &o.id == order_id)
+            .ok_or_else(|| {
+                refuse(
+                    "a merge intent names an order not in the plan",
+                    String::from_utf8_lossy(order_id),
+                )
+            })?;
+        merge(cx, p, &prereg, *round, &order, *snap, *usage, gates)?;
+        return Ok(None);
+    }
+    if !p.cycle_open {
+        let round = p.round + 1;
+        let doc_now = fs::read(cx.dir.join(Stage::Preregistration.document()))
+            .map_err(|e| refuse("cannot read PREREGISTRATION.md", e))?;
+        if Some(sha(&doc_now)) != p.pinned.map(|x| x.0) {
+            return cx
+                .blocked(b"PREREGISTRATION.md changed since it was approved")
+                .map(Some);
+        }
+        if round > p.max_rounds || p.over_budget() {
+            return cx.close(Status::Capped).map(Some);
+        }
+        let readings = read_gates(gates, &prereg.gates, &cx.target)?;
+        let pass = visible_pass(&readings);
+        cx.log.append(Event::CycleStart { round, readings })?;
+        if pass {
+            return cx.close(Status::Complete).map(Some);
+        }
+        return Ok(None);
+    }
+    let round = p.round;
+    if p.strikes >= STRIKES_BEFORE_REDESIGN && !p.redesigned {
+        if p.over_budget() {
+            return cx.close(Status::Capped).map(Some);
+        }
+        // DESIGN.md is rebuilt from the log (the approved design and every
+        // amendment), so a redesign cut off before or after its file write
+        // leaves the same file once it is redone.
+        let design = design_text(cx, p, &[])?;
+        let mut lessons = Vec::new();
+        for (order, verdict) in &p.lessons {
+            let mut l = format!(
+                "order {}: {}",
+                String::from_utf8_lossy(order),
+                verdict.label()
+            )
+            .into_bytes();
+            if let Some(why) = verdict_reason(cx, verdict) {
+                l.extend_from_slice(b": ");
+                l.extend_from_slice(&why);
+            }
+            lessons.push(l);
+        }
+        let (text, usage) = ports.redesign(round, &design, &lessons)?;
+        let next = design_text(cx, p, &[(round, text.clone())])?;
+        crate::log::write_replace(&cx.dir.join(Stage::Design.document()), &next)?;
+        let amendment = cx.blobs.put(&text)?;
+        cx.log.append(Event::Redesign {
+            round,
+            amendment,
+            usage,
+        })?;
+        return Ok(None);
+    }
+    if p.orders.is_none() {
+        if p.plan_attempts >= MAX_ATTEMPTS {
+            return cx
+                .blocked(b"the orchestrator gave no usable plan in 3 attempts")
+                .map(Some);
+        }
+        if p.over_budget() {
+            return cx.close(Status::Capped).map(Some);
+        }
+        let attempt = p.plan_attempts + 1;
+        let feedback = match &p.plan_feedback {
+            Some(d) => Some(cx.text(d)?),
+            None => None,
+        };
+        let req = PlanRequest {
+            round,
+            attempt,
+            goal: &cx.spec.goal,
+            report: p.reference.iter().filter(|r| !r.holdout).cloned().collect(),
+            scope: &prereg.scope,
+            failed_signatures: &p.failed_signatures,
+            feedback,
+        };
+        match ports.plan(&req)? {
+            PlanAnswer::Blocked { decision, usage } => {
+                cx.log.append(Event::Plan {
+                    round,
+                    attempt,
+                    orders: Vec::new(),
+                    refused: Some(cx.blobs.put(b"the orchestrator answered BLOCKED")?),
+                    usage,
+                })?;
+                return cx.blocked(&decision).map(Some);
+            }
+            PlanAnswer::Orders { orders, usage } => {
+                let refused = check_plan(&orders, &prereg, &p.failed_signatures).err();
+                let mut digests = Vec::new();
+                if refused.is_none() {
+                    for o in &orders {
+                        digests.push(cx.blobs.put(&encode_order(o))?);
+                    }
+                }
+                let refused = match refused {
+                    Some(r) => Some(cx.blobs.put(r.as_bytes())?),
+                    None => None,
+                };
+                cx.log.append(Event::Plan {
+                    round,
+                    attempt,
+                    orders: digests,
+                    refused,
+                    usage,
+                })?;
+                return Ok(None);
+            }
+        }
+    }
+    let orders = current_orders(cx, p)?;
+    if let Some(order) = orders.iter().find(|o| !p.done.contains(&o.id)) {
+        if p.over_budget() {
+            return cx.close(Status::Capped).map(Some);
+        }
+        if let Some(end) = run_order(cx, p, &prereg, round, order, ports, gates)? {
+            return Ok(Some(end));
+        }
+        return Ok(None);
+    }
+    let strikes = if p.kept_this_round { 0 } else { p.strikes + 1 };
+    cx.log.append(Event::CycleEnd { round, strikes })?;
+    Ok(None)
+}
+
+fn verdict_reason(cx: &Ctx, v: &OrderVerdict) -> Option<Vec<u8>> {
+    match v {
+        OrderVerdict::Blocked(d)
+        | OrderVerdict::Failed(d)
+        | OrderVerdict::VoidPaths(d)
+        | OrderVerdict::Rejected(d)
+        | OrderVerdict::RolledBack(d) => cx.blobs.get(d).ok(),
+        OrderVerdict::GateFailed(name) => Some(name.clone()),
+        OrderVerdict::VoidContract | OrderVerdict::NoChange | OrderVerdict::Kept => None,
+    }
+}
+
+/// DESIGN.md as the log makes it: the approved design, each logged
+/// amendment, then `more`.
+fn design_text(cx: &Ctx, p: &Progress, more: &[(u32, Vec<u8>)]) -> Result<Vec<u8>, OmError> {
+    let d = p.stages[Stage::Design as usize]
+        .approved
+        .ok_or_else(|| refuse("no approved design", "redesign"))?;
+    let mut out = cx.blobs.get(&d)?;
+    let mut parts = Vec::new();
+    for (r, a) in &p.amendments {
+        parts.push((*r, cx.blobs.get(a)?));
+    }
+    parts.extend(more.iter().cloned());
+    for (r, text) in parts {
+        out.extend_from_slice(format!("\n\n## Amendment, round {r}\n\n").as_bytes());
+        out.extend_from_slice(&text);
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+fn current_orders(cx: &Ctx, p: &Progress) -> Result<Vec<Order>, OmError> {
+    let ds = p
+        .orders
+        .as_ref()
+        .ok_or_else(|| refuse("no plan in this round", "orders"))?;
+    ds.iter().map(|d| decode_order(&cx.blobs.get(d)?)).collect()
+}
+
+fn read_gates(
+    runner: &mut dyn GateRunner,
+    gates: &[Gate],
+    dir: &Path,
+) -> Result<Vec<GateReading>, OmError> {
+    let mut out = Vec::new();
+    for g in gates {
+        out.push(runner.run(g, dir)?);
+    }
+    check_readings(gates, &out)?;
+    Ok(out)
+}
+
+fn check_prereg(p: &Prereg) -> Result<(), String> {
+    if p.scope.is_empty() {
+        return Err("the scope names no path".into());
+    }
+    for s in &p.scope {
+        tree::check_scope_path(s)?;
+    }
+    check_gates(&p.gates, &p.scope, true)
+}
+
+fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<(), String> {
+    if orders.is_empty() || orders.len() > MAX_ORDERS {
+        return Err(format!(
+            "a plan holds 1 to {MAX_ORDERS} orders, not {}",
+            orders.len()
+        ));
+    }
+    let mut ids: Vec<&[u8]> = Vec::new();
+    for o in orders {
+        let id = String::from_utf8_lossy(&o.id);
+        if o.id.is_empty()
+            || o.id.len() > 64
+            || !o
+                .id
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+        {
+            return Err(format!(
+                "order id `{id}` is not 1..=64 bytes of [A-Za-z0-9_-]"
+            ));
+        }
+        if ids.contains(&o.id.as_slice()) {
+            return Err(format!("order id `{id}` appears twice"));
+        }
+        ids.push(&o.id);
+        if o.allowed_paths.is_empty() {
+            return Err(format!("order `{id}` allows no path"));
+        }
+        for a in &o.allowed_paths {
+            tree::check_scope_path(a)?;
+            let s = String::from_utf8_lossy(a);
+            if !tree::path_allowed(s.trim_end_matches('/'), &prereg.scope) {
+                return Err(format!(
+                    "order `{id}` allows `{s}`, outside the preregistered scope"
+                ));
+            }
+        }
+        if failed.contains(&o.signature()) {
+            return Err(format!("order `{id}` repeats an order that failed before"));
+        }
+        check_gates(&o.gates, &o.allowed_paths, false)?;
+    }
+    Ok(())
+}
+
+fn stage_attempt(
+    cx: &mut Ctx,
+    p: &Progress,
+    stage: Stage,
+    attempt: u8,
+    ports: &mut dyn FrontierPorts,
+) -> Result<(), OmError> {
+    let s = &p.stages[stage as usize];
+    let feedback = match &s.feedback {
+        Some(d) => Some(
+            cx.blobs
+                .get(d)
+                .unwrap_or_else(|_| b"the last attempt did not pass".to_vec()),
+        ),
+        None => None,
+    };
+    let mut approved = Vec::new();
+    for st in Stage::ALL {
+        if st >= stage {
+            break;
+        }
+        if let Some(d) = p.stages[st as usize].approved {
+            approved.push((st, cx.blobs.get(&d)?));
+        }
+    }
+    let before = tree::read_tree(&cx.target)?;
+    let all: Vec<String> = before.keys().cloned().collect();
+    let snap = tree::snapshot(&cx.target, &all)?;
+    let req = StageRequest {
+        stage,
+        attempt,
+        goal: &cx.spec.goal,
+        feedback,
+        approved,
+        skills: cx.skills,
+        target: &cx.target,
+    };
+    let answer = ports.stage(&req)?;
+    let after = tree::read_tree(&cx.target)?;
+    let target_changed = !tree::changed_paths(&before, &after).is_empty();
+    if target_changed {
+        // Put the target back exactly: files from the snapshot, extra files removed.
+        for extra in after.keys().filter(|k| !before.contains_key(*k)) {
+            let _ = fs::remove_file(cx.target.join(extra));
+        }
+        tree::restore(&cx.target, &snap)?;
+    }
+    let (document, sources, usage, check, typed) = match answer {
+        StageAnswer::Blocked { decision, usage } => {
+            let d = cx.blobs.put(&decision)?;
+            cx.log.append(Event::StageAttempt {
+                stage,
+                attempt,
+                document: d,
+                sources: Vec::new(),
+                typed: None,
+                usage,
+                check: StageCheck::AttemptFailed(d),
+            })?;
+            cx.blocked(&decision)?;
+            return Ok(());
+        }
+        StageAnswer::Failed { reason, usage } => {
+            let d = cx.blobs.put(&reason)?;
+            (d, Vec::new(), usage, StageCheck::AttemptFailed(d), None)
+        }
+        StageAnswer::Document {
+            text,
+            sources,
+            skills_loaded,
+            prereg,
+            usage,
+        } => {
+            let d = cx.blobs.put(&text)?;
+            let required = match stage {
+                Stage::Research => cx.spec.research_skill.clone(),
+                Stage::Design | Stage::Preregistration => cx.spec.math_skill.clone(),
+                Stage::Audit => None,
+            };
+            let mut distinct: Vec<&[u8]> = sources.iter().map(|s| s.locator.as_slice()).collect();
+            distinct.sort();
+            distinct.dedup();
+            let check = if let Some(req) =
+                required.filter(|r| !skills_loaded.contains(r) || cx.skills.load(r).is_err())
+            {
+                StageCheck::SkillMissing(req.into_bytes())
+            } else if stage == Stage::Research && distinct.len() < MIN_SOURCES {
+                StageCheck::TooFewSources(distinct.len() as u32)
+            } else if matches!(stage, Stage::Research | Stage::Audit) && target_changed {
+                StageCheck::TargetChanged
+            } else if matches!(stage, Stage::Design | Stage::Preregistration)
+                && text.len() < MIN_DOCUMENT_BYTES
+            {
+                StageCheck::DocumentShort(text.len() as u64)
+            } else if stage == Stage::Preregistration {
+                match prereg.as_ref().map(check_prereg) {
+                    None => StageCheck::PreregInvalid(
+                        cx.blobs
+                            .put(b"the preregistration stage gave no typed preregistration")?,
+                    ),
+                    Some(Err(why)) => StageCheck::PreregInvalid(cx.blobs.put(why.as_bytes())?),
+                    Some(Ok(())) => StageCheck::Passed,
+                }
+            } else {
+                StageCheck::Passed
+            };
+            if check == StageCheck::Passed {
+                crate::log::write_replace(&cx.dir.join(stage.document()), &text)?;
+            }
+            (d, sources, usage, check, prereg)
+        }
+    };
+    let typed = match (&check, typed) {
+        (StageCheck::Passed, Some(pr)) => Some(cx.blobs.put(&encode_prereg(&pr))?),
+        _ => None,
+    };
+    cx.log.append(Event::StageAttempt {
+        stage,
+        attempt,
+        document,
+        sources,
+        typed,
+        usage,
+        check,
+    })?;
+    Ok(())
+}
+
+fn contract_text(goal: &[u8], round: u32, order: &Order, prereg_doc: &Digest32) -> Vec<u8> {
+    let mut t = String::new();
+    t.push_str("# Frontier order contract\n\n");
+    t.push_str(&format!("Goal: {}\n\n", String::from_utf8_lossy(goal)));
+    t.push_str(&format!(
+        "Round {round}, order `{}`.\n\n",
+        String::from_utf8_lossy(&order.id)
+    ));
+    t.push_str(&format!(
+        "Objective: {}\n\n",
+        String::from_utf8_lossy(&order.objective)
+    ));
+    t.push_str("You may change only these paths:\n");
+    for a in &order.allowed_paths {
+        t.push_str(&format!("- {}\n", String::from_utf8_lossy(a)));
+    }
+    t.push_str("\nThe order's gates:\n");
+    for g in &order.gates {
+        t.push_str(&format!("- {}\n", String::from_utf8_lossy(&g.name)));
+    }
+    t.push_str(&format!(
+        "\nPreregistration SHA-256: {}\n\nDo not edit or remove this file: the order is void if it changes. End BLOCKED with the decision you need if you cannot proceed.\n",
+        crate::codec::hex(prereg_doc)
+    ));
+    t.into_bytes()
+}
+
+fn work_dir(cx: &Ctx, round: u32, order: &Order) -> PathBuf {
+    cx.dir
+        .join("work")
+        .join(format!("r{round}-{}", String::from_utf8_lossy(&order.id)))
+}
+
+fn run_order(
+    cx: &mut Ctx,
+    p: &Progress,
+    prereg: &Prereg,
+    round: u32,
+    order: &Order,
+    ports: &mut dyn FrontierPorts,
+    gates: &mut dyn GateRunner,
+) -> Result<Option<RunEnd>, OmError> {
+    let copy = work_dir(cx, round, order);
+    if copy.exists() {
+        fs::remove_dir_all(&copy).map_err(|e| refuse("cannot clear an order's old copy", e))?;
+    }
+    let base = tree::read_tree(&cx.target)?;
+    tree::write_tree(&copy, &base)?;
+    let pinned_doc = p.pinned.map(|x| x.0).unwrap_or(Digest32([0u8; 32]));
+    let contract = contract_text(&cx.spec.goal, round, order, &pinned_doc);
+    let contract_digest = cx.blobs.put(&contract)?;
+    fs::write(copy.join(CONTRACT_FILE), &contract)
+        .map_err(|e| refuse("cannot write the contract", e))?;
+    let req = OrderRequest {
+        round,
+        order,
+        contract: &contract,
+    };
+    let answer = ports.work(&req, &copy)?;
+    let done = |cx: &mut Ctx,
+                verdict: OrderVerdict,
+                usage: Usage,
+                readings: Vec<GateReading>|
+     -> Result<(), OmError> {
+        cx.log.append(Event::OrderDone {
+            round,
+            order: order.id.clone(),
+            signature: order.signature(),
+            contract: contract_digest,
+            verdict,
+            usage,
+            readings,
+        })?;
+        let _ = fs::remove_dir_all(work_dir(cx, round, order));
+        Ok(())
+    };
+    let (summary, usage) = match answer {
+        WorkAnswer::Blocked { decision, usage } => {
+            let d = cx.blobs.put(&decision)?;
+            done(cx, OrderVerdict::Blocked(d), usage, Vec::new())?;
+            return cx.blocked(&decision).map(Some);
+        }
+        WorkAnswer::Failed { reason, usage } => {
+            let d = cx.blobs.put(&reason)?;
+            done(cx, OrderVerdict::Failed(d), usage, Vec::new())?;
+            return Ok(None);
+        }
+        WorkAnswer::Submitted { summary, usage } => (summary, usage),
+    };
+    let contract_now = fs::read(copy.join(CONTRACT_FILE)).ok();
+    if contract_now.as_deref().map(sha) != Some(contract_digest) {
+        done(cx, OrderVerdict::VoidContract, usage, Vec::new())?;
+        return Ok(None);
+    }
+    let mut after = tree::read_tree(&copy)?;
+    after.remove(CONTRACT_FILE);
+    let changed = tree::changed_paths(&base, &after);
+    let outside: Vec<&String> = changed
+        .iter()
+        .filter(|c| !tree::path_allowed(c, &order.allowed_paths))
+        .collect();
+    if !outside.is_empty() {
+        let list = outside
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let d = cx.blobs.put(list.as_bytes())?;
+        done(cx, OrderVerdict::VoidPaths(d), usage, Vec::new())?;
+        return Ok(None);
+    }
+    if changed.is_empty() {
+        done(cx, OrderVerdict::NoChange, usage, Vec::new())?;
+        return Ok(None);
+    }
+    let order_readings = read_gates(gates, &order.gates, &copy)?;
+    if let Some(bad) = order_readings.iter().find(|r| !r.passed) {
+        let name = bad.name.clone();
+        done(cx, OrderVerdict::GateFailed(name), usage, order_readings)?;
+        return Ok(None);
+    }
+    let prereg_text = fs::read(cx.dir.join(Stage::Preregistration.document())).unwrap_or_default();
+    let changes: Vec<(String, Option<Vec<u8>>)> = changed
+        .iter()
+        .map(|c| (c.clone(), after.get(c).cloned()))
+        .collect();
+    let review = ports.review(&ReviewRequest {
+        contract: &contract,
+        preregistration: &prereg_text,
+        summary: &summary,
+        changes,
+    });
+    let mut usage = usage;
+    let verdict = match review {
+        Ok(Some(v)) => {
+            add(&mut usage, &v.usage);
+            if v.approve {
+                None
+            } else {
+                Some(if v.reason.is_empty() {
+                    b"the reviewer did not approve".to_vec()
+                } else {
+                    v.reason
+                })
+            }
+        }
+        Ok(None) => Some(b"no usable verdict from the reviewer".to_vec()),
+        Err(e) => Some(format!("no usable verdict from the reviewer: {e}").into_bytes()),
+    };
+    if let Some(why) = verdict {
+        let d = cx.blobs.put(&why)?;
+        done(cx, OrderVerdict::Rejected(d), usage, order_readings)?;
+        return Ok(None);
+    }
+    let snap = tree::snapshot(&cx.target, &changed)?;
+    let sd = cx.blobs.put(&snap)?;
+    cx.log.append(Event::MergeIntent {
+        round,
+        order: order.id.clone(),
+        snapshot: sd,
+        usage,
+    })?;
+    let p2 = Progress::fold(cx.log.entries());
+    merge(cx, &p2, prereg, round, order, sd, usage, gates)?;
+    Ok(None)
+}
+
+/// Apply the order's changed paths to the target, read the preregistered
+/// gates, keep or roll back (C96 a). Called right after the intent is logged,
+/// and again by a resumed run after it restored the intent's snapshot.
+#[allow(clippy::too_many_arguments)]
+fn merge(
+    cx: &mut Ctx,
+    p: &Progress,
+    prereg: &Prereg,
+    round: u32,
+    order: &Order,
+    snap: Digest32,
+    usage: Usage,
+    gates: &mut dyn GateRunner,
+) -> Result<(), OmError> {
+    let copy = work_dir(cx, round, order);
+    if !copy.is_dir() {
+        return Err(refuse("a merge's order copy is missing", copy.display()));
+    }
+    let base = tree::read_tree(&cx.target)?;
+    let mut after = tree::read_tree(&copy)?;
+    after.remove(CONTRACT_FILE);
+    let changed = tree::changed_paths(&base, &after);
+    let contract_digest = sha(&fs::read(copy.join(CONTRACT_FILE))
+        .map_err(|e| refuse("a cut-off merge lost its contract", e))?);
+    tree::apply_paths(&copy, &cx.target, &changed)?;
+    let now = read_gates(gates, &prereg.gates, &cx.target)?;
+    let baseline = p.baseline.clone().unwrap_or_default();
+    let verdict = match regressed(&p.reference, &now, &baseline) {
+        Some(why) => {
+            tree::restore(&cx.target, &cx.blobs.get(&snap)?)?;
+            OrderVerdict::RolledBack(cx.blobs.put(why.as_bytes())?)
+        }
+        None => OrderVerdict::Kept,
+    };
+    cx.log.append(Event::OrderDone {
+        round,
+        order: order.id.clone(),
+        signature: order.signature(),
+        contract: contract_digest,
+        verdict,
+        usage,
+        readings: now,
+    })?;
+    let _ = fs::remove_dir_all(&copy);
+    Ok(())
+}

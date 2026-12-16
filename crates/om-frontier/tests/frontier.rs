@@ -1,0 +1,834 @@
+//! The frontier loop end to end (packet PH-3, ONE_MIND.md §8.4.8). Done when:
+//! a goal runs through every stage on our protocol peer with approvals given
+//! by test; a gate regression rolls back; a changed contract voids an order;
+//! a killed run resumes from its receipts; replay gives the same bytes.
+//!
+//! Provenance: written in this repository for PH-3. The seats are a protocol
+//! peer of this file (`Peer`), answering by typed values. The gates are real
+//! processes: `/bin/sh` running the check scripts the test writes into the
+//! target, through `om-harness`'s process executor.
+
+use om_frontier::*;
+use om_harness::sha256;
+use om_ir::harness::Digest32;
+use om_ir::harness_loop::{
+    CallRecord, Disposition, EntryKind, LoopEntryBody, LoopOutcome, NoticeRole, TurnBody, TurnShape,
+};
+use om_ir::OmError;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn fresh(tag: &str) -> Dir {
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let p = std::env::temp_dir().join(format!("om-frontier-{}-{n}-{tag}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(&p).unwrap();
+    Dir(p)
+}
+
+const SCORE_SH: &str = "printf 'score=%s\\n' \"$(cat src/score)\"\n";
+/// The holdout: a score of exactly 7 is a hidden failure.
+const HOLDOUT_SH: &str = "test \"$(cat src/score)\" != 7\n";
+const NONEMPTY_SH: &str = "test -s src/score\n";
+
+/// A target (score 1) and a skills folder, under one root.
+fn world(tag: &str) -> (Dir, PathBuf, PathBuf) {
+    let root = fresh(tag);
+    let target = root.0.join("target");
+    let skills = root.0.join("skills");
+    fs::create_dir_all(target.join("src")).unwrap();
+    fs::create_dir_all(target.join("checks")).unwrap();
+    fs::write(target.join("src/score"), "1").unwrap();
+    fs::write(target.join("checks/score.sh"), SCORE_SH).unwrap();
+    fs::write(target.join("checks/holdout.sh"), HOLDOUT_SH).unwrap();
+    fs::write(target.join("checks/nonempty.sh"), NONEMPTY_SH).unwrap();
+    for (name, body) in [
+        (
+            "deep-research",
+            "Read three sources and keep a receipt of each.",
+        ),
+        ("math", "Derive before you build; state every assumption."),
+    ] {
+        fs::create_dir_all(skills.join(name)).unwrap();
+        fs::write(
+            skills.join(name).join("SKILL.md"),
+            format!("---\nname: {name}\n---\n{body}\n"),
+        )
+        .unwrap();
+    }
+    (root, target, skills)
+}
+
+fn gate(name: &str, script: &str, metric: Option<&str>, min: Option<f64>, holdout: bool) -> Gate {
+    Gate {
+        name: name.as_bytes().to_vec(),
+        program: b"/bin/sh".to_vec(),
+        args: vec![script.as_bytes().to_vec()],
+        metric: metric.map(|m| m.as_bytes().to_vec()),
+        min,
+        repeats: 1,
+        holdout,
+        timeout_millis: 20_000,
+    }
+}
+
+fn prereg() -> Prereg {
+    Prereg {
+        scope: vec![b"src".to_vec()],
+        gates: vec![
+            gate("score", "checks/score.sh", Some("score"), Some(3.0), false),
+            gate("hidden", "checks/holdout.sh", None, None, true),
+        ],
+    }
+}
+
+fn spec() -> GoalSpec {
+    GoalSpec {
+        goal: b"raise the score to at least 3".to_vec(),
+        entry: EntryReason::Owner,
+        max_rounds: 6,
+        max_tokens: 0,
+        max_millis: 0,
+        skills: vec!["deep-research".into(), "math".into()],
+        research_skill: Some("deep-research".into()),
+        math_skill: Some("math".into()),
+    }
+}
+
+fn process_gates() -> ProcessGates {
+    ProcessGates {
+        env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin".to_vec())],
+    }
+}
+
+/// What a worker does in one round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Work {
+    /// Write this score.
+    Set(u32),
+    /// Write this score and edit the pinned contract.
+    Tamper(u32),
+    /// Write this score and a check script outside the order's paths.
+    Outside(u32),
+    /// Change nothing.
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Owner {
+    Approve,
+    NotYet,
+    /// Reject the first attempt of this stage, approve the rest.
+    RejectFirst(Stage),
+}
+
+/// The protocol peer: every seat of the loop, answering by typed values.
+struct Peer {
+    owner: Owner,
+    script: Vec<Work>,
+    /// Fail the next call of this seat with an error (a killed process).
+    kill: Option<&'static str>,
+    /// Make every plan repeat the round-1 objective.
+    repeat: bool,
+    /// The reviewer answers this way.
+    review: Option<bool>,
+    /// Seen by the stage seats: (stage, attempt, feedback).
+    feedback: Vec<(Stage, u8, Option<Vec<u8>>)>,
+    /// Seen by the orchestrator: gate names of each report.
+    reports: Vec<Vec<Vec<u8>>>,
+    lessons: Vec<Vec<u8>>,
+}
+
+impl Peer {
+    fn new(script: Vec<Work>) -> Peer {
+        Peer {
+            owner: Owner::Approve,
+            script,
+            kill: None,
+            repeat: false,
+            review: Some(true),
+            feedback: Vec::new(),
+            reports: Vec::new(),
+            lessons: Vec::new(),
+        }
+    }
+    fn trip(&mut self, seat: &'static str) -> Result<(), OmError> {
+        if self.kill == Some(seat) {
+            self.kill = None;
+            return Err(OmError::Refused(format!("killed at {seat}")));
+        }
+        Ok(())
+    }
+    fn work_of(&self, round: u32) -> Work {
+        self.script
+            .get(round as usize - 1)
+            .copied()
+            .unwrap_or(Work::Nothing)
+    }
+}
+
+fn usage() -> Usage {
+    Usage {
+        tokens: 100,
+        millis: 10,
+    }
+}
+
+fn long(head: &str) -> Vec<u8> {
+    let mut t = format!("{head}\n\n");
+    while t.len() < 260 {
+        t.push_str("The score is read by checks/score.sh; the builders change src only. ");
+    }
+    t.into_bytes()
+}
+
+impl FrontierPorts for Peer {
+    fn stage(&mut self, req: &StageRequest) -> Result<StageAnswer, OmError> {
+        self.trip(req.stage.name())?;
+        self.feedback
+            .push((req.stage, req.attempt, req.feedback.clone()));
+        let need = match req.stage {
+            Stage::Research => Some("deep-research"),
+            Stage::Design | Stage::Preregistration => Some("math"),
+            Stage::Audit => None,
+        };
+        let mut loaded = Vec::new();
+        if let Some(n) = need {
+            if req.skills.load(n).is_ok() {
+                loaded.push(n.to_string());
+            }
+        }
+        let mut sources = Vec::new();
+        if req.stage == Stage::Research {
+            for f in ["src/score", "checks/score.sh", "checks/holdout.sh"] {
+                sources.push(SourceReceipt {
+                    locator: f.as_bytes().to_vec(),
+                    content: sha256(&fs::read(req.target.join(f)).unwrap()),
+                });
+            }
+        }
+        let text = match req.stage {
+            Stage::Research => b"Research: the score lives in src/score.".to_vec(),
+            Stage::Audit => b"Audit: one file decides the score.".to_vec(),
+            Stage::Design => long(&format!("Design, attempt {}", req.attempt)),
+            Stage::Preregistration => long("Preregistration: score >= 3, holdout != 7"),
+        };
+        Ok(StageAnswer::Document {
+            text,
+            sources,
+            skills_loaded: loaded,
+            prereg: (req.stage == Stage::Preregistration).then(prereg),
+            usage: usage(),
+        })
+    }
+
+    fn approve(
+        &mut self,
+        stage: Stage,
+        attempt: u8,
+        _document: &[u8],
+    ) -> Result<Option<Approval>, OmError> {
+        self.trip("approve")?;
+        Ok(match self.owner {
+            Owner::NotYet => None,
+            Owner::RejectFirst(s) if s == stage && attempt == 1 => {
+                Some(Approval::Rejected(Digest32::ZERO))
+            }
+            _ => Some(Approval::Approved),
+        })
+    }
+
+    fn approval_reason(&mut self, stage: Stage, _attempt: u8) -> Vec<u8> {
+        format!("the owner wants the {} to name the holdout", stage.name()).into_bytes()
+    }
+
+    fn plan(&mut self, req: &PlanRequest) -> Result<PlanAnswer, OmError> {
+        self.trip("plan")?;
+        self.reports
+            .push(req.report.iter().map(|r| r.name.clone()).collect());
+        let r = if self.repeat { 1 } else { req.round };
+        let objective = match self.work_of(req.round) {
+            Work::Set(n) | Work::Tamper(n) | Work::Outside(n) => {
+                format!("round {r}: set the score to {n}")
+            }
+            Work::Nothing => format!("round {r}: look at the score"),
+        };
+        Ok(PlanAnswer::Orders {
+            orders: vec![Order {
+                id: format!("o{}", req.round).into_bytes(),
+                objective: objective.into_bytes(),
+                allowed_paths: vec![b"src/score".to_vec()],
+                gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
+            }],
+            usage: usage(),
+        })
+    }
+
+    fn work(&mut self, req: &OrderRequest, copy: &Path) -> Result<WorkAnswer, OmError> {
+        self.trip("work")?;
+        assert!(copy.join(CONTRACT_FILE).is_file());
+        assert_eq!(fs::read(copy.join(CONTRACT_FILE)).unwrap(), req.contract);
+        let w = self.work_of(req.round);
+        match w {
+            Work::Set(n) | Work::Tamper(n) | Work::Outside(n) => {
+                fs::write(copy.join("src/score"), n.to_string()).unwrap();
+            }
+            Work::Nothing => {}
+        }
+        if let Work::Tamper(_) = w {
+            fs::write(copy.join(CONTRACT_FILE), b"# my own contract\n").unwrap();
+        }
+        if let Work::Outside(_) = w {
+            fs::write(copy.join("checks/score.sh"), "echo score=99\n").unwrap();
+        }
+        Ok(WorkAnswer::Submitted {
+            summary: format!("{w:?}").into_bytes(),
+            usage: usage(),
+        })
+    }
+
+    fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError> {
+        assert!(!req.changes.is_empty());
+        match self.review {
+            None => Err(OmError::Refused("the reviewer's seat failed".into())),
+            Some(approve) => Ok(Some(ReviewVerdict {
+                approve,
+                reason: if approve {
+                    Vec::new()
+                } else {
+                    b"the change does not follow the design".to_vec()
+                },
+                usage: usage(),
+            })),
+        }
+    }
+
+    fn redesign(
+        &mut self,
+        round: u32,
+        _design: &[u8],
+        lessons: &[Vec<u8>],
+    ) -> Result<(Vec<u8>, Usage), OmError> {
+        self.trip("redesign")?;
+        self.lessons = lessons.to_vec();
+        Ok((
+            format!("After round {round}: raise the score one step at a time.").into_bytes(),
+            usage(),
+        ))
+    }
+}
+
+/// Gates through the real process runner, with one kill: the first read in
+/// the target while its score is `kill_at` fails (a process killed mid-merge).
+struct Gates {
+    inner: ProcessGates,
+    target: PathBuf,
+    kill_at: Option<&'static str>,
+}
+
+impl GateRunner for Gates {
+    fn run(&mut self, gate: &Gate, dir: &Path) -> Result<GateReading, OmError> {
+        if let Some(k) = self.kill_at {
+            if dir == self.target && fs::read_to_string(dir.join("src/score")).unwrap() == k {
+                self.kill_at = None;
+                return Err(OmError::Refused("killed while reading gates".into()));
+            }
+        }
+        self.inner.run(gate, dir)
+    }
+}
+
+fn gates(target: &Path) -> Gates {
+    Gates {
+        inner: process_gates(),
+        target: target.to_path_buf(),
+        kill_at: None,
+    }
+}
+
+/// Run to the end, restarting after every error as a new process would: a
+/// fresh skill set, the log reopened from disk. Returns the end and the
+/// number of restarts.
+fn run_to_end(
+    target: &Path,
+    skills: &Path,
+    s: &GoalSpec,
+    peer: &mut Peer,
+    g: &mut Gates,
+) -> (RunEnd, u32) {
+    let mut restarts = 0;
+    loop {
+        let mut set = SkillSet::new(vec![skills.to_path_buf()]);
+        match run(target, s, &mut set, peer, g) {
+            Ok(end) => return (end, restarts),
+            Err(_) => {
+                restarts += 1;
+                assert!(restarts < 20, "the run does not resume");
+            }
+        }
+    }
+}
+
+fn events(target: &Path) -> Vec<Event> {
+    FrontierLog::open(&loop_dir(target))
+        .unwrap()
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| e.event.clone())
+        .collect()
+}
+
+fn verdicts(target: &Path) -> Vec<OrderVerdict> {
+    events(target)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::OrderDone { verdict, .. } => Some(verdict),
+            _ => None,
+        })
+        .collect()
+}
+
+fn score(target: &Path) -> String {
+    fs::read_to_string(target.join("src/score")).unwrap()
+}
+
+fn log_bytes(target: &Path) -> Vec<u8> {
+    fs::read(FrontierLog::log_path(&loop_dir(target))).unwrap()
+}
+
+/// Kind names of the log, in order.
+fn kinds(target: &Path) -> Vec<&'static str> {
+    events(target)
+        .iter()
+        .map(|e| match e {
+            Event::Open { .. } => "open",
+            Event::StageAttempt { .. } => "attempt",
+            Event::Decision { .. } => "decision",
+            Event::Pinned { .. } => "pinned",
+            Event::Baseline { .. } => "baseline",
+            Event::CycleStart { .. } => "cycle",
+            Event::Redesign { .. } => "redesign",
+            Event::Plan { .. } => "plan",
+            Event::MergeIntent { .. } => "intent",
+            Event::OrderDone { .. } => "done",
+            Event::CycleEnd { .. } => "end",
+            Event::Close { .. } => "close",
+        })
+        .collect()
+}
+
+#[test]
+fn a_goal_runs_through_every_stage_to_complete() {
+    let (_root, target, skills) = world("complete");
+    let mut peer = Peer::new(vec![Work::Set(2), Work::Set(3)]);
+    let mut g = gates(&target);
+    let (end, restarts) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    assert_eq!(restarts, 0);
+    assert_eq!(score(&target), "3");
+    assert_eq!(
+        kinds(&target),
+        [
+            "open", "attempt", "decision", "attempt", "decision", "attempt", "decision", "attempt",
+            "decision", "pinned", "baseline", "cycle", "plan", "intent", "done", "end", "cycle",
+            "plan", "intent", "done", "end", "cycle", "close"
+        ]
+    );
+    assert_eq!(verdicts(&target), [OrderVerdict::Kept, OrderVerdict::Kept]);
+    let dir = loop_dir(&target);
+    for f in [
+        "RESEARCH.md",
+        "AUDIT.md",
+        "DESIGN.md",
+        "PREREGISTRATION.md",
+        "GOAL.md",
+        "LOG.md",
+    ] {
+        assert!(dir.join(f).is_file(), "{f} missing");
+    }
+    // Order copies are cleared; the model never saw the holdout gate.
+    assert!(!dir.join("work/r1-o1").exists());
+    assert!(peer
+        .reports
+        .iter()
+        .all(|r| r.iter().all(|n| n.as_slice() != b"hidden")));
+    // Usage is summed from the ports' reports: 4 stages, 2 plans, 2 works, 2 reviews.
+    let goal = fs::read_to_string(dir.join("GOAL.md")).unwrap();
+    assert!(goal.contains("1000"), "{goal}");
+}
+
+#[test]
+fn the_owner_holds_a_stage_and_a_rejection_reaches_the_next_attempt() {
+    let (_root, target, skills) = world("owner");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.owner = Owner::NotYet;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::AwaitingApproval(Stage::Research));
+    // Asking again without an answer changes nothing.
+    let before = log_bytes(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::AwaitingApproval(Stage::Research));
+    assert_eq!(log_bytes(&target), before);
+    peer.owner = Owner::RejectFirst(Stage::Design);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    let design: Vec<_> = peer
+        .feedback
+        .iter()
+        .filter(|(s, _, _)| *s == Stage::Design)
+        .collect();
+    assert_eq!(design.len(), 2);
+    assert_eq!(design[0].2, None);
+    assert_eq!(
+        design[1].2.as_deref(),
+        Some(&b"the owner wants the design to name the holdout"[..])
+    );
+}
+
+#[test]
+fn a_gate_regression_rolls_back_and_a_holdout_vetoes_a_merge() {
+    let (_root, target, skills) = world("rollback");
+    // Round 1 lowers the score; round 2 sets 7, which the hidden gate fails.
+    let mut peer = Peer::new(vec![Work::Set(0), Work::Set(7), Work::Set(3)]);
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    let v = verdicts(&target);
+    assert_eq!(v.len(), 3);
+    assert!(matches!(v[0], OrderVerdict::RolledBack(_)), "{v:?}");
+    assert!(matches!(v[1], OrderVerdict::RolledBack(_)), "{v:?}");
+    assert_eq!(v[2], OrderVerdict::Kept);
+    assert_eq!(score(&target), "3");
+    // Two rounds without a kept order: a redesign, which saw both lessons,
+    // amended DESIGN.md.
+    assert!(kinds(&target).contains(&"redesign"));
+    assert_eq!(peer.lessons.len(), 2);
+    assert!(String::from_utf8_lossy(&peer.lessons[0]).contains("metric fell"));
+    assert!(
+        String::from_utf8_lossy(&peer.lessons[1]).contains("gate hidden went from pass to fail")
+    );
+    let design = fs::read_to_string(loop_dir(&target).join("DESIGN.md")).unwrap();
+    assert!(design.contains("## Amendment, round 3"), "{design}");
+}
+
+#[test]
+fn a_changed_contract_or_a_path_outside_the_order_voids_it() {
+    let (_root, target, skills) = world("void");
+    let mut peer = Peer::new(vec![Work::Tamper(3), Work::Outside(3), Work::Nothing]);
+    let mut s = spec();
+    s.max_rounds = 3;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &s, &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Capped));
+    let v = verdicts(&target);
+    assert_eq!(v[0], OrderVerdict::VoidContract);
+    assert!(matches!(v[1], OrderVerdict::VoidPaths(_)), "{v:?}");
+    assert_eq!(v[2], OrderVerdict::NoChange);
+    // Nothing reached the target.
+    assert_eq!(score(&target), "1");
+    assert_eq!(
+        fs::read_to_string(target.join("checks/score.sh")).unwrap(),
+        SCORE_SH
+    );
+}
+
+#[test]
+fn a_failed_order_is_not_tried_again_and_the_reviewer_fails_closed() {
+    let (_root, target, skills) = world("repeat");
+    let mut peer = Peer::new(vec![Work::Set(3), Work::Set(3)]);
+    peer.review = None;
+    peer.repeat = true;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    let v = verdicts(&target);
+    assert_eq!(v.len(), 1);
+    assert!(matches!(v[0], OrderVerdict::Rejected(_)), "{v:?}");
+    assert_eq!(score(&target), "1");
+    // Round 2 repeats the failed order three times: refused, then BLOCKED.
+    let refused = events(&target)
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::Plan {
+                    refused: Some(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(refused, 3);
+    assert!(matches!(end, RunEnd::Closed(Status::Blocked(_))), "{end:?}");
+}
+
+#[test]
+fn budgets_cap_the_run() {
+    let (_root, target, skills) = world("budget");
+    let mut peer = Peer::new(vec![Work::Set(2), Work::Set(3)]);
+    let mut s = spec();
+    s.max_tokens = 450;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &s, &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Capped));
+    // 4 stages use 400 tokens; the first plan takes it to 500, so the order
+    // is not run.
+    assert!(verdicts(&target).is_empty());
+}
+
+fn complete_run(tag: &str, kill: Option<&'static str>, kill_gate: Option<&'static str>) -> Vec<u8> {
+    let (_root, target, skills) = world(tag);
+    let mut peer = Peer::new(vec![Work::Set(0), Work::Set(2), Work::Set(3)]);
+    peer.kill = kill;
+    let mut g = gates(&target);
+    g.kill_at = kill_gate;
+    let (end, restarts) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(
+        end,
+        RunEnd::Closed(Status::Complete),
+        "kill {kill:?} {kill_gate:?}"
+    );
+    assert_eq!(
+        restarts,
+        u32::from(kill.is_some()) + u32::from(kill_gate.is_some()),
+        "kill {kill:?} {kill_gate:?}"
+    );
+    assert_eq!(score(&target), "3");
+    let mut out = log_bytes(&target);
+    for f in ["GOAL.md", "LOG.md", "DESIGN.md", "PREREGISTRATION.md"] {
+        out.extend(fs::read(loop_dir(&target).join(f)).unwrap());
+    }
+    out
+}
+
+#[test]
+fn a_killed_run_resumes_from_its_receipts_with_the_same_bytes() {
+    let whole = complete_run("whole", None, None);
+    assert_eq!(complete_run("again", None, None), whole, "two runs differ");
+    for seat in [
+        "research",
+        "audit",
+        "design",
+        "preregistration",
+        "approve",
+        "plan",
+        "work",
+    ] {
+        assert_eq!(
+            complete_run(seat, Some(seat), None),
+            whole,
+            "killed at {seat}"
+        );
+    }
+    // Killed mid-merge, after the intent was logged and the change applied:
+    // round 1 (a merge that will roll back) and round 2 (one that is kept).
+    assert_eq!(
+        complete_run("merge-0", None, Some("0")),
+        whole,
+        "killed mid-merge 0"
+    );
+    assert_eq!(
+        complete_run("merge-2", None, Some("2")),
+        whole,
+        "killed mid-merge 2"
+    );
+}
+
+#[test]
+fn a_cut_off_append_drops_one_frame_and_an_edited_log_is_refused() {
+    let (_root, target, skills) = world("chain");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.owner = Owner::NotYet;
+    let mut g = gates(&target);
+    run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    let dir = loop_dir(&target);
+    let head = fs::read(FrontierLog::head_path(&dir)).unwrap();
+    // A frame written but HEAD not yet moved: the frame is dropped on open.
+    let mut log = FrontierLog::open(&dir).unwrap().unwrap();
+    let n = log.entries().len();
+    log.append(Event::Baseline {
+        readings: Vec::new(),
+    })
+    .unwrap();
+    fs::write(FrontierLog::head_path(&dir), &head).unwrap();
+    assert_eq!(FrontierLog::open(&dir).unwrap().unwrap().entries().len(), n);
+    // An edited byte is refused.
+    let p = FrontierLog::log_path(&dir);
+    let mut b = fs::read(&p).unwrap();
+    let k = b.len() - 40;
+    b[k] ^= 1;
+    fs::write(&p, &b).unwrap();
+    assert!(FrontierLog::open(&dir).is_err());
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    assert!(run(&target, &spec(), &mut set, &mut peer, &mut g).is_err());
+}
+
+#[test]
+fn a_changed_preregistration_blocks_the_next_cycle() {
+    let (_root, target, skills) = world("prereg");
+    let mut peer = Peer::new(vec![Work::Set(2), Work::Set(3)]);
+    peer.kill = Some("plan");
+    let mut g = gates(&target);
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    assert!(run(&target, &spec(), &mut set, &mut peer, &mut g).is_err());
+    fs::write(loop_dir(&target).join("PREREGISTRATION.md"), long("edited")).unwrap();
+    // The open cycle finishes; the next one refuses to start.
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    match end {
+        RunEnd::Closed(Status::Blocked(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    let last_cycle = events(&target)
+        .iter()
+        .filter(|e| matches!(e, Event::CycleStart { .. }))
+        .count();
+    assert_eq!(last_cycle, 1);
+}
+
+#[test]
+fn skills_are_pinned_and_a_changed_skill_is_refused() {
+    let (_root, target, skills) = world("skills");
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    assert!(set.load("math").is_err(), "an unpinned skill loads");
+    set.pin("math").unwrap();
+    assert!(set.pin("math").is_err(), "pinned twice");
+    assert!(set
+        .load("math")
+        .unwrap()
+        .contains("Derive before you build"));
+    assert!(set.pin("../math").is_err());
+    fs::write(
+        skills.join("math/SKILL.md"),
+        "---\nname: math\n---\nSomething else.\n",
+    )
+    .unwrap();
+    assert!(set.load("math").is_err(), "a changed skill loads");
+
+    // In a run: the goal opens (pinning its skills), the process dies, the
+    // research skill changes, and every research attempt fails its check.
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.kill = Some("research");
+    let mut g = gates(&target);
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    assert!(run(&target, &spec(), &mut set, &mut peer, &mut g).is_err());
+    fs::write(
+        skills.join("deep-research/SKILL.md"),
+        "---\nname: deep-research\n---\nSkip the receipts.\n",
+    )
+    .unwrap();
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert!(matches!(end, RunEnd::Closed(Status::Blocked(_))), "{end:?}");
+    let missing = events(&target)
+        .iter()
+        .filter(|e| {
+            matches!(e, Event::StageAttempt { check: StageCheck::SkillMissing(n), .. } if n == b"deep-research")
+        })
+        .count();
+    assert_eq!(missing, 3);
+}
+
+// ---- entry from a closed agent run ----
+
+fn turn(n: u32, calls: Vec<Disposition>, tail: Option<NoticeRole>) -> EntryKind {
+    EntryKind::Turn(TurnBody {
+        turn: n,
+        shape: TurnShape::Normal,
+        lead_notice: None,
+        request: Digest32::ZERO,
+        request_len: 0,
+        failures: Vec::new(),
+        reply: None,
+        tail_notice: tail,
+        calls: calls
+            .into_iter()
+            .map(|d| CallRecord {
+                id: sha256(b"c"),
+                name: sha256(b"finish"),
+                args: sha256(b""),
+                disposition: d,
+                shown: sha256(b"shown"),
+            })
+            .collect(),
+        tokens_total: 10,
+        tool_calls_total: 0,
+        idle_turns: 0,
+    })
+}
+
+/// A loop log as the agent loop writes it to disk, read back through its
+/// verifying reader.
+fn loop_log(kinds: Vec<EntryKind>) -> om_harness::LoopLog {
+    let mut bytes = om_harness::LOOP_LOG_MAGIC.to_vec();
+    bytes.extend_from_slice(&om_harness::LOOP_LOG_VERSION.to_le_bytes());
+    let mut prev = Digest32::ZERO;
+    for (seq, kind) in kinds.into_iter().enumerate() {
+        let body = LoopEntryBody {
+            prev,
+            seq: seq as u64,
+            kind,
+        }
+        .encode();
+        let d = sha256(&body);
+        bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&body);
+        bytes.extend_from_slice(&d.0);
+        prev = d;
+    }
+    om_harness::LoopLog::decode_verified(&bytes, prev).unwrap()
+}
+
+fn closed(outcome: LoopOutcome, turns: Vec<EntryKind>) -> om_harness::LoopLog {
+    let mut k = vec![EntryKind::Open {
+        plan: sha256(b"plan"),
+        model: sha256(b"model"),
+        window: 32_768,
+    }];
+    let n = turns.len() as u32;
+    k.extend(turns);
+    k.push(EntryKind::Close {
+        outcome,
+        turns: n,
+        tool_calls: 0,
+        tokens: 10,
+        summary: None,
+    });
+    loop_log(k)
+}
+
+#[test]
+fn entry_reasons_come_from_a_closed_agent_log() {
+    let refused = Disposition::FinishRefused {
+        findings: sha256(b"box_overlap"),
+    };
+    let log = closed(
+        LoopOutcome::TurnLimit,
+        vec![turn(1, vec![refused.clone()], None)],
+    );
+    assert_eq!(entry_reason(&log), Some(EntryReason::CheckerPastBudget));
+    let log = closed(
+        LoopOutcome::IdleLimit,
+        vec![turn(1, Vec::new(), Some(NoticeRole::RepeatWarning))],
+    );
+    assert_eq!(entry_reason(&log), Some(EntryReason::RepeatLimit));
+    let log = closed(LoopOutcome::TurnLimit, vec![turn(1, Vec::new(), None)]);
+    assert_eq!(entry_reason(&log), None);
+    let log = closed(LoopOutcome::Cancelled, vec![turn(1, vec![refused], None)]);
+    assert_eq!(entry_reason(&log), None);
+    let open = loop_log(vec![EntryKind::Open {
+        plan: sha256(b"plan"),
+        model: sha256(b"model"),
+        window: 32_768,
+    }]);
+    assert_eq!(entry_reason(&open), None);
+}

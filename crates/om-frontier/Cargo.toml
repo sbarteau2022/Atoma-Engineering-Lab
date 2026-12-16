@@ -1,0 +1,15 @@
+[package]
+name = "om-frontier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Skills pinned by digest and the frontier loop (packet PH-3, ONE_MIND.md §8.4.8): research, audit, design and preregistration stages under owner approval, then brigade cycles of isolated orders under preregistered gates, all as a chained receipt log."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-harness = { path = "../om-harness" }
+sha2 = "0.10.9"
