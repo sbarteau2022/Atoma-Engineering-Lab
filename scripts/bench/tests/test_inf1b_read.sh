@@ -58,12 +58,19 @@ want "known figures" base "300 of 300 cell-rounds stand" \
     "8bit 4000 bytes x1 after against before, ttft ms: 2.000 [2.000, 2.000] WIN; by round 2.000 2.000 2.000 2.000 2.000" \
     "8bit 4000 bytes x1 after against before, decode tok/s: 2.000 [2.000, 2.000] WIN" \
     "8bit 4000 bytes x1 after against nooverlap, decode tok/s: 1.250 [1.250, 1.250] WIN" \
+    "8bit 4000 bytes x1 nooverlap against before, decode tok/s: 1.600 [1.600, 1.600] WIN" \
     "8bit 4000 bytes x1 after against mlxlm, decode tok/s: 0.500 [0.500, 0.500] LOSS" \
     "8bit 4000 bytes x1 after against omlx, decode tok/s: 1.000 [1.000, 1.000] PARITY" \
     "after against before: 140 of 140 replies equal" "nooverlap against before: 140 of 140 replies equal" \
     "r0 8bit after: overlap on, early steps 7 enqueued, 6 used, 1 dropped; 3 shared passes, 8 rows" \
     "r4 4bit nooverlap: overlap off, early steps 0 enqueued"
-count "verdicts published" ' (WIN|LOSS|PARITY); by round ' 144
+count "verdicts published" ' (WIN|LOSS|PARITY)(, in the band)?; by round ' 180
+want "the count" base "verdicts counted: 180 of 180" "after against nooverlap: 24 WIN" "after against omlx: 36 PARITY in the band"
+for e in '0.966 [0.966, 0.966] LOSS, in the band|0.966' '0.964 [0.964, 0.964] LOSS; by round|0.964' \
+    '1.034 [1.034, 1.034] WIN, in the band|1.034' '1.036 [1.036, 1.036] WIN; by round|1.036'; do
+    make band "if arm == 'omlx': d['chunk_ns'] = [round(t * ${e#*|}) for t in d['chunk_ns']]"
+    want "the band" band "8bit 4000 bytes x1 after against omlx, decode tok/s: ${e%|*}"
+done
 make text 'if here and arm == "after": d["text"] = "sane"'
 want "a reply that differs is a defect and voids nothing" text "300 of 300 cell-rounds stand" \
     "DEFECT 4bit 4000 bytes x2 round 2 stream 1: after and before part after 2 characters" \

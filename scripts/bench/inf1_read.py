@@ -20,12 +20,14 @@ import sys
 BLOCKS = {
     "m1": (("ours", "mlxlm", "omlx"), (("ours", "mlxlm"), ("ours", "omlx")), 20261215, ()),
     "m1b": (("before", "after", "nooverlap", "mlxlm", "omlx"),
-            (("after", "before"), ("after", "nooverlap"), ("after", "mlxlm"), ("after", "omlx")), 20261216,
+            (("after", "before"), ("after", "nooverlap"), ("nooverlap", "before"), ("after", "mlxlm"), ("after", "omlx")),
+            20261216,
             (("after", "before"), ("nooverlap", "before"))),
 }
 CELLS = [(q, size, n) for q in ("8bit", "4bit") for size in (4000, 16000) for n in (1, 2, 4)]
 METRICS = ("ttft ms", "decode tok/s", "aggregate tok/s")
 NEW, ROUNDS, RESAMPLES = 256, 5, 10000
+BAND = (0.965, 1.035)  # PR-INF-1-M1b: a median ratio in here is reported and decides no packet
 
 
 def stop(why):
@@ -225,6 +227,7 @@ def main(out, block="m1"):
                 *cell, arm, len(have), "; ".join(parts), min(s for _, s in have)))
     print("== verdicts: median paired ratio, over 1 is better for %s; 95%% interval, %d resamples" % (
         "us" if block == "m1" else "the first arm named", RESAMPLES))
+    tally = {}
     for ours, other in judged:
         for cell in CELLS:
             both = [r for r in range(rounds) if (ours, r, cell) in made and (other, r, cell) in made]
@@ -236,9 +239,19 @@ def main(out, block="m1"):
                 pairs = [(made[ours, r, cell][0][m], made[other, r, cell][0][m]) for r in both]
                 ratios = [b / a if m == 0 else a / b for a, b in pairs]  # for a time, less is better
                 low, high = interval(ratios, seed)
-                each = "" if block == "m1" else "; by round " + " ".join("%.3f" % x for x in ratios)
+                middle, each = statistics.median(ratios), ""
+                if block == "m1b":
+                    inside = BAND[0] <= middle <= BAND[1]
+                    each = "%s; by round %s" % (", in the band" if inside else "", " ".join("%.3f" % x for x in ratios))
+                    key = (ours, other, verdict(low, high) + (" in the band" if inside else ""))
+                    tally[key] = tally.get(key, 0) + 1
                 print("%s %d bytes x%d %s against %s, %s: %.3f [%.3f, %.3f] %s%s" % (
-                    *cell, ours, other, name, statistics.median(ratios), low, high, verdict(low, high), each))
+                    *cell, ours, other, name, middle, low, high, verdict(low, high), each))
+    if block == "m1b":
+        print("== verdicts counted: %d of %d; one in the band decides no packet" % (
+            sum(tally.values()), len(judged) * len(CELLS) * len(METRICS)))
+        for (ours, other, what), n in sorted(tally.items()):
+            print("%s against %s: %d %s" % (ours, other, n, what))
 
 
 if __name__ == "__main__":

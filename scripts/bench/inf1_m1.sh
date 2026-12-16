@@ -18,9 +18,9 @@ OUT="${1:?$USAGE}"; NEW="${2:?$USAGE}"; MODE="${3:-sitting}"
 # One line a round, as the block orders the arms.
 ORDER=("before after nooverlap mlxlm omlx"
     "after nooverlap mlxlm omlx before"
-    "nooverlap mlxlm omlx before after"
-    "mlxlm omlx before after nooverlap"
-    "omlx before after nooverlap mlxlm")
+    "nooverlap omlx before after mlxlm"
+    "mlxlm before omlx nooverlap after"
+    "omlx mlxlm after before nooverlap")
 OLD=86da9e6 S7=dc507cc
 case $MODE in
     sitting) DRY=() ;;
@@ -29,7 +29,8 @@ case $MODE in
     *) echo "refused: mode $MODE" >&2; exit 2 ;;
 esac
 OLD=$(git rev-parse --verify "$OLD^{commit}"); NEW=$(git rev-parse --verify "$NEW^{commit}")
-git merge-base --is-ancestor "$S7" "$NEW" || { echo "refused: $NEW does not hold S-7a, S-7b and S-7c ($S7)" >&2; exit 2; }
+git merge-base --is-ancestor "$S7" "$NEW" && git diff --quiet "$S7" "$NEW" -- crates native Cargo.lock \
+    || { echo "refused: A1 is $S7 or a later commit with its crates/, native/ and Cargo.lock, and $NEW is not" >&2; exit 2; }
 [ ! -e "$OUT" ] || { echo "refused: $OUT exists" >&2; exit 2; }
 [ -z "$(git status --porcelain)" ] || { echo "refused: the tree has changes, so no commit names this run" >&2; exit 2; }
 if [ "$MODE" = sitting ]; then
