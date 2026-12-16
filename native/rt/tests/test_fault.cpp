@@ -284,7 +284,7 @@ RT_TEST(pin_and_unpin_forget_their_counts_when_the_refusal_text_runs_out_of_memo
 }
 
 // Packet SV-7, ONE_MIND.md §8.4.9. The hook is rt_testing_corrupt_byte. The
-// next deterministic read names the page, its generation and both digests.
+// next deterministic read names the page, its generation and the block.
 RT_TEST(corrupt_page_byte_is_refused_by_the_next_deterministic_read) {
     using namespace rt_drive;
     const Model model = model_set()[1];
@@ -314,11 +314,10 @@ RT_TEST(corrupt_page_byte_is_refused_by_the_next_deterministic_read) {
     d.run(b, collect);
     CHECK(detail.failure.status == RT_INTERNAL);
     const std::string m = detail.failure.message;
-    CHECK(m.find("page content digest mismatch") != std::string::npos);
+    CHECK(m.find("page content tag mismatch") != std::string::npos);
     CHECK(m.find("index=" + std::to_string(page.index)) != std::string::npos);
     CHECK(m.find("generation=" + std::to_string(page.generation)) != std::string::npos);
-    CHECK(m.find("recorded=") != std::string::npos);
-    CHECK(m.find("read=") != std::string::npos);
+    CHECK(m.find("block=0") != std::string::npos);
     // digest_check_ns is the field a deterministic step reports (SV-7).
     CHECK(detail.digest_check_ns <= detail.exec_end_ns - detail.start_ns);
 }

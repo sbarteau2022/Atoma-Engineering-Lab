@@ -14,12 +14,13 @@
 // again so every outstanding ref becomes stale. A slot whose generation would
 // wrap to 0 is retired permanently (never reused).
 #pragma once
+#include "rt_content_tag.h"
 #include "rt_internal.h"
 
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
-#include <array>
+#include <memory>
 #include <vector>
 
 namespace rt {
@@ -71,6 +72,8 @@ public:
     // step made M1 decode 11 times slower, so it is an audit switch, not the
     // price of a deterministic step.
     void set_content_check(bool on);
+    // The key the tags are made with (packet SV-7b). Set before checking is turned on.
+    void set_content_key(std::shared_ptr<const ContentKey> key);
     bool content_check() const { return content_check_; }
 #ifdef RT_TESTING
     // Digests computed since the pool was made. Test-only.
@@ -111,7 +114,9 @@ public:
     void debug_lose_pins(uint32_t index);
     // Packet SV-7, ONE_MIND.md §8.4.9. Flip one byte of an allocated page and
     // leave the digest recorded at the write unchanged.
-    void debug_corrupt_byte(uint32_t index);
+    void debug_corrupt_byte(uint32_t index, uint64_t offset = 0);
+    uint64_t debug_tag_write(uint32_t index) const { return slots_.at(index).tag_write; }
+    void debug_set_tag_write(uint32_t index, uint64_t write) { slots_.at(index).tag_write = write; }
 #endif
 
 private:
@@ -128,7 +133,8 @@ private:
         // the digest is refreshed by commit_open_digests, not on the read.
         bool write_open = false;
         bool digest_recorded = false;
-        std::array<uint8_t, 32> content_digest{};
+        uint64_t tag_write = 0;  // number of the last tagged write; never falls, so no nonce repeats (SV-7b)
+        ContentTag content_tag{};
 #ifndef RT_HAVE_MLX_EXECUTOR
         std::vector<float> data;
 #endif
@@ -152,6 +158,7 @@ private:
     uint64_t page_floats_;
     bool use_bf16_ = false;
     bool content_check_ = false;
+    std::shared_ptr<const ContentKey> content_key_;
     uint64_t digests_computed_ = 0;
     std::vector<Slot> slots_;
     std::vector<HostSlot> host_;

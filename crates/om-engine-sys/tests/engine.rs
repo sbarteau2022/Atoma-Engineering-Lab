@@ -294,3 +294,19 @@ fn run_detailed_keeps_every_status_and_run_is_built_on_it() {
     let m = e.run(&plan).unwrap_err().to_string();
     assert!(m.contains("status=2 (STALE_REF)"), "{m}");
 }
+
+/// Packet SV-7b: the switch goes through the wrapper, changes nothing the step
+/// returns, and is fixed once a step has been submitted.
+#[test]
+fn the_content_check_changes_no_output_and_is_fixed_at_the_first_step() {
+    let mut off = engine(true);
+    let mut on = engine(true);
+    on.set_content_check(true).unwrap();
+    let (plan_off, _) = prefill(&mut off, Sample::Greedy);
+    let (plan_on, _) = prefill(&mut on, Sample::Greedy);
+    let (a, b) = (off.run(&plan_off).unwrap(), on.run(&plan_on).unwrap());
+    assert_eq!(a.seqs[0].tokens, b.seqs[0].tokens);
+    assert_eq!(a.receipt_sha256, b.receipt_sha256);
+    let m = on.set_content_check(false).unwrap_err().to_string();
+    assert!(m.contains("BUSY"), "{m}");
+}

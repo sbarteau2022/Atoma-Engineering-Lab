@@ -668,6 +668,11 @@ mod sys {
             ticket: *mut u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_content_check(
+            engine: *mut RtEngine,
+            on: u32,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_collect_detail(
             engine: *mut RtEngine,
             ticket: u64,
@@ -858,6 +863,12 @@ mod sys {
         // built). `rt_submit` copies the plan, so nothing is kept after it
         // returns. `ticket` and `err` are exclusive references.
         unsafe { rt_submit(h.0.as_ptr(), &plan, ticket, err) }
+    }
+
+    pub fn set_content_check(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live and exclusively borrowed, and `err` is an
+        // exclusive reference.
+        unsafe { rt_engine_set_content_check(h.0.as_ptr(), u32::from(on), err) }
     }
 
     /// Collects a ticket into `buf`. The `rt_step_result` pointers are set
@@ -1063,6 +1074,18 @@ impl Engine {
             _model: raw,
             caps,
         })
+    }
+
+    /// Turns the content check of pages and recurrent snapshots on or off
+    /// (`rt_engine_set_content_check`, packet SV-7b). The engine refuses with
+    /// `BUSY` once a step has been submitted.
+    pub fn set_content_check(&mut self, on: bool) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_content_check(&mut self.handle, on, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_content_check", status, &err));
+        }
+        Ok(())
     }
 
     pub fn caps(&self) -> Caps {

@@ -1,0 +1,17 @@
+Output of the run of 2026-12-16T00:47:43Z on the M1 (gate.txt). The commands were typed in one shell; run.sh holds the
+same commands, with the hashes of the two dumps added. Dumps (33 MB each) are not in git:
+eb9c5324131ee68ca472be6860c9480e2804b0bc002cc8ddd11774ecd596ded8  p64
+2b31454fed34bf6f0dd919c5b951b19f0fceb088bfac0b28730bcc1daf4a34d6  p65
+
+pages 17 page_bytes 786432 snapshot_bytes 20201472
+pages 18 page_bytes 786432 snapshot_bytes 20201472
+state blocks of 4096 changed after one token: 4932 of 4932
+state blocks of 65536 changed after one token: 309 of 309
+2026-12-16T00:47:43Z PASSED load=2.94 gpu=0
+sha256 repo software, 1 thread      91.90 ms  0.2 GB/s
+crc32c, 1 thread                    2.37 ms  8.5 GB/s
+crc32c, 4 blocks                    0.73 ms  27.7 GB/s
+sha256 cpu instructions, 1 thread  8.23 ms  2.5 GB/s
+sha256 cpu instructions, 4 blocks  2.26 ms  9.0 GB/s
+aes-gcm tag only (GMAC), 1 thread  1.56 ms  13.0 GB/s
+aes-gcm tag only (GMAC), 4 blocks  0.47 ms  42.5 GB/s

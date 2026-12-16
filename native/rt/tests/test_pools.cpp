@@ -5,9 +5,13 @@
 // Generation wrap-to-retire is exercised at the end of this file through the
 // RT_TESTING-only debug_set_generation hooks (run_tests.sh defines RT_TESTING).
 #include "../rt_page_pool.h"
-#include "../rt_sha256.h"
+#include "../rt_content_tag.h"
 #include "../rt_snapshot_store.h"
 #include "rt_test.h"
+
+#include <set>
+#include <string>
+#include <vector>
 
 using namespace rt;
 
@@ -512,80 +516,162 @@ RT_TEST(debug_hook_rejects_live_slots) {
     CHECK_FAILS(pool.debug_set_host_generation(0, 5), RT_INVALID_ARGUMENT);
 }
 
-// Packet SV-7, ONE_MIND.md §8.4.9. One corrupted byte, digest left as the write
-// recorded it. The next checked read names the slot, the generation and both
-// digests, in hex.
-RT_TEST(corrupt_page_byte_is_refused_on_the_next_checked_read) {
-    rt::PagePool pool(2, 0, 4);
-    pool.set_content_check(true);
-    auto a = pool.alloc(1);
-    float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
-    pool.write_floats(a[0], in, 4);
-    rt::digest_check_enabled() = false;
-    float out[4] = {};
-    pool.read_floats(a[0], out, 4);
-    CHECK(out[0] == 1.0f && out[3] == 4.0f);
-    pool.debug_corrupt_byte(a[0].index);
-    pool.read_floats(a[0], out, 4);
-    CHECK(out[0] != 1.0f);
-    rt::digest_check_enabled() = true;
-    rt::digest_check_ns() = 0;
-    bool threw = false;
-    try {
-        pool.read_floats(a[0], out, 4);
-    } catch (const rt::Failure& e) {
-        threw = true;
-        CHECK(e.status == RT_INTERNAL);
-        const std::string m = e.what();
-        CHECK(m.find("page content digest mismatch") != std::string::npos);
-        CHECK(m.find("index=" + std::to_string(a[0].index)) != std::string::npos);
-        CHECK(m.find("generation=" + std::to_string(a[0].generation)) != std::string::npos);
-        CHECK(m.find("recorded=") != std::string::npos);
-        CHECK(m.find("read=") != std::string::npos);
-        const auto rec = m.find("recorded=");
-        const auto rd = m.find("read=");
-        CHECK(rec != std::string::npos && rd != std::string::npos && rd > rec);
-        CHECK(m.compare(rec + 9, 64, std::string(64, '0')) != 0);
-        auto hex64 = [](const std::string& s, size_t at) {
-            if (at + 64 > s.size()) return false;
-            for (size_t i = 0; i < 64; ++i) {
-                const char c = s[at + i];
-                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-            }
-            return true;
-        };
-        CHECK(hex64(m, rec + 9));
-        CHECK(hex64(m, rd + 5));
-        CHECK(m.compare(rec + 9, 64, m, rd + 5, 64) != 0);
-    }
-    CHECK(threw);
-    CHECK(rt::digest_check_ns() > 0);
-    rt::digest_check_enabled() = false;
-    rt::digest_check_ns() = 0;
+std::shared_ptr<const rt::ContentKey> test_key() {
+    std::array<uint8_t, 32> k{};
+    for (size_t i = 0; i < k.size(); ++i) k[i] = uint8_t(i);
+    return std::make_shared<const rt::ContentKey>(k);
 }
 
-RT_TEST(corrupt_snapshot_byte_is_refused_on_the_next_checked_read) {
-    rt::SnapshotStore store(1, 4);
-    store.set_content_check(true);
-    auto s = store.alloc(1);
-    float in[4] = {9.0f, 8.0f, 7.0f, 6.0f};
-    store.write_floats(s[0], in, 4);
-    store.debug_corrupt_byte(s[0].index);
+// The refusal of `read`, which must come; with checking on for this thread only while it runs.
+template <typename Fn>
+std::string refusal_of(const Fn& read) {
+    std::string text;
     rt::digest_check_enabled() = true;
-    bool threw = false;
+    rt::digest_check_ns() = 0;
     try {
-        float out[4];
-        store.read_floats(s[0], out, 4);
+        read();
     } catch (const rt::Failure& e) {
-        threw = true;
-        const std::string m = e.what();
-        CHECK(m.find("snapshot content digest mismatch") != std::string::npos);
-        CHECK(m.find("index=" + std::to_string(s[0].index)) != std::string::npos);
-        CHECK(m.find("generation=" + std::to_string(s[0].generation)) != std::string::npos);
-        CHECK(m.find("recorded=") != std::string::npos && m.find("read=") != std::string::npos);
+        CHECK(e.status == RT_INTERNAL);
+        text = e.what();
     }
-    CHECK(threw);
     rt::digest_check_enabled() = false;
+    CHECK(!text.empty());
+    CHECK(rt::digest_check_ns() > 0);
+    rt::digest_check_ns() = 0;
+    return text;
+}
+
+// No run of 16 hex digits: a refusal may not carry a tag (two tags under one nonce give away the hash key).
+bool holds_no_tag(const std::string& s) {
+    size_t run = 0;
+    for (const char c : s) {
+        run = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ? run + 1 : 0;
+        if (run == 16) return false;
+    }
+    return true;
+}
+
+// Packet SV-7b, ONE_MIND.md §8.4.9. One byte is flipped in each of the four blocks of a page and of a snapshot,
+// the tag left as the write recorded it. The next checked read names the kind, the slot, its generation and the
+// one block, and an unchecked read does not refuse. The second snapshot is past the size at which the blocks are
+// tagged on other threads.
+template <typename Pool, typename Ref>
+void flip_each_block(Pool& pool, Ref ref, const char* kind, uint64_t floats) {
+    std::vector<float> in(floats), out(floats);
+    for (uint64_t i = 0; i < floats; ++i) in[i] = float(i % 4096) * 0.5f;
+    const uint64_t bytes = floats * 4;
+    for (uint64_t b = 0; b < 4; ++b) {
+        for (const uint64_t offset : {bytes / 4 * b, bytes / 4 * (b + 1) - 1}) {
+            pool.write_floats(ref, in.data(), floats);
+            rt::digest_check_enabled() = true;
+            pool.read_floats(ref, out.data(), floats);
+            rt::digest_check_enabled() = false;
+            CHECK(out == in);
+            pool.debug_corrupt_byte(ref.index, offset);
+            pool.read_floats(ref, out.data(), floats);
+            const std::string m = refusal_of([&] { pool.read_floats(ref, out.data(), floats); });
+            CHECK(m.find(std::string(kind) + " content tag mismatch: the stored and the recomputed tag differ") == 0);
+            CHECK(m.find("index=" + std::to_string(ref.index) + ",") != std::string::npos);
+            CHECK(m.find("generation=" + std::to_string(ref.generation) + ",") != std::string::npos);
+            CHECK(m.find("block=" + std::to_string(b) + ",") != std::string::npos);
+            CHECK(holds_no_tag(m));
+        }
+    }
+}
+
+RT_TEST(a_flipped_byte_in_any_block_of_a_page_is_refused_by_name) {
+    rt::PagePool pool(2, 0, 64);
+    pool.set_content_key(test_key());
+    pool.set_content_check(true);
+    flip_each_block(pool, pool.alloc(2)[1], "page", 64);
+}
+
+RT_TEST(a_flipped_byte_in_any_block_of_a_snapshot_is_refused_by_name) {
+    for (const uint64_t floats : {uint64_t(64), uint64_t(1) << 20}) {
+        rt::SnapshotStore store(2, floats);
+        store.set_content_key(test_key());
+        store.set_content_check(true);
+        flip_each_block(store, store.alloc(2)[1], "snapshot", floats);
+    }
+}
+
+// Packet SV-7b. Every tag of every block is made under its own nonce, across writes, frees, new allocations,
+// copies and the switch going off and on. Read from the slots after each of 10,000 writes.
+RT_TEST(no_nonce_repeats_across_ten_thousand_writes) {
+    const auto key = test_key();
+    rt::PagePool pool(3, 1, 4);
+    rt::SnapshotStore store(2, 4);
+    pool.set_content_key(key);
+    store.set_content_key(key);
+    pool.set_content_check(true);
+    store.set_content_check(true);
+    auto pages = pool.alloc(2);
+    auto snaps = store.alloc(2);
+    std::set<rt::GmacNonce> seen;
+    std::vector<uint64_t> last_page(3), last_snap(2);
+    const auto collect = [&] {
+        const auto take = [&](rt::ContentKind kind, uint32_t index, uint64_t now, uint64_t& last) {
+            CHECK(now >= last);
+            for (; last < now; ++last)
+                for (uint32_t b = 0; b < rt::kContentBlocks; ++b)
+                    CHECK(seen.insert(rt::content_nonce(kind, b, index, last + 1)).second);
+        };
+        for (uint32_t i = 0; i < 3; ++i) take(rt::ContentKind::kPage, i, pool.debug_tag_write(i), last_page[i]);
+        for (uint32_t i = 0; i < 2; ++i) take(rt::ContentKind::kSnapshot, i, store.debug_tag_write(i), last_snap[i]);
+    };
+    float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    for (uint32_t w = 0; w < 10000; ++w) {
+        in[0] = float(w);
+        if (w % 2 == 0) pool.write_floats(pages[w / 2 % 2], in, 4);
+        else store.write_floats(snaps[w / 2 % 2], in, 4);
+        if (w % 97 == 0) {
+            pool.free(pages.data(), 1);
+            pages[0] = pool.alloc(1)[0];
+            store.free(snaps.data(), 1);
+            snaps[0] = store.alloc(1)[0];
+        }
+        if (w % 1009 == 0) {
+            pool.set_content_check(false);
+            pool.set_content_check(true);
+            store.set_content_check(false);
+            store.set_content_check(true);
+        }
+        collect();
+    }
+    const uint64_t tags = pool.debug_digests_computed() + store.debug_digests_computed();
+    CHECK(tags > 10000);
+    CHECK(seen.size() == tags * rt::kContentBlocks);
+}
+
+// The write number does not wrap: the slot's last one is used, and the next write is refused.
+RT_TEST(a_used_up_write_number_is_refused_by_name) {
+    rt::PagePool pool(1, 0, 4);
+    pool.set_content_key(test_key());
+    pool.set_content_check(true);
+    const auto a = pool.alloc(1);
+    const float in[4] = {1.0f, 2.0f, 3.0f, 4.0f};
+    pool.debug_set_tag_write(0, rt::kMaxTagWrites - 1);
+    pool.write_floats(a[0], in, 4);
+    CHECK(pool.debug_tag_write(0) == rt::kMaxTagWrites);
+    std::string m;
+    try {
+        pool.write_floats(a[0], in, 4);
+    } catch (const rt::Failure& e) {
+        m = e.what();
+    }
+    CHECK(m.find("page content tag: the slot's write numbers are used up") == 0);
+    CHECK(m.find("index=0") != std::string::npos);
+    CHECK(pool.debug_tag_write(0) == rt::kMaxTagWrites);
+}
+
+RT_TEST(content_check_needs_a_key) {
+    rt::PagePool pool(1, 0, 4);
+    rt::SnapshotStore store(1, 4);
+    CHECK_FAILS(pool.set_content_check(true), RT_INVALID_ARGUMENT);
+    CHECK_FAILS(store.set_content_check(true), RT_INVALID_ARGUMENT);
+    pool.set_content_key(test_key());
+    pool.set_content_check(true);
+    CHECK_FAILS(pool.set_content_key(test_key()), RT_BUSY);
 }
 
 // Certifier, R15 (PR #48 audit). With content checking off, the default, no
@@ -615,6 +701,8 @@ RT_TEST(content_check_off_computes_no_digest_and_on_digests_what_is_live) {
     pool.read_floats(a[0], out, 4);
     store.read_floats(s[0], out, 4);
     CHECK(rt::digest_check_ns() == 0);
+    pool.set_content_key(test_key());
+    store.set_content_key(test_key());
     pool.set_content_check(true);
     store.set_content_check(true);
     CHECK(pool.debug_digests_computed() == 1);

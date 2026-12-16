@@ -15,7 +15,7 @@ TAG=${1:-$(uname -s | tr 'A-Z' 'a-z')-$(uname -m)}
 OUT_DIR=${OUT_DIR:-${TMPDIR:-/tmp}/rt-timeline}
 EVID="$ROOT/evidence/intake/engine-core/timeline"
 mkdir -p "$OUT_DIR" "$EVID"
-CORE=(rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp)
+CORE=(rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp)
 files=(native/rt/tests/probe_step_timeline.cpp)
 for s in "${CORE[@]}"; do files+=("native/rt/$s"); done
 "$CXX" -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Inative/rt -Inative/rt/tests "${files[@]}" -o "$OUT_DIR/probe_step_timeline"

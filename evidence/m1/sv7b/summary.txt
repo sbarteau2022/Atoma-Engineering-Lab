@@ -1,0 +1,4 @@
+round 1: main 20.978 ms, check off 20.944 ms, check on 22.284 ms a step (median of steps 16 to 63, n=48, 48 and 48), same tokens yes
+round 2: main 20.965 ms, check off 20.955 ms, check on 22.267 ms a step (median of steps 16 to 63, n=48, 48 and 48), same tokens yes
+round 3: main 20.929 ms, check off 21.310 ms, check on 23.116 ms a step (median of steps 16 to 63, n=48, 48 and 48), same tokens yes
+median of the rounds: main 20.965 ms, check off 20.955 ms (0.999 of main), check on 22.284 ms (1.063 of main)

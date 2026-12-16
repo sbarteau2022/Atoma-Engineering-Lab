@@ -167,8 +167,10 @@ fn a_missing_matched_control_is_undetermined_not_tree_like() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn ten(readings: &[(&str, &str)]) -> PathBuf {
-    let dir = scratch("ten");
+/// `name` is the test's own: the tests of this file run at the same time in one
+/// process, and two in one folder delete and overwrite each other's files.
+fn ten(name: &str, readings: &[(&str, &str)]) -> PathBuf {
+    let dir = scratch(name);
     let names: Vec<&str> = K_CODE_REPOS.iter().map(|(s, _)| *s).collect();
     for (i, name) in names.iter().enumerate() {
         if i < names.len() - readings.len() {
@@ -187,14 +189,14 @@ fn ten(readings: &[(&str, &str)]) -> PathBuf {
 
 #[test]
 fn two_thirds_at_the_boundary_opens_and_one_below_does_not() {
-    let open = ten(&[("0.1", "0.5"), ("0.1", "0.5"), ("0.5", "0.5")]);
+    let open = ten("open", &[("0.1", "0.5"), ("0.1", "0.5"), ("0.5", "0.5")]);
     let out = read(&open);
     assert!(out.contains("K-CODE open\n"), "{out}");
     assert!(out.contains("K-MIND undetermined\n"), "{out}");
     ends_with_prediction(&out);
     let _ = std::fs::remove_dir_all(&open);
 
-    let closed = ten(&[("0.1", "0.5"), ("0.5", "0.5"), ("0.5", "0.5")]);
+    let closed = ten("closed", &[("0.1", "0.5"), ("0.5", "0.5"), ("0.5", "0.5")]);
     let out = read(&closed);
     assert!(out.contains("K-CODE closed\n"), "{out}");
     assert!(!out.contains("K-CODE open"), "{out}");
@@ -204,7 +206,10 @@ fn two_thirds_at_the_boundary_opens_and_one_below_does_not() {
 
 #[test]
 fn one_flatter_graph_closes_k_code() {
-    let dir = ten(&[("0.1", "0.5"), ("0.1", "0.5"), ("0.9", "0.5")]);
+    let dir = ten(
+        "one-flatter",
+        &[("0.1", "0.5"), ("0.1", "0.5"), ("0.9", "0.5")],
+    );
     let out = read(&dir);
     assert!(out.contains("reading FLATTER"), "{out}");
     assert!(out.contains("K-CODE closed\n"), "{out}");

@@ -6,8 +6,6 @@
 // next hand-out would wrap to 0 is retired permanently.
 #include "rt_snapshot_store.h"
 
-#include "rt_sha256.h"
-
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -311,25 +309,28 @@ uint8_t* SnapshotStore::slot_bytes_mut(uint32_t index) {
 }
 
 void SnapshotStore::record_digest(Slot& slot, uint32_t index) {
-    if (!content_check_) {
-        slot.digest_recorded = false;
-        slot.write_open = false;
-        return;
-    }
-    ++digests_computed_;
-    const uint64_t n = slot_bytes_len();
-    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
-    slot.content_digest = sha256(p, static_cast<size_t>(n));
-    slot.digest_recorded = true;
+    slot.digest_recorded = false;
     slot.write_open = false;
+    if (!content_check_) return;
+    ++digests_computed_;
+    slot.tag_write = next_tag_write(slot.tag_write, ContentKind::kSnapshot, index);
+    const uint64_t n = slot_bytes_len();
+    slot.content_tag = content_tag(*content_key_, ContentKind::kSnapshot, index, slot.tag_write,
+                                   n == 0 ? nullptr : slot_bytes(index), static_cast<size_t>(n));
+    slot.digest_recorded = true;
 }
 
 void SnapshotStore::check_digest(const Slot& slot, uint32_t index, uint32_t generation) const {
     if (!content_check_) return;
     const uint64_t n = slot_bytes_len();
-    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
-    check_content_digest(slot.write_open, slot.digest_recorded, slot.content_digest, p,
-                         static_cast<size_t>(n), "snapshot", index, generation);
+    check_content_tag(*content_key_, slot.write_open, slot.digest_recorded, slot.content_tag, ContentKind::kSnapshot,
+                      index, generation, slot.tag_write, n == 0 ? nullptr : slot_bytes(index),
+                      static_cast<size_t>(n));
+}
+
+void SnapshotStore::set_content_key(std::shared_ptr<const ContentKey> key) {
+    if (content_check_) fail(RT_BUSY, "SnapshotStore::set_content_key: content checking is on under the old key");
+    content_key_ = std::move(key);
 }
 
 void SnapshotStore::refuse_immutable(const Slot& slot, rt_snapshot_ref snap) const {
@@ -370,6 +371,7 @@ void SnapshotStore::copy_forward(rt_snapshot_ref src, rt_snapshot_ref dst, uint3
 }
 
 void SnapshotStore::set_content_check(bool on) {
+    if (on && !content_key_) fail(RT_INVALID_ARGUMENT, "SnapshotStore::set_content_check: no content key was set");
     content_check_ = on;
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         Slot& s = slots_[i];
@@ -396,16 +398,20 @@ void SnapshotStore::debug_set_generation(uint32_t index, uint32_t generation) {
     slots_[index].generation = generation;
 }
 
-void SnapshotStore::debug_corrupt_byte(uint32_t index) {
+void SnapshotStore::debug_corrupt_byte(uint32_t index, uint64_t offset) {
     if (index >= slots_.size() || !slots_[index].allocated)
         fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: snapshot slot must exist and be allocated");
     const uint64_t n = slot_bytes_len();
-    if (n == 0) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: snapshot has no byte to corrupt");
-    slot_bytes_mut(index)[0] ^= 0x01u;
+    if (offset >= n) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: no such byte in the slot");
+    slot_bytes_mut(index)[offset] ^= 0x01u;
 }
 #endif
 
 #ifdef RT_HAVE_MLX_EXECUTOR
+void SnapshotStore::check_read(rt_snapshot_ref snap) const {
+    check_digest(checked(snap), snap.index, snap.generation);
+}
+
 void* SnapshotStore::host_row(uint32_t index) {
     if (index >= slots_.size()) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: snapshot index out of range");
     if (floats_ == 0) fail(RT_INVALID_ARGUMENT, "SnapshotStore::host_row: zero-sized snapshots");
@@ -415,7 +421,6 @@ void* SnapshotStore::host_row(uint32_t index) {
         fail(RT_INVALID_ARGUMENT, "host_row: device pool array is not the resident evaluated array");
     if (slots_[index].allocated) {
         refuse_immutable(slots_[index], rt_snapshot_ref{index, slots_[index].generation});
-        check_digest(slots_[index], index, slots_[index].generation);
         slots_[index].write_open = true;
     }
     if (use_bf16_) return device_pool_.data<uint16_t>() + uint64_t(index) * floats_;
