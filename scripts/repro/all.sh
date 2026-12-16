@@ -779,6 +779,22 @@ def check_row(row):
             return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), report["missing"])
         return "ok", "verdict PASS on both reads (logits absent: %d hashes not checked)" % report["missing"]
 
+    if rid == "R-035":
+        # S-6: the certified reader is run again on the committed sitting; its output must be the committed summary.
+        base = resolve("evidence/m1/inf1/sitting")
+        summary = base / "summary.txt"
+        if not (base / "raw.jsonl").is_file() or not summary.is_file():
+            return "absent", "the sitting's files are absent"
+        proc = subprocess.run([sys.executable, "-I", str(REPO / "scripts/bench/inf1_read.py"), str(base)],
+                              capture_output=True, text=True)
+        if proc.returncode != 0 or proc.stdout != summary.read_text():
+            return "fail", "summary.txt is not what inf1_read.py reads from the committed sitting"
+        verdicts = [l for l in proc.stdout.splitlines() if " against " in l]
+        if "180 of 180 cell-rounds stand" not in proc.stdout or len(verdicts) != 72:
+            return "fail", "the sitting no longer has 180 standing cell-rounds and 72 verdicts"
+        losses = sum(l.endswith(" LOSS") for l in verdicts)
+        return "ok", "summary taken again from raw.jsonl; %d of 72 verdicts LOSS" % losses
+
     if rid == "R-034":
         # R-030's re-check and verdict on the served prefill schedule, then the ids against the server's replies.
         base, setting = "evidence/m1/s2b", "paged-decode-served"

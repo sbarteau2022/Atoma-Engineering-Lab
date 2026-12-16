@@ -2,7 +2,7 @@
 
 Provenance: ours, MEASURED on the M1 (MacBookAir10,1, 8 GB), 2026-12-16, 14:53 to 16:22 UTC; record checks and reader
 until 17:01 UTC. Run by the M1 device session, which also wrote the scripts. Consumer: the certifier's audit, then
-packet S-6's ledger row. **Not audited. This file states no speed and no verdict.**
+packet S-6's ledger row. This file states no speed and no verdict; the audit and the figures are in `evidence/review/inf1-m1-sitting-R15.txt` and ledger R-035.
 
 **What ran.** `scripts/bench/inf1_m1.sh` in sitting mode at `0344473`, the certified scripts, nothing changed. Exit 0.
 30 of 30 server processes; 420 of 420 measured requests and 30 of 30 warm-ups answered; 0 refusals, 0 errors.
