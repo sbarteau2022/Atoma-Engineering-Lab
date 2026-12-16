@@ -58,6 +58,8 @@ import math
 import os
 import re
 import subprocess
+import tempfile
+import shutil
 import sys
 from pathlib import Path
 
@@ -776,6 +778,42 @@ def check_row(row):
         if no_numpy:
             return "ok", "verdict reader NOT RUN (no numpy) on %s; hashes checked, %d absent" % (",".join(no_numpy), report["missing"])
         return "ok", "verdict PASS on both reads (logits absent: %d hashes not checked)" % report["missing"]
+
+    if rid in ("R-031", "R-032"):
+        # The reader is run again on the committed samples and steps; its output must be the committed summary.
+        base = "evidence/m1/k11-arms" if rid == "R-031" else "evidence/m1/bytes/condense"
+        files = [resolve("%s/%s" % (base, n)) for n in ("bus.log", "runs.log", "summary.txt")]
+        if not all(f.is_file() for f in files):
+            return "absent", "the sitting's files are absent"
+        with tempfile.TemporaryDirectory() as d:
+            for f in files[:2]:
+                shutil.copy(f, d)
+            proc = subprocess.run([sys.executable, str(REPO / "scripts/bench/bus_share.py"), d, "paged-decode"],
+                                  capture_output=True, text=True)
+        if proc.returncode != 0 or proc.stdout != files[2].read_text():
+            return "fail", "summary.txt is not what bus_share.py reads from the committed logs"
+        ms = {}
+        for line in proc.stdout.splitlines():
+            t = line.split()
+            if t and t[0].endswith(("-8bit", "-4bit")):
+                ms[t[0]] = t[1]
+            if line.startswith("tokens of paged-decode") and not line.endswith("first 768 of 768"):
+                return "fail", "an arm's tokens part from main's: " + line
+        for arm, v in ms.items():
+            if rid == "R-031" and v not in row["claim"]:
+                return "fail", "%s %s ms is not in the row" % (arm, v)
+        if rid == "R-032":
+            for arm in ("scale-table", "token-only"):
+                for q in ("8bit", "4bit"):
+                    if ms["paged-decode,%s-%s" % (arm, q)] not in row["claim"]:
+                        return "fail", "%s %s is not in the row" % (arm, q)
+            for q in ("8bit", "4bit"):
+                scan = resolve("evidence/m1/bytes/dup-scan/%s-summary.txt" % q)
+                if not scan.is_file():
+                    return "absent", "the duplicate scan is absent"
+                if "exact duplicates: 0 sets" not in scan.read_text() or "cosine over 0.99: 0;" not in scan.read_text():
+                    return "fail", "%s duplicate scan does not say what the row says" % q
+        return "ok", "summary re-read from the committed logs; %d arms, tokens equal main's" % len(ms)
 
     if rid == "R-024":
         receipt = resolve("evidence/mem3/run/receipt.txt")
