@@ -4,8 +4,6 @@
 // Implements rt_page_pool.h. Not thread-safe; the engine mutex guards calls.
 #include "rt_page_pool.h"
 
-#include "rt_sha256.h"
-
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -465,12 +463,12 @@ void PagePool::debug_set_host_generation(uint32_t slot, uint32_t generation) {
     host_[slot].generation = generation;
 }
 
-void PagePool::debug_corrupt_byte(uint32_t index) {
+void PagePool::debug_corrupt_byte(uint32_t index, uint64_t offset) {
     if (index >= slots_.size() || !slots_[index].allocated)
         fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: page slot must exist and be allocated");
     const uint64_t n = slot_bytes_len();
-    if (n == 0) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: page has no byte to corrupt");
-    slot_bytes_mut(index)[0] ^= 0x01u;
+    if (offset >= n) fail(RT_INVALID_ARGUMENT, "debug_corrupt_byte: no such byte in the slot");
+    slot_bytes_mut(index)[offset] ^= 0x01u;
 }
 #endif
 
@@ -493,28 +491,32 @@ uint8_t* PagePool::slot_bytes_mut(uint32_t index) {
 }
 
 void PagePool::record_digest(Slot& slot, uint32_t index) {
-    if (!content_check_) {
-        slot.digest_recorded = false;
-        slot.write_open = false;
-        return;
-    }
-    ++digests_computed_;
-    const uint64_t n = slot_bytes_len();
-    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
-    slot.content_digest = sha256(p, static_cast<size_t>(n));
-    slot.digest_recorded = true;
+    slot.digest_recorded = false;
     slot.write_open = false;
+    if (!content_check_) return;
+    ++digests_computed_;
+    slot.tag_write = next_tag_write(slot.tag_write, ContentKind::kPage, index);
+    const uint64_t n = slot_bytes_len();
+    slot.content_tag = content_tag(*content_key_, ContentKind::kPage, index, slot.tag_write,
+                                   n == 0 ? nullptr : slot_bytes(index), static_cast<size_t>(n));
+    slot.digest_recorded = true;
 }
 
 void PagePool::check_digest(const Slot& slot, uint32_t index, uint32_t generation) const {
     if (!content_check_) return;
     const uint64_t n = slot_bytes_len();
-    const uint8_t* p = n == 0 ? nullptr : slot_bytes(index);
-    check_content_digest(slot.write_open, slot.digest_recorded, slot.content_digest, p,
-                         static_cast<size_t>(n), "page", index, generation);
+    check_content_tag(*content_key_, slot.write_open, slot.digest_recorded, slot.content_tag, ContentKind::kPage,
+                      index, generation, slot.tag_write, n == 0 ? nullptr : slot_bytes(index),
+                      static_cast<size_t>(n));
+}
+
+void PagePool::set_content_key(std::shared_ptr<const ContentKey> key) {
+    if (content_check_) fail(RT_BUSY, "PagePool::set_content_key: content checking is on under the old key");
+    content_key_ = std::move(key);
 }
 
 void PagePool::set_content_check(bool on) {
+    if (on && !content_key_) fail(RT_INVALID_ARGUMENT, "PagePool::set_content_check: no content key was set");
     content_check_ = on;
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         Slot& s = slots_[i];

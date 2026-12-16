@@ -73,6 +73,7 @@ fn main() {
     const ENGINE: &[&str] = &[
         "rt_engine.cpp",
         "rt_sha256.cpp",
+        "rt_content_tag.cpp",
         "rt_plan_validator.cpp",
         "rt_page_pool.cpp",
         "rt_snapshot_store.cpp",
@@ -87,6 +88,7 @@ fn main() {
     for h in [
         "rt_executor.h",
         "rt_sha256.h",
+        "rt_content_tag.h",
         "rt_plan_validator.h",
         "rt_page_pool.h",
         "rt_snapshot_store.h",

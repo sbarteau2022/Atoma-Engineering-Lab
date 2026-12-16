@@ -6,12 +6,13 @@
 // (all recurrent layers) at a block boundary, so it can resume together with
 // the attention KV pages of a cached prefix (vllm-metal "align" mode).
 #pragma once
+#include "rt_content_tag.h"
 #include "rt_internal.h"
 
 #ifdef RT_HAVE_MLX_EXECUTOR
 #include <mlx/mlx.h>
 #endif
-#include <array>
+#include <memory>
 #include <vector>
 
 namespace rt {
@@ -51,6 +52,8 @@ public:
     // step made M1 decode 11 times slower, so it is an audit switch, not the
     // price of a deterministic step.
     void set_content_check(bool on);
+    // The key the tags are made with (packet SV-7b). Set before checking is turned on.
+    void set_content_key(std::shared_ptr<const ContentKey> key);
     bool content_check() const { return content_check_; }
 #ifdef RT_TESTING
     // Digests computed since the pool was made. Test-only.
@@ -65,7 +68,11 @@ public:
     // Mutable host pointer to the start of row `index` of the persistent device array (unified memory), for the
     // executor's in-place writeback. Elements are uint16_t (bf16) or float per is_bf16(). Bounds-checked only: like
     // the graph writeback it replaces, it does not touch generations or pins (callers hold the plan's pins).
+    // The caller writes the whole row, so the bytes it replaces are not checked: what a step must check is the row
+    // it reads, with check_read (packet SV-7b).
     void* host_row(uint32_t index);
+    // Checks a slot the GPU is about to read through device_array() (packet SV-7b). A no-op when checking is off.
+    void check_read(rt_snapshot_ref snap) const;
     const mlx::core::array& device_array() const { return device_pool_; }
     mlx::core::array take_device_array() {
         mlx::core::array out = std::move(device_pool_);
@@ -79,7 +86,9 @@ public:
     // Test-only: see PagePool::debug_set_generation.
     void debug_set_generation(uint32_t index, uint32_t generation);
     // Packet SV-7, ONE_MIND.md §8.4.9. Flip one byte and leave the recorded digest.
-    void debug_corrupt_byte(uint32_t index);
+    void debug_corrupt_byte(uint32_t index, uint64_t offset = 0);
+    uint64_t debug_tag_write(uint32_t index) const { return slots_.at(index).tag_write; }
+    void debug_set_tag_write(uint32_t index, uint64_t write) { slots_.at(index).tag_write = write; }
 #endif
 
 private:
@@ -95,7 +104,8 @@ private:
         // Packet SV-7, ONE_MIND.md §8.4.9. Same meaning as PagePool::Slot.
         bool write_open = false;
         bool digest_recorded = false;
-        std::array<uint8_t, 32> content_digest{};
+        uint64_t tag_write = 0;  // number of the last tagged write; never falls, so no nonce repeats (SV-7b)
+        ContentTag content_tag{};
 #ifndef RT_HAVE_MLX_EXECUTOR
         std::vector<float> data;
 #endif
@@ -114,6 +124,7 @@ private:
     uint64_t floats_;
     bool use_bf16_ = false;
     bool content_check_ = false;
+    std::shared_ptr<const ContentKey> content_key_;
     uint64_t digests_computed_ = 0;
     std::vector<Slot> slots_;
 #ifdef RT_HAVE_MLX_EXECUTOR

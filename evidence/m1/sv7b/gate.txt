@@ -1,0 +1,21 @@
+2026-12-16T01:43:25Z REFUSED load 5.67 is not under 3.0; GPU at 91 percent; 
+2026-12-16T01:43:55Z REFUSED load 4.77 is not under 3.0; 
+2026-12-16T01:44:25Z REFUSED load 4.55 is not under 3.0; 
+2026-12-16T01:44:56Z REFUSED load 5.57 is not under 3.0; 
+2026-12-16T01:45:26Z REFUSED load 5.44 is not under 3.0; 
+2026-12-16T01:45:56Z REFUSED load 4.40 is not under 3.0; 
+2026-12-16T01:46:26Z REFUSED load 4.08 is not under 3.0; 
+2026-12-16T01:46:56Z REFUSED load 3.42 is not under 3.0; 
+2026-12-16T01:47:26Z REFUSED load 3.18 is not under 3.0; 
+2026-12-16T01:47:56Z REFUSED load 3.53 is not under 3.0; 
+2026-12-16T01:48:26Z REFUSED load 4.58 is not under 3.0; 
+2026-12-16T01:48:56Z REFUSED load 5.39 is not under 3.0; 
+2026-12-16T01:49:26Z REFUSED load 4.60 is not under 3.0; 
+2026-12-16T01:49:57Z REFUSED load 4.04 is not under 3.0; 
+2026-12-16T01:50:27Z REFUSED load 3.75 is not under 3.0; 
+2026-12-16T01:50:57Z REFUSED load 3.42 is not under 3.0; 
+2026-12-16T01:51:27Z REFUSED load 3.56 is not under 3.0; 
+2026-12-16T01:51:57Z REFUSED load 3.13 is not under 3.0; 
+2026-12-16T01:52:27Z REFUSED load 3.40 is not under 3.0; 
+2026-12-16T01:52:57Z REFUSED load 3.12 is not under 3.0; 
+2026-12-16T01:53:27Z PASSED load=2.71 gpu=0

@@ -1,0 +1,36 @@
+R15 review: SV-7b keyed GMAC content check (PR #52, submit/sv7b-gmac @ 412f3a7)
+Certifier: engine thread, 2026-12-16. Author: the M1 device session, on the
+certifier's design ruling after the owner proposed the AES-GCM tag of his
+Atlas paper.
+
+What it is: the per-step content check of pages and snapshots is an
+AES-256-GCM tag with no plaintext (GMAC) over four blocks in parallel, under a
+per-engine key from the OS random source, held in memory and wiped; nonce =
+(kind, block, slot, 48-bit write number), refused by name before it could
+wrap. SHA-256 (rt_sha256) stays for receipts and replay identity.
+rt_engine_set_content_check unchanged; default stays OFF.
+
+Measured on the M1 (evidence/m1/sv7b/, 3 alternating rounds, same tokens):
+main 20.965, check off 20.955 (0.999), check on 22.284 ms/step (1.063). Over
+the 5% line, so off by default, as the ruling said. The old SHA-256 check
+cost 222.6 ms/step. Planted wrong byte in a real 8-bit snapshot refused by
+name at the next step (evidence/m1/sv7b/planted/).
+
+Checked on Linux (portable GMAC path): native suites test_pools, test_sha256,
+test_content_tag (NIST vectors), test_reference_executor, test_fault,
+test_engine, test_attention: 7 passed. om-bench and om-engine-sys tests pass
+(mem3 per-test folders fix included). All 7 om-freeze checks ok on the merge
+tree.
+
+Planted by the certifier in rt_content_tag.cpp, each caught (test_content_tag
+and test_pools fail):
+1. Block index left out of the nonce (two blocks share a nonce).
+2. Last byte of the slot left out of the final block.
+
+Noted: on macOS the GCM entry points used are exported by CommonCrypto but not
+in its public headers; an OS update could remove them. The portable path is
+tested on the same NIST vectors and is the fallback; a change of OS on the M1
+should re-run test_content_tag first.
+
+Verdict: CERTIFIED. Default stays off; turning it on by default needs the
+check-on cost under 5% (e.g. tag only written pages and snapshot saves).

@@ -1,0 +1,14 @@
+diff --git a/native/rt/rt_engine.cpp b/native/rt/rt_engine.cpp
+index 68e4674..b0f5857 100644
+--- a/native/rt/rt_engine.cpp
++++ b/native/rt/rt_engine.cpp
+@@ -647,6 +647,9 @@ struct rt_engine {
+         try {
+             pages.commit_open_digests();
+             snapshots.commit_open_digests();
++            // PLANTED (evidence/m1/sv7b/planted): one byte of every snapshot, in block 2, after the tenth step.
++            if (id == 10)
++                for (uint32_t i = 0; i < snapshots.count(); ++i) snapshots.debug_corrupt_byte(i, 12000000);
+         } catch (...) {
+             if (t.status == RT_OK) {
+                 t.status = current_exception_status();

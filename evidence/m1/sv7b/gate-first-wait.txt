@@ -1,0 +1,4 @@
+2026-12-16T01:02:20Z REFUSED load 8.47 is not under 3.0; GPU at 88 percent; 
+2026-12-16T01:02:50Z REFUSED load 6.36 is not under 3.0; 
+2026-12-16T01:03:20Z REFUSED load 5.18 is not under 3.0; 
+2026-12-16T01:04Z wait stopped by hand before any run: another packet came first

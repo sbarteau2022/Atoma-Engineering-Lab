@@ -30,6 +30,8 @@ mkdir -p "$EVID" "$WORK/src/native/rt/tests" "$WORK/new/native/rt/tests" "$WORK/
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING)
 SUITES=(test_plan_validator test_pools test_sha256 test_attention test_position test_reference_executor test_engine test_rope_tppe_ab)
 CORE=(rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp)
+# Files the refactored engine has and the source copy does not (packet SV-7b).
+NEW_ONLY=(rt_content_tag.cpp)
 
 echo "== P1 sandbox manifest"
 if ! out=$(cd "$SANDBOX" && grep -v '^#' MANIFEST.sha256 | "${SHA[@]}" -c 2>&1); then echo "$out" | grep -v ': OK$'; echo "P1 FAIL: sandbox differs from its manifest"; exit 1; fi
@@ -51,13 +53,13 @@ cp "$ROOT/native/rt/tests/parity_trace.cpp" "$ROOT/native/rt/tests/rt_step_drive
 sources_for() {
     case "$1" in
         test_plan_validator) echo "rt_plan_validator.cpp" ;;
-        test_pools) echo "rt_page_pool.cpp rt_snapshot_store.cpp rt_sha256.cpp" ;;
+        test_pools) echo "rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_sha256.cpp" ;;
         test_sha256) echo "rt_sha256.cpp" ;;
-        test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+        test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_position) echo "rt_position.cpp" ;;
         test_reference_executor | test_rope_tppe_ab)
-            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
-        test_engine) echo "${CORE[*]}" ;;
+            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+        test_engine) echo "${CORE[*]} ${NEW_ONLY[*]}" ;;
     esac
 }
 
@@ -83,6 +85,7 @@ echo "== P3 parity trace, source against refactored"
 for side in src new; do
     files=("$WORK/$side/native/rt/tests/parity_trace.cpp")
     for s in "${CORE[@]}"; do files+=("$WORK/$side/native/rt/$s"); done
+    if [ "$side" = new ]; then for s in "${NEW_ONLY[@]}"; do files+=("$WORK/new/native/rt/$s"); done; fi
     (cd "$WORK/$side" && "$CXX" "${FLAGS[@]}" -Inative/rt -Inative/rt/tests "${files[@]}" -o "$WORK/bin/parity_trace_$side")
     "$WORK/bin/parity_trace_$side" > "$WORK/bin/trace_$side.txt"
 done
