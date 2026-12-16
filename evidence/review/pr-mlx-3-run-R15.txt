@@ -1,0 +1,72 @@
+Review: PR #53, submit/pr-mlx-3-run (head 4c937ee), the one run of PR-MLX-3 (ledger R-030)
+Reviewer: engine thread (certifier). Author of the run, runner and judge: the M1 side. R15: not the author.
+Date: 2026-12-16
+
+What was submitted
+  c23e4dc  our text files and logit hashes (SHA256SUMS-ours), committed before any reference existed
+  6697dbc  merge of main 836b5e5
+  4c937ee  reference texts, judgements, verdict, R-030 ledger row, design-log row, scripts/repro/all.sh R-030 check
+  Raw logits (276 .f32 files, about 9 GB) stay on the Mac (~/dev/atoma-fixtures/mlx3-run); not committed.
+
+Checks run in the cloud (all hold)
+  1. Order: c23e4dc is an ancestor of 4c937ee; SHA256SUMS-ours unchanged from c23e4dc to 4c937ee; every
+     line of SHA256SUMS-ours is in SHA256SUMS (0 missing). Ours was fixed before the reference was taken.
+  2. Instrument: every judgement states commit eadef0c (the certified judge merge, PR 51), the same
+     setting as its directory, judge_sha256 equal to the committed judge and its two modules,
+     cases_sha256 ca8c13df..., calibration_sha256 37206b8a..., and B_max/B_avg equal to the frozen
+     calibration (8bit 0.415857/0.029673, 4bit 0.358169/0.028471).
+  3. Verdict: scripts/verify/pr_mlx3_judge.py verdict on each read prints
+       8bit <read> PASS (old PASS, held-out PASS); 4bit <read> PASS (old PASS, held-out PASS); PR-MLX-3 PASS
+     for gather-sdpa and paged-decode, exit 0.
+  4. Hashes: each judgement's reference_sha256, ours_A_sha256, ours_B_sha256 equal the committed texts.
+  5. Re-judgement from the committed per-position figures, independent of the judge's words:
+       read          ckpt  part      n    fail  decided  mean|offset|  within B_avg
+       both reads    8bit  old       297  0     229      0.0132        yes
+       both reads    8bit  held-out  132  0     114      0.0110        yes
+       both reads    4bit  old       297  0     249      0.0134        yes
+       both reads    4bit  held-out  132  0     114      0.0108        yes
+     Nearest to any bound: 4bit chat-b02 pos 13, gate 2 at 0.9716 (worst 1.6161 against 1.6633), offset
+     0.166 there (B_max 0.358); 8bit new-a pos 32 at 0.898. The two reads give identical figures, as the
+     earlier parity runs (paged and gather bit-identical) predicted.
+  6. scripts/repro/all.sh: R-030 OK; scripts/repro/test_all.sh ok.
+
+Mutants planted by the certifier (in a scratch copy of the evidence, restored after)
+  M1 judgement: gate 2 figure at chat-b02 pos 13 raised over its bound, its "2 ok" kept   -> SURVIVED
+  M2 reference3 text of gather-sdpa 8bit: one digit changed                              -> SURVIVED
+  Both passed the verdict and the kit. Cause: `verdict` reads only the result words a judgement states
+  (part_result, checkpoint_result) and trusts the judge's ok/FAIL per position; and nothing bound the
+  committed texts to the judgement or to SHA256SUMS (the reference texts are not in SHA256SUMS). On the
+  committed run this changes nothing (check 5 re-derives the same PASS); it matters for anyone who edits
+  a judgement or a text after the fact. This was my miss when I certified PR 51.
+
+Certifier fix (in this merge)
+  scripts/repro/all.sh, R-030 row, new recheck_mlx3_run():
+    - each judgement's reference/ours-A/ours-B hashes equal the committed texts;
+    - every logits hash the texts state (R32, S, O, OURS, JOINT) equals the SHA256SUMS line for that file,
+      and SHA256SUMS lists nothing else for that read and checkpoint;
+    - B_max and B_avg equal the frozen calibration to six places;
+    - per position, gates 1a, 1b and 2 are re-derived from the stated numbers and must agree with the
+      stated words; 297 and 132 positions;
+    - per part, every gate's PASS/FAIL and its stated figures (fail counts, mean offset, decided count,
+      A equals B) follow from the positions; part_result and checkpoint_result follow from the gates.
+  scripts/repro/test_all.sh: a planted gate 2 figure (words kept) must fail the kit and name R-030.
+  Re-run of the mutants after the fix: M1 caught (gate 2 says ok, its numbers say FAIL), M2 caught
+  (reference_sha256 is not the committed reference3 text), plus: ours-B logits hash edited, offset over
+  B_max, B_avg widened, part_result flipped, a decided flag flipped, a gate 6 count edited, a gate 3 word
+  flipped at one position: all caught.
+  The judge (pr_mlx3_judge.py) is left exactly as it ran: changing it would change judge_sha256 and void
+  the frozen instrument. A later judge that re-derives inside `verdict` is a new version for a new run.
+
+Limits (stated, not hidden)
+  - Logits are not in the cloud. Gates 3 and 4 (token, top ten) and the per-position quantities
+    themselves (shape, offset, worst, bounds) cannot be recomputed here from logits; the cloud
+    re-derivation starts from the judge's committed figures. The chain logits -> texts -> judgement is
+    bound by hashes that the M1 can re-check with run.sh and the judge.
+  - The nine old cases are weak evidence: gate 1 was rewritten after R-022 saw them. The four held-out
+    prompts, which no run had used when the gate was frozen, are the test, and they pass alone.
+  - Nearest call: gate 2 at 4bit, 0.972 of its bound at one position. A pass, not a margin.
+  - Nothing about speed is claimed. R-022 stays FAIL in the ledger.
+
+Verdict: CERTIFIED. S-1 is accepted for Qwen3.5-0.8B 8-bit and 4-bit on both reads; gate 7 is
+bit-identical to solo, so the server width may be 2 or more. S-2 (om-server --engine mlx behind the
+feature, refusing any checkpoint without a passing row) may start.
