@@ -1,0 +1,45 @@
+Review R15: packet T-A (the regulator acting on lossless choices), branch submit/t-a-acting-lossless, head ab58488
+Author: engine-thread cloud subagent. Reviewer (certifier): engine thread. Date 2026-12-16.
+
+Scope: crates/om-ir/src/regulator.rs (ScheduleField, ScheduleSet, ActingRefusal, acting_lossless,
+ForwardPolicy::speculation, holes ChunkEqualsDefault and RecomputeEqualsKept, basis Construction);
+crates/om-drive (acting_gate in Shared::ask and classify_forward, Executor::backend threaded through
+driver/pipeline/run, open_with refuses Acting, acting policy version 2); tests/acting.rs (5 tests),
+tests/forward.rs updated.
+
+Author's correction, verified: on main before T-A only speculation refused Acting (classify_forward,
+policy.rs:489 at 1183b7b); admission, step budget and page residency acted with no lossless check
+(policy.rs admission() etc.), so on MLX G-REG-5 was not enforced there. ONE_MIND §3.6 rows 1-3 said
+"Acting ... refused"; that row was wrong and is corrected in this merge.
+
+Re-derived by the certifier (shared target, after merging origin/main 1183b7b..fc5be46):
+- cargo fmt --check ok; clippy -D warnings (om-drive, om-ir, all targets) ok;
+  cargo test om-drive, om-ir, om-regulator: all groups ok, 0 failed.
+- Construction claim read against native/rt/rt_reference_executor.cpp: q, k, v = hashv(domain, token,
+  pos, layer, head, dim) (lines 184-193); recurrence per sequence in order (235); logits from own
+  rows (249-251). The claim holds as written.
+- Default is option 0 at every point of this driver (policy.rs module table, "the default first").
+
+Certifier mutants (each reverted):
+- C1 acting_gate reads the default at the last option instead of 0: CAUGHT
+  (policy::tests::a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx).
+- C2 ForwardPolicy::speculation ignores lanes (width forced 1): CAUGHT
+  (policy::tests::acting_on_two_options_is_refused_by_name_and_names_no_action_to_run; also an
+  unused-variable warning that clippy -D would fail).
+Author's M1-M10 caught, M11 (refusal of an acting draft choice) survives as unreachable while the
+draft set is {0}: accepted, the refusal is a second lock.
+
+Findings
+F1 (fixed here) ONE_MIND §3.6 had no table for the scheduler points' lossless sets: added beside the
+   S-7 paragraph, with the reference construction, the three MLX holes, and the ruling that
+   R-033/R-034 (judge pass, not bit identity) do not widen MLX step budget.
+F2 (open, stated limit) The MLX scheduler gate is tested at unit level only (no MLX engine in the
+   cloud); a site that bypassed Shared::ask would be caught only by the policy unit test. When S-7c
+   lands, an M1 test running om-server --engine mlx --regulator acting on two-option decisions
+   must show the refusal by name. Owed on the M1.
+F3 (open, residual) Sampled requests (ids 5 and 10 of the workload, seeded) are in the Off/Shadow/
+   Acting equality; whether either was preempted in the Acting run is not asserted, so the
+   construction claim under sampling after a preemption is covered only if one was.
+
+Verdict: CERTIFIED. Acting now acts on the reference executor at all three scheduler points and is
+refused by name on MLX at any non-default option and at speculation everywhere (draft set {0}).

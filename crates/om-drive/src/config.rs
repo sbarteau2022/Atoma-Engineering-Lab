@@ -11,6 +11,7 @@ use om_ir::model::{Dtype, ModelDescription};
 use om_ir::regulator::{
     Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
 };
+use om_ir::substrate::Backend;
 use om_ir::OmError;
 use om_sched::types::SchedulerConfig;
 use std::path::PathBuf;
@@ -37,6 +38,17 @@ pub enum Executor {
     /// The MLX executor over the files of a checkpoint folder. Needs the
     /// `mlx` feature; without it opening the engine is refused by name.
     Mlx(Box<MlxSource>),
+}
+
+impl Executor {
+    /// The backend that runs the steps: the one whose lossless sets an
+    /// acting regulator is held to (`om_ir::regulator::acting_lossless`).
+    pub fn backend(&self) -> Backend {
+        match self {
+            Executor::Reference => Backend::Reference,
+            Executor::Mlx(_) => Backend::Mlx,
+        }
+    }
 }
 
 /// What the MLX executor loads, as `om-discover` read it from the folder.
