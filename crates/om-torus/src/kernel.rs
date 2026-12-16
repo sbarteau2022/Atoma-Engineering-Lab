@@ -697,12 +697,7 @@ mod tests {
                 qstate.push(k, weight, phase, value).unwrap();
                 f_outs.push(fstate.readout(k, query).unwrap());
                 // Store the raw Q32.31 state digest (z and s vectors).
-                let raw: Vec<i64> = qstate
-                    .z
-                    .iter()
-                    .chain(&qstate.s)
-                    .map(|q| q.0)
-                    .collect();
+                let raw: Vec<i64> = qstate.z.iter().chain(&qstate.s).map(|q| q.0).collect();
                 q_raw.push((qstate.readout(k, query).unwrap().to_bits(), raw));
             }
             // Extend with suffix A: ascending phases.
