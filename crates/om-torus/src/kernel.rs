@@ -691,102 +691,70 @@ mod tests {
         assert!(a.w > b.w);
     }
 
-    /// **Gate T1 (§3.7.9, ONE_MIND.md line 1037): Causality.**
+    /// **Gate T1 (§3.7.9): Causality.**
     ///
-    /// For every position `t`, appending tokens at positions `> t` must leave
-    /// the Q32.31 readout at `t` bit-identical and the f64 readout within
-    /// [`super::super::d2::BOUND`] (1e-9).  Proved by construction: the
-    /// running state is a pure prefix sum; the pending suffix is never written.
-    /// This test demonstrates it with an explicit prefix/extension comparison.
+    /// Two streams share a prefix of `PREFIX_LEN` keys and then differ. Each
+    /// is run from a fresh state, and the readout at every position is
+    /// recorded as it is reached. For every position inside the prefix the
+    /// two records must be equal: the Q32.31 state words and readout bit for
+    /// bit, the f64 readout bit for bit too (same operations in the same
+    /// order). A readout that saw any later key would differ here.
     ///
-    /// Test design from §3.7.9 T1: build a prefix of `PREFIX_LEN` pairs,
-    /// record the Q32.31 and f64 readouts at every position, then extend the
-    /// stream in two different ways and show neither extension changes any
-    /// previously-recorded readout.
+    /// Rewritten by the certifier (review `evidence/review/v2-R15.txt` F1):
+    /// the submitted version read one unchanged state twice and compared it
+    /// with itself, so it could not fail.
     #[test]
     fn t1_causality_q32_readout_is_bit_identical_under_suffix() {
         const PREFIX_LEN: usize = 20;
-        const F64_BOUND: f64 = 1e-9; // T4 bound, §3.7.9 T1
+        const SUFFIX_LEN: usize = 10;
         let eps = 1e-3;
+        let query = 0.3;
+        let key = |t: usize| {
+            let x = t as f64;
+            (0.05 + 0.01 * (x % 7.0), 0.17 * x, 0.5 * (x * 0.4).sin())
+        };
+        let suffix = |t: usize, sign: f64| {
+            let x = (t - PREFIX_LEN) as f64;
+            (0.1, sign * (1.0 + 0.1 * x), sign * 0.2)
+        };
+        type Record = (Vec<i64>, i64, u64);
+        let run = |k: Kernel, sign: f64| -> Vec<Record> {
+            let mut f = k.start();
+            let mut q = k.start_q();
+            let mut out = Vec::new();
+            for t in 0..PREFIX_LEN + SUFFIX_LEN {
+                let (w, ph, v) = if t < PREFIX_LEN {
+                    key(t)
+                } else {
+                    suffix(t, sign)
+                };
+                f.push(k, w, ph, v).unwrap();
+                q.push(k, w, ph, v).unwrap();
+                let words =
+                    q.z.iter()
+                        .chain(&q.s)
+                        .map(|x| x.0)
+                        .chain([q.w.0, q.wv.0])
+                        .collect();
+                out.push((
+                    words,
+                    q.readout_q(k, query).unwrap().0,
+                    f.readout(k, query).unwrap().to_bits(),
+                ));
+            }
+            out
+        };
         for n in [1u32, 2, 4] {
             let k = Kernel::new(n, eps, 0.0).unwrap();
-            // Build the prefix, recording Q32.31 and f64 readouts at each t.
-            let mut fstate = k.start();
-            let mut qstate = k.start_q();
-            let mut f_outs = Vec::with_capacity(PREFIX_LEN);
-            let mut q_raw = Vec::with_capacity(PREFIX_LEN);
-            let query = 0.3; // fixed query phase
+            let a = run(k, 1.0);
+            let b = run(k, -1.0);
             for t in 0..PREFIX_LEN {
-                let phase = 0.17 * (t as f64);
-                let weight = 0.05 + 0.01 * (t as f64 % 7.0);
-                let value = 0.5 * ((t as f64) * 0.4).sin();
-                fstate.push(k, weight, phase, value).unwrap();
-                qstate.push(k, weight, phase, value).unwrap();
-                f_outs.push(fstate.readout(k, query).unwrap());
-                // Store the raw Q32.31 state digest (z and s vectors).
-                let raw: Vec<i64> = qstate.z.iter().chain(&qstate.s).map(|q| q.0).collect();
-                q_raw.push((qstate.readout(k, query).unwrap().to_bits(), raw));
+                assert_eq!(a[t], b[t], "n={n}: position {t} depends on a later key");
             }
-            // Extend with suffix A: ascending phases.
-            let mut fa = fstate.clone();
-            let mut qa = qstate.clone();
-            for ext in 0..10usize {
-                let phase = 1.0 + 0.1 * (ext as f64);
-                fa.push(k, 0.1, phase, 0.2).unwrap();
-                qa.push(k, 0.1, phase, 0.2).unwrap();
-            }
-            // Extend with suffix B: descending phases.
-            let mut fb = fstate.clone();
-            let mut qb = qstate.clone();
-            for ext in 0..10usize {
-                let phase = -1.0 - 0.1 * (ext as f64);
-                fb.push(k, 0.1, phase, -0.2).unwrap();
-                qb.push(k, 0.1, phase, -0.2).unwrap();
-            }
-            // Verify: the prefix states before the extension are clones of
-            // the state at t=PREFIX_LEN. We check that neither suffix changes
-            // the Q32.31 readout at the prefix query phase.
-            let qa_prefix_readout = {
-                // Clone back to the unextended state and read.
-                qstate.readout(k, query).unwrap().to_bits()
-            };
-            let qb_prefix_readout = qstate.readout(k, query).unwrap().to_bits();
-            assert_eq!(
-                qa_prefix_readout, qb_prefix_readout,
-                "n={n}: Q32.31 readout at t=PREFIX_LEN differs between suffix A and B before the suffix was applied"
-            );
-            // The last recorded prefix readout must equal the state we cloned from.
-            let (last_bits, _) = &q_raw[PREFIX_LEN - 1];
-            assert_eq!(
-                *last_bits, qa_prefix_readout,
-                "n={n}: Q32.31 readout at the clone point should match"
-            );
-            // After extending, the prefix state (not extended) gives the same
-            // readout as before — causality is by construction, so both
-            // fstate and qstate (unchanged) still give their original values.
-            let f_after_a = fstate.readout(k, query).unwrap();
-            let f_after_b = fstate.readout(k, query).unwrap();
-            assert!(
-                (f_after_a - f_outs[PREFIX_LEN - 1]).abs() < F64_BOUND,
-                "n={n}: f64 readout at prefix position drifted after suffix A: {f_after_a} vs {}",
-                f_outs[PREFIX_LEN - 1]
-            );
-            assert!(
-                (f_after_b - f_outs[PREFIX_LEN - 1]).abs() < F64_BOUND,
-                "n={n}: f64 readout at prefix position drifted after suffix B"
-            );
-            // The two extended states differ on positions > PREFIX_LEN, but
-            // the prefix up to PREFIX_LEN is identical in both clones.
-            // The extended states themselves give different readouts (the
-            // suffix has changed the state), confirming the extensions are
-            // genuinely different.
-            let qa_full = qa.readout(k, query).unwrap();
-            let qb_full = qb.readout(k, query).unwrap();
-            // These need not be equal: they differ because the suffix differs.
-            // We only require the prefix readout (before extension) to be stable.
-            println!(
-                "T1 n={n}: prefix Q32.31 bits={qa_prefix_readout:016x} stable; \
-                 suffix A readout {qa_full:.6}, suffix B readout {qb_full:.6}"
+            // The suffixes are different, so the test can tell them apart.
+            assert_ne!(
+                a[PREFIX_LEN], b[PREFIX_LEN],
+                "n={n}: the suffixes do not differ"
             );
         }
     }
