@@ -331,6 +331,21 @@ impl Runner {
         Ok(out.seqs[0].tokens[0])
     }
 
+    /// A piece of a prompt that is not its last: no logits, and the token the
+    /// engine returns with it is dropped, as om-sched drops it.
+    fn feed(&mut self, seq: &mut Seq, tokens: &[u32]) -> Result<(), String> {
+        self.plan_id += 1;
+        let mut s = seq.plan(tokens);
+        s.emit_logits = false;
+        let plan = StepPlan {
+            plan_id: self.plan_id,
+            seqs: vec![s],
+        };
+        self.engine.run(&plan).map_err(|e| e.to_string())?;
+        seq.advance(tokens.len());
+        Ok(())
+    }
+
     fn new_seq(&mut self, tokens: usize) -> Seq {
         self.seq_id += 1;
         Seq::new(&mut self.engine, self.seq_id, tokens)

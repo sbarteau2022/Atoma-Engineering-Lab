@@ -36,3 +36,5 @@ In all 768 steps every arm of ours gave main's tokens.
 Limits. One prompt and one context length are timed. The split was tried on the output head only, not on
 prefill or the verify block, which K-11's row also names. With the content check of SV-7b on, an overlapped step
 would read pages before the next plan's check, so the two are not combined.
+
+exact-script.txt   the same check made by the committed script itself, all 13 prompts at both widths: differences 0

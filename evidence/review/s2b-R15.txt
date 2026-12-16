@@ -1,0 +1,36 @@
+Review: PR #59, submit/s2b-served-parity (head 72ea744), packet S-2b: PR-MLX-3's unchanged judge on the prompt
+schedule om-server uses (pieces of 64 tokens), ledger R-034; and PR 54's owed exactness run (F1).
+Reviewer: engine thread (certifier). Author and runner: the M1 side. R15: not the author.
+Date: 2026-12-16
+Ruling: CERTIFIED. Closes finding F1 of evidence/review/s2-R15.txt and finding F1 of k10-k11-arms-R15.txt.
+
+Checks run in the cloud (all hold)
+  1. Schedule: om-sched `admit` gives a recurrent model eff_chunk = page_tokens (machine.rs 1237-1242); the
+     runner feeds 64-token pieces with no logits, then the remainder (<= 64) as the step that returns row 0. With
+     one sequence the step budget (256) never cuts a piece shorter. The runner copies, it does not call om-sched;
+     the id check binds it to the served path.
+  2. scripts/verify/s2b_served_ids.py: 26 of 26 on the served file; on R-030's whole-prompt ids relabelled as served
+     it finds 8 of 13 (8-bit, held-d at token 19) and 12 of 13 (4-bit, new-c at 15), so it discriminates. It refuses
+     a file of another setting by name.
+  3. Judge unchanged: judge_sha256 in both judgements begins f8d08318..., the SHA-256 of scripts/verify/pr_mlx3_judge.py
+     on main. Cases file and reference program unchanged in the diff.
+  4. Order: 72dc76f holds ours' texts, hashes and stderr and no reference or judgement; the references and the
+     judgements arrive in 72ea744. Taken once.
+  5. scripts/repro/all.sh (numpy present): R-034 OK, verdict PASS, 26 of 26 served ids; R-022, R-030..R-033 still OK.
+  6. exact-script.txt (PR 54 F1): 13 prompts x 2 widths, every arm against main, differences 0; prompt `one` now
+     ran with the warm-up, so on the judged kernel.
+  7. The seven om-freeze gates on the merge tree.
+
+Mutants planted by the certifier (restored after), each caught by all.sh row R-034
+  M1 4-bit chat-b02 pos 13 gate-2 worst raised over its bound, words left "ok"  -> "gate 2 says ok, its numbers say FAIL"
+  M2 4-bit chat-b02 pos 9 "decided no" -> "decided yes"                         -> "gate 6 ... other figures than its positions give"
+  M3 one fed id of 8-bit chat-b02 in ours-A                                     -> "ours_A_sha256 is not the committed ours-A text"
+  M4 last fed id of 4-bit new-c in ours-A, with the judgement's hashes rebound  -> caught (A and B no longer the same text)
+
+Findings
+  F1 (process, accepted): the runner's new setting was pushed before the run but reviewed after it. Accepted
+     because it changes only how the prompt is cut, the judge and references are unchanged, and the id check ties
+     the result to the server's own replies, which a wrong cut could not match on 26 of 26 cases (it does not on
+     R-030's ids).
+  F2 (scope, carried into the S-6 row): pieces of 64, one sequence at a time, no prefix-cache hit, no overlap.
+     Another chunk size, a cache hit or the overlapped step is another schedule and needs its own run.

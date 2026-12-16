@@ -58,7 +58,9 @@ pub const CRITERIA: [Criterion; 2] = [
 pub const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
 /// The attention reads a run can be filed under (`AttnRead::name` of
 /// om-engine-sys). Each is its own full run: one process, one read.
-pub const SETTINGS: [&str; 2] = ["gather-sdpa", "paged-decode"];
+/// The third is the second read with the prompt fed as `om-server` feeds it
+/// (packet S-2b): in pieces of one page, not in one step.
+pub const SETTINGS: [&str; 3] = ["gather-sdpa", "paged-decode", "paged-decode-served"];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
