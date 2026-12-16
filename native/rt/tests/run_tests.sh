@@ -31,7 +31,7 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     done
     ALL_TESTS+=("${MLX_TESTS[@]}")
     MLX_FLAGS=(-DRT_HAVE_MLX_EXECUTOR -isystem "$OM_MLX_ROOT/include")
-    MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
+    MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
 else
     MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
 fi

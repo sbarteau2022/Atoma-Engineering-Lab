@@ -118,7 +118,7 @@ RT_TEST(settings_default_is_valid) {
     rt::validate_mlx_settings(st);
     CHECK(st.attn_read == RT_MLX_ATTN_PAGED_DECODE);
     CHECK(st.moe_path == RT_MLX_MOE_DECODE_FAST);
-    CHECK(st.profile == 0 && st.ignored_prefix_count == 0 && st.reserved == 0);
+    CHECK(st.profile == 0 && st.ignored_prefix_count == 0 && st.test_arm == RT_MLX_ARM_NONE);
 }
 
 RT_TEST(settings_refusals) {
@@ -136,7 +136,9 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 0; }), RT_INVALID_ARGUMENT, "moe_path", "got=0");
     REFUSES(with([](rt_mlx_settings& s) { s.moe_path = 9; }), RT_INVALID_ARGUMENT, "moe_path", "got=9");
     REFUSES(with([](rt_mlx_settings& s) { s.profile = 2; }), RT_INVALID_ARGUMENT, "profile", "got=2");
-    REFUSES(with([](rt_mlx_settings& s) { s.reserved = 1; }), RT_INVALID_ARGUMENT, "reserved", "got=1");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 4; }), RT_INVALID_ARGUMENT, "test_arm", "got=4");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD; }), RT_INVALID_ARGUMENT, "test_arm", "got=256");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD + 100; }), RT_INVALID_ARGUMENT, "test_arm", "got=356");
     REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
             "NULL");
     static const char* const empty[] = {""};

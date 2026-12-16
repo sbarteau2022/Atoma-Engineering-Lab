@@ -1,0 +1,21 @@
+Planted faults for scripts/bench/k11_exact.sh: one line of the arm changed, rebuilt, checked, put back.
+== no fault
+    Finished `release` profile [optimized] target(s) in 0.19s
+8bit held-a prompt 34 main tokens b45938061d4b8c4e state 3d133a62b14feaab logits 6b4914de9be1062d : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+differences: 0
+exit 0
+== planted: the overlapped step is fed token+1
+    Finished `release` profile [optimized] target(s) in 21.32s
+8bit held-a prompt 34 main tokens b45938061d4b8c4e state 3d133a62b14feaab logits 6b4914de9be1062d : scale-table,logits-fnv ok; token-only ok; overlap TOKENS-DIFFER,STATE-DIFFERS; scale-table ok; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+differences: 1
+exit 1
+== planted: the first group's scale index is one off
+    Finished `release` profile [optimized] target(s) in 20.66s
+8bit held-a prompt 34 main tokens b45938061d4b8c4e state 3d133a62b14feaab logits 6b4914de9be1062d : scale-table,logits-fnv TOKENS-DIFFER,STATE-DIFFERS,LOGITS-DIFFER; token-only ok; overlap ok; scale-table TOKENS-DIFFER,STATE-DIFFERS; cpu-head=10 ok; cpu-head=20 ok; cpu-head=30 ok;
+differences: 2
+exit 1
+== planted: the CPU rows' logits are 8 too high
+    Finished `release` profile [optimized] target(s) in 20.81s
+8bit held-a prompt 34 main tokens b45938061d4b8c4e state 3d133a62b14feaab logits 6b4914de9be1062d : scale-table,logits-fnv ok; token-only ok; overlap ok; scale-table ok; cpu-head=10 TOKENS-DIFFER,STATE-DIFFERS; cpu-head=20 TOKENS-DIFFER,STATE-DIFFERS; cpu-head=30 TOKENS-DIFFER,STATE-DIFFERS;
+differences: 3
+exit 1

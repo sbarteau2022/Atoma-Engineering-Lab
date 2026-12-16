@@ -82,6 +82,11 @@ pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
+pub const RT_MLX_ARM_NONE: u32 = 0;
+pub const RT_MLX_ARM_OVERLAP: u32 = 1;
+pub const RT_MLX_ARM_SCALE_TABLE: u32 = 2;
+pub const RT_MLX_ARM_SCALE_PORT: u32 = 3;
+pub const RT_MLX_ARM_CPU_HEAD: u32 = 256;
 
 /// Per-layer geometry; the rules are written above the struct in `rt_abi.h`.
 #[repr(C)]
@@ -194,7 +199,7 @@ pub struct rt_mlx_settings {
     pub moe_path: u32,
     pub profile: u32,
     pub ignored_prefix_count: u32,
-    pub reserved: u32,
+    pub test_arm: u32,
     pub ignored_prefixes: *const *const c_char,
 }
 
@@ -451,7 +456,7 @@ pub const LAYOUT: &[(&str, usize)] = layout! {
         gd_value_heads, gd_key_dim, gd_value_dim, gd_conv_kernel, tie_embeddings,
     }
     rt_mlx_settings {
-        abi_version, attn_read, moe_path, profile, ignored_prefix_count, reserved,
+        abi_version, attn_read, moe_path, profile, ignored_prefix_count, test_arm,
         ignored_prefixes,
     }
     rt_error { status, message }

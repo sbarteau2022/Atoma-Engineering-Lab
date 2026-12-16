@@ -57,6 +57,7 @@ fn settings(attn_read: AttnRead) -> MlxSettings {
         attn_read,
         moe_path: MoePath::DecodeFast,
         profile: false,
+        test_arm: om_engine_sys::engine::TestArm::Off,
         ignored_prefixes: vec!["vision_tower.".to_string()],
     }
 }

@@ -249,6 +249,34 @@ impl MoePath {
     }
 }
 
+/// The timed arms of packets K-10 and K-11. Everything else states `Off`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TestArm {
+    Off,
+    /// A greedy single-token step without logits is enqueued before the token
+    /// of the step before it is read.
+    Overlap,
+    /// Single-token steps read scales and biases through a value table.
+    ScaleTable,
+    /// `ScaleTable`'s kernel on the plain scales and biases.
+    ScalePort,
+    /// The CPU computes the first this many percent (1 to 99) of the output
+    /// head's rows, the GPU the rest. The engine refuses any other number.
+    CpuHead(u8),
+}
+
+impl TestArm {
+    pub const fn code(self) -> u32 {
+        match self {
+            TestArm::Off => abi::RT_MLX_ARM_NONE,
+            TestArm::Overlap => abi::RT_MLX_ARM_OVERLAP,
+            TestArm::ScaleTable => abi::RT_MLX_ARM_SCALE_TABLE,
+            TestArm::ScalePort => abi::RT_MLX_ARM_SCALE_PORT,
+            TestArm::CpuHead(percent) => abi::RT_MLX_ARM_CPU_HEAD + percent as u32,
+        }
+    }
+}
+
 /// The typed form of `rt_mlx_settings`: every switch the MLX executor has.
 /// There is no default: a caller states each one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +285,7 @@ pub struct MlxSettings {
     pub moe_path: MoePath,
     /// One timing line per sequence step on stderr. Not a measurement.
     pub profile: bool,
+    pub test_arm: TestArm,
     /// Tensor-name prefixes of towers the executor does not run. A tensor
     /// outside the weights' prefix and under none of these is refused.
     pub ignored_prefixes: Vec<String>,
@@ -993,7 +1022,7 @@ impl Engine {
                     format!("count={}", pointers.len()),
                 )
             })?,
-            reserved: 0,
+            test_arm: settings.test_arm.code(),
             ignored_prefixes: if pointers.is_empty() {
                 std::ptr::null()
             } else {

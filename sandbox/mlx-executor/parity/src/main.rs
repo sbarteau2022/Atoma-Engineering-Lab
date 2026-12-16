@@ -309,6 +309,27 @@ impl Runner {
         Ok((out.logits, out.seqs[0].tokens[0]))
     }
 
+    /// One token in, the engine's greedy token out, no logits (packet K-11).
+    fn step_token(&mut self, seq: &mut Seq, token: u32) -> Result<u32, String> {
+        self.plan_id += 1;
+        let mut s = seq.plan(&[token]);
+        s.emit_logits = false;
+        let plan = StepPlan {
+            plan_id: self.plan_id,
+            seqs: vec![s],
+        };
+        let out = self.engine.run(&plan).map_err(|e| e.to_string())?;
+        if !out.logits.is_empty() || out.seqs.len() != 1 || out.seqs[0].tokens.len() != 1 {
+            return Err(format!(
+                "the engine returned another shape (logits={}, seqs={})",
+                out.logits.len(),
+                out.seqs.len()
+            ));
+        }
+        seq.advance(1);
+        Ok(out.seqs[0].tokens[0])
+    }
+
     fn new_seq(&mut self, tokens: usize) -> Seq {
         self.seq_id += 1;
         Seq::new(&mut self.engine, self.seq_id, tokens)
@@ -444,6 +465,7 @@ fn main() {
         attn_read,
         moe_path: MoePath::DecodeFast,
         profile,
+        test_arm: om_engine_sys::engine::TestArm::Off,
         ignored_prefixes: ignored.clone(),
     };
     let engine = Engine::mlx(

@@ -1,0 +1,28 @@
+samples 9689, median gap 30.3 ms, longest 38.4 ms
+known gpu-read counted GPU read 0.9998 and write nan of the bytes asked; all agents 46.65 GB/s read, 0.49 write
+known gpu-copy counted GPU read 0.9994 and write 1.0008 of the bytes asked; all agents 30.62 GB/s read, 30.33 write
+ceiling: nominal 68.25 GB/s; most this sitting moved under known traffic 60.95 GB/s
+
+median of the runs (lowest to highest of the total in brackets); GB/s over the decode window
+arm                   ms/step   GPU rd   GPU wr     CPU  screen         all agents % nominal % reached GPU MB/stp    x K-10
+idle                        -     0.00     0.00    0.68    0.00    1.09 (0.52-1.96)      1.6%      1.8%
+paged-decode-8bit       19.98    41.88     1.81    2.67    0.00   46.47 (46.09-46.97)     68.1%     76.2%      837.3     1.004
+paged-decode,token-only-8bit    18.99    44.06     1.93    3.08    0.00   49.03 (48.50-49.20)     71.8%     80.4%      836.8     1.003
+paged-decode,scale-port-8bit    19.18    43.63     2.05    3.04    0.00   48.73 (48.32-49.12)     71.4%     80.0%      836.9     1.003
+paged-decode,scale-table-8bit    18.76    43.80     1.82    2.74    0.00   48.47 (48.05-48.55)     71.0%     79.5%      822.1     0.985
+mlx-lm-8bit             16.10    52.03     1.64    0.83    0.00   54.68 (54.56-54.94)     80.1%     89.7%      837.5     1.004
+paged-decode-4bit       14.09    32.72     2.55    4.17    0.00   39.58 (39.15-40.25)     58.0%     64.9%      461.0     1.006
+paged-decode,token-only-4bit    12.95    35.57     2.70    4.34    0.00   42.71 (42.69-42.76)     62.6%     70.1%      460.7     1.005
+paged-decode,scale-port-4bit    12.90    35.66     2.57    3.74    0.00   41.92 (41.87-43.12)     61.4%     68.8%      460.2     1.004
+paged-decode,scale-table-4bit    12.91    34.56     2.66    4.08    0.00   41.55 (41.48-41.86)     60.9%     68.2%      446.6     0.974
+mlx-lm-4bit             10.01    46.02     2.71    1.41    0.00   50.47 (50.27-50.56)     74.0%     82.8%      461.1     1.006
+tokens of paged-decode-8bit  equal paged-decode for the first 768 of 768
+tokens of paged-decode,token-only-8bit equal paged-decode for the first 768 of 768
+tokens of paged-decode,scale-port-8bit equal paged-decode for the first 768 of 768
+tokens of paged-decode,scale-table-8bit equal paged-decode for the first 768 of 768
+tokens of mlx-lm-8bit        equal paged-decode for the first 70 of 768
+tokens of paged-decode-4bit  equal paged-decode for the first 768 of 768
+tokens of paged-decode,token-only-4bit equal paged-decode for the first 768 of 768
+tokens of paged-decode,scale-port-4bit equal paged-decode for the first 768 of 768
+tokens of paged-decode,scale-table-4bit equal paged-decode for the first 768 of 768
+tokens of mlx-lm-4bit        equal paged-decode for the first 768 of 768
