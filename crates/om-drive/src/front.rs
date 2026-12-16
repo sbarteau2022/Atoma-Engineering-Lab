@@ -45,6 +45,7 @@ use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
+use om_engine_sys::engine::OverlapStats;
 use om_ir::OmError;
 use om_sched::types::{Request, RequestSampling};
 use std::collections::{BTreeMap, VecDeque};
@@ -397,6 +398,8 @@ pub struct ShutdownEnd {
     /// The written run, when a directory was given.
     pub record: Option<RunRecord>,
     pub stats: DriveStats,
+    /// The steps the engine enqueued ahead over the whole run.
+    pub overlap: OverlapStats,
 }
 
 /// A driver thread and its ingress.
@@ -530,11 +533,16 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         )
     })?;
     let stats = driver.stats();
+    let overlap = driver.overlap()?;
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
     };
-    Ok(ShutdownEnd { record, stats })
+    Ok(ShutdownEnd {
+        record,
+        stats,
+        overlap,
+    })
 }
 
 impl Service {

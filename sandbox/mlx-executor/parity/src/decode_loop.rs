@@ -60,13 +60,14 @@ pub fn main(args: &[String]) -> ! {
     let mut words = args[5].split(',');
     let attn = words.next().unwrap_or_default();
     let (mut content_check, mut token_only, mut test_arm) = (false, false, TestArm::Off);
+    let mut overlap = false;
     let mut logits_fnv = false;
     for word in words {
         match (word, word.strip_prefix("cpu-head=")) {
             ("content-check", _) => content_check = true,
             ("token-only", _) => token_only = true,
             ("logits-fnv", _) => logits_fnv = true,
-            ("overlap", _) => (token_only, test_arm) = (true, TestArm::Overlap),
+            ("overlap", _) => (token_only, overlap) = (true, true),
             ("scale-table", _) => (token_only, test_arm) = (true, TestArm::ScaleTable),
             ("scale-port", _) => (token_only, test_arm) = (true, TestArm::ScalePort),
             (_, Some(p)) => {
@@ -106,6 +107,9 @@ pub fn main(args: &[String]) -> ! {
         max_in_flight: 1,
     };
     let mut engine = Engine::mlx(&ck.description, &weights, &settings, dir, digest, pool)
+        .unwrap_or_else(|e| stop(&e.to_string()));
+    engine
+        .set_overlap(overlap)
         .unwrap_or_else(|e| stop(&e.to_string()));
     if content_check {
         engine

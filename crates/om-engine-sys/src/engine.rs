@@ -249,13 +249,11 @@ impl MoePath {
     }
 }
 
-/// The timed arms of packets K-10 and K-11. Everything else states `Off`.
+/// The timed arms of packets K-10 and K-11. Everything else states `Off`. The
+/// third arm, the overlapped step, is [`Engine::set_overlap`] (packet S-7b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestArm {
     Off,
-    /// A greedy single-token step without logits is enqueued before the token
-    /// of the step before it is read.
-    Overlap,
     /// Single-token steps read scales and biases through a value table.
     ScaleTable,
     /// `ScaleTable`'s kernel on the plain scales and biases.
@@ -269,7 +267,6 @@ impl TestArm {
     pub const fn code(self) -> u32 {
         match self {
             TestArm::Off => abi::RT_MLX_ARM_NONE,
-            TestArm::Overlap => abi::RT_MLX_ARM_OVERLAP,
             TestArm::ScaleTable => abi::RT_MLX_ARM_SCALE_TABLE,
             TestArm::ScalePort => abi::RT_MLX_ARM_SCALE_PORT,
             TestArm::CpuHead(percent) => abi::RT_MLX_ARM_CPU_HEAD + percent as u32,
@@ -289,6 +286,17 @@ pub struct MlxSettings {
     /// Tensor-name prefixes of towers the executor does not run. A tensor
     /// outside the weights' prefix and under none of these is refused.
     pub ignored_prefixes: Vec<String>,
+}
+
+/// What became of the steps the executor enqueued ahead. `enqueued` is
+/// `used + dropped`, and one more while a step is `held`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverlapStats {
+    pub on: bool,
+    pub held: bool,
+    pub enqueued: u64,
+    pub used: u64,
+    pub dropped: u64,
 }
 
 /// How a sequence's last row becomes a token.
@@ -702,6 +710,17 @@ mod sys {
             on: u32,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_overlap(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_end_sequence(
+            engine: *mut RtEngine,
+            seq_id: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_overlap_get(
+            engine: *const RtEngine,
+            out: *mut abi::rt_overlap_stats,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -903,6 +922,26 @@ mod sys {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
         unsafe { rt_engine_set_content_check(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn set_overlap(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live and exclusively borrowed, and `err` is an
+        // exclusive reference.
+        unsafe { rt_engine_set_overlap(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn end_sequence(h: &mut Handle, seq_id: u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_end_sequence(h.0.as_ptr(), seq_id, err) }
+    }
+
+    pub fn overlap_get(
+        h: &Handle,
+        out: &mut abi::rt_overlap_stats,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; `out` and `err` are exclusive references.
+        unsafe { rt_engine_overlap_get(h.0.as_ptr(), out, err) }
     }
 
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
@@ -1126,6 +1165,53 @@ impl Engine {
             return Err(engine_error("set_content_check", status, &err));
         }
         Ok(())
+    }
+
+    /// Turns the overlapped step on or off (`rt_engine_set_overlap`, packet
+    /// S-7b). The engine refuses with `BUSY` once a step has been submitted or
+    /// with the content check on, and with `UNSUPPORTED` on an executor that
+    /// has no such step.
+    pub fn set_overlap(&mut self, on: bool) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_overlap(&mut self.handle, on, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_overlap", status, &err));
+        }
+        Ok(())
+    }
+
+    /// Says that a sequence takes no more steps (`rt_engine_end_sequence`). A
+    /// step enqueued ahead for it is discarded and no longer reads its pages,
+    /// so this comes before the pages are used for anything else.
+    pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::end_sequence(&mut self.handle, seq_id, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("end_sequence", status, &err));
+        }
+        Ok(())
+    }
+
+    pub fn overlap_stats(&self) -> Result<OverlapStats, OmError> {
+        let mut raw = abi::rt_overlap_stats {
+            on: 0,
+            held: 0,
+            enqueued: 0,
+            used: 0,
+            dropped: 0,
+        };
+        let mut err = blank_error();
+        let status = sys::overlap_get(&self.handle, &mut raw, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("overlap_stats", status, &err));
+        }
+        Ok(OverlapStats {
+            on: raw.on == 1,
+            held: raw.held == 1,
+            enqueued: raw.enqueued,
+            used: raw.used,
+            dropped: raw.dropped,
+        })
     }
 
     /// What the executor's recurrent layer gives for fixed inputs, hashed

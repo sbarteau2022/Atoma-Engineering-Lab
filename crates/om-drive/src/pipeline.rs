@@ -131,7 +131,11 @@ pub(crate) fn build_engine(
             identity.record().parts().weights.0,
             pool,
         )?,
-        Executor::Mlx(source) => mlx_engine(identity, spec, source, pool)?,
+        Executor::Mlx(source) => {
+            let mut engine = mlx_engine(identity, spec, source, pool)?;
+            engine.set_overlap(source.overlap)?;
+            engine
+        }
     };
     let caps = engine.caps();
     if caps.attention_layers > 0 && caps.page_dtype != spec.kv_dtype {
@@ -447,7 +451,10 @@ impl Pipeline {
         Ok(applied.output)
     }
 
+    /// A request gave up its pages: it ended, for whatever cause, or it was
+    /// preempted. The engine is told before the next plan can reuse them.
     fn release(&mut self, request: u64) -> Result<(), OmError> {
+        self.engine.end_sequence(request)?;
         if self.regulated.remove(&request) {
             self.shared
                 .borrow_mut()

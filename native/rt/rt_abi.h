@@ -489,9 +489,8 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
 #define RT_MLX_MOE_GENERAL 2u       /* MoE layers: every step takes the general path */
 
 #define RT_MLX_ARM_NONE 0u
-/* K-11 arm (a): a greedy single-token step without logits is enqueued before
- * the token of the step before it is read. */
-#define RT_MLX_ARM_OVERLAP 1u
+/* 1 was K-11 arm (a), the overlapped step. It is rt_engine_set_overlap now
+ * (packet S-7b), and 1 is refused here. */
 /* K-10's condense test: single-token steps read each group's scale and bias
  * through a model-wide value table and a packed 11-bit index each. PORT is the
  * same kernel reading the plain scales and biases. */
@@ -711,6 +710,35 @@ int32_t rt_engine_completion_set(rt_engine* engine, uint32_t mode, rt_error* err
  * Added without a struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* err);
 
+/* Packet S-7b, ONE_MIND.md §8.4.7, under finding F2 of
+ * evidence/review/k10-k11-arms-R15.txt. on = 1: after a plan of one sequence
+ * with one token, greedy and without logits, the executor enqueues that
+ * sequence's next step before it has read this one's token. The next plan
+ * uses it if it names the same sequence, length, token, pages and snapshot,
+ * and else discards it. What a step enqueued ahead computes stays in arrays
+ * of its own until a plan uses it: no page, snapshot or receipt shows it. Only
+ * before the first rt_submit, RT_BUSY after. Excludes
+ * rt_engine_set_content_check(1), in either order. RT_UNSUPPORTED on an
+ * executor that has none. Added without a struct change to an existing
+ * struct, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
+
+/* The sequence takes no more steps, whatever the cause. A step enqueued ahead
+ * for it is discarded, and on return nothing on the GPU reads its pages. The
+ * caller says this before it reuses them. RT_BUSY while a step is in flight.
+ * Does nothing for a sequence with no step ahead. */
+int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err);
+
+typedef struct rt_overlap_stats {
+    uint32_t on;
+    uint32_t held;     /* 1: a step is enqueued ahead now */
+    uint64_t enqueued; /* == used + dropped + held */
+    uint64_t used;
+    uint64_t dropped;
+} rt_overlap_stats; /* 32 bytes */
+
+int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err);
+
 /* Packet S-2, hole H-KERNEL-PIN-01. SHA-256 over what the executor's first
  * recurrent layer gives, with the loaded weights, for two fixed inputs of 1
  * and 13 tokens (its output, convolution tail and state, every bit). Taken
@@ -852,6 +880,7 @@ RT_STATIC_ASSERT(sizeof(rt_engine_stats) == 48, "rt_engine_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_quant_rule) == 16, "rt_quant_rule layout");
 RT_STATIC_ASSERT(sizeof(rt_weights_desc) == 104, "rt_weights_desc layout");
 RT_STATIC_ASSERT(sizeof(rt_mlx_settings) == 32, "rt_mlx_settings layout");
+RT_STATIC_ASSERT(sizeof(rt_overlap_stats) == 32, "rt_overlap_stats layout");
 RT_STATIC_ASSERT(sizeof(rt_step_detail) == 384, "rt_step_detail layout");
 RT_STATIC_ASSERT(sizeof(rt_engine_timing) == 112, "rt_engine_timing layout");
 RT_STATIC_ASSERT(sizeof(rt_completion_stats) == 64, "rt_completion_stats layout");

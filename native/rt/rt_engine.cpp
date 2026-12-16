@@ -241,6 +241,7 @@ struct rt_engine {
     uint64_t completed = 0;
     uint64_t rejected = 0;
     bool shutting_down = false;
+    bool overlap = false;  // rt_engine_set_overlap
     rt_engine_timing timing{};  // running totals; now_ns filled on read
     std::string fault;          // first broken invariant; empty on a healthy engine
 
@@ -953,8 +954,52 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
             rt::fail(RT_BUSY, Diag("content checking is fixed once a plan has been submitted")
                                   .kv("submitted", engine->submitted)
                                   .kv("asked", on));
+        if (on == 1u && engine->overlap)
+            rt::fail(RT_BUSY, "content checking and the overlapped step exclude each other, and overlap is on");
         engine->pages.set_content_check(on == 1u);
         engine->snapshots.set_content_check(on == 1u);
+    });
+}
+
+int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_overlap";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("the overlapped step is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", on));
+        if (on == 1u && engine->pages.content_check())
+            rt::fail(RT_BUSY, "the overlapped step and content checking exclude each other, and checking is on");
+        engine->executor->set_overlap(on == 1u);
+        engine->overlap = on == 1u;
+    });
+}
+
+int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err) {
+    static const char kSite[] = "rt_engine_end_sequence";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->in_flight != 0)
+            rt::fail(RT_BUSY, Diag("a step is in flight and may be this sequence's")
+                                  .kv("seq_id", seq_id)
+                                  .kv("in_flight", engine->in_flight));
+        engine->executor->end_sequence(seq_id);
+    });
+}
+
+int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err) {
+    static const char kSite[] = "rt_engine_overlap_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const rt::OverlapCounts c = engine->executor->overlap_counts();
+        *out = rt_overlap_stats{engine->overlap ? 1u : 0u, c.held ? 1u : 0u, c.enqueued, c.used, c.dropped};
     });
 }
 
@@ -1354,6 +1399,7 @@ int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count
     if (!pages) return null_arg(err, kSite, "pages");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        engine->executor->pools_changed();
         engine->pages.free(pages, count);
     });
 }
@@ -1363,6 +1409,7 @@ int32_t rt_page_copy(rt_engine* engine, rt_page_ref src, rt_page_ref dst, rt_err
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        engine->executor->pools_changed();
         engine->pages.copy(src, dst);
     });
 }
@@ -1406,6 +1453,7 @@ int32_t rt_snapshot_free(rt_engine* engine, const rt_snapshot_ref* snaps, uint32
     if (!snaps) return null_arg(err, kSite, "snaps");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
+        engine->executor->pools_changed();
         engine->snapshots.free(snaps, count);
     });
 }
@@ -1463,6 +1511,7 @@ int32_t rt_page_write(rt_engine* engine, rt_page_ref page, const float* in, uint
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->pages.page_floats(), "page");
         engine->pages.check_unpinned(page);
+        engine->executor->pools_changed();
         engine->pages.write_floats(page, in, floats);
     });
 }
@@ -1487,6 +1536,7 @@ int32_t rt_snapshot_write(rt_engine* engine, rt_snapshot_ref snap, const float* 
         std::lock_guard<std::mutex> lk(engine->mu);
         check_floats(floats, engine->snapshots.floats_per_snapshot(), "snapshot");
         engine->snapshots.check_unpinned(snap);
+        engine->executor->pools_changed();
         engine->snapshots.write_floats(snap, in, floats);
     });
 }
@@ -1509,6 +1559,7 @@ int32_t rt_page_write_raw(rt_engine* engine, rt_page_ref page, const void* in, u
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         engine->pages.check_unpinned(page);
+        engine->executor->pools_changed();
         engine->pages.write_raw(page, in, bytes);
     });
 }
@@ -1531,6 +1582,7 @@ int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const voi
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         engine->snapshots.check_unpinned(snap);
+        engine->executor->pools_changed();
         engine->snapshots.write_raw(snap, in, bytes);
     });
 }

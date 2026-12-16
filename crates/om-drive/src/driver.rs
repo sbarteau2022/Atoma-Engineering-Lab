@@ -37,7 +37,7 @@ use crate::policy::{refuse, RegSide};
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
-use om_engine_sys::engine::Engine;
+use om_engine_sys::engine::{Engine, OverlapStats};
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::record::{InputEvent, NoPlanReason};
@@ -469,6 +469,11 @@ impl Driver {
     /// scheduler's back; nothing in the driver does.
     pub fn engine_mut(&mut self) -> &mut Engine {
         &mut self.pipe.engine
+    }
+
+    /// What became of the steps the engine enqueued ahead (packet S-7b).
+    pub fn overlap(&self) -> Result<OverlapStats, OmError> {
+        self.pipe.engine.overlap_stats()
     }
 
     /// The scheduler's input log so far.
