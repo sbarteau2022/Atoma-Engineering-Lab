@@ -748,6 +748,14 @@ int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt
  * RT_UNSUPPORTED for an executor or a model without such a layer. Added
  * without a struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_error* err);
+
+/* Packet S-7c. The MLX executor computes a plan's single-token steps together,
+ * each with the bits it has alone. `passes` counts the passes that computed
+ * two or more sequences, `rows` the sequences' steps in them, since the engine
+ * was created; 0 and 0 for an executor without such a pass. Added without a
+ * struct change, so RT_ABI_VERSION stays 3. */
+int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* rows, rt_error* err);
+
 int32_t rt_engine_completion_get(const rt_engine* engine, rt_completion_stats* out, rt_error* err);
 
 /* What the engine is running on. Read once at attach time and stored next to

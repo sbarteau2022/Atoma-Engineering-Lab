@@ -1013,6 +1013,10 @@ async fn run(
                         o.used,
                         o.dropped
                     );
+                    eprintln!(
+                        "om-server: several sequences in one pass: passes={} rows={}",
+                        end.rows.0, end.rows.1
+                    );
                 }
             }
             Err(e) => {

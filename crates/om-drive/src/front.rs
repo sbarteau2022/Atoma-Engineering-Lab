@@ -400,6 +400,9 @@ pub struct ShutdownEnd {
     pub stats: DriveStats,
     /// The steps the engine enqueued ahead over the whole run.
     pub overlap: OverlapStats,
+    /// Passes that computed several sequences' rows, and those rows
+    /// (`Engine::rows_in_one_pass`).
+    pub rows: (u64, u64),
 }
 
 /// A driver thread and its ingress.
@@ -534,6 +537,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
     })?;
     let stats = driver.stats();
     let overlap = driver.overlap()?;
+    let rows = driver.engine_mut().rows_in_one_pass()?;
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
         None => None,
@@ -542,6 +546,7 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
         record,
         stats,
         overlap,
+        rows,
     })
 }
 

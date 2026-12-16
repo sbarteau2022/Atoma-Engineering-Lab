@@ -37,6 +37,11 @@ struct OverlapCounts {
     uint64_t enqueued = 0, used = 0, dropped = 0;
 };
 
+// Packet S-7c: passes that computed one token of each of several sequences, and the sequences' steps in them.
+struct RowCounts {
+    uint64_t passes = 0, rows = 0;
+};
+
 class Executor {
 public:
     virtual ~Executor() = default;
@@ -44,6 +49,7 @@ public:
                          const EmbedPool& embeds, ExecOutput& out) = 0;
     virtual uint32_t determinism_modes() const = 0;  // RT_MODE_* bitmask
     virtual uint64_t page_floats() const = 0;
+    virtual RowCounts row_counts() const { return {}; }
     virtual uint64_t snapshot_floats() const = 0;
     // The known answer of rt_engine_kernel_answer, taken once at construction; nullopt when there is none.
     virtual std::optional<std::array<uint8_t, 32>> kernel_answer() const { return std::nullopt; }
