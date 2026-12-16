@@ -992,6 +992,10 @@ async fn run(
                         end.stats.refused,
                         end.stats.ended
                     );
+                    eprintln!(
+                        "om-server: several sequences in one pass: passes={} rows={}",
+                        end.rows.0, end.rows.1
+                    );
                 }
             }
             Err(e) => {

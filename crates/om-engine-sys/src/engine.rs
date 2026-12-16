@@ -702,6 +702,12 @@ mod sys {
             on: u32,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_rows_get(
+            engine: *const RtEngine,
+            passes: *mut u64,
+            rows: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
         fn rt_engine_kernel_answer(
             engine: *const RtEngine,
             out: *mut u8,
@@ -903,6 +909,11 @@ mod sys {
         // SAFETY: `h` is live and exclusively borrowed, and `err` is an
         // exclusive reference.
         unsafe { rt_engine_set_content_check(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn rows_get(h: &Handle, passes: &mut u64, rows: &mut u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; the other three are exclusive references.
+        unsafe { rt_engine_rows_get(h.0.as_ptr(), passes, rows, err) }
     }
 
     pub fn kernel_answer(h: &Handle, out: &mut [u8; 32], err: &mut abi::rt_error) -> i32 {
@@ -1126,6 +1137,17 @@ impl Engine {
             return Err(engine_error("set_content_check", status, &err));
         }
         Ok(())
+    }
+
+    /// How many passes computed one token of each of several sequences, and
+    /// the sequences' steps in them (`rt_engine_rows_get`, packet S-7c).
+    pub fn rows_in_one_pass(&self) -> Result<(u64, u64), OmError> {
+        let (mut passes, mut rows, mut err) = (0, 0, blank_error());
+        let status = sys::rows_get(&self.handle, &mut passes, &mut rows, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("rows_in_one_pass", status, &err));
+        }
+        Ok((passes, rows))
     }
 
     /// What the executor's recurrent layer gives for fixed inputs, hashed

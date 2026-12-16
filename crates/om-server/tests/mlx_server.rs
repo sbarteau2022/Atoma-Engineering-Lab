@@ -469,6 +469,10 @@ fn acceptance(variable: &str, bits: &str) {
     let manifest = find("manifest digest ");
     let manifest = manifest.rsplit(' ').next().unwrap();
     writeln!(report, "{}", find("om-server: run: ")).unwrap();
+    // Packet S-7c: the overlapping replies went through shared passes.
+    let shared = find("om-server: several sequences in one pass: ");
+    assert!(!shared.contains(" passes=0 "), "{shared}");
+    writeln!(report, "{shared}").unwrap();
     writeln!(report, "{}", plans(&run_dir.0, &width)).unwrap();
     let verify = |engine: &str, digest: &str| {
         run(&[

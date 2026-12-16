@@ -39,5 +39,9 @@ hyper = { version = "1", default-features = false, features = ["client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client", "client-legacy"] }
 
 [[test]]
+name = "rows"
+required-features = ["mlx"]
+
+[[test]]
 name = "mlx_server"
 required-features = ["mlx"]

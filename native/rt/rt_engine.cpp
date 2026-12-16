@@ -958,6 +958,18 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
     });
 }
 
+int32_t rt_engine_rows_get(const rt_engine* engine, uint64_t* passes, uint64_t* rows, rt_error* err) {
+    static const char kSite[] = "rt_engine_rows_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!passes) return null_arg(err, kSite, "passes");
+    if (!rows) return null_arg(err, kSite, "rows");
+    return guarded(err, kSite, [&] {
+        const rt::RowCounts c = engine->executor->row_counts();
+        *passes = c.passes;
+        *rows = c.rows;
+    });
+}
+
 int32_t rt_engine_kernel_answer(const rt_engine* engine, uint8_t out[32], rt_error* err) {
     static const char kSite[] = "rt_engine_kernel_answer";
     if (!engine) return null_arg(err, kSite, "engine");
