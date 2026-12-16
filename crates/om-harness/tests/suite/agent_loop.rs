@@ -954,10 +954,20 @@ fn a_call_that_outlives_its_wall_budget_is_killed_and_reported_as_timed_out() {
         pt.wall_millis = 150;
     }
     let plan = plan(p);
-    let mut model = HandBuilt::replies(vec![calling(vec![shell("c1", "sleep 5")]), finish_reply()]);
+    // The child would run 60 s; the kill is proved by the run ending in under
+    // half of that. The margin is wide on purpose: the bound must not depend on
+    // machine load (it failed 4 of 12 under 36 parallel test programs on the M1
+    // when it was 4 s against a 5 s child). TimedOut and the message carry the
+    // rest of the proof. `exec` puts sleep in the shell's place, so the kill
+    // reaches it on every /bin/sh (dash forks otherwise and the sleep would
+    // outlive the test: the stated limit in executor.rs, no group kill).
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![shell("c1", "exec sleep 60")]),
+        finish_reply(),
+    ]);
     let started = std::time::Instant::now();
     let run = rig.run(&plan, &mut model, &mut Clock::ticking(10));
-    assert!(started.elapsed().as_secs() < 4, "the call was not killed");
+    assert!(started.elapsed().as_secs() < 30, "the call was not killed");
     assert_eq!(
         model.shown("c1"),
         "error: the call timed out (wall_millis=150)"
