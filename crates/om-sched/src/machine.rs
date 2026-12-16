@@ -1579,7 +1579,16 @@ impl SchedulerCore {
             });
         }
         self.admit()?;
-        let plan = self.build_step()?;
+        let mut plan = self.build_step()?;
+        if plan.is_none() && self.running.is_empty() && !self.waiting.is_empty() {
+            // The step preempted the last running request for want of pages
+            // and so planned nothing, though the pages it freed may now admit
+            // the head of the queue. Admit once more rather than answer
+            // Stalled: a caller takes Stalled with work waiting as a fault
+            // (review om-dag-2a-R15, re-review). Once only, so it ends.
+            self.admit()?;
+            plan = self.build_step()?;
+        }
         let finished = std::mem::take(&mut self.finished);
         Ok(match plan {
             Some(plan) => Output::Plan { plan, finished },
@@ -2676,6 +2685,8 @@ impl Session {
 
 #[cfg(test)]
 mod defect_tests;
+#[cfg(test)]
+mod fuzz_tests;
 #[cfg(test)]
 mod log_tests;
 #[cfg(test)]
