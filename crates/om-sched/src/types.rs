@@ -53,6 +53,40 @@ pub struct SchedulerConfig {
     /// open refuses with "checkpoint stride is absent". A model with no
     /// recurrent layer leaves this `None`.
     pub checkpoint_stride: Option<u32>,
+    /// How a request finds its cached prefix. Packet DAG-2, ONE_MIND.md
+    /// §3.5.2 and §8.4.13.
+    pub prefix_index: PrefixIndex,
+}
+
+/// How the prefix cache is searched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixIndex {
+    /// Page by page from the first id, by chain hash (the source's index).
+    Pages,
+    /// By typed span path through `om-dag`: reuse only along spans,
+    /// only prefill-written state, and only at a cut of the request's chunk
+    /// plan (`om_dag::chunk_ends`) that is also a page edge. Prefill steps
+    /// run whole planned chunks. Needs the prefix cache on and persistence
+    /// off (persisting the DAG is not built).
+    Dag,
+}
+
+impl PrefixIndex {
+    /// The byte the record stores.
+    pub const fn raw(self) -> u8 {
+        match self {
+            PrefixIndex::Pages => 1,
+            PrefixIndex::Dag => 2,
+        }
+    }
+
+    pub const fn from_raw(raw: u8) -> Option<PrefixIndex> {
+        match raw {
+            1 => Some(PrefixIndex::Pages),
+            2 => Some(PrefixIndex::Dag),
+            _ => None,
+        }
+    }
 }
 
 /// How a request samples. Seeded draws use

@@ -32,6 +32,7 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
         persist: false,
         // The source tests state stride 1 page: a checkpoint at every page
         // boundary, which is what those tests lock. Packet SV-2, §8.4.9.
+        prefix_index: crate::types::PrefixIndex::Pages,
         checkpoint_stride: if recurrent { Some(1) } else { None },
     }
 }
