@@ -1359,6 +1359,19 @@ Status: **FROZEN 2026-12-16** by the certifier (review `evidence/review/s2-R15.t
 - **Raw files.** `scripts/bench/inf1_m1.sh` and its reader, reviewed by someone other than their author before the sitting; `evidence/m1/inf1/`.
 <!-- PREREG:PR-INF-1-M1:END -->
 
+<!-- PREREG:PR-INF-2-M1:BEGIN -->
+### PR-INF-2-M1 — The same cells against the hardware-agnostic servers on the same M1
+
+Status: DRAFT 2026-12-16, written by the certifier on the owner's word ("since we're supposed to be a hardware agnostic server, shouldn't we be up against the hardware that is the same"). Freezes before any timed number of its new arms; the runner and reader of PR-INF-1-M1 are reused and extended, and reviewed by a non-author before the sitting.
+
+- **Why.** PR-INF-1-M1's other arms are Apple-only servers (mlx-lm, oMLX). Our server is designed to be hardware-agnostic (§3.4.4), so it must also stand against the servers that are hardware-agnostic themselves, run on the same machine. Both are in the server audit (`evidence/intake/server-frontier/notes/llama.cpp.md`, `vllm-metal.md`) and both read Qwen3.5's gated-delta layers.
+- **Arms.** (A) and (B) as in PR-INF-1-M1. (D) llama.cpp `llama-server` with its Metal backend, newest release on the day, default settings but prompt cache reuse off. (E) vLLM with the vllm-metal plugin, newest release on the day, prefix caching off; if it does not start within the M1's 8 GB, its refusal is its result and is recorded with the memory it asked for.
+- **Weights.** Not the same files, and this is stated, not hidden: (D) runs GGUF Q8_0 and Q4_K_M converted by llama.cpp's own converter from the official Qwen/Qwen3.5-0.8B checkpoint (revision and SHA-256 recorded); (E) and ours run the MLX 8-bit and 4-bit files of R-008. Each pair is matched by bits per weight. Bytes read per token are recorded for every arm, since on this machine they set the decode rate.
+- **Quality beside speed.** Because the weights differ, speed alone cannot decide. Each arm's greedy reply on the 13 PR-MLX-3 cases is scored against the float32 pass of the official checkpoint (share of the 32 positions where the arm's token is the float32 argmax, and where it is not, whether the position is decided). Reported per arm; it decides nothing alone and is read beside the speed verdict.
+- **Cells, prompts, order, clock, conditions, verdict.** As PR-INF-1-M1, with (D) and (E) in the rotation; G-STAT for (A) against (D) and (A) against (E), separately.
+- **Not covered.** Any other hardware. On CUDA the field is vLLM, SGLang and TensorRT-LLM on the same card; that block waits for the hardware (§3.4.4).
+<!-- PREREG:PR-INF-2-M1:END -->
+
 <!-- PREREG:PR-MEM-1:BEGIN -->
 ### PR-MEM-1 — Does typed relational structure beat recency for KV reuse?
 
