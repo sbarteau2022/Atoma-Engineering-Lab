@@ -1,0 +1,19 @@
+graph code-atoma-engineering-lab excluded component_nodes 16
+graph code-atoma-rust-runtime excluded component_nodes 20
+graph code-atoma-vite excluded component_nodes 47
+graph code-dynanic-hyperbolic-neural-graph excluded component_nodes 40
+graph code-elle-worker component_nodes 392 reading TREE-LIKE
+graph code-elle excluded component_nodes 63
+graph code-metahackathon excluded component_nodes 11
+graph code-ple-harness excluded component_nodes 56
+graph code-rust-ts-tokio-inference-engine excluded component_nodes 36
+graph code-semdag-ir-bm25 refused component too small for a quadruple: 1 nodes
+K-CODE open
+K-MIND undetermined
+K-TRACE not-in-this-run
+prediction mixed_curvature
+statement hyperbolic-with-euclidean-inner beats hyperbolic-alone
+owner 2026-12-15
+status NOT-MEASURED
+reason this run measures graph hyperbolicity; it trains nothing and measures no quality
+pr-mem-3s NOT-RUN k-mind export is packet P8-04

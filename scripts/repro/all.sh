@@ -649,6 +649,30 @@ def check_row(row):
                 return "fail", "reader.txt does not contain %s" % line
         return "ok", "edge sha256 matches the receipt; the 16-node component is excluded"
 
+    if rid == "R-028":
+        receipt = resolve("evidence/mem3/run-v4/receipt.txt")
+        reader = resolve("evidence/mem3/run-v4/reader.txt")
+        sums = check_sums("evidence/mem3/graphs/SHA256SUMS")
+        if not receipt.is_file() or not reader.is_file() or sums is None:
+            return "absent", "mem3 run-v4 files are absent"
+        if sums["fail"]:
+            return "fail", sums["fail"]
+        body = receipt.read_text()
+        gdir = resolve("evidence/mem3/graphs/code-elle-worker.edges").parent
+        for edges in sorted(gdir.glob("code-*.edges")):
+            if sha256_file(edges) not in body:
+                return "fail", "%s sha256 is not the one the receipt names" % edges.name
+        text = reader.read_text()
+        for line in (
+            "graph code-elle-worker component_nodes 392 reading TREE-LIKE",
+            "K-CODE open",
+            "K-MIND undetermined",
+            "status NOT-MEASURED",
+        ):
+            if line not in text:
+                return "fail", "run-v4/reader.txt does not contain %s" % line
+        return "ok", "ten edge files match SHA256SUMS and the receipt; reader says K-CODE open"
+
     if rid == "R-023":
         report = check_sums("evidence/m1/bytes/SHA256SUMS")
         if report is None:
@@ -694,10 +718,11 @@ def check_row(row):
 
 def main():
     rows = load_ledger()
-    want = ["R-%03d" % i for i in range(1, 25)]
+    # Append-only ledger: the rows must be R-001 to R-<n> in order, no gap.
+    want = ["R-%03d" % i for i in range(1, len(rows) + 1)]
     got = [r["id"] for r in rows]
-    if got != want:
-        print("FAIL ledger rows are %s, want R-001 through R-024" % ",".join(got))
+    if not rows or got != want:
+        print("FAIL ledger rows are %s, want R-001 through R-%03d in order" % (",".join(got), len(rows)))
         return 1
     for row in rows:
         if not row["label"].startswith("MEASURED"):

@@ -1,0 +1,5 @@
+om-bench mem3 raw 1
+graph code-semdag-ir-bm25
+kind K-CODE
+corpus
+refused component too small for a quadruple: 1 nodes

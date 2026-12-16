@@ -1,0 +1,2 @@
+target/release/om-bench mem3 run evidence/mem3/graphs --out evidence/mem3/run-v4
+target/release/om-bench mem3 read evidence/mem3/run-v4

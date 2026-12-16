@@ -1,0 +1,22 @@
+machine Linux x86_64 (cloud container)
+cpu Intel(R) Xeon(R) Processor @ 2.10GHz
+rustc 1.97.0 (2d8144b78 2026-07-07), om-bench --release
+code commit 31207b59245e7d34b594ce40b7bc09f8e752b7bde7cb2301f1f2687156c95edc
+graphs committed before measurement at 31207b59245e7d34b594ce40b7bc09f8e752b7bde7cb2301f1f2687156c95edc (evidence/mem3/graphs/SHA256SUMS, PINS.txt)
+pins all ten fetched; none named as missing
+result K-CODE open on 1 admitted graph of 10 (code-elle-worker TREE-LIKE); 8 excluded under 64 nodes; 1 refused (code-semdag-ir-bm25, 0 edges)
+code-elle-worker h mean 0.03178 (batches 0.03140..0.03223), matched random band 0.04546..0.05327, tree 0 exact
+second implementation scripts/verify/mem3_sample.py agrees on code-elle-worker: 30 lines equal
+replay: a second mem3 run into a fresh directory is byte-identical
+K-MIND undetermined (P8-04 not run; V5-5)
+edge files consumed:
+a854b8249abaec54652a480c66417933c5737ae4d9d7b86ae0948a525d03cd2b  code-atoma-engineering-lab.edges
+67a93529f82c315a8e21763feffca4c1660f8b3c747561a4783db3e3351eaea9  code-atoma-rust-runtime.edges
+71caf6989caeed0f3dcc5553d68ee4fa9973988f1d7f9e32a78f4498257d7d24  code-atoma-vite.edges
+ac0d07a275caba808c95536731be898118aa15ba1c09aa5e5d6a8432486624de  code-dynanic-hyperbolic-neural-graph.edges
+620ef1d840f65bc24dbba8c5a4ed45bd0f3ed02089cfd6a62d65845582fd6e91  code-elle-worker.edges
+e03bf6ad905a8ca85bfbc57cba26b9b38a31a5d08f891ffc640b275aa34400cd  code-elle.edges
+9b778d5829661b5e2f6c56ed03f4bf9ddd08e09012ffd3cd4acb414a82957eac  code-metahackathon.edges
+aed781b16bd9a15373b7a4ebf6c94c51596cc9d7a8fb0eb1ad7f582b428bef35  code-ple-harness.edges
+3d88c1557392c40673a6ec8170ff92d6f389dfaef5802090b6fc299d9c59f5fd  code-rust-ts-tokio-inference-engine.edges
+06ce04f31c5dbd31fa056be74913ae9de3d7b967c6bbe160e4636b7b146b1bb4  code-semdag-ir-bm25.edges
