@@ -39,6 +39,12 @@ for p in one-row-too-many state-of-the-full-pass mlx-rows-product one-kv-row-too
         # The extra row lies past the live positions and the next step overwrites it: live state is right, so no
         # property of the block can fail. The runner's `tail` column sees it.
         said "$RC $(grep -c '; 0 left a byte changed' "$W/out" || true)" "0 0" "$p passes the properties and is seen in the tail"
+    elif [ "$p" = mlx-rows-product ]; then
+        # MLX sends one or two rows to its one-row kernel (evidence/intake/qmv-rows/AUDIT.txt), so at M = 2 this patch
+        # changes no bit (mlx_rows_bits.py beside this script; output in the dev folder) and there is no fault to see.
+        # The first run, at 16b3db2, expected four failing widths; its output is kept as engine-faults-first.txt.
+        said "$RC $(grep '^M=' "$W/out" | sed 's/  .*//' | tr '\n' ',')" "0 M=2 pass,M=4 FAIL,M=8 FAIL,M=16 FAIL," \
+            "$p is caught at 4, 8 and 16 rows; at 2 it is the same product"
     else
         said "$RC $(grep -c '^M=.* FAIL' "$W/out" || true)" "1 4" "$p is caught at every width"
     fi

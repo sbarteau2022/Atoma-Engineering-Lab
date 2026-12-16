@@ -1,0 +1,157 @@
+commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059
+
+== one-row-too-many
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 3 text(s), runs 8bit-A 4bit-A
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 732 used 533 dropped 199
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 732 used 550 dropped 182
+8bit-A: 240 verify passes; 208 left a byte changed past the live positions (no property reads this)
+4bit-A: 240 verify passes; 208 left a byte changed past the live positions (no property reads this)
+M=2 FAIL  1:ok 2:18 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=2 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=2 k=0: logits row 0 differs from solo's in 247608 of 248320 values
+    property 2, 8bit-A: dev-late s=0 M=2 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-late s=0 M=2 k=0: logits row 0 differs from solo's in 247569 of 248320 values
+    property 2, 8bit-A: dev-late s=29 M=2 k=0: R' is not solo's after step 29
+    property 2, 8bit-A: dev-late s=29 M=2 k=0: the steps that follow give other ids
+    and 12 more
+M=4 FAIL  1:ok 2:85 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 0 differs from solo's in 247608 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 1 differs from solo's in 245605 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 2 differs from solo's in 244717 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=1: R' is not solo's after step 1
+    property 2, 8bit-A: dev-13 s=0 M=4 k=1: the steps that follow give other ids
+    and 79 more
+M=8 FAIL  1:ok 2:313 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 0 differs from solo's in 247608 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 1 differs from solo's in 245605 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 2 differs from solo's in 244717 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 3 differs from solo's in 244175 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 4 differs from solo's in 242138 of 248320 values
+    and 307 more
+M=16 FAIL  1:ok 2:1155 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 0 differs from solo's in 247608 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 1 differs from solo's in 245605 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 2 differs from solo's in 244717 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 3 differs from solo's in 244175 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 4 differs from solo's in 242138 of 248320 values
+    and 1149 more
+reader exit 1
+ok: one-row-too-many is caught at every width
+
+== state-of-the-full-pass
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 3 text(s), runs 8bit-A 4bit-A
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 732 used 402 dropped 330
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 732 used 476 dropped 256
+8bit-A: 240 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-A: 240 verify passes; 0 left a byte changed past the live positions (no property reads this)
+M=2 FAIL  1:ok 2:18 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=2 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=2 k=0: logits row 0 differs from solo's in 247608 of 248320 values
+    property 2, 8bit-A: dev-late s=0 M=2 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-late s=0 M=2 k=0: logits row 0 differs from solo's in 247569 of 248320 values
+    property 2, 8bit-A: dev-late s=29 M=2 k=0: R' is not solo's after step 29
+    property 2, 8bit-A: dev-late s=29 M=2 k=0: the steps that follow give other ids
+    and 12 more
+M=4 FAIL  1:ok 2:86 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 0 differs from solo's in 247601 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 1 differs from solo's in 247181 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=0: logits row 2 differs from solo's in 246067 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=4 k=1: R' is not solo's after step 1
+    property 2, 8bit-A: dev-13 s=0 M=4 k=1: the steps that follow give other ids
+    and 80 more
+M=8 FAIL  1:ok 2:327 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: the steps that follow give other ids
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 0 differs from solo's in 247254 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 1 differs from solo's in 247465 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 2 differs from solo's in 246927 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=8 k=0: logits row 3 differs from solo's in 247501 of 248320 values
+    and 321 more
+M=16 FAIL  1:ok 2:1193 3:ok 4:not run
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: R' is not solo's after step 0
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: the steps that follow give other ids
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 0 differs from solo's in 247905 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 1 differs from solo's in 247823 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 2 differs from solo's in 247451 of 248320 values
+    property 2, 8bit-A: dev-13 s=0 M=16 k=0: logits row 3 differs from solo's in 247596 of 248320 values
+    and 1187 more
+reader exit 1
+ok: state-of-the-full-pass is caught at every width
+
+== mlx-rows-product
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 3 text(s), runs 8bit-A 4bit-A
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 732 used 548 dropped 184
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 732 used 600 dropped 132
+8bit-A: 240 verify passes; 72 left a byte changed past the live positions (no property reads this)
+4bit-A: 240 verify passes; 16 left a byte changed past the live positions (no property reads this)
+M=2 pass  1:ok 2:ok 3:ok 4:not run
+M=4 FAIL  1:63 2:105 3:ok 4:not run
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: K' is not solo's after step 3
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: R' is not solo's after step 3
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: logits row 0 differs from solo's in 204520 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: logits row 1 differs from solo's in 200773 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: logits row 2 differs from solo's in 219307 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=4 k=full: logits row 3 differs from solo's in 216397 of 248320 values
+    and 162 more
+M=8 FAIL  1:97 2:374 3:ok 4:not run
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: K' is not solo's after step 7
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: R' is not solo's after step 7
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: logits row 0 differs from solo's in 204520 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: logits row 1 differs from solo's in 200773 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: logits row 2 differs from solo's in 219307 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=8 k=full: logits row 3 differs from solo's in 216397 of 248320 values
+    and 465 more
+M=16 FAIL  1:162 2:1287 3:ok 4:not run
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: K' is not solo's after step 15
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: R' is not solo's after step 15
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: the steps that follow give other ids
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: logits row 0 differs from solo's in 212649 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: logits row 1 differs from solo's in 209365 of 248320 values
+    property 1, 8bit-A: dev-13 s=0 M=16 k=full: logits row 2 differs from solo's in 216102 of 248320 values
+    and 1443 more
+reader exit 0
+NOT as expected: mlx-rows-product is caught at every width
+
+== one-kv-row-too-many
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 3 text(s), runs 8bit-A 4bit-A
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 732 used 609 dropped 123
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 732 used 609 dropped 123
+8bit-A: 240 verify passes; 208 left a byte changed past the live positions (no property reads this)
+4bit-A: 240 verify passes; 208 left a byte changed past the live positions (no property reads this)
+M=2 pass  1:ok 2:ok 3:ok 4:not run
+M=4 pass  1:ok 2:ok 3:ok 4:not run
+M=8 pass  1:ok 2:ok 3:ok 4:not run
+M=16 pass  1:ok 2:ok 3:ok 4:not run
+reader exit 0
+ok: one-kv-row-too-many passes the properties and is seen in the tail
+
+== end_sequence is not called when a request ends (s7b-R15 F1)
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... FAILED
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... FAILED
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+thread 'at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap' (5441456) panicked at crates/om-server/tests/overlap.rs:175:5:
+thread 'at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap' (5441542) panicked at crates/om-server/tests/overlap.rs:175:5:
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.09s
+ok: caught by overlap.rs
+
+== no fault
+development text, no gate: commit 16b3db26eb0e600903c7f62893aa3df531367b09f5afd0f28e263266777af059, 3 text(s), runs 8bit-A 4bit-A
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 732 used 609 dropped 123
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 732 used 609 dropped 123
+8bit-A: 240 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-A: 240 verify passes; 0 left a byte changed past the live positions (no property reads this)
+M=2 pass  1:ok 2:ok 3:ok 4:not run
+M=4 pass  1:ok 2:ok 3:ok 4:not run
+M=8 pass  1:ok 2:ok 3:ok 4:not run
+M=16 pass  1:ok 2:ok 3:ok 4:not run
+reader exit 0
+ok: every width passes
+test at_4bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... ok
+test at_8bit_a_sequence_that_ends_leaves_what_it_leaves_without_the_overlap ... ok
+test the_overlap_and_the_content_check_refuse_each_other_and_a_late_change ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.15s
+ok: overlap.rs passes
