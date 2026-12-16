@@ -70,3 +70,11 @@ F5 (consumer). crates/om-engine-sys/src/torus_kernel.rs declares the C entry
 
 Timing: the PR prints about 0.8 ms per push and 0.7 ms per readout (host
 wait, batch of the vector cases). Not a claim; no ledger row.
+
+F4 RESULT (2026-12-16, M1 run, evidence/review/t-k1-gain-fault/, PR 72). My predicted mutant was wrong: a one-unit
+change of kCircularGain is NOT caught by the vector file. The gain has 60 binary places and sine and cosine keep 31,
+so changes up to 2^22 units pass and 2^23 and up fail. The vector file proves the kernel on its own inputs, not the
+constants to the last digit. Fixed by the certifier: crates/om-torus/tests/metal_constants.rs reads the shader's
+declarations of kCircularGain and kAtanPi (comments stripped) and compares them with om-fixed's CIRCULAR_GAIN and
+ATAN_PI, made pub for this. It runs in the default cargo test with no Metal. Planted and caught: gain +1, last atan
+entry +1, a wrong declaration beside a correct one left in a comment. F4 closed.
