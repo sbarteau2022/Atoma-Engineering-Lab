@@ -331,6 +331,23 @@ fn validate_open(
             [u64::from(cfg.prefix_cache), u64::from(cfg.persist), 0],
         ));
     }
+    // A planned chunk is never trimmed, and decodes are planned first, so a
+    // budget below chunk + (max_running - 1) can hold a prompt back while
+    // other requests decode (outside review of DAG-2a, N1). Refused here.
+    if cfg.prefix_index == PrefixIndex::Dag
+        && u64::from(cfg.token_budget)
+            < u64::from(eff_chunk(cfg)) + u64::from(cfg.max_running.saturating_sub(1))
+    {
+        return Err(Refusal::new(
+            RefusalKind::ConfigDagBudget,
+            0,
+            [
+                u64::from(cfg.token_budget),
+                u64::from(eff_chunk(cfg)),
+                u64::from(cfg.max_running),
+            ],
+        ));
+    }
     if cfg.page_tokens == 0 || !cfg.page_tokens.is_power_of_two() {
         return Err(Refusal::new(
             RefusalKind::ConfigPageTokens,
@@ -1030,7 +1047,7 @@ impl SchedulerCore {
                 .lookup(
                     req.id,
                     req.prompt.len() as u32,
-                    |h| self.hash_page.contains_key(h),
+                    |h, p| self.hash_page.get(h) == Some(p),
                     |h| !recurrent || self.snap_cache.contains_key(h),
                 )
                 .map_err(|_| inv(InvariantSite::Dag, req.id, 2))?;
@@ -1277,6 +1294,9 @@ impl SchedulerCore {
             .remove(&k)
             .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, u64::from(k.0), 0))?;
         self.hash_page.remove(&hash);
+        if let Some(t) = self.typed.as_mut() {
+            t.forget(&hash);
+        }
         self.meta.remove(&k);
         self.blocks.forget(meta.page);
         if let Some(info) = self.blocks_info.remove(&hash) {
@@ -1894,7 +1914,8 @@ impl SchedulerCore {
             last_registered_here = ok;
             let id = self.running[idx].req.id;
             if let Some(t) = self.typed.as_mut() {
-                t.note_block(id, b as u32, h);
+                t.note_block(id, b as u32, h, page, ok)
+                    .map_err(|_| inv(InvariantSite::Dag, id, 7))?;
             }
             self.running[idx].hashes.push(h);
         }
@@ -2663,3 +2684,5 @@ mod source_tests;
 mod support;
 #[cfg(test)]
 mod typed_tests;
+#[cfg(test)]
+mod writer_tests;

@@ -954,6 +954,40 @@ mod tests {
         }
     }
 
+    // Outside review of DAG-2a, N4 (M14): under the typed-DAG prefix index
+    // the core names the planned chunk, and the regulator must not offer
+    // another: it is not asked at all.
+    #[test]
+    fn a_planned_chunk_is_taken_as_named_and_never_put_to_the_regulator() {
+        let seq = |cut| om_sched::policy::SeqView {
+            seq_id: 5,
+            phase: om_sched::policy::Phase::Prefill,
+            pending: 12,
+            computed: 0,
+            page_tokens: 4,
+            prefill_chunk: 6,
+            recurrent: false,
+            align: false,
+            budget_left: 16,
+            first: true,
+            cut,
+        };
+        let asked = |shared: &Rc<RefCell<Shared>>| {
+            let sh = shared.borrow();
+            let RegSide::Live { log, .. } = &sh.reg else {
+                panic!("live");
+            };
+            log.receipts().len()
+        };
+        let (p, shared) = policy();
+        assert_eq!(p.take(&seq(Some(4))), Take::Query(4));
+        assert_eq!(asked(&shared), 0, "the cut was put to the regulator");
+        assert!(shared.borrow().fault.is_none());
+        // Control: without a cut the same view is a question.
+        let _ = p.take(&seq(None));
+        assert_eq!(asked(&shared), 1);
+    }
+
     // Audit F18: a policy cannot return an error, so it stores one. A second
     // error met during the same input used to be dropped; both are kept, in
     // the order they happened, and the answer is the default each time.

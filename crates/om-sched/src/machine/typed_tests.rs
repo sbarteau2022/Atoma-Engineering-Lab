@@ -9,6 +9,7 @@
 
 use super::support::*;
 use super::*;
+use crate::log::Body;
 use crate::types::PrefixIndex;
 use om_ir::text::SpanKind;
 
@@ -164,8 +165,10 @@ fn state_written_by_decode_is_never_reused_where_the_page_index_would() {
 fn prefill_runs_whole_planned_chunks_whatever_the_load() {
     // Three typed requests at once with a budget of 8: chunks that do not
     // fit what is left are skipped, never trimmed to fit.
+    // Budget 8 = chunk 6 + 2 other decodes: the least `open` accepts.
     let mut s = session(SchedulerConfig {
         token_budget: 8,
+        max_running: 3,
         ..dag_cfg(false)
     });
     let mut plans = BTreeMap::new();
@@ -360,6 +363,7 @@ fn a_small_pool_under_preemption_keeps_the_plan_and_the_outputs() {
     let small = SchedulerConfig {
         page_count: 10,
         token_budget: 8,
+        max_running: 3,
         ..dag_cfg(false)
     };
     let work: Vec<(u64, Vec<u32>, Vec<Span>, u32)> = (1..=12u64)
@@ -463,4 +467,90 @@ fn a_listed_block_that_is_not_this_prompt_s_chain_is_a_typed_fault() {
     let r = s.next_step().unwrap_err();
     assert_eq!(r.kind, RefusalKind::Invariant);
     assert_eq!(r.detail, [InvariantSite::Dag.code(), 2, 6]);
+}
+
+#[test]
+fn a_dag_budget_that_cannot_hold_a_chunk_beside_the_decodes_is_refused() {
+    // Chunk 6 and 3 other decodes need a budget of 9 (review N1: a budget of
+    // 6 held a prompt back 29 steps).
+    for (budget, refused) in [(6u32, true), (8, true), (9, false)] {
+        let c = SchedulerConfig {
+            token_budget: budget,
+            ..dag_cfg(false)
+        };
+        let (pages, snaps) = pool(&c);
+        let r = Session::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru));
+        match r {
+            Err(r) => {
+                assert!(refused, "budget {budget}");
+                assert_eq!(r.kind, RefusalKind::ConfigDagBudget);
+                assert_eq!(r.detail, [u64::from(budget), 6, 4]);
+            }
+            Ok(_) => assert!(!refused, "budget {budget}"),
+        }
+    }
+}
+
+#[test]
+fn an_input_log_of_version_1_is_refused_by_its_version() {
+    let mut s = session(dag_cfg(false));
+    let (a, a_spans) = chat(100, &[7, 8]);
+    s.submit_typed(req(1, a, 2), a_spans).unwrap();
+    let mut bytes = s.input_log().receipts()[0].body().encode();
+    bytes[crate::record::INPUT_MAGIC.len()] = 1;
+    bytes[crate::record::INPUT_MAGIC.len() + 1] = 0;
+    let e = crate::log::InputBody::decode(&bytes, 0).unwrap_err();
+    assert!(e.to_string().contains("version=1"), "{e}");
+}
+
+#[test]
+fn the_input_log_keeps_each_span_s_kind_and_bounds() {
+    let mut s = session(dag_cfg(false));
+    let (a, a_spans) = chat(100, &[7, 8]);
+    s.submit_typed(req(1, a, 2), a_spans.clone()).unwrap();
+    let body = s.input_log().receipts().last().unwrap().body().clone();
+    let back = crate::log::InputBody::decode(&body.encode(), 0).unwrap();
+    match back.event {
+        crate::record::InputEvent::SubmitTyped { spans, .. } => assert_eq!(spans, a_spans),
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn a_cancelled_or_finished_request_leaves_no_path() {
+    let mut s = session(SchedulerConfig {
+        max_running: 1,
+        token_budget: 6,
+        ..dag_cfg(false)
+    });
+    let (a, a_spans) = chat(100, &[7, 8]);
+    let (b, b_spans) = chat(200, &[7, 8]);
+    s.submit_typed(req(1, a, 2), a_spans).unwrap();
+    s.submit_typed(req(2, b, 2), b_spans).unwrap();
+    step(&mut s);
+    s.cancel(2).unwrap(); // still waiting behind request 1
+    assert_eq!(s.core.typed.as_ref().unwrap().sizes().0, 1);
+    run(&mut s, scripted_answers);
+    assert_eq!(s.core.typed.as_ref().unwrap().sizes().0, 0);
+}
+
+#[test]
+fn reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool() {
+    let mut s = session(dag_cfg(false));
+    let (a, a_spans) = chat(100, &[7, 8]);
+    run_one(&mut s, req(1, a, 2), Some(a_spans));
+    let (b, b_spans) = chat(100, &[9, 9, 9]);
+    run_one(&mut s, req(2, b, 2), Some(b_spans));
+    let store = s.core.typed.as_ref().unwrap().sizes().2;
+    let hits: u64 = store.records.iter().map(|r| r.hits).sum();
+    assert_eq!(hits, 2, "system and document each reused once");
+    // Many distinct prompts: the DAG never holds more ids than the pool.
+    for id in 3..40u64 {
+        let (p, sp) = chat(100 + 10 * id as u32, &[7, 8]);
+        run_one(&mut s, req(id, p, 1), Some(sp));
+        let store = s.core.typed.as_ref().unwrap().sizes().2;
+        let ids: usize = store.records.iter().map(|r| r.ids.len()).sum();
+        assert!(ids <= 32 * 4, "{ids} ids in the DAG");
+        assert!(s.core.typed.as_ref().unwrap().sizes().1 <= 32, "listings");
+    }
 }

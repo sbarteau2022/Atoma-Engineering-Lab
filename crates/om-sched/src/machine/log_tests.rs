@@ -1342,7 +1342,7 @@ fn a_damaged_record_is_refused_with_its_offset() {
     // allocation for it.
     let mut w = crate::codec::Writer::default();
     w.raw(crate::record::INPUT_MAGIC);
-    w.u16(crate::record::RECORD_VERSION);
+    w.u16(crate::record::INPUT_VERSION);
     w.u64(0);
     w.digest(&Digest32::ZERO);
     w.digest(&Digest32::ZERO);
@@ -1371,6 +1371,12 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // (one byte, 0x01 for pages here), so the input head moved; decisions do not
 // carry input bytes, so the decision head did not. Previous input head
 // eaf329b677ff0802185276ae71566e54f52712af3228e0efca3e43925a5aaed9.
+// Renewed for the outside review of DAG-2a: input bodies are version 2 (N2)
+// and the default policy's rules text states the planned-chunk rule (N3), so
+// its digest, which every record carries, changed. Previous input head
+// f00ca06169d6626e867b3c16eba7a5dded5e867a96576da3c11a340f26e4a410,
+// previous decision head
+// 06c178e8590495e2edab78ce27f23782e5e867949f37fba8193fad81fb5f267b.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
     let mut c = session(cfg(true, true));
@@ -1385,10 +1391,10 @@ fn golden_chain_heads_for_a_fixed_script() {
     run(&mut c, scripted_answers);
     assert_eq!(
         c.input_head().to_string(),
-        "f00ca06169d6626e867b3c16eba7a5dded5e867a96576da3c11a340f26e4a410"
+        "b4048728e88da39b54c51177a581c8ee08279c6521f82baf8362b0583014658d"
     );
     assert_eq!(
         c.decision_head().to_string(),
-        "06c178e8590495e2edab78ce27f23782e5e867949f37fba8193fad81fb5f267b"
+        "862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7"
     );
 }

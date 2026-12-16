@@ -192,6 +192,7 @@ kinds! {
     ConfigPrefixIndex = 43, "sched.open", "the typed-DAG prefix index needs the prefix cache on and persistence off", ["prefix_cache", "persist", ""];
     SpansNotTiled = 44, "sched.submit", "the spans do not tile the prompt in order", ["spans", "prompt_len", ""];
     TypedNeedsDag = 45, "sched.submit", "a typed submit needs the typed-DAG prefix index", ["", "", ""];
+    ConfigDagBudget = 46, "sched.open", "under the typed-DAG prefix index the step budget must hold a whole planned chunk beside a decode of every other running request", ["token_budget", "chunk", "max_running"];
 }
 
 /// One refusal: what, for which request, and three numbers.

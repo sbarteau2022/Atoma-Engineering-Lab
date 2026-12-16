@@ -235,7 +235,7 @@ pub const DEFAULT_POLICY_VERSION: u32 = 1;
 const DEFAULT_RULES: &str = "\
 admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; \
 evict: least recently used first, ties by page index, a hashed page asked for a host tier; \
-take: decode takes 1 token, prefill takes min(pending, chunk, budget left) where chunk is page_tokens on a recurrent model, and on a recurrent model with a prefix cache a chunk is trimmed to the last page boundary it crosses, the first sequence of a step takes at least 1 token whatever the budget; \
+take: decode takes 1 token, prefill takes min(pending, chunk, budget left) where chunk is page_tokens on a recurrent model, and on a recurrent model with a prefix cache a chunk is trimmed to the last page boundary it crosses, the first sequence of a step takes at least 1 token whatever the budget; under the typed-DAG prefix index prefill takes the planned chunk the core names, never trimmed, and the core skips it when it does not fit; \
 preempt: the most recently admitted running sequence other than the one that needs pages; \
 budget: one unit per query token";
 
@@ -295,9 +295,8 @@ impl Policy for FcfsLazyLru {
             // cut must not depend on load (§3.5.2, finding b of the DAG-1
             // review). The core skips a chunk that does not fit what is left
             // (recorded as over budget); the first of a step always fits.
-            // The rule is the core's (it refuses any other answer, and the
-            // Open record names the index), so DEFAULT_RULES and the policy
-            // digest are unchanged.
+            // The core refuses any other answer; DEFAULT_RULES states the
+            // rule (outside review of DAG-2a, N3).
             return Take::Query(c);
         }
         let avail = if view.first {

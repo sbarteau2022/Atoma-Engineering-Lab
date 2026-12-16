@@ -56,7 +56,9 @@
 //! ```
 
 use crate::codec::{Reader, Writer};
-use crate::record::{Decision, InputEvent, DECISION_MAGIC, INPUT_MAGIC, RECORD_VERSION};
+use crate::record::{
+    Decision, InputEvent, DECISION_MAGIC, INPUT_MAGIC, INPUT_VERSION, RECORD_VERSION,
+};
 use om_ir::harness::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
@@ -134,7 +136,7 @@ impl Body for InputBody {
     fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.raw(INPUT_MAGIC);
-        w.u16(RECORD_VERSION);
+        w.u16(INPUT_VERSION);
         w.u64(self.seq);
         w.digest(&self.prev);
         w.digest(&self.policy);
@@ -143,7 +145,7 @@ impl Body for InputBody {
     }
     fn decode(bytes: &[u8], base: usize) -> Result<Self, OmError> {
         let mut r = Reader::new(bytes, base);
-        r.header(INPUT_MAGIC, RECORD_VERSION, "input")?;
+        r.header(INPUT_MAGIC, INPUT_VERSION, "input")?;
         let seq = r.u64("seq")?;
         let prev = r.digest("prev")?;
         let policy = r.digest("policy")?;

@@ -15,17 +15,29 @@
 //!   inserted, so every node is prefill-written; replies and their template
 //!   span wait for version b (§3.5.2 item a).
 //!
-//! The DAG holds names, not pages: a block a node lists may have been evicted
-//! since, and lookup checks every block it uses. The DAG is bounded by the
-//! ids the page pool can hold and evicted least recently used first (arm H0).
+//! - **Writer.** A node lists a block only when this request's own page was
+//!   the one registered for it, written by this request's planned prefill.
+//!   The page cache keeps the first page registered under a token hash,
+//!   whoever wrote it, so a hash alone says nothing about the writer: a page a
+//!   decode step wrote, or one written under another chunk plan, has the same
+//!   hash. The listing names the page; it is dropped when that page leaves
+//!   the cache ([`TypedIndex::forget`]), so a hash registered again later (by
+//!   a decode step, by adoption) is never listed. A recurrent checkpoint is
+//!   stored only by the request whose page was registered in the same step,
+//!   so the listed page's checkpoint has the listed writer too. (Outside
+//!   review of DAG-2a, B1.)
+//!
+//! The listings are bounded by the page pool. The DAG is bounded by the ids
+//! the page pool can hold and evicted least recently used first (arm H0).
 //!
 //! Provenance: written in this repository for packet DAG-2. No source file.
 
+use crate::abi::PageRef;
 use crate::pages::BlockHash;
 use om_dag::{chunk_ends, path_of, Dag, PathSpan, Policy};
 use om_ir::text::{Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// What the index keeps for one live request.
 struct ReqPath {
@@ -44,8 +56,11 @@ pub(super) struct TypedIndex {
     page_tokens: u32,
     ceiling_ids: u64,
     reqs: BTreeMap<u64, ReqPath>,
-    /// For each node, the cached blocks that end inside it, by block index.
-    node_blocks: BTreeMap<SpanId, BTreeMap<u32, BlockHash>>,
+    /// For each node, the cached blocks that end inside it and that a planned
+    /// prefill under this node's path wrote, by block index: hash and page.
+    node_blocks: BTreeMap<SpanId, BTreeMap<u32, (BlockHash, PageRef)>>,
+    /// Which node lists a hash, and under which block index.
+    owner: BTreeMap<BlockHash, (SpanId, u32)>,
 }
 
 /// One reuse the lookup found.
@@ -63,6 +78,7 @@ impl TypedIndex {
             ceiling_ids,
             reqs: BTreeMap::new(),
             node_blocks: BTreeMap::new(),
+            owner: BTreeMap::new(),
         })
     }
 
@@ -103,20 +119,21 @@ impl TypedIndex {
         Ok(())
     }
 
-    /// Drops a finished request, and the block lists of its nodes that are
-    /// neither in the DAG nor on another live request's path.
+    /// Drops a finished or cancelled request's path. The block lists stay:
+    /// they name cached pages and go when those pages go.
     pub(super) fn remove(&mut self, id: u64) {
-        let Some(r) = self.reqs.remove(&id) else {
-            return;
-        };
-        let live: BTreeSet<SpanId> = self
-            .reqs
-            .values()
-            .flat_map(|o| o.path.iter().map(|p| p.id))
-            .collect();
-        for p in &r.path {
-            if self.dag.get(&p.id).is_none() && !live.contains(&p.id) {
-                self.node_blocks.remove(&p.id);
+        self.reqs.remove(&id);
+    }
+
+    /// The page registered under `hash` has left the cache: whoever lists it
+    /// stops listing it.
+    pub(super) fn forget(&mut self, hash: &BlockHash) {
+        if let Some((node, b)) = self.owner.remove(hash) {
+            if let Some(list) = self.node_blocks.get_mut(&node) {
+                list.remove(&b);
+                if list.is_empty() {
+                    self.node_blocks.remove(&node);
+                }
             }
         }
     }
@@ -136,14 +153,14 @@ impl TypedIndex {
     }
 
     /// The deepest reusable prefix for request `id` whose tokens are `total`
-    /// long. `cached` says whether a block is cached now; `checkpoint`
-    /// whether a recurrent checkpoint is stored at the end of a block (always
-    /// true for a model with no recurrent layer).
+    /// long. `cached` says whether a block is cached now on the listed page;
+    /// `checkpoint` whether a recurrent checkpoint is stored at the end of a
+    /// block (always true for a model with no recurrent layer).
     pub(super) fn lookup(
         &self,
         id: u64,
         total: u32,
-        cached: impl Fn(&BlockHash) -> bool,
+        cached: impl Fn(&BlockHash, &PageRef) -> bool,
         checkpoint: impl Fn(&BlockHash) -> bool,
     ) -> Result<TypedHit, OmError> {
         let none = TypedHit { hashes: Vec::new() };
@@ -155,8 +172,8 @@ impl TypedIndex {
         let mut blocks: Vec<BlockHash> = Vec::new();
         'walk: for p in &r.path[..hit.reusable] {
             if let Some(list) = self.node_blocks.get(&p.id) {
-                for (&b, h) in list {
-                    if b as usize != blocks.len() || !cached(h) {
+                for (&b, (h, page)) in list {
+                    if b as usize != blocks.len() || !cached(h, page) {
                         break 'walk;
                     }
                     blocks.push(*h);
@@ -190,22 +207,41 @@ impl TypedIndex {
         Ok(())
     }
 
-    /// Notes that block `b` of request `id` (ids `b*pt .. (b+1)*pt`) is
-    /// cached under `hash`, under the span it ends in. A block that ends past
-    /// the original prompt ends in no span (the path ends at `orig_len`), so
-    /// only prefill-written blocks are ever listed.
-    pub(super) fn note_block(&mut self, id: u64, b: u32, hash: BlockHash) {
+    /// Notes that block `b` of request `id` (ids `b*pt .. (b+1)*pt`) became
+    /// full. It is listed, under the span it ends in, only when `kept`: this
+    /// request's own `page` was registered under `hash` just now. A block
+    /// that ends past the original prompt ends in no span (the path ends at
+    /// `orig_len`), so only blocks written by planned prefill are listed.
+    /// A kept hash that is still listed is a fault: it was registered twice.
+    pub(super) fn note_block(
+        &mut self,
+        id: u64,
+        b: u32,
+        hash: BlockHash,
+        page: PageRef,
+        kept: bool,
+    ) -> Result<(), OmError> {
         let Some(r) = self.reqs.get(&id) else {
-            return;
+            return Ok(());
         };
-        let end = (b + 1) * self.page_tokens;
-        if let Some(p) = r.path.iter().find(|p| p.end >= end) {
-            self.node_blocks
-                .entry(p.id)
-                .or_default()
-                .entry(b)
-                .or_insert(hash);
+        if !kept {
+            return Ok(());
         }
+        let end = (b + 1) * self.page_tokens;
+        let Some(p) = r.path.iter().find(|p| p.end >= end) else {
+            return Ok(());
+        };
+        if self.owner.contains_key(&hash) {
+            return Err(OmError::Refused(format!(
+                "typed index: a newly registered block hash is already listed (request={id} block={b})"
+            )));
+        }
+        self.owner.insert(hash, (p.id, b));
+        self.node_blocks
+            .entry(p.id)
+            .or_default()
+            .insert(b, (hash, page));
+        Ok(())
     }
 
     /// Inserts every span of request `id` that prefill has now passed
@@ -234,28 +270,24 @@ impl TypedIndex {
         if let Some(r) = self.reqs.get_mut(&id) {
             r.inserted = done;
         }
-        let gone = self.dag.evict(Policy::Lru, self.ceiling_ids)?;
-        if !gone.is_empty() {
-            // A node on a live path keeps its block list: progress may insert
-            // it again, and a lost list would leave a gap no lookup passes.
-            let live: BTreeSet<SpanId> = self
-                .reqs
-                .values()
-                .flat_map(|o| o.path.iter().map(|p| p.id))
-                .collect();
-            for g in gone {
-                if !live.contains(&g) {
-                    self.node_blocks.remove(&g);
-                }
-            }
-        }
+        // An evicted node's block list stays: it names cached pages, and the
+        // node may be inserted again while they are cached.
+        self.dag.evict(Policy::Lru, self.ceiling_ids)?;
         Ok(())
     }
 
     /// The block lists, for tests that plant a fault in them.
     #[cfg(test)]
-    pub(super) fn blocks_mut(&mut self) -> &mut BTreeMap<SpanId, BTreeMap<u32, BlockHash>> {
+    pub(super) fn blocks_mut(
+        &mut self,
+    ) -> &mut BTreeMap<SpanId, BTreeMap<u32, (BlockHash, PageRef)>> {
         &mut self.node_blocks
+    }
+
+    /// Live request paths, block listings, and the DAG's export, for tests.
+    #[cfg(test)]
+    pub(super) fn sizes(&self) -> (usize, usize, om_dag::Store) {
+        (self.reqs.len(), self.owner.len(), self.dag.export())
     }
 }
 
@@ -287,14 +319,18 @@ mod tests {
         for b in 0..n {
             let blk = &ids[(b * 4) as usize..((b + 1) * 4) as usize];
             let h = BlockManager::chain_hash(out.last(), blk, b"s");
-            t.note_block(id, b, h);
+            let page = PageRef {
+                index: id as u32 * 100 + b,
+                generation: 1,
+            };
+            t.note_block(id, b, h, page, true).unwrap();
             out.push(h);
         }
         out
     }
 
     fn hit(t: &TypedIndex, id: u64, total: u32) -> usize {
-        t.lookup(id, total, |_| true, |_| true)
+        t.lookup(id, total, |_, _| true, |_| true)
             .unwrap()
             .hashes
             .len()
@@ -318,17 +354,17 @@ mod tests {
     }
 
     #[test]
-    fn a_node_evicted_while_a_live_request_holds_it_keeps_its_blocks() {
+    fn a_node_evicted_from_the_dag_keeps_the_listings_of_its_cached_pages() {
         // Ceiling 12 ids: one prompt's two nodes fit, two prompts' do not.
         let mut t = TypedIndex::new(6, 4, 12).unwrap();
         let (a, a_spans) = prompt(1, false);
         t.add(1, a_spans.clone(), &a, b"s").unwrap();
         note(&mut t, 1, &a, 3);
         t.progress(1, 12, &a, b"s").unwrap();
-        // Request 2 holds the same path, not yet inserted by it.
+        // Request 2 holds the same path; request 1 finishes.
         t.add(2, a_spans.clone(), &a, b"s").unwrap();
         t.remove(1);
-        // Another prompt evicts request 1's nodes, which request 2 holds.
+        // Another prompt evicts request 1's nodes; their pages stay cached.
         let (c, c_spans) = prompt(50, false);
         t.add(3, c_spans, &c, b"s").unwrap();
         note(&mut t, 3, &c, 3);
@@ -338,6 +374,32 @@ mod tests {
         t.progress(2, 12, &a, b"s").unwrap();
         let (d, d_spans) = prompt(1, true);
         t.add(4, d_spans, &d, b"s").unwrap();
-        assert_eq!(hit(&t, 4, 13), 3, "the blocks request 2 computed are found");
+        assert_eq!(hit(&t, 4, 13), 3, "request 1's cached pages are found");
+    }
+
+    #[test]
+    fn only_a_kept_page_is_listed_and_a_forgotten_one_is_not_reused() {
+        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let (a, a_spans) = prompt(1, false);
+        t.add(1, a_spans.clone(), &a, b"s").unwrap();
+        let hs = note(&mut t, 1, &a, 3);
+        t.progress(1, 12, &a, b"s").unwrap();
+        // Request 2, same path: its page for block 0 was not the one kept.
+        t.add(2, a_spans, &a, b"s").unwrap();
+        let other = PageRef {
+            index: 999,
+            generation: 1,
+        };
+        t.note_block(2, 0, hs[0], other, false).unwrap();
+        // Listing the same hash again as kept is a fault.
+        assert!(t.note_block(2, 0, hs[0], other, true).is_err());
+        let (d, d_spans) = prompt(1, true);
+        t.add(3, d_spans, &d, b"s").unwrap();
+        assert_eq!(hit(&t, 3, 13), 3);
+        // Block 1's page leaves the cache: reuse stops before it, and stays
+        // stopped even if the hash is later cached again by another writer.
+        t.forget(&hs[1]);
+        assert_eq!(hit(&t, 3, 13), 1);
+        assert_eq!(t.sizes().1, 2);
     }
 }

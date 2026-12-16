@@ -14,13 +14,13 @@
 //! refusal, an admission or a hold, an eviction round, a page grant, a
 //! preemption, a batch, a finish.
 //!
-//! # The canonical encoding (`om-sched-*` version 1)
+//! # The canonical encoding (input version 2, decision and plan version 1)
 //!
 //! The byte rules are those of [`crate::codec`]. Offsets below are the
 //! offsets a refusal reports.
 //!
 //! ```text
-//! input body    = "om-sched-input" (14 bytes)  version:u16 (=1)
+//! input body    = "om-sched-input" (14 bytes)  version:u16 (=2)
 //!                 seq:u64  prev:digest  policy:digest  event
 //! decision body = "om-sched-decision" (17 bytes)  version:u16 (=1)
 //!                 seq:u64  prev:digest  policy:digest  input:u64  decision
@@ -77,8 +77,13 @@ pub const INPUT_MAGIC: &[u8; 14] = b"om-sched-input";
 pub const DECISION_MAGIC: &[u8; 17] = b"om-sched-decision";
 /// First bytes of a plan encoding.
 pub const PLAN_MAGIC: &[u8; 13] = b"om-sched-plan";
-/// The encoding version of all three.
+/// The encoding version of decision bodies and plans.
 pub const RECORD_VERSION: u16 = 1;
+/// The encoding version of input bodies. Version 2 (packet DAG-2a) added the
+/// config's `prefix_index` byte and the `SubmitTyped` event (0x09). A log
+/// written at version 1 is refused as an unknown version, by name, not read
+/// as a malformed record (outside review of DAG-2a, N2).
+pub const INPUT_VERSION: u16 = 2;
 
 const MAX_STEP_TOKENS: usize = MAX_SEQS_PER_PLAN * (MAX_DRAFTS + 1);
 const MAX_BLOCK_TOKENS: usize = 1 << 20;
