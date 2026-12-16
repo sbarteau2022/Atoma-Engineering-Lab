@@ -1,0 +1,30 @@
+Provenance: written by the engine thread (certifier) for PR 73; consumer: ONE_MIND design log and the audit record.
+Review R15: PR 73, submit/ci-housekeeping (author: M1 session; reviewer: engine thread, certifier)
+Date: 2026-12-16. Head b0bda9fb.
+
+Scope: .github/workflows/gate.yml (run once per commit: push to main, pull_request, workflow_dispatch;
+concurrency cancels superseded PR runs only), om-harness/src/trace.rs (writer lock is a value that
+unlocks on drop, on every path), om-harness-model protocol_peer `hold` fixture and loop_e2e timing test,
+.gitignore .DS_Store, ONE_MIND design-log row.
+
+Re-derived:
+- Lock: flock-style locks belong to the open file description; a child that inherited a copy keeps it
+  locked after our close. Before: the unlock lived in Drop for OpenFile, which a refused attach never
+  built, so the lock outlived the refusal. After: Locked::take returns a guard whose Drop unlocks.
+- Timing test: the peer slept 600 ms against two attempts of 300 ms (~610 ms total): a race. `hold`
+  reads until the client hangs up, so the retry no longer races a peer clock.
+- Workflow: push on main never cancelled (group carries the sha); PR runs keyed by ref, cancel-in-progress.
+  Consequence recorded: a submit/ branch with no PR is not gated unless dispatched by hand. Accepted:
+  every submission is audited locally with the full gate before merge.
+
+Mutant (planted by reviewer): removed `self.0.unlock()` from Drop for Locked.
+  a_refused_attach_frees_the_lock_while_a_copy_of_the_file_is_open: FAILED (caught). Restored.
+
+Checks on merge with origin/main 448a1c9: cargo fmt --all --check ok; clippy -D warnings on
+om-harness, om-harness-model ok; the two tests pass; 7 om-freeze gates ok; GitHub gate on the PR head:
+success.
+
+Not taken: branch protection (required checks) on main. It would reject the certifier's direct merge
+commits; the certifier runs the gate before each push instead.
+
+Verdict: CERTIFIED.
