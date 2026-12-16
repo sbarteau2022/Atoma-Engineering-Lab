@@ -1,0 +1,38 @@
+R15 review: PR-MLX-3 runner and judge (PR #51, submit/pr-mlx-3-judge @ 33be711)
+Certifier: engine thread, 2026-12-16. Author: the M1 device session. The block
+PR-MLX-3 (frozen at 2aff5ce) requires this review by someone other than the
+author before the one run of ours.
+
+Read against the frozen block:
+- Gate 1a: ours' shape error at most twice the larger of S's and O's, with the
+  bound from the reference fed ours' ids (the reference must name run A's file
+  by sha256, or the judge refuses). Uses pr_mlx3.shape_bound, not a copy.
+- Gate 1b: |offset| <= B_max at every position; mean |offset| <= B_avg per
+  part. Bounds recomputed from the committed calibration rows (sha256 pinned),
+  not from the printed six-figure values.
+- Gates 2 to 4 from pr_mlx2.py with the offset kept in ours, as the block says.
+- Two parts (nine old cases, four held-out), each with its own gates 1 to 6
+  and its own gate 6; one failing position fails its part; a checkpoint passes
+  only if both parts pass; a verdict needs both checkpoints of one setting and
+  commit. Gate 7 decides server width only, as in PR-MLX-2.
+- Neither pr_mlx3.py nor pr_mlx2.py is edited; the judge's own hash and both
+  loaded files go into every judgement.
+
+Run here: test_pr_mlx3_judge.py 4 tests OK (its fault list, 31 faults, all
+caught); test_pr_mlx3.py OK; parity files crate tests OK; test_mlx2_runner.py
+faults caught.
+
+Planted by the certifier in pr_mlx3_judge.py, each caught:
+1. Signed offsets averaged for 1b (cancelling) instead of absolute.
+2. Gate 1a against twice its bound.
+3. Gate 5 of a part read over all thirteen cases.
+
+Dry run (mlx-lm standing in for ours, 8-bit): the 39 reference files repeat the
+calibration's sha256 bit for bit; says nothing about gate strength, as its
+README states.
+
+Noted, not changed: clippy fails in the parity sandbox at decode_loop.rs:44,
+pre-existing and untouched by this PR.
+
+Verdict: CERTIFIED. The one run of ours may proceed once the M1 has the disk
+space (about 10 GB).
