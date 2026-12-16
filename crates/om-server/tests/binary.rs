@@ -192,7 +192,7 @@ fn reference_flags_are_refused_by_name_and_acting_is_not_offered() {
         (
             &["--engine", "real"][..],
             2,
-            "--engine real: need reference (the CPU reference executor, which loads no weights; no other engine exists)",
+            "--engine real: need mlx (real weights, only a checkpoint with a passing PR-MLX-3 row) or reference (the CPU reference executor, which loads no weights); no other engine exists",
         ),
         (
             &["--engine", "reference"][..],
@@ -207,12 +207,12 @@ fn reference_flags_are_refused_by_name_and_acting_is_not_offered() {
         (
             &["--model", "/m"][..],
             2,
-            "--model belongs to --engine reference; without it no engine is linked (hole H-ENGINE-01)",
+            "--model belongs to --engine; without it no engine is linked (hole H-ENGINE-01)",
         ),
         (
             &["--run-dir", "/r"][..],
             2,
-            "--run-dir belongs to --engine reference",
+            "--run-dir belongs to --engine; without",
         ),
         (
             &["--ref-pages", "9"][..],
@@ -223,6 +223,16 @@ fn reference_flags_are_refused_by_name_and_acting_is_not_offered() {
             &["--engine", "reference", "--model", "/m", "--run-dir", "/r", "--regulator", "acting"][..],
             2,
             "--regulator acting: the server does not offer acting; need shadow or off",
+        ),
+        (
+            &["--engine", "mlx", "--model", "/m", "--run-dir", "/r", "--ref-pages", "9"][..],
+            2,
+            "--ref-pages belongs to --engine reference, not to --engine mlx",
+        ),
+        (
+            &["--engine", "reference", "--model", "/m", "--run-dir", "/r", "--context", "9"][..],
+            2,
+            "--context belongs to --engine mlx, not to --engine reference",
         ),
         (
             &["--engine", "reference", "--model", "/m", "--run-dir", "/r", "--ref-pages", "0"][..],
@@ -481,7 +491,7 @@ fn the_binary_serves_the_reference_executor_writes_its_record_on_sigterm_and_ver
 #[test]
 #[ignore = "needs OM_TOKENIZER_DIR (branch fixtures/qwen35-tokenizer)"]
 fn the_real_qwen_files_cannot_be_served_by_the_reference_executor_and_the_refusals_say_why() {
-    use om_server::reference::{attach, attach_checkpoint, Reference, ReferenceConfig};
+    use om_server::reference::{attach, attach_checkpoint, start, ReferenceConfig};
     let real = real_tokenizer_dir();
     // The real vocabulary (248,320 ids) cannot be bound to a model that
     // cannot embed it.
@@ -519,7 +529,7 @@ fn the_real_qwen_files_cannot_be_served_by_the_reference_executor_and_the_refusa
         .unwrap();
     let e = rt
         .block_on(async {
-            Reference::start(identity, spec, ReferenceConfig::default(), &run_dir.0)
+            start(identity, spec, ReferenceConfig::default(), &run_dir.0)
         })
         .err()
         .expect("refused");

@@ -17,27 +17,29 @@
 //! render first and then fail the same way, or with `H-TOKENIZER-01` when the
 //! process has no tokenizer loaded (see [`text`]). With an engine that runs a
 //! model linked they answer text in the OpenAI shape, whole or streamed (the
-//! private module `reply` holds the rules). No such engine can be linked from
-//! the binary yet: that path is reached only through [`EngineHandle::channel`],
-//! where the tests sit in the engine's place.
+//! private module `reply` holds the rules).
 //!
-//! The one engine that exists is the CPU reference executor, which loads no
-//! weights. It is reachable only when the process is started with
-//! `--engine reference`, through the scheduler driver, and every reply it
-//! produces says what it is (see [`reference`]).
+//! Two engines can be linked, both through the scheduler driver
+//! ([`backend`]). `--engine mlx` runs real weights, only for a checkpoint with
+//! a passing PR-MLX-3 row, in a build with the `mlx` feature (see [`mlx`]).
+//! `--engine reference` is the CPU reference executor, which loads no weights,
+//! and every reply it produces says what it is (see [`reference`]).
 
+pub mod backend;
 pub mod d2;
 pub mod engine;
 pub mod http;
 pub mod ids;
 pub mod intel;
+pub mod mlx;
 pub mod reference;
 mod reply;
 mod sse;
 pub mod text;
 
 pub use engine::{
-    EngineHandle, Event, Faults, FinishReason, GenerateRequest, ReferenceInfo, Submission,
+    BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, GenerateRequest,
+    Submission,
     REFERENCE_HEADER, REFERENCE_LABEL,
 };
 pub use http::{serve, ServerConfig};

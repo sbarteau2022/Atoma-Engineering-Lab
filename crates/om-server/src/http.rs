@@ -26,7 +26,10 @@
 //! text routes answer ids only, whole or streamed as `/v1/generate` does: no
 //! text is made of a reference executor's tokens.
 
-use crate::engine::{reference_label_json, EngineHandle, Event, GenerateRequest, REFERENCE_HEADER};
+use crate::engine::{
+    reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
+    REFERENCE_HEADER,
+};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
@@ -236,16 +239,29 @@ fn engine_info(state: &State) -> Response<Body> {
             "accelerator": c.accelerator.as_ref().map(crate::intel::accelerator_json),
             "kernel_sets": c.machine.as_ref().map(crate::intel::kernel_sets_json),
     });
-    if let Some(r) = state.engine.reference_info() {
-        info["engine"] = reference_engine_json(r);
+    if let Some(b) = state.engine.backend_info() {
+        info["engine"] = backend_json(b);
     }
     json(StatusCode::OK, info.to_string())
 }
 
-/// The `engine` object of `GET /v1/engine` in reference mode: the label, what
-/// was asked of the backend, and the faults it could not pass on.
-fn reference_engine_json(r: &crate::engine::ReferenceInfo) -> serde_json::Value {
-    let mut engine = reference_label_json();
+/// The `engine` object of `GET /v1/engine`: which executor it is, what was
+/// asked of the backend, and the faults it could not pass on.
+fn backend_json(r: &BackendInfo) -> serde_json::Value {
+    let mut engine = match &r.kind {
+        EngineKind::Reference => reference_label_json(),
+        EngineKind::Mlx {
+            weights_digest,
+            row,
+            mlx_version,
+        } => serde_json::json!({
+            "kind": "mlx",
+            "loads_weights": true,
+            "weights_digest": weights_digest,
+            "proven_by": row,
+            "mlx_version": mlx_version,
+        }),
+    };
     engine["regulator"] = r.regulator.into();
     engine["identity"] = r.identity.clone().into();
     engine["run_dir"] = r.run_dir.clone().into();
@@ -253,6 +269,10 @@ fn reference_engine_json(r: &crate::engine::ReferenceInfo) -> serde_json::Value 
     engine["page_tokens"] = r.page_tokens.into();
     engine["max_running"] = r.max_running.into();
     engine["max_waiting"] = r.max_waiting.into();
+    engine["token_budget"] = r.token_budget.into();
+    if let Some(n) = r.max_positions {
+        engine["max_positions"] = n.into();
+    }
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -729,7 +749,8 @@ mod tests {
         for _ in 0..3 {
             faults.count_lost_fault();
         }
-        let info = crate::engine::ReferenceInfo {
+        let info = BackendInfo {
+            kind: EngineKind::Reference,
             regulator: "shadow",
             identity: "ab".into(),
             run_dir: "/r".into(),
@@ -737,10 +758,12 @@ mod tests {
             page_tokens: 16,
             max_running: 2,
             max_waiting: 3,
+            token_budget: 5,
+            max_positions: None,
             ingress: 4,
             faults,
         };
-        let j = reference_engine_json(&info);
+        let j = backend_json(&info);
         assert_eq!(j["cancel_refusals"], 1);
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);

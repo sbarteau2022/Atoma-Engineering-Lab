@@ -27,7 +27,8 @@ use om_ir::text::{
     AddedToken, Merge, ModelKind, NormalizerStep, PreTokenizerStep, SpanKind, SplitPattern,
     Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary, VocabularyParts,
 };
-use om_server::reference::{attach, Reference, ReferenceConfig};
+use om_server::backend::Backend;
+use om_server::reference::{attach, start, ReferenceConfig};
 use om_server::{serve, ServerConfig, TextEdge};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -201,7 +202,7 @@ pub fn attached(dir: &Dir) -> (om_core::Identity, EngineSpec) {
 /// A running reference-backed server on a loopback port.
 pub struct Running {
     pub addr: SocketAddr,
-    pub backend: Option<Reference>,
+    pub backend: Option<Backend>,
     pub identity: om_core::Identity,
     pub spec: EngineSpec,
     pub run_dir: Dir,
@@ -236,7 +237,7 @@ pub async fn start(name: &str, mut opts: Options) -> Running {
     // The record is written once into a directory that is new.
     std::fs::remove_dir_all(&run_dir.0).unwrap();
     let (backend, engine) =
-        Reference::start(identity.clone(), spec.clone(), opts.reference, &run_dir.0)
+        start(identity.clone(), spec.clone(), opts.reference, &run_dir.0)
             .unwrap_or_else(|e| panic!("start: {e}"));
     if opts.tokenizer {
         opts.server.text = Some(text_edge());
