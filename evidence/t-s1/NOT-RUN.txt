@@ -1,0 +1,9 @@
+T-S1 NOT RUN
+
+Provenance: ONE_MIND.md §8.4.12, the brief for T-S1. Consumer: this record. Nothing in native/rt was edited.
+
+Reason: S-7c is not merged. The brief says shared native/rt files (rt_engine.cpp, rt_abi.h, rt_mlx_model_executor) are not edited until that merge, and the sitting is timed against R-035 only under a frozen block the engine thread writes before the sitting. That block is not in this tree. No fused kernel was written and no time was recorded.
+
+Search: git log --all --grep=S-7c on origin/main 1183b7b returned no commit. ONE_MIND.md §8.4.12 still says the M1 device session keeps S-7c.
+
+Machine: Darwin arm64, Apple M1. Date: 2026-12-16.
