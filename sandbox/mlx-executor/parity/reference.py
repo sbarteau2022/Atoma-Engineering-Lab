@@ -374,13 +374,14 @@ def main2():
     print("cases=%d positions=%d decided=%d R32=%s" % (len(g.CASES), total, decided, r32_dtype))
 
 
-if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
-    if len(sys.argv) != 6:
-        raise SystemExit(__doc__)
-    standin()
-elif len(sys.argv) > 1 and sys.argv[1] == "mlx2":
-    if len(sys.argv) != 7:
-        raise SystemExit(__doc__)
-    main2()
-else:
-    main()
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
+        if len(sys.argv) != 6:
+            raise SystemExit(__doc__)
+        standin()
+    elif len(sys.argv) > 1 and sys.argv[1] == "mlx2":
+        if len(sys.argv) != 7:
+            raise SystemExit(__doc__)
+        main2()
+    else:
+        main()

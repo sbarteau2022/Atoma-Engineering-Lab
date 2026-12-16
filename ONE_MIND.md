@@ -1785,6 +1785,48 @@ Status: **FROZEN 2026-12-14** by the commit that introduced this block, on the o
 <!-- PREREG:PR-MLX-2:END -->
 
 
+### PR-MLX-3 — PR-MLX-2 with the uniform logit offset taken out of gate 1 and bounded on its own
+
+<!-- PREREG:PR-MLX-3:BEGIN -->
+
+Status: **FROZEN 2026-12-16** by the certifier (engine thread), on the owner's approval of an offset-removed gate ("you have approval", 2026-12-16, for option A), by the commit that introduced this line, before any run of ours under it. Written by the M1 device session; reviewed by the certifier in `evidence/review/pr-mlx-3-R15.txt`, who re-derived the calibration summary byte for byte from its rows, checked the held-out texts against the files and commit they name, and planted three faults in the bound rule (factor, maximum, held-out rows entering the bounds), each caught. Certifier ruling on `B_max`: kept as written although wide, because the rule was committed before its value and tightening it now would be chosen after seeing it; a uniform offset changes no token, `B_avg` carries the systematic guard, and the held-out prompts carry the blind test. Our executor runs under it once. It succeeds PR-MLX-2, which stays FAIL on record (R-022) and is not changed.
+
+**What is honest to say first.** This block was written after R-022 was seen. R-022 failed at one of 297 positions of the 8-bit checkpoint, where our logits carry one constant (+0.0346) on every id. Its diagnosis (`evidence/m1/mlx2/run/diagnosis.txt`) already read the changed gate on that run: 0 of 297 positions fail on either checkpoint. It also gave the size of the offsets there: ours at most 0.109 and 0.013 on average on 8-bit, mlx-lm's two computations at most 0.091 and 0.153. So on the nine old cases a pass is expected and is weak evidence. What is blind is the four held-out prompts, which no run of ours or of mlx-lm had used when this text was committed.
+
+**Why the change is allowed to matter.** Adding one constant to every logit of a position changes no probability and no order of ids, so it cannot change a token. A wrong weight, epsilon, rotation or cache step does not act as one constant, and stays in the error that is left. An offset can still be a symptom, so it is bounded and not ignored.
+
+**Unchanged from PR-MLX-2, by reference to its frozen bytes.** The question, the ground R32, the arm B16 (S token by token, O one pass), the two checkpoints, the nine cases, the compared positions, the margin `m` and near ties, gates 2 to 7, the order of the run, what is not the result, and the labels. Gates 2 to 4 still read our logits with the offset in them.
+
+**Gate 1, replaced.** At a position let the *offset* of a row x be the mean of x minus R32 over all 248,320 logits, and its *shape error* the mean of |x - offset - R32|. Each side has its own offset removed.
+- *1a. Shape error.* At every compared position, ours is at most twice the larger of the shape errors of S and O there. It is computed on the ids ours chose, as PR-MLX-2 does.
+- *1b. Offset.* At every compared position the absolute offset of ours is at most `B_max`. Over the nine old cases, and separately over the four held-out prompts, the mean absolute offset of ours is at most `B_avg`.
+
+**The rule that sets `B_max` and `B_avg`, written before either was computed.** Per checkpoint, from mlx-lm alone, on the 297 positions of the nine old cases, with the 32 fed ids being the ones S chooses greedily: `B_max` is twice the largest absolute offset of S or O at any position; `B_avg` is twice the larger of the two arms' mean absolute offsets. The factor 2 is the one gates 1 and 2 already use. No run of ours enters, and the held-out prompts do not move the bounds. The values are fixed by the calibration below and are not recomputed on the ids ours chooses.
+
+**Held-out prompts.** Committed with this text in `evidence/m1/mlx3/held-out/`, as text and as ids from `om-server ids` with the certified tokenizer. Texts b to d are the opening whole lines of files of this repository at `6d16238`; a is a sentence of the owner's, quoted in this document, in the chat form of chat-b02.
+
+| Name | Text | Ids | sha256 of the text |
+|---|---|---|---|
+| held-a | the owner's question on kernel tuning, §8.4.9 | 34 | `b883e85917e2df42761ea220c6b461c82b27de70294cc8bc9275f163d2de82b9` |
+| held-b | `native/rt/rt_plan_validator.cpp`, first 1,995 bytes | first 256 | `729d074cdd8e7d8894e2a8958f9238040a09d563c229840e0830256f7b48f833` |
+| held-c | `crates/om-regulator/src/hold.rs`, first 3,941 bytes | first 512 | `dbea2bd3d77b04c1361b30b143f926288ed2b9fa7891375698b37f84028213e7` |
+| held-d | `evidence/intake/server-frontier/AUDIT.md`, first 7,920 bytes | first 1,024 | `0fd165a883dc55701511ac540b975ebd06365721eb4b6c97086792c0f803d223` |
+
+**The pass.** Gates 1 to 6 on both checkpoints, on the nine old cases and, read separately, on the four held-out prompts: each part must pass alone, and gate 6 (at least half of the positions decided) is counted in each part alone. One failing position in either part is a failure. The kill rule of PR-MLX-2 applies with this pass in the place of its own. A failure is recorded, and the gate is not changed again after a run of ours under this block.
+
+**Calibration.** `sandbox/mlx-executor/parity/calibrate_mlx3.py` runs S, O and R32 on the thirteen cases on this M1 and writes one row per position and arm. `scripts/verify/pr_mlx3.py bounds` applies the rule above. Rows, script and summary are in `evidence/m1/mlx3/calibration/`. The per-position bounds of gate 1a it lists hold for the ids S chose; where ours chooses others, the run computes them on ours. The rule and the held-out prompts were committed at `0564da6`, before any of this was computed; the values below came after.
+
+| Checkpoint | `B_max` | `B_avg` | largest offset, S / O | mean offset, S / O | gate 1a bound on the old cases, median | on the held-out prompts, median | decided, old / held-out |
+|---|---|---|---|---|---|---|---|
+| 8-bit | 0.415857 | 0.029673 | 0.2079 / 0.1481 | 0.0133 / 0.0148 | 0.0537 | 0.0569 | 232 of 297 / 114 of 132 |
+| 4-bit | 0.358169 | 0.028471 | 0.1610 / 0.1791 | 0.0134 / 0.0142 | 0.0503 | 0.0544 | 248 of 297 / 114 of 132 |
+
+Read for the reviewer: `B_max` is wide. One position of one arm sets it on each checkpoint, and it is 12 times the offset R-022 failed on (8-bit), so it catches only a gross constant. `B_avg` is the tighter of the two, about twice the size of the mean offset ours had in R-022. On the held-out prompts neither arm passes 0.0516 anywhere. The rule was not changed after these values were seen. Judged by twice the other arm's shape error alone, mlx-lm's own arms fail at 3 of 858 readings on 8-bit and 0 of 858 on 4-bit; the gate's bound takes the larger of the two arms, so this does not decide anything, and it shows how close to rounding the gate sits.
+
+**Before the run of ours.** The runner and the judge, which read nine cases, are extended to the thirteen and to gates 1a and 1b by the functions of `scripts/verify/pr_mlx3.py`, with planted faults, and someone other than their author reviews them. The reference is run again and not reused from the calibration.
+<!-- PREREG:PR-MLX-3:END -->
+
+
 ### PR-VERIFY-M-1 — Does M-row verify compute M solo decode steps, and does a rejected draft roll live state back bitwise? (packet U-1 gate text, V2-5)
 
 <!-- PREREG:PR-VERIFY-M-1:BEGIN -->
@@ -2565,7 +2607,7 @@ Owner, 2026-12-15: "i need batches to assigns so we can stop expanding and start
 | # | Packet | Why now | Depends on |
 |---|---|---|---|
 | V3-1 | SV-1 checks owed: `native/rt/tests/run_tests.sh` (test_substrate), `cargo test -p om-engine-sys`, `om-server intel`; output committed | the Metal probe has never been compiled | SV-1 (merged) |
-| V3-2 | S-1 under the owner's PR-MLX-3 choice | unblocks wave 1 | the owner's choice |
+| V3-2 | S-1 under the owner's PR-MLX-3 choice: made 2026-12-16, an offset-removed gate 1 as a new block. PR-MLX-3 is a DRAFT in §6 with its bounds calibrated on mlx-lm alone; our run waits for its freeze | unblocks wave 1 | the freeze of PR-MLX-3 |
 | V3-3 | J-2 where decode time goes (gather, kernel, launch) | 1.41 times MLX at 32,768 is a kill until explained | none |
 | V3-4 | K-10 coded-kernel decision under the 15% rule, then K-11's bus-share measurement | decides whether lossless weight coding is built | K-10 reading (merged) |
 | V3-5 | P8-04 K-MIND edges from the owner's stored mind | the second graph of PR-MEM-3; stop and report if the data is not on the M1 | none |
@@ -2868,6 +2910,7 @@ What changed and why, kept for the preprint.
 | 2026-12-15 | §3.7.10: the corrected end state. The paper's weightless inference (a map query in place of the model) is retired with the paper's own figures and the inherited record as reasons; recall of trajectories stays a draft source only. End state: D-2 attention for context, feed-forward blocks read from the mind as minted key-value atoms (POSTULATE, T-6 stage a), a small generator that stays. Kill line on bytes per token. T-6 restated; §8.4.10 cuts batches V1 to V3 from packets already written, no new scope. | Owner: recall "requires bit exact query ... No dice", the store "will grow exponentially" (answered in §3.7.10: linear in tokens observed, bounded by budget), then "go ahead" and "stop expanding and start building and proving". |
 | 2026-12-15 | SV-1 fix: the Metal tensor-op probe kernel compiles, and the M1 now reports `tensor_ops=yes`. The first text passed two tensor slices to `matmul2d::run()` as temporaries where it takes references, so it could compile nowhere with this header and the probe answered no on a GPU that R-015 shows has tensor ops. `test_substrate` now requires the yes on an `applegpu_g13` GPU whose OS offers the Metal 4 family. | Owner: "Fix the sv1 kernel". The tests accepted either answer, so a probe that could never pass went through. | Evidence `evidence/m1/sv1/` (before and after). A tensor op has been compiled here, not run. |
 | 2026-12-15 | Batch V3 on the M1 (§8.4.10): V3-1, V3-3 and V3-4 done, V3-5 stopped, V3-2 and V3-6 skipped. K-10 read (R-025), the first step of K-11 (R-026), J-2 (R-027) and PR-PAGED-3 written in §6 as text only, not frozen. R-024 is left to the V1 batch, which uses it. | K-10's rule closes coded weights and leaves one candidate, K/V pages at long context. K-11's rule points at launch and host time for our executor, and its measured ceiling means that arm (a)'s quoted 1.35 times over MLX is out of reach at 8-bit and needs 99% of the nominal bus at 4-bit; PR-PLACE-1 should be written with that known. | V3-2 waits on the owner's PR-MLX-3 choice; V3-6 on a frozen PR-DECOUPLE-1; V3-5 on the owner's mind store, which is not readable on this Mac (`evidence/m1/mind-edges/`). |
+| 2026-12-16 | PR-MLX-3 written in §6 as a DRAFT beside PR-MLX-2, which stays FAIL (R-022). Gate 1 reads the error after each side's own uniform logit offset is removed; the offset gets its own bound, set by a rule on mlx-lm's arms alone that was committed before it was computed; four held-out prompts are added and must pass on their own. | The owner approved it after R-022 failed at one position on a constant added to every logit, which changes no probability and no token. The gate is written after that result was seen, so the old cases are weak evidence for it and the held-out prompts carry the test. A bound on the offset keeps a real defect that shows as a constant from passing. |
 
 ---
 

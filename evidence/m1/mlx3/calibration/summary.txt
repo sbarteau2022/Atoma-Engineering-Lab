@@ -1,0 +1,14 @@
+8bit  B_max 0.415857  B_avg 0.029673
+  nine cases, arm S: |offset| mean 0.013269 max 0.207929; over B_max 0 of 297; mean within B_avg yes; shape error over twice the other arm's alone 1
+  nine cases, arm O: |offset| mean 0.014837 max 0.148126; over B_max 0 of 297; mean within B_avg yes; shape error over twice the other arm's alone 0
+  nine cases: gate 1a bound min 0.029729 median 0.053695 max 0.480730; decided 232 of 297
+  held-out, arm S: |offset| mean 0.010842 max 0.042585; over B_max 0 of 132; mean within B_avg yes; shape error over twice the other arm's alone 0
+  held-out, arm O: |offset| mean 0.010961 max 0.051577; over B_max 0 of 132; mean within B_avg yes; shape error over twice the other arm's alone 2
+  held-out: gate 1a bound min 0.041951 median 0.056907 max 0.117240; decided 114 of 132
+4bit  B_max 0.358169  B_avg 0.028471
+  nine cases, arm S: |offset| mean 0.013435 max 0.161026; over B_max 0 of 297; mean within B_avg yes; shape error over twice the other arm's alone 0
+  nine cases, arm O: |offset| mean 0.014236 max 0.179084; over B_max 0 of 297; mean within B_avg yes; shape error over twice the other arm's alone 0
+  nine cases: gate 1a bound min 0.034183 median 0.050296 max 0.410873; decided 248 of 297
+  held-out, arm S: |offset| mean 0.010023 max 0.037729; over B_max 0 of 132; mean within B_avg yes; shape error over twice the other arm's alone 0
+  held-out, arm O: |offset| mean 0.010878 max 0.051314; over B_max 0 of 132; mean within B_avg yes; shape error over twice the other arm's alone 0
+  held-out: gate 1a bound min 0.042060 median 0.054412 max 0.091808; decided 114 of 132

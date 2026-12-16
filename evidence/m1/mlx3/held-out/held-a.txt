@@ -1,0 +1,7 @@
+<|im_start|>user
+Why wouldn't the kernel 'fine tune' under the server throughput based on the availabilities of the hardware?<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+

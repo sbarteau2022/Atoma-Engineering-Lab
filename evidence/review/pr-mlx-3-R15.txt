@@ -1,0 +1,43 @@
+R15 review: PR-MLX-3 (PR #50, submit/pr-mlx-3 @ 5e9c34e)
+Certifier: engine thread, 2026-12-16. Author: the M1 device session. Owner's
+approval of option A given in words, 2026-12-16 01:03Z ("you have approval").
+
+What it is: PR-MLX-2 with gate 1 split into 1a (shape error after each side's
+own uniform logit offset is removed, bound twice the larger half-precision
+arm, as before) and 1b (offset bounded by B_max at every position and B_avg on
+average), plus four held-out prompts that must pass on their own. PR-MLX-2
+stays FAIL (R-022), unedited.
+
+Checked here:
+- The bound rule was committed (0564da6) before the values (5e9c34e).
+- python3 -I -B scripts/verify/pr_mlx3.py bounds rows.tsv out reproduces
+  evidence/m1/mlx3/calibration/summary.txt byte for byte.
+- scripts/verify/test_pr_mlx3.py: 8 tests pass.
+- Held-out texts: sha256 of held-a..d match the table; held-b, c, d equal
+  the first 1,995, 3,941 and 7,920 bytes of the named files at 6d16238. Their
+  ids were made on the M1 with the certified tokenizer; not re-tokenized here
+  (tokenizer.json is not in the cloud).
+- reference.py change is only an import guard (__main__), so the calibration
+  can import it; no behaviour change for the PR-MLX-2 entry points.
+
+Planted by the certifier in pr_mlx3.py, each caught by test_pr_mlx3.py:
+1. FACTOR 2.0 -> 1.0.
+2. B_max from the smallest offset instead of the largest.
+3. Held-out rows allowed into the bounds.
+
+Ruling on B_max (wide: 0.4159 on 8-bit, set by one position of one arm, 12x
+the offset R-022 failed on): kept as written. The rule was committed before
+its value; tightening it now would be a choice made after seeing the values,
+which is the bias the rule exists to prevent. A uniform offset changes no
+probability and no token; B_avg (0.0297 / 0.0285) is the systematic guard;
+the four held-out prompts are the blind part. Recorded for the preprint: the
+gate sits close to rounding (mlx-lm's arms alone exceed twice the other arm
+at 3 of 858 readings on 8-bit, 2 on held-out O), which is why the bound takes
+the larger arm.
+
+Still owed before the one run (stated in the block): the runner and judge
+extended to the 13 cases and gates 1a/1b using pr_mlx3.py's functions, with
+planted faults, reviewed by someone other than their author; the reference
+run again, not reused from the calibration.
+
+Verdict: FROZEN by the certifier at the commit that changed the Status line.
