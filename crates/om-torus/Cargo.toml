@@ -12,3 +12,9 @@ workspace = true
 [dependencies]
 om-fixed = { path = "../om-fixed" }
 om-ir = { path = "../om-ir" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+om-fixed = { path = "../om-fixed" }
+om-ir = { path = "../om-ir" }
+sha2 = "0.10.9"
