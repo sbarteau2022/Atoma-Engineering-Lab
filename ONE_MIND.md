@@ -1975,7 +1975,7 @@ Read for the reviewer: `B_max` is wide. One position of one arm sets it on each 
 
 <!-- PREREG:PR-VERIFY-M-1:BEGIN -->
 
-Status: **DRAFT**, rewritten 2026-12-16 by packet U-1's author (the M1 device session), before any build of U-1 and before any number of this gate was read. Not frozen by its author: the certifier reads it under R15 and freezes it. It replaces the draft of 2026-12-15 (readable at `dc507cc`, reviewed in `evidence/review/v2-5-R15.txt`). No build commit of U-1 precedes the freeze.
+Status: **FROZEN 2026-12-16** by the certifier at the commit that introduced this line (review `evidence/review/u1-gate-R15.txt`), before any build of U-1 and before any number of this gate was read. Rewritten 2026-12-16 by packet U-1's author (the M1 device session). It replaces the draft of 2026-12-15 (readable at `dc507cc`, reviewed in `evidence/review/v2-5-R15.txt`). No build commit of U-1 precedes the freeze.
 
 **Changed from the draft of 2026-12-15, and why.**
 1. *The parity it rests on.* It asked for PR-MLX-2, which failed at 8-bit (R-022) and would have closed the 8-bit checkpoint. It now rests on PR-MLX-3, which passed on both (R-030, and R-034 on the server's own prompt schedule), and on PR-MLX-3's thirteen cases in place of nine.
