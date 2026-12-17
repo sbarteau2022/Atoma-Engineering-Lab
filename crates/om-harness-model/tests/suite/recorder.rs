@@ -317,3 +317,34 @@ fn unless_told_otherwise_it_asks_what_our_server_serves() {
         );
     }
 }
+
+#[test]
+fn a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal() {
+    // The same call every turn until the turn limit: the loop warns of the
+    // repeat and closes without a finish, so run.txt says a goal may open.
+    let same = "call\tc1\tshell\t{\"script\":\"echo same\"}";
+    let peer = Peer::start(&[same, same, same, same, same, same]);
+    let dir = TempDir::new("recorder-frontier");
+    let out = dir.path().join("run");
+    let r = record(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--max-turns",
+            "5",
+        ],
+    );
+    let run_txt = std::fs::read_to_string(out.join("run.txt"))
+        .unwrap_or_else(|e| panic!("{e}: stderr={}", String::from_utf8_lossy(&r.stderr)));
+    assert!(!run_txt.contains("outcome: Finished"), "{run_txt}");
+    assert!(
+        run_txt.contains(
+            "\nfrontier: may open a goal (calls were repeated and the run ended without a finish)\n"
+        ),
+        "{run_txt}"
+    );
+}

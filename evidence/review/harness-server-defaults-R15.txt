@@ -1,0 +1,45 @@
+Provenance: written by the engine thread (reviewer, not the author) for PR 89; consumer: the merge decision and the audit record.
+Review R15: PR 89, submit/harness-server-defaults (author: M1 session; reviewer: engine thread)
+Date: 2026-12-17. Head reviewed: 27af107 (main 1ce5153 merged in). The real-model runs were made at 95b2052; the
+crates they use (om-harness-model, om-server, om-harness, om-frontier) are unchanged between 95b2052 and 27af107.
+
+VERDICT: ACCEPT with one test added by the reviewer (H5 below). Certified.
+
+WHAT CHANGED
+- om-harness-model gains the binary `om-loop` (was the example `om-loop-record`). Unless told otherwise it asks
+  temperature 0 and a reply of at most a quarter of the window, 2048 at most; stated values win. run.txt says whether
+  the closed run may open a frontier goal (om_frontier::entry_reason); the command opens none.
+- om-server `GET /v1/models` reports `context_length` = BackendInfo::max_positions when the engine states one, and
+  nothing otherwise (the harness then refuses to open, C103 a).
+- §8.7: om-harness-model becomes an `entry`; the four harness crate rows and the om-ir harness_loop/trace rows leave;
+  ten module rows are added for what has no live caller (om-frontier's loop, three om-harness-mcp modules,
+  om-harness::engineering). They are honest: om-loop calls only entry_reason of om-frontier.
+
+GATE FIX FOUND BY THIS REVIEW (on main 1ce5153 before this merge)
+- G-WIRE counted a caller from any file, so om-frontier's modules, which call each other, read as wired through
+  om-loop's one call. Now a caller counts only from a live file, to a fixed point (g-wire-R15.txt, addendum). The
+  author then added the rows above instead of calling the modules to pass.
+
+CHECKS RUN (cloud, at 27af107 plus the reviewer's test)
+- fmt, workspace clippy -D warnings, the om-freeze gates (verify, holes, boundary, doc, prov syn, claims, wiring): ok.
+- om-harness-model, om-server and om-frontier tests: all pass.
+
+MUTANTS (one at a time, files restored)
+- H1 default temperature 0.2: CAUGHT. H2 default reply half the window: CAUGHT. H3 default ignores the window:
+  CAUGHT. H4 a stated --max-output-tokens ignored: CAUGHT. H6 context_length dropped: CAUGHT. H7 context_length from
+  page_tokens instead of max_positions: CAUGHT.
+- H5 the frontier line always "this run opens no goal": SURVIVED at 27af107. Added test
+  a_run_that_repeats_a_call_and_never_finishes_may_open_a_frontier_goal (the same call every turn up to the turn
+  limit; run.txt must say a goal may open, by repeat). H5 then CAUGHT.
+- The author's own planted faults (evidence/m1/harness/om-loop/planted.txt) agree with H1, H2, H6.
+
+M1 EVIDENCE (evidence/m1/harness/om-loop/{4bit,8bit})
+- One three-step task on Qwen3.5-0.8B at 4 and 8 bit, no tuning flags: Finished in 4 turns, 3 tool calls, replay
+  the same chain, no faults, frontier none. The finish summary is the model's claim; a `finish` without a verifier
+  stays a claim (§11, A-1).
+
+NOTES (not blocking)
+N1. om-frontier is a dependency of om-loop for one report line. The frontier loop is owed (rows say so); when it is
+    wired, those rows must leave in the same PR.
+N2. top_p 0.95 is still sent with temperature 0; the server serves greedy and accepts it. If sampled replies arrive,
+    the default pair should be revisited together.
