@@ -1,0 +1,49 @@
+Provenance: written by the engine thread (reviewer, not the author) for PR 88; consumer: the merge decision and the audit record.
+Review R15: PR 88, submit/dag-equal-cuts (author: M1 session; reviewer: engine thread)
+Date: 2026-12-17. Head reviewed: 7df329b (code identical to af75931, where the gate ran, and to 07313b2, where the
+cut comparison ran; the only later code change is a comment in om-dag/src/chunk.rs).
+
+VERDICT: ACCEPT. Certified. `--prefix dag` stays off by default (scope below).
+
+WHAT CHANGED
+- om_dag::next_cut(at, total, chunk) = (at / chunk + 1) * chunk, capped at total, replaces chunk_ends: a prompt is cut
+  at multiples of the chunk only. Span ends are no longer cuts, so a prompt is cut at the same ids with the DAG and
+  without it. Span-end snapshots are dropped with them (§3.5.2 rule 3).
+- TypedIndex::note_block takes `computed`: a block whose last chunk the prompt cut short is not listed, because a
+  longer prompt would not have written it the same way.
+- TypedIndex::lookup tries reuse points at multiples of the chunk that are page edges, deepest first, at or below the
+  shared ids and below the prompt's last id.
+
+CHECKS RUN (cloud)
+- om-dag and om-sched tests at 7df329b: all pass (128 + 22 + 5 + 2 + 1, 0 failed).
+- fmt, workspace clippy -D warnings and the om-freeze gates (claims, wiring among them) before the merge.
+
+MUTANTS (planted at 7df329b, one at a time, files restored after each)
+- D1 next_cut not aligned to the chunk (at + chunk): CAUGHT.
+- D2 note_block lists a block whose last chunk the prompt cut short (the `computed` test dropped): CAUGHT.
+- D3 lookup drops the page-multiple test on a reuse point: CAUGHT.
+- D4 TypedIndex::next_cut returns the whole prompt: CAUGHT.
+- D5 lookup limit raised one chunk past the shared ids ((reusable_ids + chunk).min(total - 1)): SURVIVED, and it is
+  an equivalent mutant. Every block `lookup` collects ends at or before `reusable_ids`: in the whole-span walk a block
+  is listed under the first span whose end is at or past the block's end (note_block, `p.end >= end`), a node's end is
+  fixed by its identity, and `reusable_ids` is the end of the last reusable node (om-dag dag.rs, `hit.reusable_ids =
+  n.end`); past it, shared-start blocks stop at `(b + 1) * pt > end`. A reuse point needs `n <= blocks.len()`, so it is
+  at most blocks.len() * pt <= reusable_ids whatever the limit says. The term is a second fence, kept; no test can fail
+  on it while the listing rule holds. The `total - 1` term is not redundant (an identical prompt keeps its last chunk)
+  and is pinned by an_identical_prompt_leaves_its_last_chunk_to_compute.
+
+M1 EVIDENCE (evidence/m1/dag/cuts/, scripts/bench/dag_cuts.sh)
+- Seven saved harness requests, prompts of 543 to 716 ids, greedy replies. With equal cuts, `dag` gave the reply of
+  `off` on 7 of 7 at 8 bit and at 4 bit: the first request with nothing to reuse, a reuse of 512 ids, a second reuse,
+  and a cold start. `off` run twice gave the same reply (the server is deterministic here).
+- Control: the server before this PR (main 71fa809), nothing reused, differed from the new `off` on 3 of 7 at 4 bit and
+  0 of 7 at 8 bit. The old extra cuts alone change a 4-bit reply; that is the earlier 2-of-4 finding, now explained.
+- G-DAG-1 rerun at af75931: PASS at 8 and 4 bit, 48 reuses and 444 pages byte-equal on each.
+
+NOTES (not blocking)
+N1. The seven requests are turns of one agent task, not independent prompts; a2..a4 and b2..b4 share lengths. The
+    finding is "same cuts, same reply" on this set, not a rate over prompts.
+N2. Coverage is still stride 1 and one live sequence, as in R-037. More than one live sequence and wider strides stay
+    owed before `--prefix dag` can be the default (§8.7 flag row).
+N3. Dropping span-end cuts can lose reuse that ended at a span end inside a chunk. It never ended at one that was not
+    also a page edge (the lookup needed a page multiple), so nothing measured is lost.

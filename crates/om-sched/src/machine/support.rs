@@ -303,3 +303,13 @@ pub(super) fn decisions(s: &Session) -> Vec<Decision> {
         .map(|r| r.body().decision.clone())
         .collect()
 }
+
+/// Where a prefill of `len` ids must stop: every multiple of `chunk`, and the
+/// end. The tests' own statement of the plan, not the code under test.
+pub(super) fn planned_cuts(len: usize, chunk: u32) -> Vec<u32> {
+    let len = len as u32;
+    (chunk..len)
+        .step_by(chunk as usize)
+        .chain(Some(len))
+        .collect()
+}

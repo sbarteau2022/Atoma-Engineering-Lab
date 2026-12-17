@@ -2,7 +2,7 @@
 //!
 //! Provenance: written in this repository with the crate (packet DAG-1).
 
-use om_dag::{chunk_ends, path_of, Dag, NodeRecord, Policy, Store, Writer};
+use om_dag::{path_of, Dag, NodeRecord, Policy, Store, Writer};
 use om_ir::text::{Span, SpanKind};
 
 fn span(kind: SpanKind, start: u32, end: u32) -> Span {
@@ -452,21 +452,6 @@ fn value_evicts_a_decode_written_leaf_first() {
     dag.record_reuse(&path_of(&t_spans, &t_ids, b"").unwrap(), 2)
         .unwrap();
     assert_eq!(dag.evict(Policy::Value, 4).unwrap()[0], reply);
-}
-
-#[test]
-fn the_chunk_plan_of_a_shared_prefix_does_not_depend_on_what_follows() {
-    let (spans, _) = conversation([0, 0]);
-    for chunk in 1..6u32 {
-        let base = chunk_ends(&spans[..2], 8, chunk).unwrap();
-        for tail in 1..12u32 {
-            let mut longer = spans[..2].to_vec();
-            longer.push(span(SpanKind::UserTurn, 8, 8 + tail));
-            let ends = chunk_ends(&longer, (8 + tail) as usize, chunk).unwrap();
-            assert_eq!(&ends[..base.len()], &base[..], "chunk={chunk}, tail={tail}");
-            assert!(ends.contains(&8), "a node's end is always a cut");
-        }
-    }
 }
 
 #[test]
