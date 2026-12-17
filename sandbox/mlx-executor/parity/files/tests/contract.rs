@@ -407,3 +407,92 @@ fn a_development_file_may_hold_no_judged_case() {
         assert!(read(&bad).is_err(), "taken: {bad}");
     }
 }
+
+/// The ground's text file for `cases`, as `reference.py iex-g32` writes it.
+fn ground(cases: &[Case], sha: &str) -> String {
+    let mut t = format!("{GROUND}\nkind development\ncases_sha256 {sha}\nvocab {V}\n");
+    for (i, c) in cases.iter().enumerate() {
+        let ids: Vec<String> = (0..FED).map(|j| ((i + j) % V).to_string()).collect();
+        t += &format!("case {}\nfed32 {}\nend\n", c.name, ids.join(" "));
+    }
+    t
+}
+
+#[test]
+fn the_fed_ids_are_taken_only_for_the_same_cases() {
+    let cases = [case("a", &[1, 2]), case("b", &[3])];
+    let read = |t: &str| read_fed(t.as_bytes(), &cases, "c0");
+    let good = ground(&cases, "c0");
+    let fed = read(&good).unwrap();
+    assert_eq!(fed.len(), 2);
+    assert_eq!(fed[1][..3], [1, 2, 3]);
+    let other = [case("b", &[3]), case("a", &[1, 2])];
+    for (bad, says) in [
+        (ground(&cases, "c1"), "another case file"),
+        (
+            good.replacen("cases_sha256 c0\n", "", 1),
+            "another case file",
+        ),
+        (ground(&other, "c0"), "other cases"),
+        (ground(&cases[..1], "c0"), "other cases"),
+        (good.replacen("fed32 0 ", "fed32 ", 1), "31 fed ids"),
+        (good.replacen("fed32 0 ", "fed32 x ", 1), "no number"),
+        (good.replacen("fed32 0 ", "other 0 ", 1), "no fed ids"),
+        (good.replacen(GROUND, "PR-IEX-1 arm", 1), "does not start"),
+        // Certifier's additions (evidence/review/iex-1-step3-R15.txt, F4 and F7).
+        (
+            good.replacen(
+                "end\n",
+                "fed32 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9\nend\n",
+                1,
+            ),
+            "twice",
+        ),
+        (
+            good.replacen("vocab", "cases_sha256 c0\nvocab", 1),
+            "names its cases twice",
+        ),
+    ] {
+        let e = read(&bad).unwrap_err();
+        assert!(e.contains(says), "{e}");
+    }
+}
+
+#[test]
+fn a_fed_run_feeds_the_given_ids_and_on_its_own_ids_is_the_free_run() {
+    let c = case("a", &[1, 2, 3]);
+    let engine = |log: &mut Vec<Vec<u32>>, t: &[u32]| {
+        log.push(t.to_vec());
+        Ok(constructed(&log.concat()))
+    };
+    let mut log = Vec::new();
+    let (free, own) = free_run(&c, V, |t| engine(&mut log, t)).unwrap();
+    let mut log = Vec::new();
+    let (rows, chose) = fed_run(&c, &own, V, |t| engine(&mut log, t)).unwrap();
+    assert_eq!(rows, free);
+    assert_eq!(chose[..FED], own[..]);
+    // Ids the engine would not have chosen are fed all the same.
+    let given: Vec<u32> = own.iter().map(|t| (t + 1) % V as u32).collect();
+    let mut log = Vec::new();
+    let (other, _) = fed_run(&c, &given, V, |t| engine(&mut log, t)).unwrap();
+    assert_eq!(log[0], c.ids);
+    assert_eq!(log[1..].concat(), given);
+    assert_eq!(other[..V], free[..V]);
+    assert_ne!(other, free);
+    let mut none = |_: &[u32]| -> Result<Answer, String> { panic!("no step may run") };
+    assert!(fed_run(&c, &given[1..], V, &mut none).is_err());
+    let mut outside = given.clone();
+    outside[31] = V as u32;
+    assert!(fed_run(&c, &outside, V, &mut none).is_err());
+    // Every row is checked as it comes (certifier's addition, F6): a token
+    // that does not attain its row's maximum, or a row that is not finite.
+    let mut liar = |t: &[u32]| -> Result<Answer, String> {
+        let (row, tok) = constructed(t);
+        Ok((row, (tok + 1) % V as u32))
+    };
+    let e = fed_run(&c, &given, V, &mut liar).unwrap_err();
+    assert!(e.contains("does not attain"), "{e}");
+    let mut nan = |_: &[u32]| -> Result<Answer, String> { Ok((vec![f32::NAN; V], 0)) };
+    let e = fed_run(&c, &given, V, &mut nan).unwrap_err();
+    assert!(e.contains("not finite"), "{e}");
+}

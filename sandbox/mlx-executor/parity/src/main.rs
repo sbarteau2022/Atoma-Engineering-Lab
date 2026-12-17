@@ -22,6 +22,7 @@
 //!
 //! Third mode, K-10 and K-11: `parity decode ...`, in `decode_loop.rs`.
 //! PR-VERIFY-M-1's runner is `parity verify-m ...`, in `verify_m.rs`.
+//! PR-IEX-1's arms A8 and A4 are `parity fed ...`, in `fed.rs`.
 
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{
@@ -34,6 +35,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 mod decode_loop;
+mod fed;
 mod history;
 mod mlx2;
 mod verify_m;
@@ -446,6 +448,9 @@ fn main() {
     }
     if args.get(1).map(String::as_str) == Some("history") {
         history::main(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("fed") {
+        fed::main(&args[2..]);
     }
     if args.get(1).map(String::as_str) == Some("verify-m") {
         verify_m::main(&args[2..]);

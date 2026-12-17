@@ -1,0 +1,106 @@
+Provenance: written on the M1 for PR-IEX-1 (ONE_MIND.md §6), 2026-12-16. Consumer: PR-IEX-1 step 3 and its review.
+
+mlx-lm 0.32.2 put back into the existing venv ~/baselines/mlx-lm, as recorded in evidence/m1/inf1/baseline-installs.txt.
+The owner approved it on 2026-12-17 (03:03Z). The repository stood at 173c8ee6095acf10aec1d8c5e78dfa4eff52aab1109ad6c142a0ed8f9895120a.
+
+command: pip install --no-deps --no-cache-dir --only-binary :all: mlx-lm==0.32.2
+Collecting mlx-lm==0.32.2
+  Downloading mlx_lm-0.32.2-py3-none-any.whl.metadata (10 kB)
+Downloading mlx_lm-0.32.2-py3-none-any.whl (546 kB)
+Installing collected packages: mlx-lm
+Successfully installed mlx-lm-0.32.2
+
+free disk before (df -k): 56877124 KB
+free disk after  (df -k): 56873112 KB
+
+MLX before:
+0b8158bf29ecac60049f9163dda9537aab10d6fd8aa3d7614c646c3e6f810750  ~/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib/libmlx.dylib
+5871f53317992c3c325c9079cecb9554bf4fe25c8060b1aa42ca847ddd8b747e  ~/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib/mlx.metallib
+MLX after (equal, and equal to evidence/m1/verify-m/env.txt):
+0b8158bf29ecac60049f9163dda9537aab10d6fd8aa3d7614c646c3e6f810750  ~/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib/libmlx.dylib
+5871f53317992c3c325c9079cecb9554bf4fe25c8060b1aa42ca847ddd8b747e  ~/baselines/mlx-lm/lib/python3.12/site-packages/mlx/lib/mlx.metallib
+
+pip check: no broken requirements
+
+pip freeze before:
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+PyYAML==6.0.4
+Pygments==2.21.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+filelock==4.5.2
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+huggingface_hub==2.7.0
+idna==3.22
+kernels==0.19.1
+markdown-it-py==4.3.0
+mdurl==0.1.2
+mlx-metal==0.32.5
+mlx==0.32.5
+numpy==2.5.5
+packaging==26.4
+protobuf==7.37.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+regex==2026.12.10
+rich==15.0.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+shellingham==1.5.4
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.27.1
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+
+pip freeze after (equal to the record in baseline-installs.txt):
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+PyYAML==6.0.4
+Pygments==2.21.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+filelock==4.5.2
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+huggingface_hub==2.7.0
+idna==3.22
+kernels==0.19.1
+markdown-it-py==4.3.0
+mdurl==0.1.2
+mlx-lm==0.32.2
+mlx-metal==0.32.5
+mlx==0.32.5
+numpy==2.5.5
+packaging==26.4
+protobuf==7.37.0
+pydantic==2.14.4
+pydantic_core==2.50.5
+regex==2026.12.10
+rich==15.0.0
+safetensors==0.8.0
+sentencepiece==0.2.3
+shellingham==1.5.4
+tokenizers==0.23.3
+tomlkit==0.15.3
+tqdm==4.70.1
+transformers==5.27.1
+truststore==0.10.5
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
