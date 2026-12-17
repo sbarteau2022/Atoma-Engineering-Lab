@@ -145,3 +145,13 @@ N2 stands: the gate covers stride 1 and one live sequence.
 Found while running: the earlier overlap copy no longer compiled against the changed gate; its new diff is committed, and
 the runs above are of the new copy.
 Verdict on the M1's part: nothing blocks the merge.
+
+CERTIFIER (cloud, 2026-12-17, after the M1 re-review; PR 85 merged into submit/om-dag-2b at c9971aa)
+Read the four run files: G-DAG-1 PASS on both checkpoints at d57a79d overlap off (2 tests, 458 s), and the overlap-on copy
+3 of 3 at edaaf25, same counts (48 reuses, 444 pages), 2,032 overlapped steps used per model, no SHORT line. Read the copy's
+diff: it adds only the overlap switch, the used-steps assertion and a print on a short reply; every judgement of the gate is
+unchanged. The cause of F1 and its fix are reviewed in evidence/review/mlx-stream-race-R15.txt (PR 84, certified).
+Notes: (1) the run files do not print the commit they ran at; the README names it. Future gate runs print `git rev-parse
+HEAD` first. (2) N4 accepted as owed (DAG row of ONE_MIND §8.4.13); no wrong answer, only lost reuse. (3) N2 stands; the
+served default stays `--prefix off`.
+Ledger row R-037 added. VERDICT: PR 80 CERTIFIED. Merge to main.

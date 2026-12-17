@@ -138,7 +138,8 @@ pub struct MlxConfig {
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
-    /// `Dag` stays off by default until gate G-DAG-1 passes on the M1.
+    /// `Dag` passed gate G-DAG-1 on the M1 (ledger R-037, stride 1, one live
+    /// sequence); it stays off by default until the gate covers more.
     pub prefix: PrefixChoice,
     /// With `Dag` on a recurrent model: a reuse checkpoint every this many
     /// pages. Reuse ends only where one is kept, so 1 lets it end at any page
