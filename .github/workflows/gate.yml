@@ -106,5 +106,8 @@ jobs:
           echo "a finding other than IR-A-CORE-01 is reported ($findings findings, $known known)"
           exit 1
 
+      - name: README and ONE_MIND index current
+        run: python3 -I -B scripts/docs/check_readme.py
+
       - name: Reproduction kit (rows that need no M1)
         run: bash scripts/repro/all.sh

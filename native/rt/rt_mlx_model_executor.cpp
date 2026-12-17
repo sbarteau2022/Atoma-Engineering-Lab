@@ -316,7 +316,7 @@ void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
             fail(RT_UNSUPPORTED, Diag("mlx executor: layer kind is not implemented")
                                      .kv("layer", i)
                                      .kv("kind", L.kind)
-                                     .kv("implemented", "1=FULL_ATTENTION,3=GATED_DELTA"));
+                                     .kv("implemented", "1=FULL_ATTENTION,2=GATED_DELTA"));
         }
         if (L.mlp_kind == RT_MLP_MOE) {
             moe = true;

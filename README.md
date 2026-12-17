@@ -4,6 +4,8 @@ One home for the unified Atoma system: a model-agnostic agentic harness with rep
 
 **The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons all live there; if it is not in that file, it is not decided. The one companion is [FRONTIER.md](FRONTIER.md), summaries of other people's published work only. Nothing in it is a result of this system.
 
+**Contents:** [Where things stand](#where-things-stand) · [How the pieces fit](#how-the-pieces-fit) · [Build and test](#build-and-test) · [Repository map](#repository-map) · [How work is done](#how-work-is-done) · [Independent reviews](#independent-reviews). ONE_MIND.md opens with a generated index of its own; its §8.8 is the inventory of every implementation (wired, benched, what it uses, next push) and §8.9 the deletion register.
+
 ## Where things stand
 
 <!-- readme-facts: ledger=37 prereg=11 crates=19 -->
@@ -72,6 +74,10 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 | `scripts/` | Measurement and verification scripts named by the ledger |
 
 Where each kind of file goes is [section 3.3](ONE_MIND.md) of the plan.
+
+## How work is done
+
+Rule R22 in ONE_MIND §2, brigade style. The orchestrator splits work into scoped packets, gives them to subagents, audits each submission adversarially, tests it, certifies it and merges it, and alone marks dead code in §8.9. Subagents finish their scope, check edge cases and run their tests before they submit to a `submit/<topic>` branch. A scheduled janitor outside the loop deletes only what §8.9 marks, runs the tests, keeps this README and the index current, and checks that no synthetic code and no unseconded claim is in the tree. A separate agent writes engineering write-ups only for results certified as pushed to their limit.
 
 ## Independent reviews
 
