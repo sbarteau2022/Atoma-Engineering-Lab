@@ -1,0 +1,63 @@
+G-WIRE review: om-freeze check wiring and the ONE_MIND.md §8.7 wiring ledger
+==========================================================================
+
+Request: owner's standing order, 2026-12-17: every implementation pushed to
+main is verified as wired in, reachable from the served path, not only merged.
+Author and certifier: the engine thread (one author; the review below is the
+fault-planting half of R15, recorded so another reviewer can redo it).
+
+What the gate checks (crates/om-freeze/src/wiring.rs, head comment):
+  1. every workspace crate is reached through [dependencies] from a §8.7
+     `entry` crate, or has a `tool` or `crate` row;
+  2. every top-level file module of lib.rs has a caller outside tests on its
+     path (served crates for a served crate, the tool's crates for a crate
+     reached only from a tool), or has a `module` row;
+  3. a row whose item is now connected is a stale finding; a row naming no
+     crate or module is a finding; a crate, module or flag row must say what
+     is owed.
+
+Run on main cb0b145 merged with this change: check wiring ok, with the 21
+rows of §8.7 (3 entry/tool, 4 crate, 12 module, 2 flag). Before the rows were
+written the same run printed 6 unreached crates and 12 uncalled modules; each
+was checked by hand with grep against the served crates:
+  - om-transduce::chat was first reported uncalled. It adds `render_chat` to
+    TransducerProgram, declared elsewhere, so callers name the method, not the
+    module. Fixed in the checker (extension methods), not by a row.
+  - om-bench::{corpus_code, mem3, signature}, which an earlier prototype
+    reported, are called by om-bench's main.rs; the checker reads binaries.
+  - om-core::reference is named only in a doc comment of om-drive; om-server's
+    reference engine is its own module. Real, listed.
+
+Planted faults (each applied alone to the committed checker, then
+`cargo test -p om-freeze --test wiring`, then restored; each line names the
+one change made):
+  M1  dev-dependencies counted as reaching             CAUGHT
+  M2  #[cfg(test)] items not blanked                   CAUGHT
+  M3  tool callers count for a served module           CAUGHT
+  M4  stale module rows not reported                   CAUGHT
+  M5  extension methods ignored                        CAUGHT
+  M6  string literals not blanked                      CAUGHT
+  M7  line comments not blanked                        CAUGHT
+  M8  stale crate rows not reported                    CAUGHT
+  M9  `crate::m` callers ignored                       SURVIVED, then CAUGHT
+      after the in-crate test used only `crate::a::go()` for module a
+  M10 re-exported names ignored                        CAUGHT
+  M11 `super::m` callers ignored                       CAUGHT
+  M12 bare `m::` callers ignored                       SURVIVED, then CAUGHT
+      after lib.rs itself calls `d::z()` with no other caller of d
+
+Findings:
+  N1  Text, not a compiler: a caller written only by a macro, a crate renamed
+      with `as`, a `#[path]` module or an inline `mod x { mod y; }` file is not
+      seen. A miss shows as a finding to list, never as a pass for something
+      unconnected, except where an extension method's name is common
+      (`.new(`); the method rule applies only to impls on types the module
+      does not declare.
+  N2  `native/` (C++ and Metal) is not scanned. The torus kernel's Rust side
+      is listed; its C++ entry points are reached only through it.
+  N3  Reachability is through [dependencies] including optional ones; a
+      switch that is off by default is a `flag` row the certifier keeps, not a
+      mechanical check.
+  N4  CI also did not run `check claims`; it runs now beside `check wiring`.
+
+Verdict: CERTIFIED for main.

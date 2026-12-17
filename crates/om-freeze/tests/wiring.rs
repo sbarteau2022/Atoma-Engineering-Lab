@@ -229,14 +229,22 @@ fn reexports_groups_extension_methods_and_binaries_count() {
 #[test]
 fn inside_a_crate_crate_paths_and_bare_paths_count() {
     let s = Scratch::new();
-    krate(&s, "app", &[], &[], "pub mod a;\npub mod b;\npub mod c;\n");
-    s.write("crates/app/src/a.rs", "pub fn go() {}\n");
-    s.write(
-        "crates/app/src/b.rs",
-        "use crate::a;\npub fn h() { a::go(); }\n",
+    krate(
+        &s,
+        "app",
+        &[],
+        &[],
+        "pub mod a;\npub mod b;\npub mod c;\npub mod d;\npub mod e;\npub fn top() { d::z(); }\n",
     );
+    s.write("crates/app/src/a.rs", "pub fn go() {}\n");
+    s.write("crates/app/src/b.rs", "pub fn h() { crate::a::go(); }\n");
     s.write("crates/app/src/c.rs", "pub fn k() { super::b::h(); }\n");
-    workspace(&s, &["app"], "| app::c | module | built | a caller |\n");
+    s.write(
+        "crates/app/src/d.rs",
+        "use crate::{c};\npub fn z() { c::k(); }\n",
+    );
+    s.write("crates/app/src/e.rs", "pub fn unused() {}\n");
+    workspace(&s, &["app"], "| app::e | module | built | a caller |\n");
     assert_eq!(run(&s), Vec::<String>::new());
 }
 
