@@ -1,0 +1,25 @@
+ok       the reader as it is passes
+caught   property 3 does not compare R
+             FAIL one changed state digest: no 'M=16 FAIL  1:ok 2:2 3:2 4:ok'
+             FAIL one changed digest as served: no 'M=2 FAIL  1:ok 2:ok 3:2 4:ok'
+             FAIL one changed digest as served: no 'R differs as served'
+caught   run B is not compared on verify lines
+             FAIL run B differs in one word: no 'M=16 FAIL  1:ok 2:ok 3:ok 4:1'
+             FAIL run B differs in one word: no 'run B differs from run A at'
+caught   property 0 skips the prefill row
+             FAIL property 0
+caught   property 0 skips the last row
+             FAIL property 0
+caught   the step after a full pass is not compared
+             FAIL one byte of the step after a full pass: no 'M=4 FAIL  1:1 2:ok 3:ok 4:1'
+             FAIL one byte of the step after a full pass: no 'logits row 4 differs from solo's in 1 of 248320 values'
+caught   the K/V digest is not compared
+             FAIL one changed K/V digest: no 'M=16 FAIL  1:ok 2:2 3:2 4:ok'
+             FAIL one changed K/V digest: no 'k=4: K' is not solo's after step 19'
+caught   a run passes with every width failing
+             FAIL a served single step with another id: exit 0, not 1
+caught   the pieces are not checked
+             FAIL a prompt fed in other pieces: exit 0, not 2
+caught   a missing file on disk is not refused
+             FAIL one missing logits file: no 'the files on disk are not the gate's'
+verify_m_reader_mutants.sh: every mutant caught

@@ -7,11 +7,11 @@
 //!
 //! What is bound: create and destroy an engine, describe it, allocate and
 //! free pages and recurrent-state snapshots, copy a page or a snapshot out
-//! (and a page in), submit a step plan and collect its result with the step
-//! timeline. What is not: the real-weight MLX executor, host spill and
-//! restore, the embedding pool, draft tokens, the completion modes and the
-//! engine timing and fault calls. A plan with drafts or embeds cannot be
-//! built from the types here.
+//! (and in), submit a step plan and collect its result with the step
+//! timeline. What is not: host spill and restore, the embedding pool, the
+//! completion modes and the engine timing and fault calls. A plan with embeds
+//! cannot be built from the types here. Drafts go in beside a plan of one
+//! sequence, by [`Engine::run_drafted`] alone (packet U-1).
 //!
 //! The C++ is compiled by `build.rs` from `native/rt` unchanged, without
 //! `RT_TESTING` and without the MLX executor. The engine runs its own worker
@@ -261,6 +261,9 @@ pub enum TestArm {
     /// The CPU computes the first this many percent (1 to 99) of the output
     /// head's rows, the GPU the rest. The engine refuses any other number.
     CpuHead(u8),
+    /// Packet U-1's gate (PR-VERIFY-M-1), not a timed arm: the only setting
+    /// under which the engine runs the drafts of [`Engine::run_drafted`].
+    Verify,
 }
 
 impl TestArm {
@@ -270,6 +273,7 @@ impl TestArm {
             TestArm::ScaleTable => abi::RT_MLX_ARM_SCALE_TABLE,
             TestArm::ScalePort => abi::RT_MLX_ARM_SCALE_PORT,
             TestArm::CpuHead(percent) => abi::RT_MLX_ARM_CPU_HEAD + percent as u32,
+            TestArm::Verify => abi::RT_MLX_ARM_VERIFY,
         }
     }
 }
@@ -346,8 +350,8 @@ pub struct StepPlan {
 pub struct SeqOutcome {
     pub seq_id: u64,
     pub status: i32,
-    /// The token the sequence's last row produced (one per sequence: no
-    /// drafts can be planned).
+    /// The token the sequence's last row produced (one per sequence:
+    /// [`Engine::run`] plans no drafts).
     pub tokens: Vec<u32>,
     pub snapshot_out: Option<SnapshotId>,
 }
@@ -391,8 +395,8 @@ pub struct SeqReport {
     pub status: i32,
     /// The token the sequence produced; empty when `status` is not `RT_OK`.
     pub tokens: Vec<u32>,
-    /// `rt_seq_result::accepted_drafts`. Always 0 here: no plan this binding
-    /// can build carries a draft.
+    /// `rt_seq_result::accepted_drafts`. 0 unless the step came from
+    /// [`Engine::run_drafted`].
     pub accepted_drafts: u32,
     pub snapshot_out: Option<SnapshotId>,
 }
@@ -462,6 +466,8 @@ struct PlanBuf {
     tokens: Vec<u32>,
     cu_seqlens: Vec<u32>,
     block_table: Vec<abi::rt_page_ref>,
+    /// The drafts of the plan's one sequence; empty for every other plan.
+    drafts: Vec<u32>,
 }
 
 fn to_u32(site: &str, what: &str, n: usize) -> Result<u32, OmError> {
@@ -475,7 +481,15 @@ fn to_u32(site: &str, what: &str, n: usize) -> Result<u32, OmError> {
 }
 
 impl PlanBuf {
-    fn new(plan: &StepPlan) -> Result<PlanBuf, OmError> {
+    fn new(plan: &StepPlan, drafts: &[u32]) -> Result<PlanBuf, OmError> {
+        if !drafts.is_empty() && plan.seqs.len() != 1 {
+            return Err(refuse(
+                "submit",
+                "drafts belong to a plan of one sequence",
+                format!("seqs={}, drafts={}", plan.seqs.len(), drafts.len()),
+            ));
+        }
+        let draft_count = to_u32("submit", "draft_count", drafts.len())?;
         let mut seqs = Vec::with_capacity(plan.seqs.len());
         let mut tokens = Vec::new();
         let mut cu_seqlens = vec![0u32];
@@ -524,7 +538,7 @@ impl PlanBuf {
                 snapshot_out: s.snapshot_out.map_or(none, SnapshotId::raw),
                 sample,
                 draft_offset: 0,
-                draft_count: 0,
+                draft_count,
                 emit_logits: u32::from(s.emit_logits),
                 reserved: 0,
                 embed_offset: 0,
@@ -539,6 +553,7 @@ impl PlanBuf {
             tokens,
             cu_seqlens,
             block_table,
+            drafts: drafts.to_vec(),
         })
     }
 }
@@ -553,7 +568,7 @@ struct ResultBuf {
 }
 
 impl ResultBuf {
-    fn new(seq_count: usize, logits_floats: usize) -> ResultBuf {
+    fn new(seq_count: usize, token_count: usize, logits_floats: usize) -> ResultBuf {
         let none = abi::rt_snapshot_ref {
             index: 0,
             generation: 0,
@@ -570,7 +585,7 @@ impl ResultBuf {
                 };
                 seq_count
             ],
-            tokens: vec![0; seq_count],
+            tokens: vec![0; token_count],
             logits: vec![0.0; logits_floats],
             result: abi::rt_step_result {
                 plan_id: 0,
@@ -696,6 +711,13 @@ mod sys {
             engine: *mut RtEngine,
             snap: abi::rt_snapshot_ref,
             out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_snapshot_write_raw(
+            engine: *mut RtEngine,
+            snap: abi::rt_snapshot_ref,
+            input: *const c_void,
             bytes: u64,
             err: *mut abi::rt_error,
         ) -> i32;
@@ -896,6 +918,24 @@ mod sys {
         }
     }
 
+    pub fn snapshot_write_raw(
+        h: &mut Handle,
+        snap: abi::rt_snapshot_ref,
+        bytes: &[u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: as `page_write_raw`.
+        unsafe {
+            rt_snapshot_write_raw(
+                h.0.as_ptr(),
+                snap,
+                bytes.as_ptr().cast(),
+                bytes.len() as u64,
+                err,
+            )
+        }
+    }
+
     /// Submits a plan. The `rt_step_plan` is built here from the buffers
     /// borrowed for the call; the engine copies the plan before returning.
     pub fn submit(h: &mut Handle, buf: &PlanBuf, ticket: &mut u64, err: &mut abi::rt_error) -> i32 {
@@ -910,8 +950,12 @@ mod sys {
             cu_seqlens: buf.cu_seqlens.as_ptr(),
             block_table: buf.block_table.as_ptr(),
             block_table_len: buf.block_table.len() as u32,
-            draft_token_count: 0,
-            draft_tokens: std::ptr::null(),
+            draft_token_count: buf.drafts.len() as u32,
+            draft_tokens: if buf.drafts.is_empty() {
+                std::ptr::null()
+            } else {
+                buf.drafts.as_ptr()
+            },
             embed_spans: std::ptr::null(),
             embed_span_count: 0,
             reserved_v3: 0,
@@ -1362,6 +1406,16 @@ impl Engine {
         Ok(out)
     }
 
+    /// Overwrites a snapshot's bytes. `bytes` must be exactly one snapshot.
+    pub fn write_snapshot(&mut self, snap: SnapshotId, bytes: &[u8]) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::snapshot_write_raw(&mut self.handle, snap.raw(), bytes, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("snapshot_write", status, &err));
+        }
+        Ok(())
+    }
+
     /// Submits `plan`, waits for it and returns what the engine reported.
     ///
     /// Refuses when the engine rejects the plan, when a sequence or the plan
@@ -1440,13 +1494,27 @@ impl Engine {
     /// for another plan or another number of sequences, a sequence's tokens
     /// outside the returned tokens, no answer within [`COLLECT_DEADLINE`]).
     pub fn run_detailed(&mut self, plan: &StepPlan) -> Result<StepReport, RunFailure> {
-        let buf = PlanBuf::new(plan).map_err(RunFailure::Binding)?;
-        let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count();
+        self.run_drafted(plan, &[])
+    }
+
+    /// [`Engine::run_detailed`] with `drafts` proposed after the query of the
+    /// plan's one sequence, whose pages must cover them too. The sequence's
+    /// tokens are the accepted drafts and one more, and with `emit_logits`
+    /// the logits are `1 + drafts` rows, those after the first rejected draft
+    /// included. The MLX engine refuses drafts unless it was made with
+    /// [`TestArm::Verify`].
+    pub fn run_drafted(
+        &mut self,
+        plan: &StepPlan,
+        drafts: &[u32],
+    ) -> Result<StepReport, RunFailure> {
+        let buf = PlanBuf::new(plan, drafts).map_err(RunFailure::Binding)?;
+        let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count() * (1 + drafts.len());
         let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
             RunFailure::Binding(refuse(
                 "run",
                 "the logits size does not fit usize",
-                format!("seqs={emitting}"),
+                format!("rows={emitting}"),
             ))
         })?;
         let mut ticket = 0u64;
@@ -1459,7 +1527,11 @@ impl Engine {
                 message: message(&err),
             }));
         }
-        let mut result = ResultBuf::new(plan.seqs.len(), logits_floats);
+        let mut result = ResultBuf::new(
+            plan.seqs.len(),
+            plan.seqs.len() + drafts.len(),
+            logits_floats,
+        );
         let started = Instant::now();
         loop {
             let status = sys::collect_detail(&mut self.handle, ticket, &mut result, &mut err);

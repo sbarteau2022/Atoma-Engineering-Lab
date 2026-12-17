@@ -320,7 +320,7 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
     if (st.profile > 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
     if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_SCALE_TABLE &&
-        st.test_arm != RT_MLX_ARM_SCALE_PORT &&
+        st.test_arm != RT_MLX_ARM_SCALE_PORT && st.test_arm != RT_MLX_ARM_VERIFY &&
         !(st.test_arm > RT_MLX_ARM_CPU_HEAD && st.test_arm < RT_MLX_ARM_CPU_HEAD + 100))
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.test_arm is not a known value").kv("got", st.test_arm));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
@@ -331,12 +331,24 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
             fail(RT_INVALID_ARGUMENT, Diag("mlx executor: a settings.ignored_prefixes entry is empty").kv("index", i));
 }
 
-void validate_mlx_step(const rt_seq_plan& s) {
-    if (s.draft_count > 0)
-        fail(RT_UNSUPPORTED, Diag("mlx executor: draft tokens are refused: no parity run of this executor "
-                                  "covers draft verification")
-                                 .kv("seq_id", s.seq_id)
-                                 .kv("draft_count", s.draft_count));
+void validate_mlx_step(const rt_seq_plan& s, bool verify_arm, size_t seqs_in_plan) {
+    if (s.draft_count > 0) {
+        auto refuse = [&](const char* why) {
+            fail(RT_UNSUPPORTED, Diag(std::string("mlx executor: draft tokens are refused: ") + why)
+                                     .kv("seq_id", s.seq_id)
+                                     .kv("draft_count", s.draft_count)
+                                     .kv("query_len", s.query_len)
+                                     .kv("context_len", s.context_len)
+                                     .kv("sequences", uint64_t(seqs_in_plan)));
+        };
+        if (!verify_arm)
+            refuse("no parity run of this executor covers draft verification, hole U-1/G-INF-3 verify-equals-solo, "
+                   "PR-VERIFY-M-1");
+        if (s.draft_count != 1 && s.draft_count != 3 && s.draft_count != 7 && s.draft_count != 15)
+            refuse("PR-VERIFY-M-1 asks for 2, 4, 8 or 16 rows");
+        if (seqs_in_plan != 1) refuse("PR-VERIFY-M-1 asks for one sequence in the plan");
+        if (s.query_len != 1 || s.context_len == 0) refuse("a verify pass follows a prefill and has one token of its own");
+    }
     if (s.embed_count > 0)
         fail(RT_UNSUPPORTED, Diag("mlx executor: embed spans are refused: no parity run of this executor "
                                   "covers them")
@@ -430,7 +442,12 @@ public:
             gd_rms_eps_ = float(1e-6 * inv_d * inv_d);
         }
         // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
-        rows_ = st.test_arm == RT_MLX_ARM_NONE && attn_read_ == RT_MLX_ATTN_PAGED_DECODE && rows_take_every_matrix();
+        verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
+        rows_ = (st.test_arm == RT_MLX_ARM_NONE || verify_arm_) && attn_read_ == RT_MLX_ATTN_PAGED_DECODE && rows_take_every_matrix();
+        if (verify_arm_ && !rows_)
+            fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs the paged read and the row kernel for every "
+                                      "matrix of the model")
+                                     .kv("attn_read", attn_read_));
         warm_compiled();
         take_kernel_answer();
     }
@@ -806,11 +823,17 @@ private:
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
     }
 
-    // x [N, 1, H], one row of each of N sequences: each row's result has the bits linear() gives it alone.
+    // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
-        const int N = x.shape(0);
-        auto y = rt_qmv_rows(mx::reshape(x, {N, x.shape(-1)}, *s_), q.weight, q.scales, q.biases, q.bits, *s_);
-        return mx::reshape(y, {N, 1, q.weight.shape(0)}, *s_);
+        const int N = x.shape(0), H = x.shape(-1);
+        auto flat = mx::reshape(x, {N, H}, *s_);
+        std::vector<mx::array> y;
+        for (int at = 0; at < N; at += kQmvRowsMax) {
+            const int to = std::min(N, at + kQmvRowsMax);
+            y.push_back(rt_qmv_rows(N <= kQmvRowsMax ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight, q.scales,
+                                    q.biases, q.bits, *s_));
+        }
+        return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
     }
     // Whether every matrix of the model's decode step has the kernel linear_rows uses.
     bool rows_take_every_matrix() const {
@@ -1032,13 +1055,8 @@ private:
         return linear(y, *lw.o_proj);
     }
 
-    struct GdnReplay {
-        mx::array conv_in, state_in, q, k, v, g, beta;
-    };
-
     // Gated Delta Net. conv [1, K-1, cd], state [1, Hv, Dv, Dk] in; updated out.
-    mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state,
-                          GdnReplay* replay = nullptr) const {
+    mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
@@ -1057,7 +1075,6 @@ private:
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
-        if (replay) *replay = GdnReplay{conv_in, state, q, k, v, gb[0], gb[1]};
         auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
         state = res[1];
         auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
@@ -1067,16 +1084,40 @@ private:
     // gated_delta for one token of each of N sequences. x [N, 1, H], conv [N, K-1, cd]; state[r] is sequence r's own
     // [1, Hv, Dv, Dk]. The recurrence runs once per sequence, so no state is copied to sit beside another.
     mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, std::vector<mx::array>& state) const {
+        const int N = x.shape(0), K = int(cfg_.gd_conv_kernel);
+        auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
+        conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
+        return gated_delta_windows(x, li, conv_in, [&](int r) -> mx::array& { return state[size_t(r)]; });
+    }
+    // gated_delta for M tokens of one sequence, each row as a single step. x [M, 1, H], conv [1, K-1, cd] and state
+    // [1, Hv, Dv, Dk] before row 0; convs[r] and states[r] are the two after row r.
+    mx::array gated_delta_verify(const mx::array& x, uint32_t li, const mx::array& conv, mx::array state,
+                                 std::vector<mx::array>& convs, std::vector<mx::array>& states) const {
+        const int M = x.shape(0), K = int(cfg_.gd_conv_kernel);
+        auto qkv = linear_rows(x, *w_->layers[li].in_proj_qkv);
+        const int cd = qkv.shape(2);
+        auto line = mx::concatenate({conv, mx::reshape(qkv, {1, M, cd}, *s_)}, 1, *s_);
+        std::vector<mx::array> windows;
+        for (int r = 0; r < M; ++r) {
+            windows.push_back(mx::slice(line, {0, r, 0}, {1, r + K, cd}, *s_));
+            convs.push_back(mx::slice(line, {0, r + 1, 0}, {1, r + K, cd}, *s_));
+        }
+        return gated_delta_windows(x, li, mx::concatenate(windows, 0, *s_), [&](int r) -> mx::array& {
+            states.push_back(r == 0 ? state : states[size_t(r - 1)]);
+            return states.back();
+        });
+    }
+    // The rest of both: conv_in [N, K, cd] is each row's convolution window, state_of(r) the state row r starts from
+    // and leaves its own in. Rows run in order.
+    template <class StateOf>
+    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, StateOf&& state_of) const {
         const LayerWeights& lw = w_->layers[li];
         const int N = x.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
-                  Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
+                  Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim);
         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
-        auto qkv = linear_rows(x, *lw.in_proj_qkv);
         auto z = linear_rows(x, *lw.in_proj_z);
         auto b = linear_rows(x, *lw.in_proj_b);
         auto a = linear_rows(x, *lw.in_proj_a);
-        auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
-        conv = mx::slice(conv_in, {0, 1, 0}, {N, K, cd}, *s_);
         auto conv_out = silu(mx::conv1d(conv_in, *lw.conv1d_w, 1, 0, 1, cd, *s_));
         auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
         auto q = mx::reshape(parts[0], {N, 1, Hk, Dk}, *s_);
@@ -1087,10 +1128,11 @@ private:
         auto gb = c_gd_gates_({a, b, *lw.dt_bias, *lw.A_log});
         std::vector<mx::array> y;
         for (int r = 0; r < N; ++r) {
+            mx::array& state = state_of(r);
             auto res = mx::fast::gated_delta_update(row_of(q, r), row_of(k, r), row_of(v, r), row_of(gb[0], r),
-                                                    row_of(gb[1], r), state[size_t(r)], std::nullopt, *s_);
+                                                    row_of(gb[1], r), state, std::nullopt, *s_);
             y.push_back(res[0]);
-            state[size_t(r)] = res[1];
+            state = res[1];
         }
         auto o = swiglu(z, mx::reshape(rms(mx::concatenate(y, 0, *s_), *lw.gd_norm), {N, 1, Hv * Dv}, *s_));
         return linear_rows(o, *lw.out_proj);
@@ -1105,17 +1147,20 @@ private:
     }
 
     struct KvOut { uint32_t layer; mx::array k, v; };
-    struct StOut { uint32_t layer; mx::array conv, state; std::optional<GdnReplay> replay; };
+    struct StOut { uint32_t layer; mx::array conv, state; };
     // The graph of one step, built and not evaluated. outs[0] is the token (greedy on the GPU) or the logits.
     struct StepGraph {
         std::vector<KvOut> kv_out;
         std::vector<StOut> st_out;
+        std::vector<std::vector<StOut>> st_rows;  // a verify pass: [r] is what st_out would be after row r
         std::vector<mx::array> outs;
         double gather_ms = 0.0, state_ms = 0.0;
         uint32_t attn_paged = 0, attn_gather = 0;  // attention read counts
         void push_state() {
             for (auto& o : kv_out) { outs.push_back(o.k); outs.push_back(o.v); }
             for (auto& o : st_out) { outs.push_back(o.conv); outs.push_back(o.state); }
+            for (auto& row : st_rows)
+                for (auto& o : row) { outs.push_back(o.conv); outs.push_back(o.state); }
         }
     };
 
@@ -1200,7 +1245,7 @@ private:
 
     // x [1, L, H] is the embedded input. `ctx` rows are in the pool. With `prev`, the step before this one is still
     // unevaluated: its K/V row is row `ctx`, its recurrent state is this step's, and the snapshot is not read.
-    StepGraph build_step(mx::array x, uint32_t ctx, uint32_t L, uint32_t drafts, bool gpu_greedy,
+    StepGraph build_step(mx::array x, uint32_t ctx, uint32_t L, bool gpu_greedy,
                          const rt_page_ref* blocks, const rt_snapshot_ref* snap_in, PagePool& pages,
                          SnapshotStore& snapshots, const StepGraph* prev) const {
         using clk = std::chrono::steady_clock;
@@ -1267,25 +1312,22 @@ private:
                 auto [state, conv] = prev ? std::pair(prev->st_out[so.st_out.size()].state, prev->st_out[so.st_out.size()].conv)
                                           : read_state(li, snap_in, snapshots);
                 so.state_ms += ms(ts, clk::now());
-                std::optional<GdnReplay> rep;
-                if (drafts > 0) rep.emplace(GdnReplay{conv, state, h, h, h, h, h});
-                r = gated_delta(h, li, conv, state, rep ? &(*rep) : nullptr);
-                so.st_out.push_back({li, conv, state, std::move(rep)});
+                r = gated_delta(h, li, conv, state);
+                so.st_out.push_back({li, conv, state});
             }
             x = mx::add(x, r, *s_);
             if (Ld.mlp_kind == RT_MLP_DENSE) x = mx::add(x, dense(rms(x, lw.post_attn_norm), lw), *s_);  // new code
             else if (L == 1 && !moe_general_) x = moe_decode(rms(x, lw.post_attn_norm), lw, &x);
             else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
         }
-        const int verify_rows = int(1 + drafts);
-        auto last = mx::slice(rms(x, w_->final_norm), {0, int(L - drafts) - 1, 0}, {1, int(L), hidden_}, *s_);
+        auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
         if (cpu_head_percent_ > 0 && gpu_greedy && L == 1) {
             so.outs.push_back(mx::contiguous(last, false, *s_));  // run_seq computes the head from it, on both units
             so.push_state();
             return so;
         }
         mx::array logits = linear(last, w_->lm_head ? *w_->lm_head : w_->embed_tokens);
-        mx::array flat_logits = mx::reshape(logits, {verify_rows, int(vocab_)}, *s_);
+        mx::array flat_logits = mx::reshape(logits, {1, int(vocab_)}, *s_);
         so.outs.push_back(gpu_greedy
             ? mx::argmax(flat_logits, -1, false, *s_)
             : mx::contiguous(mx::astype(flat_logits, mx::float32, *s_), false, *s_));
@@ -1368,7 +1410,7 @@ private:
                 mx::array conv = mx::concatenate(convs, 0, *s_);
                 r = gated_delta_rows(h, li, conv, states);
                 for (int i = 0; i < N; ++i)
-                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), states[size_t(i)], std::nullopt});
+                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), states[size_t(i)]});
             }
             x = mx::add(x, r, *s_);
             auto m = rms(x, lw.post_attn_norm);
@@ -1385,6 +1427,90 @@ private:
                 : mx::contiguous(mx::astype(row_of(logits, i), mx::float32, *s_), false, *s_));
             g.push_state();
         }
+        return so;
+    }
+
+    // ---- the step's token and its drafts, in one pass (packet U-1) --------
+    // M = 1 + drafts rows of one sequence, row i at position ctx + i. Each row is to have the bits of a single step:
+    // the matrices go through the row kernel, and attention and the recurrence run once a row, in order, with the
+    // kernel a single step takes at that position. Row i reads the K/V of rows 0..i of this pass and the recurrent
+    // state row i - 1 left. The state after every row is kept, so a rejection picks one and computes nothing.
+    StepGraph build_verify(const StepIn& in, PagePool& pages, SnapshotStore& snapshots) const {
+        const int M = int(in.tokens.size());
+        const uint32_t P = layout_.page_tokens;
+        std::vector<uint32_t> idx((in.ctx + P - 1) / P);
+        for (size_t b = 0; b < idx.size(); ++b) idx[b] = in.blocks[b].index;
+        const mx::array table(idx.data(), mx::Shape{int(idx.size())}, mx::uint32);
+        StepGraph so;
+        if (snapshot_floats_ > 0) so.st_rows.resize(size_t(M));
+        mx::array x = mx::reshape(embed(in.tokens), {M, 1, hidden_}, *s_);
+        for (uint32_t li = 0; li < layers_.size(); ++li) {
+            const rt_layer_desc& Ld = layers_[li];
+            const LayerWeights& lw = w_->layers[li];
+            auto h = rms(x, lw.input_norm);
+            mx::array r = h;
+            if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
+                const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[li])];
+                const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
+                auto qp = linear_rows(h, *lw.q_proj);
+                mx::array q = qp, gate = qp;
+                if (cfg_.attn_output_gate) {
+                    auto parts = mx::split(mx::reshape(qp, {M, 1, Hq, 2 * D}, *s_), 2, -1, *s_);
+                    q = parts[0];
+                    gate = mx::reshape(parts[1], {M, 1, Hq * D}, *s_);
+                } else {
+                    q = mx::reshape(qp, {M, 1, Hq, D}, *s_);
+                }
+                auto k = mx::reshape(linear_rows(h, *lw.k_proj), {M, 1, Hkv, D}, *s_);
+                auto v = mx::reshape(linear_rows(h, *lw.v_proj), {M, 1, Hkv, D}, *s_);
+                if (cfg_.attn_qk_norm) {
+                    q = rms(q, *lw.q_norm);
+                    k = rms(k, *lw.k_norm);
+                }
+                const rt::PagedKvView view{&pages.device_array(), &table, in.ctx, P, uint32_t(layout_.page_floats()),
+                                           uint32_t(kv_s.base)};
+                std::vector<mx::array> y, ks, vs;  // ks, vs: [1, Hkv, 1, D] a row
+                for (int i = 0; i < M; ++i) {
+                    const int pos = int(in.ctx) + i;
+                    const auto sel = rt::paged_sdpa_select(arch_, pos + 1, Hq, Hkv, 1, D);
+                    if (sel.kind == rt::PagedSdpaSelect::kUnsupported)
+                        fail(RT_UNSUPPORTED, Diag("mlx executor: attn_read PAGED_DECODE has no kernel for this step")
+                                                 .kv("layer", li).kv("keys", uint32_t(pos + 1)).kv("q_heads", Hq)
+                                                 .kv("kv_heads", Hkv).kv("head_dim", D)
+                                                 .kv("gpu_architecture", arch_.empty() ? std::string("unknown") : arch_));
+                    auto turn = [&](const mx::array& a) {
+                        return mx::fast::rope(a, int(Ld.rope_dims), false, Ld.rope_theta, 1.0f, pos, std::nullopt, *s_);
+                    };
+                    auto qi = turn(mx::reshape(row_of(q, i), {Hq, 1, D}, *s_));
+                    ks.push_back(turn(mx::transpose(row_of(k, i), {0, 2, 1, 3}, *s_)));
+                    vs.push_back(mx::transpose(row_of(v, i), {0, 2, 1, 3}, *s_));
+                    auto upto = [&](const std::vector<mx::array>& a) {
+                        return mx::reshape(i == 0 ? a[0] : mx::concatenate(a, 2, *s_), {Hkv, i + 1, D}, *s_);
+                    };
+                    auto o = rt::paged_sdpa(qi, upto(ks), upto(vs), view, Ld.attn_scale, sel, *s_);
+                    y.push_back(mx::reshape(o, {1, 1, Hq * D}, *s_));
+                }
+                so.kv_out.push_back({li, mx::concatenate(ks, 2, *s_), mx::concatenate(vs, 2, *s_)});
+                ++so.attn_paged;
+                r = mx::concatenate(y, 0, *s_);
+                if (cfg_.attn_output_gate) r = sig_mul(r, gate);
+                r = linear_rows(r, *lw.o_proj);
+            } else {
+                auto [state, conv] = read_state(li, in.has_snap_in ? &in.plan->snapshot_in : nullptr, snapshots);
+                std::vector<mx::array> convs, states;
+                r = gated_delta_verify(h, li, conv, state, convs, states);
+                for (int i = 0; i < M; ++i) so.st_rows[size_t(i)].push_back({li, convs[size_t(i)], states[size_t(i)]});
+            }
+            x = mx::add(x, r, *s_);
+            auto m = rms(x, lw.post_attn_norm);
+            x = mx::add(x, linear_rows(swiglu(linear_rows(m, *lw.ff_gate_proj), linear_rows(m, *lw.ff_up_proj)),
+                                       *lw.ff_down_proj), *s_);
+        }
+        auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
+                                  {M, int(vocab_)}, *s_);
+        so.outs.push_back(in.gpu_greedy ? mx::argmax(logits, -1, false, *s_)
+                                        : mx::contiguous(mx::astype(logits, mx::float32, *s_), false, *s_));
+        so.push_state();
         return so;
     }
 
@@ -1456,9 +1582,17 @@ private:
         const StepIn in = prepare(plan, i, pages, snapshots);
         const rt_seq_plan& s = *in.plan;
         const std::vector<uint32_t>& tokens = in.tokens;
-        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size()), D_draft = s.draft_count, P = layout_.page_tokens;
+        const uint32_t ctx = in.ctx, L = uint32_t(tokens.size()), P = layout_.page_tokens;
         const rt_page_ref* blocks = in.blocks;
         const bool has_snap_in = in.has_snap_in, gpu_greedy = in.gpu_greedy;
+        if (s.draft_count > 0) {
+            drop_ahead();
+            StepGraph g = build_verify(in, pages, snapshots);
+            mx::eval(g.outs);
+            mx::synchronize(*s_);
+            commit(plan, in, g, std::nullopt, pages, snapshots, so, bytes_out);
+            return;
+        }
         mx::array x = embed(tokens);
         if (s.embed_count > 0) {
             const mx::array& epool = embeds.device_array();
@@ -1474,10 +1608,10 @@ private:
                                      {1, int(sp.query_offset + sp.rows), hidden_}, *s_);
             }
         }
-        const bool arm_step = gpu_greedy && D_draft == 0 && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
+        const bool arm_step = gpu_greedy && L == 1 && s.embed_count == 0 && plan.seqs.size() == 1;
         const bool hit = overlap_ && arm_step && ahead_is(s, tokens[0], blocks);
         StepGraph g = hit ? std::move(ahead_->graph)
-                          : build_step(x, ctx, L, D_draft, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
+                          : build_step(x, ctx, L, gpu_greedy, blocks, has_snap_in ? &s.snapshot_in : nullptr,
                                        pages, snapshots, nullptr);
         if (hit) {
             ahead_.reset();
@@ -1496,7 +1630,7 @@ private:
         std::optional<uint32_t> split_token;
         if (overlap_ && arm_step) {
             if (!hit) mx::async_eval(outs);
-            StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, 0, true, blocks, nullptr, pages,
+            StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
                                         snapshots, &g);
             mx::async_eval(next.outs);
             ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
@@ -1540,7 +1674,6 @@ private:
         const rt_page_ref* blocks = in.blocks;
         const bool gpu_greedy = in.gpu_greedy;
         const std::vector<KvOut>& kv_out = g.kv_out;
-        const std::vector<StOut>& st_out = g.st_out;
         mx::array head_out = g.outs[0];
         const int verify_rows = int(1 + D_draft);
         uint32_t accepted = 0;
@@ -1572,6 +1705,7 @@ private:
                 }
             } else {
                 const float* all_lg = head_out.data<float>();
+                if (s.emit_logits) so.logits.assign(all_lg, all_lg + uint64_t(verify_rows) * vocab_);
                 bytes_out += 4ull * vocab_ * uint64_t(verify_rows);
                 for (uint32_t j = 0; j < uint32_t(verify_rows); ++j) {
                     std::vector<float> row_lg(all_lg + uint64_t(j) * vocab_, all_lg + uint64_t(j + 1) * vocab_);
@@ -1580,7 +1714,6 @@ private:
                     if (j < D_draft && tok == plan.draft_tokens[s.draft_offset + j]) {
                         ++accepted;
                     } else {
-                        if (s.emit_logits) so.logits = std::move(row_lg);
                         break;
                     }
                 }
@@ -1588,6 +1721,8 @@ private:
         }
         so.accepted_drafts = accepted;
         const uint32_t commit_len = Q_len + accepted;
+        // After a rejection the state is the last accepted row's own: nothing of a rejected row is in it.
+        const std::vector<StOut>& st_out = D_draft > 0 && !g.st_rows.empty() ? g.st_rows[accepted] : g.st_out;
 
         // S1, S13: committed K/V rows go straight into the persistent PagePool rows on the host (the pool array is
         // never taken, re-formed or re-evaluated). Addressing is per page: one block-table entry, slot = t % P; no
@@ -1623,28 +1758,9 @@ private:
             });
         }
         if (!st_out.empty()) {
-            const int Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads), Dk = int(cfg_.gd_key_dim),
-                      Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
-            const int cd = 2 * Hk * Dk + Hv * Dv;
-            // Committed state per layer (a draft-reject replay recomputes it through the graph).
             std::vector<std::pair<mx::array, mx::array>> commits;  // {state, conv}
             commits.reserve(st_out.size());
-            for (const StOut& o : st_out) {
-                mx::array st_commit = o.state;
-                mx::array cv_commit = o.conv;
-                if (D_draft > 0 && accepted < D_draft && o.replay) {
-                    const GdnReplay& rp = *o.replay;
-                    cv_commit = mx::slice(rp.conv_in, {0, int(commit_len), 0}, {1, int(commit_len) + K - 1, cd}, *s_);
-                    auto q_c = mx::slice(rp.q, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
-                    auto k_c = mx::slice(rp.k, {0, 0, 0, 0}, {1, int(commit_len), Hk, Dk}, *s_);
-                    auto v_c = mx::slice(rp.v, {0, 0, 0, 0}, {1, int(commit_len), Hv, Dv}, *s_);
-                    auto g_c = mx::slice(rp.g, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
-                    auto b_c = mx::slice(rp.beta, {0, 0, 0}, {1, int(commit_len), Hv}, *s_);
-                    auto res = mx::fast::gated_delta_update(q_c, k_c, v_c, g_c, b_c, rp.state_in, std::nullopt, *s_);
-                    st_commit = res[1];
-                }
-                commits.emplace_back(std::move(st_commit), std::move(cv_commit));
-            }
+            for (const StOut& o : st_out) commits.emplace_back(o.state, o.conv);
             const int s_idx = int(s.snapshot_out.index);
             // S1: host write into the persistent snapshot row (no take, concatenate, slice_update or re-eval).
             // The row is float32; bfloat16 values widen into it exactly, any other type is refused.
@@ -1834,6 +1950,7 @@ private:
     mutable OverlapCounts counts_;
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
     bool rows_ = false;
+    bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
     uint32_t scale_arm_ = RT_MLX_ARM_NONE;  // packet K-10's condense test
     ScaleTable table_;
@@ -1912,7 +2029,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
                               .kv("kind", s.sample.kind));
             continue;
         }
-        if (guard({i}, {}, [&] { validate_mlx_step(s); })) (is_row(s) ? rows : alone).push_back(i);
+        if (guard({i}, {}, [&] { validate_mlx_step(s, verify_arm_, n); })) (is_row(s) ? rows : alone).push_back(i);
     }
     // Packet S-7c: single-token steps go through the model together, kQmvRowsMax at most. The plan validator lets a
     // page or snapshot that one sequence writes appear nowhere else in the plan, so computing every row before any is

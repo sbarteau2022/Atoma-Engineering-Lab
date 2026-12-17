@@ -1,0 +1,96 @@
+Review u1-build-R15: the U-1 build (PR 78, submit/u1-build at eddb338): the verify pass of M rows in the MLX
+executor, the runner `parity verify-m`, the sitting script and the reader of PR-VERIFY-M-1.
+Certifier: engine thread (cloud). Author: the M1 device session. Date 2026-12-16.
+Provenance: ONE_MIND.md §6 PR-VERIFY-M-1 (frozen, review u1-gate-R15.txt), §3.6; v2-R15.txt F4.
+
+VERDICT: the runner, sitting script and reader are REVIEWED as the block's "Before the first run" asks. The gate may
+run once this review is on submit/u1-build. The build is not merged into main until the gate has run (kill rule).
+rt_gated_delta_verify is REMOVED (ruling below). Two findings, neither blocks the run.
+
+What was read, line by line
+- native/rt: validate_mlx_step's verify arm (drafts of 1, 3, 7 or 15 only, one sequence, query 1, context > 0),
+  build_verify (M rows through linear_rows, attention per row over the pool to ctx plus this pass's rows 0..i,
+  gated_delta_verify keeping conv and state after every row in st_rows), the commit (1 + accepted rows written,
+  state = st_rows[accepted]), emit of all M logit rows, drop_ahead before the pass.
+- sandbox/mlx-executor/parity/src/verify_m.rs (607 lines), whole.
+- scripts/bench/verify_m_sitting.sh, scripts/bench/verify_m_read.py, scripts/bench/tests/test_verify_m_read.sh,
+  verify_m_engine_faults.sh, evidence/m1/verify-m/dev/* (README, clean/ verdict, engine-faults.txt,
+  engine-faults-first.txt, mlx-rows-bits.txt, the five fault patches).
+
+Re-derived against the frozen block
+- Indices. solo.chosen = [t_P, id_0 .. id_31]; the start kept before step s holds the bytes after s steps. The pass
+  consumes chosen[s], drafts chosen[s+1 .. s+M-1] (M-1 = L), so rows sit at P+s .. P+s+L. Full: then one step fed
+  chosen[s+M]; at the late start s = 31-M this is chosen[31], inside the 33. Reject k: draft[k] + 1 mod vocab, then
+  M-k-1 steps fed chosen[s+k+1 ..]. Matches the block's arms and property 1 and 2 ranges, and the reader's
+  want = L[s:s+m+1] / L[s+take:s+m].
+- Fresh state per arm: restored() takes new pages and a new snapshot and writes the kept bytes; served verify arms
+  start from, and are fed, the logits run's solo (as the block says). Two engines, logits then served, the second
+  with set_overlap(true); each takes its kernel answer at construction (warm-up, then the known answer), both on
+  the record (N2 of u1-gate-R15 met). first_step_tokens is the first case's first piece in both runner and reader.
+- Pool: one sequence alive at a time; page_count = ceil((longest P + 32)/64) covers the largest restored sequence
+  (P + s + M + 1 <= P + 32). snapshot_count 2 for the flip.
+- K is over live positions only (PageMap matches KvLayout and is checked against the engine's page_bytes; a layer
+  that shares K/V is refused). The tail digest is recorded and counted, judged by nothing: in the clean runs 0 of
+  540 passes per run changed a byte past the live positions, because the commit writes only accepted rows.
+- Reader. Every cell, arm, file and row count is required (whole()); a missing, repeated or unexpected line or
+  file is refused; each logits file is hashed against the record; property 0 checks R-034 holds 33 rows per case,
+  checkpoint and run and compares all 33 (N1 of u1-gate-R15 met); property 0 failing stops the read. Its argmax
+  takes the first maximum, as MLX's argmax and rt_sampling ("lowest index on ties") do; NaN is refused.
+- Sitting. The gate refuses while the block is not FROZEN, on a tree with changes, when the out dir holds a record,
+  and without R-034's logits; it unsets CARGO_TARGET_DIR so the binary run is the one built at this commit, and
+  records binary, libmlx and metallib hashes.
+- Engine faults (engine-faults.txt): one row too many, the full pass's state kept, and MLX's several-row product are
+  caught at every width where they differ (MLX's product at M = 2 is its one-row kernel: mlx-rows-bits.txt, 0 of
+  139 matrices differ at 2 rows); one K/V row too many passes the properties and shows in the tail count, which is
+  right: a row past ctx is never read and the next step overwrites it.
+
+Certifier mutants (the author's tests plant faults in the reader's input; these change the reader itself)
+scripts/bench/tests/verify_m_reader_mutants.sh, nine mutants, each must make test_verify_m_read.sh fail:
+property 3 without R; run B not compared on verify lines; property 0 skipping row 0; property 0 skipping row 32;
+the step after a full pass not compared; K not compared; exit 0 with every width failing; pieces not checked; a
+missing file on disk not refused. Reading the test against them, three would have survived it as submitted
+(row 0, row 32, the step after a full pass) and one more (pieces). I added to test_verify_m_read.sh: one byte of
+row 4 of a full file (the step more), a prompt fed in other pieces, and property 0 with a byte changed in rows 0
+and 32 besides row 5. The logits stay on the M1, so the mutants and the extended test run there; output owed in
+evidence/m1/verify-m/dev/reader-mutants.txt and reader-faults.txt (rerun) before the gate.
+
+Ruling: rt_gated_delta_verify.{h,cpp} and tests/test_gated_delta_verify.cpp are removed. v2-R15 F4 said that at
+U-1's audit the file is either called as the oracle of the arm U-1 chose, or removed. U-1 keeps the state of every
+row in the executor and commits the accepted row's; nothing calls the file (grep: only its own test and
+run_tests.sh). run_tests.sh drops the entry; the non-MLX native suite passes on Linux under ASan+UBSan after the
+removal. ONE_MIND V2-3 row says so. Readable at eddb338.
+
+Findings
+F1 (before draft enters the served path, not the gate). Every verify arm starts on a fresh sequence, so no arm runs
+   a pass on a sequence that has a step enqueued ahead. In serving, a verify pass follows single steps of the same
+   sequence. drop_ahead's comment says the ahead step's K/V and state are arrays of its own graph and never in a
+   page or snapshot, which makes the drop exact by construction, but no test runs it. Owed with PR-SPEC-1: a test
+   (om-server/tests, as overlap.rs) that single steps then a verify pass on one sequence equal the same pass on a
+   fresh copy, served and with logits.
+F2 (nit). verify_m_sitting.sh: `exit 2` in digest() runs inside "$(...)", so an unknown checkpoint label does not
+   stop the script; the binary then refuses it (no model dir, or digest mismatch), so it is still loud. The block's
+   "an interrupted run is recorded and taken again whole" is manual: the script refuses while the out dir holds a
+   record, so the operator moves the partial record aside under a name that says interrupted and commits it.
+
+Gates in the cloud: native/rt run_tests.sh (non-MLX suites) pass. The parity crate and the MLX suites need
+OM_MLX_ROOT and run on the M1 (the author reports fmt, clippy, 1,764 tests and the 7 om-freeze checks).
+
+Gate audit (certifier, 2026-12-16 ~23:45Z), on submit/u1-build at 18c722d
+- The gate ran at d2c3cec. Between the reviewed e8a3c56 and d2c3cec only evidence/m1/verify-m/dev/* and
+  scripts/bench/tests/verify_m_reader_mutants.sh change (git diff --stat): no runner, sitting script, reader or
+  native/rt line. So the code that ran is the code reviewed above.
+- The certifier's own mutant script was wrong as pushed at e8a3c56: plant() passed the mutant's name and texts to
+  test_verify_m_read.sh as its arguments, so the test stopped on a missing directory and every mutant "was caught",
+  as would none. The M1 side found and fixed it: the unchanged reader must pass first, a mutant counts as caught only
+  when a check prints FAIL, and the catching checks are listed. Read the fix; it is correct. reader-mutants.txt
+  shows all nine caught, each by a named FAIL line; reader-faults.txt passes every planted input fault including the
+  three I added. Lesson kept: a mutant script must first show that the unmutated code passes.
+- verdict.txt read line by line: property 0 holds (R-034 hashed, 52 files); 840 verify passes per run, 0 bytes changed
+  past the live positions; M = 2, 4, 8, 16 pass with properties 1 to 4 ok; kernel answer as served equals the warm-up's
+  per checkpoint (block note N2); first step 13 tokens in every process; overlap counts equal across runs A and B.
+  env.txt names d2c3cec, the binary, libmlx and metallib hashes, macOS 27.2.1, M1 8 GB.
+- Not re-derived in the cloud: the logits (11 GB) are on the owner's offload drive; the M1 reports 1,736 files
+  matching their hashes. Accepted on the committed records and the reader's output, as for every M1-only gate.
+- F1 stands: draft, length and verify band stay the default alone in ForwardField::lossless until a test runs a
+  verify pass after single steps of the same sequence. F2 (nit) stands.
+Verdict: CERTIFIED. R-036 in the ledger; U-1 status row and the §3.6 draft row updated. Merge PR 78.

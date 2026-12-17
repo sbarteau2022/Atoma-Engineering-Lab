@@ -1,0 +1,16 @@
+PR-VERIFY-M-1: commit d2c3cec81cdcc559b2835f4b9e3e86232b31ae375286b56bc1ec5ffac81e09a9, 13 text(s), runs 8bit-A 8bit-B 4bit-A 4bit-B
+8bit-A: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 2643 used 2210 dropped 433
+8bit-B: first step of 13 token(s); kernel answer 77223f953303d476, as served 77223f953303d476; overlap enqueued 2643 used 2210 dropped 433
+4bit-A: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 2643 used 2210 dropped 433
+4bit-B: first step of 13 token(s); kernel answer efc9f28742677c91, as served efc9f28742677c91; overlap enqueued 2643 used 2210 dropped 433
+R-034 holds all 33 rows of each of the 13 cases at both checkpoints, runs A and B (52 files, as hashed)
+property 0 holds: every solo row is R-034's
+8bit-A: 840 verify passes; 0 left a byte changed past the live positions (no property reads this)
+8bit-B: 840 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-A: 840 verify passes; 0 left a byte changed past the live positions (no property reads this)
+4bit-B: 840 verify passes; 0 left a byte changed past the live positions (no property reads this)
+M=2 pass  1:ok 2:ok 3:ok 4:ok
+M=4 pass  1:ok 2:ok 3:ok 4:ok
+M=8 pass  1:ok 2:ok 3:ok 4:ok
+M=16 pass  1:ok 2:ok 3:ok 4:ok
+registered for draft, length (L = M - 1) and verify band: 2 4 8 16

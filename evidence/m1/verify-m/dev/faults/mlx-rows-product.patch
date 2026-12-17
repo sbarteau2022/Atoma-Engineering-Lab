@@ -1,0 +1,18 @@
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -826,14 +826,7 @@
+     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
+     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
+         const int N = x.shape(0), H = x.shape(-1);
+-        auto flat = mx::reshape(x, {N, H}, *s_);
+-        std::vector<mx::array> y;
+-        for (int at = 0; at < N; at += kQmvRowsMax) {
+-            const int to = std::min(N, at + kQmvRowsMax);
+-            y.push_back(rt_qmv_rows(N <= kQmvRowsMax ? flat : mx::slice(flat, {at, 0}, {to, H}, *s_), q.weight, q.scales,
+-                                    q.biases, q.bits, *s_));
+-        }
+-        return mx::reshape(y.size() == 1 ? y[0] : mx::concatenate(y, 0, *s_), {N, 1, q.weight.shape(0)}, *s_);
++        return mx::reshape(linear(mx::reshape(x, {1, N, H}, *s_), q), {N, 1, q.weight.shape(0)}, *s_);
+     }
+     // Whether every matrix of the model's decode step has the kernel linear_rows uses.
+     bool rows_take_every_matrix() const {
