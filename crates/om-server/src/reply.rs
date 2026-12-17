@@ -26,6 +26,13 @@
 //!   `decoding` (always `greedy`), the egress receipt, and the engine's
 //!   `prefix_hit_tokens`.
 //!
+//! When the request offered tools and the model ended its reply itself, the
+//! calls in the text become `tool_calls` (`tools.rs` states the form read),
+//! `finish_reason` is `tool_calls`, and `content` is the text before the first
+//! call or null. `om.tool_calls` is then `{"read": n}`, or `{"refused": why}`
+//! for a reply that opened a call and left the form: its `content` is the
+//! whole text. A reply ended by length is not read for calls.
+//!
 //! A streamed reply (`"stream": true`) is a server-sent-event stream of
 //! unnamed `data:` events, each one JSON object, closed by `data: [DONE]`.
 //! The chat route opens with a chunk that carries the role. The last chunk
@@ -53,7 +60,7 @@
 //! - Reasoning is not split from the answer. With a template that opens a
 //!   thinking block, `content` holds the thinking, its closing marker and the
 //!   answer, as generated.
-//! - No tool calls are read out of the text, no `logprobs`, one choice.
+//! - No `logprobs`, one choice.
 //! - `created` is this machine's clock in seconds at the time of the reply. It
 //!   is in no record and no digest.
 //! - `usage` rides on the last chunk of a stream, always. `stream_options` is
@@ -74,6 +81,7 @@
 use crate::engine::{Event, FinishReason};
 use crate::http::Failure;
 use crate::text::{TextEdge, TextRoute};
+use crate::tools::{read_calls, Offered};
 use bytes::Bytes;
 use hyper::body::{Body, Frame};
 use om_ir::OmError;
@@ -117,8 +125,9 @@ impl Shape {
         })
     }
 
-    /// The whole reply of a request that did not ask for a stream.
-    pub(crate) fn collected(&self, text: &str, end: &End) -> Value {
+    /// The whole reply of a request that did not ask for a stream and offered
+    /// `tools`.
+    pub(crate) fn collected(&self, text: &str, end: &End, tools: &[Offered]) -> Value {
         let (object, choice) = match self.route {
             TextRoute::Completions => (
                 "text_completion",
@@ -138,6 +147,35 @@ impl Shape {
         v["choices"] = json!([choice]);
         v["usage"] = self.usage(end);
         v["om"] = self.account(end);
+        if !tools.is_empty() && end.reason == FinishReason::Stop {
+            match read_calls(text, tools) {
+                Ok(None) => v["om"]["tool_calls"] = json!({"read": 0}),
+                Ok(Some(found)) => {
+                    let calls: Vec<Value> = found
+                        .calls
+                        .iter()
+                        .enumerate()
+                        .map(|(k, c)| {
+                            json!({
+                                "id": format!("call-{}-{k}", self.id),
+                                "type": "function",
+                                "function": {"name": c.name, "arguments": c.arguments},
+                            })
+                        })
+                        .collect();
+                    v["om"]["tool_calls"] = json!({"read": calls.len()});
+                    let choice = &mut v["choices"][0];
+                    choice["finish_reason"] = json!("tool_calls");
+                    choice["message"]["content"] = if found.before.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(found.before)
+                    };
+                    choice["message"]["tool_calls"] = json!(calls);
+                }
+                Err(why) => v["om"]["tool_calls"] = json!({"refused": why}),
+            }
+        }
         v
     }
 
@@ -490,5 +528,70 @@ mod tests {
             engine.failure().json(false),
             r#"{"error":{"code":"engine_fault","message":"text.reply: y (tokens=2)"}}"#
         );
+    }
+
+    #[test]
+    fn calls_leave_a_reply_only_when_tools_were_offered_and_the_model_ended_it() {
+        let shape = Shape {
+            route: TextRoute::ChatCompletions,
+            id: 7,
+            created: 0,
+            model: "m".into(),
+            prompt_tokens: 3,
+        };
+        let tools: Vec<crate::tools::Json> =
+            serde_json::from_str(r#"[{"type":"function","function":{"name":"f"}}]"#).unwrap();
+        let (_, tools) = crate::tools::offered(&tools).unwrap();
+        let end = |reason| End {
+            reason,
+            completion_tokens: 5,
+            egress: EgressReceipt::default(),
+            prefix_hit_tokens: 0,
+        };
+        let call = "<tool_call>\n<function=f>\n</function>\n</tool_call>";
+        let seen = |text: &str, reason, tools: &[Offered]| {
+            let v = shape.collected(text, &end(reason), tools);
+            let c = &v["choices"][0];
+            (
+                c["message"].clone(),
+                c["finish_reason"].clone(),
+                v["om"]["tool_calls"].clone(),
+            )
+        };
+        let plain = |text: &str| json!({"role": "assistant", "content": text});
+        let two = format!("Both.\n\n{call}\n{call}");
+        let (message, reason, om) = seen(&two, FinishReason::Stop, &tools);
+        // As the model wrote it; the template trims it when it comes back.
+        assert_eq!(message["content"], json!("Both.\n\n"));
+        let ids: Vec<&Value> = (0..2).map(|k| &message["tool_calls"][k]["id"]).collect();
+        assert_eq!(ids, [&json!("call-7-0"), &json!("call-7-1")]);
+        assert_eq!(
+            message["tool_calls"][1]["function"],
+            json!({"name": "f", "arguments": "{}"})
+        );
+        assert_eq!((reason, om), (json!("tool_calls"), json!({"read": 2})));
+        assert_eq!(
+            seen(call, FinishReason::Stop, &tools).0["content"],
+            Value::Null
+        );
+
+        assert_eq!(
+            seen(call, FinishReason::Length, &tools),
+            (plain(call), json!("length"), Value::Null)
+        );
+        assert_eq!(
+            seen(call, FinishReason::Stop, &[]),
+            (plain(call), json!("stop"), Value::Null)
+        );
+        assert_eq!(
+            seen("no call", FinishReason::Stop, &tools),
+            (plain("no call"), json!("stop"), json!({"read": 0}))
+        );
+        let (message, reason, om) = seen("<tool_call>\nf()", FinishReason::Stop, &tools);
+        assert_eq!(
+            (message, reason),
+            (plain("<tool_call>\nf()"), json!("stop"))
+        );
+        assert!(om["refused"].as_str().unwrap().contains("call=0"), "{om}");
     }
 }

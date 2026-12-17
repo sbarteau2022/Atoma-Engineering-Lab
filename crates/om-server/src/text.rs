@@ -33,6 +33,11 @@
 //!   `top_p` is checked to be above 0 and at most 1, and `seed` to be an
 //!   unsigned 64-bit number; neither changes anything: a greedy choice has no
 //!   random part and no tail to cut;
+//! - tools are read since packet A-1: `tools`, an assistant message's
+//!   `tool_calls` and a tool message's `tool_call_id` (`tools.rs` states the
+//!   rules). A stream with tools is refused by name (422,
+//!   `feature=stream_tools`): calls are read from a whole reply. `tool_choice`
+//!   is not read, so it is refused like every other unread field;
 //! - `model`, when given, must be the name the server serves (the final
 //!   component of `--tokenizer-dir`), or the request is invalid (400).
 //!
@@ -47,6 +52,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::engine::GenerateRequest;
+use crate::tools::{earlier_call, offered, Json, Offered};
 
 /// A text request after its body is read: the ids for the engine, and how the
 /// reply is to be written.
@@ -59,6 +65,9 @@ pub struct Prepared {
     /// The `model` of the body, when it gave one (already checked against the
     /// served name when the server has one).
     pub model: Option<String>,
+    /// The tools the body offered: the reply is read for calls when there are
+    /// any.
+    pub(crate) tools: Vec<Offered>,
 }
 
 /// Which of the two routes a body came in on.
@@ -129,21 +138,34 @@ impl TextEdge {
         max_prompt_tokens: usize,
         max_new_tokens: u32,
     ) -> Result<Prepared, OmError> {
-        let (ids, spans, max_tokens, stream, model) = match route {
+        let (ids, spans, max_tokens, stream, model, tools) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
-                (run.ids, run.spans, b.max_tokens, b.stream, b.model)
+                (
+                    run.ids,
+                    run.spans,
+                    b.max_tokens,
+                    b.stream,
+                    b.model,
+                    Vec::new(),
+                )
             }
             TextRoute::ChatCompletions => {
                 let b: ChatBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
-                let request = b.to_request()?;
+                let (request, tools) = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
-                (run.ids, run.spans, b.max_tokens, b.stream, b.model)
+                (run.ids, run.spans, b.max_tokens, b.stream, b.model, tools)
             }
         };
+        if stream && !tools.is_empty() {
+            return Err(OmError::Refused(format!(
+                "text routes: tool calls are read from a whole reply, not from a stream (feature=stream_tools, tools={})",
+                tools.len()
+            )));
+        }
         if ids.is_empty() {
             return Err(OmError::Invalid("the prompt has no tokens".into()));
         }
@@ -168,6 +190,7 @@ impl TextEdge {
             },
             stream,
             model,
+            tools,
         })
     }
 
@@ -269,9 +292,8 @@ struct ChatBody {
     seed: Option<u64>,
     #[serde(default)]
     n: Option<u32>,
-    /// Only how many are read: a tool list is refused by name.
     #[serde(default)]
-    tools: Vec<Value>,
+    tools: Vec<Json>,
     #[serde(default)]
     enable_thinking: Option<bool>,
 }
@@ -284,9 +306,30 @@ struct WireMessage {
     content: Option<WireContent>,
     #[serde(default)]
     reasoning_content: Option<String>,
-    /// Only how many are read: tool calls are refused by name.
     #[serde(default)]
-    tool_calls: Vec<Value>,
+    tool_calls: Vec<WireCall>,
+    /// The call a tool message answers. The template shows none, so it is only
+    /// checked.
+    #[serde(default)]
+    tool_call_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireCall {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    function: WireFunction,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireFunction {
+    name: String,
+    #[serde(default)]
+    arguments: Option<Json>,
 }
 
 #[derive(Deserialize)]
@@ -317,7 +360,38 @@ fn part(message: usize, at: usize, v: &Value) -> Result<ContentPart, OmError> {
 }
 
 impl ChatBody {
-    fn to_request(&self) -> Result<ChatRequest, OmError> {
+    /// Each tool message that names its call must stand where that call stood
+    /// among the calls before it: the template shows order and no id.
+    fn check_call_ids(&self) -> Result<(), OmError> {
+        let mut calls: &[WireCall] = &[];
+        let mut at = 0;
+        for (i, m) in self.messages.iter().enumerate() {
+            if m.role != "tool" {
+                if m.tool_call_id.is_some() {
+                    return Err(OmError::Invalid(format!(
+                        "a message that is not a tool's has a tool_call_id (message={i})"
+                    )));
+                }
+                (calls, at) = (&m.tool_calls, 0);
+                continue;
+            }
+            if let Some(id) = &m.tool_call_id {
+                let want = calls.get(at).and_then(|c| c.id.as_deref());
+                if want != Some(id) {
+                    return Err(OmError::Invalid(format!(
+                        "a tool result does not stand where its call does, and the template shows the model only the order (message={i}, tool_call_id={id}, call_there={})",
+                        want.unwrap_or("none")
+                    )));
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    fn to_request(&self) -> Result<(ChatRequest, Vec<Offered>), OmError> {
+        self.check_call_ids()?;
+        let (tools, kept) = offered(&self.tools)?;
         let mut messages = Vec::with_capacity(self.messages.len());
         for (i, m) in self.messages.iter().enumerate() {
             let content = match &m.content {
@@ -335,14 +409,28 @@ impl ChatBody {
                 role: Role::from_name(&m.role)?,
                 content,
                 reasoning_content: m.reasoning_content.clone(),
-                tool_calls: u32::try_from(m.tool_calls.len()).unwrap_or(u32::MAX),
+                tool_calls: m
+                    .tool_calls
+                    .iter()
+                    .enumerate()
+                    .map(|(k, c)| {
+                        let at = format!("message={i}, call={k}");
+                        if c.kind.as_deref().is_some_and(|t| t != "function") {
+                            return Err(OmError::Invalid(format!(
+                                "a tool call is not of type function ({at})"
+                            )));
+                        }
+                        earlier_call(&at, c.function.name.clone(), c.function.arguments.clone())
+                    })
+                    .collect::<Result<_, _>>()?,
             });
         }
-        Ok(ChatRequest {
+        let request = ChatRequest {
             messages,
             add_generation_prompt: true,
-            tools: u32::try_from(self.tools.len()).unwrap_or(u32::MAX),
+            tools,
             enable_thinking: self.enable_thinking,
-        })
+        };
+        Ok((request, kept))
     }
 }

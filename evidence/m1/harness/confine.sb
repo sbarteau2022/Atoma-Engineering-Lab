@@ -1,0 +1,12 @@
+(version 1)
+; The recorder gives the model a real shell. Under this profile that shell, and the recorder, can write only below OUT, read
+; nothing below /Users, reach only the server's port on this machine, signal only each other and drive no other program.
+(allow default)
+(deny network*)
+(allow network-outbound (remote tcp "localhost:4811"))
+(deny file-write*)
+(allow file-write* (subpath (param "OUT")) (literal "/dev/null") (literal "/dev/tty"))
+(deny file-read-data (subpath "/Users"))
+(deny appleevent-send)
+(deny signal (target others))
+(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/usr/bin/at") (literal "/usr/bin/crontab"))

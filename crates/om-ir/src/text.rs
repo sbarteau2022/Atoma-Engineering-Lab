@@ -23,9 +23,9 @@ mod chat;
 mod span;
 mod template;
 
-pub use chat::{ChatMessage, ChatRequest, Content, ContentPart, Role};
+pub use chat::{ChatMessage, ChatRequest, Content, ContentPart, Role, ToolCall};
 pub use span::{check_tiling, Span, SpanId, SpanKind};
-pub use template::{Template, TemplateParts, TurnLayout, TurnPiece};
+pub use template::{Template, TemplateParts, ToolLayout, TurnLayout, TurnPiece};
 
 /// The id a checkpoint was trained with for one piece.
 pub type TokenId = u32;
