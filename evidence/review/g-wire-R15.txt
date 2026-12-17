@@ -61,3 +61,17 @@ Findings:
   N4  CI also did not run `check claims`; it runs now beside `check wiring`.
 
 Verdict: CERTIFIED for main.
+
+ADDENDUM 2026-12-17 (engine thread, while reviewing PR 89)
+- Defect: a caller counted from any file outside the module, even one in a module nobody calls. Modules that call
+  only each other passed: om-frontier's `frontier` and `views` call each other and every other module of the crate,
+  and nothing live calls either, so with PR 89's `om-loop` (which calls only `entry_reason`) the whole frontier loop
+  read as wired.
+- Fix: a caller counts only from a live file, a crate root (`lib.rs` less its re-exports, a binary) or a module
+  already found called, iterated to a fixed point across crates. Test
+  modules_that_call_only_each_other_are_not_wired (a two-module cycle, a callee of it, a callee in another crate,
+  then a live caller that wires all four).
+- Mutants: W1 every file counts as live again: CAUGHT. W2 a file under a module directory (`g/mod.rs`) gets no
+  owner: CAUGHT. Main still passes (the harness crates have crate rows). PR 89 under the fix: 8 modules without a
+  live caller (om-frontier frontier, gates, log, skills, tree, views; om-harness::engineering; om-harness-mcp::rpc).
+- Author and reviewer are the same thread here; the mutants above and the next certifier's review stand in for R15.
