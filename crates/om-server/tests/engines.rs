@@ -19,14 +19,14 @@ use om_drive::{
 };
 use om_ir::regulator::Mode;
 use om_sched::types::{FinishReason, Request, RequestSampling, SchedulerConfig};
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
+use om_server::mlx::{attach_checkpoint, plan, Attached, MlxConfig};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 
 /// Engines made beside the working one: past `kMaxExecutors` (16) of
 /// `rt_mlx_model_executor.cpp`, and past the sizes at which MLX's map grows.
-const ENGINES: usize = 60;
+const ENGINES: usize = 120;
 const NEW_TOKENS: u32 = 12;
 
 /// The first 70 tokens of a committed PR-MLX-3 text.
@@ -38,6 +38,37 @@ fn prompt() -> Vec<u32> {
         .iter()
         .map(|b| u32::from_le_bytes(*b))
         .collect()
+}
+
+/// The checkpoint with the overlapped step on, and a small plan for it.
+fn served(dir: &Path) -> (Attached, SchedulerConfig) {
+    let mut attached = attach_checkpoint(dir).unwrap();
+    let Executor::Mlx(source) = &mut attached.spec.executor else {
+        panic!("the checkpoint is served by the MLX executor");
+    };
+    source.overlap = true;
+    let cfg = MlxConfig {
+        context_tokens: 128,
+        max_running: Some(2),
+        ..MlxConfig::default()
+    };
+    let sched = plan(
+        &attached.spec.model.facts(),
+        attached.weights_bytes,
+        Some(8 << 30),
+        &cfg,
+    )
+    .unwrap();
+    (attached, sched)
+}
+
+/// Ends the working thread's loop, also when this thread panics.
+struct Stop<'a>(&'a AtomicBool);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 fn open(spec: &EngineSpec, identity: &om_core::Identity, sched: &SchedulerConfig) -> Driver {
@@ -69,30 +100,46 @@ fn reply(d: &mut Driver, id: u64) -> (Vec<u32>, FinishReason) {
     (c.tokens.clone(), c.reason)
 }
 
+/// The test above needs a stream made at the wrong moment, so it can miss the
+/// fault. This one cannot: the engine's sources make such a stream at one
+/// place, the pool filled before the first lease.
+#[test]
+fn the_engine_makes_its_streams_at_one_place() {
+    let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/rt");
+    let mut made = Vec::new();
+    let mut files = 0;
+    for entry in std::fs::read_dir(&rt).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if ![".cpp", ".h", ".mm"].iter().any(|e| name.ends_with(e)) {
+            continue;
+        }
+        files += 1;
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            let code = line.split("//").next().unwrap();
+            if ["new_stream(", "new_thread_unsafe_stream("]
+                .iter()
+                .any(|call| code.contains(call))
+            {
+                made.push(format!("{name}: {}", code.trim()));
+            }
+        }
+    }
+    assert!(files > 20, "{files} files read in {}", rt.display());
+    assert_eq!(
+        made,
+        ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+    );
+}
+
 #[test]
 fn an_engine_made_while_another_steps_ends_no_reply() {
     let Some(dir) = std::env::var_os("OM_MLX_MODEL_4BIT").map(PathBuf::from) else {
         println!("not run (OM_MLX_MODEL_4BIT unset)");
         return;
     };
-    let mut attached = attach_checkpoint(&dir).unwrap();
-    let Executor::Mlx(source) = &mut attached.spec.executor else {
-        panic!("the checkpoint is served by the MLX executor");
-    };
-    source.overlap = true;
+    let (attached, sched) = served(&dir);
     let (spec, identity) = (&attached.spec, &attached.identity);
-    let cfg = MlxConfig {
-        context_tokens: 128,
-        max_running: Some(2),
-        ..MlxConfig::default()
-    };
-    let sched = plan(
-        &spec.model.facts(),
-        attached.weights_bytes,
-        Some(8 << 30),
-        &cfg,
-    )
-    .unwrap();
 
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -108,20 +155,30 @@ fn an_engine_made_while_another_steps_ends_no_reply() {
             while !stop.load(Ordering::Relaxed) {
                 replies += 1;
                 let now = reply(&mut d, 1 + replies);
+                let why = d.last_failure().map(str::to_owned);
+                if let FinishReason::Engine(status) = now.1 {
+                    // Finding B3 of the same review: the status alone does
+                    // not say what went wrong.
+                    let why = why.expect("a failed sequence keeps the engine's words");
+                    panic!("reply {replies} ended with engine status {status}: {why}");
+                }
                 assert_eq!(now, alone, "reply {replies} beside other engines");
+                assert_eq!(why, None, "reply {replies}");
             }
             let o = d.overlap().unwrap();
             assert!(o.on && o.used > 0, "{o:?}");
             replies
         });
         let mut made = 0;
-        if ready.recv().is_ok() {
-            while made < ENGINES && !working.is_finished() {
-                drop(open(spec, identity, sched));
-                made += 1;
+        {
+            let _stop = Stop(stop);
+            if ready.recv().is_ok() {
+                while made < ENGINES && !working.is_finished() {
+                    drop(open(spec, identity, sched));
+                    made += 1;
+                }
             }
         }
-        stop.store(true, Ordering::Relaxed);
         match working.join() {
             Ok(replies) => {
                 println!("{replies} replies beside {made} engines made, all equal");
