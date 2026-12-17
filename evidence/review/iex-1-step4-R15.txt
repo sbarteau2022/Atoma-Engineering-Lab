@@ -85,3 +85,30 @@ Wiring (§8.7): scripts/quant/iex_run.py is a tool script with a consumer
 Verdict at 67b6e04: NOT CERTIFIED until F1 and F2 are fixed and C1, C2, C3
 are each shown failing on the M1 (one line each in a fault section of the
 test). F3 is a README line. Re-review appended below.
+
+Re-review at e9e914d (fixes 4cdf5b1, run and evidence e9e914d)
+---------------------------------------------------------------
+F1 closed. sums mode records each embedding lookup (`rows` line: ids and the
+digest of the looked-up rows); iex_e1_check.py recomputes beta[id] m c[id] in
+numpy from the pack and fails by name; a run through the model with no rows
+line, or rows in another kind of run, is refused. X16w's record holds one
+`weight` line per matrix; iex_x16w_check.py (new, numpy, unpacks the pack
+itself) requires exactly the pack's 187 matrices and recomputes each digest.
+F2 closed. The rescale comparison fails the run and names the calls. Numpy is
+told to flush subnormal float32 to a signed zero on inputs and outputs of each
+product, as the GPU does; with that all 187 calls match, layers.0 in_proj_qkv
+included, so no call is excused by name. Read: flush() keeps NaN and infinity
+as they are, so it cannot hide a non-finite output.
+F3 closed (README line). F4 noted in the README.
+
+The author's run at 4cdf5b1 (step4/run.txt): every line as expected, the
+records, logits, digests and sums byte for byte the previous run's (145 files).
+My planted faults, run by the author in copies of the scripts, each fail by
+name while E1's integer sums stay equal (", 0 call(s) differ"):
+  C1 looked-up rows without beta      FAIL rows ...embed_tokens (45 ids)
+  C2 y = beta (s S)                   187 rescaled calls differ
+  C3 X16w weight m c without beta     187 of 187 weights differ
+
+Verdict: CERTIFIED at e9e914d. Development texts only; nothing here is a
+result of PR-IEX-1. Step 5 (the reader and the judged run of the thirteen
+cases) may start.
