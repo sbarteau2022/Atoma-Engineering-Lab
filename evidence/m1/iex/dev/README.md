@@ -131,7 +131,21 @@ What it shows
   weight changed on the GPU side only (E1 fails at call 76, `layers.9.mlp.up_proj`, 44 sums); one `conv1d` input
   doubled (the isolated test names `conv1d` in one pass and pieces only, where it was changed).
 
-What it does not show. The distance table in `run.txt` is a check of direction on practice texts, not Q1 or Q2: BFa is
+**After the review** (`evidence/review/iex-1-step4-R15.txt`, F1 to F4):
+- F1: the embedding's looked-up rows of X16 and X8 (beta[id] m c[id]) and X16w's float32 weights were checked by
+  nothing. `sums` now records the rows' digest with their ids, and `iex_e1_check.py` recomputes them from the pack. The
+  X16w record holds each matrix's weight digest, and `iex_x16w_check.py` (no code shared with the runner) recomputes
+  all 187.
+- F2: the rescale comparison only counted. It now fails by name on any call that differs. numpy takes a subnormal
+  float32 as a zero of the same sign, as the GPU does. With that, all 187 calls match, including layers.0 `in_proj_qkv`
+  with its 14 subnormal β, so no call is excused.
+- Planted faults, each in a copy of the scripts, each failing the check by name: C1, the looked-up rows without β;
+  C2, y = β (s S) in place of (β s) S; C3, X16w's weight m c without β (all 187 matrices differ).
+- F3: BFa's arithmetic is checked only by reading (see below). F4: the E2 reading for M = 4 and 8 is on practice texts
+  and maps mlx-lm's operations; it decides nothing until step 5 runs on held-a, chat-b02 and held-d.
+
+What it does not show. BFa's arithmetic is checked only by reading the code: its sum is float32 in no fixed order by
+design, so no bit check of it exists, and no bound can tell s applied before the sum from s applied after it. The distance table in `run.txt` is a check of direction on practice texts, not Q1 or Q2: BFa is
 nearest to G32 (mean |difference| 0.16 to 0.22). X8, X16w and X16 (0.43 to 0.55) are a little nearer than A4 was in
 step 3 (0.53 to 0.63) and far from A8 (0.05 to 0.06). Nothing is timed. E2 describes mlx-lm's
 operations under each way, not our executor's. The ways are the block's, but the texts are not held-a, chat-b02 and

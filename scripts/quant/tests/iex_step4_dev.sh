@@ -34,6 +34,7 @@ echo "== the arms, the 33 rows of 8 texts"
 for arm in X16 X8 X16w BFa; do must arm $arm "$out/$arm" | tail -1; done
 must arm X16 "$out/X16-again" | tail -1
 cmp "$out/X16/X16-arm.txt" "$out/X16-again/X16-arm.txt"; say $? "X16 twice: the same record, rows by their hashes"
+"$py" -I -B scripts/quant/iex_x16w_check.py "$pack" "$out/X16w/X16w-arm.txt"; say $? "X16w's float32 weights recomputed from the pack"
 
 echo "== distance to G32, a check of direction and not Q1"
 "$py" -I - "$out" "$g32" <<'P'
@@ -103,6 +104,21 @@ copy; change iex_run.py '        setattr(owner, attribute, Embedding(layer)' '  
             layer.exact.mc[3, 100] += 1
         setattr(owner, attribute, Embedding(layer)'
 e1 "one INT8 weight changed on the GPU side only" "layers.9.mlp.up_proj.weight"
+fails() { # <fault> <words>: the check fails by name, the integer sums still equal
+    rm -rf "$work/e1"; must sums X16 "$work/e1" dev-13 >/dev/null
+    "$py" -I -B scripts/quant/iex_e1_check.py "$pack" "$work/e1" >"$work/judge"; local rc=$?
+    [ $rc = 1 ] && grep -q "$2" "$work/judge" && grep -q ", 0 call(s) differ;" "$work/judge"; say $? "check fails: $1"
+    grep -E '^(FAIL|E1|outputs|looked)' "$work/judge" | sed 's/^/        /' | head -4
+}
+copy; change iex_run.py 'return self.exact.beta[ids][..., None] * self.exact.mc[ids].astype(mx.float32)' 'return self.exact.mc[ids].astype(mx.float32)'
+fails "C1, the looked-up rows without beta" "FAIL rows "
+copy; change iex_linear.py 'y = (self.beta * s) * total.astype(mx.float32)' 'y = self.beta * (s * total.astype(mx.float32))'
+fails "C2, y = beta (s S) in place of (beta s) S" "FAIL rescaled "
+copy; change iex_run.py 'weight = layer.exact.weight()' 'weight = layer.exact.mc.astype(mx.float32)'
+rm -rf "$work/w"; must arm X16w "$work/w" >/dev/null
+"$py" -I -B scripts/quant/iex_x16w_check.py "$pack" "$work/w/X16w-arm.txt" >"$work/judge"
+[ $? = 1 ] && grep -q "^FAIL weight " "$work/judge"; say $? "check fails: C3, X16w's weight m c without beta"
+sed 's/^/        /' "$work/judge" | tail -2
 copy; change iex_run.py '0, axes[k]), self.at, self.at + n)' '0, axes[k]) * (2 if name == "05.conv1d" and n == 13 else 1), self.at, self.at + n)'
 must map X16 "$work/e2" dev-13 >"$work/e2.txt"; sed 's/^/        /' "$work/e2.txt"
 [ "$(grep -c 'conv1d (1)' "$work/e2.txt")" = 2 ]; say $? "E2's isolated test names the one operation whose input was changed in two ways only (one pass, pieces)"

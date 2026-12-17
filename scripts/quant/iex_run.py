@@ -10,7 +10,9 @@ program gives none; what it prints about E2 is a summary of the digests it wrote
   python -I -B iex_run.py cpu  X16 ...the same... <case>
 
 arm   the 33 logit rows of every case, from one float32 pass over case + G32's ids, the way G32's rows are taken.
-sums  E1: that pass on one case, every integer linear call recorded (calls.txt, inputs.bin, sums.bin) for iex_e1_check.py.
+sums  E1: that pass on one case, every integer linear call recorded (calls.txt, inputs.bin, sums.bin) for iex_e1_check.py,
+      and the embedding's looked-up rows (`rows` lines), which are not a call. The record of X16w holds the digest of
+      its float32 weight per matrix (`weight` lines) for iex_x16w_check.py.
 map   E2: digests of every operation's input and output, per row, under each way; and the isolated test.
 cpu   E2 between devices: token by token on the GPU against token by token on MLX's CPU stream.
 
@@ -197,6 +199,7 @@ def build(arm, ckpt, pack):
             if arm == "X16w":
                 weight = layer.exact.weight()
                 mx.eval(weight)
+                lines.append("weight %s sha256 %s" % (name, sha(np.asarray(weight)).hex()))   # iex_x16w_check.py
                 layer = FloatLinear(weight)
         setattr(owner, attribute, Embedding(layer) if attribute == "embed_tokens" else layer)
         mx.clear_cache()
@@ -595,6 +598,16 @@ def sums_run(model, name, ids, fed, out, arm, pack_sha):
 
     text = model.language_model.model
     text.embed_tokens.layer.exact.record = recorder(PACKED + "embed_tokens.weight")
+    looked_up = text.embed_tokens.layer.rows
+
+    def rows(ids):                                      # the lookup is not a call: its rows are checked on their own
+        out = looked_up(ids)
+        mx.eval(out)
+        flat = np.asarray(ids).reshape(-1)
+        lines.append("rows %s %s ids %s y %s" % (PACKED + "embed_tokens.weight", name, ",".join(map(str, flat)),
+                                                 sha(np.asarray(out)).hex()))
+        return out
+    text.embed_tokens.layer.rows = rows
     for i, layer in enumerate(text.layers):
         for part in ("linear_attn", "self_attn", "mlp"):
             owner = getattr(layer, part, None)      # a module without MLX children is an empty dict, so false
