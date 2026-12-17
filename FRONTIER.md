@@ -4451,6 +4451,18 @@ repro         public; not reproduced by us
 read_by       Claude cloud session, 2026-12-15; abstract only
 ```
 
+```text
+id            LIT-A-SPEC-51
+title         DSpark: Confidence-Scheduled Speculative Decoding with Semi-Autoregressive Generation
+authors       Xin Cheng, Xingkai Yu, Chenze Shao, et al. (DeepSeek-AI, Peking University)
+date          arXiv:2607.05147v1, 2026-07-06; code and checkpoints github.com/deepseek-ai/DeepSpec (MIT)
+claims        § Two parts. (1) Draft better: a parallel draft backbone (one pass for the block, as DFlash) plus a light sequential head (Markov: previous draft token's embedding; or a small gated RNN) so later block positions depend on earlier ones; accepted length +26.7 to 30.9% over EAGLE-3 and +16.3 to 18.4% over DFlash on Qwen3-4B/8B/14B; the head adds 0.2 to 1.3% to round latency at batch 128. (2) Verify smarter: a confidence head c_k = sigmoid(w.[h_k; emb(x_{k-1})]) trained toward 1 - TV(p_draft, p_target), calibrated left to right by Sequential Temperature Scaling; survival a_{r,j} = prod_{i<=j} c_{r,i}; a scheduler sorts all (request, position) by a_{r,j} across the batch and admits them greedily while expected throughput tau(B) * SPS(B) rises, SPS read from a profiled per-engine cost table, stopping at the first drop (needed for losslessness under sampling: Appendix A shows a retrospective search biases the output). Production on DeepSeek-V4 against MTP-1: 60 to 85% faster per user (Flash), 57 to 78% (Pro) at matched throughput; under strict SLAs MTP-1 collapses and DSpark keeps capacity. The deployment numbers mix both parts.
+value_to_us   Part (1) is a second set of weights and is outside the owner's rule (2026-12-17 08:43Z: no drafter weights); part (2) needs no drafter of its own and maps onto the verify-width governor of the unified loop (ONE_MIND §8.4.14, packets SPEC-S1..S6). Its two inputs are what we lack: the M1's verify-time curve by rows (unmeasured; R-036 is untimed) and a per-position survival estimate (ours would be counts from logged verify outcomes, not a trained head).
+disposition   adopt the scheduler idea, reject the drafter (rule); see ONE_MIND §8.4.14 "DSpark"
+repro         open source; not reproduced by us
+read_by       Claude cloud session, 2026-12-17; full text (sections 2-3, 4.3, 5, App. A) via the research index
+```
+
 ---
 
 
