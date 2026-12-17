@@ -34,3 +34,7 @@ Two other things seen: with the shorter tool descriptions of `tests/suite/real_e
 - `planted-faults.sh`, `.txt`: seven faults in the tool path, one at a time, and the tests that saw them.
 
 The rendering of tools is checked apart, against the checkpoint's own template: `evidence/intake/tokenizer/tool-parity/`.
+
+## `om-loop/`: the command with its own defaults (2026-12-17)
+
+`om-loop` is the former `om-loop-record`. One run of `three-step.task.txt` on each model against `om-server --engine mlx`, given only the endpoint, the model name, the output folder and a token ceiling, under `confine.sb`. The command read the window (8,192) from `GET /v1/models` and asked temperature 0. Both runs made three shell calls and then `finish`, and replay to the same chain. `server.log` holds the server's closing lines with the commit on top. `planted.txt`: three faults put back one at a time, and the tests that saw them.

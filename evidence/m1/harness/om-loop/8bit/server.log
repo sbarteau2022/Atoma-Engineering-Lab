@@ -1,0 +1,12 @@
+commit 95b20525840d64cf1f684e70e7f45793797bf93d8f715fa2fbb664efe8a6e98d
+om-server: tokenizer and chat template loaded from ~/models/Qwen3.5-0.8B-8bit
+om-server: reading ~/models/Qwen3.5-0.8B-8bit and hashing its weight files (om-weights-digest-v1)
+om-server: machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference cpu="Apple M1"
+om-server: accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+om-server: edge_threads=6 [AI-T1 designed]
+om-server: listening on 127.0.0.1:4811 (HTTP/1.1 and h2c); engine: MLX executor, Qwen3.5-0.8B 8-bit (weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93, proven by R-030); driven through om-drive (regulator=shadow, pages=512, page_tokens=64, max_running=4, token_budget=256, max_waiting=128, ingress=64); run record -> /private/tmp/claude-501/s/609775713349/scratchpad/loop.nw6V/8bit-srv at shutdown
+om-server: run record written to /private/tmp/claude-501/s/609775713349/scratchpad/loop.nw6V/8bit-srv (MLX executor, Qwen3.5-0.8B 8-bit (weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93, proven by R-030))
+om-server: manifest digest e806b2048d0d99432ad409fa80e6cfbac7e46aadbf522adc27d6e641ad76bc2f
+om-server: run: steps=194 steps_failed=0 tokens_out=156 submitted=4 refused=0 ended=4
+om-server: steps enqueued ahead: overlap=on enqueued=152 used=148 dropped=4
+om-server: several sequences in one pass: passes=0 rows=0

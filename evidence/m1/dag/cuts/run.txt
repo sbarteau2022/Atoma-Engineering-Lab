@@ -1,0 +1,27 @@
+commit 07313b2c90cbd5a8063612526cf361345b9fa915a20eda3a15209e9ac1a068ef
+before 71fa809
+server 374be7177594918d442d4089b25a34e35f7f6677f522145ec0b53ec42bf20c99
+before_server 9275b090cd42f252adfffc158d0bc97af2020618cbc0b700700fac8faa3575c9
+request a1 b3661922511000ce845bf5cf6d3fba1a84947f88ba481cbc5ed2d0f897334995
+request a2 91dfa58f0bb10ef1080123a5083a38f80de3a82db5fdc29ff714ada7fc17bff7
+request a3 98f5f1ff3aa3f18e09befbc35b40bd697276a3e0475fdcb217f187477b6d2682
+request a4 01f1f85dcfad355a39cfa8084780e3b3fdd116b676f372869a2c0fa8b4bf49de
+request b2 2c61926fcb8e36174295188039703a5d1300402468c981918231f7ecbaa0dc93
+request b3 c0fa9cc2d3046499d51e6225e97bdfd038e3b4b47c8dec44d26be4879006c41f
+request b4 5562117d6355232d3bfb7f820dc0fc7bf156888e032fe110e356d48f554feeee
+bits  request prompt  reused(1st,2nd)  pieces(cold,before)  same reply as off: off again, reuse 1st, reuse 2nd, cold, before
+8bit  a1      543     0,512  9,11  same same same same same
+8bit  a2      602     512,512  10,15  same same same same same
+8bit  a3      659     512,512  11,19  same same same same same
+8bit  a4      716     512,512  12,23  same same same same same
+8bit  b2      602     512,512  10,15  same same same same same
+8bit  b3      659     512,512  11,19  same same same same same
+8bit  b4      716     512,512  12,23  same same same same same
+4bit  a1      543     0,512  9,11  same same same same OTHER
+4bit  a2      602     512,512  10,15  same same same same same
+4bit  a3      659     512,512  11,19  same same same same same
+4bit  a4      716     512,512  12,23  same same same same OTHER
+4bit  b2      602     512,512  10,15  same same same same same
+4bit  b3      659     512,512  11,19  same same same same same
+4bit  b4      716     512,512  12,23  same same same same OTHER
+RESULT every reply with reuse is the reply without it

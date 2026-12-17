@@ -1,13 +1,15 @@
-//! The recorder: runs the agent loop against a real OpenAI-compatible
-//! endpoint and writes down everything that happened.
+//! `om-loop`, the harness command: runs the agent loop on a task against a
+//! served chat route (`om-server`, or another OpenAI-compatible endpoint) and
+//! writes down everything that happened.
 //!
 //! Provenance: written in this repository (the model edge, 2026-12-13,
 //! ONE_MIND.md §3.6 and the §11 log), against the contract
 //! `evidence/intake/harness/PLE_LOOP_CONTRACT.txt` (packet P5-03). No source
-//! file is carried.
+//! file is carried. Until 2026-12-17 it was the example `om-loop-record`; the
+//! runs in `evidence/m1/harness/` name it so.
 //!
 //! ```text
-//! om-loop-record --endpoint http://HOST:PORT --model NAME --out DIR
+//! om-loop --endpoint http://HOST:PORT --model NAME --out DIR
 //!                (--token-ceiling N | --tokens-unlimited)
 //!                [--context-window N] [--api-key-env VAR]
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
@@ -24,7 +26,13 @@
 //! the recorder only where a model with a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
 //! endpoint's context window comes from `--context-window` or from the
-//! endpoint's `/v1/models`; the run does not open without one (C103 a).
+//! endpoint's `/v1/models`, where `om-server` reports it; the run does not
+//! open without one (C103 a).
+//!
+//! What it asks when not told otherwise is what `om-server` serves:
+//! temperature 0, the only one served until sampled replies exist, and replies
+//! of at most a quarter of the context window or 2048 tokens, whichever is
+//! less, so that the window also holds the task and the turns.
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
@@ -44,7 +52,9 @@
 //!   outputs, the summary), which replay reads;
 //! - `loop.log` and `loop.head`: the chained loop log and its head digest in
 //!   hex, which a later reader must hold to verify the log;
-//! - `run.txt`: the outcome and counts, the result of the replay check, and
+//! - `run.txt`: the outcome and counts, the result of the replay check,
+//!   whether the run may open a goal of the frontier loop
+//!   (`om_frontier::entry_reason`; this command does not open one), and
 //!   the words of each failed model call or tool dispatch (the log records
 //!   those by kind only).
 //!
@@ -72,9 +82,10 @@
 //! recorder sends is never written by the recorder itself; read the files
 //! before sharing them.
 
+use om_frontier::{entry_reason, EntryReason};
 use om_harness::{
-    replay_loop, run_loop, sha256, DirStore, Engine, EnginePort, LoopFault, LoopLog, ProcessConfig,
-    ProcessExecutor,
+    replay_loop, run_loop, sha256, DirStore, Engine, EnginePort, LoopFault, LoopLog, ModelPort,
+    ProcessConfig, ProcessExecutor,
 };
 use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WallClock};
 use om_ir::harness::CapabilitySet;
@@ -98,7 +109,7 @@ struct Args {
     max_tool_calls: u32,
     wall_seconds: u64,
     model_call_seconds: u64,
-    max_output_tokens: u32,
+    max_output_tokens: Option<u32>,
     temperature_milli: u16,
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
@@ -106,9 +117,9 @@ struct Args {
 }
 
 fn usage(why: &str) -> ExitCode {
-    eprintln!("om-loop-record: {why}");
+    eprintln!("om-loop: {why}");
     eprintln!(
-        "usage: om-loop-record --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
+        "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] TASKFILE"
@@ -128,8 +139,8 @@ fn parse_args() -> Result<Args, String> {
     let mut max_tool_calls = 200u32;
     let mut wall_seconds = 600u64;
     let mut model_call_seconds = 300u64;
-    let mut max_output_tokens = 2048u32;
-    let mut temperature_milli = 200u16;
+    let mut max_output_tokens = None;
+    let mut temperature_milli = 0u16;
     let mut seed = None;
     let mut cancel_file = None;
     let mut no_executor = false;
@@ -162,7 +173,7 @@ fn parse_args() -> Result<Args, String> {
                 model_call_seconds = num("--model-call-seconds", value("--model-call-seconds")?)?
             }
             "--max-output-tokens" => {
-                max_output_tokens = num("--max-output-tokens", value("--max-output-tokens")?)?
+                max_output_tokens = Some(num("--max-output-tokens", value("--max-output-tokens")?)?)
             }
             "--temperature-milli" => {
                 temperature_milli = num("--temperature-milli", value("--temperature-milli")?)?
@@ -200,7 +211,13 @@ fn parse_args() -> Result<Args, String> {
     })
 }
 
-fn plan_for(args: &Args, task: Vec<u8>) -> Result<LoopPlan, String> {
+/// The longest reply asked for when none is stated: a quarter of the window,
+/// at most 2048 tokens. With no window the run does not open.
+fn default_max_output(window: Option<u32>) -> u32 {
+    window.map_or(2048, |w| (w / 4).clamp(1, 2048))
+}
+
+fn plan_for(args: &Args, task: Vec<u8>, max_output_tokens: u32) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
     let finish = ToolDecl {
         offer: ToolOffer {
@@ -242,7 +259,7 @@ fn plan_for(args: &Args, task: Vec<u8>) -> Result<LoopPlan, String> {
         sampling: Sampling {
             temperature_milli: args.temperature_milli,
             top_p_milli: 950,
-            max_output_tokens: args.max_output_tokens,
+            max_output_tokens,
             seed: args.seed,
         },
         budget: LoopBudget {
@@ -251,7 +268,7 @@ fn plan_for(args: &Args, task: Vec<u8>) -> Result<LoopPlan, String> {
             tokens: args.tokens,
             wall_millis: wall,
             warn_remaining_millis: (wall / 5).min(30_000),
-            summary_max_tokens: 512.min(args.max_output_tokens),
+            summary_max_tokens: 512.min(max_output_tokens),
             idle_turn_limit: 3,
             repeat_limit: 3,
             model_call_wall_millis: args.model_call_seconds * 1000,
@@ -294,6 +311,20 @@ fn fault_lines(faults: &[LoopFault]) -> String {
     text
 }
 
+/// Whether the closed run may open a goal of the frontier loop, and why.
+fn frontier_line(log: &LoopLog) -> &'static str {
+    match entry_reason(log) {
+        None => "this run opens no goal",
+        Some(EntryReason::CheckerPastBudget) => {
+            "may open a goal (a finish was refused and the run ended without one)"
+        }
+        Some(EntryReason::RepeatLimit) => {
+            "may open a goal (calls were repeated and the run ended without a finish)"
+        }
+        Some(_) => "may open a goal",
+    }
+}
+
 fn run(args: Args) -> Result<(), String> {
     let task = fs::read(&args.task)
         .map_err(|e| format!("cannot read the task file {}: {e}", args.task.display()))?;
@@ -334,9 +365,6 @@ fn run(args: Args) -> Result<(), String> {
     for dir in [&work, &transcript] {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    let plan = plan_for(&args, task)?;
-    write(&out.join("plan.bin"), &plan.encode())?;
-
     let bearer = match &args.api_key_env {
         Some(var) => Some(std::env::var(var).map_err(|_| format!("{var} is not set"))?),
         None => None,
@@ -346,6 +374,11 @@ fn run(args: Args) -> Result<(), String> {
     config.context_window = args.context_window;
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
+    let max_output_tokens = args
+        .max_output_tokens
+        .unwrap_or_else(|| default_max_output(port.context_window()));
+    let plan = plan_for(&args, task, max_output_tokens)?;
+    write(&out.join("plan.bin"), &plan.encode())?;
 
     let engine = if args.no_executor {
         Engine::without_executor()
@@ -450,6 +483,7 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("log_head: {head}\n"));
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
+    text.push_str(&format!("frontier: {}\n", frontier_line(&run.log)));
     if let Some((label, bytes)) = &run.summary {
         text.push_str(&format!(
             "summary ({label:?}): {}\n",
@@ -484,7 +518,7 @@ fn main() -> ExitCode {
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("om-loop-record: {why}");
+            eprintln!("om-loop: {why}");
             ExitCode::from(1)
         }
     }

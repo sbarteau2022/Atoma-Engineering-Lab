@@ -21,11 +21,10 @@
 //!   prefix stops at the first decode-written node even when later nodes are
 //!   found. A decode-written node becomes reusable once a request has
 //!   prefilled it ([`Dag::insert_prompt`]).
-//! - **One chunk plan.** [`chunk_ends`] cuts a prompt at every multiple of
-//!   `chunk` (the page edges) and at every span end. The cuts up to a span's
-//!   end depend on that span and those before it only, so the state stored
-//!   at a node's end, or at any page edge inside it, is the state a fresh
-//!   prefill of any prompt through that node writes.
+//! - **One chunk plan.** [`next_cut`] cuts a sequence at every multiple of
+//!   `chunk` and nowhere else, which is also the plan with no prefix cache.
+//!   So the state stored at a page edge that is a cut is the state a fresh
+//!   prefill of any prompt through that edge writes, with the DAG or without.
 //! - **Eviction.** Leaf-first, under a token ceiling, by one of two policies
 //!   ([`Policy`]): `Lru` (arm H0 of PR-MEM-1) and `Value` (arm R1: the chance
 //!   that a node of this kind is reused, counted online, times the ids it
@@ -54,6 +53,6 @@ mod chunk;
 mod dag;
 mod policy;
 
-pub use chunk::chunk_ends;
+pub use chunk::next_cut;
 pub use dag::{path_of, record_digest, Dag, Hit, Node, NodeRecord, PathSpan, Store, Writer, KINDS};
 pub use policy::Policy;

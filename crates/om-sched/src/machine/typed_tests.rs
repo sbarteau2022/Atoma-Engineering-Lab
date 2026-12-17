@@ -174,7 +174,7 @@ fn prefill_runs_whole_planned_chunks_whatever_the_load() {
     let mut plans = BTreeMap::new();
     for (id, user) in [(1u64, vec![7, 8]), (2, vec![9; 5]), (3, vec![5; 3])] {
         let (ids, spans) = chat(100 + 10 * id as u32, &user);
-        let cuts = om_dag::chunk_ends(&spans, ids.len(), 6).unwrap();
+        let cuts = planned_cuts(ids.len(), 6);
         plans.insert(id, (ids.len() as u32, cuts));
         s.submit_typed(req(id, ids, 3), spans).unwrap();
     }
@@ -263,36 +263,53 @@ fn a_typed_log_replays_to_the_same_decisions() {
 
 #[test]
 fn reuse_stops_at_a_planned_cut_not_at_any_page_edge() {
-    // System 0..4, document 4..10, user turn 10..13. Chunk 6, pages of 4:
-    // cuts 4, 6, 10, 12, 13. Page edge 8 lies inside the reusable spans but
-    // is not a cut, so the reuse is 4, not 8.
-    let spans = |n: u32| {
-        vec![
-            sp(SpanKind::System, 0, 4),
-            sp(SpanKind::Document, 4, 10),
-            sp(SpanKind::UserTurn, 10, n),
-        ]
-    };
+    // System 0..4, document 4..17, user turn 17..19. Chunk 6, pages of 4:
+    // cuts 6, 12, 18, 19. Page edge 16 lies inside the reusable spans but is
+    // not a cut, so the reuse is 12, not 16.
+    let spans = vec![
+        sp(SpanKind::System, 0, 4),
+        sp(SpanKind::Document, 4, 17),
+        sp(SpanKind::UserTurn, 17, 19),
+    ];
     let mut s = session(dag_cfg(false));
-    let a: Vec<u32> = (1..=13).collect();
-    run_one(&mut s, req(1, a.clone(), 2), Some(spans(13)));
-    let mut b = a[..10].to_vec();
-    b.extend([40, 41, 42]);
-    run_one(&mut s, req(2, b, 2), Some(spans(13)));
-    assert_eq!(hit_of(&s, 2), 4);
+    let a: Vec<u32> = (1..=19).collect();
+    run_one(&mut s, req(1, a.clone(), 2), Some(spans.clone()));
+    let mut b = a[..17].to_vec();
+    b.extend([40, 41]);
+    run_one(&mut s, req(2, b, 2), Some(spans));
+    assert_eq!(hit_of(&s, 2), 12);
 }
 
 #[test]
 fn an_identical_prompt_leaves_its_last_chunk_to_compute() {
-    // 12 ids in two spans, both reusable: the reuse stops below 12 at a
-    // planned page edge (4), so the step that samples has ids to compute.
-    let spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 12)];
-    let a: Vec<u32> = (1..=12).collect();
+    // 24 ids in two spans, both reusable: the reuse stops below 24 at a
+    // planned page edge (12), so the step that samples has ids to compute.
+    let spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 24)];
+    let a: Vec<u32> = (1..=24).collect();
     let mut s = session(dag_cfg(false));
     run_one(&mut s, req(1, a.clone(), 2), Some(spans.clone()));
     let done = run_one(&mut s, req(2, a, 2), Some(spans));
-    assert_eq!(hit_of(&s, 2), 4);
+    assert_eq!(hit_of(&s, 2), 12);
     assert_eq!(done.len(), 1);
+}
+
+#[test]
+fn a_page_filled_by_a_chunk_the_prompt_cut_short_is_not_reused() {
+    // Chunk 6, pages of 4. The first prompt is 10 ids: its chunk 6..10 stops
+    // short of the cut at 12 and fills page 4..8 (with 0..6) and not 8..12.
+    // A prompt that goes on past 12 writes ids 6..8 in a chunk 6..12.
+    let mut s = session(dag_cfg(false));
+    let a: Vec<u32> = (1..=20).collect();
+    let spans = |n: u32| vec![sp(SpanKind::System, 0, 10), sp(SpanKind::Document, 10, n)];
+    run_one(
+        &mut s,
+        req(1, a[..10].to_vec(), 1),
+        Some(vec![sp(SpanKind::System, 0, 10)]),
+    );
+    run_one(&mut s, req(2, a.clone(), 2), Some(spans(20)));
+    assert_eq!(hit_of(&s, 2), 0);
+    run_one(&mut s, req(3, a, 2), Some(spans(20)));
+    assert_eq!(hit_of(&s, 3), 0, "page 4..8 is still the short prompt's");
 }
 
 #[test]
@@ -398,7 +415,7 @@ fn a_small_pool_under_preemption_keeps_the_plan_and_the_outputs() {
     let mut total = BTreeMap::new();
     let mut orig = BTreeMap::new();
     for (id, ids, spans, n) in &work {
-        cuts.insert(*id, om_dag::chunk_ends(spans, ids.len(), 6).unwrap());
+        cuts.insert(*id, planned_cuts(ids.len(), 6));
         total.insert(*id, ids.len() as u32);
         orig.insert(*id, ids.len() as u32);
         s.submit_typed(req(*id, ids.clone(), *n), spans.clone())
@@ -415,7 +432,11 @@ fn a_small_pool_under_preemption_keeps_the_plan_and_the_outputs() {
             assert!(row.query_len <= 6, "request {id}: a chunk longer than 6");
             assert!(end <= total[&id], "request {id}: past its tokens");
             if row.context_len < orig[&id] {
-                assert!(cuts[&id].contains(&end), "request {id}: {end} is no cut");
+                assert!(
+                    cuts[&id].contains(&end)
+                        || (end > orig[&id] && (end % 6 == 0 || end == total[&id])),
+                    "request {id}: {end} is no cut"
+                );
             } else {
                 assert!(
                     end % 6 == 0 || end == total[&id],
@@ -552,5 +573,79 @@ fn reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool() {
         let ids: usize = store.records.iter().map(|r| r.ids.len()).sum();
         assert!(ids <= 32 * 4, "{ids} ids in the DAG");
         assert!(s.core.typed.as_ref().unwrap().sizes().1 <= 32, "listings");
+    }
+}
+
+/// The end of every step each request took, in order, its decode steps too.
+fn step_ends(c: SchedulerConfig, work: &[(Vec<u32>, Vec<Span>)]) -> (Vec<Vec<u32>>, Vec<u32>) {
+    let typed = c.prefix_index == PrefixIndex::Dag && c.prefix_cache;
+    let mut s = session(c);
+    let mut ends = vec![Vec::new(); work.len()];
+    for (i, (ids, spans)) in work.iter().enumerate() {
+        let r = req(i as u64 + 1, ids.clone(), 3);
+        if typed {
+            s.submit_typed(r, spans.clone()).unwrap();
+        } else {
+            s.submit(r).unwrap();
+        }
+        // Two live at once: the next arrives while this one is at work.
+        for _ in 0..2 {
+            step_into(&mut s, &mut ends);
+        }
+    }
+    while !s.is_idle() {
+        step_into(&mut s, &mut ends);
+    }
+    let hits = (0..work.len())
+        .map(|i| if typed { hit_of(&s, i as u64 + 1) } else { 0 })
+        .collect();
+    (ends, hits)
+}
+
+fn step_into(s: &mut Session, ends: &mut [Vec<u32>]) {
+    if let Some(plan) = s.next_step().unwrap() {
+        for row in plan.seqs() {
+            ends[row.seq_id as usize - 1].push(row.context_len + row.query_len);
+        }
+        let a = scripted_answers(&plan);
+        s.complete_step(result_of(&plan, &a)).unwrap();
+    }
+}
+
+#[test]
+fn a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without() {
+    // Packet dag-equal-cuts. Spans end inside pages and inside chunks. With
+    // the DAG a request may skip whole leading chunks; every step it does
+    // take ends where the same step ends with no prefix cache.
+    for recurrent in [false, true] {
+        let work: Vec<_> = [
+            (100, 1u32),
+            (100, 5),
+            (200, 2),
+            (100, 9),
+            (200, 14),
+            (100, 9),
+        ]
+        .into_iter()
+        .map(|(doc, n)| chat(doc, &(0..n).map(|i| 40 + i).collect::<Vec<_>>()))
+        .collect();
+        let off = SchedulerConfig {
+            prefix_cache: false,
+            ..dag_cfg(recurrent)
+        };
+        let off = SchedulerConfig {
+            prefix_index: PrefixIndex::Pages,
+            ..off
+        };
+        let (want, _) = step_ends(off, &work);
+        let (got, hits) = step_ends(dag_cfg(recurrent), &work);
+        for (i, hit) in hits.iter().enumerate() {
+            let rest: Vec<u32> = want[i].iter().copied().filter(|e| e > hit).collect();
+            assert_eq!(
+                got[i], rest,
+                "request {i}, recurrent={recurrent}, hit={hit}"
+            );
+        }
+        assert!(hits.iter().any(|h| *h > 0), "nothing was reused: {hits:?}");
     }
 }

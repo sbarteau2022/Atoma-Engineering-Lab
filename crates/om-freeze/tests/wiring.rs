@@ -249,6 +249,51 @@ fn inside_a_crate_crate_paths_and_bare_paths_count() {
 }
 
 #[test]
+fn modules_that_call_only_each_other_are_not_wired() {
+    // f and g call each other and h, nothing live calls any of them; the
+    // other crate's k is called only from f. A chain from a root still counts.
+    let s = Scratch::new();
+    krate(
+        &s,
+        "app",
+        &["lib2"],
+        &[],
+        "pub mod f;\npub mod g;\npub mod h;\npub mod r;\npub use f::F;\npub fn top() { r::go(); }\n",
+    );
+    s.write(
+        "crates/app/src/f.rs",
+        "pub struct F;\npub fn f() { crate::g::g(); lib2::k::k(); }\n",
+    );
+    s.write(
+        "crates/app/src/g/mod.rs",
+        "pub fn g() { super::super::f::f(); crate::h::h(); }\n",
+    );
+    s.write("crates/app/src/h.rs", "pub fn h() {}\n");
+    s.write("crates/app/src/r.rs", "pub fn go() {}\n");
+    krate(&s, "lib2", &[], &[], "pub mod k;\n");
+    s.write("crates/lib2/src/k.rs", "pub fn k() {}\n");
+    workspace(&s, &["app", "lib2"], "");
+    let mut got = run(&s);
+    got.sort();
+    let mut want: Vec<String> = ["app::f", "app::g", "app::h", "lib2::k"]
+        .iter()
+        .map(|m| {
+            let (k, m) = m.split_once("::").expect("pair");
+            Finding::UncalledModule {
+                krate: k.into(),
+                module: m.into(),
+            }
+            .to_string()
+        })
+        .collect();
+    want.sort();
+    assert_eq!(got, want);
+    // A live caller of f wires all four.
+    s.write("crates/app/src/r.rs", "pub fn go() { crate::f::f(); }\n");
+    assert_eq!(run(&s), Vec::<String>::new());
+}
+
+#[test]
 fn a_caller_only_in_a_tool_does_not_wire_a_served_module() {
     let s = Scratch::new();
     krate(&s, "core", &[], &[], "pub mod a;\n");

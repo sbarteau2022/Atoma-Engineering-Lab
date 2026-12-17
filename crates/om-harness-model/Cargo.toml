@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The command says whether a closed run may open a frontier goal.
+om-frontier = { path = "../om-frontier" }
 # The strict JSON reader and writer of the other edge crate, reused so the
 # workspace has one JSON implementation at its edges.
 om-harness-mcp = { path = "../om-harness-mcp" }
@@ -22,13 +24,12 @@ sha2 = "0.10.9"
 # independent implementation in tests.
 serde_json = "1"
 
-# Examples, not binaries: a build of the crate or the workspace produces
-# neither, and nothing installs them. The recorder is run by hand against a
-# real endpoint; the protocol peer is spawned by the tests.
-[[example]]
-name = "om-loop-record"
-path = "examples/record.rs"
+# The harness command.
+[[bin]]
+name = "om-loop"
+path = "src/main.rs"
 
+# An example, not a binary: nothing ships it. The tests spawn it.
 [[example]]
 name = "om-protocol-peer"
 path = "examples/protocol_peer.rs"
