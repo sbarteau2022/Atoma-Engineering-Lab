@@ -1,4 +1,4 @@
-commit 1bd145e3347d869a3d78768b2c1e9de59d7eb34dc393151765f5b63041bc99c8
+commit 4cdf5b174bc2eac52e2c8a159bd66da07fe963b223c76db6a8e42f65a1983f0c
 == the arms, the 33 rows of 8 texts
 iex_run: X16 dev-1023 written
 iex_run: X8 dev-1023 written
@@ -6,6 +6,8 @@ iex_run: X16w dev-1023 written
 iex_run: BFa dev-1023 written
 iex_run: X16 dev-1023 written
 ok    X16 twice: the same record, rows by their hashes
+X16w: 187 matrices, 0 differ
+ok    X16w's float32 weights recomputed from the pack
 == distance to G32, a check of direction and not Q1
 text                        X16                    X8                  X16w                   BFa
 dev-1      0.5461, 28 of 33 same  0.4552, 28 of 33 same  0.5017, 28 of 33 same  0.2005, 30 of 33 same
@@ -19,11 +21,13 @@ dev-1023   0.5414, 30 of 33 same  0.4775, 30 of 33 same  0.5172, 31 of 33 same  
 == E1 through the model
 iex_run: X16 dev-late, 187 calls recorded
 E1 X16: 187 calls over 187 matrices, 42784896 outputs, 0 call(s) differ; largest |sum| 871540; 20 s
-outputs after the rescale, against numpy float32: 1 call(s) differ (not part of E1)
+outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+looked-up rows: 1 lookup(s), 0 differ
 ok    E1 X16 on dev-late
 iex_run: X8 dev-late, 187 calls recorded
 E1 X8: 187 calls over 187 matrices, 42784896 outputs, 0 call(s) differ; largest |sum| 963725; 20 s
-outputs after the rescale, against numpy float32: 1 call(s) differ (not part of E1)
+outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+looked-up rows: 1 lookup(s), 0 differ
 ok    E1 X8 on dev-late
 == E2
 ok    X16 dev-13: 13 rows, token by token and in one pass, the same logits with and without the taps
@@ -90,7 +94,7 @@ ok    refused: the 4-bit checkpoint as BFa (iex_run: ~/models/Qwen3.5-0.8B-4bit 
 ok    refused: the 4-bit checkpoint as X16 (iex_run: ~/models/Qwen3.5-0.8B-4bit is not the original checkpoint (weights_digest=b4e3f20b)
 ok    refused: the original checkpoint as A4s (iex_run: ~/models/Qwen3.5-0.8B-bf16 is not the 4-bit checkpoint (weights_digest=a5a63d80bd0)
 ok    refused: the judged cases on a development G32 (iex_run: ~/dev/atoma-fixtures/iex/step3-dev/g32 is not a G32 run of this case file)
-ok    refused: a folder that holds a run (FileExistsError: [Errno 17] File exists: '~/dev/atoma-fixtures/iex/step4-dev-c/X16')
+ok    refused: a folder that holds a run (FileExistsError: [Errno 17] File exists: '~/dev/atoma-fixtures/iex/step4-dev-d/X16')
 ok    refused: a case that is not in the file (iex_run: no case held-a)
 == planted faults, each in a copy of the scripts
 ok    E1 fails: the sum accumulated in float16
@@ -102,7 +106,20 @@ ok    E1 fails: one INT8 weight changed on the GPU side only
         first differing call: number 76, model.language_model.layers.9.mlp.up_proj.weight, 44 of 161280 sums differ; both sides kept whole
         FAIL model.language_model.layers.9.mlp.up_proj.weight dev-13 (45 rows): the GPU's sums are not the int64 sums
         E1 X16: 187 calls over 187 matrices, 29171520 outputs, 1 call(s) differ; largest |sum| 871540; 15 s
-        outputs after the rescale, against numpy float32: 2 call(s) differ (not part of E1)
+        outputs after the rescale, against numpy float32 with the GPU's flush: 1 call(s) differ
+ok    check fails: C1, the looked-up rows without beta
+        E1 X16: 187 calls over 187 matrices, 29171520 outputs, 0 call(s) differ; largest |sum| 1826386; 14 s
+        outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+        looked-up rows: 1 lookup(s), 1 differ
+        FAIL rows model.language_model.embed_tokens.weight dev-13 (45 ids)
+ok    check fails: C2, y = beta (s S) in place of (beta s) S
+        E1 X16: 187 calls over 187 matrices, 29171520 outputs, 0 call(s) differ; largest |sum| 871540; 15 s
+        outputs after the rescale, against numpy float32 with the GPU's flush: 187 call(s) differ
+        FAIL rescaled model.language_model.layers.0.linear_attn.in_proj_qkv.weight dev-13
+        FAIL rescaled model.language_model.layers.0.linear_attn.in_proj_z.weight dev-13
+ok    check fails: C3, X16w's weight m c without beta
+        FAIL weight model.language_model.layers.0.linear_attn.in_proj_z.weight: the arm's float32 weight is not beta m c
+        X16w: 187 matrices, 187 differ
         iex_run: dev-13 control: first difference none; isolated: none
         iex_run: dev-13 one-pass: first difference 03.attention; isolated: attention (6), conv1d (1)
         iex_run: dev-13 pieces-64: first difference 03.attention; isolated: attention (6), conv1d (1)

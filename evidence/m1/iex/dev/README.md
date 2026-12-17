@@ -94,7 +94,7 @@ will be until step 4 is reviewed.
   It loads the model through mlx-lm, replaces every linear layer and the embedding, and refuses to run if one is left.
 - **The test**: `scripts/quant/tests/iex_step4_dev.sh <python> <bf16> <4-bit> <pack> <G32 dir> <new out dir>`, with
   `test_iex_taps.py` (the taps change no logit).
-- `step4/run.txt`: the whole output at the commit it names (home and temporary paths shortened). `*-arm.txt`, `*-map.txt`
+- `step4/run.txt`: the whole output at the commit it names (`4cdf5b1`, after the review) (home and temporary paths shortened). `*-arm.txt`, `*-map.txt`
   and `X16-cpu.txt` are the records; `*-operations.txt` list the operations in model order (the same for every text);
   `*-e1-calls.txt` list E1's calls. Logits, digests and sums stay on the M1 in `~/dev/atoma-fixtures/iex/step4-dev-c`.
 
@@ -107,12 +107,14 @@ Conditions agreed before the run, written into each record's `says` line:
   fixed order (that is the point of the arm), s applied after the sum. The embedding lookup reads the bf16 rows widened.
 
 What it shows
-- The arms: four arms on eight texts, 33 rows each. X16 run twice gives the same record. A second full run of the
-  whole test gives the same records, logits, digests and sums as the first, byte for byte (all 121 map, CPU and E1
-  files, and every logit file).
+- The arms: four arms on eight texts, 33 rows each. X16 run twice gives the same record. Three full runs of the
+  whole test (at `4f2f378`, `1bd145e` and `4cdf5b1`) give the same logits, digests and sums, byte for byte; the
+  records differ only in the program's hash and, after the review, X16w's weight lines. Compared each time: the
+  map, CPU and E1 files and every logit file.
 - E1 through the model, dev-late: X16 and X8 each make 187 integer calls, 42,784,896 sums, and none differs from int64
-  on the CPU (largest |sum| 963,725, under 2^24). After the rescale one call differs from numpy, `layers.0`
-  `in_proj_qkv`, the matrix with 14 rows of subnormal β found in step 2; it is not part of E1.
+  on the CPU (largest |sum| 963,725, under 2^24). The rescaled outputs of all 187 calls and the embedding's looked-up
+  rows equal numpy's, bit for bit, once numpy flushes subnormals as the GPU does (layers.0 `in_proj_qkv` has 14 rows
+  of subnormal β, found in step 2). X16w's 187 float32 weights equal beta m c computed from the pack.
 - E2 on dev-late, dev-13 and dev-1015, with token by token run again as a control (it differs nowhere, for both arms):
   - X16: one pass, pieces of 64 and M = 16 differ in attention only, in all 6 attention layers. M = 1, 2, 4 and 8
     differ nowhere. No linear layer differs in any way.
