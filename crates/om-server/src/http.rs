@@ -315,15 +315,24 @@ async fn read_body(req: Request<Incoming>, limit: usize) -> Result<Bytes, Respon
 
 /// `GET /v1/models`: the model the text routes serve, by the name a request
 /// may ask for. A server with no tokenizer loaded serves no model by name and
-/// answers an empty list. Only what is known is said: no context window is
-/// reported, because this edge is not told one.
+/// answers an empty list. `context_length` is the most positions one request
+/// may take, prompt and reply together, when the engine states it
+/// ([`BackendInfo::max_positions`]); a server whose engine states none says
+/// nothing, and a harness then refuses to open a run.
 fn models(state: &State) -> Response<Body> {
     let data: Vec<serde_json::Value> = state
         .cfg
         .text
         .as_ref()
         .and_then(|edge| edge.model_name())
-        .map(|name| serde_json::json!({"id": name, "object": "model", "owned_by": "om-server"}))
+        .map(|name| {
+            let mut entry =
+                serde_json::json!({"id": name, "object": "model", "owned_by": "om-server"});
+            if let Some(n) = state.engine.backend_info().and_then(|b| b.max_positions) {
+                entry["context_length"] = n.into();
+            }
+            entry
+        })
         .into_iter()
         .collect();
     let mut body = serde_json::json!({"object": "list", "data": data});

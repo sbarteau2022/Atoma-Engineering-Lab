@@ -22,9 +22,9 @@
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
 //!
-//! Two examples are built by the tests and by hand, never shipped:
-//! `om-loop-record` runs the loop against a real endpoint and writes the
-//! transcript and the loop log; `om-protocol-peer` is a program that speaks
+//! The crate's program is the harness command `om-loop`: it runs a task
+//! against a served chat route and writes the transcript and the loop log.
+//! `om-protocol-peer` is an example the tests build, never shipped: it speaks
 //! the protocol with chosen faults, so the client is tested against a real
 //! peer without a model. The peer is a protocol conformance fixture and its
 //! output is never a model's answer.

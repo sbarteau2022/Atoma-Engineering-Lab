@@ -111,9 +111,7 @@ pub fn mcp_server_path() -> PathBuf {
 }
 
 pub fn recorder_path() -> PathBuf {
-    static PATH: OnceLock<PathBuf> = OnceLock::new();
-    PATH.get_or_init(|| build_example("om-harness-model", "om-loop-record"))
-        .clone()
+    PathBuf::from(env!("CARGO_BIN_EXE_om-loop"))
 }
 
 /// A running protocol peer (see `examples/protocol_peer.rs`): a real server

@@ -1,0 +1,10 @@
+base commit 95b20525840d64cf1f684e70e7f45793797bf93d8f715fa2fbb664efe8a6e98d
+fault: temperature_milli = 0u16 -> temperature_milli = 200u16
+test recorder::unless_told_otherwise_it_asks_what_our_server_serves ... FAILED
+test result: FAILED. 52 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.99s
+fault: (w / 4).clamp(1, 2048) -> 2048.min(w)
+test recorder::unless_told_otherwise_it_asks_what_our_server_serves ... FAILED
+test result: FAILED. 52 passed; 1 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.95s
+fault: entry["context_length"] -> entry["context"]
+test the_models_route_lists_the_served_name_or_nothing ... FAILED
+test result: FAILED. 14 passed; 1 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.19s

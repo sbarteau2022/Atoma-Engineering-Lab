@@ -27,6 +27,7 @@ use om_ir::text::{
     Template, TemplateParts, TurnLayout, TurnPiece, Vocabulary, VocabularyParts,
 };
 use om_ir::OmError;
+use om_server::engine::{BackendInfo, EngineKind};
 use om_server::{
     serve, EngineHandle, Event, FinishReason, GenerateRequest, ServerConfig, Submission, TextEdge,
     TextRoute,
@@ -1133,6 +1134,41 @@ async fn the_models_route_lists_the_served_name_or_nothing() {
     assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(resp.headers()["allow"], "GET");
     srv.shutdown().await;
+    // An engine that states the most positions a request may take: the entry
+    // carries it, under the name the harness reads. One that states none
+    // adds nothing.
+    for (max_positions, want) in [
+        (Some(1280), serde_json::json!(1280)),
+        (None, serde_json::Value::Null),
+    ] {
+        let (engine, _submissions) = EngineHandle::driven_channel(
+            1,
+            BackendInfo {
+                kind: EngineKind::Mlx {
+                    weights_digest: String::new(),
+                    row: "none",
+                    mlx_version: "none",
+                },
+                regulator: "off",
+                identity: String::new(),
+                run_dir: String::new(),
+                pages: 1,
+                page_tokens: 64,
+                max_running: 2,
+                max_waiting: 1,
+                token_budget: 128,
+                max_positions,
+                prefix: "off",
+                ingress: 1,
+                faults: Arc::default(),
+            },
+        );
+        let srv = start(engine, cfg_with(small_edge().named("tiny"))).await;
+        let (status, body) = models(&srv).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"][0]["context_length"], want);
+        srv.shutdown().await;
+    }
     for cfg in [cfg_with(small_edge()), ServerConfig::default()] {
         let srv = start(EngineHandle::unlinked(), cfg).await;
         assert_eq!(
