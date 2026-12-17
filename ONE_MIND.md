@@ -2507,9 +2507,11 @@ Status: **FROZEN 2026-12-17** by the M1 device session (not the author) at the c
 **To settle at the freeze.** The set of `b`; whether 8 sequences is a cell; whether a cell where only one-pass is exact is reported.
 <!-- PREREG:PR-PAGED-4:END -->
 
-### PR-PAGED-5 — Does a paged read that writes the new token into its page first, then reads every key through the block table in one loop, match MLX on the M1? (text only, not frozen; 2026-12-17)
+### PR-PAGED-5 — Does a paged read that writes the new token into its page first, then reads every key through the block table in one loop, match MLX on the M1? (frozen 2026-12-17)
 
 <!-- PREREG:PR-PAGED-5:BEGIN -->
+
+Status: **FROZEN 2026-12-17** by the M1 device session (not the author) at the commit that introduced this line, before W existed and before any timing of this block. Freeze review: no objection. Freezer's items settled: the scattered cells must pass, as the Pass line already says (both layouts), because a served pool fragments and the stride permutation is the worst case PR-PAGED-3 already used; 95 percent stands, since one arm decides and the four cells are a conjunction, which is stricter than any one interval. The write is of the same new token each round, so repeated steps leave the pool unchanged and every round times the same work.
 
 **Why.** PR-PAGED-3 closed the paged decode read on the M1 (R-038, R-039) and allows another scheme only for a new measured reason. J-3 (R-040, diagnostic) gives one: the paged layout and its address arithmetic cost nothing (pages of 16, one loop over all keys held in the pool: 0.84 and 1.01 times the flat read's GPU time at 8,192 and 32,768), while reading the new token's key from a separate buffer after the cached keys costs 28 to 51 percent on flat memory too. Every paged read timed so far (A, R1, R2) had that split. The served executor passes the new K/V beside the pool and copies them into their page afterwards on the host (`rt_mlx_model_executor.cpp:1095`, `:1810`).
 
