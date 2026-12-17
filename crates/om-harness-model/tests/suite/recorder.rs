@@ -1,4 +1,4 @@
-//! The recorder example, run as the program it is, against the protocol peer
+//! The harness command `om-loop`, run as the program it is, against the protocol peer
 //! (a conformance fixture, not a model). The checks are on what it writes.
 //!
 //! Provenance: written in this repository (first added in commit d0638ea,
@@ -278,4 +278,42 @@ fn the_recorder_refuses_what_it_was_not_told_and_what_it_would_overwrite() {
     );
     assert_eq!(r.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&r.stderr).contains("not UTF-8"));
+}
+
+#[test]
+fn unless_told_otherwise_it_asks_what_our_server_serves() {
+    // Temperature 0, and a reply no longer than a quarter of the window, at
+    // most 2048. A stated value wins.
+    for (extra, temperature, max_tokens) in [
+        (&["--context-window", "1280"][..], 0.0, 320),
+        (&["--context-window", "262144"][..], 0.0, 2048),
+        (
+            &[
+                "--context-window",
+                "1280",
+                "--max-output-tokens",
+                "64",
+                "--temperature-milli",
+                "700",
+            ][..],
+            0.7,
+            64,
+        ),
+    ] {
+        let peer = Peer::start(&["finish-call"]);
+        let dir = TempDir::new("recorder-defaults");
+        let out = dir.path().join("run");
+        let mut args = vec!["--tokens-unlimited"];
+        args.extend(extra);
+        let r = record(&peer, &out, &task_file(&dir), &args);
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let body: serde_json::Value = serde_json::from_slice(&peer.request_body(1)).unwrap();
+        assert_eq!(body["temperature"].as_f64(), Some(temperature), "{extra:?}");
+        assert_eq!(body["max_tokens"], max_tokens, "{extra:?}");
+        let run_txt = std::fs::read_to_string(out.join("run.txt")).unwrap();
+        assert!(
+            run_txt.contains("\nfrontier: this run opens no goal\n"),
+            "{run_txt}"
+        );
+    }
 }
