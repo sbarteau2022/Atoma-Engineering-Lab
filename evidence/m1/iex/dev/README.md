@@ -1,4 +1,4 @@
-# PR-IEX-1, steps 1 to 3: the packer, the exact sums, the ground and the replay
+# PR-IEX-1, steps 1 to 3 and N1: the packer, the exact sums, the ground, the replay and the ground's check
 
 Provenance: ours, made on the M1 on 2026-12-16 from the weights at `2fc06364` (`evidence/m1/mtp-checkpoint/`) and the
 development texts of U-1. Consumer: the certifier's review before step 3. No number here is a result of PR-IEX-1.
@@ -58,3 +58,28 @@ nearer than 4-bit), not Q1 and not a result. Nothing independent of mlx-lm check
 
 Found on the way: on its first try the loader asked the GPU to convert all the weights while the file was still being
 read, and the GPU stopped with a timeout. It now reads each tensor before converting it, and has not failed since.
+
+## N1: the ground against an independent program (2026-12-17)
+
+Consumer: the certifier's point N1 (`evidence/review/iex-1-step3-R15.txt`), owed before any judged case. Reported, judged
+by nothing; the eight development texts only.
+
+`sandbox/mlx-executor/parity/hf_check.py` runs the same checkpoint in HF transformers on PyTorch, CPU, float32 and
+compares with the rows of step 3's G32. It shares no code with mlx-lm or MLX. At commit `77cc2a3`:
+
+| Run | Texts whose 32 greedy ids are G32's | Rows with G32's highest logit | Largest absolute difference |
+|---|---|---|---|
+| `n1/hf.txt` | 8 of 8 | 264 of 264 | 0.0000699 |
+| `n1/hf-bf16-norm.txt`, planted fault: norm weights rounded to bf16 after the 1 is added | 7 of 8 | 263 of 264 | 0.0885 |
+
+- The second run shows that the check can see a wrong ground, and why G32 must add the 1 in float32: the rounding alone
+  changes the ids of `dev-1015` from the second on, where G32's two highest logits are 0.0029 apart.
+- Each text's 32 ids come from this program's own greedy run with a cache; the 33 rows come from one pass over the text
+  and G32's ids.
+
+Environment: interpreter `~/.local/pipx/venvs/sentence-transformers/bin/python` (Python 3.14), torch 2.12.1, transformers
+5.13.0, numpy 2.5.1, safetensors 0.8.0, 4 threads; its `libtorch_cpu.dylib` has the hash its install record states. That
+environment was already on the Mac and was used read only: nothing was downloaded or installed. `~/elletest` (torch
+2.13.0), named first for this check, was not used: its `libtorch_cpu.dylib` is missing, so torch does not load there.
+
+What it does not show: anything about the thirteen judged cases, or about texts longer than 1,023 ids.
