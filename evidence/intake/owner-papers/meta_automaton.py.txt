@@ -1,0 +1,117 @@
+"""Recurrent, context-conditioned controller for lookup and MTP lanes 1-3."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+
+
+@dataclass
+class ArmState:
+    count: int = 0
+    accepted_ema: float = 0.0
+    round_ms_ema: float = 0.0
+
+
+class MetaAutomaton:
+    """Optimize verified committed tokens per measured round millisecond.
+
+    State persists across turns. Every available action is sampled once in each
+    temperature/context/length cell; later choices use a small uncertainty bonus.
+    """
+
+    uses_total_round_ms = True
+
+    def __init__(self, alpha: float = 0.12):
+        self.alpha = alpha
+        self.temperature = 0.0
+        self.top_k = 1
+        self.context_tokens = 0
+        self.states: dict[tuple, ArmState] = {}
+        self.choices = {"lookup": 0, "mtp1": 0, "mtp2": 0, "mtp3": 0}
+        self.choice_cells: dict[str, dict[str, int]] = {}
+        self._last_key = None
+
+    def set_request(self, temperature: float, top_k: int, context_tokens: int) -> None:
+        self.temperature = float(temperature)
+        self.top_k = int(top_k)
+        self.context_tokens = int(context_tokens)
+
+    def seed_arm(self, temperature: float, top_k: int, context_tokens: int, arm: str,
+                 length: int, accepted: float, round_ms: float) -> None:
+        """Install a preregistered scout observation as a one-count causal prior."""
+        old = (self.temperature, self.top_k, self.context_tokens)
+        self.set_request(temperature, top_k, context_tokens)
+        self.states[self._key(arm, length)] = ArmState(1, float(accepted), float(round_ms))
+        self.temperature, self.top_k, self.context_tokens = old
+
+    @staticmethod
+    def _context_bucket(tokens: int) -> int:
+        return max(0, int(tokens) // 4096)
+
+    @staticmethod
+    def _length_bucket(length: int) -> int:
+        if length <= 3:
+            return length
+        if length <= 8:
+            return 8
+        if length <= 16:
+            return 16
+        return 32
+
+    def _key(self, arm: str, length: int) -> tuple:
+        return (round(self.temperature, 2), self.top_k, self._context_bucket(self.context_tokens),
+                arm, self._length_bucket(length))
+
+    def choose(self, lookup_draft):
+        arms = []
+        if lookup_draft:
+            arms.append(("lookup", len(lookup_draft)))
+        arms.extend((f"mtp{depth}", depth) for depth in (1, 2, 3))
+        unseen = [(arm, length) for arm, length in arms
+                  if self.states.get(self._key(arm, length), ArmState()).count == 0]
+        if unseen:
+            arm, length = unseen[0]
+        else:
+            total = sum(self.states[self._key(a, n)].count for a, n in arms)
+
+            def score(item):
+                a, n = item
+                state = self.states[self._key(a, n)]
+                rate = (1.0 + state.accepted_ema) / max(state.round_ms_ema, 1e-6)
+                bonus = 0.05 * math.sqrt(math.log(total + 1.0) / state.count)
+                return rate + bonus
+
+            arm, length = max(arms, key=score)
+        self._last_key = self._key(arm, length)
+        self.choices[arm] += 1
+        cell = f"t{self.temperature:g}/k{self.top_k}/c{self._context_bucket(self.context_tokens)}"
+        self.choice_cells.setdefault(cell, {a: 0 for a in self.choices})[arm] += 1
+        return arm, length
+
+    def update(self, arm: str, accepted: int, round_ms: float, width: int):
+        key = self._last_key
+        if key is None or key[3] != arm:
+            key = self._key(arm, max(1, width - 1))
+        state = self.states.setdefault(key, ArmState())
+        state.count += 1
+        if state.count == 1:
+            state.accepted_ema = float(accepted)
+            state.round_ms_ema = float(round_ms)
+        else:
+            a = self.alpha
+            state.accepted_ema = (1 - a) * state.accepted_ema + a * accepted
+            state.round_ms_ema = (1 - a) * state.round_ms_ema + a * round_ms
+        self.context_tokens += 1 + int(accepted)
+
+    def receipt(self) -> dict:
+        return {
+            "choices": dict(self.choices),
+            "choice_cells": self.choice_cells,
+            "states": [
+                {"temperature": key[0], "top_k": key[1], "context_bucket": key[2],
+                 "arm": key[3], "length_bucket": key[4], "count": value.count,
+                 "accepted_ema": value.accepted_ema, "round_ms_ema": value.round_ms_ema}
+                for key, value in sorted(self.states.items(), key=lambda row: str(row[0]))
+            ],
+        }

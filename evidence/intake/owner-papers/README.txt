@@ -54,3 +54,12 @@ superpositionholding.md
     SUPERPOSITION_HOLDING.md: this one is the hold state machine (stop,
     hold branches, roll forward, prune, collapse, fail closed). Used in
     ONE_MIND section 3.7.8.
+meta_automaton.py.txt
+    The owner's MetaAutomaton (uploaded in the project thread 2026-12-14,
+    added here 2026-12-17; the .txt suffix only keeps it out of the code
+    checks, the bytes are unchanged). A controller that, per cell of
+    (temperature, top_k, context/4096, arm, length bucket), picks among a
+    lookup draft and MTP depths 1 to 3 to maximise verified committed tokens
+    per measured round millisecond: every arm tried once, then
+    (1 + accepted EMA) / round-ms EMA plus 0.05 sqrt(ln(total+1)/count),
+    EMA alpha 0.12. Python and float; a reference, not ported.
