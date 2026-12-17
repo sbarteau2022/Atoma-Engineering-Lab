@@ -1,0 +1,30 @@
+ctx=4096  medians of 30 rounds, us: B wall 486.6 gpu 191.0; C wall 488.0 gpu 182.8
+  arm                wall      gpu   wall/B        97.5% over B    gpu/C        97.5% over C
+  A_adj             592.4    283.0    1.217     1.155 to   1.274    1.548     1.483 to   1.647
+  A_scat            600.8    288.2    1.235     1.165 to   1.298    1.577     1.479 to   1.653
+  R2_adj            575.0    259.8    1.182     1.112 to   1.212    1.421     1.367 to   1.480
+  R2_scat           833.1    487.1    1.712     1.617 to   1.787    2.665     2.553 to   2.807
+  C                 488.0    182.8    1.003     0.954 to   1.034    1.000     1.000 to   1.000
+ctx=8192  medians of 30 rounds, us: B wall 1140.0 gpu 648.0; C wall 1205.4 gpu 673.2
+  arm                wall      gpu   wall/B        97.5% over B    gpu/C        97.5% over C
+  A_adj            1782.5   1260.2    1.564     1.402 to   1.717    1.872     1.839 to   1.895
+  A_scat           1796.4   1253.2    1.576     1.430 to   1.678    1.861     1.846 to   1.877
+  R2_adj           1755.1   1223.2    1.540     1.405 to   1.712    1.817     1.756 to   1.837
+  R2_scat          2953.0   2049.0    2.590     2.225 to   2.788    3.043     3.007 to   3.161
+  C                1205.4    673.2    1.057     0.936 to   1.097    1.000     1.000 to   1.000
+ctx=16384  medians of 30 rounds, us: B wall 1033.6 gpu 657.9; C wall 987.8 gpu 649.5
+  arm                wall      gpu   wall/B        97.5% over B    gpu/C        97.5% over C
+  A_adj            1460.1   1153.4    1.413     1.339 to   1.529    1.776     1.635 to   1.847
+  A_scat           1454.5   1120.2    1.407     1.355 to   1.484    1.725     1.592 to   1.797
+  R2_adj           1383.9   1041.5    1.339     1.242 to   1.442    1.604     1.453 to   1.695
+  R2_scat          2343.7   1818.4    2.267     2.158 to   2.577    2.800     2.577 to   3.088
+  C                 987.8    649.5    0.956     0.932 to   1.015    1.000     1.000 to   1.000
+ctx=32768  medians of 30 rounds, us: B wall 1750.6 gpu 1289.4; C wall 1836.3 gpu 1327.6
+  arm                wall      gpu   wall/B        97.5% over B    gpu/C        97.5% over C
+  A_adj            2604.0   2048.4    1.487     1.407 to   1.593    1.543     1.471 to   1.636
+  A_scat           2581.6   2122.7    1.475     1.409 to   1.592    1.599     1.481 to   1.647
+  R2_adj           2355.6   1801.6    1.346     1.280 to   1.536    1.357     1.302 to   1.538
+  R2_scat          4448.8   2942.2    2.541     2.288 to   2.791    2.216     2.118 to   2.503
+  C                1836.3   1327.6    1.049     1.005 to   1.090    1.000     1.000 to   1.000
+Pass line, R2 (upper bound over B <= 1.10 at 8,192 and 32,768, both layouts): R2 does not pass
+Kill side, R2 (lower bound over B > 1.10 in any of those cells): yes
