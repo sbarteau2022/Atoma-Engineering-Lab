@@ -1,0 +1,1003 @@
+//! G-WIRE: work on main is connected to something that runs, or ONE_MIND.md
+//! §8.7 says why it is not yet and what is owed.
+//!
+//! Provenance: written in this repository after the owner's standing order
+//! of 2026-12-17 that every implementation pushed to main is wired in, not
+//! only merged. No source file is carried.
+//!
+//! Two mechanical rules, read from the §8.7 table (`| Item | Kind | State |
+//! Owed |`):
+//!
+//! 1. Every workspace crate is reached, through `[dependencies]` (not dev or
+//!    build dependencies), from a crate whose row has kind `entry` (the
+//!    served binary), or has a row of its own with kind `tool` (a program
+//!    that is not the served path, such as this one) or kind `crate` (built,
+//!    not connected, with what is owed).
+//! 2. Every file module declared at the top of a crate's `lib.rs` has a
+//!    caller in code that is not a test, outside the module's own files, or
+//!    has a row with kind `module`. A caller counts only from crates on the
+//!    same path: the crates reached from the entries for a crate on the
+//!    served path, the tool's crates for a crate reached only from a tool.
+//!    Callers are `krate::m`, `krate::{.. m ..}`, a name that `lib.rs`
+//!    re-exports from `m`, and inside the crate `crate::m`, `super::m`, bare
+//!    `m::` and the re-exported names through `crate::`.
+//!
+//! A row is stale, and a finding, when what it lists is now connected: the
+//! table then says something that is no longer true. Rows of kind `flag`
+//! record a switch on the served path that is off by default; they are not
+//! checked mechanically.
+//!
+//! Limits: `native/` (C++ and Metal) is not scanned; the check reads text,
+//! so a caller that only a macro writes, an `as` rename of a crate, or a
+//! `#[path]` module is not seen.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// One G-WIRE finding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Finding {
+    /// A crate that no entry reaches and §8.7 does not list.
+    UnreachedCrate { krate: String },
+    /// A module with no caller on its path that §8.7 does not list.
+    UncalledModule { krate: String, module: String },
+    /// A §8.7 row whose item is now connected.
+    StaleRow { item: String, kind: String },
+    /// A §8.7 row naming a crate or module that does not exist.
+    UnknownItem { item: String, kind: String },
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Finding::UnreachedCrate { krate } => write!(
+                f,
+                "crate {krate} is not reached from an entry crate and has no §8.7 row: \
+                 call it from the served path, or add a `crate` row saying what is owed"
+            ),
+            Finding::UncalledModule { krate, module } => write!(
+                f,
+                "module {krate}::{module} has no caller outside tests on its path: \
+                 call it, or add a `module` row to §8.7 saying what is owed"
+            ),
+            Finding::StaleRow { item, kind } => write!(
+                f,
+                "§8.7 row {item} ({kind}) is stale: it is connected now, remove the row"
+            ),
+            Finding::UnknownItem { item, kind } => write!(
+                f,
+                "§8.7 row {item} ({kind}) names no crate or module in the workspace"
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Entry,
+    Tool,
+    Crate,
+    Module,
+    Flag,
+}
+
+impl Kind {
+    fn parse(cell: &str) -> Option<Kind> {
+        Some(match cell {
+            "entry" => Kind::Entry,
+            "tool" => Kind::Tool,
+            "crate" => Kind::Crate,
+            "module" => Kind::Module,
+            "flag" => Kind::Flag,
+            _ => return None,
+        })
+    }
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Entry => "entry",
+            Kind::Tool => "tool",
+            Kind::Crate => "crate",
+            Kind::Module => "module",
+            Kind::Flag => "flag",
+        }
+    }
+}
+
+/// A row of the §8.7 table.
+#[derive(Debug, Clone)]
+struct Row {
+    item: String,
+    kind: Kind,
+}
+
+/// A workspace crate as read from disk.
+#[derive(Debug, Clone)]
+pub struct CrateSrc {
+    /// Package name, `om-x`.
+    pub name: String,
+    /// Workspace crates named under `[dependencies]`.
+    pub deps: BTreeSet<String>,
+    /// Top-level file modules of `lib.rs` that are not under `#[cfg(test)]`.
+    pub modules: Vec<String>,
+    /// `lib.rs` with comments, literals and test items blanked; empty when
+    /// the crate has no library.
+    pub lib: String,
+    /// Every non-test source file of the crate reached from `lib.rs` or
+    /// `main.rs`, by path relative to the crate's `src`, blanked.
+    pub files: BTreeMap<PathBuf, String>,
+}
+
+/// Read the workspace at `root` and run G-WIRE against ONE_MIND.md.
+pub fn check_wiring(root: &Path) -> Result<Vec<Finding>, String> {
+    let doc_path = root.join(crate::DOCUMENT);
+    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let crates = read_workspace(root)?;
+    check_wiring_with(&doc, &crates)
+}
+
+/// G-WIRE over crates already read.
+pub fn check_wiring_with(doc: &str, crates: &[CrateSrc]) -> Result<Vec<Finding>, String> {
+    let rows = read_rows(section_8_7(doc)?)?;
+    let by_name: BTreeMap<&str, &CrateSrc> = crates.iter().map(|c| (c.name.as_str(), c)).collect();
+    let mut found = Vec::new();
+
+    let mut entries = Vec::new();
+    let mut tools = Vec::new();
+    let mut crate_rows = BTreeSet::new();
+    let mut module_rows = BTreeSet::new();
+    for row in &rows {
+        match row.kind {
+            Kind::Entry | Kind::Tool | Kind::Crate => {
+                if !by_name.contains_key(row.item.as_str()) {
+                    found.push(Finding::UnknownItem {
+                        item: row.item.clone(),
+                        kind: row.kind.word().into(),
+                    });
+                    continue;
+                }
+                match row.kind {
+                    Kind::Entry => entries.push(row.item.clone()),
+                    Kind::Tool => tools.push(row.item.clone()),
+                    _ => {
+                        crate_rows.insert(row.item.clone());
+                    }
+                }
+            }
+            Kind::Module => {
+                let known = row.item.split_once("::").is_some_and(|(k, m)| {
+                    by_name
+                        .get(k)
+                        .is_some_and(|c| c.modules.iter().any(|x| x == m))
+                });
+                if known {
+                    module_rows.insert(row.item.clone());
+                } else {
+                    found.push(Finding::UnknownItem {
+                        item: row.item.clone(),
+                        kind: "module".into(),
+                    });
+                }
+            }
+            Kind::Flag => {}
+        }
+    }
+    if entries.is_empty() {
+        return Err("§8.7 has no row of kind `entry`".into());
+    }
+
+    let served = closure(&entries, &by_name);
+    let tool_closures: Vec<(String, BTreeSet<String>)> = tools
+        .iter()
+        .map(|t| (t.clone(), closure(std::slice::from_ref(t), &by_name)))
+        .collect();
+
+    // Rule 1.
+    for c in crates {
+        let listed = crate_rows.contains(&c.name);
+        let reached = served.contains(&c.name);
+        let is_tool = tools.contains(&c.name);
+        if reached && listed {
+            found.push(Finding::StaleRow {
+                item: c.name.clone(),
+                kind: "crate".into(),
+            });
+        } else if !reached && !listed && !is_tool {
+            found.push(Finding::UnreachedCrate {
+                krate: c.name.clone(),
+            });
+        }
+    }
+
+    // Rule 2.
+    for c in crates {
+        let scope: BTreeSet<String> = if served.contains(&c.name) {
+            served.clone()
+        } else {
+            let mut s = BTreeSet::new();
+            for (_, cl) in tool_closures.iter().filter(|(_, cl)| cl.contains(&c.name)) {
+                s.extend(cl.iter().cloned());
+            }
+            if s.is_empty() {
+                continue; // a `crate` row covers it, or rule 1 already found it
+            }
+            s
+        };
+        for m in &c.modules {
+            let item = format!("{}::{m}", c.name);
+            let called = module_called(c, m, &scope, &by_name);
+            let listed = module_rows.contains(&item);
+            if called && listed {
+                found.push(Finding::StaleRow {
+                    item,
+                    kind: "module".into(),
+                });
+            } else if !called && !listed {
+                found.push(Finding::UncalledModule {
+                    krate: c.name.clone(),
+                    module: m.clone(),
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn closure(start: &[String], by_name: &BTreeMap<&str, &CrateSrc>) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<String> = start.to_vec();
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n.clone()) {
+            continue;
+        }
+        if let Some(c) = by_name.get(n.as_str()) {
+            stack.extend(c.deps.iter().cloned());
+        }
+    }
+    seen
+}
+
+fn ident(name: &str) -> String {
+    name.replace('-', "_")
+}
+
+fn module_called(
+    c: &CrateSrc,
+    m: &str,
+    scope: &BTreeSet<String>,
+    by_name: &BTreeMap<&str, &CrateSrc>,
+) -> bool {
+    let me = ident(&c.name);
+    let names = reexported_names(c, m);
+    let own = |p: &Path| p == Path::new(&format!("{m}.rs")) || p.starts_with(m);
+    let methods = extension_methods(c, m);
+    for other in scope {
+        let Some(oc) = by_name.get(other.as_str()) else {
+            continue;
+        };
+        let inside = oc.name == c.name;
+        for (path, text) in &oc.files {
+            if inside && own(path) {
+                continue;
+            }
+            if methods.iter().any(|n| method_call(text, n)) {
+                return true;
+            }
+        }
+        for (path, text) in &oc.files {
+            if inside && own(path) {
+                continue;
+            }
+            if inside {
+                let is_lib = path == Path::new("lib.rs");
+                let t = if is_lib {
+                    drop_reexports(text)
+                } else {
+                    text.clone()
+                };
+                if path_use(&t, "crate", m)
+                    || path_use(&t, "super", m)
+                    || (is_lib && path_use(&t, "self", m))
+                    || bare_use(&t, m)
+                    || names.iter().any(|n| path_use(&t, "crate", n))
+                    || (!is_lib && names.iter().any(|n| path_use(&t, "super", n)))
+                {
+                    return true;
+                }
+                // A binary of the same crate names the library by its crate name.
+                if !is_lib
+                    && (path_use(text, &me, m) || names.iter().any(|n| path_use(text, &me, n)))
+                {
+                    return true;
+                }
+            } else if path_use(text, &me, m) || names.iter().any(|n| path_use(text, &me, n)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `head::name` or `head::{.. name ..}` with word boundaries.
+fn path_use(text: &str, head: &str, name: &str) -> bool {
+    let b = text.as_bytes();
+    let pat = format!("{head}::");
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&pat) {
+        let at = from + i;
+        from = at + pat.len();
+        if at > 0 && is_word(b[at - 1]) {
+            continue;
+        }
+        if at > 1 && b[at - 1] == b':' && b[at - 2] == b':' {
+            continue; // `x::crate::` is not a path head
+        }
+        let rest = &text[at + pat.len()..];
+        if starts_with_word(rest, name) {
+            return true;
+        }
+        if rest.starts_with('{') {
+            if let Some(end) = matching(rest, b'{', b'}') {
+                if group_has(&rest[1..end], name) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `name` at the start of a path segment inside a `{ .. }` group.
+fn group_has(group: &str, name: &str) -> bool {
+    let b = group.as_bytes();
+    let mut from = 0;
+    while let Some(i) = group[from..].find(name) {
+        let at = from + i;
+        from = at + 1;
+        let before = group[..at].trim_end();
+        let ok_before = before.is_empty() || before.ends_with('{') || before.ends_with(',');
+        let end = at + name.len();
+        let ok_after = end >= b.len() || !is_word(b[end]);
+        if ok_before && ok_after {
+            return true;
+        }
+    }
+    false
+}
+
+/// `m::` not preceded by a word byte or `::`.
+fn bare_use(text: &str, m: &str) -> bool {
+    let b = text.as_bytes();
+    let pat = format!("{m}::");
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&pat) {
+        let at = from + i;
+        from = at + 1;
+        if at > 0 && (is_word(b[at - 1]) || b[at - 1] == b':') {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn starts_with_word(rest: &str, name: &str) -> bool {
+    rest.starts_with(name) && rest.as_bytes().get(name.len()).is_none_or(|&c| !is_word(c))
+}
+
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Index of the byte closing the bracket that opens `s`.
+fn matching(s: &str, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &c) in s.as_bytes().iter().enumerate() {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(i);
+            }
+        }
+    }
+    None
+}
+
+/// `lib.rs` without its `pub use` and `pub(..) use` statements.
+fn drop_reexports(lib: &str) -> String {
+    let mut out = String::with_capacity(lib.len());
+    let mut rest = lib;
+    loop {
+        let next = ["pub use ", "pub(crate) use ", "pub(super) use "]
+            .iter()
+            .filter_map(|p| rest.find(p))
+            .min();
+        let Some(i) = next else {
+            out.push_str(rest);
+            return out;
+        };
+        out.push_str(&rest[..i]);
+        match rest[i..].find(';') {
+            Some(j) => rest = &rest[i + j + 1..],
+            None => return out,
+        }
+    }
+}
+
+/// Names `lib.rs` re-exports from module `m`.
+fn reexported_names(c: &CrateSrc, m: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let lib = &c.lib;
+    let mut from = 0;
+    while let Some(i) = lib[from..].find("pub use ") {
+        let at = from + i + "pub use ".len();
+        let Some(j) = lib[at..].find(';') else {
+            break;
+        };
+        let stmt = lib[at..at + j].trim();
+        from = at + j;
+        let path = stmt
+            .strip_prefix("self::")
+            .or_else(|| stmt.strip_prefix("crate::"))
+            .unwrap_or(stmt);
+        let Some(tail) = path.strip_prefix(m).and_then(|t| t.strip_prefix("::")) else {
+            continue;
+        };
+        if tail.trim() == "*" {
+            names.extend(public_items(c, m));
+            continue;
+        }
+        names.extend(leaf_names(tail));
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The names a use tree binds: the last segment of each path, or its `as`.
+fn leaf_names(tree: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let flat: String = tree
+        .chars()
+        .map(|c| if c == '{' || c == '}' { ',' } else { c })
+        .collect();
+    for part in flat.split(',') {
+        let part = part.trim();
+        if part.is_empty() || part.ends_with("::") {
+            continue;
+        }
+        let name = match part.split_once(" as ") {
+            Some((_, alias)) => alias.trim(),
+            None => part.rsplit("::").next().unwrap_or(part).trim(),
+        };
+        if !name.is_empty() && name != "*" && name != "self" && name.bytes().all(is_word) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// Public methods that module `m` adds, in `impl` blocks, to a type that `m`
+/// does not declare. Their callers name the method, not the module.
+fn extension_methods(c: &CrateSrc, m: &str) -> Vec<String> {
+    let declared = public_items(c, m);
+    let mut out = Vec::new();
+    for (path, text) in &c.files {
+        if !(path == Path::new(&format!("{m}.rs")) || path.starts_with(m)) {
+            continue;
+        }
+        let b = text.as_bytes();
+        let mut from = 0;
+        while let Some(i) = text[from..].find("impl") {
+            let at = from + i;
+            from = at + 4;
+            if (at > 0 && is_word(b[at - 1])) || b.get(at + 4).is_some_and(|&x| is_word(x)) {
+                continue;
+            }
+            let Some(open) = text[at..].find('{').map(|j| at + j) else {
+                break;
+            };
+            if text[at..open].contains(';') {
+                continue;
+            }
+            let header = &text[at + 4..open];
+            let target = header.rsplit(" for ").next().unwrap_or(header);
+            let target = target.split('<').next().unwrap_or(target).trim();
+            let ty = target.rsplit("::").next().unwrap_or(target).trim();
+            let Some(close) = matching(&text[open..], b'{', b'}').map(|j| open + j) else {
+                break;
+            };
+            if !ty.is_empty() && !declared.iter().any(|d| d == ty) {
+                let body = &text[open..close];
+                let mut f = 0;
+                while let Some(k) = body[f..].find("pub fn ") {
+                    let s = f + k + "pub fn ".len();
+                    f = s;
+                    let name: String = body[s..]
+                        .bytes()
+                        .take_while(|&x| is_word(x))
+                        .map(char::from)
+                        .collect();
+                    if !name.is_empty() {
+                        out.push(name);
+                    }
+                }
+            }
+            from = close;
+        }
+    }
+    out
+}
+
+/// `.name(` or `::name(`, with a word boundary after the name.
+fn method_call(text: &str, name: &str) -> bool {
+    for head in [".", "::"] {
+        let pat = format!("{head}{name}");
+        let mut from = 0;
+        while let Some(i) = text[from..].find(&pat) {
+            let end = from + i + pat.len();
+            from = end;
+            let rest = text[end..].trim_start();
+            if rest.starts_with('(') || rest.starts_with("::<") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `pub` items declared in module `m`'s own file.
+fn public_items(c: &CrateSrc, m: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (path, text) in &c.files {
+        if path != Path::new(&format!("{m}.rs")) && path != Path::new(&format!("{m}/mod.rs")) {
+            continue;
+        }
+        for kw in [
+            "pub fn ",
+            "pub struct ",
+            "pub enum ",
+            "pub trait ",
+            "pub const ",
+            "pub static ",
+            "pub type ",
+            "pub mod ",
+            "pub union ",
+        ] {
+            let mut from = 0;
+            while let Some(i) = text[from..].find(kw) {
+                let at = from + i + kw.len();
+                from = at;
+                let name: String = text[at..]
+                    .bytes()
+                    .take_while(|&b| is_word(b))
+                    .map(char::from)
+                    .collect();
+                if !name.is_empty() {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- reading
+
+fn section_8_7(doc: &str) -> Result<&str, String> {
+    let mut start = None;
+    let mut pos = 0;
+    for line in doc.split_inclusive('\n') {
+        if let Some(at) = start {
+            if line.starts_with("## ") || line.starts_with("### ") {
+                return Ok(&doc[at..pos]);
+            }
+        } else if line.trim_start().starts_with("### 8.7") {
+            start = Some(pos);
+        }
+        pos += line.len();
+    }
+    match start {
+        Some(at) => Ok(&doc[at..]),
+        None => Err("ONE_MIND.md has no §8.7 heading (the wiring ledger)".into()),
+    }
+}
+
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.strip_prefix('|')?.strip_suffix('|')?;
+    Some(inner.split('|').map(str::trim).collect())
+}
+
+fn read_rows(section: &str) -> Result<Vec<Row>, String> {
+    let mut rows = Vec::new();
+    let mut in_table = false;
+    let mut saw_sep = false;
+    let mut seen = BTreeSet::new();
+    for (idx, raw) in section.lines().enumerate() {
+        let line = raw.trim();
+        let n = idx + 1;
+        if !in_table {
+            if cells(line).is_some_and(|c| c.first() == Some(&"Item")) {
+                let c = cells(line).unwrap_or_default();
+                if c != ["Item", "Kind", "State", "Owed"] {
+                    return Err(format!(
+                        "§8.7 table header must be `| Item | Kind | State | Owed |`: {line}"
+                    ));
+                }
+                in_table = true;
+            }
+            continue;
+        }
+        if !line.starts_with('|') {
+            break;
+        }
+        let c = cells(line)
+            .ok_or_else(|| format!("§8.7 row {n} cannot be read (no closing '|'): {line}"))?;
+        if c.len() != 4 {
+            return Err(format!(
+                "§8.7 row {n} cannot be read (expected 4 columns, got {}): {line}",
+                c.len()
+            ));
+        }
+        if !saw_sep {
+            if c.iter()
+                .all(|x| !x.is_empty() && x.bytes().all(|b| b == b'-'))
+            {
+                saw_sep = true;
+                continue;
+            }
+            return Err("§8.7 table has no separator row".into());
+        }
+        let item = c[0].trim_matches('`').to_string();
+        let kind = Kind::parse(c[1]).ok_or_else(|| {
+            format!(
+                "§8.7 row {n}: kind {:?} is not entry, tool, crate, module or flag",
+                c[1]
+            )
+        })?;
+        if item.is_empty() || c[2].is_empty() {
+            return Err(format!("§8.7 row {n}: item and state must not be empty"));
+        }
+        if matches!(kind, Kind::Crate | Kind::Module | Kind::Flag) && c[3].is_empty() {
+            return Err(format!(
+                "§8.7 row {n}: a {} row must say what is owed",
+                kind.word()
+            ));
+        }
+        if !seen.insert((item.clone(), kind)) {
+            return Err(format!("§8.7 lists {item} ({}) twice", kind.word()));
+        }
+        rows.push(Row { item, kind });
+    }
+    if !in_table {
+        return Err("§8.7 has no wiring table (header `| Item | Kind | State | Owed |`)".into());
+    }
+    Ok(rows)
+}
+
+/// Read every member of the workspace at `root`.
+pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
+    let manifest = root.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let members = workspace_members(&text)?;
+    let mut tomls = Vec::new();
+    for m in &members {
+        let p = root.join(m).join("Cargo.toml");
+        let t = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let name = package_name(&t).ok_or_else(|| format!("{}: no package name", p.display()))?;
+        tomls.push((root.join(m), name, t));
+    }
+    let names: BTreeSet<String> = tomls.iter().map(|(_, n, _)| n.clone()).collect();
+    let mut out = Vec::new();
+    for (dir, name, t) in tomls {
+        let deps = runtime_deps(&t, &names);
+        let src = dir.join("src");
+        let mut files = BTreeMap::new();
+        let mut modules = Vec::new();
+        let mut lib = String::new();
+        for top in ["lib.rs", "main.rs"] {
+            let p = src.join(top);
+            if !p.is_file() {
+                continue;
+            }
+            let text = clean(&read(&p)?);
+            let decls = mod_decls(&text);
+            if top == "lib.rs" {
+                modules = decls.clone();
+                lib = text.clone();
+            }
+            files.insert(PathBuf::from(top), text);
+            walk(&src, Path::new(""), &decls, &mut files)?;
+        }
+        out.push(CrateSrc {
+            name,
+            deps,
+            modules,
+            lib,
+            files,
+        });
+    }
+    Ok(out)
+}
+
+fn read(p: &Path) -> Result<String, String> {
+    fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// Add the files of `decls`, declared by a file whose children live in
+/// `src/dir`, and their children.
+fn walk(
+    src: &Path,
+    dir: &Path,
+    decls: &[String],
+    files: &mut BTreeMap<PathBuf, String>,
+) -> Result<(), String> {
+    for d in decls {
+        let flat = dir.join(format!("{d}.rs"));
+        let nested = dir.join(d).join("mod.rs");
+        let rel = if src.join(&flat).is_file() {
+            flat
+        } else if src.join(&nested).is_file() {
+            nested
+        } else {
+            continue; // `#[path]` or an inline module: not followed
+        };
+        if files.contains_key(&rel) {
+            continue;
+        }
+        let text = clean(&read(&src.join(&rel))?);
+        let kids = mod_decls(&text);
+        files.insert(rel, text);
+        walk(src, &dir.join(d), &kids, files)?;
+    }
+    Ok(())
+}
+
+fn workspace_members(toml: &str) -> Result<Vec<String>, String> {
+    let i = toml
+        .find("members")
+        .ok_or("root Cargo.toml has no workspace members")?;
+    let open = toml[i..].find('[').ok_or("members has no list")? + i;
+    let close = toml[open..].find(']').ok_or("members list is not closed")? + open;
+    Ok(toml[open + 1..close]
+        .split(',')
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .collect())
+}
+
+fn package_name(toml: &str) -> Option<String> {
+    let mut in_pkg = false;
+    for line in toml.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_pkg = l == "[package]";
+            continue;
+        }
+        if in_pkg {
+            if let Some(v) = l.strip_prefix("name") {
+                let v = v.trim_start().strip_prefix('=')?.trim();
+                return Some(v.trim_matches('"').to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Workspace crates under `[dependencies]` and `[target.*.dependencies]`.
+fn runtime_deps(toml: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut in_deps = false;
+    for line in toml.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            let h = l.trim_matches(|c| c == '[' || c == ']');
+            in_deps =
+                h == "dependencies" || (h.starts_with("target.") && h.ends_with(".dependencies"));
+            if let Some(name) = h.strip_prefix("dependencies.") {
+                if names.contains(name) {
+                    out.insert(name.to_string());
+                }
+            }
+            continue;
+        }
+        if !in_deps {
+            continue;
+        }
+        if let Some((k, _)) = l.split_once('=') {
+            let k = k.trim().trim_matches('"');
+            if names.contains(k) {
+                out.insert(k.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// `mod name;` declarations at depth 0 of a cleaned file.
+fn mod_decls(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b'm' if depth == 0
+                && text[i..].starts_with("mod ")
+                && (i == 0 || !is_word(b[i - 1])) =>
+            {
+                let rest = &text[i + 4..];
+                let name: String = rest
+                    .trim_start()
+                    .bytes()
+                    .take_while(|&c| is_word(c))
+                    .map(char::from)
+                    .collect();
+                let after = rest.trim_start()[name.len()..].trim_start();
+                if !name.is_empty() && after.starts_with(';') {
+                    out.push(name);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+// ---------------------------------------------------------------- lexing
+
+/// Blank comments and the insides of string and char literals, then blank
+/// every item under `#[cfg(test)]`. Newlines stay, so offsets stay.
+pub fn clean(src: &str) -> String {
+    strip_cfg_test(&blank(src))
+}
+
+fn blank(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = b.to_vec();
+    let mut i = 0;
+    let fill = |out: &mut Vec<u8>, from: usize, to: usize| {
+        for c in &mut out[from..to] {
+            if *c != b'\n' {
+                *c = b' ';
+            }
+        }
+    };
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            let end = src[i..].find('\n').map_or(b.len(), |j| i + j);
+            fill(&mut out, i, end);
+            i = end;
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            let mut depth = 1;
+            let mut j = i + 2;
+            while j < b.len() && depth > 0 {
+                if b[j] == b'/' && b.get(j + 1) == Some(&b'*') {
+                    depth += 1;
+                    j += 2;
+                } else if b[j] == b'*' && b.get(j + 1) == Some(&b'/') {
+                    depth -= 1;
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            fill(&mut out, i, j);
+            i = j;
+        } else if (c == b'r' || (c == b'b' && b.get(i + 1) == Some(&b'r')))
+            && (i == 0 || !is_word(b[i - 1]))
+            && raw_start(&b[i..]).is_some()
+        {
+            let (skip, hashes) = raw_start(&b[i..]).unwrap_or((0, 0));
+            let body = i + skip;
+            let close: Vec<u8> = std::iter::once(b'"')
+                .chain(std::iter::repeat_n(b'#', hashes))
+                .collect();
+            let end = find_bytes(&b[body..], &close).map_or(b.len(), |j| body + j + close.len());
+            fill(&mut out, body, end.saturating_sub(close.len()).max(body));
+            i = end;
+        } else if c == b'"' {
+            let mut j = i + 1;
+            while j < b.len() && b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            fill(&mut out, i + 1, j.min(b.len()));
+            i = j + 1;
+        } else if c == b'\'' {
+            // A char literal, or a lifetime / label.
+            if b.get(i + 1) == Some(&b'\\') {
+                let mut j = i + 2;
+                while j < b.len() && b[j] != b'\'' {
+                    j += 1;
+                }
+                fill(&mut out, i + 1, j.min(b.len()));
+                i = j + 1;
+            } else {
+                let ch_len = src[i + 1..].chars().next().map_or(0, char::len_utf8);
+                if ch_len > 0 && b.get(i + 1 + ch_len) == Some(&b'\'') {
+                    fill(&mut out, i + 1, i + 1 + ch_len);
+                    i += 2 + ch_len;
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    // Only ASCII bytes inside literals were replaced, never the bytes of a
+    // multi-byte character outside them, except inside filled spans where
+    // every byte became a space; the result is valid UTF-8.
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// `r"`, `r#"`, `br##"`: bytes before the body, and the number of `#`.
+fn raw_start(b: &[u8]) -> Option<(usize, usize)> {
+    let mut i = if b.first() == Some(&b'b') { 1 } else { 0 };
+    if b.get(i) != Some(&b'r') {
+        return None;
+    }
+    i += 1;
+    let mut hashes = 0;
+    while b.get(i) == Some(&b'#') {
+        hashes += 1;
+        i += 1;
+    }
+    (b.get(i) == Some(&b'"')).then_some((i + 1, hashes))
+}
+
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn strip_cfg_test(text: &str) -> String {
+    let mut out = text.as_bytes().to_vec();
+    let b = text.as_bytes();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("#[cfg(test)]") {
+        let at = from + i;
+        let mut j = at + "#[cfg(test)]".len();
+        // Further attributes.
+        loop {
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if b.get(j) == Some(&b'#') && b.get(j + 1) == Some(&b'[') {
+                match matching(&text[j + 1..], b'[', b']') {
+                    Some(k) => j = j + 1 + k + 1,
+                    None => break,
+                }
+            } else {
+                break;
+            }
+        }
+        // The item: up to `;` at depth 0 or a balanced `{ .. }`.
+        let mut k = j;
+        let mut end = b.len();
+        while k < b.len() {
+            if b[k] == b';' {
+                end = k + 1;
+                break;
+            }
+            if b[k] == b'{' {
+                end = matching(&text[k..], b'{', b'}').map_or(b.len(), |m| k + m + 1);
+                break;
+            }
+            k += 1;
+        }
+        for c in &mut out[at..end] {
+            if *c != b'\n' {
+                *c = b' ';
+            }
+        }
+        from = end.max(at + 1);
+    }
+    String::from_utf8(out).unwrap_or_default()
+}

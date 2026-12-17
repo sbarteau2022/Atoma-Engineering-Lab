@@ -1302,6 +1302,7 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 | G-DOC-3 | Every row in §9 has an evidence folder, a commit id and a reproduce command that exists | T-M1 |
 | G-CLAIM | Every sentence in §9.1's claims table names a row of §9 that exists, whose label begins MEASURED, with the machine tier §9 records | T-M1 |
 | G-HOLE | The set of `OmError::Hole` ids in code equals the set in §8.6 | T-M1 |
+| G-WIRE | Every workspace crate is reached through `[dependencies]` from a §8.7 `entry` crate, and every top-level module has a caller outside tests on its path, or §8.7 lists it with what is owed; no §8.7 row is stale (`om-freeze check wiring`) | T-M1 |
 | G-BND-1 | No crate inside the boundary depends on `serde_json` or any Python binding; no `.py` file under `crates/` or `native/`; no `String`-typed id or op in `om-ir` | T-M1 |
 | G-BND-2 | ts-rs output is regenerated and identical to the committed `bindings/` | T-M1 |
 | G-SYN | No feature, module or test named or tagged synthetic, mock, stub or scaffold in a shipped path; reference oracles are registered by name | T-M1 |
@@ -3005,6 +3006,34 @@ Every unbuilt capability that code can reach has a row here and a variant in `om
 | H-KERNEL-PIN-01 | §3.4 | A recurrent kernel of MLX that no parity row judged. MLX chooses the kernel of `gated_delta_update` at its first call in the process by an undocumented rule, and the kernels differ in bits. At start the engine runs two fixed inputs through the checkpoint's first recurrent layer and `om-server --engine mlx` compares the hash of every output bit with the value pinned beside the checkpoint in `om_server::mlx::PROVEN`, taken on MLX 0.32.5 and the M1; any other answer is refused | A PR-MLX-3 run on the other kernel, MLX version or GPU, and its pin |
 
 ---
+
+### 8.7 Wiring ledger
+
+Owner's standing order (2026-12-17): every implementation pushed to main is checked as wired in, reachable from the served path, not only merged. G-WIRE (`om-freeze check wiring`, §5.1) reads this table. A workspace crate is wired when a crate of kind `entry` reaches it through `[dependencies]`; a top-level module of a crate is wired when code that is not a test, on the same path, calls it. Anything else has a row here saying what it is and what is owed, and a row whose item became connected fails the gate until it is removed. Kind `tool` is a program that is not the served path; its own modules are checked against its own crates. Kind `flag` is a switch on the served path that is off by default; G-WIRE does not check those rows, the certifier does. The C++ and Metal under `native/` are not scanned.
+
+| Item | Kind | State | Owed |
+|---|---|---|---|
+| om-server | entry | The served binary: `om-server serve` and `om-server d2 verify` | |
+| om-freeze | tool | The gate checker CI runs | |
+| om-bench | tool | The PR-MEM-3 hyperbolicity estimator, run by hand | |
+| om-harness | crate | Agent loop engine over typed plans, receipts and replay (P5-04, P5-05). Used by the other harness crates; no program runs it | A harness command that drives `om-server`'s chat route end to end (Mac finding 2026-12-17; A-2, A-3) |
+| om-harness-mcp | crate | MCP stdio tool executor for the harness | The harness command above |
+| om-harness-model | crate | The harness's model port to `om-server` over HTTP; only the `record` example runs it | The harness command above; it asks temperature 0.2 where the server serves only 0, and the server does not report its context size to it |
+| om-frontier | crate | Skills pinned by digest and the frontier loop (PH-3); nothing calls it | The frontier loop under the harness command |
+| om-ir::harness_loop | module | Typed records of the agent loop; read only by the harness crates | Wired with the harness command |
+| om-ir::trace | module | One step of an agent trace (P7-02); harness side only | Wired with the harness command |
+| om-engine-sys::torus_kernel | module | T-K1 toroidal Metal kernel, behind the non-default `torus-kernel` feature; no server caller | T-S1 step program puts it on the served step (batch T) |
+| om-intel::calibration | module | SV-8 cost table; nothing on the served path writes or reads it | SV-8: measured kernel times written at start and read by the in-motion controller |
+| om-core::metric | module | Bytes read per output token, from receipts (P2-37); tests only | Report it in the run record |
+| om-core::reference | module | Adapter recording receipts from `native/rt`'s CPU reference executor (P2-37); tests only. `om-server --engine reference` uses its own path | Route the server's reference engine through it, or retire it with a §11 entry |
+| om-sched::replay | module | Scheduler replay from its input log; tests only | A replay command over a run folder |
+| om-torus::mind_read | module | T-6 mind-read operator (PR-DECOUPLE-1); tests only | T-6 on the served path |
+| om-torus::recall | module | T-B recall read over stored keys; tests only | PR-RECALL-1: recall beside the standard model on the served path |
+| om-regulator::epistemic | module | J-10b expected information a draft gains; tests only | U-1 drafting on the served path |
+| om-regulator::hold | module | J-9 hold state machine of the MTP and speculative loop; tests only | U-1 MTP and speculative loop on the served path |
+| om-regulator::selection | module | SV-8 in-motion selection controller; tests only | SV-8 on the served step, reading `om-intel::calibration` |
+| om-server --prefix dag | flag | Typed DAG reuse, off by default. G-DAG-1 PASS at 8 and 4 bit, stride 1, one live sequence (R-037). At 4 bit, dag against off gave different greedy replies on 2 of 4 identical requests (Mac, 2026-12-17; prompts of 543 and 716 ids; 8 bit 0 of 4); cause inferred as different prefill chunk cuts (11 against 9), no equal-cut control yet. With `--checkpoint-stride 1` at the default `--context 8192` it refuses to start on the 8 GB M1 (fits one sequence, needs two) | Equal prefill cuts with dag on and off, then the same retest; N4 |
+| om-server --regulator | flag | The regulator runs in shadow by default; `acting` is refused at start | T-A: the regulator acting on lossless choices |
 
 ## 9. Results ledger
 
