@@ -90,9 +90,21 @@ fn reuse_ends_after(f: &Fixture, last: SpanKind, shared_len: u32) {
         "{kind}: the reply with reuse differs from the reply alone (hit={hit}, recurrent={})",
         f.recurrent
     );
-    // As gate G-DAG-1 judges on the M1: every block the fresh cache holds
-    // for the request is byte-equal to the page the served cache holds under
-    // the same hash (for the reused blocks, the first request's page).
+    same_pages(
+        &mut alone,
+        &mut served,
+        second.iter().map(|p| p.1.len()).sum(),
+        6,
+        kind,
+    );
+}
+
+/// As gate G-DAG-1 judges on the M1: every block the fresh cache holds for
+/// the request is byte-equal to the page the served cache holds under the
+/// same hash (for the reused blocks, the first request's page). `len` ids of
+/// prompt and `new` generated: all but the last id are in the cache, in full
+/// pages of 4.
+fn same_pages(alone: &mut Driver, served: &mut Driver, len: usize, new: usize, label: &str) {
     let pages = |d: &Driver| -> BTreeMap<[u8; 32], PageId> {
         d.core()
             .cached_blocks()
@@ -108,20 +120,18 @@ fn reuse_ends_after(f: &Fixture, last: SpanKind, shared_len: u32) {
             })
             .collect()
     };
-    let (mine, theirs) = (pages(&alone), pages(&served));
-    let len = second.iter().map(|p| p.1.len()).sum::<usize>();
-    // Prompt and decoded ids but the last, in full pages of 4.
+    let (mine, theirs) = (pages(alone), pages(served));
     assert_eq!(
         mine.len(),
-        (len + 6 - 1) / 4,
-        "{kind}: blocks the fresh cache holds"
+        (len + new - 1) / 4,
+        "{label}: blocks the fresh cache holds"
     );
     for (hash, page) in &mine {
         let other = theirs.get(hash).expect("the served cache holds the block");
         assert_eq!(
             alone.engine_mut().read_page(*page).unwrap(),
             served.engine_mut().read_page(*other).unwrap(),
-            "{kind}: a page differs"
+            "{label}: a page differs"
         );
     }
 }
@@ -174,11 +184,11 @@ fn the_same_ids_under_another_kind_are_not_reused() {
     }
 }
 
-/// An untyped submit under the DAG is one `Span` span over the whole prompt,
-/// and a span is reused whole or not at all: the same prompt again is
-/// reused (up to the last page edge before its last id), a prompt that only
-/// starts with it is not. The page index would reuse the shared start; the
-/// text routes give typed spans, so this is the token route's cost.
+/// An untyped submit under the DAG is one `Span` span over the whole prompt.
+/// The same prompt again is reused up to the last page edge before its last
+/// id; a prompt that only starts with it reuses its longest shared start to
+/// the last chunk edge inside it (owner 2026-12-17: a span reused whole or
+/// not at all made the token route reuse only an identical prompt).
 #[test]
 fn an_untyped_submit_under_the_dag_is_one_span() {
     for recurrent in [false, true] {
@@ -192,12 +202,68 @@ fn an_untyped_submit_under_the_dag_is_one_span() {
         served.submit(request(2, ids.clone(), 4)).unwrap();
         let (again, hit) = finish(&mut served, 2);
         assert_eq!(hit, 16, "recurrent={recurrent}");
-        served.submit(request(3, longer.clone(), 4)).unwrap();
-        let (_, hit) = finish(&mut served, 3);
-        assert_eq!(hit, 0, "recurrent={recurrent}");
         let mut alone = open_index(&f, PrefixIndex::Dag);
         alone.submit(request(2, ids, 4)).unwrap();
         assert_eq!(again, finish(&mut alone, 2).0);
+        // 20 ids shared: reused to the last chunk edge inside them, 16 for
+        // the dense model's chunk of 8, 20 for the recurrent model's chunk of
+        // one page.
+        served.submit(request(3, longer.clone(), 4)).unwrap();
+        let (tokens, hit) = finish(&mut served, 3);
+        assert_eq!(
+            hit,
+            if recurrent { 20 } else { 16 },
+            "recurrent={recurrent}"
+        );
+        let mut alone = open_index(&f, PrefixIndex::Dag);
+        alone.submit(request(3, longer.clone(), 4)).unwrap();
+        assert_eq!(tokens, finish(&mut alone, 3).0, "recurrent={recurrent}");
+        same_pages(&mut alone, &mut served, longer.len(), 4, "untyped");
+    }
+}
+
+/// Packet DAG-2b (owner 2026-12-17): a document that differs from a stored
+/// one at a single id reuses the stored state up to the last chunk edge at or
+/// before that id, not nothing. The reply equals the reply alone and every
+/// page is byte-equal, dense and recurrent, for a change early, in the
+/// middle, and at the last id of the document.
+#[test]
+fn a_changed_document_reuses_its_longest_shared_start() {
+    for recurrent in [false, true] {
+        let f = Fixture::new(recurrent);
+        let doc = prompt(31, 30);
+        // System 0..8, document 8..38, user turn after it.
+        // The chunk is 8 ids for the dense model and one page (4) for the
+        // recurrent one; reuse ends at the last chunk edge at or before `at`.
+        let chunk = if recurrent { 4 } else { 8 };
+        for at in [9usize, 21, 37] {
+            let want = (at / chunk * chunk) as u32;
+            let mut other = doc.clone();
+            other[at - 8] ^= 1;
+            let first = typed(&[
+                (SpanKind::System, prompt(3, 8)),
+                (SpanKind::Document, doc.clone()),
+                (SpanKind::UserTurn, prompt(11, 5)),
+            ]);
+            let second = typed(&[
+                (SpanKind::System, prompt(3, 8)),
+                (SpanKind::Document, other),
+                (SpanKind::UserTurn, prompt(17, 6)),
+            ]);
+            let label = format!("changed at {at}, recurrent={recurrent}");
+            let len = second.0.len();
+            let mut served = open_index(&f, PrefixIndex::Dag);
+            submit(&mut served, 1, first, 4);
+            finish(&mut served, 1);
+            submit(&mut served, 2, second.clone(), 4);
+            let (with_reuse, hit) = finish(&mut served, 2);
+            let mut alone = open_index(&f, PrefixIndex::Dag);
+            submit(&mut alone, 2, second, 4);
+            let (fresh, _) = finish(&mut alone, 2);
+            assert_eq!(hit, want, "{label}");
+            assert_eq!(with_reuse, fresh, "{label}");
+            same_pages(&mut alone, &mut served, len, 4, &label);
+        }
     }
 }
 

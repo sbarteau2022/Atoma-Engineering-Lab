@@ -447,6 +447,51 @@ impl Dag {
         Ok(hit)
     }
 
+    /// The longest shared start of a span that is not a node (packet DAG-2b,
+    /// owner 2026-12-17: a block reused whole or not at all loses a whole
+    /// document to one changed word). Among the prefill-written nodes that
+    /// follow `parent` with `span`'s kind, start and `salt`, the one whose ids
+    /// share the longest start with `ids[span.start..span.end]`; ties go to
+    /// the smaller identity. Returns that node and the end of the shared ids,
+    /// or `None` when no node shares an id. Unlike [`Dag::lookup`] this reads
+    /// ids: a span that differs has no identity to probe. It scans the
+    /// records, which the page pool bounds (the ceiling of [`Dag::evict`]).
+    pub fn shared_start(
+        &self,
+        parent: Option<SpanId>,
+        span: &Span,
+        ids: &[TokenId],
+        salt: &[u8],
+    ) -> Result<Option<(SpanId, u32)>, OmError> {
+        let (s, e) = (span.start as usize, span.end as usize);
+        if s > e || e > ids.len() {
+            return Err(refused(
+                "a span to match lies outside its prompt",
+                format!("start={s}, end={e}, ids={}", ids.len()),
+            ));
+        }
+        let ours = &ids[s..e];
+        let mut best: Option<(SpanId, u32)> = None;
+        for (id, r) in &self.records {
+            let Some(n) = self.nodes.get(id) else {
+                continue;
+            };
+            if r.parent != parent
+                || r.kind != span.kind
+                || r.start != span.start
+                || r.salt != salt
+                || n.writer != Writer::Prefill
+            {
+                continue;
+            }
+            let shared = r.ids.iter().zip(ours).take_while(|(a, b)| a == b).count() as u32;
+            if shared > 0 && best.is_none_or(|(_, b)| shared > b) {
+                best = Some((*id, shared));
+            }
+        }
+        Ok(best.map(|(id, shared)| (id, span.start + shared)))
+    }
+
     /// Marks the first `count` spans of `path` as reused by a request. They
     /// must be reusable now.
     pub fn record_reuse(&mut self, path: &[PathSpan], count: usize) -> Result<(), OmError> {

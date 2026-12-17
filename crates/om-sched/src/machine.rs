@@ -1046,7 +1046,8 @@ impl SchedulerCore {
             let hit = t
                 .lookup(
                     req.id,
-                    req.prompt.len() as u32,
+                    &req.prompt,
+                    &req.cache_salt,
                     |h, p| self.hash_page.get(h) == Some(p),
                     |h| !recurrent || self.snap_cache.contains_key(h),
                 )
