@@ -363,7 +363,7 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 2 || args.len() % 2 != 0 {
+    if args.len() < 2 || !args.len().is_multiple_of(2) {
         stop("usage: iex-pack <checkpoint dir> <out dir> [--only <tensor name>]...");
     }
     let (dir, out) = (PathBuf::from(&args[0]), PathBuf::from(&args[1]));
