@@ -444,8 +444,6 @@ const char* kVec2p1 = R"METAL(
   }
 )METAL";
 
-// sdpa_vector_2pass_2. One group per query row. The reduction is 32 simdgroups of 32
-// lanes; it is launched only when the pipeline reports room for all of them.
 // PR-PAGED-3 arm R2 (extents): the first pass of the two-pass kernel with the block table
 // replaced by runs of physically adjacent pages. runs = [first token, length, first page] per
 // run, covering [0, ctx) in order. Each thread's key index only grows, so it keeps a run cursor:
@@ -621,6 +619,8 @@ const char* kVec2p1Runs = R"METAL(
   }
 )METAL";
 
+// sdpa_vector_2pass_2. One group per query row. The reduction is 32 simdgroups of 32
+// lanes; it is launched only when the pipeline reports room for all of them.
 const char* kVec2p2 = R"METAL(
   constexpr int BN = 32;
   constexpr int BD = 32;
