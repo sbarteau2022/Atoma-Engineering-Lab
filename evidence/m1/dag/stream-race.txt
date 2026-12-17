@@ -1,0 +1,10 @@
+Plain MLX 0.32.5 on the M1, 2026-12-17: stream-race.cpp, a second set of runs
+race 0 4: no error: 6544 evals, 0 streams made
+race 0 4: no error: 6394 evals, 0 streams made
+race 0 4: no error: 6885 evals, 0 streams made
+race 400 4: raised after 1947 evals, 397 streams made: There is no Stream(gpu, 0) in current thread.
+race 400 4: raised after 1963 evals, 397 streams made: There is no Stream(gpu, 0) in current thread.
+race 400 4: raised after 581 evals, 97 streams made: There is no Stream(gpu, 0) in current thread.
+race 400 4: no error: 6352 evals, 400 streams made
+race 400 4: no error: 7129 evals, 400 streams made
+race 400 4: no error: 6491 evals, 400 streams made
