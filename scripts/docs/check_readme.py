@@ -38,5 +38,8 @@ for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", readme):
 for rev in set(re.findall(r"\b([a-z0-9-]+-R15)\b", readme)):
     if not (root / "evidence/review" / f"{rev}.txt").exists():
         bad.append(f"review file missing: evidence/review/{rev}.txt")
+import subprocess
+if subprocess.run([sys.executable, str(root / "scripts/docs/gen_index.py"), "--check"]).returncode:
+    bad.append("ONE_MIND.md contents index is stale: run scripts/docs/gen_index.py")
 print("README OK" if not bad else "\n".join("STALE: " + b for b in bad))
 sys.exit(1 if bad else 0)
