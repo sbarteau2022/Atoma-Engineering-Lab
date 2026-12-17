@@ -2449,7 +2449,7 @@ Status: written 2026-12-15 before any trace of the A-3 corpus is read for this p
 **Labels.** MEASURED on the traces of the A-3 corpus and the machine named in the receipt, at a commit that contains the frozen block; reader in Rust; every outcome published, the kill line included.
 <!-- PREREG:PR-DB-1:END -->
 
-### PR-PAGED-3 — Does a decode read with cheaper page addressing match MLX's own attention on the M1, and at what page size does paging stop costing? (text only, not frozen; written by packet J-2, page-size sweep added 2026-12-17)
+### PR-PAGED-3 — Does a decode read with cheaper page addressing match MLX's own attention on the M1, and at what page size does paging stop costing? (frozen 2026-12-17; written by packet J-2, page-size sweep added 2026-12-17)
 
 <!-- PREREG:PR-PAGED-3:BEGIN -->
 
