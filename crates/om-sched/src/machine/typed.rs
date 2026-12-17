@@ -159,7 +159,8 @@ impl TypedIndex {
     pub(super) fn lookup(
         &self,
         id: u64,
-        total: u32,
+        prompt: &[TokenId],
+        salt: &[u8],
         cached: impl Fn(&BlockHash, &PageRef) -> bool,
         checkpoint: impl Fn(&BlockHash) -> bool,
     ) -> Result<TypedHit, OmError> {
@@ -167,23 +168,54 @@ impl TypedIndex {
         let Some(r) = self.reqs.get(&id) else {
             return Ok(none);
         };
+        let total = prompt.len() as u32;
         let hit = self.dag.lookup(&r.path)?;
+        let pt = self.page_tokens;
         // The blocks that end inside the reusable spans, contiguous from 0.
         let mut blocks: Vec<BlockHash> = Vec::new();
+        let mut whole = true;
         'walk: for p in &r.path[..hit.reusable] {
             if let Some(list) = self.node_blocks.get(&p.id) {
                 for (&b, (h, page)) in list {
                     if b as usize != blocks.len() || !cached(h, page) {
+                        whole = false;
                         break 'walk;
                     }
                     blocks.push(*h);
                 }
             }
         }
-        let pt = self.page_tokens;
-        let limit = hit.reusable_ids.min(total.saturating_sub(1));
+        let mut reusable_ids = hit.reusable_ids;
+        // Packet DAG-2b (owner 2026-12-17): past the last whole span, the
+        // longest start the next span shares with a stored sibling. Its
+        // blocks that end inside the shared ids are reused; the chunk plans
+        // of both prompts cut there at the same chunk edges, since neither
+        // span ends before the shared ids do.
+        if whole && hit.reusable < r.spans.len() {
+            let parent = hit.reusable.checked_sub(1).map(|i| r.path[i].id);
+            let span = &r.spans[hit.reusable];
+            if let Some((node, end)) = self.dag.shared_start(parent, span, prompt, salt)? {
+                if let Some(list) = self.node_blocks.get(&node) {
+                    for (&b, (h, page)) in list {
+                        if (b + 1) * pt > end || b as usize != blocks.len() || !cached(h, page) {
+                            break;
+                        }
+                        blocks.push(*h);
+                    }
+                }
+                reusable_ids = end;
+            }
+        }
+        let limit = reusable_ids.min(total.saturating_sub(1));
         for &c in r.cuts.iter().rev() {
             if c > limit || c == 0 || !c.is_multiple_of(pt) {
+                continue;
+            }
+            // Inside the partly shared span a cut must be a chunk edge: there
+            // the stored prompt's plan cuts only at chunk edges, and a span
+            // end of this prompt alone would be a chunk the stored prefill
+            // never ran.
+            if c > hit.reusable_ids && !c.is_multiple_of(self.chunk) {
                 continue;
             }
             let n = (c / pt) as usize;
@@ -200,7 +232,16 @@ impl TypedIndex {
         let Some(r) = self.reqs.get(&id) else {
             return Ok(());
         };
-        let count = r.path.iter().take_while(|p| p.end <= ids).count();
+        // A shared start can end at this prompt's span end (its span is a
+        // start of a longer stored one); that span is no node yet, so only
+        // the spans the DAG holds are counted.
+        let reusable = self.dag.lookup(&r.path)?.reusable;
+        let count = r
+            .path
+            .iter()
+            .take_while(|p| p.end <= ids)
+            .count()
+            .min(reusable);
         if count > 0 {
             self.dag.record_reuse(&r.path, count)?;
         }
@@ -329,8 +370,8 @@ mod tests {
         out
     }
 
-    fn hit(t: &TypedIndex, id: u64, total: u32) -> usize {
-        t.lookup(id, total, |_, _| true, |_| true)
+    fn hit(t: &TypedIndex, id: u64, prompt: &[TokenId]) -> usize {
+        t.lookup(id, prompt, b"s", |_, _| true, |_| true)
             .unwrap()
             .hashes
             .len()
@@ -346,11 +387,11 @@ mod tests {
         t.progress(1, 12, &a, b"s").unwrap();
         let (b, b_spans) = prompt(1, true);
         t.add(2, b_spans, &b, b"s").unwrap();
-        assert_eq!(hit(&t, 2, 13), 3);
+        assert_eq!(hit(&t, 2, &b), 3);
         for list in t.blocks_mut().values_mut() {
             list.remove(&1);
         }
-        assert_eq!(hit(&t, 2, 13), 1, "block 1 is missing: only block 0");
+        assert_eq!(hit(&t, 2, &b), 1, "block 1 is missing: only block 0");
     }
 
     #[test]
@@ -369,12 +410,12 @@ mod tests {
         t.add(3, c_spans, &c, b"s").unwrap();
         note(&mut t, 3, &c, 3);
         t.progress(3, 12, &c, b"s").unwrap();
-        assert_eq!(hit(&t, 2, 12), 0, "the nodes are gone");
+        assert_eq!(hit(&t, 2, &a), 0, "the nodes are gone");
         // Request 2 passes its spans: they are inserted again.
         t.progress(2, 12, &a, b"s").unwrap();
         let (d, d_spans) = prompt(1, true);
         t.add(4, d_spans, &d, b"s").unwrap();
-        assert_eq!(hit(&t, 4, 13), 3, "request 1's cached pages are found");
+        assert_eq!(hit(&t, 4, &d), 3, "request 1's cached pages are found");
     }
 
     #[test]
@@ -395,11 +436,82 @@ mod tests {
         assert!(t.note_block(2, 0, hs[0], other, true).is_err());
         let (d, d_spans) = prompt(1, true);
         t.add(3, d_spans, &d, b"s").unwrap();
-        assert_eq!(hit(&t, 3, 13), 3);
+        assert_eq!(hit(&t, 3, &d), 3);
         // Block 1's page leaves the cache: reuse stops before it, and stays
         // stopped even if the hash is later cached again by another writer.
         t.forget(&hs[1]);
-        assert_eq!(hit(&t, 3, 13), 1);
+        assert_eq!(hit(&t, 3, &d), 1);
         assert_eq!(t.sizes().1, 2);
+    }
+
+    #[test]
+    fn a_span_that_differs_reuses_the_blocks_of_its_longest_shared_start() {
+        // Packet DAG-2b (owner 2026-12-17). Request 1: system 0..4 and a
+        // document 4..12, its three blocks listed. Request 2's document
+        // differs from id `at` on: the blocks that end at or before `at` are
+        // reused, at a cut of its own plan (chunk 4 = page).
+        for (at, want) in [(4u32, 1usize), (5, 1), (8, 2), (11, 2)] {
+            let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+            let (a, a_spans) = prompt(1, false);
+            t.add(1, a_spans, &a, b"s").unwrap();
+            note(&mut t, 1, &a, 3);
+            t.progress(1, 12, &a, b"s").unwrap();
+            let (mut b, b_spans) = prompt(1, true);
+            b[at as usize] = 500;
+            t.add(2, b_spans, &b, b"s").unwrap();
+            assert_eq!(hit(&t, 2, &b), want, "document differs at {at}");
+        }
+    }
+
+    #[test]
+    fn a_shared_start_under_another_kind_salt_or_parent_is_not_reused() {
+        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let (a, a_spans) = prompt(1, false);
+        t.add(1, a_spans, &a, b"s").unwrap();
+        note(&mut t, 1, &a, 3);
+        t.progress(1, 12, &a, b"s").unwrap();
+        // The document differs at 10, so blocks 0 and 1 would be reused.
+        let (mut b, mut b_spans) = prompt(1, true);
+        b[10] = 500;
+        // Another kind for the second span: only the system span's block.
+        b_spans[1].kind = SpanKind::ToolResult;
+        t.add(2, b_spans.clone(), &b, b"s").unwrap();
+        assert_eq!(hit(&t, 2, &b), 1, "another kind");
+        // Another first span (parent): nothing, since the first span is no
+        // node and no first-span node shares its start (it differs at 0).
+        let (mut c, c_spans) = prompt(1, true);
+        c[0] = 400;
+        c[10] = 500;
+        t.add(3, c_spans, &c, b"s").unwrap();
+        assert_eq!(hit(&t, 3, &c), 0, "another parent");
+        // Another salt: the lookup is asked under it and finds nothing.
+        let (mut d, d_spans) = prompt(1, true);
+        d[10] = 500;
+        t.add(4, d_spans, &d, b"x").unwrap();
+        let h = t.lookup(4, &d, b"x", |_, _| true, |_| true).unwrap();
+        assert!(h.hashes.is_empty(), "another salt");
+    }
+
+    #[test]
+    fn inside_a_partly_shared_span_reuse_stops_at_a_chunk_edge() {
+        // Chunk 8, page 4. Request 1: system 0..4, document 4..16, cut at 4,
+        // 8 and 16. Request 2's document is its first eight ids, 4..12, then
+        // a user turn: its own plan cuts at 12, the stored prefill did not,
+        // so the reuse stops at 8.
+        let mut t = TypedIndex::new(8, 4, 1 << 20).unwrap();
+        let a: Vec<TokenId> = (1..17).collect();
+        let a_spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 16)];
+        t.add(1, a_spans, &a, b"s").unwrap();
+        note(&mut t, 1, &a, 4);
+        t.progress(1, 16, &a, b"s").unwrap();
+        let mut b: Vec<TokenId> = (1..13).collect();
+        b.push(99);
+        let b_spans = vec![
+            sp(SpanKind::System, 0, 4),
+            sp(SpanKind::Document, 4, 12),
+            sp(SpanKind::UserTurn, 12, 13),
+        ];
+        t.add(2, b_spans, &b, b"s").unwrap();
+        assert_eq!(hit(&t, 2, &b), 2);
     }
 }

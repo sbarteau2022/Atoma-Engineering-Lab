@@ -138,19 +138,26 @@ impl TextEdge {
         max_prompt_tokens: usize,
         max_new_tokens: u32,
     ) -> Result<Prepared, OmError> {
-        let (ids, max_tokens, stream, model, tools) = match route {
+        let (ids, spans, max_tokens, stream, model, tools) = match route {
             TextRoute::Completions => {
                 let b: CompletionBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let run = self.program.render_plain(b.prompt.as_bytes(), b"")?;
-                (run.ids, b.max_tokens, b.stream, b.model, Vec::new())
+                (
+                    run.ids,
+                    run.spans,
+                    b.max_tokens,
+                    b.stream,
+                    b.model,
+                    Vec::new(),
+                )
             }
             TextRoute::ChatCompletions => {
                 let b: ChatBody = parse(body)?;
                 self.check_options(b.model.as_deref(), b.temperature, b.top_p, b.n)?;
                 let (request, tools) = b.to_request()?;
                 let run = self.program.render_chat(&self.template, &request, b"")?;
-                (run.ids, b.max_tokens, b.stream, b.model, tools)
+                (run.ids, run.spans, b.max_tokens, b.stream, b.model, tools)
             }
         };
         if stream && !tools.is_empty() {
@@ -179,6 +186,7 @@ impl TextEdge {
                 prompt_tokens: ids,
                 max_new_tokens: max_tokens,
                 stop_tokens: self.stop_tokens.clone(),
+                spans: Some(spans),
             },
             stream,
             model,

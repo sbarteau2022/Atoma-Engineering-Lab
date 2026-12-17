@@ -1,0 +1,19 @@
+== planted: a stream made with every engine, longer, run 1
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 1 test
+Context leak detected, CoreAnalytics returned false
+
+thread '<unnamed>' (5905781) panicked at crates/om-server/tests/engines.rs:163:21:
+reply 26 ended with engine status 7: ticket 349 plan 349 seq[0] seq_id=27: mlx executor: MLX raised while running a sequence (seq_id=27, sequences_in_pass=1, mlx=There is no Stream(gpu, 17) in current thread.)
+the working engine failed after 81 engines made
+test an_engine_made_while_another_steps_ends_no_reply ... FAILED
+
+failures:
+
+failures:
+    an_engine_made_while_another_steps_ends_no_reply
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 13.76s
+
+error: test failed, to rerun pass `-p om-server --test engines`

@@ -37,12 +37,21 @@ C6 a tool result as the first message let through                 caught (tool_p
 C7 a function name of two lines read                              SURVIVED -> test added, caught
 C8 the same for a parameter name                                  SURVIVED -> test added, caught
 C9 an object parameter takes any JSON                             SURVIVED -> "obj" added to the test tool, caught
+C10 a tool call cut typed AssistantTurn instead of ToolCall      SURVIVED (ids unchanged) -> W1 test, caught
 The Mac's seven planted faults (evidence/m1/harness/planted-faults.txt) are all caught and do not overlap these.
 
 FINDING (fixed by the certifier on this branch)
 F1 The reading of a call's values by declared type, and the one-line rule for names, had no test (C5, C7-C9). Added to
    tools::tests: a decimal for an integer, "1" for a boolean, "{}" for an array and "[1]" for an object each stay text;
    a function or parameter name of two lines is refused with the place.
+
+WIRING (owner 2026-12-17: every implementation wired in when it reaches main)
+W1 This branch was cut before DAG-2b reached main. Merging main (certifier) joined them in om-server/src/text.rs: the
+   chat route now hands the template's spans, tool pieces included, to the typed submit that --prefix dag uses. The
+   reference engine's small template has no tool layout, so a served test of tools under the DAG needs the real
+   tokenizer; added instead to tests/tool_parity.rs: every rendered case's spans tile its ids, the tool list is the
+   first span, and ToolSchema, ToolCall and ToolResult spans are present exactly when the case has them (C10 caught).
+   Served reuse of an agent's tool list on the real model is owed on the M1 (A-3 recordings with --prefix dag).
 
 NOTES (no change needed now)
 N1 With tools, the system message's text sits inside the ToolSchema span, because spans are cut only at added tokens

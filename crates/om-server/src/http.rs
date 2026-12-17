@@ -273,6 +273,7 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     if let Some(n) = r.max_positions {
         engine["max_positions"] = n.into();
     }
+    engine["prefix"] = r.prefix.into();
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -500,6 +501,7 @@ async fn generate(state: &State, req: Request<Incoming>) -> Response<Body> {
         prompt_tokens: body.prompt_tokens,
         max_new_tokens: body.max_new_tokens,
         stop_tokens: body.stop_tokens,
+        spans: None,
     };
     run(state, request, stream, None).await
 }
@@ -761,10 +763,12 @@ mod tests {
             max_waiting: 3,
             token_budget: 5,
             max_positions: None,
+            prefix: "dag",
             ingress: 4,
             faults,
         };
         let j = backend_json(&info);
+        assert_eq!(j["prefix"], "dag");
         assert_eq!(j["cancel_refusals"], 1);
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);

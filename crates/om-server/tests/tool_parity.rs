@@ -9,6 +9,7 @@
 //!
 //! Provenance: written in this repository (packet A-1, 2026-12-17).
 
+use om_ir::text::SpanKind;
 use om_server::text::{TextEdge, TextRoute};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -58,7 +59,52 @@ fn every_case_gives_the_references_ids_or_is_refused_as_stated() {
         if c["expect"] == "render" {
             let want: Vec<u32> = serde_json::from_value(r["ids"].clone()).unwrap();
             match got {
-                Ok(p) if p.request.prompt_tokens == want => rendered += 1,
+                Ok(p) if p.request.prompt_tokens == want => {
+                    // The spans go to the scheduler as a typed submit under
+                    // `--prefix dag` (DAG-2b): they tile the ids, and the tool
+                    // pieces carry their own kinds (certifier, 2026-12-17).
+                    let spans = p
+                        .request
+                        .spans
+                        .as_ref()
+                        .expect("the chat route gives spans");
+                    om_ir::text::check_tiling(spans, want.len()).unwrap();
+                    let kinds: Vec<SpanKind> = spans.iter().map(|s| s.kind).collect();
+                    let has_calls = c["messages"].as_array().unwrap().iter().any(|m| {
+                        m.get("tool_calls")
+                            .and_then(Value::as_array)
+                            .is_some_and(|v| !v.is_empty())
+                    });
+                    let has_results = c["messages"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["role"] == "tool");
+                    let wants = [
+                        (
+                            c.get("tools")
+                                .is_some_and(|t| t.as_array().is_some_and(|v| !v.is_empty())),
+                            SpanKind::ToolSchema,
+                        ),
+                        (has_calls, SpanKind::ToolCall),
+                        (has_results, SpanKind::ToolResult),
+                    ];
+                    for (present, kind) in wants {
+                        assert_eq!(
+                            kinds.contains(&kind),
+                            present,
+                            "{name}: {kind:?} in {kinds:?}"
+                        );
+                    }
+                    if wants[0].0 {
+                        assert_eq!(
+                            kinds[0],
+                            SpanKind::ToolSchema,
+                            "{name}: the tool list comes first"
+                        );
+                    }
+                    rendered += 1
+                }
                 Ok(p) => {
                     let ids = &p.request.prompt_tokens;
                     let at = ids.iter().zip(&want).take_while(|(a, b)| a == b).count();

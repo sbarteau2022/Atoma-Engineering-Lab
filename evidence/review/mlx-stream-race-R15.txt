@@ -1,0 +1,62 @@
+R15 REVIEW: MLX stream race fix (PR 84, submit/mlx-stream-race at 24db80a, base submit/om-dag-2b)
+Provenance: written by the certifier in this repository, 2026-12-17. Consumer: the merge of PR 84 into
+submit/om-dag-2b, and through it PR 80 (DAG-2b). Closes finding F1 of evidence/review/om-dag-2b-R15.txt and the
+test owed there for B3.
+
+Author: the Mac (M1) session. Reviewer: certifier (cloud). The C++ and tests/engines.rs need the mlx feature and
+OM_MLX_ROOT, which the cloud cannot build; those parts are reviewed by reading and by the Mac's planted-fault record
+(evidence/m1/stream-race/planted-faults.txt). The source check is run and mutated here.
+
+WHAT CHANGED
+- native/rt/rt_mlx_model_executor.cpp: StreamLease. One process pool (never destroyed) holds 16 streams from
+  mx::new_thread_unsafe_stream, all made when the first executor leases one. An executor leases at construction
+  (after weights load, before init_compiled) and returns the stream at destruction after mx::synchronize; a stream
+  whose synchronize throws is counted lost, not reused. A 17th live executor is refused RT_BUSY by name, with the
+  lost count.
+- crates/om-server/tests/engines.rs (mlx): one overlapped driver answers the same request while 120 engines are made
+  and dropped beside it; every reply must equal the reply given alone; a failure must keep the engine's text (B3).
+- evidence/m1/stream-race/: planted faults and the old way repeated until the race fired
+  ("There is no Stream(gpu, 17) in current thread").
+
+READ
+R1 Cause. Consistent with upstream MLX: command encoders became per-thread (ml-explore/mlx #3348, #3281 for 0.32),
+   and streams usable from any thread come from new_thread_unsafe_stream (#3398/#3405). The error text the Mac
+   recorded is the one upstream reports when a thread's encoder table lacks a stream. That the shared table is
+   unlocked while it grows is the Mac's inference from behaviour (README says so); the fix does not depend on it:
+   no stream is made after the first lease, so the table never changes while a step runs. OK.
+R2 Pool made inside the first lease. At that moment no executor exists, so no step runs. OK.
+R3 Constructor that throws after the lease: lease_ is a constructed member, so its destructor returns the stream.
+   OK.
+R4 Lease destructor synchronizes before returning the stream, so the next holder never shares queued work. OK.
+R5 Lost streams are never reused and are reported in the RT_BUSY text. OK (fail loud).
+
+NOTES (no change needed)
+N1 Member order. lease_ and s_ are declared last, so they are destroyed first: the stream goes back to the pool
+   before table_, index_consts_, gd_* and ahead_ are freed. The destructor body has already dropped the overlapped
+   step and the weights and synchronize has run, so the later frees release finished buffers and enqueue nothing on
+   the stream. Harmless as written. If an array member is ever added that can hold unevaluated work at destruction,
+   declare lease_ first instead.
+N2 kMaxExecutors = 16 is a process cap. A server that wants more live engines must raise it; it is refused by name,
+   not silently shared.
+
+FINDING (fixed by the certifier, commit on this branch)
+F1 The source check never ran in CI. the_engine_makes_its_streams_at_one_place sat in tests/engines.rs, whose
+   [[test]] entry requires the mlx feature, so cloud CI (no MLX) never built it, though it reads only text. It also
+   read line by line, so a call split over two lines escaped it.
+   Certifier mutant M2 (below) shows the escape against the old form by construction.
+   Fix: moved to crates/om-server/tests/stream_source.rs (no feature gate). One pass drops line and block comments
+   and string and character literals, then whitespace is removed before the search. A second test checks the scanner
+   on its own cases (plain, split, thread-unsafe, after a comment, in a comment, in a string, a comment that holds the
+   other comment's mark, an escaped quote, a quote as a char). planted-faults.sh now runs both test files.
+
+CERTIFIER MUTANTS (stream_source.rs, cloud, each restored after)
+M1 second stream at the lease: s_.emplace(mx::new_stream(...))                     -> caught
+M2 the same made with new_thread_unsafe_stream split over two lines                 -> caught (old form: missed)
+M3 the same after a block comment on the line                                      -> caught
+The Mac's record covers the C++ behaviour: a dropped engine that keeps its stream fails the real-model test (1/1);
+the old way fails the source test 4/4 and the real-model test only by chance; the B3 removal fails (1/1).
+
+GATES at the merge head: cargo fmt --check, workspace clippy -D warnings, om-server tests, 7 om-freeze gates (see
+the merge commit). CI on the pushed head.
+
+VERDICT: CERTIFIED with F1 fixed. Merge into submit/om-dag-2b. PR 80 still waits for the G-DAG-1 rerun.

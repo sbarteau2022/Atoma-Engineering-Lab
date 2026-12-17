@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Typed context DAG: span-identity nodes, reuse along DAG paths only, exact-integer value eviction (§3.5.2). No caller in the scheduler yet (packet DAG-2)."
+description = "Typed context DAG: span-identity nodes, reuse along DAG paths only, exact-integer value eviction (§3.5.2). The scheduler's typed prefix index (om-sched, PrefixIndex::Dag) is its caller."
 
 [lints]
 workspace = true
@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-transduce = { path = "../om-transduce" }
+sha2 = "0.10.9"
