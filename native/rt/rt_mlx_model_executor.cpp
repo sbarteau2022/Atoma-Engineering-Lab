@@ -73,6 +73,60 @@ namespace rt {
 namespace {
 namespace mx = mlx::core;
 
+// The GPU streams of this process's executors, all made before the first executor has one. MLX keeps the encoders of
+// the streams any thread may use in one unlocked map: a stream made while another executor runs a step can make that
+// step fail with "There is no Stream(gpu, n) in current thread" (finding F1 of evidence/review/om-dag-2b-R15.txt;
+// stream-race.cpp beside it shows it in plain MLX). So no stream is made after the first lease; an executor gives its
+// own back. These are the only such streams the engine makes: a thread's default stream is in a map of its thread.
+constexpr size_t kMaxExecutors = 16;
+class StreamLease {
+public:
+    StreamLease() {
+        Pool& p = pool();
+        std::lock_guard<std::mutex> lk(p.mu);
+        if (p.free.empty())
+            fail(RT_BUSY, Diag("mlx executor: every GPU stream of the process is taken by a live executor")
+                              .kv("streams", uint64_t(kMaxExecutors))
+                              .kv("lost_to_errors", uint64_t(p.lost)));
+        s_ = p.free.back();
+        p.free.pop_back();
+    }
+    ~StreamLease() {
+        bool sound = true;
+        try {
+            mx::synchronize(*s_);
+        } catch (...) {
+            sound = false;  // the stream may still hold the error: nobody else gets it
+        }
+        Pool& p = pool();
+        std::lock_guard<std::mutex> lk(p.mu);
+        if (sound)
+            p.free.push_back(*s_);
+        else
+            ++p.lost;
+    }
+    StreamLease(const StreamLease&) = delete;
+    StreamLease& operator=(const StreamLease&) = delete;
+    const mx::Stream& operator*() const { return *s_; }
+
+private:
+    struct Pool {
+        std::mutex mu;
+        std::vector<mx::Stream> free;
+        size_t lost = 0;
+        Pool() {
+            free.reserve(kMaxExecutors);
+            for (size_t i = 0; i < kMaxExecutors; ++i)
+                free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));
+        }
+    };
+    static Pool& pool() {
+        static Pool* p = new Pool;  // never destroyed: an executor may outlive the statics
+        return *p;
+    }
+    std::optional<mx::Stream> s_;
+};
+
 // Profile only: number of unevaluated primitive nodes reachable from `outs`
 // (an upper bound on GPU dispatches for the step; fused/no-op primitives inflate it).
 static size_t rt_count_graph_nodes(const std::vector<mx::array>& outs, std::unordered_map<std::string, size_t>* hist = nullptr) {
@@ -433,7 +487,8 @@ public:
         read_.clear();
         // A stream that is not tied to this thread: the engine constructs here and runs execute() on its one
         // worker thread, never both at once.
-        s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));
+        lease_.emplace();
+        s_.emplace(**lease_);
         init_compiled();
         if (cfg_.gd_key_dim > 0) {
             const double inv_d = 1.0 / std::sqrt(double(cfg_.gd_key_dim));
@@ -1965,7 +2020,8 @@ private:
         if (const auto* a = std::get_if<std::string>(&it->second)) return *a;
         return std::string();
     }();
-    std::optional<mx::Stream> s_;  // GPU stream, made at construction, not tied to a thread
+    std::optional<StreamLease> lease_;
+    std::optional<mx::Stream> s_;  // the lease's GPU stream, taken at construction, not tied to a thread
 };
 
 void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,

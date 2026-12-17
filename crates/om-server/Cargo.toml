@@ -51,5 +51,9 @@ name = "acting"
 required-features = ["mlx"]
 
 [[test]]
+name = "engines"
+required-features = ["mlx"]
+
+[[test]]
 name = "overlap"
 required-features = ["mlx"]
