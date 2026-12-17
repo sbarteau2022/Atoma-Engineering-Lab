@@ -40,6 +40,7 @@ use om_core::Identity;
 use om_engine_sys::engine::{Engine, OverlapStats};
 use om_ir::regulator::Mode;
 use om_ir::substrate::Backend;
+use om_ir::text::Span;
 use om_ir::OmError;
 use om_regulator::RegulatorLog;
 use om_sched::record::{InputEvent, NoPlanReason};
@@ -287,12 +288,31 @@ impl Driver {
     /// a duplicate id, a deadline in the past, a request that cannot fit the
     /// pool) is the `Err`; the request does not exist and no outcome follows.
     pub fn submit(&mut self, req: Request) -> Result<(), DriveError> {
+        self.submit_event(req, None)
+    }
+
+    /// Packet DAG-2b. Submits a request with the typed spans of its prompt
+    /// (`InputEvent::SubmitTyped`). The scheduler refuses it unless its prefix
+    /// index is the typed DAG (refusal 45) and the spans tile the prompt (44);
+    /// the refusals are the `Err`, as for [`Driver::submit`].
+    pub fn submit_typed(&mut self, req: Request, spans: Vec<Span>) -> Result<(), DriveError> {
+        self.submit_event(req, Some(spans))
+    }
+
+    fn submit_event(&mut self, req: Request, spans: Option<Vec<Span>>) -> Result<(), DriveError> {
         self.alive()?;
         if req.id > MAX_REQUEST_ID {
             return Err(DriveError::IdTooLarge { id: req.id });
         }
         let id = req.id;
-        match self.apply(InputEvent::Submit(req))? {
+        let event = match spans {
+            None => InputEvent::Submit(req),
+            Some(spans) => InputEvent::SubmitTyped {
+                request: req,
+                spans,
+            },
+        };
+        match self.apply(event)? {
             Output::Queued => {
                 self.live.insert(id);
                 self.stats.submitted += 1;

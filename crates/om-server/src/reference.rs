@@ -26,7 +26,7 @@
 //!
 //! The wire from the edge to the driver is [`crate::backend`].
 
-use crate::backend::{Backend, BackendConfig, RegulatorChoice};
+use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
@@ -71,6 +71,8 @@ pub struct ReferenceConfig {
     /// refused until the caller states one. A model with no recurrent layer
     /// leaves this `None`.
     pub checkpoint_stride: Option<u32>,
+    /// Prefix reuse (`--prefix`). The page index by default, as before DAG-2b.
+    pub prefix: PrefixChoice,
 }
 
 impl Default for ReferenceConfig {
@@ -83,6 +85,7 @@ impl Default for ReferenceConfig {
             queue: 64,
             regulator: RegulatorChoice::Shadow,
             checkpoint_stride: None,
+            prefix: PrefixChoice::Pages,
         }
     }
 }
@@ -155,6 +158,7 @@ pub fn engine_spec(dir: &Path) -> Result<EngineSpec, OmError> {
 
 /// The scheduler's configuration for a model on the reference pool.
 pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerConfig {
+    let (prefix_cache, prefix_index) = cfg.prefix.sched();
     let has_recurrent = spec
         .model
         .facts()
@@ -176,10 +180,10 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         max_seqs_per_step: cfg.max_running,
         token_budget: TOKEN_BUDGET,
         prefill_chunk: PREFILL_CHUNK,
-        prefix_cache: true,
+        prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
-        prefix_index: om_sched::PrefixIndex::Pages,
+        prefix_index,
         checkpoint_stride: if has_recurrent {
             cfg.checkpoint_stride
         } else {

@@ -44,7 +44,7 @@
 //! plan names; the executor keeps nothing by sequence. A phase can therefore
 //! be moved to another device by moving pages, with no change of interface.
 
-use crate::backend::{Backend, BackendConfig, RegulatorChoice};
+use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_weights, template, vocabulary};
@@ -135,6 +135,16 @@ pub struct MlxConfig {
     /// The overlapped step (packet S-7b): with one sequence running, its next
     /// step is enqueued before the token of this one is read.
     pub overlap: bool,
+    /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
+    /// The page index is refused: it can hand a block that decode steps wrote
+    /// to a prompt that would have prefilled it, and then the bytes differ.
+    /// `Dag` stays off by default until gate G-DAG-1 passes on the M1.
+    pub prefix: PrefixChoice,
+    /// With `Dag` on a recurrent model: a reuse checkpoint every this many
+    /// pages. Reuse ends only where one is kept, so 1 lets it end at any page
+    /// edge; each costs one recurrent state per sequence, counted in the
+    /// memory plan. Required there and refused anywhere else.
+    pub checkpoint_stride: Option<u32>,
 }
 
 impl Default for MlxConfig {
@@ -148,6 +158,8 @@ impl Default for MlxConfig {
             queue: 128,
             regulator: RegulatorChoice::Shadow,
             overlap: true,
+            prefix: PrefixChoice::Off,
+            checkpoint_stride: None,
         }
     }
 }
@@ -296,9 +308,37 @@ pub fn plan(
 ) -> Result<SchedulerConfig, OmError> {
     let has_recurrent = facts.has_recurrent();
     let context_pages = cfg.context_tokens.div_ceil(PAGE_TOKENS).max(1);
+    // Packet DAG-2b. The stride of reuse checkpoints, in this module's pages.
+    let reuse_stride =
+        match (cfg.prefix, has_recurrent, cfg.checkpoint_stride) {
+            (PrefixChoice::Pages, _, _) => return Err(OmError::Refused(
+                "server.mlx: the page index can hand a block that decode steps wrote to a prompt \
+                 that would have prefilled it, and the bytes differ; use the typed DAG \
+                 (prefix=pages, need=off|dag)"
+                    .into(),
+            )),
+            (PrefixChoice::Dag, true, None | Some(0)) => {
+                return Err(OmError::Refused(
+                    "server.mlx: reuse on a recurrent model ends only where a checkpoint is kept; \
+                 state the stride in pages (prefix=dag, checkpoint_stride=absent)"
+                        .into(),
+                ))
+            }
+            (PrefixChoice::Dag, true, Some(s)) => Some(s),
+            (_, _, Some(s)) => {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: a checkpoint stride does nothing here; it serves reuse under the \
+                 typed DAG on a recurrent model (prefix={:?}, recurrent={has_recurrent}, \
+                 checkpoint_stride={s})",
+                    cfg.prefix
+                )))
+            }
+            (_, _, None) => None,
+        };
     // `om-intel` counts in pages of its own size, so it is given whole pages of
     // this one. A stride of the whole context asks for one checkpoint each.
     let reserved_tokens = context_pages.saturating_mul(PAGE_TOKENS);
+    let intel_stride = |pages: u32| pages.saturating_mul(PAGE_TOKENS) / om_intel::PAGE_TOKENS;
     let memory = size_memory(
         facts,
         STATE,
@@ -310,7 +350,7 @@ pub fn plan(
             weights_bytes: Some(weights_bytes),
             max_running: cfg.max_running,
             checkpoint_stride: has_recurrent
-                .then_some(reserved_tokens.div_ceil(om_intel::PAGE_TOKENS)),
+                .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
         },
     )?;
     let max_running = match cfg.max_running {
@@ -331,11 +371,25 @@ pub fn plan(
             ))
         })
     };
+    // Each sequence's in-flight pair, and under the DAG its reuse checkpoints
+    // as the memory plan counted them.
+    let per_sequence_snapshots = match reuse_stride {
+        Some(_) => {
+            u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
+                OmError::Refused(format!(
+                    "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
+                    memory.reuse_checkpoints
+                ))
+            })?
+        }
+        None => 2,
+    };
+    let (prefix_cache, prefix_index) = cfg.prefix.sched();
     Ok(SchedulerConfig {
         page_tokens: PAGE_TOKENS,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: if has_recurrent {
-            product(max_running, 2, "the snapshot count")?
+            product(max_running, per_sequence_snapshots, "the snapshot count")?
         } else {
             0
         },
@@ -346,11 +400,11 @@ pub fn plan(
         max_seqs_per_step: max_running,
         token_budget: product(max_running, PAGE_TOKENS, "the token budget")?,
         prefill_chunk: PAGE_TOKENS,
-        prefix_cache: false,
+        prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
-        prefix_index: om_sched::PrefixIndex::Pages,
-        checkpoint_stride: has_recurrent.then_some(context_pages),
+        prefix_index,
+        checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     })
 }
 
@@ -494,5 +548,83 @@ mod tests {
         };
         assert!(plan(&facts, 1 << 30, budget(8), &many).is_err());
         assert!(plan(&facts, 1 << 30, None, &cfg).is_err());
+    }
+
+    /// Packet DAG-2b. Reuse is the typed DAG or nothing; under it a recurrent
+    /// model keeps a checkpoint every `stride` pages, each counted in the
+    /// memory plan and in the snapshot store, and the step budget still never
+    /// cuts a chunk.
+    #[test]
+    fn the_dag_keeps_its_checkpoints_and_the_page_index_is_refused() {
+        let facts = hybrid();
+        for (n, context_tokens, stride) in [(2u32, 1024u32, 1u32), (4, 1024, 2), (3, 2048, 4)] {
+            let dag = MlxConfig {
+                max_running: Some(n),
+                context_tokens,
+                prefix: PrefixChoice::Dag,
+                checkpoint_stride: Some(stride),
+                ..MlxConfig::default()
+            };
+            let s = plan(&facts, 1 << 30, budget(1024), &dag).unwrap();
+            let pages = context_tokens / PAGE_TOKENS;
+            assert!(s.prefix_cache && !s.persist);
+            assert_eq!(s.prefix_index, om_sched::PrefixIndex::Dag);
+            assert_eq!(s.checkpoint_stride, Some(stride));
+            assert_eq!(s.snapshot_count, n * (2 + pages.div_ceil(stride)));
+            assert_eq!(s.page_count, n * pages);
+            // Refusal 46 of the scheduler: a planned chunk always fits.
+            assert!(s.token_budget >= s.prefill_chunk + n - 1);
+            // The checkpoints cost memory: a budget that held the plan without
+            // them holds fewer sequences with them.
+            let off = MlxConfig {
+                max_running: None,
+                context_tokens,
+                ..MlxConfig::default()
+            };
+            let roomy = |c: &MlxConfig| plan(&facts, 1 << 30, budget(6), c).map(|s| s.max_running);
+            let with = MlxConfig {
+                max_running: None,
+                ..dag.clone()
+            };
+            if stride == 1 {
+                assert!(roomy(&with).unwrap_or(0) <= roomy(&off).unwrap());
+            }
+        }
+        let refused = |c: MlxConfig, needle: &str| {
+            let e = plan(&facts, 1 << 30, budget(1024), &c)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(needle), "{e}");
+            assert!(!e.contains("  "), "a refusal reads as one sentence: {e}");
+        };
+        let base = MlxConfig {
+            max_running: Some(2),
+            ..MlxConfig::default()
+        };
+        refused(
+            MlxConfig {
+                prefix: PrefixChoice::Pages,
+                ..base.clone()
+            },
+            "prefix=pages",
+        );
+        refused(
+            MlxConfig {
+                prefix: PrefixChoice::Dag,
+                ..base.clone()
+            },
+            "checkpoint_stride=absent",
+        );
+        refused(
+            MlxConfig {
+                checkpoint_stride: Some(1),
+                ..base.clone()
+            },
+            "checkpoint_stride=1",
+        );
+        // Off is the default and plans as before.
+        let s = plan(&facts, 1 << 30, budget(1024), &base).unwrap();
+        assert!(!s.prefix_cache);
+        assert_eq!(s.snapshot_count, 4);
     }
 }

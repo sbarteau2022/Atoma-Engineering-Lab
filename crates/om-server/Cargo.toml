@@ -43,6 +43,10 @@ name = "rows"
 required-features = ["mlx"]
 
 [[test]]
+name = "dag_gate"
+required-features = ["mlx"]
+
+[[test]]
 name = "mlx_server"
 required-features = ["mlx"]
 

@@ -26,6 +26,7 @@
 //! [`REFERENCE_LABEL`]); one from the MLX executor ([`crate::mlx`]) is a
 //! model's output and carries no label.
 
+use om_ir::text::Span;
 use om_ir::{HoleId, OmError};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -131,6 +132,9 @@ pub struct BackendInfo {
     pub token_budget: u32,
     /// Most positions one request may take; `None` when only the pool bounds it.
     pub max_positions: Option<u32>,
+    /// Prefix reuse: `off`, `pages` (token-chain hash index) or `dag` (the
+    /// typed DAG, packet DAG-2b).
+    pub prefix: &'static str,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }
@@ -142,6 +146,11 @@ pub struct GenerateRequest {
     /// At least 1.
     pub max_new_tokens: u32,
     pub stop_tokens: Vec<u32>,
+    /// Packet DAG-2b. The typed spans the transducer gave the prompt (text
+    /// routes); `None` on the token route. A backend whose prefix index is
+    /// the typed DAG submits them; any other backend submits untyped, since
+    /// spans name nothing in a page index.
+    pub spans: Option<Vec<Span>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
