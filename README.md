@@ -1,61 +1,78 @@
 # Atoma-Engineering-Lab
 
-This is the single home for the unified Atoma system: a model-agnostic agentic harness with replay as a first-class ability, an interactive development platform (Ares SpecialOps), and a deterministic, persistent inference engine whose scheduler runs in Rust and Tokio. The twelve earlier Atoma repositories are read-only sources that get brought into this one through an audited intake and then decommissioned.
+One home for the unified Atoma system: a model-agnostic agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (Rust and Tokio scheduler, C++/Metal core). The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake and then decommissioned.
 
-The whole plan lives in one file, [ONE_MIND.md](ONE_MIND.md). It holds the design, the standing rules, the quality gates, the preregistrations, the benchmark battery against the frontier, the build packets, the results ledger and the lessons learned. There are no side plans; if something is not in that file, it is not decided.
+**The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons all live there; if it is not in that file, it is not decided. The one companion is [FRONTIER.md](FRONTIER.md), summaries of other people's published work only. Nothing in it is a result of this system.
 
-The one companion file is [FRONTIER.md](FRONTIER.md), the frontier literature document. It holds summaries of other people's published work only, grouped by aspect, and today covers six server aspects: scheduling (A-SCHED), attention kernels (A-ATTN), kernel engineering (A-KERN), prefix and KV reuse (A-PREFIX), determinism (A-DET), and model identification and adaptation (A-ADAPT). Nothing in it is a result of this system.
+## Where things stand
 
-Status: the plan is draft v0.6.10, awaiting owner review. Nothing from the source repos is copied in as is: each component goes through a sandboxed intake (audit, language certification, a current-literature deepdive in [FRONTIER.md](FRONTIER.md), refactor, and a parity proof against its source) described in section 4.0 of the plan. Three pieces of code are in. `crates/om-server` is an HTTP/1.1 and HTTP/2 edge that streams tokens, with `crates/om-ir` as the typed errors, hole registry, hardware record and model facts; no engine is linked to it yet, so generation requests answer 501 and name the missing piece. `native/rt` is the portable C++ engine core (C ABI v3, engine shell, pools, plan validator and the CPU reference oracle), taken in from the source engine, refactored so that every failure says where and why, and proven byte-for-byte equal to its source on tokens, receipts and state. It also carries a step timeline and a hardware probe so throughput can be judged from the engine's own clock. The MLX executor is in the tree behind a feature that is off by default; it builds on a Mac only and has not passed its parity criterion, so nothing links it.
+<!-- readme-facts: ledger=37 prereg=11 crates=19 -->
 
-The third piece is AtomaIntelligence (`crates/om-intel`, plan section 3.4.4), the layer that turns "what machine is this and what model is this" into how the engine is started. `crates/om-engine-sys` runs the hardware probe; the resolver takes that record, a model's layer facts and what the operator states, and returns the kernel set for each layer kind and every engine value (pages, snapshots, running sequences, step budget), each with the rule that produced it. It guesses nothing: a missing input is answered with the hole that would supply it. Today it identifies the CPU and memory, sizes the pools exactly, and applies one value for real (the edge thread count). The GPU half of the record (the Metal device, its recommended working set and largest buffer) is built for macOS and has run on the M1, where it reads an "Apple M1" device, a recommended working set of 5.33 GiB of the 8 GB, and a largest buffer of 4 GiB; no rule uses it yet. It cannot yet select a serving kernel, because the only kernel set in this repository is the CPU oracle, which it will not put in a serving seat.
+Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
-Reading a model from disk is `crates/om-discover`, rebuilt from the source engine's discovery code through the same intake. It reads a checkpoint folder's `config.json` and the header of every safetensors file into a typed description: each layer's mixer, attention geometry and position scheme, the recurrent state sizes, and where every value the checkpoint did not state came from. It refuses a field of the wrong type instead of substituting a default, and it invents nothing, so a model that states no element type has none. It reads five real architectures (Qwen3.6 hybrid MoE, Nemotron-H, Gemma 4 E4B, Muse Glimmer, QwQ-32B) to the same facts the resolver was tested on. Run side by side with its source on 55 inputs, it gives the identical answer on 33 and differs on 22, each a case where the audit had found the source wrong. `om-server intel --model <folder>` now hands what it reads to AtomaIntelligence and prints the model, its weight files and the plan resolved for it on this machine; every input the plan needs is stated on the command line and none is assumed. On the M1 it has read the real Qwen3.5-0.8B checkpoint (8-bit and 4-bit), the baseline model chosen because others have published numbers for it on that machine, and resolved a verify plan for it; a serving plan stops at the missing throughput kernels. No model has been run yet. With `--hash-weights` the report adds a digest of the weights (`om-weights-digest-v1`: every tensor's name, type, shape, length and data) and refuses a checkpoint that has no tensor, or a weight file whose header is no longer the one discovery read. It always lists what the checkpoint did not state and the reference supplied.
+| Area | State | Evidence |
+|---|---|---|
+| Model forward pass (MLX executor) | **Passes** PR-MLX-3 against a float32 reference. PR-MLX-1 and PR-MLX-2 failed earlier and stay failed. | R-020, R-022, R-030 |
+| Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
+| Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
+| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. Drafts stay off the served path. | R-036 |
+| Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
+| Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |
+| Harness | Fail-closed engine, MCP and model edges, chained receipts and replay. The agent loop has run on `om-server` with a real model; three recorded runs replay from their files. | harness-R15, a-1-harness-server-R15 |
+| Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |
+| Regulator | Receipts and replay built; runs in shadow mode; drift estimator is a named hole. | regulator-R15 |
 
-Section 3.4.5 of the plan is a design draft, with nothing built, for the next layer: what a kernel must state to be registered, how AtomaIntelligence would keep choosing kernels while serving, and how the engine moves from graphs built every step to programs that persist. Its starting point is a measured one: the baseline servers read about the same weight bytes per second on the 4-bit and 8-bit model, so on this machine fewer bytes per token is the main route to speed. Three reading intakes are filed and not yet certified: the row-sharing quantized matmul, the Metal 4.1 tensor ops, and paged attention. No kernel from them is registered, and no timing has been run. The two Metal timings have a protocol in section 6 (PR-M4-1) and have not been started. The order after these intakes is written in section 8.4.1: silicon throughput as a script and a raw results file, including the S1 paged-decode microbench against the open-source kernels named there; a stated kernel set for Mamba2, looped transformers, sparse MoE and hybrid gated-DeltaNet before any of those is timed; review by someone who did not write the batch; then the TPPE kernel; then the AtomaIntelligence rule that activates kernels from a confirmed tokenizer and a confirmed machine; then the online pass that retunes that choice while serving. None of those measurements has been run.
+The full ledger is [section 9](ONE_MIND.md); preregistrations are section 6, frozen by hash in [preregistrations.freeze](preregistrations.freeze).
 
-Section 3.4.6 is the design, also unbuilt, for how text enters: a boundary transducer that turns bytes into typed spans of token ids. The model's tokenizer files are read once at the edge into a typed vocabulary, AtomaIntelligence compiles one transducer program per model from it at attach, the transducer inside the boundary never sees JSON, every loss is refused or receipted, and its ids must equal the checkpoint's own tokenizer's.
+## How the pieces fit
 
-Measurements so far (plan section 9) are the parity proof and the engine shell's own cost per decode step, on a cloud Linux CPU and on the owner's M1, both with the reference oracle, and the PR-M1-1 sitting on this M1: STREAM bandwidth (R-014), the Metal 4.1 tensor-ops probe (R-015), the discovery parity re-run (R-016), and the weights digests of both Qwen3.5-0.8B checkpoints (R-017). None is a model throughput number, and no performance claim about this system exists yet. PR-M1-1 was written before that sitting and run once. A review of the draft found three problems, fixed in the text before it was committed. A review of the sitting accepted the four rows. The MLX executor that would run a real model is in `native/rt` behind the cargo feature `mlx`, off by default and not linked into the server. Its pass criterion against mlx-lm, PR-MLX-1 in section 6 of the plan, was frozen before any run of ours: nine gates, of which eight decide whether the forward pass is accepted. It was run on the M1 on 2026-12-13 and **failed** on two of them (ledger R-020): five checks out of several hundred, each where the reference's own values are within one rounding step of each other. The criterion is not changed after the run, so no real model is served yet.
+```mermaid
+flowchart LR
+    C[Client / harness] -->|HTTP/1.1, h2c, SSE| S[om-server]
+    S --> T[om-transduce<br/>bytes to typed ids]
+    S --> SCH[om-sched + om-drive<br/>plans, run record]
+    SCH --> R[om-regulator<br/>shadow mode]
+    SCH --> E[native/rt engine<br/>C ABI]
+    E --> X[MLX executor<br/>feature mlx, Mac only]
+    I[om-intel + om-discover<br/>machine and model to plan] --> SCH
+    D[om-dag<br/>typed context reuse] --> SCH
+    E --> K[om-core<br/>chained receipts, replay]
+```
+
+```mermaid
+flowchart LR
+    A[Source repo] --> B[Sandbox copy] --> C[Audit + literature deepdive]
+    C --> D[Refactor, no stubs] --> E[Parity proof vs source]
+    E --> F[Independent review R15] --> G[Certified, ledger row]
+```
+
+## Build and test
 
 ```sh
-cargo test --workspace                      # 1131 tests, 22 more ignored without the tokenizer files (server edge, hardware probe, resolver, model discovery, transducer, harness, regulator)
-OM_TOKENIZER_DIR=<fixtures>/tokenizer/qwen3.5-0.8b cargo test --workspace -- --include-ignored --skip real_endpoint   # 1147 (two more need a model server: OM_MODEL_ENDPOINT, OM_MODEL_NAME); files on branch fixtures/qwen35-tokenizer
-cargo run -p om-server -- intel             # identify this machine and print what is resolved for it
+cargo test --workspace                # server edge, probe, resolver, discovery, transducer, harness, regulator
+cargo run -p om-server -- intel       # identify this machine and print what is resolved for it
 cargo run -p om-server -- intel --model ~/models/Qwen3.5-0.8B-8bit --purpose verify --context 8192 \
-    --device-budget 4GiB --working-reserve 512MiB   # read a checkpoint and print the plan for it
+    --device-budget 4GiB --working-reserve 512MiB
 cargo run -p om-server -- --listen 127.0.0.1:4800
-curl --http2-prior-knowledge http://127.0.0.1:4800/v1/engine
 
-native/rt/tests/run_tests.sh                # 12 native suites under ASan + UBSan
-native/rt/tests/run_parity.sh               # intake parity: source against refactor
-native/rt/tests/run_step_timeline.sh        # where a decode step's wall time goes (engine shell)
+native/rt/tests/run_tests.sh          # native suites under ASan + UBSan
+native/rt/tests/run_parity.sh         # intake parity: source against refactor
 ```
+
+Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokenizer`; the MLX paths need a Mac. Exact commands per measurement are in the ledger's Reproduce column.
+
+## Repository map
+
+| Path | Holds |
+|---|---|
+| `crates/` | 19 Rust crates (`om-*`): edge, scheduler, intel, harness, regulator, DAG, transducer, gates |
+| `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
+| `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
+| `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
+| `scripts/` | Measurement and verification scripts named by the ledger |
+
+Where each kind of file goes is [section 3.3](ONE_MIND.md) of the plan.
 
 ## Independent reviews
 
-Everything here is reviewed by someone who did not write it (plan rule R15). Each review is a file under [evidence/review](evidence/review), holding the reviewer's text unchanged and then a check of that text against the code. None of them certifies a component: certification is intake stage I9, and no component has reached it.
-
-| Subject | File | State |
-|---|---|---|
-| Model discovery and the model report | [discover-R15.txt](evidence/review/discover-R15.txt) | Two findings, both fixed. The review is partial; four items are owed by the reviewer. Part 4 accepts the geometry and numeric facts that let a model identity attach. |
-| Resolver and its 19 rules | [intel-R15.txt](evidence/review/intel-R15.txt) | No finding. No worked derivation; two items owed. |
-| Engine core | [engine-core-R15.txt](evidence/review/engine-core-R15.txt) | One finding, fixed with a test. The C++ files were not reviewed line by line; two items owed. Audit findings F11 and F17 are fixed and F12 reduced by the author (part 5); the independent review of that change (parts 6 and 7) fixed six findings with tests. Runs on the M1 are owed. |
-| MLX executor audit, then the executor and its parity run | [mlx-executor-R15.txt](evidence/review/mlx-executor-R15.txt) | Audit: seven corrections, applied. Part 2: PR-MLX-1 failed; the executor is merged unlinked behind a feature that is off by default; seven findings, two to close before any further run. Nothing was built or run by the reviewer with MLX. |
-| Weights digest | [weights-digest-R15.txt](evidence/review/weights-digest-R15.txt) | Not accepted as submitted. The rewrite was reviewed, two defects were found and fixed, and the fix was checked by the rewrite's author: accepted. The M1 measurement is R-017. |
-| M1 measurements (PR-M1-1) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | Draft not accepted; three findings fixed in the protocol before the commit. The sitting was reviewed and accepted. |
-| Tokenizer | [tokenizer-R15.txt](evidence/review/tokenizer-R15.txt) | Not accepted; kept in the sandbox as a parity reference. The design that replaces it is plan section 3.4.6. |
-| Typed vocabulary and boundary transducer | [transducer-R15.txt](evidence/review/transducer-R15.txt) | Two submissions not accepted (placeholder code, wrong ids, the real tokenizer file refused). Rebuilt and accepted: ids identical to the reference on every Unicode scalar and on the baseline prompts, after one fault found in review (Unicode tables newer than the reference's) was fixed. |
-| M1 measurements (bandwidth, Metal 4.1 probe, discovery parity, weights digests) | [m1-measurements-R15.txt](evidence/review/m1-measurements-R15.txt) | The protocol was reviewed before the run; the run and its evidence were checked afterwards: sound. |
-| Harness intake (research-grade harness, Elle survey) | [harness-intake-R15.txt](evidence/review/harness-intake-R15.txt) | All five slices and the Elle survey accepted. The source meets neither G-HAR-1 nor G-HAR-2, so the engine and receipts are rebuilt, not ported. |
-| Harness core (`om-harness`, `om_ir::harness`) | [harness-R15.txt](evidence/review/harness-R15.txt) | Accepted. With no executor no Pass receipt can be made; a log replays to the same decisions; every bit flip and truncation of a log is refused against the held head. Second batch: a capability gate at every dispatch and an MCP stdio executor pinned by file hash. Part 4: the agent loop and the model edge (`om-harness-model`), accepted after two rounds, thirteen findings fixed; shown only against our own protocol peer, no model driven yet. |
-| Scheduler core (`om-sched`) | [scheduler-R15.txt](evidence/review/scheduler-R15.txt) | Accepted. A pure, replayable planning core with every decision recorded; requests that cannot fit are refused at submit; one bad result no longer fails every request. The driver (`om-drive`, part 2) runs it on the engine with the regulator in shadow mode and one replayable run record; proven on the CPU reference engine only. |
-| Server route through the driver (`om-server --engine reference`) | [server-R15.txt](evidence/review/server-R15.txt) | Accepted after one round. Requests run through the scheduler driver and leave a verifiable run record. Opt-in, and labelled on every response: the engine behind it loads no weights and cannot take a real model's vocabulary. Part 2: text replies and streaming from a linked engine, greedy only, seven findings fixed; no start of the binary answers text until the MLX executor passes its parity run. |
-| Kernel sources, first batch (quantized row matmul, Metal 4.1 tensor ops, paged attention) | [kernels-R15.txt](evidence/review/kernels-R15.txt) | Accepted as reading audits. Nothing is compiled, timed or registered yet; one preregistered measurement is frozen and not run. Parts 2 and 3: the kernel network (typed registry, selection, speculation options) accepted after one round, twelve findings fixed by its author. It holds the two oracle entries only; no throughput kernel is registered. Kernel network: exact cost ties now refused with H-CALIB-01 (part 5). Paged attention kernel returned for a rebase (part 4). |
-| Scheduler intake (request scheduler and determinism) | [scheduler-intake-R15.txt](evidence/review/scheduler-intake-R15.txt) | Accepted. The planning core is carried; the driver is rebuilt, because one error ends it and fails every waiting request. |
-| Persistent core records (`om-core`) and the engine binding | [core-R15.txt](evidence/review/core-R15.txt) | Accepted after one round. Identity computed at attach, chained step and request receipts, replay that names the first differing field, proven on the CPU reference engine through the C ABI. Per-kernel counters are typed as not reported until the kernel set supplies them. |
-| CoreLM audit (the persistent model core) | [hypercore-intake-R15.txt](evidence/review/hypercore-intake-R15.txt) | Accepted. CoreLM keeps nothing across a process and mints no step receipt; nothing is ported. The persistent core with receipts is specified in the plan, section 3.4.5. |
-| Regulator loop (`om-regulator`) | [regulator-R15.txt](evidence/review/regulator-R15.txt) | Accepted. Law unchanged, chained receipts, replay, a typed verdict in off, shadow and acting modes. The drift estimator is a named hole; nothing is calibrated or measured on real telemetry yet. |
-| Regulator intake (conviction law and prediction operator) | [regulator-intake-R15.txt](evidence/review/regulator-intake-R15.txt) | Accepted. The law is carried unchanged; the source computes no F and nothing consumes it, so receipts, verdict, replay and the F ledger are built. |
-
-Where each kind of file goes is in section 3.3 of the plan.
+Everything is reviewed by someone who did not write it (rule R15); the reviewer's text is kept unchanged under [evidence/review](evidence/review) next to a check of it against the code. Each file's own header states its verdict; this README does not restate them. Certification of a component is intake stage I9.
