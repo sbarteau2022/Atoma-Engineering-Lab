@@ -2453,6 +2453,8 @@ Status: written 2026-12-15 before any trace of the A-3 corpus is read for this p
 
 <!-- PREREG:PR-PAGED-3:BEGIN -->
 
+Status: **FROZEN 2026-12-17** by the M1 device session (not the author) at the commit that introduced this line, before any timing of this block was taken (only the parity run `evidence/m1/paged-page-sweep/gates-only.txt` existed). Written by the engine thread for the owner's "test it" of 2026-12-17 20:52Z; the freeze review's one objection (scattered layout of the R1 sitting) was taken at `5f271cf`, and the clocks were named at `63541a3`. The R1 sweep bench is PR 93 (`scripts/bench/paged_page_sweep.*`).
+
 **Why.** R-021 killed the paged decode read. R-027 says where its time goes: the gap to MLX is the gather, and the gather is the address arithmetic of the block table, not the order of the pages. A block of the two-pass kernel reads keys 64 apart and a page holds 16 tokens, so every key is in another page and pays its own table load, division and remainder. With flat addresses the same kernel takes 0.90 to 1.12 times MLX's GPU time. PR-PAGED-2 is the name packet J-1 holds for the verify bands; this block is about one new token only.
 
 **Question.** Is a paged read whose addressing is changed as below, and nothing else, as fast as MLX's `mx::fast::scaled_dot_product_attention` on the same K/V laid out contiguously?
