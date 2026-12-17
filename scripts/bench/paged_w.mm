@@ -11,7 +11,10 @@
 // Layouts: adjacent (block b in page b) and scattered (block b in page (b * s) mod n, s >= 3 coprime
 // with n, n the pool's pages including its four unreferenced sentinel pages). W's pools hold the
 // N-th token's slot as NaN before the gates, so W must write it to pass parity; every timed step
-// rewrites the same bytes. Every arm equals B byte for byte (bf16) before any timing of a cell.
+// rewrites the same bytes. Every arm equals B byte for byte (bf16) before any timing of a cell, and
+// again after its 30 rounds (F2; a difference voids that context, recorded in postcheck.csv).
+//   W64_read_*  reference (F3, decides nothing): W's read kernel alone at P = 64 on a pool whose
+//              new slot is already written, no write kernel; W64 minus it is the write's share.
 #define main bench_paged_sdpa_main
 #include "../../native/rt/tests/bench_paged_sdpa.cpp"
 #undef main
@@ -145,6 +148,30 @@ mx::array contiguous_sdpa(const mx::array& q, const mx::array& nk, const mx::arr
 }
 
 
+// F3 reference (decides nothing): W's read kernel alone, no write kernel, on a pool whose new
+// slot is already written. dep is a zero token, so the read runs exactly as in W.
+mx::array w_read_only(const mx::array& q, const mx::array& nk, const mx::array& nv, const rt::PagedKvView& kv,
+                      float scale, int blocks) {
+    const int Hq = q.shape(0), D = q.shape(2), Hkv = nk.shape(0), gqa = Hq / Hkv;
+    const uint32_t P = kv.page_tokens, N = kv.ctx + 1;
+    const uint32_t meta_vals[8] = {N, N, P, kv.page_floats, kv.slot_base, static_cast<uint32_t>(Hkv), 1u,
+                                   static_cast<uint32_t>(gqa)};
+    mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
+    mx::array sc(&scale, mx::Shape{1}, mx::float32);
+    static const mx::array dep = [] { auto z = mx::zeros({1}, mx::uint32); mx::eval(z); return z; }();
+    const auto p1 = rt::vec2p1_all_kernel()(
+        {q, *kv.pool, nk, nv, *kv.block_table, meta, sc, dep},
+        {mx::Shape{Hq * blocks * D}, mx::Shape{Hq * blocks}, mx::Shape{Hq * blocks}},
+        {mx::bfloat16, mx::float32, mx::float32}, {Hkv * rt::kLanes, gqa, blocks}, {rt::kLanes, gqa, 1},
+        {{"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks}, {"DO_CAUSAL", false},
+         {"PT", static_cast<int>(P)}},
+        std::nullopt, false, {});
+    const int threads = rt::kLanes * rt::kPass2Simds;
+    return rt::vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, 1, D}}, {mx::bfloat16}, {Hq * threads, 1, 1},
+                               {threads, 1, 1}, {{"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}}, std::nullopt,
+                               false, {})[0];
+}
+
 struct Layouts {
     mx::array adj_pool, adj_table, scat_pool, scat_table;
     uint32_t page_floats;
@@ -197,11 +224,14 @@ int main(int argc, char** argv) {
     hook_commit();
     const std::string arch = std::get<std::string>(mx::device_info(mx::Device::gpu).at("architecture"));
     const auto t = load_real_layer3(model, load_token_ids(ids_path));
-    std::ofstream csv;
+    std::ofstream csv, post;
     if (!gates_only) {
         csv.open(out_csv);
         if (!csv) throw std::runtime_error("paged_w: cannot open " + out_csv);
         csv << "ctx,arm,round,wall_us,build_us,encode_us,queue_us,gpu_us,tail_us,buffers\n";
+        post.open(out_csv.substr(0, out_csv.rfind('/') + 1) + "postcheck.csv");
+        if (!post) throw std::runtime_error("paged_w: cannot open postcheck.csv beside " + out_csv);
+        post << "ctx,postcheck,arms_differing\n";
     }
     std::printf("arch=%s warmup=%d rounds=%d\n", arch.c_str(), kWarm, kRounds);
 
@@ -223,12 +253,15 @@ int main(int argc, char** argv) {
         const auto A = make_layouts(kc, vc, 64, kSlot);
         const auto W16 = make_layouts(kw, vw, 16, kSlot);
         const auto W64 = make_layouts(kw, vw, 64, kSlot);
+        const auto R64 = make_layouts(cut(t.k_all, 0, ctx + 1), cut(t.v_all, 0, ctx + 1), 64, kSlot);
         const rt::PagedKvView a_adj{&A.adj_pool, &A.adj_table, U, 64, A.page_floats, kSlot};
         const rt::PagedKvView a_scat{&A.scat_pool, &A.scat_table, U, 64, A.page_floats, kSlot};
         const rt::PagedKvView w16_adj{&W16.adj_pool, &W16.adj_table, U, 16, W16.page_floats, kSlot};
         const rt::PagedKvView w16_scat{&W16.scat_pool, &W16.scat_table, U, 16, W16.page_floats, kSlot};
         const rt::PagedKvView w64_adj{&W64.adj_pool, &W64.adj_table, U, 64, W64.page_floats, kSlot};
         const rt::PagedKvView w64_scat{&W64.scat_pool, &W64.scat_table, U, 64, W64.page_floats, kSlot};
+        const rt::PagedKvView r64_adj{&R64.adj_pool, &R64.adj_table, U, 64, R64.page_floats, kSlot};
+        const rt::PagedKvView r64_scat{&R64.scat_pool, &R64.scat_table, U, 64, R64.page_floats, kSlot};
         const auto flat = build_paged_pool(cut(t.k_all, 0, ctx + 1), cut(t.v_all, 0, ctx + 1), U + 1, kSlot);
         BuiltPool flat_one{mx::contiguous(mx::slice(flat.pool, {flat.pool.shape(0) - 1, 0},
                                                     {flat.pool.shape(0), flat.pool.shape(1)})),
@@ -246,6 +279,8 @@ int main(int argc, char** argv) {
             {"W16_scat", [&] { return rt::paged_sdpa_write_first(q, nk, nv, w16_scat, U, t.scale, sel); }},
             {"W64_adj", [&] { return rt::paged_sdpa_write_first(q, nk, nv, w64_adj, U, t.scale, sel); }},
             {"W64_scat", [&] { return rt::paged_sdpa_write_first(q, nk, nv, w64_scat, U, t.scale, sel); }},
+            {"W64_read_adj", [&] { return w_read_only(q, nk, nv, r64_adj, t.scale, sel.blocks); }},
+            {"W64_read_scat", [&] { return w_read_only(q, nk, nv, r64_scat, t.scale, sel.blocks); }},
             {"C", [&] { return contiguous_sdpa(q, nk, nv, flat_one, U + 1, t.scale, sel.blocks, 4); }},
             {"B", [&] { return mx::fast::scaled_dot_product_attention(q4, k4, v4, t.scale, -1, ""); }},
         };
@@ -296,6 +331,21 @@ int main(int argc, char** argv) {
             }
         }
         std::printf("TIMED ctx=%d arms=%d rounds=%d\n", ctx, n, kRounds);
+        {
+            // F2: parity of every arm against B again after the timed rounds; a difference voids
+            // this context (a write/read race would show only as wrong bytes).
+            const auto want_after = to_bf16_bits(mx::reshape(arms.back().second(), {t.Hq, 1, t.D}));
+            int bad = 0;
+            for (const auto& [name, make] : arms) {
+                if (to_bf16_bits(mx::reshape(make(), {t.Hq, 1, t.D})) != want_after || want_after != want) {
+                    std::printf("PARITY-FAIL-AFTER ctx=%d arm=%s\n", ctx, name.c_str());
+                    ++bad;
+                }
+            }
+            post << ctx << ',' << (bad == 0 ? "ok" : "void") << ',' << bad << '\n';
+            post.flush();
+            std::printf("POSTCHECK ctx=%d %s (%d arms differ)\n", ctx, bad == 0 ? "ok" : "VOID", bad);
+        }
         std::fflush(stdout);
     }
     std::printf("DONE\n");

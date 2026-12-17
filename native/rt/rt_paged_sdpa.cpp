@@ -624,6 +624,8 @@ const char* kVec2p1Runs = R"METAL(
 // executor (rt_mlx_model_executor.cpp, rt_scatter_kv_rows: K at slot_base + pos * Hkv * D, V at
 // slot_base + (P + pos) * Hkv * D). The pool is an input of both kernels and is written through a
 // const_cast; the read kernel takes the write's token as an input so MLX orders it after the write.
+// F1 (audit, 2026-12-17): writing into an MLX input through const_cast is for the PR-PAGED-5
+// bench only; a served form must own the pool as an output (or a donated buffer) before it ships.
 const char* kWriteNew = R"METAL(
   const uint e = thread_position_in_grid.x;
   const uint hd = meta[0];

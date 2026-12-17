@@ -10,7 +10,9 @@ over C (GPU), each with a paired bootstrap interval over rounds (10,000 resample
 20261217, percentile, 95 percent: one family, one deciding arm).
 Pass: W(64)'s upper bound over B <= 1.10 at 8,192 and 32,768 in both layouts.
 Kill: W(64)'s lower bound over B above 1.10 in any of those four cells. Anything else is
-inconclusive. W(16) and A are printed for reference and decide nothing.
+inconclusive. W(16), A and W64_read_* (W's read without its write, F3) are printed for reference
+and decide nothing. postcheck.csv beside the samples (F2) marks a context void if any arm differed
+from B after its timed rounds; a void decision context makes the verdict void.
 
 Usage: paged_w.py <raw_samples.csv>
 """
@@ -21,7 +23,7 @@ import sys
 from collections import defaultdict
 
 LAYOUTS = ("adj", "scat")
-ARMS = ["A_adj", "A_scat", "W16_adj", "W16_scat", "W64_adj", "W64_scat", "C", "B"]
+ARMS = ["A_adj", "A_scat", "W16_adj", "W16_scat", "W64_adj", "W64_read_adj", "W64_scat", "W64_read_scat", "C", "B"]
 ROUNDS = list(range(30))
 LO, HI = 249, 9749  # 95 percent of 10,000, percentile method
 
@@ -30,6 +32,15 @@ with open(sys.argv[1]) as f:
     for r in csv.DictReader(f):
         rows[int(r["ctx"]), r["arm"]][int(r["round"])] = (float(r["wall_us"]), float(r["gpu_us"]))
 CTXS = sorted({c for c, _ in rows})
+import os
+VOID = set()
+with open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "postcheck.csv")) as f:
+    pc = {int(r["ctx"]): r["postcheck"] for r in csv.DictReader(f)}
+for ctx in CTXS:
+    if ctx not in pc:
+        raise SystemExit("refused: postcheck.csv has no line for ctx=%d" % ctx)
+    if pc[ctx] != "ok":
+        VOID.add(ctx)
 for ctx in CTXS:
     for a in ARMS:
         if sorted(rows[ctx, a]) != ROUNDS:
@@ -72,4 +83,14 @@ kills = any(lo_b[c, f"W64_{k}"] > 1.10 for c, k in cells)
 print("Pass line, W(64) (upper bound over B <= 1.10 at 8,192 and 32,768, both layouts): %s" % (
     "W passes" if passes else "W does not pass"))
 print("Kill line, W(64) (lower bound over B > 1.10 in any of those cells): %s" % ("yes" if kills else "no"))
-print("Verdict: %s" % ("pass" if passes else "kill" if kills else "inconclusive"))
+for ctx in sorted(VOID):
+    print("ctx=%d VOID: an arm differed from B after the timed rounds (postcheck.csv)" % ctx)
+if any(c in VOID for c, _ in cells):
+    print("Verdict: void (a decision context failed the after-timing parity check)")
+else:
+    print("Verdict: %s" % ("pass" if passes else "kill" if kills else "inconclusive"))
+for ctx in CTXS:
+    for k in LAYOUTS:
+        w, r = med(ctx, f"W64_{k}", 1), med(ctx, f"W64_read_{k}", 1)
+        print("write share ctx=%d %s: W64 gpu %.1f, read only %.1f, difference %.1f us (%.1f%% of W64)" % (
+            ctx, k, w, r, w - r, 100.0 * (w - r) / w))
