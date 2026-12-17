@@ -3810,7 +3810,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 50 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-50 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 50 in A-SPEC.10) |
+| Entries | 61 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-61 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 51 in A-SPEC.10, 52 to 61 in A-SPEC.11) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -4462,6 +4462,131 @@ disposition   adopt the scheduler idea, reject the drafter (rule); see ONE_MIND 
 repro         open source; not reproduced by us
 read_by       Claude cloud session, 2026-12-17; full text (sections 2-3, 4.3, 5, App. A) via the research index
 ```
+
+### A-SPEC.11 Addendum (2026-12-17): the 2026 drafter line, tool speculation, SSD, verify-budget schedulers
+
+On the owner's request for a side-by-side of named methods (ONE_MIND §8.4.14 "Unified weightless drafter"). Of the names given, DSpark2 was not found as a method on arXiv, the DeepSpec README or the web; what carries the name in search are third-party DSpark checkpoints for newer targets (retrained weights). § marks abstract-level claims. Research run by a subagent; arXiv records of 53, 54, 55, 56, 58, 59, 60 opened by the certifier.
+
+```text
+id            LIT-A-SPEC-52
+title         Copy drafting for code edits: OpenAI Predicted Outputs; EfficientEdit (arXiv 2506.02780); DraftBridge (arXiv 2612.23924)
+authors       various (a family, not one paper)
+date          2024 to 2026-12
+claims        § The draft is the file or reference text being edited, verified token by token, so the output is the model's. EfficientEdit (edit-oriented drafting with dynamic verification) up to 10.38x over autoregressive on CanItEdit; DraftBridge merges copy continuations and a neural drafter in one tree under one verify budget, 1.05 to 3.83x over its host drafter.
+value_to_us   Lane C of the weightless drafter (ONE_MIND §8.4.14, SPEC-D6): the harness hands over the span; no weights.
+disposition   adopt the copy lane; the neural parts are weights (rule)
+repro         public descriptions; not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstracts and vendor page only, via a research subagent; ids checked by the certifier
+```
+
+```text
+id            LIT-A-SPEC-53
+title         DLite: History-free Speculative Decoding for Agentic AI
+authors       Jiaming Xu, Hanzhen Wang, et al., Guohao Dai
+date          arXiv:2610.23787, 2026-10-16
+claims        § On agentic workloads existing drafters lose up to 80% of accepted length and their own KV history costs memory; DLite reuses the target's hidden states, predicts locally with no history, plus a low-rank sequential head. Accepted length 2 to 6; up to 70% over DSpark; SWE-bench 2.68x and 2.74x over autoregressive on Qwen3-4B/8B (DSpark 1.64x, 1.60x).
+value_to_us   Evidence that trained drafters are weakest exactly on the agent traffic the weightless lanes target. The drafter itself is weights.
+disposition   reference (finding adopted, drafter rejected by rule)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract (certifier) and passages via a research subagent
+```
+
+```text
+id            LIT-A-SPEC-54
+title         DLoop: Looped Speculative Decoding
+authors       Geonmo Gu, Byeongho Heo, et al. (NAVER AI)
+date          arXiv:2610.07659, 2026-10-06; not D-Loop arXiv:2610.06011
+claims        Several drafting stages before one verify while the drafter stays confident; loop-aware training. 5 to 41% wall-clock over the same drafter (EAGLE-3, DFlash, Domino, DSpark, MTP), lossless. Its premise, measured on one H100 at batch 1: a verify of Qwen3-4B costs 21.9 to 25.0 ms whatever the token count.
+value_to_us   The flat verify curve is the datacenter premise our M1 has not shown (SPEC-S1). For weightless lanes the draft is already free, so the loop reduces to the length choice of PR-SPEC-1.
+disposition   reference
+repro         code announced; not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract (certifier) and passages via a research subagent
+```
+
+```text
+id            LIT-A-SPEC-55
+title         Draft in Parallel, Condition Through Depth: Adjacent Causal Injection for Speculative Decoding (DSpine)
+authors       Haohui Zhang, Keyu Chen, et al.
+date          arXiv:2609.36173, 2026-09-28
+claims        § A parallel drafter that writes each predecessor's predicted feature into its successor at every layer. Qwen3-8B, T=0, seven-benchmark mean accepted length 3.77 (DFlash) to 4.82; SGLang throughput +23.3% over DFlash.
+value_to_us   Drafter quality work; weights.
+disposition   reference (rejected by rule)
+repro         project page public; not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract (certifier)
+```
+
+```text
+id            LIT-A-SPEC-56
+title         DMTP: A Better First Token for Block Drafting via MTP
+authors       Yuhao Shen, Jianuo Huang, et al.
+date          arXiv:2611.37561, 2026-11-27
+claims        § The target's native MTP module proposes the first token of a block and a DFlash drafter fills the rest conditioned on it. On Qwen3.6-27B, 35B-A3B and Qwen3.8-Next-120B: accepted length up to +35.64% over DFlash2 on long context, serving throughput +17.10 to +23.75% over DFlash.
+value_to_us   Supports taking the checkpoint's MTP head as the first-token lane (lane M), which is the reading recorded under "Drafters"; the DFlash part is weights.
+disposition   reference
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract (certifier)
+```
+
+```text
+id            LIT-A-SPEC-57
+title         Hybrid Spark (arXiv 2611.05611)
+authors       not recorded
+date          arXiv:2611.05611, 2026-11
+claims        § An n-gram drafter beside a model drafter, each verified slot priced by the goodput it earns elsewhere in the batch, so both share one verify budget. 1.10 to 1.62x output throughput over model-only on code editing at batch 4, 1.04 to 1.27x at batch 128, parity on chat.
+value_to_us   One budget for several lanes needs each draft token to carry a survival estimate in one unit; SPEC-D3's scored trie is that.
+disposition   reference
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; search passage via a research subagent; not opened by the certifier
+```
+
+```text
+id            LIT-A-SPEC-58
+title         DForkTree: Accelerating Speculative Decoding with Fork-Aware Block Diffusion Draft Trees
+authors       Zhicheng Zheng, Cheng Zhang, Chenkai Tang, Tianxiang Zhao
+date          arXiv:2611.12356, 2026-11-09
+claims        Training-free: re-scores draft-tree branches with pointwise mutual information from n-grams counted over the target's own outputs (12M n-grams, sorted integer keys on the GPU, 163 MB, built in 27 s), then builds the exact best B-node tree (the top B prefixes by path score always form a tree). For Qwen3.5's gated-delta layers, native per-node state snapshots wrote 0.77 to 12.3 GiB a round; their verifier commits the accepted path in closed form, GDN layers up to 6.0x faster, every tree method 10 to 17% faster end to end. The closed-form commit matches replayed states only to relative error 0.010 (recurrent) and 0.0036 (convolution). Up to 4.75x over autoregressive on Qwen3.5-4B/9B, RTX 5090, batch 1.
+value_to_us   Two parts usable: the PMI term from counts of the target's own outputs (no weights) and the exact top-B tree selection (SPEC-D3). The closed-form commit is not bit-identical, so SPEC-D4 uses buffered factors applied by the serial kernel instead.
+disposition   adopt selection and PMI scoring; reject the closed-form commit (exactness)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract and appendices D, E (implementation, kernels) via the research index
+```
+
+```text
+id            LIT-A-SPEC-59
+title         Speculate Wide, Answer Narrow: Lossless Speculative Tool Execution for Reasoning Agents (SWAN)
+authors       Zihe Song, Wenting Zhao, et al., Philip S. Yu
+date          arXiv:2612.00940, 2026-12-01
+claims        § Speculates tool calls, not tokens: early probes of the agent model, a widened read-only call within a cost budget, results pooled across turns, the real call served only when a pooled result provably contains it. Qwen3-8B hides 85.7%, 29.5%, 67.2% of serial tool time on SWE-bench Verified, BIRD-Bigscale, GAIA-Text-103 (SPORK 55.2%, 10.8%, 37.5%); 70% of the attainable end-to-end latency cut on SWE-bench Verified.
+value_to_us   A harness-level analogue of the drafter (containment instead of token equality); belongs with om-harness, not the engine. End-to-end value bounded by the tool share of an episode.
+disposition   idea only (harness)
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; abstract (certifier)
+```
+
+```text
+id            LIT-A-SPEC-60
+title         Speculative Speculative Decoding (SSD; the optimized algorithm Saguaro)
+authors       Tanishq Kumar, Tri Dao, Avner May
+date          arXiv:2603.03251v3, 2026-05-04; code github.com/tanishqkumar/ssd
+claims        While the target verifies, the drafter on separate hardware pre-drafts the next round for the likely outcomes (accepted count, bonus token). Saguaro sampling multiplies the draft's top-F probabilities by C in [0,1] so the residual max(p_target - p_draft, 0), from which the bonus token is drawn, concentrates on the cached tokens; hit rate is non-increasing in C (proved), acceptance falls as C falls. The paper: "Like ordinary speculative decoding, SSD is lossless." Saguaro fallback switches to a fast backup drafter above a critical batch size. About 30% over strong SD baselines, up to 5x over autoregressive, batch 1, greedy, 4xH100 target and 1xH100 draft.
+value_to_us   With point-mass (weightless) drafts and a position-keyed target sample there is no draft probability to shape; what transfers is pre-building the next plan for each outcome while the verify runs (SPEC-D5), which hides plan-building time rather than draft time.
+disposition   adopt the overlap; residual shaping not applicable
+repro         code public; not reproduced by us
+read_by       Claude cloud session, 2026-12-17; sections 1, 4.2, 4.3 and appendix A.3 via the research index
+```
+
+```text
+id            LIT-A-SPEC-61
+title         Verify-budget schedulers, late 2026: ForeSpark (arXiv 2611.13442), DScale (arXiv 2609.37532), TableTune (arXiv 2610.38968), Nightjar (arXiv 2512.22420), TurboSpec (arXiv 2406.14066)
+authors       various
+date          2024 to 2026-11
+claims        § ForeSpark chooses draft and verify length together (up to 40% of step time at high load was drafting never verified), up to 1.77x over DSpark. DScale: a 112K-parameter predictor, no calibration or speed-curve profiling, verify packed into fixed-address workspaces so captured graphs are reused, +22.2% and +37.7% over DSpark on A100-40GB at concurrency 8 to 32. TableTune measures step time per batch size and draft length on the serving path in minutes and rebuilds the table online. Nightjar switches speculation off when it stops paying. TurboSpec is the earlier goodput feedback loop.
+value_to_us   All are load-aware; at batch 1 they reduce to the length choice. TableTune's measured table is SPEC-S1's shape; Nightjar's off switch is the default plan always staying in the option set.
+disposition   reference for SPEC-S1 and SPEC-S3
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-17; search passages via a research subagent; not opened by the certifier
+```
+
 
 ---
 
