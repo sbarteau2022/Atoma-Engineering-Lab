@@ -8,9 +8,9 @@
 //! depends on its position alone: not on the prompt, its spans or the load.
 //!
 //! Until packet dag-equal-cuts (2026-12-17) every span end was a cut too. No
-//! reuse ever ended there unless it was also a multiple of `chunk`'s page, and
+//! reuse ever ended at one that was not also a page edge, and
 //! the extra cuts made a request's greedy reply under the DAG differ from its
-//! reply without it (2 of 4 requests at 4 bits, `evidence/m1/dag/cuts`).
+//! reply without it (3 of 7 requests at 4 bits, `evidence/m1/dag/cuts`).
 //!
 //! Provenance: written in this repository (§3.5.2).
 
