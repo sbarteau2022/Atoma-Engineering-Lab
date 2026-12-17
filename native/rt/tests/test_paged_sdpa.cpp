@@ -6,6 +6,9 @@
 //
 // Uses real weights from a Qwen3.5-0.8B-8bit safetensors checkpoint passed via
 // argv[1] (no invented weights, no environment variable reads).
+// The served executor's source is included (not linked) so the test can call its host row write,
+// rt::rt_scatter_kv_rows, which has internal linkage; PR-PAGED-5 checks W's pool against it.
+#include "rt_mlx_model_executor.cpp"
 #include "rt_attention_reference.h"
 #include "rt_paged_sdpa.h"
 
@@ -25,6 +28,7 @@
 #include "mlx/mlx.h"
 
 namespace mx = mlx::core;
+
 
 namespace {
 
@@ -834,6 +838,72 @@ void test_runs_parity_and_refusals(const RealLayer3Tensors& t, const std::string
     std::printf("runs: %d (ctx, L, layout) cases bitwise equal to paged_sdpa and to MLX; faults refused\n", checked);
 }
 
+// PR-PAGED-5 arm W: paged_sdpa_write_first against the shipped paged_sdpa and MLX, byte for byte;
+// the pool after W's write against the served executor's host row write; planted faults refused.
+void test_write_first(const RealLayer3Tensors& t, const std::string& arch) {
+    const uint32_t slot_base = 64;
+    int checked = 0;
+    for (const uint32_t P : {16u, 64u}) {
+        for (const uint32_t ctx : {4096u, 4100u, 8192u}) {
+            const uint32_t N = ctx + 1, blocks = (N + P - 1) / P, pages = blocks + 5;
+            const auto sel = rt::paged_sdpa_select(arch, static_cast<int>(N), t.Hq, t.Hkv, 1, t.D);
+            auto k_ctx = mx::slice(t.k_all, {0, 0, 0}, {t.Hkv, static_cast<int>(ctx), t.D});
+            auto v_ctx = mx::slice(t.v_all, {0, 0, 0}, {t.Hkv, static_cast<int>(ctx), t.D});
+            auto k_n = mx::slice(t.k_all, {0, 0, 0}, {t.Hkv, static_cast<int>(N), t.D});
+            auto v_n = mx::slice(t.v_all, {0, 0, 0}, {t.Hkv, static_cast<int>(N), t.D});
+            auto q = mx::contiguous(mx::slice(t.q_all, {0, static_cast<int>(ctx), 0}, {t.Hq, static_cast<int>(N), t.D}));
+            auto nk = mx::contiguous(mx::slice(t.k_all, {0, static_cast<int>(ctx), 0}, {t.Hkv, static_cast<int>(N), t.D}));
+            auto nv = mx::contiguous(mx::slice(t.v_all, {0, static_cast<int>(ctx), 0}, {t.Hkv, static_cast<int>(N), t.D}));
+            const auto want = to_bf16_bits(mx::reshape(
+                mx::fast::scaled_dot_product_attention(mx::reshape(q, {1, t.Hq, 1, t.D}),
+                                                       mx::reshape(mx::contiguous(k_n), {1, t.Hkv, static_cast<int>(N), t.D}),
+                                                       mx::reshape(mx::contiguous(v_n), {1, t.Hkv, static_cast<int>(N), t.D}),
+                                                       t.scale, -1, ""),
+                {t.Hq, 1, t.D}));
+            uint32_t s = 3;
+            while (std::gcd(s, pages) != 1) ++s;
+            for (int layout = 0; layout < 2; ++layout) {
+                std::vector<uint32_t> map(blocks);
+                for (uint32_t b = 0; b < blocks; ++b) map[b] = layout == 0 ? b : (b * s) % pages;
+                const auto mp = build_mapped_pool(k_ctx, v_ctx, P, slot_base, map, pages);
+                const rt::PagedKvView kv{&mp.pool, &mp.block_table, ctx, P, mp.page_floats, slot_base};
+                const auto shipped = to_bf16_bits(rt::paged_sdpa(q, nk, nv, kv, t.scale, sel));
+                // The served executor's host write of the new token, on a host copy of the pool.
+                auto host_bits = to_bf16_bits(mp.pool);
+                {
+                    const uint32_t page = map[ctx / P], pos = ctx % P;
+                    uint16_t* row = host_bits.data() + static_cast<size_t>(page) * mp.page_floats;
+                    const uint64_t k_off = slot_base + uint64_t(pos) * t.Hkv * t.D;
+                    const uint64_t v_off = slot_base + uint64_t(P + pos) * t.Hkv * t.D;
+                    auto nk4 = mx::reshape(nk, {1, t.Hkv, 1, t.D});
+                    auto nv4 = mx::reshape(nv, {1, t.Hkv, 1, t.D});
+                    mx::eval({nk4, nv4});
+                    rt::rt_scatter_kv_rows(nk4, t.Hkv, t.D, 0, 1, row + k_off);
+                    rt::rt_scatter_kv_rows(nv4, t.Hkv, t.D, 0, 1, row + v_off);
+                }
+                const auto got = to_bf16_bits(rt::paged_sdpa_write_first(q, nk, nv, kv, ctx, t.scale, sel));
+                char label[160];
+                std::snprintf(label, sizeof label, "write_first == paged_sdpa bitwise (P=%u ctx=%u layout=%d)", P, ctx, layout);
+                expect_true(got == shipped, label);
+                std::snprintf(label, sizeof label, "write_first == MLX SDPA bitwise (P=%u ctx=%u layout=%d)", P, ctx, layout);
+                expect_true(got == want, label);
+                std::snprintf(label, sizeof label, "pool after write_first == host row write (P=%u ctx=%u layout=%d)", P, ctx, layout);
+                expect_true(to_bf16_bits(mp.pool) == host_bits, label);
+                ++checked;
+                if (ctx == 4096 && layout == 1) {
+                    expect_throws_containing([&] { (void)rt::paged_sdpa_write_first(q, nk, nv, kv, ctx + 1, t.scale, sel); },
+                                             "wrong slot", "write_first wrong slot");
+                    mx::array short_bt(map.data(), mx::Shape{static_cast<int>(blocks - 1)}, mx::uint32);
+                    const rt::PagedKvView kvs{&mp.pool, &short_bt, ctx, P, mp.page_floats, slot_base};
+                    expect_throws_containing([&] { (void)rt::paged_sdpa_write_first(q, nk, nv, kvs, ctx, t.scale, sel); },
+                                             "block table too short", "write_first short block table");
+                }
+            }
+        }
+    }
+    std::printf("write_first: %d (P, ctx, layout) cases bitwise equal to paged_sdpa and MLX, pool equal to the host write; faults refused\n", checked);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "Usage: %s <path/to/Qwen3.5-0.8B-8bit/model.safetensors>\n", argv[0]);
@@ -851,6 +921,7 @@ int main(int argc, char** argv) {
     test_row_invariance_bitwise(tensors, arch);
     test_gqa_head_split(tensors, arch);
     test_runs_parity_and_refusals(tensors, arch);
+    test_write_first(tensors, arch);
     report_metal_pso_limits(arch);
 
     if (g_failed != 0) {
