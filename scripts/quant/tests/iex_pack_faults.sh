@@ -4,22 +4,23 @@
 #
 # Usage: iex_pack_faults.sh <checkpoint dir> <python with numpy>
 #
-# One small matrix (16 rows) is packed: twice as the packer is (the bytes must be equal and the check must pass), then
+# Two small matrices (16 and 512 rows; some faults change no byte of the first) are packed: twice as the packer is (the bytes must be equal and the check must pass), then
 # once per fault. The packer's source is changed in place, one fault at a time, and put back from git.
 set -u
 [ $# = 2 ] || { echo "usage: iex_pack_faults.sh <checkpoint dir> <python with numpy>"; exit 2; }
 ckpt=$1 py=$2
 cd "$(dirname "$0")/.." || exit 2
 src=iex_pack/src/main.rs
-name=model.language_model.layers.0.linear_attn.in_proj_a.weight
+one=model.language_model.layers.0.linear_attn.in_proj_a.weight
+two=model.language_model.layers.3.self_attn.k_proj.weight
 git diff --quiet HEAD -- "$src" || { echo "refused: $src is changed; commit it first"; exit 2; }
 work=$(mktemp -d) || exit 2
 trap 'git checkout -q HEAD -- "$src"; rm -rf "$work"' EXIT
 bad=0
 
 build() { (cd iex_pack && env -u CARGO_TARGET_DIR cargo build --release --offline -q) || { echo "refused: the packer does not build"; exit 2; }; }
-pack() { iex_pack/target/release/iex-pack "$ckpt" "$work/$1" --only "$name" > /dev/null || { echo "refused: the packer stopped"; exit 2; }; }
-check() { "$py" -I -B iex_pack_check.py "$ckpt" "$work/$1" "$name" > "$work/$1.txt" 2>&1; }
+pack() { iex_pack/target/release/iex-pack "$ckpt" "$work/$1" --only "$one" --only "$two" > /dev/null || { echo "refused: the packer stopped"; exit 2; }; }
+check() { "$py" -I -B iex_pack_check.py "$ckpt" "$work/$1" "$one" "$two" > "$work/$1.txt" 2>&1; }
 same() { cmp -s "$work/a/X16.safetensors" "$work/$1/X16.safetensors" && cmp -s "$work/a/X8.safetensors" "$work/$1/X8.safetensors"; }
 
 build; pack a; pack b
