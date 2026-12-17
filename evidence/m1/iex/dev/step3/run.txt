@@ -1,0 +1,103 @@
+commit e96f9d95700e795a8474709cb4837ad7c72162d1caeb75a27ffa5d9d7b77b865
+== the ground: weights and refusals
+ok    all 320 tensors are the file's values in float32, 1 added to 61 norms (53248 values); 168 passed over
+ok    caught: the 1 added in bf16 changes 61 of 61 norms
+ok    caught: one value one step away
+ok    refused, a tensor of the model is missing: Missing 1 parameters: 
+ok    refused, a tensor the model has no place for: Received 1 parameters not in model: 
+ok    refused, a tensor of another shape: Expected shape (256,) but received shape (8,) for parameter language_model.model.layers.3.self_attn.q_norm.weight
+ok    the vision tower and the MTP head are passed over
+ok    refused, a tensor neither used nor ignored: reference: tensor model.audio.x is neither used nor on the ignored list
+ok    refused, a judged case's ids under another name: reference: development text x is a judged case
+ok    refused, a judged case's name: reference: development text held-a is a judged case
+ok    refused, a file that is no development file: reference: (tmp)/tmpipmfkzf4/t.txt is not a file of development texts
+ok    refused, a count that is not the ids': reference: text dev-13 does not hold the ids it states
+ok    the development file is taken (8 texts)
+ok    refused, another checkpoint than the original: reference: ~/models/Qwen3.5-0.8B-bf16 is not the original checkpoint (weights_digest=a5a63d80bd06af813beadc9dbce77ac13add7931433157
+ok    refused, a directory that holds a run: reference: the out dir is missing or holds a run ((tmp)/tmpipmfkzf4)
+ok    a tie goes to the lowest id
+ok    refused, a row that is not finite: reference: a row is not finite float32 (dtype=float32)
+test_iex_g32: all as expected
+ok    test_iex_g32.py
+== the ground, twice
+reference iex-g32: case dev-1 written
+reference iex-g32: case dev-13 written
+reference iex-g32: case dev-late written
+reference iex-g32: case dev-60 written
+reference iex-g32: case dev-64 written
+reference iex-g32: case dev-130 written
+reference iex-g32: case dev-1015 written
+reference iex-g32: case dev-1023 written
+reference iex-g32: development, 8 cases
+reference iex-g32: case dev-1 written
+reference iex-g32: case dev-13 written
+reference iex-g32: case dev-late written
+reference iex-g32: case dev-60 written
+reference iex-g32: case dev-64 written
+reference iex-g32: case dev-130 written
+reference iex-g32: case dev-1015 written
+reference iex-g32: case dev-1023 written
+reference iex-g32: development, 8 cases
+ok    two runs of the ground are equal, ids and rows
+cases_sha256 c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338	case dev-1
+one_pass_agrees 32	case dev-13
+one_pass_agrees 32	case dev-late
+one_pass_agrees 32	case dev-60
+one_pass_agrees 32	case dev-64
+one_pass_agrees 32	case dev-130
+one_pass_agrees 32	case dev-1015
+one_pass_agrees 32	case dev-1023
+one_pass_agrees 32	
+== the replay against the rows PR-VERIFY-M-1's development runs recorded
+parity fed: wrote ~/dev/atoma-fixtures/iex/step3-dev/control/8bit-fed.txt
+ok    8bit dev-1: 33 rows as recorded
+ok    8bit dev-13: 33 rows as recorded
+ok    8bit dev-late: 33 rows as recorded
+ok    8bit dev-60: 33 rows as recorded
+ok    8bit dev-64: 33 rows as recorded
+ok    8bit dev-130: 33 rows as recorded
+ok    8bit dev-1015: 33 rows as recorded
+ok    8bit dev-1023: 33 rows as recorded
+parity fed: wrote ~/dev/atoma-fixtures/iex/step3-dev/control/4bit-fed.txt
+ok    4bit dev-1: 33 rows as recorded
+ok    4bit dev-13: 33 rows as recorded
+ok    4bit dev-late: 33 rows as recorded
+ok    4bit dev-60: 33 rows as recorded
+ok    4bit dev-64: 33 rows as recorded
+ok    4bit dev-130: 33 rows as recorded
+ok    4bit dev-1015: 33 rows as recorded
+ok    4bit dev-1023: 33 rows as recorded
+ok    sixteen comparisons were made (16)
+== planted faults of the replay (8-bit)
+ok    refused, the judged cases on a development run's ids: parity: the fed ids are of another case file (theirs=c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338, ours=ca8c13dfc811e56450ef5043e36aaaf6daceb88e76204c
+ok    refused, ids made from another case file: parity: the fed ids are of another case file (theirs=_723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338, ours=c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3
+ok    refused, 31 ids: parity: case dev-1 holds 31 fed ids, not 32
+ok    refused, an id outside the vocabulary: parity: case dev-1: id 248320 is outside the vocabulary
+ok    refused, another checkpoint: parity: the checkpoint is not the one named (weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93)
+parity fed: wrote ~/dev/atoma-fixtures/iex/step3-dev/faults/one-fed.txt
+      first row that differs: 17
+ok    caught: one fed id changed moves the rows from that id on, and none before
+ok    and no row of another text
+ok    refused, a directory that holds the run: parity: the out dir is missing or holds a run (~/dev/atoma-fixtures/iex/step3-dev/faults)
+== the arms A8 and A4 on the ground's ids (development, not a result)
+parity fed: wrote ~/dev/atoma-fixtures/iex/step3-dev/arms/A8-fed.txt
+parity fed: wrote ~/dev/atoma-fixtures/iex/step3-dev/arms/A4-fed.txt
+      text      arm  mean |difference| from G32   same top id, of 33
+      dev-1     A8   0.053813                     33
+      dev-1     A4   0.559135                     30
+      dev-13    A8   0.055320                     32
+      dev-13    A4   0.608220                     30
+      dev-late  A8   0.050189                     31
+      dev-late  A4   0.571125                     29
+      dev-60    A8   0.050906                     32
+      dev-60    A4   0.557570                     26
+      dev-64    A8   0.055107                     33
+      dev-64    A4   0.593180                     27
+      dev-130   A8   0.055680                     30
+      dev-130   A4   0.578286                     28
+      dev-1015  A8   0.049017                     33
+      dev-1015  A4   0.525325                     28
+      dev-1023  A8   0.060044                     33
+      dev-1023  A4   0.627017                     31
+ok    the 8-bit arm lies nearer the ground than the 4-bit arm
+iex_step3_dev: all as expected

@@ -1,4 +1,4 @@
-# PR-IEX-1, steps 1 and 2: the packer and the exact sums
+# PR-IEX-1, steps 1 to 3: the packer, the exact sums, the ground and the replay
 
 Provenance: ours, made on the M1 on 2026-12-16 from the weights at `2fc06364` (`evidence/m1/mtp-checkpoint/`) and the
 development texts of U-1. Consumer: the certifier's review before step 3. No number here is a result of PR-IEX-1.
@@ -32,3 +32,29 @@ block states it, held-a through the model, is still to be run.
 
 Again: `iex_pack_faults.sh` and `iex_e1_faults.sh` in `scripts/quant/tests` state their arguments. The packs and the
 recorded inputs are on the M1 in `~/dev/atoma-fixtures/iex`.
+
+## Step 3: the ground G32 and the fed-ids mode (2026-12-17)
+
+Consumer: the certifier's review before step 4. Development texts only; none of the thirteen cases was run.
+
+- **The ground**: `reference.py iex-g32`. It widens each stored tensor to float32 first and lets mlx-lm rename and add
+  the 1 afterwards, so the 1 is added in float32. `mlx_lm.load` adds it in bf16, which changes all 61 norms. It names
+  and refuses a tensor that is neither the language model's nor under `model.visual.` or `mtp.`.
+- **The replay**: `parity fed`, in `src/fed.rs`, for A8 and A4 as served (paged read, pieces of one page, then one step
+  per fed id). `native/rt` is unchanged.
+- `step3/run.txt`: the whole output of `scripts/quant/tests/iex_step3_dev.sh` at the commit it names (home and temporary
+  paths shortened). `G32-dev.txt`, `A8-fed-dev.txt` and `A4-fed-dev.txt` are the records it wrote. The logits are on the
+  M1 in `~/dev/atoma-fixtures/iex/step3-dev` (1.7 GB).
+
+What it shows
+- All 320 tensors equal the file's bytes, read without MLX, in float32. Two runs of the ground are byte for byte equal.
+- Fed the ids that PR-VERIFY-M-1's development runs chose, the replay gives the rows those runs recorded, bit for bit:
+  8 texts at 8 and at 4 bit, 16 of 16. Another mode of the runner wrote those records.
+- The planted faults are refused by name or change what they should; one changed id moves the rows from that id on.
+- MLX's two hashes after the run are those before it (`env-mlx-lm.txt`).
+
+What it does not show. The table of distances at the end of `run.txt` is a check of direction on practice texts (8-bit
+nearer than 4-bit), not Q1 and not a result. Nothing independent of mlx-lm checks the ground's forward pass.
+
+Found on the way: on its first try the loader asked the GPU to convert all the weights while the file was still being
+read, and the GPU stopped with a timeout. It now reads each tensor before converting it, and has not failed since.

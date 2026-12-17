@@ -37,6 +37,15 @@ PR-MLX-3 has the same two modes over its thirteen cases, with the functions of
 scripts/verify/pr_mlx3_judge.py, and writes <label>-reference3.txt:
   python -I -B reference.py mlx3 <checkpoint dir> <cases file> <ours dir of run A> <out dir> <label>
   python -I -B reference.py mlx3-standin <checkpoint dir> <cases file> <out dir> <label>
+
+PR-IEX-1's ground G32, from the ORIGINAL checkpoint (bf16, revision 2fc06364):
+  python -I -B reference.py iex-g32 <checkpoint dir> <PR-MLX-3 case file> <judged|development file> <out dir>
+Every tensor is widened to float32 as it is read, before mlx-lm's own clean-up of the names, so the 1
+that this checkpoint leaves off its norm weights is added in float32 and not rounded to bf16 (what
+mlx_lm.load does). A tensor that is neither the language model's nor on the ignored list is refused by
+name. Per case: the case in one pass, then 32 cached steps, greedy, ties to the lowest id, choose the
+fed ids; then one pass over case + ids gives the 33 rows (<out dir>/G32-<case>.f32). The text file,
+<out dir>/G32.txt, is written last. `judged` runs the thirteen cases; a development file may hold none.
 """
 import hashlib
 import sys
@@ -446,8 +455,152 @@ def main3():
     print("cases=%d positions=%d decided=%d R32=%s" % (len(g.CASES), len(g.CASES) * (FED + 1), decided, r32_dtype))
 
 
+IEX_LANGUAGE = "model.language_model."
+IEX_IGNORED = ("model.visual.", "mtp.")
+# om-weights-digest-v1 of ~/models/Qwen3.5-0.8B-bf16 (evidence/m1/mtp-checkpoint/).
+IEX_DIGEST = "a5a63d80bd06af813beadc9dbce77ac13add7931433157fa799749cfcf849702"
+
+
+def iex_weights(ckpt):
+    """(the language model's tensors as stored but float32, how many were passed over)."""
+    import glob
+
+    stored = {}
+    for path in sorted(glob.glob(ckpt + "/*.safetensors")):
+        stored.update(mx.load(path))
+    kept = {}
+    for name, v in stored.items():
+        if name.startswith(IEX_LANGUAGE):
+            if not mx.issubdtype(v.dtype, mx.floating):
+                raise SystemExit("reference: tensor %s is not floating point (%s)" % (name, v.dtype))
+            # Read from the disk first: a GPU command that waits for the whole file runs into
+            # the GPU's time limit on the M1.
+            mx.eval(v)
+            kept[name] = v.astype(mx.float32)
+            mx.eval(kept[name])
+        elif not name.startswith(IEX_IGNORED):
+            raise SystemExit("reference: tensor %s is neither used nor on the ignored list" % name)
+    return kept, len(stored) - len(kept)
+
+
+def iex_model(ckpt):
+    """mlx-lm's model of the original checkpoint, every parameter float32."""
+    from pathlib import Path
+
+    from mlx.utils import tree_flatten
+    from mlx_lm.utils import _get_classes, load_config
+
+    config = load_config(Path(ckpt))
+    if "quantization" in config or "quantization_config" in config:
+        raise SystemExit("reference: %s is a quantized checkpoint" % ckpt)
+    weights, passed = iex_weights(ckpt)
+    model_class, args_class = _get_classes(config)
+    model = model_class(args_class.from_dict(config))
+    clean = model.sanitize(weights)
+    if len(clean) != len(weights):
+        raise SystemExit("reference: mlx-lm dropped %d tensors of the language model" % (len(weights) - len(clean)))
+    # strict: a parameter without a tensor, a tensor without a parameter or another shape is refused.
+    model.load_weights(list(clean.items()), strict=True)
+    model.eval()
+    mx.eval(model.parameters())
+    other = [n for n, p in tree_flatten(model.parameters()) if p.dtype != mx.float32]
+    if other:
+        raise SystemExit("reference: parameters that are not float32: %s" % other[:3])
+    return model, len(clean), passed
+
+
+def iex_cases(judged_path, which):
+    """(kind, [(name, ids)], sha256 of the file they came from)."""
+    g, _ = load_judge("pr_mlx3_judge")
+    judged = g.read_cases(judged_path)
+    if which == "judged":
+        return "judged", [(n, judged[n]) for n in g.CASES], g.CASES_SHA256
+    head = open(which, encoding="utf-8").readline().rstrip("\n")
+    if head != "PR-VERIFY-M-1 development cases":
+        raise SystemExit("reference: %s is not a file of development texts" % which)
+    _, blocks, _ = g.g2.parse_blocks(which, head)
+    cases = []
+    for name, block in blocks.items():
+        ids = g.g2.ints(block["ids"])
+        if ids[0] != len(ids) - 1 or not ids[0]:
+            raise SystemExit("reference: text %s does not hold the ids it states" % name)
+        if name in judged or ids[1:] in judged.values():
+            raise SystemExit("reference: development text %s is a judged case" % name)
+        cases.append((name, ids[1:]))
+    if not cases:
+        raise SystemExit("reference: %s holds no text" % which)
+    return "development", cases, g.g2.sha256_file(which)
+
+
+def iex_lowest_argmax(v):
+    import numpy as np
+
+    row = np.array(v)
+    if row.dtype != np.float32 or not np.isfinite(row).all():
+        raise SystemExit("reference: a row is not finite float32 (dtype=%s)" % row.dtype)
+    return int(np.argmax(row))
+
+
+def iex_g32():
+    import os
+
+    import mlx_lm
+
+    ckpt, judged_path, which, outdir = sys.argv[2:6]
+    kind, cases, cases_sha = iex_cases(judged_path, which)
+    text_path = outdir + "/G32.txt"
+    if not os.path.isdir(outdir) or os.path.exists(text_path):
+        raise SystemExit("reference: the out dir is missing or holds a run (%s)" % outdir)
+    digest = load_weights_digest().weights_digest(ckpt)
+    if digest != IEX_DIGEST:
+        raise SystemExit("reference: %s is not the original checkpoint (weights_digest=%s)" % (ckpt, digest))
+    model, used, passed = iex_model(ckpt)
+    body = []
+    vocab = None
+    for name, ids in cases:
+        cache = make_prompt_cache(model)
+        row = model(mx.array([ids]), cache=cache)[0, -1, :]
+        fed = []
+        for _ in range(FED):
+            fed.append(iex_lowest_argmax(row))
+            row = model(mx.array([[fed[-1]]]), cache=cache)[0, -1, :]
+        del cache, row
+        out = model(mx.array([ids + fed]))
+        if out.dtype != mx.float32:
+            raise SystemExit("reference: the pass returned %s" % out.dtype)
+        rows = mx.contiguous(out[0, len(ids) - 1 :, :])
+        mx.eval(rows)
+        vocab = rows.shape[1]
+        raw, as_np = as_rows(rows, vocab)
+        path = "%s/G32-%s.f32" % (outdir, name)
+        if os.path.exists(path):
+            raise SystemExit("reference: %s exists; a run is written once" % path)
+        open(path, "wb").write(raw)
+        # How many of the 32 ids the one pass would also have chosen: reported, judged by nothing.
+        same = sum(iex_lowest_argmax(as_np[j]) == fed[j] for j in range(FED))
+        body += ["case " + name, "fed32 " + " ".join(map(str, fed)), "one_pass_agrees %d" % same,
+                 "rows_sha256 " + hashlib.sha256(raw).hexdigest(), "end"]
+        del out, rows, raw, as_np
+        mx.clear_cache()
+        print("reference iex-g32: case %s written" % name, flush=True)
+    lib = os.path.join(os.path.dirname(mx.__file__), "lib")
+    g2 = load_judge()[0]
+    lines = ["PR-IEX-1 G32", "kind " + kind, "arm G32 activations float32", "weights_digest " + digest,
+             "tensors_used %d" % used, "tensors_ignored %d" % passed, "cases_sha256 " + cases_sha,
+             "mlx " + mx.__version__, "mlx_lm " + mlx_lm.__version__,
+             "libmlx_sha256 " + g2.sha256_file(lib + "/libmlx.dylib"),
+             "metallib_sha256 " + g2.sha256_file(lib + "/mlx.metallib"),
+             "program_sha256 " + g2.sha256_file(os.path.abspath(__file__)), "vocab %d" % vocab]
+    open(text_path, "w", encoding="utf-8").write("\n".join(lines + body) + "\n")
+    print("reference iex-g32: %s, %d cases" % (kind, len(cases)))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
+    if len(sys.argv) > 1 and sys.argv[1] == "iex-g32":
+        if len(sys.argv) != 6:
+            raise SystemExit(__doc__)
+        iex_g32()
+    elif len(sys.argv) > 1 and sys.argv[1] == "mlx2-standin":
         if len(sys.argv) != 6:
             raise SystemExit(__doc__)
         standin()
