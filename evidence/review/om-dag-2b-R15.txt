@@ -122,3 +122,26 @@ Mutants re-run: S3, S4, S5, S6, S7, S11, G3, N1 caught; writer-ignored and ties-
    chunk-edge rule, salt, kind, parent, lcp off by one, count cap, partial step caught; start-ignored equivalent.
    B3 removal survives in the cloud (see B3).
 Not done: F1 (stream race) is the M1's fix; N2 (gate covers stride 1, one live sequence) stands.
+
+M1 RE-REVIEW (the reviewer on the M1, 2026-12-17; the fixes of B1 to B3 read at d57a79d, run at d57a79d and edaaf25)
+Run, output in evidence/m1/dag/:
+- crates/om-server/tests/dag_gate.rs compiles with the mlx feature at d57a79d. Overlap off, 8 and 4 bit: 48 reuses and 444
+  pages byte-equal on each, all ids equal to the reply from nothing, the new way "parting inside system" included (reuse
+  192 of p1-256, 960 of p1-1024: the page edge before the parting point).
+- Overlap on at edaaf25 (the stream fix merged): the copy of the gate, both models in one process, 3 runs of 3 pass with
+  the same counts, 2,032 overlapped steps used on each model. Before the fix each of four such runs lost a reply.
+Read: shared_start, the second half of TypedIndex::lookup, the chunk-edge rule, the cap in record_reuse, keep_failure.
+- B1 CLOSED. A stored sibling is taken only under the same parent, kind, start and salt and only if prefill wrote it; a
+  block is taken only if it ends inside the shared ids; inside the partly shared span a cut must be a chunk edge.
+- B2 CLOSED by the tests named in the response. I did not run the mutants again.
+- B3 CLOSED. crates/om-server/tests/engines.rs (PR 84) asserts that last_failure() carries MLX's own text, and fails with
+  the words dropped (evidence/m1/stream-race/).
+- F1 CLOSED by PR 84 and the three runs above.
+N4 (new, no wrong answer, only lost reuse) shared_start picks the sibling that shares the most ids without asking whether
+   its pages are still cached. If they are gone, a sibling that shares a little less and is still cached is not tried; at
+   equal length the smaller identity wins the same way. Fix when it costs something: ask for the cached length, not the
+   shared length.
+N2 stands: the gate covers stride 1 and one live sequence.
+Found while running: the earlier overlap copy no longer compiled against the changed gate; its new diff is committed, and
+the runs above are of the new copy.
+Verdict on the M1's part: nothing blocks the merge.
