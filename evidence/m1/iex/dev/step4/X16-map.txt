@@ -1,0 +1,193 @@
+PR-IEX-1 map
+kind development
+arm X16 activations int8
+says exact integer sums; embedding rows are beta m c in float32
+weights_digest a5a63d80bd06af813beadc9dbce77ac13add7931433157fa799749cfcf849702
+pack_sha256 f5fcbb9362587b488a0ffb31e317734982c1255569291457f41935ca7fab74c6
+cases_sha256 c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338
+g32_sha256 18afcf60774b5282307faf62beb93770427f5c6e4a61a60eb680a71a3716fb90
+mlx 0.32.5
+libmlx_sha256 0b8158bf29ecac60049f9163dda9537aab10d6fd8aa3d7614c646c3e6f810750
+metallib_sha256 5871f53317992c3c325c9079cecb9554bf4fe25c8060b1aa42ca847ddd8b747e
+program_sha256 164377c4d040355ba5410b1a800d517956afb33d9515b5bf2d1f8461c5fc9c6a
+linear_sha256 66290f75f902aece14ea24b368cb335e09c2a3fb663fcb6810a5770ef7fb4f16
+case dev-late ids 34
+  by_token_sha256 a0f7b8fccc5d12a55743f977faab63b91509075be9e7d5f5cb0dc7315f0212e9
+pair dev-late control rows 0 to 33
+  first_difference none
+  isolated none
+  actual_sha256 2cb7cb5e93eb2bc30916db25e66c6ad200c3b39592232851f1c91ba31f779d6d
+  isolated_sha256 d97c4aeece09811ef04af5c81b5f8eff127f3d8fb538be51938aa8c1d87700a4 operations 357
+pair dev-late one-pass rows 0 to 33
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 33 of 34 rows
+  isolated_op 07.attention 33 of 34 rows
+  isolated_op 11.attention 33 of 34 rows
+  isolated_op 15.attention 33 of 34 rows
+  isolated_op 19.attention 33 of 34 rows
+  isolated_op 23.attention 33 of 34 rows
+  actual_sha256 09cb458ac690fb932d689e43d82958e0e711c5b4f087a7001c7209f2db6ea825
+  isolated_sha256 08170d8903f6231a1bc6a6cb09fa8b6d21b9c55016b61362a807f024295c3268 operations 357
+pair dev-late pieces-64 rows 0 to 33
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 33 of 34 rows
+  isolated_op 07.attention 33 of 34 rows
+  isolated_op 11.attention 33 of 34 rows
+  isolated_op 15.attention 33 of 34 rows
+  isolated_op 19.attention 33 of 34 rows
+  isolated_op 23.attention 33 of 34 rows
+  actual_sha256 09cb458ac690fb932d689e43d82958e0e711c5b4f087a7001c7209f2db6ea825
+  isolated_sha256 08170d8903f6231a1bc6a6cb09fa8b6d21b9c55016b61362a807f024295c3268 operations 357
+pair dev-late M1 rows 34 to 65
+  first_difference none
+  isolated none
+  actual_sha256 022ac68261f32269316fc0bbc527255302b0d1902637639a5134f4167923db7d
+  isolated_sha256 81e55844baa96a674b2f38f4567040056eb118959b7678a7e99329c71df1b247 operations 357
+pair dev-late M2 rows 34 to 65
+  first_difference none
+  isolated none
+  actual_sha256 a7e8f886cd3cdec26ac9a81954ae9e0ee6ce19befc82037f78b8d9bee2ce5a99
+  isolated_sha256 f1414dc51ed13796d5fe52e5f73e5f095ee407386875cfc21f00b140c4474d67 operations 357
+pair dev-late M4 rows 34 to 65
+  first_difference none
+  isolated none
+  actual_sha256 48464c4e405a0ef85097dcb9fdc00c877f666c12749fcd727d0ea542c6485eed
+  isolated_sha256 f3bbe68e8fa2ccc371a6b04a2d5142a2f0ac4156780898b8b293a9bfacaa6b6a operations 357
+pair dev-late M8 rows 34 to 65
+  first_difference none
+  isolated none
+  actual_sha256 5a71df570359df3c88257cf8803211d15bb2d27c1814d636e98e82835bc8718e
+  isolated_sha256 31d7b5d3a76329503a7e058bfcdbb598dc3f16cbae09ad215bc4a35c9e72f600 operations 357
+pair dev-late M16 rows 34 to 65
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 32 of 32 rows
+  isolated_op 07.attention 32 of 32 rows
+  isolated_op 11.attention 32 of 32 rows
+  isolated_op 15.attention 32 of 32 rows
+  isolated_op 19.attention 32 of 32 rows
+  isolated_op 23.attention 32 of 32 rows
+  actual_sha256 4b11bcc4a5eeabac9222efd30847e09fa55aac13c7c183b4f64173fbba7b1162
+  isolated_sha256 065677819e532d52b6aedd813141095e786ebd6fc980620c6abcc8a63bd272d8 operations 357
+case dev-13 ids 13
+  by_token_sha256 1c89b3761eaa3433a719053c04b9bc224fe00f34949e58b4021f6e482a74e703
+pair dev-13 control rows 0 to 12
+  first_difference none
+  isolated none
+  actual_sha256 ac4f6dfb804d4342caa7fe2fe90856ee13f6329307a10c8622f173bcd33dfdcf
+  isolated_sha256 5932ae654b76f5b895f60e3e753beaaa5d264b2be179f107c973289338fc5b58 operations 357
+pair dev-13 one-pass rows 0 to 12
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 12 of 13 rows
+  isolated_op 07.attention 12 of 13 rows
+  isolated_op 11.attention 12 of 13 rows
+  isolated_op 15.attention 12 of 13 rows
+  isolated_op 19.attention 12 of 13 rows
+  isolated_op 23.attention 12 of 13 rows
+  actual_sha256 942131293a5619fe376033a6f5f1d47cb884c80726cf85984e6cec2eebaac154
+  isolated_sha256 f97e222fc62e929121b84ba34c41a961af847c98086952fa25f43b1bf274c08d operations 357
+pair dev-13 pieces-64 rows 0 to 12
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 12 of 13 rows
+  isolated_op 07.attention 12 of 13 rows
+  isolated_op 11.attention 12 of 13 rows
+  isolated_op 15.attention 12 of 13 rows
+  isolated_op 19.attention 12 of 13 rows
+  isolated_op 23.attention 12 of 13 rows
+  actual_sha256 942131293a5619fe376033a6f5f1d47cb884c80726cf85984e6cec2eebaac154
+  isolated_sha256 f97e222fc62e929121b84ba34c41a961af847c98086952fa25f43b1bf274c08d operations 357
+pair dev-13 M1 rows 13 to 44
+  first_difference none
+  isolated none
+  actual_sha256 fe6b06c0872a00c95571cc418460ffbed5dbac4eac7dcfdc7c2649dd5b1dfa06
+  isolated_sha256 70371c26fc5687775cad78ea1219c0b47aef51c481d5ac094af2df0fe711f81e operations 357
+pair dev-13 M2 rows 13 to 44
+  first_difference none
+  isolated none
+  actual_sha256 c711d1def42c6d62e755ed54d875d659ed58c15c927a09ebff6c1272f0b5bd47
+  isolated_sha256 a4576a71ba2c0693ac011200999f1a6d5578f0db0ad499b4eb9a3a4b0b0c33f8 operations 357
+pair dev-13 M4 rows 13 to 44
+  first_difference none
+  isolated none
+  actual_sha256 00e527837e0faff6949a1b02f9933e1e54d2c91cfd7cad0c004171739d154804
+  isolated_sha256 e81503709788721f37759d8cc59b2a62bcad40d04d5023657a07c2b5232d3598 operations 357
+pair dev-13 M8 rows 13 to 44
+  first_difference none
+  isolated none
+  actual_sha256 a0f437e846d24cb8dcebcf97e369cf9583ac8d0a357141509bdc53c146f9d6c1
+  isolated_sha256 f16178edb0ca73b408eac172bf4d9fc2899a848b5fccf88fdc65f38d311f2659 operations 357
+pair dev-13 M16 rows 13 to 44
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 32 of 32 rows
+  isolated_op 07.attention 32 of 32 rows
+  isolated_op 11.attention 32 of 32 rows
+  isolated_op 15.attention 32 of 32 rows
+  isolated_op 19.attention 32 of 32 rows
+  isolated_op 23.attention 32 of 32 rows
+  actual_sha256 11ec20c26ebcac2262452272444c2409d9c8818aada702e224b0405e3524ea4c
+  isolated_sha256 31736d2831f08017fa4bca83968c59c8f26d7fcb440d19d990a961136bcb0302 operations 357
+case dev-1015 ids 1015
+  by_token_sha256 3a9576c2d7e477b0c44e1a87b38d540abb42b8478f329538312c3b82e5f107bc
+pair dev-1015 control rows 0 to 1014
+  first_difference none
+  isolated none
+  actual_sha256 2d851f75f6c06cb9143a19eda18a3b7f8794e6a37ca729b62589e2c25c90af94
+  isolated_sha256 d47fb82f6fb2896de9e70f470863bd69a7f81615eeb52dae8789ffe7e455586d operations 357
+pair dev-1015 one-pass rows 0 to 1014
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 1014 of 1015 rows
+  isolated_op 07.attention 1014 of 1015 rows
+  isolated_op 11.attention 1014 of 1015 rows
+  isolated_op 15.attention 1014 of 1015 rows
+  isolated_op 19.attention 1014 of 1015 rows
+  isolated_op 23.attention 1014 of 1015 rows
+  actual_sha256 3614ed3ae5fa18c4e8b2921d1b4d3433cecd70a675fd851d660308f3cceb2506
+  isolated_sha256 ee30c14edf847990f28da5235b076666b411bbf0464ee82b091a80de78bfc3a7 operations 357
+pair dev-1015 pieces-64 rows 0 to 1014
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 1014 of 1015 rows
+  isolated_op 07.attention 1014 of 1015 rows
+  isolated_op 11.attention 1014 of 1015 rows
+  isolated_op 15.attention 1014 of 1015 rows
+  isolated_op 19.attention 1014 of 1015 rows
+  isolated_op 23.attention 1014 of 1015 rows
+  actual_sha256 a6beac41f80cd3e8c05e149f4e3b062798ddd61c3ab7f6891266d9945063509d
+  isolated_sha256 03f367bddbeeef4f3990c69e9e3c9325e5876bc584d65f64cd2178c5d4b529ec operations 357
+pair dev-1015 M1 rows 1015 to 1046
+  first_difference none
+  isolated none
+  actual_sha256 d229bd116625a8b2faf00cb7266bee52f701858a6397ec8ab9eae852a096b08d
+  isolated_sha256 8e384cff28edd6137ff8e56779adfb2be669c306c91781ee4a4848ae047985d4 operations 357
+pair dev-1015 M2 rows 1015 to 1046
+  first_difference none
+  isolated none
+  actual_sha256 2b40c03d1643c40a2835e7a07a97433745f607ac5be33a6ae6654c75197ed408
+  isolated_sha256 59a879f5740140577b4080f475b5e0c28c1582724aba707cfc35c90cbd6a4786 operations 357
+pair dev-1015 M4 rows 1015 to 1046
+  first_difference none
+  isolated none
+  actual_sha256 b523640eb197cacd8924c8ec5998017003f769f5b6567426e96c3894202b7362
+  isolated_sha256 5b16389881a21dda5df01a59391646dd205d0a382597b9b22c08d95258ced923 operations 357
+pair dev-1015 M8 rows 1015 to 1046
+  first_difference none
+  isolated none
+  actual_sha256 730d272f19b0fd4015568da79e60f5dcf6902fa18a7fecd1ef1631aa68de91b9
+  isolated_sha256 e38a3837eee109285520dd9728418186fc88aa2fca3a7ce2445496e55eb02f72 operations 357
+pair dev-1015 M16 rows 1015 to 1046
+  first_difference 03.attention
+  isolated attention (6)
+  isolated_op 03.attention 32 of 32 rows
+  isolated_op 07.attention 32 of 32 rows
+  isolated_op 11.attention 32 of 32 rows
+  isolated_op 15.attention 32 of 32 rows
+  isolated_op 19.attention 32 of 32 rows
+  isolated_op 23.attention 32 of 32 rows
+  actual_sha256 5505b1a06374fb022e96d913c6f83660bbb2478fdbb727769ba33f99d43c9d0f
+  isolated_sha256 05b0ccf22cecb5102b208861f4b645032e572a9aae06904bda0c04d1944286c7 operations 357

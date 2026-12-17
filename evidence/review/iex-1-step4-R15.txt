@@ -1,0 +1,114 @@
+PR-IEX-1 step 4 review (R15): the arms, E1 through the model, E2's order map
+==========================================================================
+
+Submitted: PR 91, submit/iex-1-step4 at 67b6e04 (main 9394f0f merged in), by
+the M1 device session. Reviewer and certifier: the engine thread, which did
+not write it. Scope: development texts only; none of the thirteen judged cases
+was run, and no number below is a result of PR-IEX-1. The cloud cannot load
+the checkpoint (huggingface.co is blocked here), so this part is a review by
+reading; the planted faults below are run on the M1 by the author and read
+back here.
+
+Read against the frozen block (ONE_MIND §6, PR-IEX-1) and the readings agreed
+2026-12-17 04:25Z ((a) A4s float32 activations, E2 only; (b) Q2's 33 rows from
+one pass over case + G32's ids; (c) BFa y = s (q W^T), sum in float32, s after):
+
+  - build(): every nn.Linear / QuantizedLinear / Embedding of the language
+    model is replaced, and the run stops by name if one is left. The pack must
+    hold exactly the model's linear layers. The tied head goes through
+    Embedding.as_linear, so it is an integer call in X16/X8 and E1 sees it.
+  - X16/X8: y = (beta s) float32(S) from iex_linear.ExactLinear (step 2's
+    layer, unchanged). X16w: beta*m*c in float32, MLX float32 product. BFa:
+    the bf16 weights as G32 widens them, q from quantize() as float32
+    integers, s * matmul(q, W^T): s after the sum, as (c). A4s: mlx_lm.load
+    of the 4-bit checkpoint (digest checked), floating tensors widened.
+  - one_pass(): rows len(ids)-1 .. end, 33 rows, float32 checked; as (b).
+  - sums_run(): every IntLinear in every layer plus the head records
+    (q, s, S, y); iex_e1_check.py refuses a run in which any packed matrix
+    has no call, so a matrix left out of the recording cannot pass E1.
+  - E2: token by token records every tapped operation's new input rows; other
+    ways run each operation on their own input (first reading) and again on
+    token by token's rows in the same call (isolated, second reading); the
+    gated-delta state, the conv's three older rows and the cached K/V come
+    from token by token. A way that ran other operations stops by name. The
+    control (token by token again) must find nothing, and the test checks it
+    on all three texts for both arms.
+
+The device's evidence (step4/run.txt at 1bd145e; run-first.txt at 4f2f378,
+which failed one line because the BFa refusal test was handed the original
+checkpoint; the test was wrong, fixed in 1bd145e): the four arms on eight
+texts; X16 twice byte equal; the whole test twice byte equal (121 files and
+all logits); E1 through the model on dev-late, X16 and X8, 187 calls, 0
+differ, largest |sum| 963,725 < 2^24; E2 control empty everywhere; refusals;
+three planted faults (float16 sum, one GPU-side INT8 weight, one conv1d input
+doubled), each caught where it was planted.
+
+Findings
+--------
+F1 (blocking). Two parts of the integer arms are checked by nothing
+independent: the embedding lookup rows (IntLinear.rows, beta[ids] * m c[ids])
+of X16 and X8, and X16w's float32 weights (ExactLinear.weight()). E1 covers
+the integer sums and, by count only, the rescaled outputs; the lookup is not
+a call and X16w makes no integer call. A wrong beta there changes every row
+of the arm and every test line still passes (the distance table is a
+direction check and decides nothing). Both are one float32 multiply of exact
+inputs, so numpy gives the same bits as MLX: record the digest of the looked-up
+rows (per case, in sums mode) and of X16w's weight per matrix, and have
+iex_e1_check.py (or a sibling check with no shared code) recompute them from
+the pack and compare. Planted faults that must fail after the fix:
+  C1  IntLinear.rows returns m c[ids] as float32 without beta.
+  C3  X16w's weight is m c in float32 without beta.
+
+F2 (blocking). The rescale comparison ("outputs after the rescale, against
+numpy float32: N call(s) differ (not part of E1)") is a count that never
+fails, so a wrong y formula passes. The README says the one differing call is
+layers.0 in_proj_qkv (14 subnormal-beta rows); make that the check: print the
+names, and fail unless the set of differing calls is exactly that matrix's,
+or emulate the GPU's flush of subnormal scales in numpy so all calls must
+match. Planted fault that must fail after the fix:
+  C2  in iex_linear.ExactLinear, y = beta * (s * float32(S)) instead of
+      (beta s) float32(S).
+
+F3 (limit, not blocking). BFa's arithmetic is checked only by reading: its sum
+is float32 in no fixed order by design, so no bit check exists, and s before
+or after the sum cannot be told apart by a bound. State it in the README's
+"what it does not show".
+
+F4 (note). The E2 reading "for M = 4 and 8 the format removes the order
+dependence of mlx-lm's operations" is on practice texts and describes
+mlx-lm's operations, as the README says; it decides nothing until step 5 on
+held-a, chat-b02 and held-d.
+
+Wiring (§8.7): scripts/quant/iex_run.py is a tool script with a consumer
+(iex_step4_dev.sh, the step 5 reader); no crate or module row changes.
+
+Verdict at 67b6e04: NOT CERTIFIED until F1 and F2 are fixed and C1, C2, C3
+are each shown failing on the M1 (one line each in a fault section of the
+test). F3 is a README line. Re-review appended below.
+
+Re-review at e9e914d (fixes 4cdf5b1, run and evidence e9e914d)
+---------------------------------------------------------------
+F1 closed. sums mode records each embedding lookup (`rows` line: ids and the
+digest of the looked-up rows); iex_e1_check.py recomputes beta[id] m c[id] in
+numpy from the pack and fails by name; a run through the model with no rows
+line, or rows in another kind of run, is refused. X16w's record holds one
+`weight` line per matrix; iex_x16w_check.py (new, numpy, unpacks the pack
+itself) requires exactly the pack's 187 matrices and recomputes each digest.
+F2 closed. The rescale comparison fails the run and names the calls. Numpy is
+told to flush subnormal float32 to a signed zero on inputs and outputs of each
+product, as the GPU does; with that all 187 calls match, layers.0 in_proj_qkv
+included, so no call is excused by name. Read: flush() keeps NaN and infinity
+as they are, so it cannot hide a non-finite output.
+F3 closed (README line). F4 noted in the README.
+
+The author's run at 4cdf5b1 (step4/run.txt): every line as expected, the
+records, logits, digests and sums byte for byte the previous run's (145 files).
+My planted faults, run by the author in copies of the scripts, each fail by
+name while E1's integer sums stay equal (", 0 call(s) differ"):
+  C1 looked-up rows without beta      FAIL rows ...embed_tokens (45 ids)
+  C2 y = beta (s S)                   187 rescaled calls differ
+  C3 X16w weight m c without beta     187 of 187 weights differ
+
+Verdict: CERTIFIED at e9e914d. Development texts only; nothing here is a
+result of PR-IEX-1. Step 5 (the reader and the judged run of the thirteen
+cases) may start.

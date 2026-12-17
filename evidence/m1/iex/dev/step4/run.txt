@@ -1,0 +1,133 @@
+commit 4cdf5b174bc2eac52e2c8a159bd66da07fe963b223c76db6a8e42f65a1983f0c
+== the arms, the 33 rows of 8 texts
+iex_run: X16 dev-1023 written
+iex_run: X8 dev-1023 written
+iex_run: X16w dev-1023 written
+iex_run: BFa dev-1023 written
+iex_run: X16 dev-1023 written
+ok    X16 twice: the same record, rows by their hashes
+X16w: 187 matrices, 0 differ
+ok    X16w's float32 weights recomputed from the pack
+== distance to G32, a check of direction and not Q1
+text                        X16                    X8                  X16w                   BFa
+dev-1      0.5461, 28 of 33 same  0.4552, 28 of 33 same  0.5017, 28 of 33 same  0.2005, 30 of 33 same
+dev-13     0.5517, 29 of 33 same  0.5183, 31 of 33 same  0.5104, 29 of 33 same  0.2156, 33 of 33 same
+dev-late   0.5235, 27 of 33 same  0.4558, 30 of 33 same  0.4831, 26 of 33 same  0.1782, 29 of 33 same
+dev-60     0.4793, 27 of 33 same  0.4302, 27 of 33 same  0.4559, 28 of 33 same  0.1669, 32 of 33 same
+dev-64     0.5101, 29 of 33 same  0.4603, 26 of 33 same  0.4846, 30 of 33 same  0.1878, 32 of 33 same
+dev-130    0.5256, 27 of 33 same  0.4684, 27 of 33 same  0.4977, 27 of 33 same  0.1853, 31 of 33 same
+dev-1015   0.4987, 31 of 33 same  0.4522, 29 of 33 same  0.4754, 31 of 33 same  0.1632, 32 of 33 same
+dev-1023   0.5414, 30 of 33 same  0.4775, 30 of 33 same  0.5172, 31 of 33 same  0.1992, 30 of 33 same
+== E1 through the model
+iex_run: X16 dev-late, 187 calls recorded
+E1 X16: 187 calls over 187 matrices, 42784896 outputs, 0 call(s) differ; largest |sum| 871540; 20 s
+outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+looked-up rows: 1 lookup(s), 0 differ
+ok    E1 X16 on dev-late
+iex_run: X8 dev-late, 187 calls recorded
+E1 X8: 187 calls over 187 matrices, 42784896 outputs, 0 call(s) differ; largest |sum| 963725; 20 s
+outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+looked-up rows: 1 lookup(s), 0 differ
+ok    E1 X8 on dev-late
+== E2
+ok    X16 dev-13: 13 rows, token by token and in one pass, the same logits with and without the taps
+ok    the taps, X16
+ok    A4s dev-13: 13 rows, token by token and in one pass, the same logits with and without the taps
+ok    the taps, A4s
+iex_run: dev-late control: first difference none; isolated: none
+iex_run: dev-late one-pass: first difference 03.attention; isolated: attention (6)
+iex_run: dev-late pieces-64: first difference 03.attention; isolated: attention (6)
+iex_run: dev-late M1: first difference none; isolated: none
+iex_run: dev-late M2: first difference none; isolated: none
+iex_run: dev-late M4: first difference none; isolated: none
+iex_run: dev-late M8: first difference none; isolated: none
+iex_run: dev-late M16: first difference 03.attention; isolated: attention (6)
+iex_run: dev-13 control: first difference none; isolated: none
+iex_run: dev-13 one-pass: first difference 03.attention; isolated: attention (6)
+iex_run: dev-13 pieces-64: first difference 03.attention; isolated: attention (6)
+iex_run: dev-13 M1: first difference none; isolated: none
+iex_run: dev-13 M2: first difference none; isolated: none
+iex_run: dev-13 M4: first difference none; isolated: none
+iex_run: dev-13 M8: first difference none; isolated: none
+iex_run: dev-13 M16: first difference 03.attention; isolated: attention (6)
+iex_run: dev-1015 control: first difference none; isolated: none
+iex_run: dev-1015 one-pass: first difference 03.attention; isolated: attention (6)
+iex_run: dev-1015 pieces-64: first difference 03.attention; isolated: attention (6)
+iex_run: dev-1015 M1: first difference none; isolated: none
+iex_run: dev-1015 M2: first difference none; isolated: none
+iex_run: dev-1015 M4: first difference none; isolated: none
+iex_run: dev-1015 M8: first difference none; isolated: none
+iex_run: dev-1015 M16: first difference 03.attention; isolated: attention (6)
+ok    X16 dev-late: token by token again differs nowhere
+ok    X16 dev-13: token by token again differs nowhere
+ok    X16 dev-1015: token by token again differs nowhere
+iex_run: dev-late control: first difference none; isolated: none
+iex_run: dev-late one-pass: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-late pieces-64: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-late M1: first difference none; isolated: none
+iex_run: dev-late M2: first difference none; isolated: none
+iex_run: dev-late M4: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-late M8: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-late M16: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-13 control: first difference none; isolated: none
+iex_run: dev-13 one-pass: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-13 pieces-64: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-13 M1: first difference none; isolated: none
+iex_run: dev-13 M2: first difference none; isolated: none
+iex_run: dev-13 M4: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-13 M8: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-13 M16: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-1015 control: first difference none; isolated: none
+iex_run: dev-1015 one-pass: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-1015 pieces-64: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+iex_run: dev-1015 M1: first difference none; isolated: none
+iex_run: dev-1015 M2: first difference none; isolated: none
+iex_run: dev-1015 M4: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-1015 M8: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), o_proj (6), logits (1)
+iex_run: dev-1015 M16: first difference 00.in_proj_qkv; isolated: in_proj_qkv (18), in_proj_z (18), in_proj_b (18), in_proj_a (18), out_proj (18), gate_proj (24), up_proj (24), down_proj (24), q_proj (6), k_proj (6), v_proj (6), attention (6), o_proj (6), logits (1)
+ok    A4s dev-late: token by token again differs nowhere
+ok    A4s dev-13: token by token again differs nowhere
+ok    A4s dev-1015: token by token again differs nowhere
+iex_run: dev-late cpu: first difference 00.input_norm; isolated: input_norm (24), in_proj_qkv (1), conv1d (18), qk_norm (18), gated_delta (18), gated_delta:state (18), gated_norm (18), post_norm (24), q_norm (6), k_norm (6), rope.0 (6), rope.1 (6), attention (6), final_norm (1)
+== refusals
+ok    refused: the 4-bit checkpoint as BFa (iex_run: ~/models/Qwen3.5-0.8B-4bit is not the original checkpoint (weights_digest=b4e3f20b)
+ok    refused: the 4-bit checkpoint as X16 (iex_run: ~/models/Qwen3.5-0.8B-4bit is not the original checkpoint (weights_digest=b4e3f20b)
+ok    refused: the original checkpoint as A4s (iex_run: ~/models/Qwen3.5-0.8B-bf16 is not the 4-bit checkpoint (weights_digest=a5a63d80bd0)
+ok    refused: the judged cases on a development G32 (iex_run: ~/dev/atoma-fixtures/iex/step3-dev/g32 is not a G32 run of this case file)
+ok    refused: a folder that holds a run (FileExistsError: [Errno 17] File exists: '~/dev/atoma-fixtures/iex/step4-dev-d/X16')
+ok    refused: a case that is not in the file (iex_run: no case held-a)
+== planted faults, each in a copy of the scripts
+ok    E1 fails: the sum accumulated in float16
+        first differing call: number 0, model.language_model.layers.0.linear_attn.in_proj_qkv.weight, 240148 of 276480 sums differ; both sides kept whole
+        FAIL model.language_model.layers.0.linear_attn.in_proj_qkv.weight dev-13 (45 rows): the GPU's sums are not the int64 sums
+        FAIL model.language_model.layers.0.linear_attn.in_proj_z.weight dev-13 (45 rows): the GPU's sums are not the int64 sums
+        FAIL model.language_model.layers.0.linear_attn.in_proj_b.weight dev-13 (45 rows): the GPU's sums are not the int64 sums
+ok    E1 fails: one INT8 weight changed on the GPU side only
+        first differing call: number 76, model.language_model.layers.9.mlp.up_proj.weight, 44 of 161280 sums differ; both sides kept whole
+        FAIL model.language_model.layers.9.mlp.up_proj.weight dev-13 (45 rows): the GPU's sums are not the int64 sums
+        E1 X16: 187 calls over 187 matrices, 29171520 outputs, 1 call(s) differ; largest |sum| 871540; 15 s
+        outputs after the rescale, against numpy float32 with the GPU's flush: 1 call(s) differ
+ok    check fails: C1, the looked-up rows without beta
+        E1 X16: 187 calls over 187 matrices, 29171520 outputs, 0 call(s) differ; largest |sum| 1826386; 14 s
+        outputs after the rescale, against numpy float32 with the GPU's flush: 0 call(s) differ
+        looked-up rows: 1 lookup(s), 1 differ
+        FAIL rows model.language_model.embed_tokens.weight dev-13 (45 ids)
+ok    check fails: C2, y = beta (s S) in place of (beta s) S
+        E1 X16: 187 calls over 187 matrices, 29171520 outputs, 0 call(s) differ; largest |sum| 871540; 15 s
+        outputs after the rescale, against numpy float32 with the GPU's flush: 187 call(s) differ
+        FAIL rescaled model.language_model.layers.0.linear_attn.in_proj_qkv.weight dev-13
+        FAIL rescaled model.language_model.layers.0.linear_attn.in_proj_z.weight dev-13
+ok    check fails: C3, X16w's weight m c without beta
+        FAIL weight model.language_model.layers.0.linear_attn.in_proj_z.weight: the arm's float32 weight is not beta m c
+        X16w: 187 matrices, 187 differ
+        iex_run: dev-13 control: first difference none; isolated: none
+        iex_run: dev-13 one-pass: first difference 03.attention; isolated: attention (6), conv1d (1)
+        iex_run: dev-13 pieces-64: first difference 03.attention; isolated: attention (6), conv1d (1)
+        iex_run: dev-13 M1: first difference none; isolated: none
+        iex_run: dev-13 M2: first difference none; isolated: none
+        iex_run: dev-13 M4: first difference none; isolated: none
+        iex_run: dev-13 M8: first difference none; isolated: none
+        iex_run: dev-13 M16: first difference 03.attention; isolated: attention (6)
+ok    E2's isolated test names the one operation whose input was changed in two ways only (one pass, pieces)
+
+iex_step4_dev.sh: all as expected
