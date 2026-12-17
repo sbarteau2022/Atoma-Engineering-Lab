@@ -1,0 +1,152 @@
+== as it is
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+test the_engine_makes_its_streams_at_one_place ... ok
+35 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.92s
+
+== planted: a dropped engine keeps its stream
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+test the_engine_makes_its_streams_at_one_place ... ok
+
+thread 'an_engine_made_while_another_steps_ends_no_reply' (5893402) panicked at crates/om-server/tests/engines.rs:80:47:
+called `Result::unwrap()` on an `Err` value: Refused("engine.create_mlx: the engine refused (status=4 (BUSY), message=\"rt_engine_create_mlx: mlx executor: every GPU stream of the process is taken by a live executor (streams=16, lost_to_errors=0)\")")
+test an_engine_made_while_another_steps_ends_no_reply ... FAILED
+
+failures:
+
+failures:
+    an_engine_made_while_another_steps_ends_no_reply
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.21s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== planted: a stream made with every engine, run 1
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+
+thread 'the_engine_makes_its_streams_at_one_place' (5894622) panicked at crates/om-server/tests/engines.rs:129:5:
+assertion `left == right` failed
+  left: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));", "rt_mlx_model_executor.cpp: s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+ right: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+test the_engine_makes_its_streams_at_one_place ... FAILED
+Context leak detected, CoreAnalytics returned false
+41 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+failures:
+
+failures:
+    the_engine_makes_its_streams_at_one_place
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.91s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== planted: a stream made with every engine, run 2
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+
+thread 'the_engine_makes_its_streams_at_one_place' (5895975) panicked at crates/om-server/tests/engines.rs:129:5:
+assertion `left == right` failed
+  left: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));", "rt_mlx_model_executor.cpp: s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+ right: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+test the_engine_makes_its_streams_at_one_place ... FAILED
+Context leak detected, CoreAnalytics returned false
+42 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+failures:
+
+failures:
+    the_engine_makes_its_streams_at_one_place
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.76s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== planted: a stream made with every engine, run 3
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+
+thread 'the_engine_makes_its_streams_at_one_place' (5897231) panicked at crates/om-server/tests/engines.rs:129:5:
+assertion `left == right` failed
+  left: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));", "rt_mlx_model_executor.cpp: s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+ right: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+test the_engine_makes_its_streams_at_one_place ... FAILED
+Context leak detected, CoreAnalytics returned false
+44 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+failures:
+
+failures:
+    the_engine_makes_its_streams_at_one_place
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.91s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== planted: a stream made with every engine, run 4
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+
+thread 'the_engine_makes_its_streams_at_one_place' (5898381) panicked at crates/om-server/tests/engines.rs:129:5:
+assertion `left == right` failed
+  left: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));", "rt_mlx_model_executor.cpp: s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+ right: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+test the_engine_makes_its_streams_at_one_place ... FAILED
+Context leak detected, CoreAnalytics returned false
+47 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+failures:
+
+failures:
+    the_engine_makes_its_streams_at_one_place
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.99s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== planted: the same, and the driver drops the engine's words (B3), run 1
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+
+thread 'the_engine_makes_its_streams_at_one_place' (5900467) panicked at crates/om-server/tests/engines.rs:129:5:
+assertion `left == right` failed
+  left: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));", "rt_mlx_model_executor.cpp: s_.emplace(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+ right: ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
+test the_engine_makes_its_streams_at_one_place ... FAILED
+Context leak detected, CoreAnalytics returned false
+
+thread '<unnamed>' (5900542) panicked at crates/om-server/tests/engines.rs:162:35:
+a failed sequence keeps the engine's words
+the working engine failed after 81 engines made
+test an_engine_made_while_another_steps_ends_no_reply ... FAILED
+
+failures:
+
+failures:
+    an_engine_made_while_another_steps_ends_no_reply
+    the_engine_makes_its_streams_at_one_place
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.21s
+
+error: test failed, to rerun pass `-p om-server --test engines`
+== as it is, again
+     Running tests/engines.rs (target/release/build/om-server/78ec03053db957f0/out/engines-78ec03053db957f0)
+
+running 2 tests
+test the_engine_makes_its_streams_at_one_place ... ok
+39 replies beside 120 engines made, all equal
+test an_engine_made_while_another_steps_ends_no_reply ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.51s
+
