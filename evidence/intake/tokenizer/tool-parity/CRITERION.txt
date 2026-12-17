@@ -1,0 +1,38 @@
+Parity criterion for tools in the typed chat template (ONE_MIND.md 3.4.6; packet A-1)
+Reference: transformers apply_chat_template on the Qwen3.5-0.8B tokenizer folder, tokenizer only, run with the mlx-lm
+           environment on the owner's M1 (versions recorded beside the output).
+Provenance: ours. Written 2026-12-17 with cases.jsonl, and committed with it before the first comparison run and before any
+reference output exists. R15 (independent review) is owed. Consumer: the agent harness over om-server (A-1), PR-VERIFY-S-1.
+It extends ../template-parity/CRITERION.txt, whose set keeps its 142 cases.
+
+What is compared
+  cases.jsonl holds one JSON object a line: a name, what is expected, and the `messages` and `tools` of a request body of
+  POST /v1/chat/completions. The Rust side is the served path itself: om_server::text::TextEdge::prepare on that body, so
+  the reading of the JSON is under test with the rendering.
+  expect render   The ids equal the reference's, count and every value, and the spans tile them where the build has spans.
+                  The reference's text is recorded beside its ids, to read a difference by.
+  expect refuse   The Rust side refuses. The reference renders some of these; each has a reason in its `why`.
+
+How it is run
+  sandbox/tokenizer/tool-parity/reference.py <tokenizer dir> cases.jsonl reference.jsonl
+  OM_TOKENIZER_DIR=<tokenizer dir> cargo test -p om-server --test tool_parity -- --include-ignored
+  The reference gets each call's `arguments` as an object, as the template needs; the request has the JSON text of it, as
+  OpenAI clients send. reference.py does that one step. Nothing else differs between the two sides.
+
+The set (a case is never removed once a run has happened; a failing case is fixed in the code or stays listed as failing)
+  s  the tool list: one tool, two, with and without a system message, an empty system message, member order that is not
+     alphabetical, non-ASCII and characters JSON escapes, nested schemas, numbers.
+  c  calls on an assistant message: with no text, with text, white space only, null content; no arguments; every JSON type
+     as a value; several calls; a value of many lines, with added tokens, with the closing mark's text inside.
+  r  results: one, several in a row, after text, followed by a user message, empty, with white space, non-NFC.
+  l  whole agent conversations: two and three steps, with thinking marks in the assistant's text, with a notice from the
+     user after a result.
+  x  refusals.
+
+Change to the older set, stated here before the run
+  Its cases f01 to f06 were refused by name because tools were not built (tools, tool_calls, tool_role). Their recorded
+  reference output is unchanged; their expect lines become `render`, so they are now compared like the rest.
+
+Pass: every case behaves as its expect says. One failing case fails the run.
+Not compared: how a reply is read for calls (that has no counterpart in transformers; unit tests in om-server/src/tools.rs),
+a stream, other checkpoints.

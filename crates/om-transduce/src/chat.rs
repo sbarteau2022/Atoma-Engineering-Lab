@@ -10,18 +10,21 @@
 //! starts. [`TransducerProgram::render_chat`] then runs the compiled program
 //! over that text once, so a token that straddles a literal and the content
 //! next to it is the token the reference makes, and cuts the ids into one
-//! span per turn at the added tokens that open the turns.
+//! span per turn at the added tokens that open the turns. Inside a turn, each
+//! tool call and each tool result after the first starts a span of its own, at
+//! its own added token.
 //!
 //! What the build does not carry is refused by name, before anything is
 //! rendered, with the hole `H-TOKENIZER-01` and a `feature=` key:
-//! `tools`, `thinking`, `tool_role`, `parts`, `image`, `video`, `tool_calls`,
-//! `reasoning_content`. What the template itself raises on (no messages, no
+//! `thinking`, `parts`, `image`, `video`, `reasoning_content`, and `tools`,
+//! `tool_calls`, `tool_role` under a template that has no tool layout. What the template itself raises on (no messages, no
 //! user query, a system message that is not first) is an invalid request,
 //! with the same order of checks as the template.
 //!
 //! The parity of text and ids with the reference, for a fixed set of
 //! conversations, is `tests/template_parity.rs`; its criterion is
-//! `evidence/intake/tokenizer/template-parity/CRITERION.txt`.
+//! `evidence/intake/tokenizer/template-parity/CRITERION.txt`. Tools have a set
+//! of their own, `crates/om-server/tests/tool_parity.rs`.
 
 use om_ir::text::{
     check_tiling, ChatMessage, ChatRequest, Content, ContentPart, Role, Span, SpanId, SpanKind,
@@ -95,7 +98,7 @@ fn tool_role(message: usize) -> OmError {
 }
 
 /// The refusals for what a message carries that is not rendered.
-fn refuse_unbuilt(i: usize, m: &ChatMessage) -> Result<(), OmError> {
+fn refuse_unbuilt(i: usize, m: &ChatMessage, tools: bool) -> Result<(), OmError> {
     if let Content::Parts(parts) = &m.content {
         let first = |want: &ContentPart| parts.iter().position(|p| p == want);
         return Err(if let Some(at) = first(&ContentPart::Image) {
@@ -118,11 +121,18 @@ fn refuse_unbuilt(i: usize, m: &ChatMessage) -> Result<(), OmError> {
             )
         });
     }
-    if m.tool_calls > 0 {
+    if !m.tool_calls.is_empty() && m.role != Role::Assistant {
+        // The template drops them without a word.
+        return Err(OmError::Invalid(format!(
+            "a message that is not the assistant's carries tool calls (message={i}, role={})",
+            m.role.name()
+        )));
+    }
+    if !m.tool_calls.is_empty() && !tools {
         return Err(not_built(
             "tool_calls",
             "tool calls on a message",
-            format!("message={i}, tool_calls={}", m.tool_calls),
+            format!("message={i}, tool_calls={}", m.tool_calls.len()),
         ));
     }
     if m.reasoning_content.is_some() {
@@ -132,7 +142,7 @@ fn refuse_unbuilt(i: usize, m: &ChatMessage) -> Result<(), OmError> {
             format!("message={i}"),
         ));
     }
-    if m.role == Role::Tool {
+    if m.role == Role::Tool && !tools {
         return Err(tool_role(i));
     }
     Ok(())
@@ -155,17 +165,50 @@ fn split_reasoning<'a>(content: &'a str, open: &str, close: &str) -> (&'a str, &
     )
 }
 
+/// Writes the tool calls of `m` after its content, one span each.
+fn push_calls(
+    template: &Template,
+    m: &ChatMessage,
+    content: &str,
+    text: &mut String,
+    cuts: &mut Vec<Cut>,
+) {
+    let Some(t) = template.tools() else { return };
+    for (k, call) in m.tool_calls.iter().enumerate() {
+        if k > 0 {
+            text.push_str(&t.call_between);
+        } else if !jinja_trim(content).is_empty() {
+            text.push_str(&t.call_after_text);
+        }
+        cuts.push(Cut {
+            kind: SpanKind::ToolCall,
+            byte_offset: text.len(),
+        });
+        text.push_str(&t.call_open);
+        text.push_str(&call.name);
+        text.push_str(&t.call_name_end);
+        for (name, value) in &call.arguments {
+            text.push_str(&t.argument_open);
+            text.push_str(name);
+            text.push_str(&t.argument_name_end);
+            text.push_str(value);
+            text.push_str(&t.argument_close);
+        }
+        text.push_str(&t.call_close);
+    }
+}
+
 /// Applies `template` to `request`: the text, and where each turn starts.
 pub fn render_text(template: &Template, request: &ChatRequest) -> Result<RenderedText, OmError> {
     let messages = &request.messages;
     if messages.is_empty() {
         return Err(OmError::Invalid("chat has no messages (messages=0)".into()));
     }
-    if request.tools > 0 {
+    if !request.tools.is_empty() && template.tools().is_none() {
         return Err(not_built(
             "tools",
             "a tool list",
-            format!("tools={}", request.tools),
+            format!("tools={}", request.tools.len()),
         ));
     }
     if let Some(on) = request.enable_thinking {
@@ -177,7 +220,7 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
     }
     let mut contents: Vec<&str> = Vec::with_capacity(messages.len());
     for (i, m) in messages.iter().enumerate() {
-        refuse_unbuilt(i, m)?;
+        refuse_unbuilt(i, m, template.tools().is_some())?;
         contents.push(match &m.content {
             Content::Text(s) => jinja_trim(s),
             Content::Absent | Content::Parts(_) => "",
@@ -212,9 +255,37 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
         )));
     }
 
+    if messages[0].role == Role::Tool {
+        // The template writes a result with no turn around it here.
+        return Err(OmError::Invalid(
+            "a tool result is the first message (index=0)".into(),
+        ));
+    }
+
     let mut text = String::new();
     let mut cuts = Vec::with_capacity(messages.len() + 1);
-    for (i, m) in messages.iter().enumerate() {
+    let mut rest = 0;
+    if let (Some(t), false) = (template.tools(), request.tools.is_empty()) {
+        cuts.push(Cut {
+            kind: SpanKind::ToolSchema,
+            byte_offset: 0,
+        });
+        text.push_str(&t.schema_open);
+        for tool in &request.tools {
+            text.push_str(&t.schema_item);
+            text.push_str(tool);
+        }
+        text.push_str(&t.schema_close);
+        if messages[0].role == Role::System {
+            rest = 1;
+            if !contents[0].is_empty() {
+                text.push_str(&t.schema_system);
+                text.push_str(contents[0]);
+            }
+        }
+        text.push_str(&t.schema_end);
+    }
+    for (i, m) in messages.iter().enumerate().skip(rest) {
         let content = contents[i];
         let (layout, content, reasoning) = match m.role {
             Role::System => (template.system(), content, ""),
@@ -231,7 +302,31 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
                     (template.assistant(), answer, "")
                 }
             }
-            Role::Tool => return Err(tool_role(i)),
+            Role::Tool => {
+                let t = template.tools().ok_or_else(|| tool_role(i))?;
+                let same = |m: Option<&ChatMessage>| m.is_some_and(|m| m.role == Role::Tool);
+                if !same(messages.get(i - 1)) {
+                    cuts.push(Cut {
+                        kind: SpanKind::ToolResult,
+                        byte_offset: text.len(),
+                    });
+                    text.push_str(&t.result_header);
+                    text.push_str(&t.result_lead);
+                } else {
+                    text.push_str(&t.result_lead);
+                    cuts.push(Cut {
+                        kind: SpanKind::ToolResult,
+                        byte_offset: text.len(),
+                    });
+                }
+                text.push_str(&t.result_open);
+                text.push_str(content);
+                text.push_str(&t.result_close);
+                if !same(messages.get(i + 1)) {
+                    text.push_str(&t.result_end);
+                }
+                continue;
+            }
         };
         cuts.push(Cut {
             kind: layout.kind,
@@ -240,7 +335,10 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
         for piece in &layout.pieces {
             match piece {
                 TurnPiece::Literal(s) => text.push_str(s),
-                TurnPiece::Content => text.push_str(content),
+                TurnPiece::Content => {
+                    text.push_str(content);
+                    push_calls(template, m, content, &mut text, &mut cuts);
+                }
                 TurnPiece::Reasoning => text.push_str(reasoning),
             }
         }

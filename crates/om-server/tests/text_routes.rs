@@ -171,6 +171,7 @@ fn small_edge() -> TextEdge {
         reasoning_close: ")".into(),
         response_open: "{".into(),
         response_close: "}".into(),
+        tools: None,
     })
     .unwrap();
     TextEdge::new(
@@ -233,7 +234,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function"}]}"#,
+            r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function","function":{"name":"f"}}]}"#,
             100,
             100
         ),
@@ -266,7 +267,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
     assert_eq!(
         refusal(
             Chat,
-            r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":null,"tool_calls":[{"id":"c"}]}],"temperature":0,"max_tokens":1}"#,
+            r#"{"messages":[{"role":"user","content":"ab"},{"role":"assistant","content":null,"tool_calls":[{"id":"c","function":{"name":"f","arguments":"{}"}}]}],"temperature":0,"max_tokens":1}"#,
             100,
             100
         ),
@@ -490,7 +491,7 @@ async fn both_text_routes_answer_the_engine_hole_with_no_engine_linked_over_both
 async fn a_request_refused_by_the_renderer_gets_422_with_the_feature_and_never_reaches_the_engine_hole(
 ) {
     let srv = start(EngineHandle::unlinked(), cfg_with(small_edge())).await;
-    let body = r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function"}]}"#;
+    let body = r#"{"messages":[{"role":"user","content":"ab"}],"temperature":0,"max_tokens":1,"tools":[{"type":"function","function":{"name":"f"}}]}"#;
     let (status, json) = answer(Version::HTTP_11, &srv, "/v1/chat/completions", body).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(

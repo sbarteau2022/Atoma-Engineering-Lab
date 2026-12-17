@@ -861,14 +861,14 @@ end
 
 # ---- the reference renders it, the typed template refuses it by name ----------------------------
 case f01-tools-offered
-expect refuse:tools
+expect render
 gen 1
 tools 1
 user "q"
 end
 
 case f02-tools-offered-with-a-system-message
-expect refuse:tools
+expect render
 gen 1
 tools 1
 system "s"
@@ -876,27 +876,27 @@ user "q"
 end
 
 case f03-assistant-tool-call-without-text
-expect refuse:tool_calls
+expect render
 gen 1
 user "q"
 assistant "" tool_calls 1
 end
 
 case f04-assistant-tool-call-with-text
-expect refuse:tool_calls
+expect render
 user "q"
 assistant "let me look" tool_calls 1
 user "q2"
 end
 
 case f05-tool-result-message
-expect refuse:tool_role
+expect render
 user "q"
 tool "result"
 end
 
 case f06-tool-result-message-after-an-answer
-expect refuse:tool_role
+expect render
 gen 1
 user "q"
 assistant "a"

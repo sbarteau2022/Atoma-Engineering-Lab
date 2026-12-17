@@ -26,6 +26,13 @@
 //!   `decoding` (always `greedy`), the egress receipt, and the engine's
 //!   `prefix_hit_tokens`.
 //!
+//! When the request offered tools and the model ended its reply itself, the
+//! calls in the text become `tool_calls` (`tools.rs` states the form read),
+//! `finish_reason` is `tool_calls`, and `content` is the text before the first
+//! call or null. `om.tool_calls` is then `{"read": n}`, or `{"refused": why}`
+//! for a reply that opened a call and left the form: its `content` is the
+//! whole text. A reply ended by length is not read for calls.
+//!
 //! A streamed reply (`"stream": true`) is a server-sent-event stream of
 //! unnamed `data:` events, each one JSON object, closed by `data: [DONE]`.
 //! The chat route opens with a chunk that carries the role. The last chunk
@@ -53,7 +60,7 @@
 //! - Reasoning is not split from the answer. With a template that opens a
 //!   thinking block, `content` holds the thinking, its closing marker and the
 //!   answer, as generated.
-//! - No tool calls are read out of the text, no `logprobs`, one choice.
+//! - No `logprobs`, one choice.
 //! - `created` is this machine's clock in seconds at the time of the reply. It
 //!   is in no record and no digest.
 //! - `usage` rides on the last chunk of a stream, always. `stream_options` is
@@ -74,6 +81,7 @@
 use crate::engine::{Event, FinishReason};
 use crate::http::Failure;
 use crate::text::{TextEdge, TextRoute};
+use crate::tools::{read_calls, Offered};
 use bytes::Bytes;
 use hyper::body::{Body, Frame};
 use om_ir::OmError;
@@ -117,8 +125,9 @@ impl Shape {
         })
     }
 
-    /// The whole reply of a request that did not ask for a stream.
-    pub(crate) fn collected(&self, text: &str, end: &End) -> Value {
+    /// The whole reply of a request that did not ask for a stream and offered
+    /// `tools`.
+    pub(crate) fn collected(&self, text: &str, end: &End, tools: &[Offered]) -> Value {
         let (object, choice) = match self.route {
             TextRoute::Completions => (
                 "text_completion",
@@ -138,6 +147,35 @@ impl Shape {
         v["choices"] = json!([choice]);
         v["usage"] = self.usage(end);
         v["om"] = self.account(end);
+        if !tools.is_empty() && end.reason == FinishReason::Stop {
+            match read_calls(text, tools) {
+                Ok(None) => v["om"]["tool_calls"] = json!({"read": 0}),
+                Ok(Some(found)) => {
+                    let calls: Vec<Value> = found
+                        .calls
+                        .iter()
+                        .enumerate()
+                        .map(|(k, c)| {
+                            json!({
+                                "id": format!("call-{}-{k}", self.id),
+                                "type": "function",
+                                "function": {"name": c.name, "arguments": c.arguments},
+                            })
+                        })
+                        .collect();
+                    v["om"]["tool_calls"] = json!({"read": calls.len()});
+                    let choice = &mut v["choices"][0];
+                    choice["finish_reason"] = json!("tool_calls");
+                    choice["message"]["content"] = if found.before.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(found.before)
+                    };
+                    choice["message"]["tool_calls"] = json!(calls);
+                }
+                Err(why) => v["om"]["tool_calls"] = json!({"refused": why}),
+            }
+        }
         v
     }
 

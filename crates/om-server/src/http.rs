@@ -382,6 +382,7 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
         request,
         stream,
         model,
+        tools,
     } = prepared;
     let prompt_tokens = request.prompt_tokens.len();
     let writer = Writer::new(
@@ -446,7 +447,7 @@ async fn run_text(state: &State, edge: Arc<TextEdge>, prepared: Prepared) -> Res
                 prefix_hit_tokens,
             } => match writer.end(reason, prefix_hit_tokens) {
                 Ok(end) => {
-                    let body = shape.collected(&text, &end);
+                    let body = shape.collected(&text, &end, &tools);
                     return with_request_id(json(StatusCode::OK, body.to_string()), id);
                 }
                 Err(fault) => fault.failure(),

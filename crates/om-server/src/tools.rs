@@ -1,0 +1,524 @@
+//! Tools at the JSON edge of the chat route: the offered list and the calls of
+//! earlier turns become the text the chat template writes for them, and the
+//! calls in a reply become the `tool_calls` OpenAI clients read (ONE_MIND.md
+//! section 3.4.6; packet A-1).
+//!
+//! Provenance: written in this repository (packet A-1, 2026-12-17). No source
+//! file is carried. What the template writes is checked against the
+//! checkpoint's own template by `tests/tool_parity.rs`.
+//!
+//! # In: JSON as the template writes it
+//!
+//! The template writes a tool with Jinja's `tojson` as `transformers` sets it
+//! up (`json.dumps` with `ensure_ascii=False`: members in the order given,
+//! `", "` and `": "` between them), and an argument that is neither an object
+//! nor a list as Python's `str` of it. [`Json`] keeps member order and writes
+//! both. Refused, because the text would be a guess: a number that is not an
+//! integer of 64 bits nor a decimal of ordinary size (Python and Rust write
+//! the others differently), and an object with a member name twice.
+//!
+//! The template shows no call id, so the model can only match results to calls
+//! by their order. Ids that are not in that order are refused.
+//!
+//! # Out: calls read from a reply
+//!
+//! Only when the request offered tools and the model ended its reply itself.
+//! The one form read is the one the template teaches:
+//!
+//! ```text
+//! <tool_call>
+//! <function=NAME>
+//! <parameter=KEY>
+//! VALUE
+//! </parameter>
+//! </function>
+//! </tool_call>
+//! ```
+//!
+//! any number of them, with nothing but white space between and after them.
+//! Text before the first is the reply's `content`. A reply that opens a call
+//! and does not keep to the form has no calls: its whole text is the content
+//! and `om.tool_calls.refused` says what was wrong. Nothing is repaired.
+//!
+//! A value is text. It becomes the JSON type the offered tool declares for
+//! that parameter when the text spells one; otherwise it stays a string, and
+//! whoever runs the tool refuses it by its type. A function or a parameter
+//! that was not offered is passed on as called, for the same reason.
+
+use om_ir::text::ToolCall;
+use om_ir::OmError;
+use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::fmt;
+
+/// A JSON value with its members in the order they were written.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Json {
+    Null,
+    Bool(bool),
+    Int(i128),
+    /// A decimal Python and Rust write the same way.
+    Decimal(f64),
+    Str(String),
+    List(Vec<Json>),
+    Object(Vec<(String, Json)>),
+}
+
+impl<'de> Deserialize<'de> for Json {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Json;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_unit<E>(self) -> Result<Json, E> {
+                Ok(Json::Null)
+            }
+            fn visit_bool<E>(self, b: bool) -> Result<Json, E> {
+                Ok(Json::Bool(b))
+            }
+            fn visit_i64<E>(self, n: i64) -> Result<Json, E> {
+                Ok(Json::Int(n.into()))
+            }
+            fn visit_u64<E>(self, n: u64) -> Result<Json, E> {
+                Ok(Json::Int(n.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, x: f64) -> Result<Json, E> {
+                // Python's repr turns to an exponent outside this range, and
+                // "-0" is an integer there and a decimal here.
+                if (1e-4..1e16).contains(&x.abs()) || (x == 0.0 && x.is_sign_positive()) {
+                    Ok(Json::Decimal(x))
+                } else {
+                    Err(E::custom(format!(
+                        "a number whose text would be a guess (value={x:e})"
+                    )))
+                }
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Json, E> {
+                Ok(Json::Str(s.into()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Json, A::Error> {
+                let mut out = Vec::new();
+                while let Some(v) = a.next_element()? {
+                    out.push(v);
+                }
+                Ok(Json::List(out))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Json, A::Error> {
+                let mut out: Vec<(String, Json)> = Vec::new();
+                while let Some((k, v)) = a.next_entry::<String, Json>()? {
+                    if out.iter().any(|(had, _)| *had == k) {
+                        return Err(serde::de::Error::custom(format!(
+                            "a member name appears twice (name={k})"
+                        )));
+                    }
+                    out.push((k, v));
+                }
+                Ok(Json::Object(out))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl Json {
+    pub(crate) fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Object(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn write(&self, out: &mut String, comma: &str, colon: &str) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Int(n) => out.push_str(&n.to_string()),
+            Json::Decimal(x) => out.push_str(&format!("{x:?}")),
+            Json::Str(s) => out.push_str(&quoted(s)),
+            Json::List(v) => {
+                out.push('[');
+                for (i, x) in v.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(comma);
+                    }
+                    x.write(out, comma, colon);
+                }
+                out.push(']');
+            }
+            Json::Object(m) => {
+                out.push('{');
+                for (i, (k, x)) in m.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(comma);
+                    }
+                    out.push_str(&quoted(k));
+                    out.push_str(colon);
+                    x.write(out, comma, colon);
+                }
+                out.push('}');
+            }
+        }
+    }
+
+    /// The text of the template's `tojson`.
+    fn tojson(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, ", ", ": ");
+        out
+    }
+
+    fn compact(&self) -> String {
+        let mut out = String::new();
+        self.write(&mut out, ",", ":");
+        out
+    }
+
+    /// The text the template writes for an argument of this value.
+    fn argument(&self) -> String {
+        match self {
+            Json::Str(s) => s.clone(),
+            Json::Null => "None".into(),
+            Json::Bool(true) => "True".into(),
+            Json::Bool(false) => "False".into(),
+            Json::Int(_) | Json::Decimal(_) | Json::List(_) | Json::Object(_) => self.tojson(),
+        }
+    }
+}
+
+/// A JSON string. `serde_json` escapes what `json.dumps(ensure_ascii=False)`
+/// escapes, the same way.
+fn quoted(s: &str) -> String {
+    serde_json::Value::from(s).to_string()
+}
+
+/// A tool the request offered, as far as reading a call of it needs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Offered {
+    name: String,
+    /// Parameter name and the `type` its schema states, where it is one name.
+    types: Vec<(String, String)>,
+}
+
+/// The offered list: the text the template shows for each tool, and what is
+/// kept to read the calls.
+pub(crate) fn offered(tools: &[Json]) -> Result<(Vec<String>, Vec<Offered>), OmError> {
+    let mut texts = Vec::with_capacity(tools.len());
+    let mut kept: Vec<Offered> = Vec::with_capacity(tools.len());
+    for (i, t) in tools.iter().enumerate() {
+        let name = t
+            .get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(Json::as_str)
+            .filter(|n| !n.is_empty())
+            .filter(|_| t.get("type").and_then(Json::as_str) == Some("function"))
+            .ok_or_else(|| {
+                OmError::Invalid(format!(
+                    "a tool is not of type function with a function.name (tool={i})"
+                ))
+            })?;
+        if kept.iter().any(|k| k.name == name) {
+            return Err(OmError::Invalid(format!(
+                "two tools have the same name (tool={i}, name={name})"
+            )));
+        }
+        let types = match t
+            .get("function")
+            .and_then(|f| f.get("parameters"))
+            .and_then(|p| p.get("properties"))
+        {
+            Some(Json::Object(m)) => m
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.get("type")?.as_str()?.to_string())))
+                .collect(),
+            _ => Vec::new(),
+        };
+        kept.push(Offered {
+            name: name.to_string(),
+            types,
+        });
+        texts.push(t.tojson());
+    }
+    Ok((texts, kept))
+}
+
+/// A call of an earlier turn, with its arguments as the template writes them.
+/// `arguments` is the JSON text of an object, or the object itself.
+pub(crate) fn earlier_call(
+    at: &str,
+    name: String,
+    arguments: Option<Json>,
+) -> Result<ToolCall, OmError> {
+    let members = match arguments {
+        None => Vec::new(),
+        Some(Json::Object(m)) => m,
+        Some(Json::Str(text)) => match serde_json::from_str(&text) {
+            Ok(Json::Object(m)) => m,
+            Ok(_) => {
+                return Err(OmError::Invalid(format!(
+                    "a tool call's arguments are not a JSON object ({at})"
+                )))
+            }
+            Err(e) => {
+                return Err(OmError::Invalid(format!(
+                    "a tool call's arguments are not valid JSON ({at}, error={e})"
+                )))
+            }
+        },
+        Some(_) => {
+            return Err(OmError::Invalid(format!(
+                "a tool call's arguments are neither a JSON text nor an object ({at})"
+            )))
+        }
+    };
+    Ok(ToolCall {
+        name,
+        arguments: members
+            .into_iter()
+            .map(|(k, v)| {
+                let text = v.argument();
+                (k, text)
+            })
+            .collect(),
+    })
+}
+
+/// One call read from a reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Called {
+    pub name: String,
+    /// One compact JSON object.
+    pub arguments: String,
+}
+
+/// The calls of a reply and the text before them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Calls {
+    pub before: String,
+    pub calls: Vec<Called>,
+}
+
+const CALL_OPEN: &str = "<tool_call>";
+
+/// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
+/// none; `Err` says where it left the form.
+pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, String> {
+    let Some(first) = text.find(CALL_OPEN) else {
+        return Ok(None);
+    };
+    let mut rest = &text[first..];
+    let mut calls = Vec::new();
+    loop {
+        let k = calls.len();
+        rest = after(rest, "<tool_call>\n<function=", k)?;
+        let name = until(&mut rest, ">\n", k)?;
+        if name.is_empty() || name.contains('\n') {
+            return Err(format!("the function's name is not one line (call={k})"));
+        }
+        let types = offered
+            .iter()
+            .find(|o| o.name == name)
+            .map_or(&[][..], |o| &o.types);
+        let mut members: Vec<(String, Json)> = Vec::new();
+        while rest.starts_with("<parameter=") {
+            rest = after(rest, "<parameter=", k)?;
+            let key = until(&mut rest, ">\n", k)?;
+            if key.is_empty() || key.contains('\n') {
+                return Err(format!("a parameter's name is not one line (call={k})"));
+            }
+            if members.iter().any(|(had, _)| had == key) {
+                return Err(format!("a parameter is given twice (call={k}, name={key})"));
+            }
+            let value = until(&mut rest, "\n</parameter>\n", k)?;
+            let ty = types.iter().find(|(n, _)| n == key).map(|(_, t)| &**t);
+            members.push((key.to_string(), typed(value, ty)));
+        }
+        rest = after(rest, "</function>\n</tool_call>", k)?;
+        calls.push(Called {
+            name: name.to_string(),
+            arguments: Json::Object(members).compact(),
+        });
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Ok(Some(Calls {
+                before: text[..first].to_string(),
+                calls,
+            }));
+        }
+        if !rest.starts_with(CALL_OPEN) {
+            return Err(format!("text follows a call (call={k})"));
+        }
+    }
+}
+
+fn after<'a>(rest: &'a str, want: &str, call: usize) -> Result<&'a str, String> {
+    rest.strip_prefix(want)
+        .ok_or_else(|| format!("{want:?} is missing (call={call})"))
+}
+
+fn until<'a>(rest: &mut &'a str, mark: &str, call: usize) -> Result<&'a str, String> {
+    let at = rest
+        .find(mark)
+        .ok_or_else(|| format!("{mark:?} is missing (call={call})"))?;
+    let (got, left) = (&rest[..at], &rest[at + mark.len()..]);
+    *rest = left;
+    Ok(got)
+}
+
+/// `value` as the type the tool declares, when it spells one.
+fn typed(value: &str, ty: Option<&str>) -> Json {
+    let json = || serde_json::from_str::<Json>(value).ok();
+    let read = match ty {
+        Some("boolean") => match value {
+            "true" | "True" => Some(Json::Bool(true)),
+            "false" | "False" => Some(Json::Bool(false)),
+            _ => None,
+        },
+        Some("integer") => json().filter(|j| matches!(j, Json::Int(_))),
+        Some("number") => json().filter(|j| matches!(j, Json::Int(_) | Json::Decimal(_))),
+        Some("array") => json().filter(|j| matches!(j, Json::List(_))),
+        Some("object") => json().filter(|j| matches!(j, Json::Object(_))),
+        _ => None,
+    };
+    read.unwrap_or_else(|| Json::Str(value.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn json(s: &str) -> Json {
+        serde_json::from_str(s).unwrap()
+    }
+
+    fn shell() -> Vec<Offered> {
+        offered(&[json(
+            r#"{"type":"function","function":{"name":"shell","parameters":{"type":"object","properties":{"script":{"type":"string"},"n":{"type":"integer"},"deep":{"type":"boolean"},"list":{"type":"array"}}}}}"#,
+        )])
+        .unwrap()
+        .1
+    }
+
+    fn one(text: &str) -> String {
+        let c = read_calls(text, &shell()).unwrap().unwrap();
+        assert_eq!((c.calls.len(), &*c.calls[0].name), (1, "shell"));
+        c.calls[0].arguments.clone()
+    }
+
+    #[test]
+    fn json_is_written_as_python_writes_it_in_the_order_given() {
+        let j = json("{\"b\":1,\"a\":[true,null,-2.50,\"é\\u0001\\\"/\"],\"c\":{}}");
+        assert_eq!(
+            j.tojson(),
+            "{\"b\": 1, \"a\": [true, null, -2.5, \"é\\u0001\\\"/\"], \"c\": {}}"
+        );
+        assert_eq!(json("100000.0").tojson(), "100000.0");
+        assert_eq!(json("0.0001").tojson(), "0.0001");
+    }
+
+    #[test]
+    fn a_number_or_an_object_whose_text_would_be_a_guess_is_refused() {
+        for bad in ["1e16", "0.00001", "-0", "99999999999999999999", "[1e300]"] {
+            let e = serde_json::from_str::<Json>(bad).unwrap_err().to_string();
+            assert!(e.contains("would be a guess"), "{bad}: {e}");
+        }
+        let e = serde_json::from_str::<Json>(r#"{"a":1,"a":2}"#).unwrap_err();
+        assert!(e.to_string().contains("appears twice (name=a)"), "{e}");
+    }
+
+    #[test]
+    fn an_argument_is_written_as_the_template_writes_it() {
+        let call = earlier_call(
+            "x",
+            "f".into(),
+            Some(Json::Str(
+                r#"{"s":"a b","t":true,"n":null,"i":-3,"l":[1,"x"]}"#.into(),
+            )),
+        )
+        .unwrap();
+        let texts: Vec<&str> = call.arguments.iter().map(|(_, v)| &**v).collect();
+        assert_eq!(texts, ["a b", "True", "None", "-3", "[1, \"x\"]"]);
+    }
+
+    #[test]
+    fn a_call_is_read_with_the_types_its_tool_declares() {
+        assert_eq!(
+            one("<tool_call>\n<function=shell>\n<parameter=script>\necho 1\n\necho 2\n</parameter>\n<parameter=n>\n12\n</parameter>\n<parameter=deep>\nTrue\n</parameter>\n<parameter=list>\n[1, {\"b\": 2, \"a\": 1}]\n</parameter>\n</function>\n</tool_call>"),
+            r#"{"script":"echo 1\n\necho 2","n":12,"deep":true,"list":[1,{"b":2,"a":1}]}"#
+        );
+        // A string that looks like a number stays a string, and text that does
+        // not spell the declared type is passed on as text.
+        assert_eq!(
+            one("<tool_call>\n<function=shell>\n<parameter=script>\n5\n</parameter>\n<parameter=n>\nmany\n</parameter>\n<parameter=other>\n7\n</parameter>\n</function>\n</tool_call>\n"),
+            r#"{"script":"5","n":"many","other":"7"}"#
+        );
+        assert_eq!(
+            one("<tool_call>\n<function=shell>\n</function>\n</tool_call>"),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn several_calls_and_the_text_before_them_are_kept_apart() {
+        let c = read_calls(
+            "I will look.\n\n<tool_call>\n<function=a>\n</function>\n</tool_call>\n<tool_call>\n<function=b>\n</function>\n</tool_call>",
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(c.before, "I will look.\n\n");
+        let names: Vec<&str> = c.calls.iter().map(|c| &*c.name).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(read_calls("no call <function=a>", &[]), Ok(None));
+    }
+
+    #[test]
+    fn a_call_that_leaves_the_form_is_refused_with_the_place() {
+        let bad = |text: &str, why: &str| {
+            let e = read_calls(text, &shell()).unwrap_err();
+            assert!(e.contains(why), "{text:?}: {e}");
+        };
+        bad("<tool_call>", "<function=");
+        bad(
+            "<tool_call>\n{\"name\": \"shell\"}\n</tool_call>",
+            "<function=",
+        );
+        bad("<tool_call>\n<function=shell>\n", "</function>");
+        bad(
+            "<tool_call>\n<function=shell>\n<parameter=script>\nls\n</function>\n</tool_call>",
+            "</parameter>",
+        );
+        bad(
+            "<tool_call>\n<function=shell>\n<parameter=n>\n1\n</parameter>\n<parameter=n>\n2\n</parameter>\n</function>\n</tool_call>",
+            "given twice (call=0, name=n)",
+        );
+        bad(
+            "<tool_call>\n<function=shell>\n</function>\n</tool_call> done",
+            "text follows a call (call=0)",
+        );
+        bad(
+            "<tool_call>\n<function=shell>\n</function>\n</tool_call>\n<tool_call>\n",
+            "(call=1)",
+        );
+        bad(
+            "<tool_call>\n<function=>\n</function>\n</tool_call>",
+            "name",
+        );
+    }
+
+    #[test]
+    fn a_tool_without_a_name_or_with_anothers_name_is_refused() {
+        let e = offered(&[json(r#"{"type":"function"}"#)]).unwrap_err();
+        assert!(e.to_string().contains("(tool=0)"), "{e}");
+        let t = json(r#"{"type":"function","function":{"name":"a"}}"#);
+        let e = offered(&[t.clone(), t]).unwrap_err();
+        assert!(e.to_string().contains("(tool=1, name=a)"), "{e}");
+    }
+}

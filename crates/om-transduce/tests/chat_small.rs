@@ -90,6 +90,7 @@ fn template(plain_user: bool) -> Template {
         reasoning_close: ")".into(),
         response_open: "{".into(),
         response_close: "}".into(),
+        tools: None,
     })
     .unwrap()
 }
@@ -190,7 +191,7 @@ fn a_turn_that_does_not_start_at_an_added_token_is_refused_with_its_kind_and_off
 #[test]
 fn a_request_the_renderer_refuses_is_refused_before_any_ids_are_made() {
     let mut request = ChatRequest::new(vec![msg(Role::User, "ab")], false);
-    request.tools = 2;
+    request.tools = vec!["{}".into(), "{}".into()];
     assert_eq!(
         program().render_chat(&template(false), &request, b"").unwrap_err(),
         OmError::Refused(
