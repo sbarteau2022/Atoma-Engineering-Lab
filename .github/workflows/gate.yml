@@ -78,6 +78,12 @@ jobs:
       - name: om-freeze check prov syn
         run: cargo run --quiet --package om-freeze -- check prov syn
 
+      - name: om-freeze check claims
+        run: cargo run --quiet --package om-freeze -- check claims
+
+      - name: om-freeze check wiring
+        run: cargo run --quiet --package om-freeze -- check wiring
+
       - name: om-freeze check intake parity (one known open finding, IR-A-CORE-01)
         run: |
           status=0

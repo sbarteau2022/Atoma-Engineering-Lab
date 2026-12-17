@@ -180,6 +180,7 @@ pub fn template() -> Template {
         reasoning_close: ")".into(),
         response_open: "{".into(),
         response_close: "}".into(),
+        tools: None,
     })
     .unwrap()
 }

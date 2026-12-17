@@ -1,0 +1,5 @@
+Do these steps in order, one shell call per step, and look at each result before the next step.
+Step 1: run this script: printf 'alpha\nbeta\ngamma\n' > words.txt
+Step 2: run this script: wc -l words.txt
+Step 3: run this script: sort -r words.txt
+After step 3, call finish on its own with a one line summary.

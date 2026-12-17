@@ -5,8 +5,9 @@
 //! `verify` recomputes every recorded block. `check holes` compares
 //! [`om_ir::HoleId`] with the rows of §8.6. `check boundary` runs the
 //! mechanical scan of gate G-BND-1 (packet H-1), `check doc` gates G-DOC-1
-//! and G-DOC-3 (H-2), `check prov syn` gates G-PROV and G-SYN (H-3), and
-//! `check intake parity` gates G-INTAKE and G-PARITY (H-4).
+//! and G-DOC-3 (H-2), `check prov syn` gates G-PROV and G-SYN (H-3),
+//! `check intake parity` gates G-INTAKE and G-PARITY (H-4), and
+//! `check wiring` gates G-WIRE (§8.7).
 //!
 //! Provenance: ours. The freeze file is `preregistrations.freeze` at the
 //! repository root, one line per id.
@@ -20,6 +21,7 @@ mod freeze;
 mod holes;
 pub mod intake;
 pub mod prov;
+pub mod wiring;
 
 pub use boundary::{
     check_boundary, check_boundary_paths, check_boundary_with_doc, read_layout,
@@ -44,4 +46,7 @@ pub use intake::{
 };
 pub use prov::{
     check_prov_syn, check_prov_syn_with, read_forbidden_words, Finding as ProvFinding, SCAN_ROOTS,
+};
+pub use wiring::{
+    check_wiring, check_wiring_with, read_workspace, CrateSrc, Finding as WiringFinding,
 };
