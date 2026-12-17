@@ -28,7 +28,6 @@
 //! [`SubmitError::IngressFull`], and the caller decides. The scheduler's own
 //! bound on its waiting queue arrives as
 //! `SubmitError::Rejected(DriveError::Refused(QueueFull))`.
-//! [`ServiceHandle::submit_blocking`] waits for room.
 //!
 //! # Streams
 //!
@@ -46,6 +45,7 @@ use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
 use om_engine_sys::engine::OverlapStats;
+use om_ir::text::Span;
 use om_ir::OmError;
 use om_sched::types::{Request, RequestSampling};
 use std::collections::{BTreeMap, VecDeque};
@@ -65,6 +65,11 @@ pub struct SubmitSpec {
     pub stop_tokens: Vec<u32>,
     pub cache_salt: Vec<u8>,
     pub deadline: Option<u64>,
+    /// Packet DAG-2b. The typed spans of the prompt, for a scheduler whose
+    /// prefix index is the typed DAG; `None` is an untyped submit. The
+    /// scheduler refuses spans under any other index (refusal 45) and spans
+    /// that do not tile the prompt (44).
+    pub spans: Option<Vec<Span>>,
 }
 
 /// Why a submit did not give a stream.
@@ -95,6 +100,7 @@ type Ack = SyncSender<Result<(), DriveError>>;
 enum Msg {
     Submit {
         req: Request,
+        spans: Option<Vec<Span>>,
         sink: Sink,
         ack: Ack,
     },
@@ -256,8 +262,8 @@ pub struct ServiceHandle {
 }
 
 impl ServiceHandle {
-    fn request(&self, spec: SubmitSpec) -> Request {
-        Request {
+    fn request(&self, spec: SubmitSpec) -> (Request, Option<Vec<Span>>) {
+        let req = Request {
             id: self.next.fetch_add(1, Ordering::SeqCst),
             prompt: spec.prompt,
             max_new_tokens: spec.max_new_tokens,
@@ -265,7 +271,8 @@ impl ServiceHandle {
             stop_tokens: spec.stop_tokens,
             cache_salt: spec.cache_salt,
             deadline: spec.deadline,
-        }
+        };
+        (req, spec.spans)
     }
 
     fn after_ack(
@@ -285,8 +292,8 @@ impl ServiceHandle {
         }
     }
 
-    fn parts(&self, spec: SubmitSpec) -> (Request, Arc<Shared>, Sink) {
-        let req = self.request(spec);
+    fn parts(&self, spec: SubmitSpec) -> (Request, Option<Vec<Span>>, Arc<Shared>, Sink) {
+        let (req, spans) = self.request(spec);
         let shared = Arc::new(Shared {
             mu: Mutex::new(Inner {
                 tokens: VecDeque::new(),
@@ -297,18 +304,19 @@ impl ServiceHandle {
         let sink = Sink {
             shared: Arc::clone(&shared),
         };
-        (req, shared, sink)
+        (req, spans, shared, sink)
     }
 
     /// Submits without waiting for room in the ingress. Returns when the
     /// driver thread has applied the submit to the scheduler: a stream if it
     /// accepted, the refusal if not.
     pub fn submit(&self, spec: SubmitSpec) -> Result<TokenStream, SubmitError> {
-        let (req, shared, sink) = self.parts(spec);
+        let (req, spans, shared, sink) = self.parts(spec);
         let id = req.id;
         let (ack_tx, ack_rx) = sync_channel(1);
         match self.tx.try_send(Msg::Submit {
             req,
+            spans,
             sink,
             ack: ack_tx,
         }) {
@@ -316,21 +324,6 @@ impl ServiceHandle {
             Err(TrySendError::Full(_)) => Err(SubmitError::IngressFull),
             Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
         }
-    }
-
-    /// As [`ServiceHandle::submit`], waiting for room in the ingress.
-    pub fn submit_blocking(&self, spec: SubmitSpec) -> Result<TokenStream, SubmitError> {
-        let (req, shared, sink) = self.parts(spec);
-        let id = req.id;
-        let (ack_tx, ack_rx) = sync_channel(1);
-        self.tx
-            .send(Msg::Submit {
-                req,
-                sink,
-                ack: ack_tx,
-            })
-            .map_err(|_| SubmitError::Closed)?;
-        self.after_ack(id, shared, ack_rx)
     }
 
     /// Cancels a request by ticket, on the ordered ingress, and waits for the
@@ -460,9 +453,18 @@ fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
             };
             let Some(msg) = msg else { break };
             match msg {
-                Msg::Submit { req, sink, ack } => {
+                Msg::Submit {
+                    req,
+                    spans,
+                    sink,
+                    ack,
+                } => {
                     let id = req.id;
-                    match driver.submit(req) {
+                    let r = match spans {
+                        None => driver.submit(req),
+                        Some(spans) => driver.submit_typed(req, spans),
+                    };
+                    match r {
                         Ok(()) => {
                             sinks.insert(id, sink);
                             answer(ack, Ok(()));
@@ -686,6 +688,7 @@ mod tests {
             stop_tokens: Vec::new(),
             cache_salt: Vec::new(),
             deadline: None,
+            spans: None,
         }
     }
 

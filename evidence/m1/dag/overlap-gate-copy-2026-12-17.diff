@@ -1,0 +1,51 @@
+--- crates/om-server/tests/dag_gate.rs	2026-12-16 19:48:58
++++ crates/om-server/tests/zz_overlap.rs	2026-12-16 19:58:57
+@@ -142,7 +142,12 @@
+     let ended = d.take_ended();
+     let e = ended.iter().find(|e| e.request == id).unwrap();
+     match &e.outcome {
+-        Outcome::Completed(c) => (c.tokens.clone(), c.prefix_hit_tokens),
++        Outcome::Completed(c) => {
++            if c.tokens.len() != NEW as usize {
++                println!("SHORT {id}: {c:?} {:?} {:?}", d.overlap(), d.last_failure());
++            }
++            (c.tokens.clone(), c.prefix_hit_tokens)
++        }
+         other => panic!("request {id}: {other:?}"),
+     }
+ }
+@@ -235,7 +240,12 @@
+         println!("not run ({variable} unset)");
+         return;
+     };
+-    let attached = attach_checkpoint(&dir).unwrap();
++    let mut attached = attach_checkpoint(&dir).unwrap();
++    let om_drive::Executor::Mlx(src) = &mut attached.spec.executor else {
++        panic!()
++    };
++    src.overlap = true;
++    let mut used = 0u64;
+     let cfg = MlxConfig {
+         context_tokens: CONTEXT,
+         max_running: Some(2),
+@@ -286,6 +296,11 @@
+                 .unwrap();
+             let (alone, fresh_hit) = finish(&mut fresh, 2);
+ 
++            for d in [&served, &fresh] {
++                let o = d.overlap().unwrap();
++                assert!(o.on && o.used > 0, "{o:?}");
++                used += o.used;
++            }
+             let at = format!("{variable} {name} {}", way.label);
+             assert_eq!((a_hit, fresh_hit), (0, 0), "{at}: nothing to reuse there");
+             assert_eq!(hit as usize, way.reuse, "{at}: the reuse point");
+@@ -313,7 +328,7 @@
+             pages += compared;
+         }
+     }
+-    println!("{variable}: G-DAG-1 PASS, {judged} reuses, {pages} pages byte-equal");
++    println!("{variable}: overlap on ({used} steps used), {judged} reuses, {pages} pages byte-equal");
+ }
+ 
+ #[test]

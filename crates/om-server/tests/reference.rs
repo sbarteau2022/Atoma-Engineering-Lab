@@ -946,3 +946,111 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
         "{e}"
     );
 }
+
+// ------------------------------------------------- typed DAG (packet DAG-2b)
+
+/// The chat body for one system turn and one user turn.
+fn chat(system: &str, user: &str, max_tokens: u32) -> String {
+    serde_json::json!({
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": 0,
+        "max_tokens": max_tokens,
+    })
+    .to_string()
+}
+
+/// Packet DAG-2b. Under `--prefix dag` the chat route submits the template's
+/// spans: the record holds typed submits whose spans are the edge's, the
+/// second request reuses the system turn the first one's prefill wrote (to
+/// its last page edge, and no further), its reply is the one it gets on a
+/// fresh server alone, and the record replays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_reply_alone() {
+    let dag = || {
+        let mut o = Options::default();
+        o.reference.prefix = om_server::backend::PrefixChoice::Dag;
+        o
+    };
+    let system = "the same system turn, long enough to fill two pages of ids and some";
+    let (first, second) = (chat(system, "one", 6), chat(system, "another one", 6));
+    let edge = text_edge();
+    let prepared = edge
+        .prepare(
+            om_server::TextRoute::ChatCompletions,
+            second.as_bytes(),
+            1000,
+            100,
+        )
+        .unwrap();
+    let spans = prepared
+        .request
+        .spans
+        .clone()
+        .expect("the chat route gives spans");
+    let kinds: Vec<_> = spans.iter().map(|s| s.kind).collect();
+    use om_ir::text::SpanKind;
+    assert_eq!(
+        kinds,
+        [
+            SpanKind::System,
+            SpanKind::UserTurn,
+            SpanKind::AssistantTurn
+        ],
+        "the generation prompt is a span of its own"
+    );
+    let system_end = spans[0].end;
+    assert!(
+        system_end > 32,
+        "the system turn spans two pages (end={system_end})"
+    );
+
+    let srv = start("dag-chat", dag()).await;
+    let v = Version::HTTP_11;
+    let info = send(v, get(srv.addr, "/v1/engine")).await.json();
+    assert_eq!(
+        info["engine"]["prefix"], "dag",
+        "GET /v1/engine names the index"
+    );
+    let a = post_json(v, srv.addr, "/v1/chat/completions", &first).await;
+    assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
+    assert_eq!(a.json()["prefix_hit_tokens"], 0);
+    let b = post_json(v, srv.addr, "/v1/chat/completions", &second).await;
+    assert_eq!(b.status, StatusCode::OK, "{:?}", b.body);
+    let page = om_server::reference::PAGE_TOKENS;
+    assert_eq!(b.json()["prefix_hit_tokens"], system_end / page * page);
+    let with_reuse = tokens_of(&b.json());
+    // A plain completion is one span; it too goes in typed, so the record
+    // holds no untyped submit under the DAG.
+    let plain = r#"{"prompt":"a plain prompt","temperature":0,"max_tokens":2}"#;
+    let p = post_json(v, srv.addr, "/v1/completions", plain).await;
+    assert_eq!(p.status, StatusCode::OK, "{:?}", p.body);
+    let (end, dir, spec) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    let (inputs, _) = read_logs(&rec);
+    let typed: Vec<_> = inputs
+        .receipts()
+        .iter()
+        .filter_map(|r| match &r.body().event {
+            InputEvent::SubmitTyped { request, spans } => {
+                Some((request.prompt.clone(), spans.clone()))
+            }
+            InputEvent::Submit(_) => panic!("an untyped submit under the DAG"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed.len(), 3);
+    assert_eq!(typed[1], (prepared.request.prompt_tokens.clone(), spans));
+    assert_eq!(typed[2].1.len(), 1, "a plain completion is one span");
+    assert_eq!(typed[2].1[0].kind, SpanKind::Span);
+    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+
+    let alone = start("dag-chat-alone", dag()).await;
+    let c = post_json(v, alone.addr, "/v1/chat/completions", &second).await;
+    assert_eq!(c.status, StatusCode::OK, "{:?}", c.body);
+    assert_eq!(c.json()["prefix_hit_tokens"], 0);
+    assert_eq!(tokens_of(&c.json()), with_reuse);
+    alone.shutdown().await;
+}

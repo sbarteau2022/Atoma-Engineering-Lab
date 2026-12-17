@@ -75,7 +75,7 @@ use om_drive::{
 };
 use om_ir::regulator::Mode;
 use om_ir::OmError;
-use om_sched::types::{FinishReason as SchedFinish, RequestSampling, SchedulerConfig};
+use om_sched::types::{FinishReason as SchedFinish, PrefixIndex, RequestSampling, SchedulerConfig};
 use om_sched::RefusalKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,9 +184,11 @@ impl Backend {
             max_waiting: sched.max_waiting,
             token_budget: sched.token_budget,
             max_positions,
+            prefix: prefix_name(&sched),
             ingress,
             faults: Arc::clone(&faults),
         };
+        let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
         let drive = DriveConfig {
             regulator: regulator_policy(regulator.mode(), sched.max_running, unit_weights()?)?,
             sched,
@@ -201,6 +203,7 @@ impl Backend {
             Bridge {
                 handle: service.handle(),
                 salt,
+                typed,
                 ingress,
                 max_positions,
                 faults,
@@ -297,11 +300,57 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
 struct Bridge {
     handle: ServiceHandle,
     salt: Vec<u8>,
+    /// The scheduler's prefix index is the typed DAG: requests go with their
+    /// spans (packet DAG-2b).
+    typed: bool,
     ingress: usize,
     /// Most positions one request may take (prompt plus new tokens less the
     /// last). `None`: only the pool bounds it.
     max_positions: Option<u32>,
     faults: Arc<Faults>,
+}
+
+/// Prefix reuse a backend is started with (`--prefix`, packet DAG-2b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixChoice {
+    /// No reuse.
+    Off,
+    /// The page index: blocks found by their token-chain hash, whoever wrote
+    /// them.
+    Pages,
+    /// The typed DAG (ONE_MIND.md §3.5.2): blocks found by span path, only
+    /// those the request's own planned prefill wrote; text routes submit
+    /// their spans.
+    Dag,
+}
+
+impl PrefixChoice {
+    pub fn parse(v: &str) -> Result<PrefixChoice, String> {
+        match v {
+            "off" => Ok(PrefixChoice::Off),
+            "pages" => Ok(PrefixChoice::Pages),
+            "dag" => Ok(PrefixChoice::Dag),
+            _ => Err(format!("--prefix {v}: need off, pages or dag")),
+        }
+    }
+
+    /// `(prefix_cache, prefix_index)` of the scheduler.
+    pub const fn sched(self) -> (bool, PrefixIndex) {
+        match self {
+            PrefixChoice::Off => (false, PrefixIndex::Pages),
+            PrefixChoice::Pages => (true, PrefixIndex::Pages),
+            PrefixChoice::Dag => (true, PrefixIndex::Dag),
+        }
+    }
+}
+
+/// What `GET /v1/engine` calls the scheduler's prefix reuse.
+fn prefix_name(s: &SchedulerConfig) -> &'static str {
+    match (s.prefix_cache, s.prefix_index) {
+        (false, _) => "off",
+        (true, PrefixIndex::Pages) => "pages",
+        (true, PrefixIndex::Dag) => "dag",
+    }
 }
 
 /// The engine side of the seam: takes the edge's submissions in order and
@@ -368,6 +417,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         stop_tokens: request.stop_tokens,
         cache_salt: b.salt.clone(),
         deadline: None,
+        spans: if b.typed { request.spans } else { None },
     };
     let handle = b.handle.clone();
     let submitted = tokio::task::spawn_blocking(move || handle.submit(spec)).await;

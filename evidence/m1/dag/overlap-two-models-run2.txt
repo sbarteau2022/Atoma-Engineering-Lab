@@ -1,0 +1,106 @@
+    Finished `release` profile [optimized] target(s) in 0.22s
+     Running tests/zz_overlap.rs (target/release/build/om-server/365142b213a8d07f/out/zz_overlap-365142b213a8d07f)
+
+running 2 tests
+OM_MLX_MODEL_4BIT chat-b02: no page to reuse (ids=13)
+OM_MLX_MODEL_4BIT chat-b04: no page to reuse (ids=24)
+OM_MLX_MODEL_4BIT p1-64: no page to reuse (ids=64)
+OM_MLX_MODEL_8BIT chat-b02: no page to reuse (ids=13)
+OM_MLX_MODEL_8BIT chat-b04: no page to reuse (ids=24)
+OM_MLX_MODEL_8BIT p1-64: no page to reuse (ids=64)
+OM_MLX_MODEL_4BIT p1-256 after system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT p1-256 after system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT p1-256 after user_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT p1-256 after user_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT p1-256 after assistant_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT p1-256 after tool_result: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT p1-256 after assistant_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT p1-256 inside system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT p1-256 after tool_result: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT p1-256 inside system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT p1-1024 after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT p1-1024 after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT p1-1024 after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT p1-1024 after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT p1-1024 after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+test at_4bit_a_reply_with_reused_state_is_the_reply_from_nothing has been running for over 60 seconds
+test at_8bit_a_reply_with_reused_state_is_the_reply_from_nothing has been running for over 60 seconds
+OM_MLX_MODEL_8BIT p1-1024 after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT p1-1024 after tool_result: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT p1-1024 inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT one: no page to reuse (ids=1)
+OM_MLX_MODEL_8BIT p1-1024 after tool_result: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT new-a after system: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_4BIT new-a after user_turn: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_8BIT p1-1024 inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT one: no page to reuse (ids=1)
+OM_MLX_MODEL_4BIT new-a after assistant_turn: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_4BIT new-a after tool_result: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_8BIT new-a after system: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_8BIT new-a after user_turn: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_4BIT new-a inside system: reuse 64, 16 ids equal, 2 pages equal
+SHORT 1: Completion { id: 1, tokens: [40527, 17, 4560, 369, 279, 1788, 430, 279, 2444, 10709], reason: Engine(7), prefix_hit_tokens: 0, steps: 17 } Ok(OverlapStats { on: true, held: false, enqueued: 9, used: 9, dropped: 0 })
+OM_MLX_MODEL_4BIT new-b after system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT new-a after assistant_turn: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_8BIT new-a after tool_result: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_4BIT new-b after user_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT new-a inside system: reuse 64, 16 ids equal, 2 pages equal
+OM_MLX_MODEL_4BIT new-b after assistant_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT new-b after system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT new-b after tool_result: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT new-b inside system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT new-b after user_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT new-b after assistant_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT new-c after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT new-b after tool_result: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT new-c after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT new-b inside system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT new-c after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT new-c after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT new-c after tool_result: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT new-c after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT new-c inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT held-a: no page to reuse (ids=34)
+Context leak detected, CoreAnalytics returned false
+OM_MLX_MODEL_4BIT held-b after system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT new-c after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT held-b after user_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-b after assistant_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT new-c after tool_result: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT held-b after tool_result: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-b inside system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT new-c inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-a: no page to reuse (ids=34)
+OM_MLX_MODEL_4BIT held-c after system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT held-b after system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-c after user_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT held-b after user_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-c after assistant_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT held-b after assistant_turn: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-c after tool_result: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT held-b after tool_result: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_8BIT held-b inside system: reuse 192, 16 ids equal, 4 pages equal
+OM_MLX_MODEL_4BIT held-c inside system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_8BIT held-c after system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT held-d after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-c after user_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT held-d after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-c after assistant_turn: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT held-d after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-c after tool_result: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT held-d after tool_result: reuse 960, 16 ids equal, 16 pages equal
+Context leak detected, CoreAnalytics returned false
+OM_MLX_MODEL_8BIT held-c inside system: reuse 448, 16 ids equal, 8 pages equal
+OM_MLX_MODEL_4BIT held-d inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_4BIT: overlap on (1675 steps used), 40 reuses, 370 pages byte-equal
+test at_4bit_a_reply_with_reused_state_is_the_reply_from_nothing ... ok
+OM_MLX_MODEL_8BIT held-d after system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-d after user_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-d after assistant_turn: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-d after tool_result: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT held-d inside system: reuse 960, 16 ids equal, 16 pages equal
+OM_MLX_MODEL_8BIT: overlap on (1680 steps used), 40 reuses, 370 pages byte-equal
+test at_8bit_a_reply_with_reused_state_is_the_reply_from_nothing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 327.19s
+

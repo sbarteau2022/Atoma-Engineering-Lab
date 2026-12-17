@@ -16,7 +16,7 @@
 
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
-use om_server::backend::{Backend, RegulatorChoice};
+use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
@@ -30,10 +30,11 @@ const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
-                  [--ref-ingress N]]
+                  [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
-                  [--working-reserve BYTES] [--overlap on|off]]
+                  [--working-reserve BYTES] [--overlap on|off]
+                  [--prefix off|dag [--checkpoint-stride PAGES]]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx]
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
@@ -74,6 +75,19 @@ const USAGE: &str =
                   runs alone has its next step enqueued before the token of
                   this one is read. A step past a reply's end is discarded.
                   The replies are the same either way.
+  --prefix        with --engine: prefix reuse. off; pages (the page index,
+                  found by token-chain hash; the reference engine's default);
+                  dag (the typed DAG: found by span path, only state the
+                  request's own planned prefill wrote; text routes submit the
+                  chat template's spans). --engine mlx takes off (default) or
+                  dag, and refuses pages.
+  --checkpoint-stride
+                  on a model with recurrent layers: keep a reuse checkpoint
+                  every PAGES pages (reuse ends only at one; 1 lets it end at
+                  any page edge, each costs one recurrent state per
+                  sequence). --engine mlx needs it with --prefix dag and
+                  refuses it otherwise; the reference engine uses it for any
+                  reuse.
   --model DIR     with --engine: the checkpoint folder whose shape, weights
                   digest (every weight file is read once to hash it),
                   vocabulary and chat template the run stands for
@@ -327,6 +341,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     v => return Err(format!("--overlap {v}: need on or off")),
                 };
                 engine_flags.push(("--overlap", Some(EngineName::Mlx)));
+            }
+            "--prefix" => {
+                let v = args.next().ok_or("--prefix needs off, pages or dag")?;
+                let choice = PrefixChoice::parse(&v)?;
+                config.prefix = choice;
+                mlx_config.prefix = choice;
+                engine_flags.push(("--prefix", None));
+            }
+            "--checkpoint-stride" => {
+                let v = args
+                    .next()
+                    .ok_or("--checkpoint-stride needs a page count")?;
+                let n = parse_count("--checkpoint-stride", &v)?;
+                config.checkpoint_stride = Some(n);
+                mlx_config.checkpoint_stride = Some(n);
+                engine_flags.push(("--checkpoint-stride", None));
             }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
@@ -1173,6 +1203,7 @@ mod tests {
                 queue: ReferenceConfig::default().queue,
                 regulator: RegulatorChoice::Off,
                 checkpoint_stride: None,
+                prefix: PrefixChoice::Pages,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -1236,6 +1267,43 @@ mod tests {
                 overlap: false,
                 ..MlxConfig::default()
             })
+        );
+        // The prefix choice and the checkpoint stride reach the engine named,
+        // whichever order the flags come in.
+        for (engine, flags_first) in [("reference", true), ("mlx", false)] {
+            let mut args = vec!["--engine", engine, "--model", "/m", "--run-dir", "/r"];
+            let flags = ["--prefix", "dag", "--checkpoint-stride", "3"];
+            if flags_first {
+                args.splice(0..0, flags);
+            } else {
+                args.extend(flags);
+            }
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = parse(&args)
+            else {
+                panic!("{engine} is selected");
+            };
+            match args.config {
+                EngineConfig::Reference(c) => {
+                    assert_eq!(
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
+                    );
+                }
+                EngineConfig::Mlx(c) => {
+                    assert_eq!(
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
+                    );
+                }
+            }
+        }
+        assert_eq!(PrefixChoice::parse("pages"), Ok(PrefixChoice::Pages));
+        assert_eq!(PrefixChoice::parse("off"), Ok(PrefixChoice::Off));
+        assert_eq!(
+            parse(&["--engine", "mlx", "--model", "/m", "--prefix", "all"]),
+            Err("--prefix all: need off, pages or dag".into())
         );
         assert_eq!(
             parse(&[
