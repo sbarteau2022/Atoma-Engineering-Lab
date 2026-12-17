@@ -15,6 +15,7 @@
 //           [0, ctx) in the unrolled loop at lane + i * row_stride, the new key from new_k after it
 //   G3      G1 with pages of 1024 (K and V blocks interleaved every 1,024 tokens)
 // Every arm must equal B byte for byte (bf16) before any timing of a cell.
+#define main bench_paged_sdpa_main
 #include "../../native/rt/tests/bench_paged_sdpa.cpp"
 #undef main
 #include "../../native/rt/rt_paged_sdpa.cpp"
