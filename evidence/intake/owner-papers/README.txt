@@ -86,3 +86,18 @@ speculative-automaton-2026-11-04.md
     The owner's one-prompt hardware run of that loop on Muse Glimmer
     (same branch, results/glimmer-forward/): identical tokens to control,
     2 of 32 drafted tokens accepted, 12 to 10 rounds. INHERITED.
+native_automaton.rs.txt
+    Rust-TS-Tokio-Inference-Engine src/serving/native_automaton.rs at
+    4f6372ab (2026-11-17, last commit before 3e4f1395 removed it), blob
+    296d9d81. Serving adapter: draft proposers (request-local suffix draft,
+    native MTP) are admitted, benched or queued by the cache controller's
+    Spec 15 accounting and verified by a greedy transaction; "this adapter
+    supplies no second controller". Located by the owner's Mac 2026-12-17.
+cache_meta_automaton.rs.txt
+    Same commit, src/cache/meta_automaton.rs, blob 9f8a0b18 (renamed here
+    to keep it apart from meta_automaton.py.txt). Page-level K/V book-
+    keeping for a 10 full-attention + 30 linear-attention model (not
+    Qwen3.5-0.8B): 256-token pages to 256K, BF16/FP32 or TurboQuant K/V with
+    a kept 128-token sink and 1,024-token recent window, an MTP sidecar
+    ring, hot/warm/cold prefix tiers, and rewind of the draft tail on a
+    rejected draft. TurboQuant and sink+window are lossy (Q12 closed).
