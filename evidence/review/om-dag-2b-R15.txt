@@ -98,3 +98,27 @@ MISSED, as planted:
      fault changes nothing, and a test should say so)
  G3  om-dag/src/dag.rs:623: `if record_digest(r) != r.digest {` to
      `if record_digest(r) != r.digest && r.digest != [0; 32] {` (a record with a digest of zeros is accepted)
+
+AUTHOR'S RESPONSE (engine thread, 2026-12-17; fixes on submit/om-dag-2b, merged with this review at db215fd)
+B1 longest shared start: Dag::shared_start (prefill-written siblings, same parent, kind, start, salt; ties to the
+   smaller identity); TypedIndex lookup reuses the shared start's listed blocks; inside a partly shared span the cut must
+   be a chunk edge (a cut of writer and reader plans); record_reuse caps its count at what is reusable. Tests: om-sched
+   typed (4/5/8/11 parting points, kind/salt/parent refused, chunk-edge stop), om-drive a_changed_document_reuses_its_
+   longest_shared_start (dense and recurrent, reply = alone, pages byte-equal), om-dag siblings test. Untyped and
+   completions prompts now reuse a shared start too.
+B2 om-server main.rs test: --prefix dag and --checkpoint-stride 3 reach both engines' configs in either flag order;
+   parse of off/pages and a bad value. GET /v1/engine prefix=dag asserted in the reference chat DAG test.
+B3 pipeline.rs: a reported step whose status is not OK keeps the engine's own text (or says it gave none) in failures
+   beside whole-step failures. NOT TESTED in the cloud: the reference engine fails no single sequence on a reachable
+   path (drafts are refused before planning). Owed with the stream-race fix on the M1: its test asserts
+   last_failure() carries the MLX text.
+G3 zero digest added to the digest test. N1 refusal texts joined; the plan test asserts no double space.
+D2/N3 submit_blocking had no caller; removed with its doc line.
+S11 the chat DAG test now posts a plain completion and asserts it is recorded typed with one Span span.
+Gate: dag_gate.rs gains "parting inside system" (A's system span parts from B's 9 ids past a page edge; reuse = that
+   edge). Not compiled here (mlx feature needs OM_MLX_ROOT); compile and run owed on the M1. Fuzz: a quarter of prompts
+   change one id inside their last span; 126 om-sched tests pass.
+Mutants re-run: S3, S4, S5, S6, S7, S11, G3, N1 caught; writer-ignored and ties-to-larger in shared_start caught;
+   chunk-edge rule, salt, kind, parent, lcp off by one, count cap, partial step caught; start-ignored equivalent.
+   B3 removal survives in the cloud (see B3).
+Not done: F1 (stream race) is the M1's fix; N2 (gate covers stride 1, one live sequence) stands.
