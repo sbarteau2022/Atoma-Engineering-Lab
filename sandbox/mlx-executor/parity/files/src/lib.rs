@@ -252,6 +252,107 @@ where
     Ok((rows, fed))
 }
 
+/// The 32 ids PR-IEX-1's ground chose for each case, from the text file that
+/// `reference.py iex-g32` writes. The file must be of the same case file and
+/// name exactly `cases`, in their order. Every other line is the ground's own
+/// record and is passed over here.
+pub fn read_fed(bytes: &[u8], cases: &[Case], cases_sha256: &str) -> Result<Vec<Vec<u32>>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "the fed ids are not UTF-8".to_string())?;
+    let mut lines = text.lines();
+    if lines.next() != Some(GROUND) {
+        return Err(format!("the fed ids' file does not start with `{GROUND}`"));
+    }
+    let mut of_file = None;
+    let mut out: Vec<(String, Option<Vec<u32>>)> = Vec::new();
+    for line in lines {
+        let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match head {
+            "cases_sha256" if of_file.is_none() => of_file = Some(rest.to_string()),
+            "cases_sha256" => return Err("the fed ids' file names its cases twice".into()),
+            "case" => out.push((rest.to_string(), None)),
+            "fed32" => {
+                let Some((name, slot)) = out.last_mut() else {
+                    return Err("the fed ids' file holds fed32 before a case".into());
+                };
+                if slot.is_some() {
+                    return Err(format!("case {name} states its fed ids twice"));
+                }
+                let ids = rest
+                    .split_whitespace()
+                    .map(|w| {
+                        w.parse()
+                            .map_err(|_| format!("case {name}: a fed id is no number ({w})"))
+                    })
+                    .collect::<Result<Vec<u32>, String>>()?;
+                if ids.len() != FED {
+                    return Err(format!(
+                        "case {name} holds {} fed ids, not {FED}",
+                        ids.len()
+                    ));
+                }
+                *slot = Some(ids);
+            }
+            _ => {}
+        }
+    }
+    if of_file.as_deref() != Some(cases_sha256) {
+        return Err(format!(
+            "the fed ids are of another case file (theirs={}, ours={cases_sha256})",
+            of_file.as_deref().unwrap_or("none")
+        ));
+    }
+    let theirs: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
+    let ours: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
+    if theirs != ours {
+        return Err(format!(
+            "the fed ids' file holds other cases (theirs={theirs:?}, ours={ours:?})"
+        ));
+    }
+    out.into_iter()
+        .map(|(name, ids)| ids.ok_or_else(|| format!("case {name} holds no fed ids")))
+        .collect()
+}
+
+/// The first line of the ground's text file (PR-IEX-1, `reference.py iex-g32`).
+pub const GROUND: &str = "PR-IEX-1 G32";
+
+/// One case alone, teacher forced: one step over the case, then one step per
+/// given id. What the engine would have chosen is checked against its row,
+/// returned, and fed to nothing. Returns 33 rows and the engine's 33 choices.
+pub fn fed_run<F>(case: &Case, fed: &[u32], vocab: usize, mut step: F) -> Result<Rows, String>
+where
+    F: FnMut(&[u32]) -> Result<Answer, String>,
+{
+    if fed.len() != FED {
+        return Err(format!(
+            "case {}: {} fed ids, not {FED}",
+            case.name,
+            fed.len()
+        ));
+    }
+    if let Some(id) = case.ids.iter().chain(fed).find(|id| **id as usize >= vocab) {
+        return Err(format!(
+            "case {}: id {id} is outside the vocabulary",
+            case.name
+        ));
+    }
+    let mut rows = Vec::with_capacity(ROWS * vocab);
+    let mut chose = Vec::with_capacity(ROWS);
+    for row in 0..ROWS {
+        let site = format!("case={}, row={row}", case.name);
+        let next = match row {
+            0 => case.ids.as_slice(),
+            _ => &fed[row - 1..row],
+        };
+        let (logits, token) =
+            step(next).map_err(|e| format!("the engine refused a step ({site}): {e}"))?;
+        check_row(&logits, token, vocab, &site)?;
+        rows.extend_from_slice(&logits);
+        chose.push(token);
+    }
+    Ok((rows, chose))
+}
+
 /// The two cases of gate 7 stepped together: both are in every plan, each
 /// on its own ids, each free-running on its own tokens. `step` gets the two
 /// sequences' tokens in plan order and answers for both in the same order.

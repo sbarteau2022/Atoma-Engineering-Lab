@@ -407,3 +407,68 @@ fn a_development_file_may_hold_no_judged_case() {
         assert!(read(&bad).is_err(), "taken: {bad}");
     }
 }
+
+/// The ground's text file for `cases`, as `reference.py iex-g32` writes it.
+fn ground(cases: &[Case], sha: &str) -> String {
+    let mut t = format!("{GROUND}\nkind development\ncases_sha256 {sha}\nvocab {V}\n");
+    for (i, c) in cases.iter().enumerate() {
+        let ids: Vec<String> = (0..FED).map(|j| ((i + j) % V).to_string()).collect();
+        t += &format!("case {}\nfed32 {}\nend\n", c.name, ids.join(" "));
+    }
+    t
+}
+
+#[test]
+fn the_fed_ids_are_taken_only_for_the_same_cases() {
+    let cases = [case("a", &[1, 2]), case("b", &[3])];
+    let read = |t: &str| read_fed(t.as_bytes(), &cases, "c0");
+    let good = ground(&cases, "c0");
+    let fed = read(&good).unwrap();
+    assert_eq!(fed.len(), 2);
+    assert_eq!(fed[1][..3], [1, 2, 3]);
+    let other = [case("b", &[3]), case("a", &[1, 2])];
+    for (bad, says) in [
+        (ground(&cases, "c1"), "another case file"),
+        (
+            good.replacen("cases_sha256 c0\n", "", 1),
+            "another case file",
+        ),
+        (ground(&other, "c0"), "other cases"),
+        (ground(&cases[..1], "c0"), "other cases"),
+        (good.replacen("fed32 0 ", "fed32 ", 1), "31 fed ids"),
+        (good.replacen("fed32 0 ", "fed32 x ", 1), "no number"),
+        (good.replacen("fed32 0 ", "other 0 ", 1), "no fed ids"),
+        (good.replacen(GROUND, "PR-IEX-1 arm", 1), "does not start"),
+    ] {
+        let e = read(&bad).unwrap_err();
+        assert!(e.contains(says), "{e}");
+    }
+}
+
+#[test]
+fn a_fed_run_feeds_the_given_ids_and_on_its_own_ids_is_the_free_run() {
+    let c = case("a", &[1, 2, 3]);
+    let engine = |log: &mut Vec<Vec<u32>>, t: &[u32]| {
+        log.push(t.to_vec());
+        Ok(constructed(&log.concat()))
+    };
+    let mut log = Vec::new();
+    let (free, own) = free_run(&c, V, |t| engine(&mut log, t)).unwrap();
+    let mut log = Vec::new();
+    let (rows, chose) = fed_run(&c, &own, V, |t| engine(&mut log, t)).unwrap();
+    assert_eq!(rows, free);
+    assert_eq!(chose[..FED], own[..]);
+    // Ids the engine would not have chosen are fed all the same.
+    let given: Vec<u32> = own.iter().map(|t| (t + 1) % V as u32).collect();
+    let mut log = Vec::new();
+    let (other, _) = fed_run(&c, &given, V, |t| engine(&mut log, t)).unwrap();
+    assert_eq!(log[0], c.ids);
+    assert_eq!(log[1..].concat(), given);
+    assert_eq!(other[..V], free[..V]);
+    assert_ne!(other, free);
+    let mut none = |_: &[u32]| -> Result<Answer, String> { panic!("no step may run") };
+    assert!(fed_run(&c, &given[1..], V, &mut none).is_err());
+    let mut outside = given;
+    outside[31] = V as u32;
+    assert!(fed_run(&c, &outside, V, &mut none).is_err());
+}

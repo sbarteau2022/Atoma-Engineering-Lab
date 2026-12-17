@@ -44,7 +44,7 @@
 //! Exit status: 0 when every file is written, 2 on any refusal. A refusal
 //! writes no `<label>-ours.txt`.
 
-use super::{hex, stop, Runner, PAGE_TOKENS};
+use super::{hex, stop, Runner, Seq, PAGE_TOKENS};
 use om_discover::{discover, discover_weights};
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
 use sandbox_mlx_executor_parity_files::{
@@ -79,19 +79,30 @@ pub(crate) fn gpu_architecture() -> String {
     }
 }
 
+/// The tokens to the engine, in `om-server`'s pieces of one page if `served`:
+/// the last piece's logits and token.
+pub(crate) fn feed_then_step(
+    run: &mut Runner,
+    seq: &mut Seq,
+    tokens: &[u32],
+    served: bool,
+) -> Result<(Vec<f32>, u32), String> {
+    let mut left = tokens;
+    while served && left.len() > PAGE_TOKENS as usize {
+        let (piece, rest) = left.split_at(PAGE_TOKENS as usize);
+        run.feed(seq, piece)?;
+        left = rest;
+    }
+    run.step(seq, left)
+}
+
 /// One case alone, free-running through the engine: 33 rows and the 32 ids
 /// ours fed (`free_run` holds the loop and its checks).
 /// `served` feeds the case in pieces of one page.
 fn solo(run: &mut Runner, case: &Case, served: bool) -> Rows {
     let mut seq = run.new_seq(case.ids.len() + FED);
     let out = free_run(case, run.vocab, |tokens| {
-        let mut left = tokens;
-        while served && left.len() > PAGE_TOKENS as usize {
-            let (piece, rest) = left.split_at(PAGE_TOKENS as usize);
-            run.feed(&mut seq, piece)?;
-            left = rest;
-        }
-        run.step(&mut seq, left)
+        feed_then_step(run, &mut seq, tokens, served)
     });
     seq.free(&mut run.engine);
     out.unwrap_or_else(|e| stop(&e))
