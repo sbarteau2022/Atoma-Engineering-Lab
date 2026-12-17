@@ -17,7 +17,7 @@ pub const KINDS: usize = SpanKind::ALL.len();
 /// Who wrote a node's stored state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Writer {
-    /// Prefill chunks under [`crate::chunk_ends`]: the bytes a fresh prefill
+    /// Prefill chunks under [`crate::next_cut`]: the bytes a fresh prefill
     /// of any prompt through this node writes. Reusable.
     Prefill,
     /// Decode steps, one id a step. Found, not reusable, until a request
@@ -169,7 +169,7 @@ pub struct Hit {
 /// The typed context DAG.
 #[derive(Clone, Debug)]
 pub struct Dag {
-    /// The chunk length of [`crate::chunk_ends`] the stored state was
+    /// The chunk length of [`crate::next_cut`] the stored state was
     /// written under. State written under another length is other bytes.
     chunk: u32,
     nodes: BTreeMap<SpanId, Node>,

@@ -1922,9 +1922,9 @@ impl SchedulerCore {
                 count += 1;
             }
             last_registered_here = ok;
-            let id = self.running[idx].req.id;
+            let (id, computed) = (self.running[idx].req.id, self.running[idx].computed);
             if let Some(t) = self.typed.as_mut() {
-                t.note_block(id, b as u32, h, page, ok)
+                t.note_block(id, b as u32, h, page, ok, computed)
                     .map_err(|_| inv(InvariantSite::Dag, id, 7))?;
             }
             self.running[idx].hashes.push(h);
