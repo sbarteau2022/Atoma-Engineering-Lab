@@ -1,0 +1,49 @@
+commit=f0bb1c7f4ec61696006b76d36ef0d1a16df1971d89aaae6a669c420eb7136f91
+bad7c81206e851ec0d3cf84c073394d384e974b2157b4f9744e9d8ebefe16d5c  scripts/bench/paged_r2.mm
+8987d47a57785d9775cc08321d2251ea84b1b3e62258cfb08648b7e294d77e2d  native/rt/rt_paged_sdpa.cpp
+arch=applegpu_g13g warmup=5 rounds=30
+RUNS ctx=4096 adjacent=1 scattered=256
+PARITY-OK ctx=4096 arm=A_scat blocks=64
+PARITY-OK ctx=4096 arm=A_adj blocks=64
+PARITY-OK ctx=4096 arm=R2_scat blocks=64
+PARITY-OK ctx=4096 arm=R2_adj blocks=64
+PARITY-OK ctx=4096 arm=C blocks=64
+PARITY-OK ctx=4096 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=4096 last run one token long: paged_sdpa_runs: run 255 (first=4080, length=17, first_page=245): ends at 4097, past ctx=4096
+REFUSED-AS-PLANTED ctx=4096 first run one token late: paged_sdpa_runs: run 0 (first=1, length=16, first_page=0): first must be 0 (leaves a gap before it)
+REFUSED-AS-PLANTED ctx=4096 missing run: paged_sdpa_runs: run 1 (first=32, length=16, first_page=6): first must be 16 (leaves a gap before it)
+FAULTS ctx=4096 refused=3 of 3
+RUNS ctx=8192 adjacent=1 scattered=512
+PARITY-OK ctx=8192 arm=A_scat blocks=64
+PARITY-OK ctx=8192 arm=A_adj blocks=64
+PARITY-OK ctx=8192 arm=R2_scat blocks=64
+PARITY-OK ctx=8192 arm=R2_adj blocks=64
+PARITY-OK ctx=8192 arm=C blocks=64
+PARITY-OK ctx=8192 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=8192 last run one token long: paged_sdpa_runs: run 511 (first=8176, length=17, first_page=491): ends at 8193, past ctx=8192
+REFUSED-AS-PLANTED ctx=8192 first run one token late: paged_sdpa_runs: run 0 (first=1, length=16, first_page=0): first must be 0 (leaves a gap before it)
+REFUSED-AS-PLANTED ctx=8192 missing run: paged_sdpa_runs: run 1 (first=32, length=16, first_page=10): first must be 16 (leaves a gap before it)
+FAULTS ctx=8192 refused=3 of 3
+RUNS ctx=16384 adjacent=1 scattered=1024
+PARITY-OK ctx=16384 arm=A_scat blocks=64
+PARITY-OK ctx=16384 arm=A_adj blocks=64
+PARITY-OK ctx=16384 arm=R2_scat blocks=64
+PARITY-OK ctx=16384 arm=R2_adj blocks=64
+PARITY-OK ctx=16384 arm=C blocks=64
+PARITY-OK ctx=16384 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=16384 last run one token long: paged_sdpa_runs: run 1023 (first=16368, length=17, first_page=1013): ends at 16385, past ctx=16384
+REFUSED-AS-PLANTED ctx=16384 first run one token late: paged_sdpa_runs: run 0 (first=1, length=16, first_page=0): first must be 0 (leaves a gap before it)
+REFUSED-AS-PLANTED ctx=16384 missing run: paged_sdpa_runs: run 1 (first=32, length=16, first_page=6): first must be 16 (leaves a gap before it)
+FAULTS ctx=16384 refused=3 of 3
+RUNS ctx=32768 adjacent=1 scattered=2048
+PARITY-OK ctx=32768 arm=A_scat blocks=64
+PARITY-OK ctx=32768 arm=A_adj blocks=64
+PARITY-OK ctx=32768 arm=R2_scat blocks=64
+PARITY-OK ctx=32768 arm=R2_adj blocks=64
+PARITY-OK ctx=32768 arm=C blocks=64
+PARITY-OK ctx=32768 arm=B blocks=64
+REFUSED-AS-PLANTED ctx=32768 last run one token long: paged_sdpa_runs: run 2047 (first=32752, length=17, first_page=2027): ends at 32769, past ctx=32768
+REFUSED-AS-PLANTED ctx=32768 first run one token late: paged_sdpa_runs: run 0 (first=1, length=16, first_page=0): first must be 0 (leaves a gap before it)
+REFUSED-AS-PLANTED ctx=32768 missing run: paged_sdpa_runs: run 1 (first=32, length=16, first_page=10): first must be 16 (leaves a gap before it)
+FAULTS ctx=32768 refused=3 of 3
+DONE
