@@ -309,28 +309,32 @@ pub fn plan(
     let has_recurrent = facts.has_recurrent();
     let context_pages = cfg.context_tokens.div_ceil(PAGE_TOKENS).max(1);
     // Packet DAG-2b. The stride of reuse checkpoints, in this module's pages.
-    let reuse_stride = match (cfg.prefix, has_recurrent, cfg.checkpoint_stride) {
-        (PrefixChoice::Pages, _, _) => {
-            return Err(OmError::Refused(
-                "server.mlx: the page index can hand a block that decode steps wrote to a prompt                  that would have prefilled it, and the bytes differ; use the typed DAG                  (prefix=pages, need=off|dag)"
+    let reuse_stride =
+        match (cfg.prefix, has_recurrent, cfg.checkpoint_stride) {
+            (PrefixChoice::Pages, _, _) => return Err(OmError::Refused(
+                "server.mlx: the page index can hand a block that decode steps wrote to a prompt \
+                 that would have prefilled it, and the bytes differ; use the typed DAG \
+                 (prefix=pages, need=off|dag)"
                     .into(),
-            ))
-        }
-        (PrefixChoice::Dag, true, None | Some(0)) => {
-            return Err(OmError::Refused(
-                "server.mlx: reuse on a recurrent model ends only where a checkpoint is kept;                  state the stride in pages (prefix=dag, checkpoint_stride=absent)"
-                    .into(),
-            ))
-        }
-        (PrefixChoice::Dag, true, Some(s)) => Some(s),
-        (_, _, Some(s)) => {
-            return Err(OmError::Refused(format!(
-                "server.mlx: a checkpoint stride does nothing here; it serves reuse under the                  typed DAG on a recurrent model (prefix={:?}, recurrent={has_recurrent},                  checkpoint_stride={s})",
-                cfg.prefix
-            )))
-        }
-        (_, _, None) => None,
-    };
+            )),
+            (PrefixChoice::Dag, true, None | Some(0)) => {
+                return Err(OmError::Refused(
+                    "server.mlx: reuse on a recurrent model ends only where a checkpoint is kept; \
+                 state the stride in pages (prefix=dag, checkpoint_stride=absent)"
+                        .into(),
+                ))
+            }
+            (PrefixChoice::Dag, true, Some(s)) => Some(s),
+            (_, _, Some(s)) => {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: a checkpoint stride does nothing here; it serves reuse under the \
+                 typed DAG on a recurrent model (prefix={:?}, recurrent={has_recurrent}, \
+                 checkpoint_stride={s})",
+                    cfg.prefix
+                )))
+            }
+            (_, _, None) => None,
+        };
     // `om-intel` counts in pages of its own size, so it is given whole pages of
     // this one. A stride of the whole context asks for one checkpoint each.
     let reserved_tokens = context_pages.saturating_mul(PAGE_TOKENS);
@@ -591,6 +595,7 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(e.contains(needle), "{e}");
+            assert!(!e.contains("  "), "a refusal reads as one sentence: {e}");
         };
         let base = MlxConfig {
             max_running: Some(2),

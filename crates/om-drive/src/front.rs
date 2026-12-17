@@ -28,7 +28,6 @@
 //! [`SubmitError::IngressFull`], and the caller decides. The scheduler's own
 //! bound on its waiting queue arrives as
 //! `SubmitError::Rejected(DriveError::Refused(QueueFull))`.
-//! [`ServiceHandle::submit_blocking`] waits for room.
 //!
 //! # Streams
 //!
@@ -325,22 +324,6 @@ impl ServiceHandle {
             Err(TrySendError::Full(_)) => Err(SubmitError::IngressFull),
             Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
         }
-    }
-
-    /// As [`ServiceHandle::submit`], waiting for room in the ingress.
-    pub fn submit_blocking(&self, spec: SubmitSpec) -> Result<TokenStream, SubmitError> {
-        let (req, spans, shared, sink) = self.parts(spec);
-        let id = req.id;
-        let (ack_tx, ack_rx) = sync_channel(1);
-        self.tx
-            .send(Msg::Submit {
-                req,
-                spans,
-                sink,
-                ack: ack_tx,
-            })
-            .map_err(|_| SubmitError::Closed)?;
-        self.after_ack(id, shared, ack_rx)
     }
 
     /// Cancels a request by ticket, on the ordered ingress, and waits for the

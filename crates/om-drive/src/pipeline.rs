@@ -679,15 +679,7 @@ impl Pipeline {
         let key = self.key;
         match executed {
             Executed::Failed { status, text } => {
-                if self.failures.len() == MAX_FAILURES_KEPT {
-                    self.failures.pop_front();
-                    self.failures_lost += 1;
-                }
-                self.failures.push_back(StepFailure {
-                    plan_id: plan.plan_id(),
-                    status,
-                    text,
-                });
+                self.keep_failure(plan.plan_id(), status, text);
                 for s in plan.seqs() {
                     self.shared
                         .borrow_mut()
@@ -702,6 +694,17 @@ impl Pipeline {
                 pre,
             } => {
                 let produced = self.rec.record(&mut self.engine, plan, &report, pre)?;
+                if report.status != RT_OK {
+                    // A sequence failed inside a step the engine ran: its own
+                    // text is kept beside whole-step failures, so a reply that
+                    // ends with an engine status can be told why.
+                    let text = if report.failure.is_empty() {
+                        "the engine gave no text for the failure".to_string()
+                    } else {
+                        report.failure.clone()
+                    };
+                    self.keep_failure(plan.plan_id(), report.status, text);
+                }
                 let receipt = om_ir::harness::Digest32(report.receipt_sha256);
                 for (s, got) in plan.seqs().iter().zip(&report.seqs) {
                     let seq = SeqId(s.seq_id);
@@ -736,6 +739,20 @@ impl Pipeline {
                 Ok(Ran::Result { result, produced })
             }
         }
+    }
+
+    /// Keeps a failure's text, dropping the oldest past [`MAX_FAILURES_KEPT`]
+    /// and counting it.
+    fn keep_failure(&mut self, plan_id: u64, status: i32, text: String) {
+        if self.failures.len() == MAX_FAILURES_KEPT {
+            self.failures.pop_front();
+            self.failures_lost += 1;
+        }
+        self.failures.push_back(StepFailure {
+            plan_id,
+            status,
+            text,
+        });
     }
 
     /// Checks the core's conservation of pages and snapshots.

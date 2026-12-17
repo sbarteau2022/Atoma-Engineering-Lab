@@ -509,12 +509,13 @@ fn a_record_changed_outside_its_identity_is_refused_by_its_digest() {
         .position(|r| r.writer == Writer::Decode)
         .unwrap();
     type Change = (&'static str, fn(&mut NodeRecord));
-    let changes: [Change; 5] = [
+    let changes: [Change; 6] = [
         ("writer", |r| r.writer = Writer::Prefill),
         ("start", |r| r.start += 1),
         ("hits", |r| r.hits += 1),
         ("last use", |r| r.last_use = r.last_use.saturating_sub(1)),
         ("digest", |r| r.digest[31] ^= 1),
+        ("zero digest", |r| r.digest = [0; 32]),
     ];
     for (what, change) in changes {
         let mut bad = store.clone();

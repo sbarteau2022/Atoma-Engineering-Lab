@@ -1268,6 +1268,43 @@ mod tests {
                 ..MlxConfig::default()
             })
         );
+        // The prefix choice and the checkpoint stride reach the engine named,
+        // whichever order the flags come in.
+        for (engine, flags_first) in [("reference", true), ("mlx", false)] {
+            let mut args = vec!["--engine", engine, "--model", "/m", "--run-dir", "/r"];
+            let flags = ["--prefix", "dag", "--checkpoint-stride", "3"];
+            if flags_first {
+                args.splice(0..0, flags);
+            } else {
+                args.extend(flags);
+            }
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = parse(&args)
+            else {
+                panic!("{engine} is selected");
+            };
+            match args.config {
+                EngineConfig::Reference(c) => {
+                    assert_eq!(
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
+                    );
+                }
+                EngineConfig::Mlx(c) => {
+                    assert_eq!(
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
+                    );
+                }
+            }
+        }
+        assert_eq!(PrefixChoice::parse("pages"), Ok(PrefixChoice::Pages));
+        assert_eq!(PrefixChoice::parse("off"), Ok(PrefixChoice::Off));
+        assert_eq!(
+            parse(&["--engine", "mlx", "--model", "/m", "--prefix", "all"]),
+            Err("--prefix all: need off, pages or dag".into())
+        );
         assert_eq!(
             parse(&[
                 "verify-run",
