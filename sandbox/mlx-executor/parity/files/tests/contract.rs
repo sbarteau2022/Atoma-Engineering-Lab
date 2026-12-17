@@ -439,6 +439,19 @@ fn the_fed_ids_are_taken_only_for_the_same_cases() {
         (good.replacen("fed32 0 ", "fed32 x ", 1), "no number"),
         (good.replacen("fed32 0 ", "other 0 ", 1), "no fed ids"),
         (good.replacen(GROUND, "PR-IEX-1 arm", 1), "does not start"),
+        // Certifier's additions (evidence/review/iex-1-step3-R15.txt, F4 and F7).
+        (
+            good.replacen(
+                "end\n",
+                "fed32 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9\nend\n",
+                1,
+            ),
+            "twice",
+        ),
+        (
+            good.replacen("vocab", "cases_sha256 c0\nvocab", 1),
+            "names its cases twice",
+        ),
     ] {
         let e = read(&bad).unwrap_err();
         assert!(e.contains(says), "{e}");
@@ -468,7 +481,18 @@ fn a_fed_run_feeds_the_given_ids_and_on_its_own_ids_is_the_free_run() {
     assert_ne!(other, free);
     let mut none = |_: &[u32]| -> Result<Answer, String> { panic!("no step may run") };
     assert!(fed_run(&c, &given[1..], V, &mut none).is_err());
-    let mut outside = given;
+    let mut outside = given.clone();
     outside[31] = V as u32;
     assert!(fed_run(&c, &outside, V, &mut none).is_err());
+    // Every row is checked as it comes (certifier's addition, F6): a token
+    // that does not attain its row's maximum, or a row that is not finite.
+    let mut liar = |t: &[u32]| -> Result<Answer, String> {
+        let (row, tok) = constructed(t);
+        Ok((row, (tok + 1) % V as u32))
+    };
+    let e = fed_run(&c, &given, V, &mut liar).unwrap_err();
+    assert!(e.contains("does not attain"), "{e}");
+    let mut nan = |_: &[u32]| -> Result<Answer, String> { Ok((vec![f32::NAN; V], 0)) };
+    let e = fed_run(&c, &given, V, &mut nan).unwrap_err();
+    assert!(e.contains("not finite"), "{e}");
 }

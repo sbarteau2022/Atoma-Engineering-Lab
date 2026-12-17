@@ -1,0 +1,62 @@
+PR-IEX-1 step 3 review (R15): the ground G32 and the runner's fed mode
+=====================================================================
+
+Submitted: PR 87, submit/iex-1 at f47d390 (main 71fa809 merged in), by the M1
+device session. Reviewer and certifier: the engine thread, which did not
+write it. Scope: development texts only (evidence/m1/verify-m/dev/
+cases-dev.txt, cases_sha256 c723dade...); none of the thirteen judged cases
+was run, and no number below is a result of PR-IEX-1.
+
+Read against the frozen block (ONE_MIND §6, PR-IEX-1, "Ground G32", "Arms"):
+  - G32 is the PR-MLX-2 reference extended to the original bf16 checkpoint
+    (weights_digest a5a63d80..., refused otherwise), every tensor widened to
+    float32 as read, so the +1 of the 61 norms is added in float32, not bf16;
+    strict load; every parameter checked float32. Ids chosen by one pass then
+    32 cached greedy steps, ties to the lowest id (np.argmax); 33 rows from
+    one float32 pass over case + ids. As the block says.
+  - mlx-lm 0.32.2 reinstalled with libmlx.dylib 0b8158bf... and mlx.metallib
+    5871f533... before and after, equal to evidence/m1/verify-m/env.txt
+    (checked here against main). pip freeze equal to the recorded one.
+  - `parity fed`: A8 and A4 on our executor, paged read in one-page pieces
+    (the S-2b path), fed the ground's ids from its file; the file must name
+    the same case file by SHA-256 and the same cases in order; nothing in
+    native/rt changes. As the block says.
+
+The device's own evidence (evidence/m1/iex/dev/step3/run.txt): the ground
+twice, byte equal; 16 of 16 replays equal, bit for bit, to the rows
+PR-VERIFY-M-1's development runs recorded through another mode of the runner;
+one fed id changed moves the rows from that id on and none before; refusals
+for a judged case under another name, another case file, 31 ids, an id
+outside the vocabulary, another checkpoint, a used out dir; the bf16 +1 and a
+one-step change of a weight caught.
+
+Planted faults by the certifier, sandbox/mlx-executor/parity/files (its own
+workspace, runs on Linux: `cargo test --offline` there), each alone:
+  F1 fed ids shifted by one row                       CAUGHT
+  F2 cases in another order taken                     CAUGHT
+  F3 another case file's SHA-256 taken                CAUGHT
+  F4 a case that states its fed ids twice taken       SURVIVED -> CAUGHT
+  F5 vocabulary bound off by one                      CAUGHT
+  F6 rows not checked (finite, token at the max)      SURVIVED -> CAUGHT
+  F7 a file naming its case file twice taken          SURVIVED -> CAUGHT
+F4, F6 and F7 are caught by tests added to tests/contract.rs in this commit.
+
+Findings:
+  N1  (the device's open point) Nothing independent of mlx-lm checks G32's
+      forward pass. The block names this reference, so it is not a defect of
+      step 3. The certifier tried a float32 HF-transformers pass on CPU in
+      the cloud and could not: huggingface.co is not reachable from the cloud
+      container. Owed before the judged run, as development evidence, on the
+      M1: transformers (PyTorch, CPU, float32) on the same 8 development
+      texts, its 32 greedy ids against G32's and the largest |difference| of
+      the 33 rows. Agreement is reported, not judged; a disagreement that is
+      not a near tie stops step 4 until explained.
+  N2  The development table shows A8 nearer G32 than A4 on every text (mean
+      |difference| 0.05 against 0.53-0.63). Development only; it fixes
+      nothing in the block and says nothing about X16 or X8.
+  N3  reference.py loads every tensor of the checkpoint before widening
+      (vision and MTP included, then passed over): fine at 0.8B on the 8 GB
+      M1, noted for a larger model.
+
+Verdict: step 3 CERTIFIED; step 4 (the arms X16, X8, X16w, A4s) may start on
+development texts; N1 is done before any judged case is run.
