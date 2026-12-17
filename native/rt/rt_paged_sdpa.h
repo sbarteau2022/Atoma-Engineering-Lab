@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "mlx/mlx.h"
 
@@ -68,6 +69,32 @@ mlx::core::array paged_sdpa(const mlx::core::array& q, const mlx::core::array& n
                             const mlx::core::array& new_v, const PagedKvView& kv, float scale,
                             const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
 
+// PR-PAGED-3 arm R2 (extents). A run is `length` tokens starting at token `first`, held in
+// physically adjacent pages starting at pool page `first_page`. Runs cover [0, ctx) in order,
+// start on page boundaries, use each pool page at most once, and only the last may end mid-page.
+struct PagedRun {
+    uint32_t first = 0;
+    uint32_t length = 0;
+    uint32_t first_page = 0;
+};
+struct PagedRunsView {
+    const mlx::core::array* pool = nullptr;      // [pages, page_floats] bf16
+    const std::vector<PagedRun>* runs = nullptr;  // host copy; validated before launch
+    uint32_t ctx = 0;
+    uint32_t page_tokens = 0;  // power of two in 1..1024, compiled as a constant
+    uint32_t page_floats = 0;
+    uint32_t slot_base = 0;
+};
+// Merges consecutive blocks whose pages are physically adjacent into one run.
+std::vector<PagedRun> paged_runs_from_block_table(const std::vector<uint32_t>& block_table,
+                                                  uint32_t ctx, uint32_t page_tokens);
+// Same contract and result as paged_sdpa with a two-pass selection, byte for byte, with K/V
+// addressed by runs instead of the block table. Refuses by name (std::invalid_argument) any
+// run that leaves a gap, overlaps, is off a page boundary, reuses a page or leaves the pool,
+// and any selection other than the two-pass kernel.
+mlx::core::array paged_sdpa_runs(const mlx::core::array& q, const mlx::core::array& new_k,
+                                 const mlx::core::array& new_v, const PagedRunsView& kv, float scale,
+                                 const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
 // Typed configuration for paged_sdpa_rows. No environment variables are read.
 struct PagedSdpaRowsConfig {
     int rows_per_simdgroup = 1;    // power of two in [1, 32]

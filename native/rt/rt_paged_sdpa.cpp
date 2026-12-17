@@ -446,6 +446,181 @@ const char* kVec2p1 = R"METAL(
 
 // sdpa_vector_2pass_2. One group per query row. The reduction is 32 simdgroups of 32
 // lanes; it is launched only when the pipeline reports room for all of them.
+// PR-PAGED-3 arm R2 (extents): the first pass of the two-pass kernel with the block table
+// replaced by runs of physically adjacent pages. runs = [first token, length, first page] per
+// run, covering [0, ctx) in order. Each thread's key index only grows, so it keeps a run cursor:
+// a key costs one compare against the run end, and the run table is read only when the cursor
+// crosses into the next run. Inside a run, token rel sits in page run_page + rel / PT at row
+// rel % PT (pages hold K then V, so a run is flat per page, not per token). One address serves K
+// and V (V is P * Hkv * D after K in a page). Cached keys [0, ctx) come first, then the new keys
+// [ctx, N) from new_k / new_v: the same ascending order per thread as the shipped kernel, and
+// the same per-key arithmetic, so the reduction is unchanged. PT is a compile-time page size.
+const char* kVec2p1Runs = R"METAL(
+  constexpr int BD = 32;
+  constexpr int qk_per_thread = D / BD;
+  constexpr int v_per_thread = V / BD;
+  constexpr int blocks = BLOCKS;
+  typedef float U;
+
+  thread U qv[qk_per_thread];
+  thread U o[v_per_thread] = {0};
+
+  const uint3 tptg = threads_per_threadgroup;
+  const uint3 tidtg = thread_position_in_threadgroup;
+  const uint3 tid = threadgroup_position_in_grid;
+  const uint3 tpg = threadgroups_per_grid;
+  const uint simd_lid = thread_index_in_simdgroup;
+
+  const int N = int(meta[0]);
+  const int ctx = int(meta[1]);
+  const int page_floats = int(meta[3]);
+  const int slot_base = int(meta[4]);
+  const int Hkv = int(meta[5]);
+  const int L = int(meta[6]);
+
+  const int kv_head_idx = tid.x;
+  const uint k_lane = uint(slot_base + kv_head_idx * D) + simd_lid * qk_per_thread;
+  const uint v_skip = uint(PT * Hkv * D);
+  const uint row_stride = uint(Hkv * D);
+  const int batch_idx = tid.y;
+  const int block_idx = tid.z;
+  const int gqa_factor = tptg.y;
+  const int q_seq_len = tptg.z;
+  const int q_seq_idx = tidtg.z;
+  const int q_head_idx = gqa_factor * kv_head_idx + tidtg.y;
+  const int num_kv_heads = tpg.x;
+  const int num_q_heads = num_kv_heads * gqa_factor;
+  const int q_batch_head_idx = (batch_idx * num_q_heads + q_head_idx);
+  const int o_offset = q_batch_head_idx * q_seq_len + q_seq_idx;
+
+  const device T* queries = q + o_offset * D + simd_lid * qk_per_thread;
+  device T* outp = partials + o_offset * blocks * V + block_idx * V + simd_lid * v_per_thread;
+  device float* sp = sums + o_offset * blocks + block_idx;
+  device float* mp = maxs + o_offset * blocks + block_idx;
+
+  for (int i = 0; i < qk_per_thread; i++) {
+    qv[i] = static_cast<U>(scale[0]) * queries[i];
+  }
+
+  U max_score = -3.40282346638528859812e+38f;
+  U sum_exp_score = 0;
+
+  int r = 0;
+  int run_first = 0;
+  int run_end = 0;
+  uint run_page = 0;
+  if (ctx > 0) {
+    run_first = int(runs[0]);
+    run_end = run_first + int(runs[1]);
+    run_page = runs[2];
+  }
+
+  int i = block_idx;
+
+  for (; i + (TK - 1) * blocks < ctx; i += blocks * TK) {
+    uint kofs[TK];
+    for (int t = 0; t < TK; t++) {
+      const int ii = i + t * blocks;
+      while (ii >= run_end) {
+        ++r;
+        run_first = int(runs[3 * r]);
+        run_end = run_first + int(runs[3 * r + 1]);
+        run_page = runs[3 * r + 2];
+      }
+      const uint rel = uint(ii - run_first);
+      kofs[t] = (run_page + rel / uint(PT)) * uint(page_floats) + k_lane + (rel % uint(PT)) * row_stride;
+    }
+    T k_reg[TK][qk_per_thread];
+    T v_reg[TK][v_per_thread];
+    for (int t = 0; t < TK; t++) {
+      for (int j = 0; j < qk_per_thread; j++) {
+        k_reg[t][j] = kv_pool[kofs[t] + j];
+      }
+    }
+    for (int t = 0; t < TK; t++) {
+      for (int j = 0; j < v_per_thread; j++) {
+        v_reg[t][j] = kv_pool[kofs[t] + v_skip + j];
+      }
+    }
+
+    for (int t = 0; t < TK; t++) {
+      int ii = i + t * blocks;
+      bool use_key = true;
+      if (DO_CAUSAL) {
+        use_key = ii <= (N - q_seq_len + int(q_seq_idx));
+      }
+      if (use_key) {
+        U score = 0;
+        for (int j = 0; j < qk_per_thread; j++) {
+          score += qv[j] * static_cast<U>(k_reg[t][j]);
+        }
+        score = simd_sum(score);
+
+        U new_max = max(max_score, score);
+        U factor = fast::exp(max_score - new_max);
+        U exp_score = fast::exp(score - new_max);
+        max_score = new_max;
+        sum_exp_score = sum_exp_score * factor + exp_score;
+        for (int j = 0; j < v_per_thread; j++) {
+          o[j] = o[j] * factor + exp_score * static_cast<U>(v_reg[t][j]);
+        }
+      }
+    }
+  }
+
+  for (; i < N; i += blocks) {
+    bool use_key = true;
+    if (DO_CAUSAL) {
+      use_key = i <= (N - q_seq_len + int(q_seq_idx));
+    }
+    if (use_key) {
+      const device T* keys;
+      const device T* values;
+      if (i < ctx) {
+        while (i >= run_end) {
+          ++r;
+          run_first = int(runs[3 * r]);
+          run_end = run_first + int(runs[3 * r + 1]);
+          run_page = runs[3 * r + 2];
+        }
+        const uint rel = uint(i - run_first);
+        const uint ko = (run_page + rel / uint(PT)) * uint(page_floats) + k_lane + (rel % uint(PT)) * row_stride;
+        keys = kv_pool + ko;
+        values = kv_pool + ko + v_skip;
+      } else {
+        const ulong no = (ulong(kv_head_idx) * ulong(L) + ulong(i - ctx)) * ulong(D);
+        keys = new_k + no + simd_lid * qk_per_thread;
+        values = new_v + no + simd_lid * v_per_thread;
+      }
+      U score = 0;
+      for (int j = 0; j < qk_per_thread; j++) {
+        score += qv[j] * keys[j];
+      }
+      score = simd_sum(score);
+
+      U new_max = max(max_score, score);
+      U factor = fast::exp(max_score - new_max);
+      U exp_score = fast::exp(score - new_max);
+
+      max_score = new_max;
+      sum_exp_score = sum_exp_score * factor + exp_score;
+
+      for (int j = 0; j < v_per_thread; j++) {
+        o[j] = o[j] * factor + exp_score * values[j];
+      }
+    }
+  }
+
+  if (simd_lid == 0) {
+    sp[0] = sum_exp_score;
+    mp[0] = max_score;
+  }
+
+  for (int i = 0; i < v_per_thread; i++) {
+    outp[i] = static_cast<T>(o[i]);
+  }
+)METAL";
+
 const char* kVec2p2 = R"METAL(
   constexpr int BN = 32;
   constexpr int BD = 32;
@@ -705,6 +880,14 @@ const mx::fast::CustomKernelFunction& vec2p1_rows_kernel(int rr) {
 const mx::fast::CustomKernelFunction& vec2p2_kernel() {
     static const auto k = mx::fast::metal_kernel("rt_paged_sdpa_vector_2pass_2",
                                                  {"partials", "sums", "maxs"}, {"out"}, kVec2p2);
+    return k;
+}
+
+const mx::fast::CustomKernelFunction& vec2p1_runs_kernel() {
+    static const auto k = mx::fast::metal_kernel(
+        "rt_paged_sdpa_vector_2pass_1_runs",
+        {"q", "kv_pool", "new_k", "new_v", "runs", "meta", "scale"},
+        {"partials", "sums", "maxs"}, kVec2p1Runs);
     return k;
 }
 
@@ -1200,6 +1383,156 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
             {Hkv * kLanes, gqa_tiles * tile.y, blocks * seq_tiles * tile.z},
             {kLanes, tile.y, tile.z}, tiled_templ, std::nullopt, false, s);
     }
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p2_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
+    return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16},
+                           {Hq * p2_threads, L, 1}, {p2_threads, 1, 1}, p2_templ, std::nullopt,
+                           false, s)[0];
+}
+
+std::vector<PagedRun> paged_runs_from_block_table(const std::vector<uint32_t>& block_table,
+                                                  uint32_t ctx, uint32_t page_tokens) {
+    if (page_tokens == 0) {
+        throw std::invalid_argument("paged_runs_from_block_table: page_tokens must be positive");
+    }
+    const uint64_t blocks = (static_cast<uint64_t>(ctx) + page_tokens - 1) / page_tokens;
+    if (block_table.size() < blocks) {
+        throw std::invalid_argument("paged_runs_from_block_table: block_table too short for ctx (blocks=" +
+                                    std::to_string(block_table.size()) + ", needed=" +
+                                    std::to_string(blocks) + ")");
+    }
+    std::vector<PagedRun> runs;
+    for (uint64_t b = 0; b < blocks; ++b) {
+        const uint32_t first = static_cast<uint32_t>(b * page_tokens);
+        const uint32_t len = static_cast<uint32_t>(std::min<uint64_t>(page_tokens, ctx - first));
+        if (!runs.empty() && runs.back().first_page + runs.back().length / page_tokens == block_table[b] &&
+            runs.back().length % page_tokens == 0) {
+            runs.back().length += len;
+        } else {
+            runs.push_back({first, len, block_table[b]});
+        }
+    }
+    return runs;
+}
+
+static void validate_runs(const char* site, const PagedRunsView& kv, int Hkv, int D) {
+    auto fail = [&](const std::string& detail) {
+        throw std::invalid_argument(std::string(site) + ": " + detail);
+    };
+    if (!kv.pool) fail("kv.pool is null");
+    if (!kv.runs) fail("kv.runs is null");
+    const uint32_t P = kv.page_tokens;
+    if (P == 0 || P > 1024 || (P & (P - 1)) != 0)
+        fail("page_tokens must be a power of two in 1..1024 (page_tokens=" + std::to_string(P) + ")");
+    if (kv.pool->ndim() != 2) fail("kv.pool must be 2D [pages, page_floats]");
+    if (kv.pool->dtype() != mx::bfloat16) fail("kv.pool must be bfloat16");
+    if (kv.page_floats == 0 || static_cast<uint64_t>(kv.pool->shape(1)) != kv.page_floats)
+        fail("kv.page_floats disagrees with kv.pool.shape(1) (page_floats=" +
+             std::to_string(kv.page_floats) + ", pool_cols=" + std::to_string(kv.pool->shape(1)) + ")");
+    const uint64_t slot_elems = 2ULL * P * static_cast<uint64_t>(Hkv) * static_cast<uint64_t>(D);
+    if (static_cast<uint64_t>(kv.slot_base) + slot_elems > kv.page_floats)
+        fail("layer slot exceeds page_floats (slot_base=" + std::to_string(kv.slot_base) + ")");
+    if (kv.pool->size() > size_t(0xFFFFFFFFu))
+        fail("kv.pool exceeds 32-bit element address limit 2^32-1 (pool_size=" +
+             std::to_string(kv.pool->size()) + ")");
+    const uint64_t pages = static_cast<uint64_t>(kv.pool->shape(0));
+    std::vector<bool> used(pages, false);
+    uint64_t next = 0;
+    for (size_t k = 0; k < kv.runs->size(); ++k) {
+        const PagedRun& run = (*kv.runs)[k];
+        const std::string at = "run " + std::to_string(k) + " (first=" + std::to_string(run.first) +
+                               ", length=" + std::to_string(run.length) +
+                               ", first_page=" + std::to_string(run.first_page) + ")";
+        if (run.length == 0) fail(at + ": length is zero");
+        if (run.first != next)
+            fail(at + ": first must be " + std::to_string(next) +
+                 (run.first < next ? " (overlaps the previous run)" : " (leaves a gap before it)"));
+        if (run.first % P != 0) fail(at + ": first is not on a page boundary (page_tokens=" + std::to_string(P) + ")");
+        next = static_cast<uint64_t>(run.first) + run.length;
+        if (next > kv.ctx) fail(at + ": ends at " + std::to_string(next) + ", past ctx=" + std::to_string(kv.ctx));
+        if (run.length % P != 0 && next != kv.ctx)
+            fail(at + ": a partial page is allowed only in the last run");
+        const uint64_t npages = (static_cast<uint64_t>(run.length) + P - 1) / P;
+        if (static_cast<uint64_t>(run.first_page) + npages > pages)
+            fail(at + ": first_page + pages exceeds the pool (pool_pages=" + std::to_string(pages) + ")");
+        for (uint64_t g = run.first_page; g < run.first_page + npages; ++g) {
+            if (used[g]) fail(at + ": page " + std::to_string(g) + " is already used by an earlier run");
+            used[g] = true;
+        }
+    }
+    if (next != kv.ctx)
+        fail("runs cover [0, " + std::to_string(next) + "), not [0, ctx=" + std::to_string(kv.ctx) + ")");
+}
+
+mx::array paged_sdpa_runs(const mx::array& q, const mx::array& new_k, const mx::array& new_v,
+                          const PagedRunsView& kv, float scale, const PagedSdpaSelect& sel,
+                          mx::StreamOrDevice s) {
+    if (sel.kind != PagedSdpaSelect::kVector2Pass) {
+        throw std::invalid_argument("paged_sdpa_runs: only the two-pass vector kernel has a runs form (kind=" +
+                                    std::to_string(static_cast<int>(sel.kind)) + ")");
+    }
+    if (q.ndim() != 3 || new_k.ndim() != 3 || new_v.ndim() != 3 || new_v.shape() != new_k.shape()) {
+        throw std::invalid_argument("paged_sdpa_runs: expected q [Hq,L,D] and matching new_k/new_v [Hkv,n_new,D]");
+    }
+    const int Hq = q.shape(0), L = q.shape(1), D = q.shape(2);
+    const int Hkv = new_k.shape(0), n_new = new_k.shape(1);
+    if (Hkv <= 0 || Hq <= 0 || Hq % Hkv != 0)
+        throw std::invalid_argument("paged_sdpa_runs: invalid head counts (Hq=" + std::to_string(Hq) +
+                                    ", Hkv=" + std::to_string(Hkv) + ")");
+    if (L < 1 || L > 8 || n_new < L)
+        throw std::invalid_argument("paged_sdpa_runs: invalid query/new lengths (L=" + std::to_string(L) +
+                                    ", n_new=" + std::to_string(n_new) + ")");
+    if (new_k.shape(2) != D || !(D == 64 || D == 96 || D == 128 || D == 256))
+        throw std::invalid_argument("paged_sdpa_runs: head dim mismatch or unsupported D (q_D=" +
+                                    std::to_string(D) + ")");
+    if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || new_v.dtype() != mx::bfloat16)
+        throw std::invalid_argument("paged_sdpa_runs: q, new_k and new_v must all be bfloat16");
+    validate_runs("paged_sdpa_runs", kv, Hkv, D);
+    const int gqa = Hq / Hkv;
+    if (L * gqa > 32)
+        throw std::invalid_argument("paged_sdpa_runs: L * gqa exceeds 32 (L=" + std::to_string(L) +
+                                    ", gqa=" + std::to_string(gqa) + ")");
+    const int blocks = sel.blocks;
+    if (blocks <= 0 || blocks % 32 != 0)
+        throw std::invalid_argument("paged_sdpa_runs: blocks must be a positive multiple of 32 (blocks=" +
+                                    std::to_string(blocks) + ")");
+    std::vector<uint32_t> flat;
+    flat.reserve(3 * kv.runs->size() + 3);
+    for (const auto& run : *kv.runs) {
+        flat.push_back(run.first);
+        flat.push_back(run.length);
+        flat.push_back(run.first_page);
+    }
+    if (flat.empty()) flat.assign(3, 0u);  // ctx == 0: the kernel reads no run
+    mx::array runs(flat.data(), mx::Shape{static_cast<int>(flat.size())}, mx::uint32);
+    const uint32_t N = kv.ctx + static_cast<uint32_t>(n_new);
+    const uint32_t meta_vals[8] = {N, kv.ctx, kv.page_tokens, kv.page_floats, kv.slot_base,
+                                   static_cast<uint32_t>(Hkv), static_cast<uint32_t>(n_new),
+                                   static_cast<uint32_t>(gqa)};
+    mx::array meta(meta_vals, mx::Shape{8}, mx::uint32);
+    mx::array sc(&scale, mx::Shape{1}, mx::float32);
+    const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, runs, meta, sc};
+    const std::vector<mx::Shape> p1_shapes{mx::Shape{Hq * L * blocks * D}, mx::Shape{Hq * L * blocks},
+                                          mx::Shape{Hq * L * blocks}};
+    const std::vector<mx::Dtype> p1_dtypes{mx::bfloat16, mx::float32, mx::float32};
+    const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p1_templ{
+        {"T", mx::bfloat16}, {"D", D}, {"V", D}, {"TK", 4}, {"BLOCKS", blocks},
+        {"DO_CAUSAL", L > 1}, {"PT", static_cast<int>(kv.page_tokens)}};
+    const int p2_max = pass2_maximum(D, blocks);
+    const int p2_threads = kLanes * kPass2Simds;
+    if (p2_threads > p2_max) throw std::invalid_argument(pass2_order_refusal("paged_sdpa_runs", D, blocks, p2_max));
+    const int full_threads = kLanes * gqa * L;
+    const auto p1_limit =
+        pipeline_maximum("vec2p1_runs", vec2p1_runs_kernel(), ins, p1_shapes, p1_dtypes, p1_templ);
+    if (full_threads > p1_limit.maximum) {
+        throw std::invalid_argument(
+            "paged_sdpa_runs: launch refused: kernel rt_paged_sdpa_vector_2pass_1_runs pipeline_maximum=" +
+            std::to_string(p1_limit.maximum) + " is below " + std::to_string(full_threads) +
+            " threads (gqa=" + std::to_string(gqa) + ", L=" + std::to_string(L) +
+            "); the runs form has no tiled launch");
+    }
+    const auto p1 = vec2p1_runs_kernel()(ins, p1_shapes, p1_dtypes, {Hkv * kLanes, gqa, blocks * L},
+                                         {kLanes, gqa, L}, p1_templ, std::nullopt, false, s);
     const std::vector<std::pair<std::string, mx::fast::TemplateArg>> p2_templ{
         {"T", mx::bfloat16}, {"D", D}, {"BLOCKS", blocks}};
     return vec2p2_kernel()({p1[0], p1[1], p1[2]}, {mx::Shape{Hq, L, D}}, {mx::bfloat16},

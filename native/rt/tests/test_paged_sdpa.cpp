@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -710,6 +711,129 @@ void report_metal_pso_limits(const std::string& arch) {
 
 }  // namespace
 
+// PR-PAGED-3 arm R2: paged_sdpa_runs against the shipped paged_sdpa (same pool) and against MLX's
+// own attention on contiguous K/V, byte for byte, then refusals of planted bad runs.
+struct MappedPool {
+    mx::array pool;
+    mx::array block_table;
+    std::vector<uint32_t> bt;
+    uint32_t page_floats;
+};
+MappedPool build_mapped_pool(const mx::array& k_ctx, const mx::array& v_ctx, uint32_t P,
+                             uint32_t slot_base, const std::vector<uint32_t>& page_of_block,
+                             uint32_t num_pages) {
+    const int Hkv = k_ctx.shape(0);
+    const uint32_t ctx = static_cast<uint32_t>(k_ctx.shape(1));
+    const int D = k_ctx.shape(2);
+    const uint32_t page_floats = slot_base + 2 * P * static_cast<uint32_t>(Hkv) * static_cast<uint32_t>(D) + 32;
+    const auto k_bits = to_bf16_bits(k_ctx);
+    const auto v_bits = to_bf16_bits(v_ctx);
+    std::vector<uint16_t> bits(static_cast<size_t>(num_pages) * page_floats, 0x7FC0u);
+    for (uint32_t t = 0; t < ctx; ++t) {
+        const size_t off = static_cast<size_t>(page_of_block[t / P]) * page_floats + slot_base;
+        const uint32_t pos = t % P;
+        for (int h = 0; h < Hkv; ++h) {
+            const size_t src = (static_cast<size_t>(h) * ctx + t) * D;
+            std::memcpy(&bits[off + (static_cast<size_t>(pos) * Hkv + h) * D], &k_bits[src], D * sizeof(uint16_t));
+            std::memcpy(&bits[off + (static_cast<size_t>(P + pos) * Hkv + h) * D], &v_bits[src], D * sizeof(uint16_t));
+        }
+    }
+    mx::array pool(reinterpret_cast<const mx::bfloat16_t*>(bits.data()),
+                   mx::Shape{static_cast<int>(num_pages), static_cast<int>(page_floats)}, mx::bfloat16);
+    mx::array bt(page_of_block.data(), mx::Shape{static_cast<int>(page_of_block.size())}, mx::uint32);
+    mx::eval({pool, bt});
+    return {pool, bt, page_of_block, page_floats};
+}
+
+void test_runs_parity_and_refusals(const RealLayer3Tensors& t, const std::string& arch) {
+    const uint32_t P = 16, slot_base = 64;
+    struct Case {
+        uint32_t ctx;
+        int L;
+    };
+    int checked = 0;
+    for (const Case c : {Case{4096, 1}, Case{4100, 1}, Case{8192, 1}, Case{4096, 4}}) {
+        const uint32_t N = c.ctx + static_cast<uint32_t>(c.L);
+        const uint32_t blocks = (c.ctx + P - 1) / P, pages = blocks + 5;
+        const auto sel = rt::paged_sdpa_select(arch, static_cast<int>(N), t.Hq, t.Hkv, c.L, t.D);
+        expect_true(sel.kind == rt::PagedSdpaSelect::kVector2Pass, "runs case selects the two-pass kernel");
+        auto k_ctx = mx::slice(t.k_all, {0, 0, 0}, {t.Hkv, static_cast<int>(c.ctx), t.D});
+        auto v_ctx = mx::slice(t.v_all, {0, 0, 0}, {t.Hkv, static_cast<int>(c.ctx), t.D});
+        auto q = mx::contiguous(mx::slice(t.q_all, {0, static_cast<int>(c.ctx), 0}, {t.Hq, static_cast<int>(N), t.D}));
+        auto nk = mx::contiguous(mx::slice(t.k_all, {0, static_cast<int>(c.ctx), 0}, {t.Hkv, static_cast<int>(N), t.D}));
+        auto nv = mx::contiguous(mx::slice(t.v_all, {0, static_cast<int>(c.ctx), 0}, {t.Hkv, static_cast<int>(N), t.D}));
+        auto k4 = mx::reshape(mx::contiguous(mx::slice(t.k_all, {0, 0, 0}, {t.Hkv, static_cast<int>(N), t.D})), {1, t.Hkv, static_cast<int>(N), t.D});
+        auto v4 = mx::reshape(mx::contiguous(mx::slice(t.v_all, {0, 0, 0}, {t.Hkv, static_cast<int>(N), t.D})), {1, t.Hkv, static_cast<int>(N), t.D});
+        const auto want = to_bf16_bits(mx::reshape(
+            mx::fast::scaled_dot_product_attention(mx::reshape(q, {1, t.Hq, c.L, t.D}), k4, v4, t.scale, -1,
+                                                   c.L > 1 ? "causal" : ""),
+            {t.Hq, c.L, t.D}));
+        // Layouts: adjacent (one run), scattered (stride s coprime with pages, no neighbours adjacent),
+        // reversed (one run a page, descending).
+        uint32_t s = 3;
+        while (std::gcd(s, pages) != 1) ++s;
+        for (int layout = 0; layout < 3; ++layout) {
+            std::vector<uint32_t> map(blocks);
+            for (uint32_t b = 0; b < blocks; ++b) {
+                map[b] = layout == 0 ? b : layout == 1 ? (b * s) % pages : pages - 1 - b;
+            }
+            const auto mp = build_mapped_pool(k_ctx, v_ctx, P, slot_base, map, pages);
+            const auto runs = rt::paged_runs_from_block_table(mp.bt, c.ctx, P);
+            expect_true(runs.size() == (layout == 0 ? 1u : blocks), "run count matches the layout");
+            const rt::PagedRunsView rv{&mp.pool, &runs, c.ctx, P, mp.page_floats, slot_base};
+            const rt::PagedKvView kv{&mp.pool, &mp.block_table, c.ctx, P, mp.page_floats, slot_base};
+            const auto got = to_bf16_bits(rt::paged_sdpa_runs(q, nk, nv, rv, t.scale, sel));
+            const auto shipped = to_bf16_bits(rt::paged_sdpa(q, nk, nv, kv, t.scale, sel));
+            char label[160];
+            std::snprintf(label, sizeof label, "paged_sdpa_runs == paged_sdpa bitwise (ctx=%u L=%d layout=%d)", c.ctx, c.L, layout);
+            expect_true(got == shipped, label);
+            std::snprintf(label, sizeof label, "paged_sdpa_runs == MLX SDPA bitwise (ctx=%u L=%d layout=%d)", c.ctx, c.L, layout);
+            expect_true(got == want, label);
+            ++checked;
+
+            if (c.ctx != 4096 || c.L != 1) continue;
+            // Planted faults: each must be refused by name before any launch.
+            auto refuse = [&](std::vector<rt::PagedRun> bad, const char* needle, const char* what) {
+                const rt::PagedRunsView bv{&mp.pool, &bad, c.ctx, P, mp.page_floats, slot_base};
+                expect_throws_containing([&] { (void)rt::paged_sdpa_runs(q, nk, nv, bv, t.scale, sel); }, needle, what);
+            };
+            auto r = runs;
+            r.back().length += 1;
+            refuse(r, "past ctx", "run one token too long");
+            r = runs;
+            r.back().length -= 1;
+            refuse(r, "partial page is allowed only in the last run", "run one token short");
+            if (runs.size() > 1) {
+                r = runs;
+                r.erase(r.begin() + 1);
+                refuse(r, "leaves a gap", "missing run");
+                r = runs;
+                r[1].first -= P;
+                refuse(r, "overlaps the previous run", "overlapping run");
+                r = runs;
+                r[1].first_page = r[0].first_page;
+                refuse(r, "already used by an earlier run", "page used twice");
+            } else {
+                r = runs;
+                r[0].length -= P;
+                refuse(r, "not [0, ctx=", "missing last page");
+                r = runs;
+                r[0].first_page = pages - 1;
+                refuse(r, "exceeds the pool", "run leaves the pool");
+            }
+            r = runs;
+            r[0].first = 1;
+            refuse(r, "first must be 0", "first run off by one token");
+            refuse({}, "not [0, ctx=", "no runs");
+            const rt::PagedRunsView rv1{&mp.pool, &runs, c.ctx, P, mp.page_floats, slot_base};
+            const auto one = rt::paged_sdpa_select(arch, 64, t.Hq, t.Hkv, 1, t.D);
+            expect_throws_containing([&] { (void)rt::paged_sdpa_runs(q, nk, nv, rv1, t.scale, one); },
+                                     "only the two-pass vector kernel", "one-pass selection refused");
+        }
+    }
+    std::printf("runs: %d (ctx, L, layout) cases bitwise equal to paged_sdpa and to MLX; faults refused\n", checked);
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::fprintf(stderr, "Usage: %s <path/to/Qwen3.5-0.8B-8bit/model.safetensors>\n", argv[0]);
@@ -726,6 +850,7 @@ int main(int argc, char** argv) {
     test_mlx_bitwise_and_cpu_oracle_parity(tensors, arch);
     test_row_invariance_bitwise(tensors, arch);
     test_gqa_head_split(tensors, arch);
+    test_runs_parity_and_refusals(tensors, arch);
     report_metal_pso_limits(arch);
 
     if (g_failed != 0) {
