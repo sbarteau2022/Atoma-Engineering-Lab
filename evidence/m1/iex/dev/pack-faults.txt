@@ -1,0 +1,38 @@
+ok packed twice, the same bytes
+ok the check passes on the packer as it is
+caught one block's multiplier off by one (row 3, block 5)
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: a multiplier outside 1..10
+       FAIL X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 3 differs in mults, codes (first block 5)
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 3 differs in mults, codes (first block 5)
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 3 differs in mults, codes (first block 5)
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 3 differs in mults, codes (first block 5)
+       FAIL model.language_model.layers.0.linear_attn.in_proj_a.weight: float64 and exact arithmetic choose other multipliers
+caught one code changed (row 3, weight 77)
+       FAIL X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 3 differs in codes
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 3 differs in codes
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 3 differs in codes
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 3 differs in codes
+caught beta searched before it is rounded to float32
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 48 differs in mults, codes (first block 30)
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in mults, codes (first block 72)
+caught the second scale is never tried
+       FAIL X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 1 differs in beta, mults, codes (first block 0)
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 2 differs in beta, mults, codes (first block 0)
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in beta, mults, codes (first block 0)
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 1 differs in beta, mults, codes (first block 0)
+caught the multiplier 10 is never tried
+       FAIL X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 0 differs in mults, codes (first block 0)
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 0 differs in mults, codes (first block 0)
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in beta, mults, codes (first block 0)
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in mults, codes (first block 3)
+       FAIL model.language_model.layers.0.linear_attn.in_proj_a.weight: float64 and exact arithmetic choose other multipliers
+caught signs dropped
+       FAIL X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 0 differs in codes
+       FAIL X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: row 0 differs in codes
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in codes
+       FAIL X8 model.language_model.layers.3.self_attn.k_proj.weight: row 0 differs in codes
+caught one byte of the packed file changed
+       FAIL X16.safetensors is not the file pack.txt names
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight.beta: digest
+       FAIL X16 model.language_model.layers.3.self_attn.k_proj.weight: row 511 differs in beta
+iex_pack_faults.sh: every fault caught

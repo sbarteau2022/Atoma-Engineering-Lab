@@ -1,0 +1,2 @@
+E1 X16: 561 calls over 187 matrices, 47970944 outputs, 0 call(s) differ; largest |sum| 1989576; 29 s
+outputs after the rescale, against numpy float32: 3 call(s) differ (not part of E1)
