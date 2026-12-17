@@ -28,7 +28,9 @@
 //! Ways the reuse ends: after a span of each kind the chat template writes
 //! (system, user turn, assistant turn, tool result), at a page edge that is
 //! the span's end; and once at a page edge inside a system span that ends 20
-//! ids later. A case whose ids do not reach past one page is listed with
+//! ids later; and once where A's system span parts from B's 9 ids past a page
+//! edge inside it (B's span runs to its last id but one), where the reuse is
+//! that page edge. A case whose ids do not reach past one page is listed with
 //! `no page to reuse` and decides nothing.
 //!
 //! Provenance: written in this repository (2026-12-16, packet DAG-2b).
@@ -169,6 +171,10 @@ struct Way {
     kind: SpanKind,
     first: usize,
     reuse: usize,
+    /// Where A's first span stops matching B's, when it does: A carries
+    /// other ids from there to the span's end, so only the shared start of
+    /// the span is reusable, cut at the chunk edge before it.
+    parts_at: Option<usize>,
 }
 
 fn ways(len: usize) -> Vec<Way> {
@@ -190,6 +196,7 @@ fn ways(len: usize) -> Vec<Way> {
         kind,
         first: edge,
         reuse: edge,
+        parts_at: None,
     })
     .collect();
     // Inside a span: the page edge before the span's end. The span ends 20
@@ -201,7 +208,24 @@ fn ways(len: usize) -> Vec<Way> {
             kind: SpanKind::System,
             first: inner + 20,
             reuse: inner,
+            parts_at: None,
         });
+    }
+    // Parting inside a span (owner 2026-12-17: reuse must not need the same
+    // question asked the same way). Both first spans run to the case's last id
+    // but one; A's parts from B's 9 ids past a page edge. On the recurrent
+    // model the chunk is one page, so the reuse is that page edge.
+    if len > 12 {
+        let part = (len - 12) / page * page;
+        if part > 0 {
+            v.push(Way {
+                label: "parting inside system".into(),
+                kind: SpanKind::System,
+                first: len - 1,
+                reuse: part,
+                parts_at: Some(part + 9),
+            });
+        }
     }
     v
 }
@@ -236,7 +260,15 @@ fn gate(variable: &str) {
         }
         for way in w {
             let rest = ids.len() - way.first;
-            let a_prompt: Vec<u32> = ids[..way.first].iter().chain(&tail).copied().collect();
+            let a_first: Vec<u32> = match way.parts_at {
+                None => ids[..way.first].to_vec(),
+                Some(d) => {
+                    let filler = other(way.first - d);
+                    assert_ne!(filler[0], ids[d], "{name}: the filler must part at {d}");
+                    ids[..d].iter().chain(&filler).copied().collect()
+                }
+            };
+            let a_prompt: Vec<u32> = a_first.iter().chain(&tail).copied().collect();
             let a_spans = spans(&[(way.kind, way.first), (SpanKind::UserTurn, tail.len())]);
             let b_spans = spans(&[(way.kind, way.first), (SpanKind::UserTurn, rest)]);
 

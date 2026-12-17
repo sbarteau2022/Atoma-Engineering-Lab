@@ -145,6 +145,16 @@ fn fuzz() {
                         spans = vec![sp(SpanKind::System, 0, m), sp(SpanKind::UserTurn, m, n)];
                     }
                 }
+                // Part inside the last span (owner 2026-12-17): only the
+                // span's shared start with a stored sibling is reusable.
+                if r.n(4) == 0 {
+                    let last = *spans.last().unwrap();
+                    let len = last.end - last.start;
+                    if len > 1 {
+                        let at = last.start + 1 + r.n(u64::from(len - 1)) as u32;
+                        ids[at as usize] = 200 + r.n(3) as u32;
+                    }
+                }
                 o.cuts
                     .insert(id, om_dag::chunk_ends(&spans, ids.len(), eff).unwrap());
                 prompts.insert(id, (ids.clone(), spans.clone()));
