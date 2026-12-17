@@ -1,0 +1,48 @@
+Review R15: PR-PAGED-3 R1 page-size sweep (PR 93, PR 94), sitting at ef458df, evidence at e14832d
+Reviewer: engine thread (orchestrator). Author of the bench and the sitting: the M1 device session.
+The reviewer wrote the PR-PAGED-3 text; the freeze was done by the M1 session (not the text's author).
+
+What was checked
+1. Freeze. preregistrations.freeze entry PR-PAGED-3 (block hash c432b65f..., commit 9d65d3d)
+   verifies on the merge: `om-freeze verify` -> 12 entries ok. The block at 9d65d3d is the text
+   at 63541a3 plus the status line only (diff read). Freeze precedes every timing; the only earlier
+   run is gates-only parity at abe4321.
+2. Bench equals the frozen procedure. scripts/bench/paged_page_sweep.mm and native/rt/rt_paged_sdpa.cpp
+   are unchanged from 67c3f7e (read at the review of PR 93) to ef458df (empty diff). env.txt names
+   commit ef458df and the sha256 of both files. Arms: R1_<P>_{adj,scat} for P in 16..1024 call the
+   shipped rt::paged_sdpa with P compiled as a constant; C is the same two-pass kernel (same blocks,
+   TK 4) with the address function replaced by a flat pointer (no branch, no table). Scattered layout
+   is the stride permutation the block defines. 5 warm-ups, 30 rounds, rotated order.
+3. Parity. gates-only.txt: 64 of 64 cells byte-equal to B. harness.log of the sitting repeats parity
+   before timing (no PARITY-FAIL).
+4. Manifest. sha256sum -c MANIFEST.sha256 in the sitting folder: 5 of 5 OK.
+5. Reader. `python3 -I -B scripts/bench/paged_page_sweep.py raw_samples.csv` re-run in the cloud
+   reproduces summary.txt byte for byte (bootstrap 10,000, seed fixed in the reader, 97.5 percent).
+6. Gate. gate.txt: refused three times on load/GPU, passed at 21:00:51Z (load 2.37, GPU 2 percent).
+   Condition to note: swap 3.09 GB used of 4 GB at the start (env.txt). The 16,384 cells have wide
+   intervals (GPU over C 1.40 to 2.56); 4,096, 8,192 and 32,768 are tight. The knee is read at 8,192
+   and 32,768, which are tight.
+
+Result as read
+- Knee: none. No P from 16 to 1024 has an upper bound over C at or below 1.02 at 8,192 and 32,768.
+  GPU time over C: about 1.81 to 1.89 at 4,096, 1.88 to 1.97 at 8,192, 1.62 to 1.73 at 32,768, in
+  both layouts. No fall from 16 to 64; at 4,096 and 8,192, P of 128 and up is slightly worse
+  (1.82 -> 1.87, 1.89 -> 1.96).
+- Owner hypothesis H-O (knee at 256 or 512): refuted by the rule written before the sitting.
+- Orchestrator prediction: the "falls from 16 to 64" half is wrong (flat); the "if it does not reach
+  C at any P, R2 is the remedy, not a larger page" half is what the sitting points to.
+- Pass line R1: no P passes (lower bounds over B at 8,192 and 32,768 are 1.32 and above). Every R1(P)
+  has a lower bound over B above 1.10 in all four decision cells, so R1's half of the kill line is
+  met; the kill needs R2 as well (block text). Verdict for PR-PAGED-3 as a whole: not decided, R2 owed.
+- C over B on wall time: 1.013, 1.026, 1.010, 1.033: the flat kernel matches MLX; the loss is in
+  the paged addressing.
+
+Reading (inference, not measured here)
+Same kernel, same blocks and unroll, same row layout inside a page; the only difference from C is the
+address function: a branch on i < ctx, a table load bt[blk] whose result the K/V load depends on, and
+a multiply-add. Page size changes only how many keys share a table entry, not whether each key waits
+on a table load. A cost flat in P is what a dependent load per key predicts and what a count of
+distinct pages does not. R2 (flat addresses inside a run, lookup once per run) removes the dependent
+load from the inner loop; it is the next sitting, and the block's kill line is decided by it.
+
+Verdict: CERTIFIED as a valid R1 sitting of the frozen PR-PAGED-3. Merge PR 93 and PR 94.
