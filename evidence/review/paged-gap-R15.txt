@@ -1,0 +1,32 @@
+Review R15: J-3 paged gap diagnostic (PR 96, branch submit/paged-gap, sitting a94c7d2, evidence 786a623)
+Reviewer: engine thread (orchestrator). Author: the M1 device session. Diagnostic: registers nothing.
+
+Checks: arms read in scripts/bench/paged_gap.mm (header lines 6 to 17 and the kernel rewrites at
+lines 110 to 209): C = shipped two-pass kernel with the address function replaced by a flat
+pointer, all N tokens in the pool; G1 = same with the paged-adjacent address (pages of 16, K then
+V per page, shift and mask), all N tokens in the pool; G2 = R2's kernel with the cursor removed on
+the flat pool, cached keys in the unrolled loop, the new key read from new_k after it (the bench
+refuses if a cursor loop is left); G3 = G1 with pages of 1024. Gates-only 12 of 12 byte-equal.
+MANIFEST 5 of 5 OK; reader re-run in the cloud reproduces summary.txt byte for byte. env.txt
+commit a94c7d2; swap about 3 GB in use (same condition as R-038, R-039). No GPU counters: the Mac
+has Command Line Tools only (no xctrace); nothing installed.
+
+Result (GPU over C, 97.5 percent interval):
+  8,192:  G1 0.84 (0.79 to 1.09)  G3 1.12 (0.84 to 1.37)  G2 1.51 (1.29 to 2.05)  R2_adj 1.49 (1.41 to 1.82)
+  32,768: G1 1.01 (0.98 to 1.04)  G3 1.02 (1.00 to 1.04)  G2 1.28 (1.24 to 1.32)  R2_adj 1.34 (1.30 to 1.41)
+Wall over B at 32,768: G1 1.05, G3 1.08, G2 1.28, R2_adj 1.32, C 1.02.
+
+Reading. The paged layout and its arithmetic cost nothing measurable (G1, G3 at C). The loss goes
+with the kernel structure that reads the new token's key from a separate buffer (new_k) after the
+cached keys: on flat memory (G2) it costs what R2 costs. The shipped kernel carries the same split
+as a per-key branch (i < ctx) in its address function. G1 and G2 differ in two things at once
+(one loop versus two, and the new key in the pool versus in new_k); this diagnostic does not
+separate them, and why the split costs 30 to 50 percent (code shape, registers, occupancy) is not
+measured without counters. R-038's and R-039's readings (table load, page count) are superseded:
+neither was the main cost.
+
+Consequence. This is the "new measured reason" PR-PAGED-3's kill line asks for before a third
+scheme. PR-PAGED-5 (text, not frozen) is written from it: write the new token's K/V into its page
+first, then one loop over the pool through the block table.
+
+Verdict: CERTIFIED as a diagnostic (ledger R-040, label MEASURED, diagnostic, decides nothing).
