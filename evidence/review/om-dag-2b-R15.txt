@@ -52,7 +52,8 @@ FINDING F1 (cause found, not fixed): making an MLX engine can break a step of an
   other looks its stream up, and the lookup misses. The gate makes a new driver for every case, so two models at once
   do this all the time.
 - Smallest reproduction, plain MLX and none of our code: evidence/m1/dag/stream-race.cpp. One thread evaluates on its
-  stream, another only makes streams. Same error in 6 of 6 runs; 0 of 3 when no stream is made. It fails at about 11,
+  stream, another only makes streams. Same error in 9 of 12 runs (6 of 6,
+  then 3 of 6 in the set kept as stream-race.txt); 0 of 6 when no stream is made. It fails at about 11,
   47, 98, 197 and 397 streams, which fits the map growing and moving its entries. The map's locking was inferred from
   this; MLX's source was not read.
 - Overlap is not shown to be needed. The gate itself (overlap off, both models at once) passed in its one run; that is
