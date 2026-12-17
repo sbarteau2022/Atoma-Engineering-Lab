@@ -1,0 +1,86 @@
+Provenance: written by the M1 session (reviewer, not the author) for PR 80; consumer: the engine thread's merge decision and the audit record.
+Review R15: PR 80, submit/om-dag-2b (author: engine thread; reviewer: M1 session)
+Date: 2026-12-17. Head reviewed: 254bef9.
+
+VERDICT: ACCEPT WITH FIXES (B1 to B3 before the merge).
+The reuse the gate covers is exact. The served default is `--prefix off`, so nothing served changes today.
+
+CHECKS RUN AT 254bef9
+- fmt and clippy (om-server with mlx, all targets) clean; 337 tests of om-dag, om-sched, om-drive, om-server pass.
+- G-DAG-1, once, clean tree: PASS at 8 and 4 bits, 40 reuses and 370 pages byte-equal at each. Last line:
+  "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 325.35s"
+  Output: evidence/m1/dag/g-dag-1-2026-12-16.txt. It is of 254bef9 and has to be run again after the fixes.
+- Can the gate fail? Planted in om-sched/src/machine.rs, reuse admission: the recurrent checkpoint of the FIRST reused
+  block instead of the last (`hashes.last()` to `.first()`). The gate fails at 4 bits: "p1-256 after system: the page of
+  a block differs". om-drive/tests/dag.rs passes all 4 tests under it; om-sched's own tests catch it (at least 4 fail).
+
+REQUIRED CHANGES
+B1. Reuse the longest shared start, inside a span, to the deepest checkpoint before the first differing id.
+    Today Dag::lookup (om-dag/src/dag.rs:417) matches whole spans by identity, and TypedIndex::lookup
+    (om-sched/src/machine/typed.rs:159) walks only the blocks of spans reused whole. One changed id in a long document
+    loses the state of all of it, and an untyped prompt is one span, so the token and completions routes reuse only an
+    identical prompt. The owner, 2026-12-17: expecting the same question in exactly the same way defeats the graph.
+    What must hold:
+    a. The reuse point is a planned cut of BOTH the writer and the reader, and so is every cut before it.
+    b. The DAG-2a writer rule stays: prefill-written pages and checkpoints only, on the listed page.
+    c. The same ids under another kind are still not reused, unless the rule is changed and says so.
+    d. The gate gains a pair that differs at one id inside a long span, judged like the others, and the fuzz oracle of
+       om-sched gains prompts that part inside a span.
+    Token-level page copies are not asked for: past the last page edge they save at most 63 ids, and the recurrent
+    layers (18 of 24) keep one state, not one per id.
+B2. The settings that turn this on are untested from the command line to the engine (S3 to S7 below). `--prefix dag`
+    could start the server with reuse off, or with the page index, and every test would pass.
+B3. An engine error in one sequence is reported without its text. om-engine-sys StepReport carries "the engine's own
+    text for the step's first failure" (om-engine-sys/src/engine.rs:409), but Pipeline::conclude_inner
+    (om-drive/src/pipeline.rs, the Executed::Report arm) does not read it: only Executed::Failed reaches
+    `failures`. The reply ends with Engine(7) and nobody can learn why. Seen in F1; older than this PR.
+
+FINDING F1 (open, cause not known): replies end early with two MLX engines in one process and overlap on
+- Seen in a copy of dag_gate.rs whose only changes in behaviour are `source.overlap = true` on the attached executor and
+  a check that overlapped steps were used. The gate itself runs with overlap off; the server's MLX default is on
+  (om-server/src/mlx.rs:160), so G-DAG-1 does not cover the served setting.
+- Both models at once (two test threads, one process): 3 of 3 runs had a reply end early.
+    run 1: 4-bit, case new-a, "inside system": 6 of 16 ids (the finish reason was not printed in this run)
+    run 2: Completion { id: 1, 10 of 16 ids, reason: Engine(7), prefix_hit_tokens: 0, steps: 17 }, test passed
+    run 3: Completion { id: 2, 11 of 16 ids, reason: Engine(7), prefix_hit_tokens: 0, steps: 14 }, 8-bit p1-256
+- The 4-bit model alone: 0 of 3 runs. The 8-bit model alone was not run.
+- 7 is RT_INTERNAL. The ids given before the end equal the other run's where the two were compared (runs 1 and 3), so
+  what was seen is a reply cut short, not a wrong one. In runs 2 and 3 the request reused nothing, so reuse is not needed for it.
+- The engine's text is NOT recorded here: B3 drops it, and the run that would print it has not been done.
+- Read, and not the cause: the engines do not share a GPU stream; each makes its own
+  (native/rt/rt_mlx_model_executor.cpp:424, new_thread_unsafe_stream).
+- Shared by both engines and not yet ruled out: the function-static Metal kernels of native/rt/rt_paged_sdpa.cpp
+  (676 to 820), MLX's allocator, and the GPU itself. This is a list, not a diagnosis.
+- Smallest reproduction so far: that copy of the gate with both OM_MLX_MODEL_* set.
+- The gate must not be split into one process per model without saying so.
+
+SMALLER FINDINGS
+N1. Three refusals of om-server/src/mlx.rs plan() carry runs of about 18 spaces inside the sentence (315, 321 and the
+    stride one at 328): lost line continuations.
+N2. The gate covers stride 1 and one live sequence only.
+N3. ServiceHandle::submit_blocking (om-drive/src/front.rs:331) has no caller in crates/ and no test.
+
+PLANTED FAULTS: 17, one at a time, each judged by
+`cargo test --no-fail-fast -p om-dag -p om-drive -p om-server --features om-server/mlx`. 9 caught, 8 missed.
+Caught:
+ D1  om-drive front.rs:482   a typed submit goes in as `driver.submit(req)`
+ D3  om-drive pipeline.rs    `InputEvent::SubmitTyped { .. } => None`, the pipeline forgets the request
+ S1  om-server backend.rs    the bridge sends `None` for the spans, always
+ S2  om-server backend.rs    the bridge sends `request.spans` under any index
+ S8  om-server mlx.rs        the snapshot store counts `in_flight_snapshots` without `reuse_checkpoints`
+ S9  om-server mlx.rs        the memory plan gets `intel_stride(context_pages)`, not the reuse stride
+ S10 om-server mlx.rs        the scheduler gets `context_pages`, not the reuse stride
+ G1  om-dag dag.rs           record_digest leaves out the writer
+ G2  om-dag dag.rs           record_digest leaves out last_use
+MISSED, as planted:
+ D2  om-drive/src/front.rs:336-338, submit_blocking: `spans,` to `spans: spans.and(None),`
+ S3  om-server/src/backend.rs:352: `(true, PrefixIndex::Dag) => "dag"` to `=> "pages"` (GET /v1/engine lies)
+ S4  om-server/src/backend.rs:332: `"dag" => Ok(PrefixChoice::Dag)` to `Ok(PrefixChoice::Pages)`
+ S5  om-server/src/main.rs:349: `mlx_config.prefix = choice;` to `let _ = choice;`
+ S6  om-server/src/main.rs:358: `mlx_config.checkpoint_stride = Some(n);` removed
+ S7  om-server/src/main.rs:348: `config.prefix = choice;` removed
+ S11 om-server/src/text.rs:167: `spans: Some(spans),` to `spans: Some(spans).filter(|s| s.len() > 1),`
+     (a one-span text goes in untyped, which the core turns into one `Span` span; if that is always the same thing the
+     fault changes nothing, and a test should say so)
+ G3  om-dag/src/dag.rs:623: `if record_digest(r) != r.digest {` to
+     `if record_digest(r) != r.digest && r.digest != [0; 32] {` (a record with a digest of zeros is accepted)

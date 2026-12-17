@@ -5,6 +5,10 @@ let the served path use the typed DAG (ONE_MIND.md section 3.5.2).
 
 - `g-dag-1-2026-12-16.txt`: the whole output of `crates/om-server/tests/dag_gate.rs`, run once on the 8-bit and the
   4-bit Qwen3.5-0.8B. Nothing was changed in the test or its case file.
+- `gate-planted-stale-state.txt`: the same test with a stale recurrent state planted; it fails, as it should.
+- `overlap-two-models-run1..3.txt`: not the gate. A copy of it with overlapped steps on (`overlap-gate-copy.diff`), both
+  models in one process; in each run one reply ends early. Run 1
+  was made before the copy printed short replies. Finding F1 of `evidence/review/om-dag-2b-R15.txt`.
 - `env.txt`: commit, MLX library hashes, system, start time.
 
 Again: `OM_MLX_MODEL_8BIT=<dir> OM_MLX_MODEL_4BIT=<dir> cargo test --release --features mlx -p om-server --test dag_gate

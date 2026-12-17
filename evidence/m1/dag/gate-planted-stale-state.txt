@@ -1,0 +1,27 @@
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-dag2a/crates/om-dag)
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-dag2a/crates/om-drive)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-dag2a/crates/om-sched)
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-dag2a/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 7.69s
+     Running tests/dag_gate.rs (target/release/build/om-server/80f682c6c7437203/out/dag_gate-80f682c6c7437203)
+
+running 2 tests
+not run (OM_MLX_MODEL_8BIT unset)
+test at_8bit_a_reply_with_reused_state_is_the_reply_from_nothing ... ok
+OM_MLX_MODEL_4BIT chat-b02: no page to reuse (ids=13)
+OM_MLX_MODEL_4BIT chat-b04: no page to reuse (ids=24)
+OM_MLX_MODEL_4BIT p1-64: no page to reuse (ids=64)
+
+thread 'at_4bit_a_reply_with_reused_state_is_the_reply_from_nothing' (5777609) panicked at crates/om-server/tests/dag_gate.rs:267:17:
+OM_MLX_MODEL_4BIT p1-256 after system: the page of a block differs
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test at_4bit_a_reply_with_reused_state_is_the_reply_from_nothing ... FAILED
+
+failures:
+
+failures:
+    at_4bit_a_reply_with_reused_state_is_the_reply_from_nothing
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+
+error: test failed, to rerun pass `-p om-server --test dag_gate`
