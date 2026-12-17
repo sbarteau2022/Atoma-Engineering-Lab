@@ -1,0 +1,31 @@
+Provenance: written by the engine thread (reviewer, not the author) for PR 90; consumer: the merge decision and the audit record.
+Review R15: PR 90, submit/iex-1-hf-check (author: M1 session; reviewer: engine thread)
+Date: 2026-12-17. Head reviewed: 669caa5.
+
+VERDICT: ACCEPT. N1 of iex-1-step3-R15.txt is closed for the development texts.
+
+WHAT IT IS
+- sandbox/mlx-executor/parity/hf_check.py runs the bf16 checkpoint widened to float32 in HF transformers on PyTorch,
+  CPU, eager attention, and compares with step 3's G32 rows. It shares no code with mlx-lm or MLX. It refuses the
+  judged cases (any development text equal to a PR-MLX-3 case), another case file (cases_sha256), another checkpoint
+  (weights_digest), rows whose SHA-256 is not the one G32.txt names, a partial or non-float32 load, and an existing
+  out file.
+- Own ids: one pass then 32 cached greedy steps. Rows: one pass over text + G32's ids, the last 33 positions, which
+  is G32's row set; a misaligned row set could not give differences of 7e-5.
+
+RESULT (reported, judged by nothing)
+- 8 of 8 texts give G32's 32 ids; 264 of 264 rows have G32's highest logit; largest |difference| 6.99e-5, against
+  a smallest top-two gap in G32 of 0.0029 (dev-1015): a margin of about 40 times.
+- Planted fault (norm weights rounded to bf16 after the 1 is added, what mlx_lm.load does): largest difference
+  0.0885 (about 1,270 times the clean run) and dev-1015's ids change from the second. The check sees a wrong ground
+  of that size.
+
+CHECKS
+- The script cannot run in the cloud (no weights: huggingface.co is blocked here). Reviewed by reading; the planted
+  fault stands in for a mutant of the ground. Interpreter, versions, thread count and the program's own SHA-256 are in
+  each output; ~/elletest was not used because its libtorch_cpu.dylib is missing (README).
+
+NOTES
+N1. Development texts only, at most 1,023 ids. Nothing here speaks for the thirteen judged cases.
+N2. Eager attention on CPU is a third implementation, so agreement to 7e-5 bounds both MLX float32 and PyTorch
+    float32 against each other, not against exact arithmetic.
