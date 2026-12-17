@@ -1,4 +1,4 @@
-# PR-IEX-1, steps 1 to 3: the packer, the exact sums, the ground and the replay
+# PR-IEX-1, steps 1 to 4: the packer, the exact sums, the ground, the replay and the arms
 
 Provenance: ours, made on the M1 on 2026-12-16 from the weights at `2fc06364` (`evidence/m1/mtp-checkpoint/`) and the
 development texts of U-1. Consumer: the certifier's review before step 3. No number here is a result of PR-IEX-1.
@@ -58,3 +58,60 @@ nearer than 4-bit), not Q1 and not a result. Nothing independent of mlx-lm check
 
 Found on the way: on its first try the loader asked the GPU to convert all the weights while the file was still being
 read, and the GPU stopped with a timeout. It now reads each tensor before converting it, and has not failed since.
+
+## Step 4: the arms, E1 through the model and the order map (2026-12-17)
+
+Consumer: the certifier's review before step 5. Development texts only; none of the thirteen cases was run, and none
+will be until step 4 is reviewed.
+
+- **The runner**: `scripts/quant/iex_run.py`, one file, four modes. `arm` writes the 33 rows of each text; `sums` keeps
+  every integer linear call for E1; `map` runs E2's ways and both readings; `cpu` compares the GPU with MLX's CPU stream.
+  It loads the model through mlx-lm, replaces every linear layer and the embedding, and refuses to run if one is left.
+- **The test**: `scripts/quant/tests/iex_step4_dev.sh <python> <bf16> <4-bit> <pack> <G32 dir> <new out dir>`, with
+  `test_iex_taps.py` (the taps change no logit).
+- `step4/run.txt`: the whole output at the commit it names (home and temporary paths shortened). `*-arm.txt`, `*-map.txt`
+  and `X16-cpu.txt` are the records; `*-operations.txt` list the operations in model order (the same for every text);
+  `*-e1-calls.txt` list E1's calls. Logits, digests and sums stay on the M1 in `~/dev/atoma-fixtures/iex/step4-dev-c`.
+
+Conditions agreed before the run, written into each record's `says` line:
+- (a) A4s runs with float32 activations, and its stored bf16 scales, biases and norms widened to float32. It is not
+  as served, and it is used for E2 only.
+- (b) Q2's 33 rows per text come from one pass over the text and G32's ids, for X16, X8, X16w and BFa. E2's ways
+  (token by token, one pass, pieces of 64, M = 1 to 16) are separate runs.
+- (c) BFa: y = s (q Wᵀ), W the bf16 weights widened to float32, q the INT8 codes as float32, the sum in float32 in no
+  fixed order (that is the point of the arm), s applied after the sum. The embedding lookup reads the bf16 rows widened.
+
+What it shows
+- The arms: four arms on eight texts, 33 rows each. X16 run twice gives the same record. A second full run of the
+  whole test gives the same records, logits, digests and sums as the first, byte for byte (all 121 map, CPU and E1
+  files, and every logit file).
+- E1 through the model, dev-late: X16 and X8 each make 187 integer calls, 42,784,896 sums, and none differs from int64
+  on the CPU (largest |sum| 963,725, under 2^24). After the rescale one call differs from numpy, `layers.0`
+  `in_proj_qkv`, the matrix with 14 rows of subnormal β found in step 2; it is not part of E1.
+- E2 on dev-late, dev-13 and dev-1015, with token by token run again as a control (it differs nowhere, for both arms):
+  - X16: one pass, pieces of 64 and M = 16 differ in attention only, in all 6 attention layers. M = 1, 2, 4 and 8
+    differ nowhere. No linear layer differs in any way.
+  - A4s: one pass, pieces of 64 and M = 16 differ in nearly every linear layer, plus attention. M = 4 and 8 differ in
+    linear layers only. M = 1 and 2 differ nowhere.
+  - Both readings agree on every text: the first difference is always on the isolated list.
+- Read by the block's rule, on practice texts: for M = 4 and 8, the linear layers are the only operations that differ
+  in A4s and none differs in X16, so for those widths the format removes the order dependence of mlx-lm's operations.
+  For one pass, pieces of 64 and M = 16, attention still differs in X16. It is the next place that would need fixed
+  point.
+- GPU against CPU, X16, dev-late: the norms, `conv1d`, the gated-delta recurrence and its state, rope, attention and the
+  final norm differ. Among the linear layers, only layer 0's `in_proj_qkv` differs (the subnormal β).
+- Refusals: the 4-bit checkpoint as X16 or BFa, the original checkpoint as A4s, the judged cases on a development G32,
+  a folder that already holds a run, and a case not in the file.
+- Planted faults, each in a copy of the scripts: a float16 sum (E1 fails at call 0, layer 0 `in_proj_qkv`); one INT8
+  weight changed on the GPU side only (E1 fails at call 76, `layers.9.mlp.up_proj`, 44 sums); one `conv1d` input
+  doubled (the isolated test names `conv1d` in one pass and pieces only, where it was changed).
+
+What it does not show. The distance table in `run.txt` is a check of direction on practice texts, not Q1 or Q2: BFa is
+nearest to G32 (mean |difference| 0.16 to 0.22). X8, X16w and X16 (0.43 to 0.55) are a little nearer than A4 was in
+step 3 (0.53 to 0.63) and far from A8 (0.05 to 0.06). Nothing is timed. E2 describes mlx-lm's
+operations under each way, not our executor's. The ways are the block's, but the texts are not held-a, chat-b02 and
+held-d, and the CPU comparison ran on dev-late, not held-a.
+
+Found on the way: the first full run (`step4/run-first.txt`, at `4f2f378`) failed one line. The refusal test for BFa
+was handed the original checkpoint, so BFa ran instead of refusing. The test was wrong, not the runner: `1bd145e` gives
+it the 4-bit checkpoint, and the second run passes every line.

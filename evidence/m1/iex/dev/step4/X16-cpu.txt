@@ -1,0 +1,190 @@
+PR-IEX-1 cpu
+kind development
+arm X16 activations int8
+says exact integer sums; embedding rows are beta m c in float32
+weights_digest a5a63d80bd06af813beadc9dbce77ac13add7931433157fa799749cfcf849702
+pack_sha256 f5fcbb9362587b488a0ffb31e317734982c1255569291457f41935ca7fab74c6
+cases_sha256 c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338
+g32_sha256 18afcf60774b5282307faf62beb93770427f5c6e4a61a60eb680a71a3716fb90
+mlx 0.32.5
+libmlx_sha256 0b8158bf29ecac60049f9163dda9537aab10d6fd8aa3d7614c646c3e6f810750
+metallib_sha256 5871f53317992c3c325c9079cecb9554bf4fe25c8060b1aa42ca847ddd8b747e
+program_sha256 d83e641037d4da475fbaeddfe81a1b71f8c9259b4c1cc508e8f6a2e79c849605
+linear_sha256 66290f75f902aece14ea24b368cb335e09c2a3fb663fcb6810a5770ef7fb4f16
+case dev-late ids 34
+  by_token_sha256 a0f7b8fccc5d12a55743f977faab63b91509075be9e7d5f5cb0dc7315f0212e9
+pair dev-late cpu rows 0 to 65
+  first_difference 00.input_norm
+  isolated input_norm (24), in_proj_qkv (1), conv1d (18), qk_norm (18), gated_delta (18), gated_delta:state (18), gated_norm (18), post_norm (24), q_norm (6), k_norm (6), rope.0 (6), rope.1 (6), attention (6), final_norm (1)
+  isolated_op 00.input_norm 44 of 66 rows
+  isolated_op 00.in_proj_qkv 66 of 66 rows
+  isolated_op 00.conv1d 66 of 66 rows
+  isolated_op 00.qk_norm 66 of 66 rows
+  isolated_op 00.gated_delta 66 of 66 rows
+  isolated_op 00.gated_delta:state 66 of 66 rows
+  isolated_op 00.gated_norm 66 of 66 rows
+  isolated_op 00.post_norm 39 of 66 rows
+  isolated_op 01.input_norm 36 of 66 rows
+  isolated_op 01.conv1d 65 of 66 rows
+  isolated_op 01.qk_norm 66 of 66 rows
+  isolated_op 01.gated_delta 66 of 66 rows
+  isolated_op 01.gated_delta:state 66 of 66 rows
+  isolated_op 01.gated_norm 66 of 66 rows
+  isolated_op 01.post_norm 35 of 66 rows
+  isolated_op 02.input_norm 31 of 66 rows
+  isolated_op 02.conv1d 65 of 66 rows
+  isolated_op 02.qk_norm 66 of 66 rows
+  isolated_op 02.gated_delta 66 of 66 rows
+  isolated_op 02.gated_delta:state 65 of 66 rows
+  isolated_op 02.gated_norm 66 of 66 rows
+  isolated_op 02.post_norm 30 of 66 rows
+  isolated_op 03.input_norm 26 of 66 rows
+  isolated_op 03.q_norm 66 of 66 rows
+  isolated_op 03.k_norm 40 of 66 rows
+  isolated_op 03.rope.0 65 of 66 rows
+  isolated_op 03.rope.1 65 of 66 rows
+  isolated_op 03.attention 65 of 66 rows
+  isolated_op 03.post_norm 25 of 66 rows
+  isolated_op 04.input_norm 28 of 66 rows
+  isolated_op 04.conv1d 65 of 66 rows
+  isolated_op 04.qk_norm 66 of 66 rows
+  isolated_op 04.gated_delta 66 of 66 rows
+  isolated_op 04.gated_delta:state 65 of 66 rows
+  isolated_op 04.gated_norm 66 of 66 rows
+  isolated_op 04.post_norm 28 of 66 rows
+  isolated_op 05.input_norm 28 of 66 rows
+  isolated_op 05.conv1d 65 of 66 rows
+  isolated_op 05.qk_norm 66 of 66 rows
+  isolated_op 05.gated_delta 66 of 66 rows
+  isolated_op 05.gated_delta:state 66 of 66 rows
+  isolated_op 05.gated_norm 66 of 66 rows
+  isolated_op 05.post_norm 38 of 66 rows
+  isolated_op 06.input_norm 33 of 66 rows
+  isolated_op 06.conv1d 65 of 66 rows
+  isolated_op 06.qk_norm 66 of 66 rows
+  isolated_op 06.gated_delta 66 of 66 rows
+  isolated_op 06.gated_delta:state 66 of 66 rows
+  isolated_op 06.gated_norm 66 of 66 rows
+  isolated_op 06.post_norm 41 of 66 rows
+  isolated_op 07.input_norm 39 of 66 rows
+  isolated_op 07.q_norm 66 of 66 rows
+  isolated_op 07.k_norm 37 of 66 rows
+  isolated_op 07.rope.0 65 of 66 rows
+  isolated_op 07.rope.1 65 of 66 rows
+  isolated_op 07.attention 65 of 66 rows
+  isolated_op 07.post_norm 48 of 66 rows
+  isolated_op 08.input_norm 33 of 66 rows
+  isolated_op 08.conv1d 65 of 66 rows
+  isolated_op 08.qk_norm 66 of 66 rows
+  isolated_op 08.gated_delta 66 of 66 rows
+  isolated_op 08.gated_delta:state 65 of 66 rows
+  isolated_op 08.gated_norm 66 of 66 rows
+  isolated_op 08.post_norm 36 of 66 rows
+  isolated_op 09.input_norm 31 of 66 rows
+  isolated_op 09.conv1d 65 of 66 rows
+  isolated_op 09.qk_norm 66 of 66 rows
+  isolated_op 09.gated_delta 66 of 66 rows
+  isolated_op 09.gated_delta:state 66 of 66 rows
+  isolated_op 09.gated_norm 66 of 66 rows
+  isolated_op 09.post_norm 39 of 66 rows
+  isolated_op 10.input_norm 40 of 66 rows
+  isolated_op 10.conv1d 65 of 66 rows
+  isolated_op 10.qk_norm 66 of 66 rows
+  isolated_op 10.gated_delta 66 of 66 rows
+  isolated_op 10.gated_delta:state 66 of 66 rows
+  isolated_op 10.gated_norm 66 of 66 rows
+  isolated_op 10.post_norm 45 of 66 rows
+  isolated_op 11.input_norm 40 of 66 rows
+  isolated_op 11.q_norm 66 of 66 rows
+  isolated_op 11.k_norm 30 of 66 rows
+  isolated_op 11.rope.0 65 of 66 rows
+  isolated_op 11.rope.1 65 of 66 rows
+  isolated_op 11.attention 65 of 66 rows
+  isolated_op 11.post_norm 32 of 66 rows
+  isolated_op 12.input_norm 40 of 66 rows
+  isolated_op 12.conv1d 65 of 66 rows
+  isolated_op 12.qk_norm 66 of 66 rows
+  isolated_op 12.gated_delta 66 of 66 rows
+  isolated_op 12.gated_delta:state 66 of 66 rows
+  isolated_op 12.gated_norm 66 of 66 rows
+  isolated_op 12.post_norm 31 of 66 rows
+  isolated_op 13.input_norm 43 of 66 rows
+  isolated_op 13.conv1d 65 of 66 rows
+  isolated_op 13.qk_norm 66 of 66 rows
+  isolated_op 13.gated_delta 66 of 66 rows
+  isolated_op 13.gated_delta:state 65 of 66 rows
+  isolated_op 13.gated_norm 66 of 66 rows
+  isolated_op 13.post_norm 30 of 66 rows
+  isolated_op 14.input_norm 30 of 66 rows
+  isolated_op 14.conv1d 65 of 66 rows
+  isolated_op 14.qk_norm 66 of 66 rows
+  isolated_op 14.gated_delta 66 of 66 rows
+  isolated_op 14.gated_delta:state 65 of 66 rows
+  isolated_op 14.gated_norm 66 of 66 rows
+  isolated_op 14.post_norm 36 of 66 rows
+  isolated_op 15.input_norm 24 of 66 rows
+  isolated_op 15.q_norm 66 of 66 rows
+  isolated_op 15.k_norm 35 of 66 rows
+  isolated_op 15.rope.0 65 of 66 rows
+  isolated_op 15.rope.1 65 of 66 rows
+  isolated_op 15.attention 65 of 66 rows
+  isolated_op 15.post_norm 33 of 66 rows
+  isolated_op 16.input_norm 23 of 66 rows
+  isolated_op 16.conv1d 65 of 66 rows
+  isolated_op 16.qk_norm 66 of 66 rows
+  isolated_op 16.gated_delta 66 of 66 rows
+  isolated_op 16.gated_delta:state 65 of 66 rows
+  isolated_op 16.gated_norm 66 of 66 rows
+  isolated_op 16.post_norm 36 of 66 rows
+  isolated_op 17.input_norm 40 of 66 rows
+  isolated_op 17.conv1d 65 of 66 rows
+  isolated_op 17.qk_norm 66 of 66 rows
+  isolated_op 17.gated_delta 66 of 66 rows
+  isolated_op 17.gated_delta:state 66 of 66 rows
+  isolated_op 17.gated_norm 66 of 66 rows
+  isolated_op 17.post_norm 34 of 66 rows
+  isolated_op 18.input_norm 35 of 66 rows
+  isolated_op 18.conv1d 65 of 66 rows
+  isolated_op 18.qk_norm 66 of 66 rows
+  isolated_op 18.gated_delta 66 of 66 rows
+  isolated_op 18.gated_delta:state 66 of 66 rows
+  isolated_op 18.gated_norm 66 of 66 rows
+  isolated_op 18.post_norm 36 of 66 rows
+  isolated_op 19.input_norm 38 of 66 rows
+  isolated_op 19.q_norm 65 of 66 rows
+  isolated_op 19.k_norm 47 of 66 rows
+  isolated_op 19.rope.0 65 of 66 rows
+  isolated_op 19.rope.1 65 of 66 rows
+  isolated_op 19.attention 65 of 66 rows
+  isolated_op 19.post_norm 34 of 66 rows
+  isolated_op 20.input_norm 29 of 66 rows
+  isolated_op 20.conv1d 65 of 66 rows
+  isolated_op 20.qk_norm 66 of 66 rows
+  isolated_op 20.gated_delta 66 of 66 rows
+  isolated_op 20.gated_delta:state 65 of 66 rows
+  isolated_op 20.gated_norm 66 of 66 rows
+  isolated_op 20.post_norm 37 of 66 rows
+  isolated_op 21.input_norm 35 of 66 rows
+  isolated_op 21.conv1d 65 of 66 rows
+  isolated_op 21.qk_norm 66 of 66 rows
+  isolated_op 21.gated_delta 66 of 66 rows
+  isolated_op 21.gated_delta:state 66 of 66 rows
+  isolated_op 21.gated_norm 66 of 66 rows
+  isolated_op 21.post_norm 45 of 66 rows
+  isolated_op 22.input_norm 38 of 66 rows
+  isolated_op 22.conv1d 65 of 66 rows
+  isolated_op 22.qk_norm 66 of 66 rows
+  isolated_op 22.gated_delta 66 of 66 rows
+  isolated_op 22.gated_delta:state 66 of 66 rows
+  isolated_op 22.gated_norm 66 of 66 rows
+  isolated_op 22.post_norm 36 of 66 rows
+  isolated_op 23.input_norm 34 of 66 rows
+  isolated_op 23.q_norm 66 of 66 rows
+  isolated_op 23.k_norm 46 of 66 rows
+  isolated_op 23.rope.0 65 of 66 rows
+  isolated_op 23.rope.1 65 of 66 rows
+  isolated_op 23.attention 65 of 66 rows
+  isolated_op 23.post_norm 34 of 66 rows
+  isolated_op final_norm 30 of 66 rows
+  actual_sha256 9069f4a89c44f6de5cae3a1ece43f7da96ae96563f01e0a6adebd43efc17909e
+  isolated_sha256 857ef86b5b3fb0a2b72f73139f68891c1507a54e25dd296c6dc7968fe1d454ef operations 357
