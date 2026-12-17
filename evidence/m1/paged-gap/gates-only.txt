@@ -1,0 +1,17 @@
+commit=c3a7576b016b519f8b0298b994d47a7d35a730603afc4bb9bbde4a029fe3c890
+fbb2dda2559000608a71370f5f7bd36dd096538d79fb50ae38a6486d52284256  scripts/bench/paged_gap.mm
+8987d47a57785d9775cc08321d2251ea84b1b3e62258cfb08648b7e294d77e2d  native/rt/rt_paged_sdpa.cpp
+arch=applegpu_g13g warmup=5 rounds=30
+PARITY-OK ctx=8192 arm=C blocks=64
+PARITY-OK ctx=8192 arm=R2_adj blocks=64
+PARITY-OK ctx=8192 arm=G1 blocks=64
+PARITY-OK ctx=8192 arm=G2 blocks=64
+PARITY-OK ctx=8192 arm=G3 blocks=64
+PARITY-OK ctx=8192 arm=B blocks=64
+PARITY-OK ctx=32768 arm=C blocks=64
+PARITY-OK ctx=32768 arm=R2_adj blocks=64
+PARITY-OK ctx=32768 arm=G1 blocks=64
+PARITY-OK ctx=32768 arm=G2 blocks=64
+PARITY-OK ctx=32768 arm=G3 blocks=64
+PARITY-OK ctx=32768 arm=B blocks=64
+DONE
