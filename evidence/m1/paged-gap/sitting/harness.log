@@ -1,0 +1,16 @@
+arch=applegpu_g13g warmup=5 rounds=30
+PARITY-OK ctx=8192 arm=C blocks=64
+PARITY-OK ctx=8192 arm=R2_adj blocks=64
+PARITY-OK ctx=8192 arm=G1 blocks=64
+PARITY-OK ctx=8192 arm=G2 blocks=64
+PARITY-OK ctx=8192 arm=G3 blocks=64
+PARITY-OK ctx=8192 arm=B blocks=64
+TIMED ctx=8192 arms=6 rounds=30
+PARITY-OK ctx=32768 arm=C blocks=64
+PARITY-OK ctx=32768 arm=R2_adj blocks=64
+PARITY-OK ctx=32768 arm=G1 blocks=64
+PARITY-OK ctx=32768 arm=G2 blocks=64
+PARITY-OK ctx=32768 arm=G3 blocks=64
+PARITY-OK ctx=32768 arm=B blocks=64
+TIMED ctx=32768 arms=6 rounds=30
+DONE
