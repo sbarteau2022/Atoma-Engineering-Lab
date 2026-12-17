@@ -9,6 +9,8 @@ let the served path use the typed DAG (ONE_MIND.md section 3.5.2).
 - `overlap-two-models-run1..3.txt`: not the gate. A copy of it with overlapped steps on (`overlap-gate-copy.diff`), both
   models in one process; in each run one reply ends early. Run 1
   was made before the copy printed short replies. Finding F1 of `evidence/review/om-dag-2b-R15.txt`.
+- `overlap-two-models-run4-message.txt`: the same with the engine's text printed. `stream-race.cpp`, `stream-race.txt`:
+  the cause in plain MLX.
 - `env.txt`: commit, MLX library hashes, system, start time.
 
 Again: `OM_MLX_MODEL_8BIT=<dir> OM_MLX_MODEL_4BIT=<dir> cargo test --release --features mlx -p om-server --test dag_gate

@@ -35,23 +35,36 @@ B3. An engine error in one sequence is reported without its text. om-engine-sys 
     (om-drive/src/pipeline.rs, the Executed::Report arm) does not read it: only Executed::Failed reaches
     `failures`. The reply ends with Engine(7) and nobody can learn why. Seen in F1; older than this PR.
 
-FINDING F1 (open, cause not known): replies end early with two MLX engines in one process and overlap on
+FINDING F1 (cause found, not fixed): making an MLX engine can break a step of another engine in the same process
 - Seen in a copy of dag_gate.rs whose only changes in behaviour are `source.overlap = true` on the attached executor and
-  a check that overlapped steps were used. The gate itself runs with overlap off; the server's MLX default is on
-  (om-server/src/mlx.rs:160), so G-DAG-1 does not cover the served setting.
-- Both models at once (two test threads, one process): 3 of 3 runs had a reply end early.
+  a check that overlapped steps were used. Both models at once (two test threads, one process): a reply ended early in
+  4 of 4 runs. The 4-bit model alone: 0 of 3. The 8-bit model alone was not run.
     run 1: 4-bit, case new-a, "inside system": 6 of 16 ids (the finish reason was not printed in this run)
-    run 2: Completion { id: 1, 10 of 16 ids, reason: Engine(7), prefix_hit_tokens: 0, steps: 17 }, test passed
-    run 3: Completion { id: 2, 11 of 16 ids, reason: Engine(7), prefix_hit_tokens: 0, steps: 14 }, 8-bit p1-256
-- The 4-bit model alone: 0 of 3 runs. The 8-bit model alone was not run.
-- 7 is RT_INTERNAL. The ids given before the end equal the other run's where the two were compared (runs 1 and 3), so
-  what was seen is a reply cut short, not a wrong one. In runs 2 and 3 the request reused nothing, so reuse is not needed for it.
-- The engine's text is NOT recorded here: B3 drops it, and the run that would print it has not been done.
-- Read, and not the cause: the engines do not share a GPU stream; each makes its own
-  (native/rt/rt_mlx_model_executor.cpp:424, new_thread_unsafe_stream).
-- Shared by both engines and not yet ruled out: the function-static Metal kernels of native/rt/rt_paged_sdpa.cpp
-  (676 to 820), MLX's allocator, and the GPU itself. This is a list, not a diagnosis.
-- Smallest reproduction so far: that copy of the gate with both OM_MLX_MODEL_* set.
+    run 2: 10 of 16 ids, reason Engine(7), prefix_hit_tokens 0; the test still passed
+    run 3: 8-bit p1-256: 11 of 16 ids, reason Engine(7), prefix_hit_tokens 0
+    run 4: 0 of 16 ids, reason Engine(7). Run with a temporary print of the engine's text in
+           rt_mlx_model_executor.cpp (since B3 drops it), taken out again:
+           "mlx executor: MLX raised while running a sequence (seq_id=1, sequences_in_pass=1, mlx=There is no
+           Stream(gpu, 28) in current thread.)"
+- Cause. Every engine makes a stream of its own (native/rt/rt_mlx_model_executor.cpp:424, new_thread_unsafe_stream).
+  MLX keeps the encoders of those streams in one map for the process (`get_global_command_encoders`, an
+  unordered_map, mlx/backend/metal/device.h). An engine made while another runs a step adds to that map while the
+  other looks its stream up, and the lookup misses. The gate makes a new driver for every case, so two models at once
+  do this all the time.
+- Smallest reproduction, plain MLX and none of our code: evidence/m1/dag/stream-race.cpp. One thread evaluates on its
+  stream, another only makes streams. Same error in 6 of 6 runs; 0 of 3 when no stream is made. It fails at about 11,
+  47, 98, 197 and 397 streams, which fits the map growing and moving its entries. The map's locking was inferred from
+  this; MLX's source was not read.
+- Overlap is not shown to be needed. The gate itself (overlap off, both models at once) passed in its one run; that is
+  too few to say it is safe.
+- Who is exposed: any process that makes an engine while another is stepping. A server with one engine, made before the
+  first request, is not.
+- Fix, the author's choice: hold a process-wide lock, exclusive while a stream is made and shared while a step runs; or
+  make the streams before any engine steps. A test should make engines while another one steps. Any other MLX call that
+  makes a stream (a thread's first default stream, for example) needs the same look.
+- What was seen is replies cut short, never wrong ids (runs 1 and 3, the ones compared).
+- The gate runs with overlap off, while the server's MLX default is on (om-server/src/mlx.rs:160), so G-DAG-1 does not
+  cover the served setting. With overlap on, both models passed every comparison except the cut replies above.
 - The gate must not be split into one process per model without saying so.
 
 SMALLER FINDINGS
