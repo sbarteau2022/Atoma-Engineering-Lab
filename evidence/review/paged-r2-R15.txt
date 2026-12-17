@@ -44,3 +44,30 @@ Prediction, stated before the sitting (orchestrator; from R-027 and R-038):
 - If R2_scat comes out near C as well, the reading in R-038 (dependent table load per key) is wrong.
 
 Part 2 (the sitting) is appended after the result.
+
+Part 2, the sitting (e9552c1, evidence 7f5fd4e, evidence/m1/paged-r2/sitting/)
+Checks: sat commit e9552c1 differs from the audited 4b3c04f by the comment move (f0bb1c7, diff
+read: comment only) and gates-only-2.txt (24 of 24 byte-equal, 12 of 12 faults refused at
+f0bb1c7). env.txt names e9552c1. MANIFEST 5 of 5 OK. The reader re-run in the cloud reproduces
+summary.txt byte for byte. Gate passed after one refusal; swap 2.9 to 3.0 GB in use (same
+condition as R-038); no VOID.
+
+Result (GPU over C; wall over B in brackets for the decision cells):
+  R2_adj   1.42 / 1.82 / 1.60 / 1.36 at 4k / 8k / 16k / 32k  (8k 1.54, interval 1.41 to 1.71; 32k 1.35, 1.28 to 1.54)
+  R2_scat  2.67 / 3.04 / 2.80 / 2.22                           (8k 2.59; 32k 2.54)
+  A (shipped, same sitting) 1.55 / 1.87 / 1.78 / 1.54; C over B 0.96 to 1.06.
+Pass line R2: not passed. R2's half of the kill: yes (lower bounds over B above 1.10 in all four
+cells, both layouts). R1's half was met at R-038. Verdict under the frozen block: the paged decode
+read is CLOSED on the M1: not registered, no third addressing scheme without a new measured reason.
+
+Prediction scored: wrong for R2_adj (predicted near C; it is 1.36 to 1.82 times C, only 3 to 12
+percent under A). Roughly right for R2_scat (predicted near A; it is worse than A). So R-038's
+reading, that the dependent table load per key is the cost, is mostly refuted: removing that load
+from the inner loop (R2_adj, one run, no table or run load) recovers little. What still separates
+R2_adj from C is unmeasured. Differences that remain, listed not ranked: pages hold K then V per
+16 tokens, so a key row is reached through page index times page_floats plus a row offset, where
+C uses one multiply; the i < ctx split into two loops; register use of the offset array; and the
+memory layout itself (K of a page next to V of the same page, against one K block then one V
+block). Only a GPU counter capture or a layout-only arm separates these.
+
+Verdict: CERTIFIED as the valid R2 sitting of PR-PAGED-3. Merged.
