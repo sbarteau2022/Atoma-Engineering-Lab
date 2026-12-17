@@ -168,3 +168,10 @@ can land on its own: om-discover runs at every attach.
 
 No source file from S1-S4 enters this repo; what lands is written here
 against this repo's types, with its own tests and planted faults.
+
+AMENDMENT 1, 2026-12-17 19:55Z (owner's ruling, not a reviewer finding)
+  Owner: "im unsure of the checkpoint mtp head as something to use because it
+  adds the weights, latency, and kv usage to the problem were trying to avoid
+  on constrained hardware". So the Mtp kind of P6, P8, part c of the port and
+  the MTP sidecar ring of P10 are DROPPED, not deferred. The proposal kinds
+  are Lookup and Prefill. Reasons and figures: ONE_MIND 8.4.14 "MTP head".

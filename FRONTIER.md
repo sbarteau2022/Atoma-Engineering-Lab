@@ -4521,7 +4521,7 @@ title         DMTP: A Better First Token for Block Drafting via MTP
 authors       Yuhao Shen, Jianuo Huang, et al.
 date          arXiv:2611.37561, 2026-11-27
 claims        § The target's native MTP module proposes the first token of a block and a DFlash drafter fills the rest conditioned on it. On Qwen3.6-27B, 35B-A3B and Qwen3.8-Next-120B: accepted length up to +35.64% over DFlash2 on long context, serving throughput +17.10 to +23.75% over DFlash.
-value_to_us   Supports taking the checkpoint's MTP head as the first-token lane (lane M), which is the reading recorded under "Drafters"; the DFlash part is weights.
+value_to_us   None for this engine: the DFlash part is weights, and the owner ruled the checkpoint's MTP head out on the M1 (2026-12-17 19:48Z: its output-head read, latency and K/V are the costs the weightless lanes avoid; ONE_MIND §8.4.14 "MTP head").
 disposition   reference
 repro         not reproduced by us
 read_by       Claude cloud session, 2026-12-17; abstract (certifier)
