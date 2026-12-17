@@ -69,7 +69,7 @@ done
 must cpu X16 "$out/cpu-X16" dev-late
 
 echo "== refusals"
-refused "the 4-bit checkpoint as BFa" "not the original checkpoint" arm BFa "$work/r1" </dev/null
+(bf16=$bit4; refused "the 4-bit checkpoint as BFa" "not the original checkpoint" arm BFa "$work/r1"; exit $bad); bad=$?
 (bf16=$bit4; refused "the 4-bit checkpoint as X16" "not the original checkpoint" arm X16 "$work/r2"; exit $bad); bad=$?
 (bit4=$bf16; refused "the original checkpoint as A4s" "not the 4-bit checkpoint" map A4s "$work/r3" dev-13; exit $bad); bad=$?
 (file=judged; refused "the judged cases on a development G32" "not a G32 run of this case file" arm X16 "$work/r4"; exit $bad); bad=$?
