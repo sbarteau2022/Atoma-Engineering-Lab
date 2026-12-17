@@ -178,7 +178,7 @@ void validate_kv_view(const char* site, const PagedKvView& kv, int Hkv, int D) {
 const char* kHeader = R"METAL(
 // S1-opt C1: address of key/value element row for token i of kv head `kvh`.
 // Tokens [0, ctx) live in pages; [ctx, N) in new_kv [Hkv, L, D].
-// Compile-time page size when PT > 0 (power-of-two P <= 256), loop-invariant
+// Compile-time page size when PT > 0 (power-of-two P <= 1024; cap raised from 256 for the PR-PAGED-3 page-size sweep), loop-invariant
 // lane_base = slot_base + plane*P*Hkv*D + kvh*D, and 32-bit pool offsets
 // (validate_kv_view enforces pool.size() <= 2^32 - 1). Integer-only: no float changes.
 template <typename T, int PT, typename BT>
@@ -1135,7 +1135,7 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const bool causal = L > 1;
     const uint32_t P = kv.page_tokens;
-    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
+    const int pt = (P > 0 && P <= 1024 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     if (sel.kind == PagedSdpaSelect::kVector1Pass) {
         const std::vector<std::pair<std::string, mx::fast::TemplateArg>> templ{
@@ -1315,7 +1315,7 @@ mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::
     mx::array meta(meta_vals, mx::Shape{9}, mx::uint32);
     mx::array sc(&scale, mx::Shape{1}, mx::float32);
     const uint32_t P = kv.page_tokens;
-    const int pt = (P > 0 && P <= 256 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
+    const int pt = (P > 0 && P <= 1024 && (P & (P - 1)) == 0) ? static_cast<int>(P) : 0;
     const std::vector<mx::array> ins{q, *kv.pool, new_k, new_v, *kv.block_table, meta, sc};
     const std::vector<mx::Shape> p1_shapes{mx::Shape{Hq * M * blocks * D}, mx::Shape{Hq * M * blocks},
                                           mx::Shape{Hq * M * blocks}};
