@@ -1,0 +1,41 @@
+R15 REVIEW: PR-IEX-1 steps 1 and 2 (PR 82, submit/iex-1 at 1f232ce), by the certifier (engine thread), 2026-12-17.
+Author: the M1 device session. Block: PR-IEX-1, FROZEN at 59fdb52 (11 freeze entries).
+
+VERDICT: CERTIFIED for steps 1 and 2 (packer, integer linear layer, E1 on development inputs). Not a result of PR-IEX-1:
+E1 as the block states it (held-a through the model) is still owed, with steps 3 on, after mlx-lm 0.32.2 is back.
+
+READ AGAINST THE FROZEN TEXT
+- Format X16/X8 (iex_pack/src/main.rs): c in +-{0,1,2,3,4,6,8,12}, m in 1..=10 per 16/8 weights, beta f32 per row;
+  beta_j = f32(max|w|/120 * 2^(-j/8)), j = 0..7, rounded before the search; ties smaller j, then m, then |c|; zero row
+  beta 0, m 1, c 0; float64. Matches. The const assertion on LEVELS/MIDS ties the code table to the rounding steps.
+- Two code tables, written apart (iex_linear.LEVELS, iex_e1_check: sign bit 8 times MAGNITUDE[n & 7]): equal, index 8
+  is a negative zero in both.
+- Bound: |q| <= 127, |m c| <= 120, so a product <= 15,240 and 1,024 of them < 2^24 (15,605,760): every float32 partial
+  sum inside a chunk is an exact integer in any order. Chunks join in int32; the worst row (K = 3,584) is 54,620,160,
+  far inside int32. The limit test builds exactly that sum and an odd one above 2^24 (it needs every bit).
+- Quantizer: s = max|x|/127, round half to even, clip +-127, zero row s = 0 and q = 0, float32 only. Tested at halves
+  and the zero row. E1 does not re-derive q from x on the CPU (it reuses the GPU's recorded q): correct for E1, which is
+  a statement about sums; the quantizer's equality across GPU, CPU and numpy is the reviewer's note in the block.
+- Independent sides: iex_e1_check.py unpacks the safetensors itself, adds in int64, binds the run to the pack (weights
+  SHA-256) and to inputs.bin (SHA-256), and refuses an input of -128 and a matrix without a call.
+
+RESULTS READ (evidence/m1/iex/dev): 187 matrices both formats; packed twice the same bytes; 3 matrices (1,552 rows)
+derived again by numpy, 0 differ; 1,024 blocks in exact rationals, 0 other multipliers. E1 dev: 561 calls,
+47,970,944 sums per format, 0 differ; largest |sum| 1,992,480. Faults: packer 7 of 7 caught (multiplier off by one,
+one code, beta searched unrounded, second scale never tried, m = 10 never tried, signs dropped, a file byte); layer and
+E1 4 of 4 (a digest digit, float16 accumulation, one GPU-side weight, chunks of 4,096 passing 2^24).
+
+CERTIFIER'S OWN CHECKS (cloud; no Apple GPU here, so no MLX run): packer builds, clippy -D warnings found one lint
+(manual is_multiple_of, main.rs:366), fixed by me; fmt clean; python sources compile; 7 om-freeze gates ok after
+merging main.
+
+NOTES THAT BIND LATER STEPS (readings of the frozen text, not changes to it)
+N1 Subnormal row scales. 14 rows of layers.0.linear_attn.in_proj_qkv have a beta that is a subnormal float32; MLX's GPU
+   flushes it to 0, numpy does not, so y differs there (|y| < 1e-34) while the integer sums are equal (3 calls per
+   format after the rescale). In E2's GPU-against-CPU reading and in any first-difference reading, a difference at a
+   linear layer whose row scales include a subnormal is labelled "flush to zero" and is not counted as an order
+   dependence of the sum. The packer is not changed (the block fixes the quantizer).
+N2 Norm weights stored less 1 (kShifted). G32 casts every stored tensor to float32 first and adds the 1 in float32
+   ("every floating-point parameter cast to float32" comes before the model's own +1). Each record names this.
+N3 E1 on the model (held-a, layer after layer) is the block's E1; the development run checks the arithmetic of every
+   matrix on real-width inputs and is not a substitute. Owed with step 3.

@@ -1,0 +1,17 @@
+# Packer of PR-IEX-1 (ONE_MIND.md section 6). Its own workspace: nothing of the
+# repository's workspace depends on it.
+[workspace]
+
+[package]
+name = "iex-pack"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+om-ir = { path = "../../../crates/om-ir" }
+om-discover = { path = "../../../crates/om-discover" }
+sha2 = "0.10.9"
+
+[profile.release]
+debug = false
