@@ -15,3 +15,11 @@ let the served path use the typed DAG (ONE_MIND.md section 3.5.2).
 
 Again: `OM_MLX_MODEL_8BIT=<dir> OM_MLX_MODEL_4BIT=<dir> cargo test --release --features mlx -p om-server --test dag_gate
 -- --nocapture`, with `OM_MLX_ROOT` set. About 5.5 minutes.
+
+## 2026-12-17, after the review's fixes
+
+- `g-dag-1-2026-12-17-d57a79d.txt`: the gate as committed at d57a79d, overlap off: the new way "parting inside system"
+  included, 48 reuses and 444 pages byte-equal on each model.
+- `overlap-two-models-edaaf25-run1..3.txt`: the copy with overlap on (`overlap-gate-copy-2026-12-17.diff`), both models in
+  one process, at edaaf25, which holds the stream fix (PR 84). It asserts that every driver used overlapped steps. The same
+  setting ended a reply early in each of runs 1 to 4 above.
