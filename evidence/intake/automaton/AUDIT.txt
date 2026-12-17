@@ -1,0 +1,177 @@
+IR-C-AUTO-01  Intake review of the owner's Meta Automaton sources
+Date: 2026-12-17. Reviewer: engine thread (cloud). Nothing copied into this repo.
+
+Owner's rule for this intake (2026-12-17, verbatim): "the issue with the prior
+builds was that the architecture were specific model dependent, so it would
+only run with glimmer or qwen forwards. so dont just import the code. review it
+and correct it before pushing it to main in this repo. this way we dont have
+work that "looks" done and wasnt built for the current system".
+
+SOURCES (read in place, by commit and blob; INHERITED)
+  S1  MetaHackathon  automaton-loop-closure-clean @ 09afb603
+      "Ares WebSite : App/backend/src/harness/automaton.rs"    blob d234d8c8, 734 lines
+  S2  same commit, ".../harness/speculative.rs"                 763 lines
+  S3  Rust-TS-Tokio-Inference-Engine @ 4f6372ab (removed in 3e4f1395)
+      src/serving/native_automaton.rs                           blob 296d9d81, 326 lines
+  S4  same commit, src/cache/meta_automaton.rs                  blob 9f8a0b18, 536 lines
+  S5  evidence/intake/owner-papers/meta_automaton.py.txt (owner upload, already here)
+
+METHOD
+Each piece is put in one of four classes against this repo at main f69f3aa:
+  HAVE     this repo already does it, in a model-neutral form (pointer given);
+  CORRECT  the idea is kept, the source form is tied to one model or one
+           setup, and the correction is stated;
+  DROP     not carried, with the reason;
+  BUILD    missing here; what gets built, and where it attaches.
+
+---------------------------------------------------------------------------
+MODEL- OR SETUP-SPECIFIC PARTS FOUND (the owner's concern, confirmed)
+
+M1  S4 fixes one model's shape in constants: FULL_ATTN_LAYERS = 10,
+    LINEAR_ATTN_LAYERS = 30, KV_HEADS = 2, HEAD_DIM = 256, a gated-delta state
+    size 30*(3*8192 + 32*128*128)*4, 256-token pages, 256K context. Qwen3.5-0.8B
+    here has 6 full-attention and 18 gated-delta layers, so every byte count in
+    S4 is wrong for the model this repo serves.
+M2  S4 KV modes RegularBf16/Fp32 and TurboQuant K8V4/V4 are named formats of
+    that engine; TurboQuant is lossy.
+M3  S3 binds to QwenDeviceExecutor (one family's executor) and writes the
+    quantization identity as a fixed string "fp32-explicit-attention-regular-kv-v1".
+M4  S2 verifies through Glimmer's HTTP route /v1/verify-exact (GVX2 -> GFO2),
+    caps context at 4096 in the request encoder, and recomputes the whole
+    context every round.
+M5  S1 ties persistence to one SurrealDB authority (ares/ares) and the old
+    MCP layout (verify_mcp_authority, confidence_*_sql).
+M6  S1 timing is wall-clock milliseconds (now_ms, expiry_ms); S5 is f64 with
+    wall-clock round times.
+
+---------------------------------------------------------------------------
+PIECE BY PIECE
+
+P1  Verified-only confidence (S1 update_from_outcome / _prediction_error
+    refuse an unverified outcome; a proposal never judges itself).
+    HAVE. om-ir ObservationSource is closed to EngineTelemetry and
+    VerifierReceipt (gate G-REG-4); om-regulator moves kappa only from those.
+
+P2  Per-strategy confidence, EMA step 0.1 toward 1 - rejected share (S1).
+    HAVE, in another form, and NOT added as a second quantity. om-regulator
+    keeps conviction kappa per (sequence, ProposerKey) under the frozen law;
+    ONE_MIND 3.7.1 M-a shows S1's update is the same law in its saturating
+    regime. Two trust ledgers for one proposer would be two controllers,
+    which 3.6 forbids. S1's step was a float 0.1 written through from_f64;
+    not carried.
+
+P3  Confidence floor -> Clarify, and probe_admit past the floor (S1).
+    DROP. S1 needs the probe because a strategy below its floor is never run
+    again and so can never recover. Here law L2 keeps every cap at least 1
+    (om-regulator operator.rs caps_for_raw), so a low-kappa proposer still
+    drafts one token a step and keeps being judged. The floor+probe pair
+    would replace a continuous rule with a discontinuous one and add two
+    free constants (floor, probe_every) with no measurement behind them.
+
+P4  Re-rank: confidence descending, then id ascending, refuse duplicates (S1).
+    HAVE. The choice among options is least F with the bounded selector's
+    tie-break (om-regulator free_energy::argmin_bounded, select.rs); ids are
+    typed and duplicate keys are refused at admission.
+
+P5  Chained SHA-256 receipts binding prior state, proposal, verdict and
+    result (S1).
+    HAVE. om-regulator receipt.rs: sealed, chained receipts, replay to a
+    bit-identical state (G-REG-1).
+
+P6  One typed proposal envelope; proposer kinds Retrieval, Prefill, Mtp,
+    Drafter are interchangeable, not separate loops (S1, S3 "no second
+    controller").
+    CORRECT, then BUILD. The rule is kept. Kinds under this repo's rulings:
+      Lookup   continuation read from the store (DAG nodes, recall);
+      Prefill  reuse of a stored prefix state (om-dag shared start);
+      Mtp      the checkpoint's own MTP head, a lane only when the model's
+               facts declare heads (see P8);
+      Drafter  REMOVED: owner 2026-12-17 08:43Z, no drafter with weights of
+               its own (DFlash rejected).
+    Today a proposer is an opaque 32-byte ProposerKey; the kind is not typed.
+
+P7  Identity binding with Reject before any verify: the proposal must carry
+    the same policy version, prefix identity and model ("map") identity as
+    the state, and not be expired (S1 transition; S3 validate + prefix_key).
+    CORRECT, then BUILD. Kept: a draft made for another model, another
+    prefix or another policy is refused by name before a verify pass is
+    spent on it. Corrections:
+      model identity = om-core identity_digest of the attached model (read at
+        attach by om-discover), not a fixed string (M3);
+      prefix identity = the om-sched chain hash of the tokens the draft
+        continues (pages.rs chain_hash), so it is the same id the DAG and
+        the page cache use;
+      policy = the regulator's policy digest (receipt.rs policy_digest);
+      expiry in decode steps of the sequence, not milliseconds (M6), so a
+        replay of the log gives the same verdicts (G-REG-1).
+    Note: U-1's exact verify already makes a stale draft harmless to the
+    tokens (verification decides); the binding saves the verify pass and
+    puts the refusal in a receipt.
+
+P8  MTP lanes (S1 Mtp kind; S3 native MTP proposer; S5 arms mtp1..mtp3).
+    CORRECT, then BUILD. om-intel speculation.rs withholds every lane today
+    because the model facts have no field for MTP heads and the ABI step
+    plan none for lanes. Correction: the head count becomes a model fact read
+    at attach from the checkpoint (no constant per family, no guess: absent
+    means 0 lanes, as the source design said), and the rows a lane adds are
+    defined in the step plan by the engine (M1 work). Until both exist, lanes
+    stay withheld.
+
+P9  Lane and length choice by verified tokens per round time, try every arm
+    once, then a UCB bonus (S5; S3 controller.choose_proposer with nanosecond
+    costs).
+    CORRECT. Kept as the measured cost table behind the speculation options:
+    each lane carries accepted tokens per verify pass and time per round
+    from the run's own events. Corrections: no wall clock in the decision
+    (times enter as logged events, so replay holds, G-REG-1); integer
+    accounting; exploration through the existing ExplorationShare in
+    selection.rs instead of a second bonus formula; the cell key drops
+    temperature and top_k (served path is temperature 0 since PR 89).
+
+P10 K/V page book-keeping, sink 128 + recent 1,024, MTP sidecar ring,
+    hot/warm/cold prefix tiers, O(1) tail rewind (S4).
+    Tail rewind: HAVE (U-1 exact rollback of cache and recurrent state,
+    R-036). Pages, tiers: HAVE in model-neutral form (om-sched page pool,
+    om-dag store; sizes from the attached model's geometry, not constants,
+    M1). Sink+window: CORRECT, kept only as the starting s and W of PR-MEM-2's
+    lossy SW arm, closed under Q12. TurboQuant: DROP for now (lossy, M2).
+    MTP sidecar ring: waits on P8.
+
+P11 Persistence in SurrealDB, MCP authority check (S1).
+    DROP from the automaton. Receipts persist in the regulator log; the
+    store topology (SurrealDB home + local copy) belongs to the harness and
+    memory work (PR-HAR-1), not to the decision rule (M5).
+
+P12 Glimmer verify route, whole-context recompute (S2).
+    DROP. The verify here is U-1's multi-token verify on the served engine,
+    bit-equal to one-at-a-time decode (R-036).
+
+---------------------------------------------------------------------------
+WHAT GETS BUILT, AND WHEN (packet AUTO-1, ONE_MIND 8.4.14)
+
+  a) om-ir: typed Proposal { kind: Lookup|Prefill|Mtp, model: identity
+     digest, prefix: chain hash, policy: policy digest, made_at_step,
+     expires_after_steps, tokens } with its canonical encoding;
+  b) om-regulator: one admission rule, Reject by name on any binding
+     mismatch or expiry, receipted; nothing else (no floor, no second
+     confidence; P2, P3);
+  c) om-discover: MTP head count as a model fact, 0 when the checkpoint
+     declares none (P8); om-intel then withholds lanes only for the step
+     plan reason;
+  d) the per-lane cost table from logged events (P9).
+
+Wiring: no draft source exists on the served path yet, so a), b) and d)
+would have no live caller today and would only "look done". They land in
+the same change as the first draft lane on the served path (the lookup
+draft of PR-SPEC-1), so G-WIRE sees a caller from their first commit. c)
+can land on its own: om-discover runs at every attach.
+
+No source file from S1-S4 enters this repo; what lands is written here
+against this repo's types, with its own tests and planted faults.
+
+AMENDMENT 1, 2026-12-17 19:55Z (owner's ruling, not a reviewer finding)
+  Owner: "im unsure of the checkpoint mtp head as something to use because it
+  adds the weights, latency, and kv usage to the problem were trying to avoid
+  on constrained hardware". So the Mtp kind of P6, P8, part c of the port and
+  the MTP sidecar ring of P10 are DROPPED, not deferred. The proposal kinds
+  are Lookup and Prefill. Reasons and figures: ONE_MIND 8.4.14 "MTP head".
