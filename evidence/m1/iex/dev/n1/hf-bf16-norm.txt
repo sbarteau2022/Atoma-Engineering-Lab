@@ -1,0 +1,22 @@
+PR-IEX-1 N1 development check
+fault bf16-norm
+weights_digest a5a63d80bd06af813beadc9dbce77ac13add7931433157fa799749cfcf849702
+cases_sha256 c723dadec38cadd5fe17b9ce5ad53efb3222c9e080f4c3e069ce76c365d36338
+torch 2.12.1
+transformers 5.13.0
+threads 4
+dtype float32
+norms_with_1_added 61
+passed_over none
+program_sha256 5f0ac01fd28731811a2dfb25b22e0d10635e561ed028f43ada26a885dbaaba68
+case dev-1 ids 1 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0605879 at row 13 mean_abs 0.00729838 smallest_gap_G32 0.0989456
+case dev-13 ids 13 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0884547 at row 17 mean_abs 0.00869176 smallest_gap_G32 0.132509
+case dev-late ids 34 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0611384 at row 24 mean_abs 0.00802511 smallest_gap_G32 0.0225601
+case dev-60 ids 60 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0722976 at row 25 mean_abs 0.00867715 smallest_gap_G32 0.022789
+case dev-64 ids 64 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0604391 at row 10 mean_abs 0.00809935 smallest_gap_G32 0.0215645
+case dev-130 ids 130 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0632747 at row 6 mean_abs 0.00816446 smallest_gap_G32 0.0284767
+case dev-1015 ids 1015 own_ids_same 1 of 32 argmax_same 32 of 33 max_abs 0.0625867 at row 5 mean_abs 0.00746189 smallest_gap_G32 0.00294113
+  first other id at 1: own 23 gap 0.000898361, G32 22 gap 0.00294113, max_abs in that row 0.0409006
+  row 1: own 23 gap 0.000894547, G32 22 gap 0.00294113, max_abs 0.0409006
+case dev-1023 ids 1023 own_ids_same 32 of 32 argmax_same 33 of 33 max_abs 0.0823278 at row 0 mean_abs 0.00908647 smallest_gap_G32 0.0898056
+SUMMARY texts_with_all_32_ids_the_same 7 of 8, rows_with_the_same_argmax 263 of 264, largest_abs_difference 0.0884547
