@@ -1,0 +1,4 @@
+2026-12-17T20:59:21Z REFUSED GPU at 27 percent; 
+2026-12-17T20:59:51Z REFUSED load 3.90 is not under 3.0; GPU at 37 percent; 
+2026-12-17T21:00:21Z REFUSED load 3.03 is not under 3.0; 
+2026-12-17T21:00:51Z PASSED load=2.37 gpu=2
