@@ -1,0 +1,19 @@
+iex-pack: 187 matrices packed
+real 68.16
+user 329.69
+sys 4.79
+iex-pack: 187 matrices packed
+real 78.65
+user 346.51
+sys 5.69
+packed twice, the same bytes
+whole pack: 187 matrices in two formats read
+X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: 16 rows derived again, 0 differ
+X8 model.language_model.layers.0.linear_attn.in_proj_a.weight: 16 rows derived again, 0 differ
+X16 model.language_model.layers.3.self_attn.k_proj.weight: 512 rows derived again, 0 differ
+X8 model.language_model.layers.3.self_attn.k_proj.weight: 512 rows derived again, 0 differ
+X16 model.language_model.layers.23.mlp.down_proj.weight: 1024 rows derived again, 0 differ
+X8 model.language_model.layers.23.mlp.down_proj.weight: 1024 rows derived again, 0 differ
+X16 model.language_model.layers.0.linear_attn.in_proj_a.weight: 1024 blocks in exact arithmetic, 0 with another multiplier
+iex_pack_check: ok
+exit 0
