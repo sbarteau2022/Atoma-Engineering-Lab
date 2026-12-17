@@ -24,3 +24,9 @@ The test on the real model meets the race only some of the time. With the old wa
 failed in 2 of 6 runs; this form failed in 2 of 6 (the 4 runs and the B3 run above, and the repeated one). That is why a
 second test reads the engine's sources and fails whenever a stream is made anywhere else. MLX's source was not read: that
 the map is unlocked is inferred from what it does.
+
+Certifier's note (2026-12-17): the test that reads the sources moved from `engines.rs` (built only with the `mlx` feature,
+so CI never ran it) to `crates/om-server/tests/stream_source.rs`, which needs no MLX and runs in CI. It now drops comments
+and string and character literals in one pass and ignores whitespace, so a call split over two lines is found; the old
+form read line by line and missed it. `planted-faults.txt` was recorded before the move; its line numbers name the old
+file. Review: `evidence/review/mlx-stream-race-R15.txt`.

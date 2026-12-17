@@ -104,35 +104,6 @@ fn reply(d: &mut Driver, id: u64) -> (Vec<u32>, FinishReason) {
 /// fault. This one cannot: the engine's sources make such a stream at one
 /// place, the pool filled before the first lease.
 #[test]
-fn the_engine_makes_its_streams_at_one_place() {
-    let rt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/rt");
-    let mut made = Vec::new();
-    let mut files = 0;
-    for entry in std::fs::read_dir(&rt).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-        if ![".cpp", ".h", ".mm"].iter().any(|e| name.ends_with(e)) {
-            continue;
-        }
-        files += 1;
-        for line in std::fs::read_to_string(&path).unwrap().lines() {
-            let code = line.split("//").next().unwrap();
-            if ["new_stream(", "new_thread_unsafe_stream("]
-                .iter()
-                .any(|call| code.contains(call))
-            {
-                made.push(format!("{name}: {}", code.trim()));
-            }
-        }
-    }
-    assert!(files > 20, "{files} files read in {}", rt.display());
-    assert_eq!(
-        made,
-        ["rt_mlx_model_executor.cpp: free.push_back(mx::new_thread_unsafe_stream(mx::Device(mx::Device::gpu)));"]
-    );
-}
-
-#[test]
 fn an_engine_made_while_another_steps_ends_no_reply() {
     let Some(dir) = std::env::var_os("OM_MLX_MODEL_4BIT").map(PathBuf::from) else {
         println!("not run (OM_MLX_MODEL_4BIT unset)");
