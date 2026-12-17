@@ -13,7 +13,7 @@
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
-//!                TASKFILE
+//!                [--no-executor] TASKFILE
 //! ```
 //!
 //! `TASKFILE` is the task text (UTF-8), message 1 of the run. The plan this
@@ -25,6 +25,9 @@
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
 //! endpoint's context window comes from `--context-window` or from the
 //! endpoint's `/v1/models`; the run does not open without one (C103 a).
+//!
+//! `--no-executor` gives the engine nothing to run a call with: every `shell`
+//! call is refused at the gate (G-HAR-1). The plan is the same.
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -99,6 +102,7 @@ struct Args {
     temperature_milli: u16,
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
+    no_executor: bool,
 }
 
 fn usage(why: &str) -> ExitCode {
@@ -107,7 +111,7 @@ fn usage(why: &str) -> ExitCode {
         "usage: om-loop-record --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
-         [--cancel-file PATH] TASKFILE"
+         [--cancel-file PATH] [--no-executor] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -128,6 +132,7 @@ fn parse_args() -> Result<Args, String> {
     let mut temperature_milli = 200u16;
     let mut seed = None;
     let mut cancel_file = None;
+    let mut no_executor = false;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -163,6 +168,7 @@ fn parse_args() -> Result<Args, String> {
                 temperature_milli = num("--temperature-milli", value("--temperature-milli")?)?
             }
             "--seed" => seed = Some(num("--seed", value("--seed")?)?),
+            "--no-executor" => no_executor = true,
             "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
@@ -190,6 +196,7 @@ fn parse_args() -> Result<Args, String> {
         temperature_milli,
         seed,
         cancel_file,
+        no_executor,
     })
 }
 
@@ -340,13 +347,17 @@ fn run(args: Args) -> Result<(), String> {
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     println!("endpoint: {note}");
 
-    let executor = ProcessExecutor::new(ProcessConfig {
-        working_dir: work.clone(),
-        env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
-        max_output_bytes: 1 << 20,
-    })
-    .map_err(|e| e.to_string())?;
-    let engine = Engine::with_executor(executor);
+    let engine = if args.no_executor {
+        Engine::without_executor()
+    } else {
+        let executor = ProcessExecutor::new(ProcessConfig {
+            working_dir: work.clone(),
+            env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
+            max_output_bytes: 1 << 20,
+        })
+        .map_err(|e| e.to_string())?;
+        Engine::with_executor(executor)
+    };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
     let mut clock = WallClock::new(args.cancel_file.clone());
     let mut tools = EnginePort::new(&engine);

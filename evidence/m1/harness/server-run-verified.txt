@@ -1,0 +1,4 @@
+om-server: run verified (dir=<run dir>, manifest=cf37d49e67aa9ce6655742c1aa55ac003c4158f0ce6cac08136b6294738b0d86)
+  inputs=1424 plans_rerun=704 plans_failed_as_logged=0 decisions=1579 core_entries=719 regulator_receipts=734
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-4bit

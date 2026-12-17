@@ -31,10 +31,11 @@
 //!
 //! # Stated limits
 //!
-//! - **Not run against a real model endpoint.** Everything here was exercised
-//!   against the protocol peer and the real MCP test server, none against
-//!   llama.cpp, vLLM, Ollama or a hosted API. The `#[ignore]`d test in
-//!   `tests/suite/real_endpoint.rs` and the recorder are how that is done.
+//! - **Run against one real endpoint:** `om-server` with Qwen3.5-0.8B (4 bit)
+//!   on an M1 (2026-12-17, `evidence/m1/harness/`, replayed by
+//!   `tests/suite/recorded_runs.rs`). Not against llama.cpp, vLLM, Ollama or a
+//!   hosted API. The `#[ignore]`d tests in `tests/suite/real_endpoint.rs` and
+//!   the recorder are how that is done.
 //! - No TLS, no redirects, no proxies, no keep-alive (see [`http`]).
 //! - Non-streaming only. A server that ignores `"stream": false` and streams
 //!   would answer with a content type the port refuses.

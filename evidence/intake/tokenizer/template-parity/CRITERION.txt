@@ -131,3 +131,9 @@ Pass
 Not compared here
   Speed. The routes of om-server (they are tested over HTTP). Chat templates of other checkpoints
   (there is none: an unlisted digest is a refusal).
+
+Amendment, 2026-12-17 (packet A-1; stated in ../tool-parity/CRITERION.txt before its first run)
+  A tool list, tool calls and tool results are now rendered. Cases f01 to f06 had `expect refuse:` because they were not
+  built; their expect lines are now `render`. The set keeps its 142 cases and the reference output is unchanged: 121 render,
+  11 are refused by name, 10 raise in the reference. Tool calls and results are spans of their own, cut at <tool_call> and
+  <tool_response>; a system turn with a tool list is one span of kind tool_schema. ../tool-parity/ holds the set for tools.

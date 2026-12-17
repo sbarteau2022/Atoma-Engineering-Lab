@@ -529,4 +529,69 @@ mod tests {
             r#"{"error":{"code":"engine_fault","message":"text.reply: y (tokens=2)"}}"#
         );
     }
+
+    #[test]
+    fn calls_leave_a_reply_only_when_tools_were_offered_and_the_model_ended_it() {
+        let shape = Shape {
+            route: TextRoute::ChatCompletions,
+            id: 7,
+            created: 0,
+            model: "m".into(),
+            prompt_tokens: 3,
+        };
+        let tools: Vec<crate::tools::Json> =
+            serde_json::from_str(r#"[{"type":"function","function":{"name":"f"}}]"#).unwrap();
+        let (_, tools) = crate::tools::offered(&tools).unwrap();
+        let end = |reason| End {
+            reason,
+            completion_tokens: 5,
+            egress: EgressReceipt::default(),
+            prefix_hit_tokens: 0,
+        };
+        let call = "<tool_call>\n<function=f>\n</function>\n</tool_call>";
+        let seen = |text: &str, reason, tools: &[Offered]| {
+            let v = shape.collected(text, &end(reason), tools);
+            let c = &v["choices"][0];
+            (
+                c["message"].clone(),
+                c["finish_reason"].clone(),
+                v["om"]["tool_calls"].clone(),
+            )
+        };
+        let plain = |text: &str| json!({"role": "assistant", "content": text});
+        let two = format!("Both.\n\n{call}\n{call}");
+        let (message, reason, om) = seen(&two, FinishReason::Stop, &tools);
+        // As the model wrote it; the template trims it when it comes back.
+        assert_eq!(message["content"], json!("Both.\n\n"));
+        let ids: Vec<&Value> = (0..2).map(|k| &message["tool_calls"][k]["id"]).collect();
+        assert_eq!(ids, [&json!("call-7-0"), &json!("call-7-1")]);
+        assert_eq!(
+            message["tool_calls"][1]["function"],
+            json!({"name": "f", "arguments": "{}"})
+        );
+        assert_eq!((reason, om), (json!("tool_calls"), json!({"read": 2})));
+        assert_eq!(
+            seen(call, FinishReason::Stop, &tools).0["content"],
+            Value::Null
+        );
+
+        assert_eq!(
+            seen(call, FinishReason::Length, &tools),
+            (plain(call), json!("length"), Value::Null)
+        );
+        assert_eq!(
+            seen(call, FinishReason::Stop, &[]),
+            (plain(call), json!("stop"), Value::Null)
+        );
+        assert_eq!(
+            seen("no call", FinishReason::Stop, &tools),
+            (plain("no call"), json!("stop"), json!({"read": 0}))
+        );
+        let (message, reason, om) = seen("<tool_call>\nf()", FinishReason::Stop, &tools);
+        assert_eq!(
+            (message, reason),
+            (plain("<tool_call>\nf()"), json!("stop"))
+        );
+        assert!(om["refused"].as_str().unwrap().contains("call=0"), "{om}");
+    }
 }

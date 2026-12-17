@@ -61,7 +61,7 @@
 //! - The duplicate-member case is told from other JSON faults by the reader's
 //!   fixed diagnostic for it ([`DUPLICATE_MEMBER`]); a test pins the wording.
 //! - Written against the documented shape of the API and the protocol peer of
-//!   this crate; no real endpoint has been run here.
+//!   this crate. The one real endpoint it has met is `om-server`.
 
 use om_harness::ModelError;
 use om_harness_mcp::json::{self, Node, Value};

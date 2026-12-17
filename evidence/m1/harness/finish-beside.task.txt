@@ -1,0 +1,3 @@
+Reply with exactly two tool calls in the same reply, one after the other:
+first call shell with this script: touch sibling.txt
+then, in the same reply, call finish with the summary: done
