@@ -20,7 +20,10 @@
 //!    served path, the tool's crates for a crate reached only from a tool.
 //!    Callers are `krate::m`, `krate::{.. m ..}`, a name that `lib.rs`
 //!    re-exports from `m`, and inside the crate `crate::m`, `super::m`, bare
-//!    `m::` and the re-exported names through `crate::`.
+//!    `m::` and the re-exported names through `crate::`. A caller counts
+//!    only from a live file: a crate root (`lib.rs` less its re-exports, a
+//!    binary) or a module that is itself called, found to a fixed point, so
+//!    modules that call only each other are not wired.
 //!
 //! A row is stale, and a finding, when what it lists is now connected: the
 //! table then says something that is no longer true. Rows of kind `flag`
@@ -210,7 +213,11 @@ pub fn check_wiring_with(doc: &str, crates: &[CrateSrc]) -> Result<Vec<Finding>,
         }
     }
 
-    // Rule 2.
+    // Rule 2. A module is called when a file outside it calls it and that
+    // file is live: a crate root (`lib.rs` less its re-exports, a binary) or
+    // a module already found called. Found to a fixed point, so modules that
+    // only call each other, with no live caller, stay uncalled.
+    let mut scopes: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for c in crates {
         let scope: BTreeSet<String> = if served.contains(&c.name) {
             served.clone()
@@ -224,9 +231,34 @@ pub fn check_wiring_with(doc: &str, crates: &[CrateSrc]) -> Result<Vec<Finding>,
             }
             s
         };
+        scopes.insert(c.name.as_str(), scope);
+    }
+    let mut live: BTreeSet<(String, String)> = BTreeSet::new();
+    loop {
+        let mut grew = false;
+        for c in crates {
+            let Some(scope) = scopes.get(c.name.as_str()) else {
+                continue;
+            };
+            for m in &c.modules {
+                let key = (c.name.clone(), m.clone());
+                if !live.contains(&key) && module_called(c, m, scope, &by_name, &live) {
+                    live.insert(key);
+                    grew = true;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for c in crates {
+        if !scopes.contains_key(c.name.as_str()) {
+            continue;
+        }
         for m in &c.modules {
             let item = format!("{}::{m}", c.name);
-            let called = module_called(c, m, &scope, &by_name);
+            let called = live.contains(&(c.name.clone(), m.clone()));
             let listed = module_rows.contains(&item);
             if called && listed {
                 found.push(Finding::StaleRow {
@@ -267,6 +299,7 @@ fn module_called(
     m: &str,
     scope: &BTreeSet<String>,
     by_name: &BTreeMap<&str, &CrateSrc>,
+    live: &BTreeSet<(String, String)>,
 ) -> bool {
     let me = ident(&c.name);
     let names = reexported_names(c, m);
@@ -277,8 +310,11 @@ fn module_called(
             continue;
         };
         let inside = oc.name == c.name;
+        let dead = |p: &Path| {
+            owner(oc, p).is_some_and(|o| !live.contains(&(oc.name.clone(), o.to_string())))
+        };
         for (path, text) in &oc.files {
-            if inside && own(path) {
+            if (inside && own(path)) || dead(path) {
                 continue;
             }
             if methods.iter().any(|n| method_call(text, n)) {
@@ -286,7 +322,7 @@ fn module_called(
             }
         }
         for (path, text) in &oc.files {
-            if inside && own(path) {
+            if (inside && own(path)) || dead(path) {
                 continue;
             }
             if inside {
@@ -317,6 +353,14 @@ fn module_called(
         }
     }
     false
+}
+
+/// The top-level module of crate `c` that file `p` (relative to `src/`)
+/// belongs to; `None` for a crate root (`lib.rs`, a binary).
+fn owner<'a>(c: &'a CrateSrc, p: &Path) -> Option<&'a str> {
+    let first = p.components().next()?.as_os_str().to_str()?;
+    let stem = first.strip_suffix(".rs").unwrap_or(first);
+    c.modules.iter().map(String::as_str).find(|m| *m == stem)
 }
 
 /// `head::name` or `head::{.. name ..}` with word boundaries.
