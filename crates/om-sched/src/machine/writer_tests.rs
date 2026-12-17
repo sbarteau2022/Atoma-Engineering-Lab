@@ -43,10 +43,9 @@ struct Oracle {
 }
 
 impl Oracle {
-    fn plan(&mut self, s: &Session, id: u64, prompt: &[u32], spans: &[Span]) {
+    fn plan(&mut self, s: &Session, id: u64, prompt: &[u32]) {
         let chunk = eff_chunk(&s.core.cfg);
-        self.cuts
-            .insert(id, om_dag::chunk_ends(spans, prompt.len(), chunk).unwrap());
+        self.cuts.insert(id, planned_cuts(prompt.len(), chunk));
     }
 
     fn step(&mut self, s: &Session, plan: &StepPlan) {
@@ -106,11 +105,7 @@ impl Oracle {
     /// Submits one request and runs until idle; returns its tokens.
     fn go(&mut self, s: &mut Session, r: Request, spans: Option<Vec<Span>>) -> Vec<u32> {
         let id = r.id;
-        let n = r.prompt.len() as u32;
-        let tiling = spans
-            .clone()
-            .unwrap_or_else(|| vec![sp(SpanKind::Span, 0, n)]);
-        self.plan(s, id, &r.prompt, &tiling);
+        self.plan(s, id, &r.prompt);
         match spans {
             Some(x) => s.submit_typed(r, x).unwrap(),
             None => s.submit(r).unwrap(),

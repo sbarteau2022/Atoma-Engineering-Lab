@@ -155,8 +155,7 @@ fn fuzz() {
                         ids[at as usize] = 200 + r.n(3) as u32;
                     }
                 }
-                o.cuts
-                    .insert(id, om_dag::chunk_ends(&spans, ids.len(), eff).unwrap());
+                o.cuts.insert(id, planned_cuts(ids.len(), eff));
                 prompts.insert(id, (ids.clone(), spans.clone()));
                 if r.n(2) == 0 {
                     pool.push((ids.clone(), spans.clone()));

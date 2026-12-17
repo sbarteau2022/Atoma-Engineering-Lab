@@ -2,15 +2,16 @@
 //! a; ONE_MIND.md §3.5.2 and §8.4.13).
 //!
 //! Under `PrefixIndex::Dag` a request carries the typed spans that tile its
-//! prompt. The core computes the request's path (one identity per span) and
-//! its chunk plan once, at submit. Then:
+//! prompt. The core computes the request's path (one identity per span) once,
+//! at submit. Then:
 //! - **Lookup** walks the path through the DAG (one map probe per span, no
 //!   id read), gathers the cached blocks that end inside the reusable spans,
-//!   and reuses up to the deepest point that is a cut of the request's chunk
-//!   plan, a page edge, at most the prompt length less one, with every block
+//!   and reuses up to the deepest point that is a cut of the chunk plan
+//!   (`om_dag::next_cut`), a page edge, at most the prompt length less one, with every block
 //!   before it cached and, for a recurrent model, a checkpoint at it.
 //! - **Prefill** runs whole planned chunks (`SeqView::cut`): the state at a
-//!   cut is then the state a fresh prefill writes whatever the load.
+//!   cut is then the state a fresh prefill writes whatever the load, and the
+//!   cuts are those of a run with no prefix cache.
 //! - **Insert** happens as prefill passes a span's end. Only prompt spans are
 //!   inserted, so every node is prefill-written; replies and their template
 //!   span wait for version b (§3.5.2 item a).
@@ -34,7 +35,7 @@
 
 use crate::abi::PageRef;
 use crate::pages::BlockHash;
-use om_dag::{chunk_ends, path_of, Dag, PathSpan, Policy};
+use om_dag::{next_cut, path_of, Dag, PathSpan, Policy};
 use om_ir::text::{Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -43,8 +44,6 @@ use std::collections::BTreeMap;
 struct ReqPath {
     spans: Vec<Span>,
     path: Vec<PathSpan>,
-    /// The chunk plan over the original prompt (ends `orig_len`).
-    cuts: Vec<u32>,
     orig_len: u32,
     /// Leading spans already inserted into the DAG.
     inserted: usize,
@@ -96,7 +95,7 @@ impl TypedIndex {
         om_ir::text::check_tiling(spans, len).is_ok()
     }
 
-    /// Records a request's path and chunk plan. The spans tile the prompt.
+    /// Records a request's path. The spans tile the prompt.
     pub(super) fn add(
         &mut self,
         id: u64,
@@ -105,13 +104,11 @@ impl TypedIndex {
         salt: &[u8],
     ) -> Result<(), OmError> {
         let path = path_of(&spans, prompt, salt)?;
-        let cuts = chunk_ends(&spans, prompt.len(), self.chunk)?;
         self.reqs.insert(
             id,
             ReqPath {
                 spans,
                 path,
-                cuts,
                 orig_len: prompt.len() as u32,
                 inserted: 0,
             },
@@ -139,17 +136,12 @@ impl TypedIndex {
     }
 
     /// The end of the planned chunk that starts at `computed`, for a request
-    /// whose tokens are `total` long. Past the original prompt (a preempted
-    /// request recomputing what it generated) the plan is every multiple of
-    /// the chunk length.
+    /// whose tokens are `total` long: its prompt, and for a preempted request
+    /// what it had generated.
     pub(super) fn next_cut(&self, id: u64, computed: u32, total: u32) -> Option<u32> {
-        let r = self.reqs.get(&id)?;
-        let end = if computed < r.orig_len {
-            *r.cuts.iter().find(|&&c| c > computed)?
-        } else {
-            (computed / self.chunk + 1).saturating_mul(self.chunk)
-        };
-        Some(end.min(total))
+        self.reqs
+            .contains_key(&id)
+            .then(|| next_cut(computed, total, self.chunk))
     }
 
     /// The deepest reusable prefix for request `id` whose tokens are `total`
@@ -188,9 +180,7 @@ impl TypedIndex {
         let mut reusable_ids = hit.reusable_ids;
         // Packet DAG-2b (owner 2026-12-17): past the last whole span, the
         // longest start the next span shares with a stored sibling. Its
-        // blocks that end inside the shared ids are reused; the chunk plans
-        // of both prompts cut there at the same chunk edges, since neither
-        // span ends before the shared ids do.
+        // blocks that end inside the shared ids are reused.
         if whole && hit.reusable < r.spans.len() {
             let parent = hit.reusable.checked_sub(1).map(|i| r.path[i].id);
             let span = &r.spans[hit.reusable];
@@ -207,15 +197,8 @@ impl TypedIndex {
             }
         }
         let limit = reusable_ids.min(total.saturating_sub(1));
-        for &c in r.cuts.iter().rev() {
-            if c > limit || c == 0 || !c.is_multiple_of(pt) {
-                continue;
-            }
-            // Inside the partly shared span a cut must be a chunk edge: there
-            // the stored prompt's plan cuts only at chunk edges, and a span
-            // end of this prompt alone would be a chunk the stored prefill
-            // never ran.
-            if c > hit.reusable_ids && !c.is_multiple_of(self.chunk) {
+        for c in (1..=limit / self.chunk).rev().map(|k| k * self.chunk) {
+            if !c.is_multiple_of(pt) {
                 continue;
             }
             let n = (c / pt) as usize;
@@ -253,6 +236,10 @@ impl TypedIndex {
     /// request's own `page` was registered under `hash` just now. A block
     /// that ends past the original prompt ends in no span (the path ends at
     /// `orig_len`), so only blocks written by planned prefill are listed.
+    /// Nor is a block listed whose last chunk stopped short of its cut
+    /// because the prompt ended there (`computed` is where the step ended): a
+    /// longer prompt would not have written it so. That needs a chunk longer
+    /// than a page.
     /// A kept hash that is still listed is a fault: it was registered twice.
     pub(super) fn note_block(
         &mut self,
@@ -261,14 +248,15 @@ impl TypedIndex {
         hash: BlockHash,
         page: PageRef,
         kept: bool,
+        computed: u32,
     ) -> Result<(), OmError> {
         let Some(r) = self.reqs.get(&id) else {
             return Ok(());
         };
-        if !kept {
+        let end = (b + 1) * self.page_tokens;
+        if !kept || next_cut(end - 1, u32::MAX, self.chunk) > computed {
             return Ok(());
         }
-        let end = (b + 1) * self.page_tokens;
         let Some(p) = r.path.iter().find(|p| p.end >= end) else {
             return Ok(());
         };
@@ -364,7 +352,7 @@ mod tests {
                 index: id as u32 * 100 + b,
                 generation: 1,
             };
-            t.note_block(id, b, h, page, true).unwrap();
+            t.note_block(id, b, h, page, true, 12).unwrap();
             out.push(h);
         }
         out
@@ -431,9 +419,9 @@ mod tests {
             index: 999,
             generation: 1,
         };
-        t.note_block(2, 0, hs[0], other, false).unwrap();
+        t.note_block(2, 0, hs[0], other, false, 12).unwrap();
         // Listing the same hash again as kept is a fault.
-        assert!(t.note_block(2, 0, hs[0], other, true).is_err());
+        assert!(t.note_block(2, 0, hs[0], other, true, 12).is_err());
         let (d, d_spans) = prompt(1, true);
         t.add(3, d_spans, &d, b"s").unwrap();
         assert_eq!(hit(&t, 3, &d), 3);

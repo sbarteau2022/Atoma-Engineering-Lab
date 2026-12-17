@@ -64,9 +64,9 @@ pub enum PrefixIndex {
     /// Page by page from the first id, by chain hash (the source's index).
     Pages,
     /// By typed span path through `om-dag`: reuse only along spans,
-    /// only prefill-written state, and only at a cut of the request's chunk
-    /// plan (`om_dag::chunk_ends`) that is also a page edge. Prefill steps
-    /// run whole planned chunks. Needs the prefix cache on and persistence
+    /// only prefill-written state, and only at a cut of the chunk plan
+    /// (`om_dag::next_cut`) that is also a page edge. Prefill steps run whole
+    /// planned chunks. Needs the prefix cache on and persistence
     /// off (persisting the DAG is not built).
     Dag,
 }
