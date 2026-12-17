@@ -160,6 +160,7 @@ pub fn other_template(digest: [u8; 32]) -> Template {
         reasoning_close: t.reasoning_close().to_string(),
         response_open: t.response_open().to_string(),
         response_close: t.response_close().to_string(),
+        tools: t.tools().cloned(),
     })
     .unwrap()
 }

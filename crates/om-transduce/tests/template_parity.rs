@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 
 use om_ir::text::{
     ChatMessage, ChatRequest, Content, ContentPart, Role, Span, SpanId, SpanKind, Template,
+    ToolCall,
 };
 use om_ir::OmError;
 use om_transduce::{
@@ -135,6 +136,10 @@ fn word(i: &Item) -> &str {
     }
 }
 
+/// The text of `reference.py`'s `TOOL`, as the template shows it. Its
+/// `TOOL_CALL` is built in `cases`.
+const TOOL: &str = r#"{"type": "function", "function": {"name": "get_weather", "description": "Get the weather", "parameters": {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}"#;
+
 fn cases() -> Vec<Case> {
     struct Open {
         name: String,
@@ -183,7 +188,7 @@ fn cases() -> Vec<Case> {
                     None => Ok(ChatRequest {
                         messages: c.messages,
                         add_generation_prompt: c.gen,
-                        tools: c.tools,
+                        tools: vec![TOOL.to_string(); c.tools as usize],
                         enable_thinking: c.thinking,
                     }),
                 };
@@ -236,7 +241,13 @@ fn cases() -> Vec<Case> {
                         role,
                         content,
                         reasoning_content,
-                        tool_calls,
+                        tool_calls: vec![
+                            ToolCall {
+                                name: "get_weather".into(),
+                                arguments: vec![("city".into(), "Paris".into())],
+                            };
+                            tool_calls
+                        ],
                     }),
                     Err(e) => c.role_error = Some(e),
                 }
@@ -305,8 +316,8 @@ fn the_set_has_the_counts_the_criterion_states_and_the_reference_answers_each_ca
     assert_eq!(cases.len(), 142);
     assert_eq!(reference.len(), 142);
     let count = |f: fn(&Expect) -> bool| cases.iter().filter(|c| f(&c.expect)).count();
-    assert_eq!(count(|e| matches!(e, Expect::Render)), 115);
-    assert_eq!(count(|e| matches!(e, Expect::Refuse(_))), 17);
+    assert_eq!(count(|e| matches!(e, Expect::Render)), 121);
+    assert_eq!(count(|e| matches!(e, Expect::Refuse(_))), 11);
     assert_eq!(count(|e| matches!(e, Expect::Error)), 10);
     for c in &cases {
         let r = &reference[&c.name];
@@ -336,7 +347,7 @@ fn the_rendered_text_of_every_expect_render_case_equals_the_references_text_byte
         assert_eq!(&got.text, want, "text of {}", c.name);
         checked += 1;
     }
-    assert_eq!(checked, 115);
+    assert_eq!(checked, 121);
 }
 
 #[test]
@@ -352,20 +363,86 @@ fn each_turn_of_a_rendering_starts_at_an_im_start_in_the_text() {
         assert!(!got.cuts.is_empty(), "{}", c.name);
         assert_eq!(got.cuts[0].byte_offset, 0, "{}", c.name);
         for cut in &got.cuts {
+            let opens = match cut.kind {
+                SpanKind::ToolCall => "<tool_call>",
+                _ => "<|im_start|>",
+            };
             assert!(
-                text[cut.byte_offset..].starts_with("<|im_start|>"),
+                text[cut.byte_offset..].starts_with(opens),
                 "{}: cut at {}",
                 c.name,
                 cut.byte_offset
             );
         }
         let request = request_of(&c);
-        let turns = request.messages.len() + usize::from(request.add_generation_prompt);
+        let calls: usize = request.messages.iter().map(|m| m.tool_calls.len()).sum();
+        let list = !request.tools.is_empty() && request.messages[0].role != Role::System;
+        let turns = request.messages.len()
+            + usize::from(request.add_generation_prompt)
+            + calls
+            + usize::from(list);
         assert_eq!(
             got.cuts.len(),
             turns,
-            "{}: one cut per message and one for the prompt",
+            "{}: one cut per message, call and prompt, and one for a tool list of its own",
             c.name
+        );
+    }
+}
+
+#[test]
+fn calls_and_results_are_spans_of_their_own_kind() {
+    let call = ToolCall {
+        name: "f".into(),
+        arguments: vec![],
+    };
+    let mut asks = ChatMessage::text(Role::Assistant, "two");
+    asks.tool_calls = vec![call.clone(), call];
+    let mut request = ChatRequest::new(
+        vec![
+            ChatMessage::text(Role::System, "s"),
+            ChatMessage::text(Role::User, "q"),
+            asks,
+            ChatMessage::text(Role::Tool, "a"),
+            ChatMessage::text(Role::Tool, "b"),
+        ],
+        true,
+    );
+    request.tools = vec!["{}".into()];
+    let got = render_text(&template(), &request).unwrap();
+    use SpanKind::{AssistantTurn, ToolCall as Call, ToolResult, ToolSchema, UserTurn};
+    let want = [
+        (ToolSchema, "<|im_start|>system\n# Tools"),
+        (UserTurn, "<|im_start|>user\nq"),
+        (
+            AssistantTurn,
+            "<|im_start|>assistant\n<think>\n\n</think>\n\ntwo\n\n",
+        ),
+        (
+            Call,
+            "<tool_call>\n<function=f>\n</function>\n</tool_call>\n",
+        ),
+        (
+            Call,
+            "<tool_call>\n<function=f>\n</function>\n</tool_call><|im_end|>\n",
+        ),
+        (
+            ToolResult,
+            "<|im_start|>user\n<tool_response>\na\n</tool_response>\n",
+        ),
+        (
+            ToolResult,
+            "<tool_response>\nb\n</tool_response><|im_end|>\n",
+        ),
+        (AssistantTurn, "<|im_start|>assistant\n"),
+    ];
+    assert_eq!(got.cuts.len(), want.len());
+    for (cut, (kind, opens)) in got.cuts.iter().zip(want) {
+        assert_eq!(cut.kind, kind);
+        assert!(
+            got.text[cut.byte_offset..].starts_with(opens),
+            "{kind:?}: {:?}",
+            &got.text[cut.byte_offset..]
         );
     }
 }
@@ -381,44 +458,6 @@ fn every_case_refused_by_design_is_refused_with_its_exact_message() {
     let template = template();
     let reference = reference();
     let table: Vec<(&str, &str, OmError)> = vec![
-        (
-            "f01-tools-offered",
-            "tools",
-            unbuilt("tools", "a tool list", "tools=1"),
-        ),
-        (
-            "f02-tools-offered-with-a-system-message",
-            "tools",
-            unbuilt("tools", "a tool list", "tools=1"),
-        ),
-        (
-            "f03-assistant-tool-call-without-text",
-            "tool_calls",
-            unbuilt(
-                "tool_calls",
-                "tool calls on a message",
-                "message=1, tool_calls=1",
-            ),
-        ),
-        (
-            "f04-assistant-tool-call-with-text",
-            "tool_calls",
-            unbuilt(
-                "tool_calls",
-                "tool calls on a message",
-                "message=1, tool_calls=1",
-            ),
-        ),
-        (
-            "f05-tool-result-message",
-            "tool_role",
-            unbuilt("tool_role", "tool result messages", "message=1"),
-        ),
-        (
-            "f06-tool-result-message-after-an-answer",
-            "tool_role",
-            unbuilt("tool_role", "tool result messages", "message=2"),
-        ),
         (
             "f07-image-in-user-content",
             "image",
@@ -508,7 +547,7 @@ fn every_case_refused_by_design_is_refused_with_its_exact_message() {
         ),
     ];
     let cases = cases();
-    assert_eq!(table.len(), 17);
+    assert_eq!(table.len(), 11);
     for (name, feature, want) in table {
         let c = cases.iter().find(|c| c.name == name).unwrap();
         match &c.expect {
@@ -795,14 +834,19 @@ fn ids_equal_the_references_ids_for_every_expect_render_case_with_the_spans_tili
             assert_eq!(w[0].end, w[1].start, "{}: gap or overlap", c.name);
         }
         assert_eq!(got.identities.len(), got.spans.len(), "{}", c.name);
-        // Each span opens with <|im_start|> (id 248045), the cut the renderer made.
+        // Each span opens with the added token the renderer cut at: <tool_call>
+        // (id 248058) for a call, <|im_start|> (id 248045) for every other span here.
         for s in &got.spans {
-            assert_eq!(ids[s.start as usize], 248_045, "{}", c.name);
+            let opens = match s.kind {
+                SpanKind::ToolCall => 248_058,
+                _ => 248_045,
+            };
+            assert_eq!(ids[s.start as usize], opens, "{}", c.name);
         }
         checked += 1;
         id_total += ids.len();
     }
-    assert_eq!(checked, 115);
+    assert_eq!(checked, 121);
     assert!(id_total > 2000, "{id_total}");
 }
 

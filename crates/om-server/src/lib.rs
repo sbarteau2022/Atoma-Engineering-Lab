@@ -36,6 +36,7 @@ pub mod reference;
 mod reply;
 mod sse;
 pub mod text;
+mod tools;
 
 pub use engine::{
     BackendInfo, EngineHandle, EngineKind, Event, Faults, FinishReason, GenerateRequest,

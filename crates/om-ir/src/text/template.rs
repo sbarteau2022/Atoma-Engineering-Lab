@@ -62,6 +62,71 @@ impl TurnLayout {
     }
 }
 
+/// How a template writes tools: the list it offers, the calls of an assistant
+/// message, and the results. The text is copied as it is. The rules around it
+/// are the renderer's:
+///
+/// - with a tool list, the first turn is `schema_open`, then `schema_item` and
+///   the tool's text for each tool, `schema_close`, then `schema_system` and
+///   the system message's trimmed text when that is not empty, `schema_end`;
+/// - the calls of an assistant message follow its content: `call_after_text`
+///   before the first when the content is not white space, `call_between`
+///   before each later one;
+/// - a run of tool results is one turn: `result_header` before the first,
+///   `result_lead`, `result_open`, the trimmed text and `result_close` for
+///   each, `result_end` after the last.
+///
+/// `schema_open`, `call_open`, `result_header` and `result_open` each start a
+/// span, so each must start at an added token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolLayout {
+    pub schema_open: String,
+    pub schema_item: String,
+    pub schema_close: String,
+    pub schema_system: String,
+    pub schema_end: String,
+    /// Up to the call's name.
+    pub call_open: String,
+    pub call_name_end: String,
+    /// Up to an argument's name.
+    pub argument_open: String,
+    pub argument_name_end: String,
+    pub argument_close: String,
+    pub call_close: String,
+    pub call_after_text: String,
+    pub call_between: String,
+    pub result_header: String,
+    pub result_lead: String,
+    pub result_open: String,
+    pub result_close: String,
+    pub result_end: String,
+}
+
+impl ToolLayout {
+    fn named(&self) -> [(&'static str, &String); 18] {
+        [
+            ("schema_open", &self.schema_open),
+            ("schema_item", &self.schema_item),
+            ("schema_close", &self.schema_close),
+            ("schema_system", &self.schema_system),
+            ("schema_end", &self.schema_end),
+            ("call_open", &self.call_open),
+            ("call_name_end", &self.call_name_end),
+            ("argument_open", &self.argument_open),
+            ("argument_name_end", &self.argument_name_end),
+            ("argument_close", &self.argument_close),
+            ("call_close", &self.call_close),
+            ("call_after_text", &self.call_after_text),
+            ("call_between", &self.call_between),
+            ("result_header", &self.result_header),
+            ("result_lead", &self.result_lead),
+            ("result_open", &self.result_open),
+            ("result_close", &self.result_close),
+            ("result_end", &self.result_end),
+        ]
+    }
+}
+
 /// What the edge hands to [`Template::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateParts {
@@ -79,6 +144,8 @@ pub struct TemplateParts {
     pub reasoning_close: String,
     pub response_open: String,
     pub response_close: String,
+    /// `None` for a template that has no tools: the renderer refuses them.
+    pub tools: Option<ToolLayout>,
 }
 
 /// The typed form of one chat template.
@@ -155,6 +222,14 @@ impl Template {
                 return Err(refuse("a mark is empty", format!("mark={name}")));
             }
         }
+        for (name, text) in parts.tools.iter().flat_map(ToolLayout::named) {
+            if text.is_empty() {
+                return Err(refuse(
+                    "a tool layout has an empty text",
+                    format!("text={name}"),
+                ));
+            }
+        }
         Ok(Self { parts })
     }
 
@@ -197,6 +272,10 @@ impl Template {
 
     pub fn response_close(&self) -> &str {
         &self.parts.response_close
+    }
+
+    pub fn tools(&self) -> Option<&ToolLayout> {
+        self.parts.tools.as_ref()
     }
 }
 
@@ -242,6 +321,7 @@ mod tests {
             reasoning_close: "</t>".into(),
             response_open: "<r>".into(),
             response_close: "</r>".into(),
+            tools: None,
         }
     }
 
@@ -316,6 +396,43 @@ mod tests {
         assert_eq!(
             refusal(p),
             "template: the reasoning slot must come before the content slot (layout=assistant_after_query)"
+        );
+    }
+
+    #[test]
+    fn an_empty_text_of_a_tool_layout_is_refused_by_name() {
+        let x = || "x".to_string();
+        let full = ToolLayout {
+            schema_open: x(),
+            schema_item: x(),
+            schema_close: x(),
+            schema_system: x(),
+            schema_end: x(),
+            call_open: x(),
+            call_name_end: x(),
+            argument_open: x(),
+            argument_name_end: x(),
+            argument_close: x(),
+            call_close: x(),
+            call_after_text: x(),
+            call_between: x(),
+            result_header: x(),
+            result_lead: x(),
+            result_open: x(),
+            result_close: x(),
+            result_end: x(),
+        };
+        let mut p = parts();
+        p.tools = Some(full.clone());
+        assert_eq!(Template::new(p).unwrap().tools(), Some(&full));
+        let mut p = parts();
+        p.tools = Some(ToolLayout {
+            call_between: String::new(),
+            ..full
+        });
+        assert_eq!(
+            refusal(p),
+            "template: a tool layout has an empty text (text=call_between)"
         );
     }
 
