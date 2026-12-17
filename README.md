@@ -8,7 +8,7 @@ One home for the unified Atoma system: a model-agnostic agentic harness with rep
 
 ## Where things stand
 
-<!-- readme-facts: ledger=40 prereg=12 crates=19 -->
+<!-- readme-facts: ledger=40 prereg=13 crates=19 -->
 
 Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
