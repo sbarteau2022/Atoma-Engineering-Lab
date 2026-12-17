@@ -532,3 +532,51 @@ fn a_record_changed_outside_its_identity_is_refused_by_its_digest() {
         assert_eq!(om_dag::record_digest(r), r.digest);
     }
 }
+
+/// Packet DAG-2b (owner 2026-12-17): the longest shared start of a span that
+/// is no node. Only a prefill-written sibling is matched; of two siblings that
+/// share as many ids, the smaller identity is taken, so the answer does not
+/// depend on the order of inserts.
+#[test]
+fn a_shared_start_is_matched_against_prefill_written_siblings_only() {
+    let mut dag = Dag::new(64).unwrap();
+    let (spans, ids) = conversation([7, 8]);
+    let path = dag.insert_prompt(&spans, &ids, b"").unwrap();
+    // A decode-written reply after the user turn: [20, 21, 22].
+    dag.insert_reply(&path[2], SpanKind::AssistantTurn, &[20, 21, 22], b"")
+        .unwrap();
+    // A prompt whose assistant turn starts [20, 21, 30]: the reply shares two
+    // ids but was written by decode, so nothing is matched.
+    let mut asks = ids.clone();
+    asks.extend([20, 21, 30]);
+    let turn = span(SpanKind::AssistantTurn, 10, 13);
+    assert_eq!(
+        dag.shared_start(Some(path[2]), &turn, &asks, b"").unwrap(),
+        None
+    );
+    // The same reply prefilled as part of a prompt is matched: shared to 12.
+    let mut full = spans.clone();
+    full.push(turn);
+    let mut prefilled = ids.clone();
+    prefilled.extend([20, 21, 22]);
+    dag.insert_prompt(&full, &prefilled, b"").unwrap();
+    let got = dag.shared_start(Some(path[2]), &turn, &asks, b"").unwrap();
+    assert_eq!(got.map(|(_, end)| end), Some(12));
+
+    // Two documents after the system prompt, [50, 51, 60, 61] and
+    // [50, 51, 70, 71], each share two ids with [50, 51, 80, 81].
+    let mut two = Dag::new(64).unwrap();
+    let doc = |a: u32| {
+        let mut v = vec![1, 2, 3, 4];
+        v.extend([50, 51, a, a + 1]);
+        v
+    };
+    let doc_spans = vec![span(SpanKind::System, 0, 4), span(SpanKind::Document, 4, 8)];
+    let p1 = two.insert_prompt(&doc_spans, &doc(60), b"").unwrap();
+    let p2 = two.insert_prompt(&doc_spans, &doc(70), b"").unwrap();
+    let smaller = p1[1].min(p2[1]);
+    let got = two
+        .shared_start(Some(p1[0]), &doc_spans[1], &doc(80), b"")
+        .unwrap();
+    assert_eq!(got, Some((smaller, 6)));
+}
