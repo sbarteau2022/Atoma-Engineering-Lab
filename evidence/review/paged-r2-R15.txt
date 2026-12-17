@@ -1,0 +1,46 @@
+Review R15: PR-PAGED-3 arm R2 (PR 95, branch submit/paged-r2 at d6e93ac, code 4b3c04f)
+Reviewer: engine thread (orchestrator). Author: the M1 device session.
+Part 1, before the sitting (written and pushed before any R2 timing exists).
+
+What was checked
+1. Kernel kVec2p1Runs against the shipped kVec2p1: same two-pass first stage, same TK 4, same
+   blocks, same per-key arithmetic (score in float from bf16 K, online max/sum, same fast::exp).
+   Each thread still visits its keys in ascending order: cached keys [0, ctx) in the unrolled loop,
+   then the tail, new keys last. The shipped loop runs to N, this one to ctx, so which keys fall in
+   the unrolled loop differs; the per-key fold is identical in both loops, so the order of the
+   reduction is unchanged. Parity confirms it (below).
+2. Run cursor: per thread, moves forward only; in the unrolled loop ii < ctx is guaranteed by the
+   loop bound, in the tail only i < ctx moves it, so it never reads past the last run when runs
+   cover [0, ctx). Adjacent = one run: no table or run load in the inner loop, only shift, mask and
+   multiply-add. Scattered = one run a page (16 tokens): a dependent run load roughly every key,
+   the block's stated worst case.
+3. V addressing reuses the K offset plus P*Hkv*D; valid because the launch fixes V = D.
+4. validate_runs refuses by name: gap, overlap, off page boundary, partial page not last, page
+   reused, past the pool, past ctx, wrong coverage; non-two-pass selection; bad shapes. 32-bit
+   pool limit kept.
+5. Evidence: gates-only.txt at 4b3c04f: 24 of 24 cells byte-equal to B, 3 planted faults refused
+   at each of four contexts. Unit test: 12 (ctx, L, layout) cases byte-equal to paged_sdpa and to
+   MLX, including a partial last page (4100), L = 4 causal, and a reversed layout; 9 faults refused.
+   om-freeze verify/holes/prov syn/claims/wiring pass on the branch (cloud run).
+6. Bench paged_r2.mm: copy of the R1 bench (which stays unchanged so R-038 reproduces); arms A,
+   R2 (adj, scat), C, B; parity before timing; 5 warm-ups, 30 rotated rounds. Reader paged_r2.py:
+   10,000 resamples, seed 20261217, 97.5 percent; prints R2's Pass line and R2's half of the kill.
+   Runner refuses to overwrite a sitting and voids on therm_gate.
+
+Nit (author to fix before the sitting): the comment "sdpa_vector_2pass_2. One group per query
+row..." now sits above kVec2p1Runs instead of kVec2p2. Comment only.
+
+Prediction, stated before the sitting (orchestrator; from R-027 and R-038):
+- R2_adj: close to C, GPU time over C at most about 1.10 at every context, and wall over B close to
+  C's (1.01 to 1.03), so its upper bound over B at 8,192 and 32,768 is likely at or under 1.10.
+- R2_scat: one run a page leaves a dependent load about every key, so near A (about 1.8 to 1.9
+  times C on GPU at 8,192). Its lower bound over B is likely above 1.10.
+- Under the frozen rule (both layouts must pass; a lower bound above 1.10 in any of the four cells
+  is R2's half of the kill, and R1's half is already met at R-038) this prediction means the paged
+  decode read is CLOSED on the M1 even though the adjacent case is nearly free. If that happens the
+  finding to carry forward is that paging costs nothing when pages are physically adjacent: an
+  allocator that keeps each sequence's pages contiguous gets C's speed, and that is a new measured
+  reason (block text: no third scheme without one).
+- If R2_scat comes out near C as well, the reading in R-038 (dependent table load per key) is wrong.
+
+Part 2 (the sitting) is appended after the result.
