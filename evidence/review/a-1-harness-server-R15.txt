@@ -1,0 +1,56 @@
+R15 REVIEW: A-1, the agent loop on om-server with a real model (PR 86, submit/a-1-harness-server at 880886a, base main)
+Provenance: written by the certifier in this repository, 2026-12-17. Consumer: the merge of PR 86; the R15 that
+evidence/intake/tokenizer/tool-parity/CRITERION.txt and evidence/m1/harness/README.md say is owed.
+Author: the Mac (M1) session. Reviewer: certifier (cloud).
+
+ORDER OF WORK: CRITERION.txt and cases.jsonl were committed in 3dfb068, before reference.jsonl (aa7d101). OK.
+
+REPRODUCED IN THE CLOUD
+P1 The reference, independently. Tokenizer files from branch fixtures/qwen35-tokenizer; their SHA-256 equal env.txt's
+   (tokenizer.json 87a7830d..., tokenizer_config.json e98f1901..., chat_template.jinja 273d8e0e...). transformers 5.27.1,
+   tokenizers 0.23.3, jinja2 3.1.6 from PyPI in a fresh venv, Python 3.13.18 on Linux x86_64 (the Mac: 3.12.13, arm64).
+   reference.py: cases=38 problems=0, and the output is byte-identical to darwin-arm64/reference.jsonl
+   (sha256 e2297370...). The reference does not depend on the machine.
+P2 tests/tool_parity.rs with OM_TOKENIZER_DIR set: passes (38 cases).
+P3 om-harness-model: recorded_runs (5 tests) replay the three committed runs from their files alone: pass.
+
+READ
+R1 The tool layout is code keyed by the template's SHA-256 (om-discover template.rs), refused by name for any other
+   digest. Checked against the template's own output by P1/P2. OK, not a guess.
+R2 JSON at the edge: member order kept, duplicate names refused, numbers whose Python and Rust texts could differ
+   refused (outside [1e-4, 1e16), -0, beyond 64 bits). Arguments as Python's str. OK.
+R3 Reading calls: one form only, nothing repaired, whole reply returned as text with om.tool_calls.refused when the form
+   is broken; only when tools were offered and the reply ended by stop. OK.
+R4 Harness: a finish beside another call refuses the whole turn (rule on main before this PR); with no executor the
+   call is refused and no pass is minted (G-HAR-1). The model's false "made a file" claims are recorded as FinishClaim,
+   not as a pass: the loop keeps claim and fact apart, as it must.
+R5 Sandbox for the recorded shell (confine.sb): writes only under the run folder, no reads under /Users, network only to
+   the server's port.
+
+CERTIFIER MUTANTS (cloud; om-server, om-transduce, om-discover tests incl. tool_parity)
+C1 decimal written with Display, not Debug (1.0 -> "1")           caught (tools unit test)
+C2 a blank line before the first call always                      caught (tool_parity)
+C3 two newlines between calls in the layout                       caught (tool_parity)
+C4 two tools of one name let through                              caught (tools unit test)
+C5 an integer parameter takes a decimal                           SURVIVED -> test added, caught
+C6 a tool result as the first message let through                 caught (tool_parity)
+C7 a function name of two lines read                              SURVIVED -> test added, caught
+C8 the same for a parameter name                                  SURVIVED -> test added, caught
+C9 an object parameter takes any JSON                             SURVIVED -> "obj" added to the test tool, caught
+The Mac's seven planted faults (evidence/m1/harness/planted-faults.txt) are all caught and do not overlap these.
+
+FINDING (fixed by the certifier on this branch)
+F1 The reading of a call's values by declared type, and the one-line rule for names, had no test (C5, C7-C9). Added to
+   tools::tests: a decimal for an integer, "1" for a boolean, "{}" for an array and "[1]" for an object each stay text;
+   a function or parameter name of two lines is refused with the place.
+
+NOTES (no change needed now)
+N1 With tools, the system message's text sits inside the ToolSchema span, because spans are cut only at added tokens
+   (a cut elsewhere could split a token the reference makes across it). For the typed DAG this means a system prompt
+   offered with tools is typed ToolSchema, not System. Record it where §3.5.2 lists span kinds when DAG-4 uses kinds.
+N2 confine.sb allows reads outside /Users, /Volumes included (the owner's offload drive). Writes are denied there. Before
+   A-3 records many runs, also deny file-read-data under /Volumes.
+N3 Streaming with tools is refused by name; the single-file export is E-3; G-HAR-5 waits for A-6. As the README says.
+
+GATES at the merge head: fmt --check, workspace clippy -D warnings, workspace tests, 7 om-freeze gates; CI on the head.
+VERDICT: CERTIFIED with F1 fixed. Merge to main.

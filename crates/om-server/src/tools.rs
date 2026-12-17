@@ -400,7 +400,7 @@ mod tests {
 
     fn shell() -> Vec<Offered> {
         offered(&[json(
-            r#"{"type":"function","function":{"name":"shell","parameters":{"type":"object","properties":{"script":{"type":"string"},"n":{"type":"integer"},"deep":{"type":"boolean"},"list":{"type":"array"}}}}}"#,
+            r#"{"type":"function","function":{"name":"shell","parameters":{"type":"object","properties":{"script":{"type":"string"},"n":{"type":"integer"},"deep":{"type":"boolean"},"list":{"type":"array"},"obj":{"type":"object"}}}}}"#,
         )])
         .unwrap()
         .1
@@ -463,6 +463,12 @@ mod tests {
             one("<tool_call>\n<function=shell>\n</function>\n</tool_call>"),
             "{}"
         );
+        // A decimal is not an integer, and a list is not an object: each stays
+        // text (certifier, 2026-12-17).
+        assert_eq!(
+            one("<tool_call>\n<function=shell>\n<parameter=n>\n2.5\n</parameter>\n<parameter=deep>\n1\n</parameter>\n<parameter=list>\n{}\n</parameter>\n<parameter=obj>\n[1]\n</parameter>\n</function>\n</tool_call>"),
+            r#"{"n":"2.5","deep":"1","list":"{}","obj":"[1]"}"#
+        );
     }
 
     #[test]
@@ -510,6 +516,14 @@ mod tests {
         bad(
             "<tool_call>\n<function=>\n</function>\n</tool_call>",
             "name",
+        );
+        bad(
+            "<tool_call>\n<function=a\nb>\n</function>\n</tool_call>",
+            "not one line (call=0)",
+        );
+        bad(
+            "<tool_call>\n<function=shell>\n<parameter=a\nb>\nx\n</parameter>\n</function>\n</tool_call>",
+            "a parameter's name is not one line (call=0)",
         );
     }
 
