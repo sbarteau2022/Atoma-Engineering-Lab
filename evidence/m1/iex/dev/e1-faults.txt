@@ -1,0 +1,30 @@
+       ok the largest sum, sign +1 (54620160)
+       ok an odd sum above 2^24, sign +1 (54376447)
+       ok one row at a time, sign +1
+       ok the largest sum, sign -1 (-54620160)
+       ok an odd sum above 2^24, sign -1 (-54376193)
+       ok one row at a time, sign -1
+       ok halves go to even
+       ok a row of zeros gives s = 0 and q = 0
+       ok an input that is not float32 is refused
+       test_iex_linear: ok
+ok the limit test passes on the layer as it is
+       E1 X16: 187 calls over 187 matrices, 8427328 outputs, 0 call(s) differ; largest |sum| 1826368; 8 s
+       outputs after the rescale, against numpy float32: 1 call(s) differ (not part of E1)
+ok E1 holds on the layer as it is
+caught one digit of one recorded digest changed
+       FAIL model.language_model.layers.0.linear_attn.in_proj_z.weight dev-13 (13 rows): the GPU's sums are not the int64 sums
+       E1 X16: 187 calls over 187 matrices, 8427328 outputs, 1 call(s) differ; largest |sum| 1826368; 7 s
+caught the sum accumulated in float16
+       FAIL model.language_model.layers.0.linear_attn.in_proj_z.weight dev-13 (13 rows): the GPU's sums are not the int64 sums
+       FAIL model.language_model.layers.0.linear_attn.in_proj_qkv.weight dev-13 (13 rows): the GPU's sums are not the int64 sums
+       FAIL model.language_model.layers.0.linear_attn.in_proj_a.weight dev-13 (13 rows): the GPU's sums are not the int64 sums
+       E1 X16: 187 calls over 187 matrices, 8427328 outputs, 187 call(s) differ; largest |sum| 1826368; 7 s
+caught one INT8 weight changed on the GPU side only
+       FAIL model.language_model.layers.0.linear_attn.in_proj_a.weight dev-13 (13 rows): the GPU's sums are not the int64 sums
+       E1 X16: 187 calls over 187 matrices, 8427328 outputs, 1 call(s) differ; largest |sum| 1826368; 7 s
+caught chunks of 4,096, whose sums pass 2^24
+       FAIL the largest sum, sign +1 (54620160)
+       FAIL an odd sum above 2^24, sign +1 (54376447)
+       FAIL one row at a time, sign +1
+iex_e1_faults.sh: every fault caught

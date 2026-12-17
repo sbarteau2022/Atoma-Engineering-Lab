@@ -1,4 +1,5 @@
 /target
+/scripts/quant/iex_pack/target
 /sandbox/*/harness/target
 /sandbox/*/parity/target
 /sandbox/*/reference/target
