@@ -13,6 +13,7 @@
 mod common;
 
 mod http_client;
+mod index_command;
 mod loop_e2e;
 mod real_endpoint;
 mod recorded_runs;

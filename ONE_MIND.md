@@ -381,7 +381,7 @@ Atoma-Engineering-Lab/
     om-torus             D-2 state: toroidal kernel, 2:1 clock, stored amplitude and restoration, leak (§3.7, batch D-A)
     om-predict           (planned) prediction operator
     om-harness           agent loop, tools, MCP client, lanes, missions, replay, self-improvement
-    om-telemetry         (planned) receipts, traces, audit export
+    om-telemetry         SQLite projection of run folders' receipt chains: versioned schema, `index`, `verify`, typed cross-run queries, `om-loop index` (OBS-1); the environment recorder (P0-09) and the audit export (E-3) are still planned in it
     om-server            process edge
     om-harness-mcp       MCP edge of the harness: JSON-RPC 2.0 over stdio to a program pinned by file hash, strict hand-written JSON
     om-harness-model     model edge of the harness: HTTP/1.1 client for an OpenAI-compatible endpoint behind `ModelPort`, strict hand-written JSON
@@ -3954,6 +3954,7 @@ Owner's standing order (2026-12-17): every implementation pushed to main is chec
 | om-harness-mcp::engineering | module | The `engineering_verify` tool behind the MCP edge; tests only | The same |
 | om-harness-mcp::rpc | module | JSON-RPC 2.0 messages of the MCP stdio transport; called only by `om-harness-mcp::stdio` | An MCP tool in `om-loop`'s plan |
 | om-harness::engineering | module | The engineering-manifest checker (PH-2); called only by `om-harness-mcp::engineering` | The same |
+| om-telemetry::query | module | Typed questions across runs over the telemetry file (decisions by kind and choice, runs with a decision, calls per run and way they ended); tests only. `om-loop index` uses the crate's `index`, `verify` and schema | A command or view that asks them: `om-loop` has no query subcommand, and OBS-1's packet did not ask for one |
 | om-frontier::frontier | module | The frontier loop: four stages under owner approval, pinned preregistration, baseline, brigade cycles (PH-3); tests only. `om-loop` calls the crate's `entry_reason` alone | The frontier loop under `om-loop`; its seats need a model (H-HARNESS-01) |
 | om-frontier::gates | module | The loop's gates, run fail-closed and compared with the baseline; called only inside the loop | The same |
 | om-frontier::log | module | The loop's chained log on disk and its blob store; called only inside the loop | The same |
@@ -4028,6 +4029,7 @@ Taken 2026-12-17 at main `3b735b7` by three scoped read-only subagents (engine a
 | Implementation | Where | Wired | Benched | Uses now | Next push |
 |---|---|---|---|---|---|
 | Agent loop and replay | `om-harness::agent`, `om-loop` | yes (`om-loop` entry) | none; A-1 run (`evidence/m1/harness`), unledgered, R15 owed | `finish` plus one unconfined shell; `run_loop_verified` and the context archive unused | A-2/A-3 task set, confinement, a ledger row |
+| Telemetry projection and decision log (OBS-1) | `om-telemetry`, `om-loop index` | yes for `index`, `verify` and the schema (`om-loop` entry); the typed queries are tests only (§8.7) | none (a rate printed by a test is not a ledger row; see the §11 line of 2026-12-18 for the figure; cloud VM, not the M1) | A SQLite file (rusqlite 0.44.0, bundled) rebuilt from run folders and checked against them; one transaction per run; reads the loop log and `plan.bin` only; no live sink, no latency, no trace file | OBS-2 (clock points), the live sink, M1-H timing, OBS-3 (export) |
 | Campaign judges, engineering checker | `om-harness::agent::judges`, `om-harness::engineering` | no | none | | In `om-loop`'s plan (A-2) |
 | MCP edge | `om-harness-mcp::{stdio, rpc, engineering}` | no (§8.7); `json` is wired | none | Conformance against our own test server only | An MCP tool in `om-loop`'s plan |
 | Packet-plan engine | `om-harness` `Engine::run`, top-level `receipt`, `judge`, `replay` | partly (through `EnginePort`) | none | G-HAR-1/2 stated on it | Route packet plans through `om-loop`, or retire with a §11 line |
