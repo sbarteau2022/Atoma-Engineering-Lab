@@ -1,0 +1,239 @@
+LENGTH-HISTORY: the first test of "learns from its history" at a scheduler point
+R22 card. Audit thread, 2026-12-18. Branch submit/acting-finish-cost (PR 118).
+Owner, 2026-12-18 16:24Z: "start 3 with r22 policy as design engineering".
+Gate served: ONE_MIND 5.1 G-SHIP part 2 (a with-history arm against the same
+build with history withheld, one workload, equal replies).
+
+PARTS 1 TO 4 WERE COMMITTED BEFORE ANY RUN OF THE HISTORY ARM. Results are
+appended below them as they fall; nothing above the results line is edited
+after the first run except by a dated amendment that says what and why.
+
+
+1. RESEARCH (read first; abstracts and search excerpts, marked; none reproduced)
+
+ N-1 Past-Future scheduler (ASPLOS 2025, in LightLLM) [excerpt]. Admits a
+     request when the memory the running batch is PREDICTED to peak at still
+     fits, the prediction taken from the distribution of output lengths of
+     recently finished requests, conditioned on what each running request has
+     already produced. Bearing: this is the form used here. Admission is where
+     PR 118 already acts, and its price already has a term for future memory.
+ N-2 "Scheduling LLM Inference with Uncertainty-Aware Output Length
+     Predictions" (arXiv 2604.00499) [abstract]: output length is heavy
+     tailed; a point estimate at the mean understates the risk of a long
+     reply; they inflate the expectation by the tail. "Robust Length
+     Prediction" (arXiv 2604.07931) [abstract]: same finding, a median or a
+     distribution is the robust target. Bearing: do not use the mean. Use an
+     upper quantile.
+ N-3 SageSched (arXiv 2603.07917) [abstract]: predicts the length
+     distribution from the prompt AND past results, and prices a request by
+     compute and memory together. Bearing: the prompt-conditioned half needs a
+     model and is not built here; the past-results half is.
+ N-4 Learning to rank (arXiv 2408.15792), SSJF (arXiv 2404.08509) [abstracts]:
+     reorder the queue by predicted length. Bearing: reordering changes who
+     waits; it is a different decision point (not open here) and a different
+     outcome (latency). Not this test.
+ N-5 The negative result in the pool card (arXiv 2608.23658): a static setting
+     beat a built controller. Bearing: the withheld arm and Off are both in
+     the table, and the history arm must beat both to count.
+
+ Not found in this search: any of this judged on equal replies with a replay
+ requirement. Published results compare latency or throughput.
+
+
+2. STEP BACK: THE CODE THIS LANDS IN (branch head, read from source)
+
+ C-1 crates/om-drive/src/policy.rs, RegulatedPolicy::admission: asked only
+     while something is running. admit = tokens + pressure, hold = tokens,
+     where pressure = page_tokens x the pages by which the running requests
+     and this one exceed the pool. Each request is counted at
+     prompt + max_new_tokens (Knowledge::final_len), "a bound, not a
+     prediction". Take, evict and preempt tie or are not asked.
+ C-2 So the acting policy today holds a request whenever the BOUNDS do not
+     fit. If replies end early the bounds overstate the memory and the hold
+     buys nothing: more steps for the same replies. On the old workload this
+     could not show, because no request there has a stop token and every reply
+     runs to its cap (acting-finish-cost.txt 4.3).
+ C-3 What the driver already sees and throws away: Knowledge::ended drops
+     everything about a request when it finishes. The completion carries the
+     generated tokens and the reason (Length or Stop). That is the history.
+ C-4 Lossless: admission's two options are in the lossless set on the
+     reference executor; a wrong prediction costs a preemption and recompute,
+     never a token. Replies must be equal in every arm (H-1).
+ C-5 Replay: what the policy knows is built only from inputs the pipeline
+     applied and engine reports. The history is built from the same events in
+     the same order, so a replay rebuilds it. This is checked, not assumed
+     (H-5).
+ C-6 Conflict to avoid: the withheld arm must be the PR 118 policy exactly,
+     same name, version and rules text, so its numbers stay comparable and its
+     logs still replay. The history arm reports a different policy name.
+ C-7 Missed application, recorded and not built: the same history could price
+     the preempt victim (remaining tokens to finish) and the pool's release
+     decision (pool-flux-packet.txt P-3). Admission first; one point at a time.
+
+
+3. DESIGN
+
+ A setting on the driver, length_history: Withheld (default everywhere) or
+ InRun.
+
+ InRun keeps, for the last W = 64 requests that finished with reason Stop or
+ Length, the number of tokens each generated. A request that ran to its cap
+ (Length) is recorded as "at least its cap": it is counted as longer than any
+ number, because its true length is unknown above the cap.
+
+ Predicted final length of a request with prompt p, cap m and g tokens
+ generated so far:
+   take the recorded lengths greater than g (requests that got at least as
+   far as this one has; N-1);
+   if fewer than N = 4 of them, or history is withheld: p + m (the bound);
+   otherwise L = the upper three-quarter point of them (sorted ascending,
+   index ceil(3k/4) - 1 of k; N-2), and the prediction is p + min(m, L).
+ The prediction is never above the bound and never below what the request
+ already holds plus one.
+
+ Pressure is computed as before with the prediction in place of the bound.
+ Nothing else in the policy changes. No floats; integer arithmetic only.
+
+ W, N and the three-quarter point are set here, before any run. They are not
+ tuned. Their effect is reported on the development seeds only (section 5).
+
+
+4. PREREGISTRATION
+
+ Workload generator, fixed before any run: 24 requests per seed; prompt length
+ 4 + (x mod 37), cap 16 + (y mod 17), x and y from one 64-bit LCG stream of the
+ seed (constants in the test source); every sixth request shares a 16-token
+ prefix; every fifth is sampled with a seed. Stop tokens for every request:
+ the token ids t with t mod 13 = 5 (20 of the 260). The stop rule is fixed on
+ the development seeds (1, 2) only if it is degenerate there (no request stops
+ early, or every request stops at its first token); any such change is an
+ amendment made before the hold-out seeds are run.
+
+ Arms, same build: Off; Acting with history Withheld (PR 118's policy);
+ Acting with history InRun.
+
+ Hold-out: seeds 3 to 8; pools of 28 and 40 pages; one arrival every 1 and
+ every 3 steps (3 at the start); dense and recurrent fixtures. 48 cases.
+ Counts are exact (reference executor, no timing), so there is no interval:
+ the lines below are judged on the totals over the 48 cases, and the number
+ of cases that go the other way is reported with them.
+
+ H-1 (lossless) Replies are identical in all three arms, every case.
+     KILL: any difference.
+ H-2 (the history is used, and it helps) InRun takes fewer engine steps in
+     total than Withheld, and its total engine tokens are at most 1.02 x
+     Withheld's. KILL: steps not lower, or tokens above 1.02 x.
+ H-3 (it is not worse than doing nothing) InRun's total engine tokens are at
+     most Off's. KILL: above Off's. Steps against Off are reported, not
+     judged: holding costs steps by design.
+ H-4 (no early stops, no effect) On the old 14-request workload, where every
+     reply runs to its cap, InRun equals Withheld exactly: steps, tokens and
+     the step each request ended on. KILL: any difference.
+ H-5 (replay) A recorded InRun run replays: the driver's own replay of its
+     logs reproduces every regulator receipt. KILL: a mismatch.
+ H-6 (roomy pool) With 400 pages InRun equals Off exactly, as Withheld does.
+     KILL: any difference.
+
+ What a pass would and would not mean. A pass of H-1, H-2, H-3 and H-5 is one
+ measured case of a decision that uses the run's own history doing better
+ than the same decision without it, on work counts, on the CPU reference
+ executor with a toy model. It is not a time, not the M1, not a real model's
+ length distribution, and not history carried from one run to the next.
+ If H-2 is killed, that is the result, and it is written as one.
+
+================================ RESULTS LINE ================================
+
+5. RESULTS (2026-12-18, cloud, CPU reference executor; exact counts, no times)
+
+ Code: commit of this file's results. Tests: crates/om-drive/tests/
+ acting_cost.rs (length_history_*), crates/om-drive/src/policy.rs unit tests.
+ Run: cargo +1.100.1 test -p om-drive --test acting_cost -- --nocapture
+
+ 5.1 What was built, as designed in part 3 (no parameter changed)
+  DriveConfig.length_history: Withheld (every existing caller) or InRun.
+  Withheld is PR 118's policy byte for byte (rules text compared with the
+  text at 17e1ea9: equal, 1627 bytes). InRun reports its own policy,
+  "fcfs-lazy-lru+regulated+length-history" version 1, whose rules are the
+  acting rules plus one clause, so its digest differs and a record says which
+  arm made it. InRun outside Acting is refused at open by name.
+  verify_run reads the arm from the record's scheduler policy digest; no
+  record format changed.
+
+ 5.2 Clarifications of part 4 made while writing the generator, before any
+  run of it (none changes a kill line):
+  - "every sixth request shares a 16-token prefix": the request's first
+    min(16, length) tokens are the shared prefix's, so the stated prompt
+    length holds for every request.
+  - LCG: Knuth's MMIX constants, high 31 bits, x then y per request.
+  - Part 4's sentence "The stop rule is fixed on the development seeds only
+    if it is degenerate there" means: it may be CHANGED there only if
+    degenerate. It was not degenerate (9 to 19 of 24 requests stop early on
+    seeds 1 and 2) and was not changed. No amendment was made.
+
+ 5.3 Development seeds 1 and 2 (16 cases), totals:
+    off       steps 2714  engine tokens 15661  preemptions 115
+    withheld  steps 3109  engine tokens 14658  preemptions  18
+    in-run    steps 3085  engine tokens 14728  preemptions  22
+  In-run against withheld: 4 cases more steps, 4 more tokens, 8 identical.
+  W, N and the three-quarter point were left as set.
+
+ 5.4 Hold-out seeds 3 to 8 (48 cases), totals:
+    off       steps 7662  engine tokens 44168  preemptions 220  end-step sum  95000
+    withheld  steps 8667  engine tokens 41916  preemptions  52  end-step sum 105238
+    in-run    steps 8497  engine tokens 41874  preemptions  54  end-step sum 103393
+
+  H-1 HOLDS. Replies identical in all three arms in all 48 cases (and in the
+      16 development cases).
+  H-2 HOLDS. In-run 8497 steps against withheld 8667 (170 fewer, 2.0 %);
+      engine tokens 41874 against 41916 (below, so inside 1.02 x).
+      Cases the other way: 0 with more steps, 2 with more tokens (4 tokens
+      each). 34 of 48 identical to withheld in both counts.
+  H-3 HOLDS. In-run 41874 engine tokens against Off's 44168 (5.2 % fewer).
+      Reported, not judged: in-run takes 835 more steps than Off (10.9 %),
+      and its requests end later (end-step sum 103393 against 95000).
+  H-4 HOLDS. On the 14-request workload (4 tight cases, both fixtures), where
+      every reply runs to its cap, in-run equals withheld: steps, tokens and
+      every end step.
+  H-5 HOLDS. Every in-run run above (64 on the grid, 16 roomy, 8 of H-4) was
+      replayed from its record by verify_run: every plan rerun, none failed,
+      every regulator receipt reproduced.
+  H-6 HOLDS. 400 pages, seeds 1 to 8, both fixtures: in-run and withheld
+      equal Off exactly.
+
+ 5.5 What the numbers do and do not show (read before quoting H-2)
+  - The effect is small and narrow. All 24 dense-fixture cases are identical
+    to withheld: there 9 to 14 of 24 replies run to their cap, a capped
+    reply is kept as longer than any count, so the three-quarter point is a
+    capped one and the prediction is the bound. The 170 steps come from the
+    recurrent fixture on 4 of its 6 seeds, where 15 to 21 of 24 stop early.
+    The rule gains only where fewer than a quarter of recent replies hit
+    their cap. That threshold is the design's, set before the run, and was
+    not tuned.
+  - Arrival every 1 step and every 3 steps gave the same withheld and in-run
+    counts in 23 of the 24 hold-out pairs (one pair differs by one step; the
+    queue is never empty either way), so the grid is close to 24 independent
+    cases, not 48.
+  - Both acting arms still finish requests later than Off. History recovered
+    1845 of the 10238 end-steps that withheld loses to Off (18 %), no more.
+    The acting regulator saves engine tokens (5 %) and preemptions (220 to
+    54) and pays for it in steps; this packet does not change that picture.
+  - This is one measured case of a decision that reads the run's own history
+    doing better than the same decision with the history withheld. It is the
+    first evidence of the "learns from its history" half of the ship gate,
+    and it is weak evidence: work counts, toy model, reference executor, a
+    synthetic stop rule, history that dies with the run. It is not a time,
+    not the M1, and not a real model's length distribution.
+
+ 5.6 Owed
+  - Independent R15 of this change (author does not certify).
+  - The same three arms on the M1 under --engine mlx are NOT possible today:
+    scheduler points are refused in Acting on the MLX executor
+    (acting_lossless). That is the gate to lift first, with evidence.
+  - A real length distribution: replay the arms on recorded request lengths
+    from a real model (R-033-style runs give them).
+  - History carried across runs (a persisted table with its own digest in
+    the manifest), and per-class history (by prompt family), each with its
+    own withheld arm. Not built.
+  - The dense-fixture null says the next rule to test is one that uses the
+    cap-censored lengths properly (a survival estimate rather than treating
+    capped as infinite). To be preregistered before it is tried.

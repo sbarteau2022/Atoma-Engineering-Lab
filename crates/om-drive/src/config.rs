@@ -94,6 +94,24 @@ pub struct DriveConfig {
     /// (`InputEvent::RequestStepAhead`), and records steps from the
     /// engine's step captures.
     pub pipeline_depth: u32,
+    /// Packet LENGTH-HISTORY (`evidence/review/length-history.txt`). Whether
+    /// the acting regulator prices an admission from the reply lengths this
+    /// run has measured. `Withheld` is the policy of every run before the
+    /// packet, byte for byte. `InRun` is another policy, with a name and
+    /// digest of its own, and is refused outside `Acting`.
+    pub length_history: LengthHistory,
+}
+
+/// Whether the acting regulator may read the reply lengths the run has
+/// measured (packet LENGTH-HISTORY).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthHistory {
+    /// Nothing measured is read: a request is counted at its bound, prompt
+    /// plus `max_new_tokens`.
+    Withheld,
+    /// The lengths of the run's last finished requests are read
+    /// ([`crate::policy::HISTORY_WINDOW`]).
+    InRun,
 }
 
 /// A regulator policy of `max_running` entries: policy version 1, base draft
