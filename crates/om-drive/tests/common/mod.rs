@@ -323,6 +323,8 @@ impl Fixture {
                 model: inputs.model.clone(),
                 kv_dtype: Dtype::F32,
                 executor: om_drive::Executor::Reference,
+                kernels: None,
+                draft: None,
             },
             recurrent,
             _dir: dir,
@@ -383,11 +385,28 @@ pub fn drive_config(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
         sched: sched_config(f, s),
         regulator: regulator_policy(mode, s.max_running, unit_weights().unwrap()).unwrap(),
         ms_per_tick: 10,
+        // Packet ASYNC-1: the driver's default, two steps in flight.
+        pipeline_depth: 2,
     }
 }
 
 pub fn open(f: &Fixture, s: Shape, mode: Mode) -> Driver {
     Driver::open(drive_config(f, s, mode), &f.spec, f.identity.clone()).unwrap()
+}
+
+/// As [`drive_config`] at pipeline depth 1 (packet ASYNC-1): for a test that
+/// reads or writes engine pages between steps, which a step in flight holds
+/// pinned at depth 2, or that tests the depth-1 live page reads.
+pub fn drive_config_serial(f: &Fixture, s: Shape, mode: Mode) -> DriveConfig {
+    DriveConfig {
+        pipeline_depth: 1,
+        ..drive_config(f, s, mode)
+    }
+}
+
+/// As [`open`] at pipeline depth 1 (see [`drive_config_serial`]).
+pub fn open_serial(f: &Fixture, s: Shape, mode: Mode) -> Driver {
+    Driver::open(drive_config_serial(f, s, mode), &f.spec, f.identity.clone()).unwrap()
 }
 
 /// Deterministic prompt tokens: inputs to the engine, not results.

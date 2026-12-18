@@ -1,0 +1,421 @@
+R15 review: B2-NET (PR 108, submit/b2-net), kernel network K-R1, K-R3, K-R6, K-R7, K-R8, K-LIN-6
+Reviewer: independent R15 subagent (did not write the code), 2026-12-18. Author: B2-NET subagent.
+Packet: ONE_MIND §8.4.16 B2-NET. Gate: G-B1 (§8.4.15). Head reviewed:
+dd887a60afd4d2199cd49f1ea48ae3a9756b86b992116541120b398621e81fb0 (main merged through 910daab).
+
+Verdict: NOT CERTIFIED. Three blockers (B1 to B3). The plumbing (receipt v2, binding,
+writer, replay, K-R6 refusal at attach, coverage) is sound and green; what blocks is that
+some receipts and certificates it writes name things that did not run, and that the tests
+cannot see a wrong band.
+
+What I ran (Linux x86_64, own worktree and target dir, --offline)
+- cargo test -p om-ir -p om-core -p om-intel -p om-drive -p om-server -p om-discover:
+  679 passed, 0 failed (the author's 578 + 101).
+- Dependents: om-dag om-engine-sys om-fixed om-freeze om-frontier om-harness-mcp
+  om-harness-model om-harness om-regulator om-sched om-torus om-transduce: 1140 passed,
+  0 failed; om-bench: 75 passed, 0 failed.
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0. cargo fmt --all --check: 0.
+- om-freeze verify: 13 entries ok. check holes, boundary, doc, prov syn, claims, wiring: ok.
+- native/rt/tests/run_tests.sh: every suite PASS, 0 failures (MLX suites not run, no
+  OM_MLX_ROOT). It must be run with bash: under sh it stops at `set -o pipefail` (not this
+  PR's file).
+- scripts/docs/gen_index.py --check: 0. scripts/docs/check_readme.py: README OK.
+- On main 910daab, in a scratch worktree with a probe test (not committed), the B2-NET
+  workload unbound, three separate processes (item 1 below).
+- The author's fault script was not re-run (asked for my own mutants; disk was short).
+
+BLOCKERS
+
+B1 rt-qmv-rows is certified by ledger rows that never ran it.
+   The entry's `certified` is SERVED_JOINT = R-030, R-033, R-034, and its EqualTo evidence
+   and the shared row-invariance text JOINT_EQUALS_SOLO cite "R-030 gate 7" and R-033 as a
+   joint step bit-identical to solo "through every kernel of the step". rt_qmv_rows.h and
+   the joint pass (build_rows, is_row, run_rows) arrived with S-7c at a122e20. Checked by
+   `git cat-file -e <commit>:native/rt/rt_qmv_rows.h` and a grep for is_row/build_rows:
+   absent at eadef0c (R-030), 58f02cb and d1c347e (R-033), 2a45776 (R-034); first present
+   at d2c3cec (R-036). ONE_MIND's own R-035/PR-BATCH-1 text says the engine of that time
+   "computed each sequence as its own pass". R-030's gate 7 (PR-MLX-2 gate 7, "two
+   sequences in one plan") therefore ran two single-sequence passes. The certified card
+   K-LIN-3 §9 names the entry's receipt as R-036 and its evidence as R-036 property 1 and
+   rows.rs (s7c-R15). The same applies to the K-R2 row-invariance claim of every MLX
+   entry in decode bands of 2 or more rows (rms_norm, rope, swiglu, argmax, embed over
+   [N,1,H]): its evidence is s7c-R15 rows.rs and R-036, not R-030/R-033.
+   `the_shipped_registry_is_well_formed_...` pins the certifying rows to
+   {R-030, R-033, R-034}, so it locks the error in. Fix: certify rt-qmv-rows by R-036 as
+   the card says, and cite rows.rs/R-036 for joint-pass invariance; keep R-030/R-033/R-034
+   only where the code they ran is the code registered.
+
+B2 mlx-qmm is named for Head (and for short prefill pieces) where the executor runs other
+   kernels: a wrong variant and a wrong form in served receipts.
+   - Head: in every prefill pass of 2 or more rows the executor computes the head on the
+     last row only (rt_mlx_model_executor.cpp: `last = mx::slice(...{L-1}..{L})`, then
+     `linear(last, lm_head or embed_tokens)`, lines 1378 and 1384), i.e.
+     mx::quantized_matmul with M = 1, which on generation 13 is qmv_fast, form (a)
+     (evidence/intake/qmv-rows/AUDIT.txt lines 52-55; card K-LIN-2 §2 "the head on the
+     last row of every single-sequence step, prefill pieces included"; K-LIN-5 §2). The
+     registry's mlx-qmm entry lists Operation::Head for prefill rows 2.., so the binding
+     names mlx-qmm [per_weight] for Head in every served multi-row prefill step (the
+     64-token pieces of R-034). Card K-LIN-4 §9 registers qmm for `Linear` only.
+   - Linear below the vector limit: AUDIT lines 52-56 say M = 1 and M = 2 stay on qmv_fast
+     (factored), M = 3 up to the batch limit (14 for these shapes) go to qmv_mma (per
+     weight) only for matrices passing its gate (N*K >= 2^21 etc.), the 1024 x 1024 ones
+     stay on qmv_fast; qmm/qmm_splitk start at the limit. Card K-LIN-4 §9: qmm "rows from
+     each shape's vector limit (6, 10 or 14 on generation 13) up". The entry serves rows
+     2.. as one variant of one form. The last piece of most prompts is 1 to 63 rows. The
+     PR lists only "a two-row prefill ... not read for exactly 2 rows".
+   - Why the checks did not catch it: `executor_runs` in om-server/src/mlx.rs and the
+     "independent" `executor_runs` in om-intel/tests/kernel_network.rs both encode
+     `Linear | Head` in prefill rows >= 2 as MlxQmm, the same misreading, so `agree()` and
+     the 936-band probe agree with the registry and not with the executor.
+   Fix: Head in prefill bands is mlx-qmv (an entry, or mlx-qmv's Head rows widened);
+   mlx-qmm from the vector limit up. Pieces of 2 to 13 rows need a ruling: per-matrix
+   dispatch inside one band cannot be one variant of one form. Either register the MLX
+   small-piece dispatch as a named set and record the form per matrix, or make the gap a
+   named hole that the receipt states. Naming mlx-qmm there silently is not acceptable
+   under K-R3 with the form part of the variant's identity (the coordinator's K-LIN-6 item).
+
+B3 The tests cannot see a wrong band, so a wrong receipt passes the whole cloud suite.
+   tests/kernels.rs binds the reference executor's two operations, whose variants are the
+   same in every band, and checks `list == binding.get(band)`: self-consistency, never
+   that `band` is the band of the pass. My mutants X3 (joint band at the context before
+   the step) and X5 (a sequence alone recorded at the context before the step) both
+   survive every om-drive test. Under the served MLX binding X5 records a one-token
+   prefill chunk that holds one token in the band of context 1, which names mlx-sdpa,
+   while the executor ran the paged read (paged_step: ctx > 0 && L == 1); verify_run would
+   reproduce that wrong receipt. Owed with the fix: assert each step's band equals
+   Band::of(phase, rows, position_start + rows) when alone, and test the joint rule at a
+   context octave edge (a row at context 7 -> after 8) in the record.rs unit test, with a
+   binding whose variants differ by band (the served binding from `served_kernels` on the
+   m1 test machine is constructible without MLX).
+
+FINDINGS
+
+F1 (item 1, receipt v2) Correct as read and as run. A bound run: record_step fills each
+   step's kernels from its band, refuses an unbound band and a step with no band; the
+   step is version 2; check() refuses kernels without a band, empty, too long, not
+   ascending, each with index and ids; the decoder refuses a v2 step stating "no kernel
+   registry" and a log mixing versions (frame=, step_version=). verify_run replays a run
+   whose steps name kernels with the spec's binding and refuses a spec that binds none
+   (file=core.log). Unbound run stays v1: the author's head claim reproduced on main
+   910daab, three separate processes each:
+     dense:     155 entries, fold 17a2cfdde14f92bf1f8e62db0e985551edf8f930ea6e41aa012135a706c76c12
+                heads 298188c2..., 9f733eea..., 84bf71f2... (all different)
+     recurrent: 195 entries, fold 679b7398f75ebd9a1674ddf5914c64ed4c9092f9791861b02631311612b4ab72
+                heads 3dde6fa8..., d7aa1d85..., 93976320... (all different)
+   The folds equal the PR's pins (taken at 28de43b). Judgement: the fold of (kind byte,
+   receipt digest) is a sound replacement for (c). Each digest is SHA-256 of the body's
+   canonical encoding, version field included, in log order, so it pins every
+   deterministic byte; the link formula, which it does not cover, is pinned by
+   om-core/tests/digests.rs golden vectors, which this PR does not change. Limits: shown on
+   the reference fixtures only; the measured part cannot be pinned.
+
+F2 (item 2, the PassRule conventions) The grouping matches run_rows (rt_mlx_model_executor
+   .cpp 2087-2110 at this head: is_row filter, rows in plan order, windows of kQmvRowsMax,
+   a window that ends with fewer than 2 prepared rows goes alone); kQmvRowsMax is read
+   from rt_qmv_rows.h (8), no constant written.
+   (A) A refusal inside a row group CAN make a receipt wrong, not only incomplete. The
+   executor windows the row list before prepare() and refuses rows during prepare,
+   run_rows or commit; the recorder windows only the rows answered OK. Cases: two rows
+   run jointly (rt-qmv-rows) and one fails at commit -> the survivor is recorded alone
+   and its receipt names mlx-qmv; nine or more rows with a prepare failure in the first
+   window -> the recorder moves a row of the second window into the first, and a row
+   that ran alone with mlx-qmv is recorded under rt-qmv-rows (band rows also off by one).
+   Bits are unchanged (rt-qmv-rows is EqualTo mlx-qmv once B1 is fixed), and verify_run
+   reproduces the same record, so replay cannot detect it. It is confined to plans with a
+   refused sibling, which the log shows. Not a blocker alone, but it should be made loud:
+   the executor already counts row passes and rows (rt_engine_rows_get, RowCounts);
+   comparing their per-step change with PassRule's prediction turns a mismatch into a
+   refusal naming plan_id. Owed.
+   (B) A one-token prefill chunk with context in a row group, recorded under a decode band
+   of the group: correct about what ran (build_rows uses linear_rows and the paged read
+   for it), so the receipt is right. The step's phase stays prefill_chunk and its band's
+   phase is decode, and band rows are the pass's rows, not the step's. Not a blocker;
+   owed: say in the om-core step grammar that `band` is the band of the executor pass the
+   step ran in, so no reader derives it from the step's own phase and rows.
+
+F3 (item 3, registry) Checked and holding: the dequantization form is part of variant
+   identity (one variant, one form; a quantized reader must state one; a non-quantized
+   one must not); Family::EqualTo across forms refused with variant, form, family and
+   family_form (my X10 killed); exact cost ties answer H-CALIB-01 with no tie-break, and
+   unranked fits too; the H-DISCOVER-01 rule now counts only entries that serve the band's
+   phase, rows and context, which is the right reading (an entry for another phase could
+   not have served the band), though its context clause is untested (X8 survived); K-R6:
+   attach refuses by name the first served band with no single fit; no cost number
+   anywhere, every cost_or_hole is H-CALIB-01 (asserted). The decode paged read is
+   registered as what runs, per the orchestrator's ruling. F7 operations Activation (12)
+   and Sample (13) exist and needs() asks for them. Certificates verified row by row:
+   R-030/R-034 ran mlx-embed, rms-norm, qmv, qmm (64-row pieces), rope, sdpa,
+   paged-sdpa (R-030 both reads, R-033/R-034 paged), gated-delta, swiglu, argmax: yes
+   (each present at eadef0c and 2a45776). rt-qmv-rows: no (B1).
+
+F4 Sample: mlx-argmax is named for every step, but the executor runs argmax on the device
+   only for greedy steps without logits (`gpu_greedy`, line 1624); a seeded step samples on
+   the host (sample_token). The served path is greedy only (backend.rs hardcodes
+   RequestSampling::Greedy; text routes refuse temperature != 0), so served receipts are
+   right; om-drive's Driver accepts seeded requests with an MLX spec that binds kernels and
+   would name mlx-argmax wrongly. The card's tie rule is not in the entry. Owed: refuse a
+   seeded or logit-emitting step in a run bound to mlx-argmax, or bind per sampling rule.
+
+F5 Activation: mlx-swiglu fits any dense feed-forward; there is no activation-kind fact
+   (card F7 asked for it as a model fact the entry must match). Not reachable while attach
+   accepts only the two proven checkpoints. Owed with B1-FACTS's activation fact.
+
+F6 Shape conditions of the cards are not in the entries: K-LIN-2 and K-LIN-3 require K a
+   multiple of 512 (and out a multiple of 8 for rows), and the executor turns rows on only
+   when every matrix takes rt_qmv_rows and every MLP is dense (rows_take_every_matrix,
+   line 894-907; rows_, line 501). PassRule::Rows assumes rows_ is true under the served
+   settings. True for the two proven checkpoints (the only ones attach accepts); owed
+   before a third is proven: encode the condition or refuse it by name.
+
+F7 (item 4) The mlx-rms-norm "checked at load" text is accurate at 333d0de and unchanged at
+   this head: 481-482 load() then check_tensors(); 634 the f32/f16 -> bf16 cast (A_log and
+   dt_bias kept f32, 622-624); expect() 663-672 fails RT_INVALID_ARGUMENT on a missing
+   tensor or another type or shape; expect(..., bfloat16, ...) at 728, 736-737, 745-746,
+   758 on the named norms. Not stated: load() also adds 1.0 to the kShifted 1-D tensors of
+   an HF checkpoint before the cast (626-631); it does not change the format claim, and
+   its source is kernel-cards F8, owed to B1-FACTS.
+
+F8 KernelBinding::new checks that operation and variant ids exist, not that the variant
+   implements the operation; the log does not carry the binding, so a v2 log is checked
+   for one kernel list per band only by replay. Acceptable (the binding comes from
+   select); noted.
+
+F9 intel --model coverage prints each variant's cost from the first band it serves. Right
+   while every cost is H-CALIB-01; will mislead once costs differ by band. Owed then.
+
+F10 (item 5, ruling asked) My view: the reference serving path should keep `kernels: None`
+   for now. Its executor computes position and attention for real (the two registry rows)
+   and the rest (linear, norm, embed, head, recurrences, sampling) is a hash-generated
+   stand-in with no rows; binding through select with K-R6 would refuse every band, and
+   binding only the two real operations would make a receipt present a partial list as
+   the step's kernels. The two entries are oracles certified for verify; Purpose::Serve
+   rejects them by class (AI-K2). What is owed is honesty about why: the v1 reason
+   "no_kernel_registry" is now stale on that path (a registry exists; the path binds
+   none by design). Changing the reason would break v1 byte identity, so state it where it
+   is read: attach or `intel` should say "reference serving path: binds no kernels (oracle
+   arithmetic, stand-in operations unregistered)". Bind it when the reference executor
+   computes a whole model with every operation registered.
+
+Mutants (mine, not the author's M01-M65), each applied alone, tests of the touched crate
+(and om-server/om-drive where they depend), file restored with git checkout and touched:
+ID   FILE                              MUTATION                                              RESULT
+X1   om-ir/src/core.rs                 is_version_1 true for any NotReported kernels         KILLED (2 om-ir tests)
+X2   om-core/src/log.rs                KernelBinding::new skips the unknown-variant check    KILLED (tests/log.rs)
+X3   om-drive/src/record.rs            joint band at the group's context before the step     SURVIVED
+X4   om-drive/src/record.rs            row filter drops embed_count == 0                     SURVIVED
+X5   om-drive/src/record.rs            alone band at the context before the step             SURVIVED
+X6   om-drive/src/run.rs               replay of an unnamed (v1) run binds the spec's kernels SURVIVED
+X7   om-intel/src/kernels.rs           bands_within drops the exact row cuts 1..=32          KILLED (om-drive tests/kernels.rs)
+X8   om-intel/src/kernels.rs           hole(): a Context unfit counts as in band             SURVIVED
+X9   om-drive/src/writer.rs            bind after the first op, refusal swallowed            KILLED (tests/kernels.rs, step version)
+X10  om-intel/src/kernels.rs           EqualTo allowed to a family that states no form       KILLED (two_variants_differing_only_in_form...)
+X11  om-intel/src/kernels.rs           two-forms check only for Own families                 SURVIVED, equivalent (the EqualTo form check refuses first)
+X12  om-drive/src/record.rs            StepKernels::of accepts MLX bound under a test arm     SURVIVED
+Summary: 5 killed, 6 survived, 1 equivalent. X3 and X5 are B3. X4, X6, X8 and X12 are
+owed tests: X6 matters for the Mac (`verify-run --engine mlx` of an R-033-era v1 record
+replays under a spec that binds; record unbound, verify with spec.kernels = Some(..));
+X12 needs a unit test of StepKernels::of on an MLX spec (no MLX build needed to build the
+spec value); X4 an is_row parity case with an embed span; X8 a band with a Context unfit
+beside a WeightsUnknown one.
+
+Scope: within the packet as widened by the orchestrator's ruling (om-drive), with the
+three small exceptions the PR names. Nothing in native/ changed. ONE_MIND.md not edited.
+No new flag. Loud refusals: the new ones name site and values (read each); the silent
+cases are F2(A) and B3.
+
+Mac handover still owed (the author's three, plus):
+1. cargo test -p om-server --features mlx (mlx_server, rows); attach binds every served
+   band with attn_read=PagedDecode on both checkpoints.
+2. intel --model <4bit> --purpose serve --context 8192, after B2: Head in prefill shows
+   mlx-qmv [factored].
+3. R-033-style replay (400 replies, width 4) recorded and verify-run --engine mlx with v2
+   receipts; per step compare the engine's row counters with the recorded joint bands
+   (F2(A)); a group of one names mlx-qmv, of two or more rt-qmv-rows.
+4. verify-run --engine mlx on an existing R-033 record (v1): must verify (X6).
+5. s7c-R15 F1 certifier mutant C1 (named open on the entry by card K-LIN-3 §9).
+
+================================================================================
+Part 2 (re-review)
+Head reviewed: 5165a9b0f08fe5227b2bac04bff4d571bf8bd4f7b91d3ec6319534b13c41ba4e
+(2ae6bf1 R15 fixes, 7720501 merge of main 3a37676 = B1-LANE, 5165a9b fault M61 moved).
+Same reviewer, 2026-12-18. Main 3a37676 is an ancestor of the head; nothing under native/,
+docs/ or ONE_MIND.md differs from main.
+
+Verdict: CERTIFIED (line at the end). B1, B2 and B3 are fixed. The re-planted survivors
+are killed. Three new mutants survive, all on paths no shipped binary reaches, so they are
+owed tests, not blockers (N2, N4, N6 below).
+
+What I ran (Linux x86_64, own worktree, own target dir with debuginfo off, --offline)
+- cargo test -p om-ir -p om-core -p om-intel -p om-drive -p om-server -p om-discover:
+  713 passed, 0 failed.
+- Dependents (om-dag om-engine-sys om-fixed om-freeze om-frontier om-harness-mcp
+  om-harness-model om-harness om-regulator om-sched om-torus om-transduce): 1154 passed,
+  0 failed. om-bench: 75 passed, 0 failed.
+- cargo clippy --workspace --all-targets -- -D warnings: 0. cargo fmt --all --check: 0.
+- om-freeze verify: 13 entries ok. check holes, boundary, doc, prov syn, claims, wiring: ok.
+- bash native/rt/tests/run_tests.sh: summary 13 passed, 0 failed (MLX suites not run).
+- scripts/docs/gen_index.py --check: 0. scripts/docs/check_readme.py: README OK.
+- evidence/m1/mlx3/cases-mlx3.txt SHA-256 ca8c13dfc811e56450ef5043e36aaaf6daceb88e76204c7a62a786d7b9ceb864,
+  equal to the PR's; case chat-b02 is 13 ids.
+- A probe (not committed): DISPATCH_ROWS narrowed to 13..=13, then the om-server test
+  every_served_band_binds... (see the dispatch judgment).
+- The author's fault script was not re-run; my own mutants are below.
+
+B1 (rt-qmv-rows certified by rows that never ran it): FIXED.
+   rt-qmv-rows is certified by JOINT = [(macos-arm64, R-036)] only. Its EqualTo evidence and
+   JOINT_EQUALS_SOLO and PAGED_ROWS cite R-036 property 1 and tests/rows.rs (s7c-R15), with no
+   "gate 7". The shipped-registry test pins rt-qmv-rows == ["R-036"], every other MLX entry a
+   non-empty subset of {R-030, R-033, R-034}, and no evidence text containing "gate 7".
+   The pin table in the PR body agrees with what I checked in Part 1: rt_qmv_rows.h,
+   build_rows and linear_rows are absent at eadef0c, 58f02cb, d1c347e and 2a45776 and present
+   at d2c3cec. SERVED_UNDER_LOAD (R-030, R-033, R-034) stays on the one-sequence decode
+   entries, whose code is present at those pins.
+
+B2 (mlx-qmm named for the head and for short prefill pieces): FIXED.
+   - Head in prefill bands of 2 or more rows is mlx-qmv [factored], row invariance Proven on
+     "the head reads one row of the pass, the last" (executor 1378, 1384). mlx-qmm lists
+     Linear only.
+   - Linear in prefill pieces of 2..=16 rows is the new mlx-qmatmul-dispatch (id 14), form
+     by_matrix, NotShown. mlx-qmm is rows 17 and up. The spans match AUDIT §3 as I read it:
+     dispatch_qmm_t gives M <= 16 to qmv_mma when the matrix passes use_qmv_mma (M from 3),
+     else to dispatch_qmv below the vector limit (qmv_fast for K % 512 == 0), else qmm or
+     qmm_splitk; the vector limit is at most 14 on generation 13. So from 17 every matrix is
+     qmm/qmm_splitk, and 2..=16 is a per-matrix choice. QMM_ROWS's comment says the reading
+     holds for generation 13 only; right.
+   - Both executor_runs (om-server mlx.rs and the independent one in
+     om-intel/tests/kernel_network.rs) now give: rows 1 -> mlx-qmv; decode on the paged read
+     -> rt-qmv-rows; decode -> mlx-qmv; Head -> mlx-qmv; Linear with top row <= 16 ->
+     dispatch; Linear -> mlx-qmm. 1,071 bands probed, rows 13, 16, 17 and 64 among them.
+   - agree() refuses the old mapping: the_registry_reading_qmm_for_the_head_and_short_pieces
+     _is_refused plants it and expects both refusals by name. My N5 (Head above 16 rows ->
+     mlx-qmm in mlx.rs executor_runs) is killed by it and by two other om-server tests.
+
+B3 (the tests could not see a wrong band): FIXED.
+   - each_step_names_the_kernels_of_its_own_band binds a marker triple per band, checks
+     band == Band::of(phase, rows, position_start + rows) for every step of both fixtures,
+     and requires octave-edge steps whose neighbouring band has other markers. X5 is now
+     killed by it and by the verify-band test.
+   - X3 is killed only by the record.rs unit test (rows_group_in_plan_order..., now at the
+     context octave edge 8 -> Band::of(Decode, 2, 9)). Judgment: acceptable. PassRule::joint
+     is a pure function of (plan, report) and the unit test drives it directly at the edge;
+     the reference executor never forms a joint pass, so no Linux integration test can.
+     What the unit test cannot show is that the executor groups as joint() predicts; that is
+     Part 1 F2(A), and it is now Mac handover 3 (compare the engine's (passes, rows) counter
+     change per step with joint()'s prediction, and refuse a mismatch). It stays owed there.
+
+The other Part 1 survivors: each now has a test, and each re-planted mutant is killed.
+   X4 (embed condition dropped): the unit test includes an EmbedSpan sequence that must stay
+   alone. X6 (replay of a v1 run binds the spec's kernels): the v1 record also verifies under
+   a spec with a full binding, killed by the step-version mismatch. X8 (H-DISCOVER-01
+   context clause): the hole test loops context 0..=8 and a rows-2-up case. X12
+   (StepKernels::of under a test arm): kernels_bound_to_the_mlx_executor_off_the_served
+   _settings_are_refused builds an MLX EngineSpec with no MLX build and checks
+   Rows / refusals / Alone / None by name.
+
+Item 5 (Part 1 F10): accepted. reference.rs has REFERENCE_KERNELS = None, used by both
+   reference specs, and a module section "Kernels: none bound, by design" giving the reason
+   (no whole model computed; only position and paged attention registered; a receipt naming
+   kernels would name arithmetic that did not run) and the condition for changing it. The v1
+   reason text is unchanged, so v1 bytes hold. The statement is in source, not printed by
+   attach or intel; a runtime line stays a nice-to-have, not owed for this gate.
+
+The merge with B1-LANE (7720501) and the verify band.
+   - Conflicts resolved by keeping both sides (EngineSpec has kernels and draft; open_with
+     takes kernels then the lane). The MLX spec and both reference specs have draft: None.
+     The server CLI refuses --draft with --engine mlx (main.rs tests), and the reference path
+     binds no kernels, so no shipped binary runs a bound run with drafts. Bound drafted runs
+     exist only in om-drive tests (reference executor plus a marker binding).
+   - A drafted step's band is Band::of(Verify, query_len + D, context_len + query_len + D),
+     whatever was accepted; its receipt phase stays decode and its rows stay what was kept.
+     Judgment: right, and the same convention as the joint band (the band is the executor
+     pass's: its phase, its rows, the longest context it reached). The reference executor
+     runs a drafted step as one pass of 1 + D rows and then rolls back (drafts come only with
+     query_len 1; the C suite's refusal text says so). Part 1 F2(B)'s owed sentence in the
+     step grammar ("band is the band of the executor pass") now covers this case too.
+   - a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows: Fixed(1) and Fixed(4) on
+     both fixtures, verify-band count == lane passes, accepted and rejected both occur,
+     verify_run passes. My N3 (pass rows query_len + D - 1) is killed by it.
+   - Not changed and still owed by B1-LANE: the forward record's band of a verify pass
+     (pipeline.rs build_forward / pass_of, B1-LANE F5). Nothing selects from it today.
+
+Mutants, Part 2 (each applied alone with a single-occurrence replacement, tests of the
+touched crate and its dependents named, file restored with git checkout and touched):
+ID   FILE                              MUTATION                                               RESULT
+X3   om-drive/src/record.rs            joint band at the context before the step             KILLED (record unit test, octave edge)
+X4   om-drive/src/record.rs            joint filter drops embed_count == 0                   KILLED (same unit test, EmbedSpan)
+X5   om-drive/src/record.rs            alone band at the context before the step             KILLED (each_step_names..., a_verify_step...)
+X6   om-drive/src/run.rs               replay of a v1 run binds the spec's kernels           KILLED (a_run_that_binds_no_kernels...)
+X8   om-intel/src/kernels.rs           hole(): a Context unfit counts as in band             KILLED (the_hole_counts_only...)
+X12  om-drive/src/record.rs            StepKernels::of accepts MLX under a test arm          KILLED (kernels_bound_to_the_mlx_executor_off...)
+N1   om-intel/src/kernels.rs           dispatch rows 2..=14, mlx-qmm from 15                  KILLED (kernel_network every_served_band...)
+N2   om-intel/src/kernels.rs           dispatch form by_matrix -> per_weight                  SURVIVED
+N3   om-drive/src/record.rs            verify pass rows query_len + D - 1                     KILLED (a_verify_step...)
+N4   om-drive/src/record.rs            joint filter drops draft_count == 0                    SURVIVED
+N5   om-server/src/mlx.rs              executor_runs: Head above 16 rows -> mlx-qmm           KILLED (3 om-server tests incl. the_registry_reading_qmm...)
+N6   om-drive/src/record.rs            verify band context = context + rows kept, not 1 + D   SURVIVED
+Summary: 9 killed, 3 survived. X11 (equivalent in Part 1) not re-planted.
+
+N2 The dequantization form of a shipped entry is not pinned by any test. The checks hold
+   the form's rules (a quantized reader states one, one variant one form, EqualTo across
+   forms refused), but with dispatch relabelled per_weight, or mlx-qmm relabelled factored,
+   the registry still checks and binds, and the receipt's variant id is unchanged; only the
+   intel coverage text changes. The PR's own claim that the dispatch is "by_matrix, not one
+   form" rests on the label. Owed (non-blocking): the shipped-registry test pins each MLX
+   entry's form (qmv, rt-qmv-rows factored; dispatch by_matrix; qmm per_weight).
+N4 "A drafted step never joins a row group" is untested. It needs PassRule::Rows (the MLX
+   executor) and a draft lane together, which nothing ships (CLI refuses --draft with
+   --engine mlx; the MLX spec has draft: None), but om-drive's Driver accepts that spec
+   shape and StepKernels::of does not refuse it. Owed (non-blocking): either refuse a draft
+   lane under PassRule::Rows in StepKernels::of by name until the MLX verify arm states how
+   it groups, or add a drafted row to the joint unit test.
+N6 The verify band's context is not pinned at an octave edge. With Fixed(1) the test asserts
+   Band::of(Verify, 2, at + 2), exactly, but the mutant differs only on a rejected draft
+   whose at + 1 and at + 2 fall in two octaves, and the run had none. The code is right; the
+   rig reaches the edge by chance. Same class as Part 1 B3, but no shipped binary binds
+   kernels on a drafted run, so not a blocker. Owed: a rejected one-draft step at an octave
+   edge (for example context 7 -> pass after 9, against 8), or a unit test of the band line.
+
+Judgment on the open call: mlx-qmatmul-dispatch certified by R-030 and R-034 (one 13-row
+piece, chat-b02); no row ran pieces of 2-12 or 14-16.
+
+My answer: one measured instance of the per-matrix rule suffices to certify the entry, and
+the entry must not be narrowed to 13..=13. The ruling "certified only by a row that ran such
+pieces" is met as worded: R-030 and R-034 ran such a piece. Reasons:
+ 1. The variant's identity is the rule (MLX v0.32.5 dispatch_qmm_t on generation 13), not
+    one kernel at one M. Every kernel the rule can pick for M in 2..=16 ran on the served
+    path on the M1 inside PASS rows: qmv_fast on every decode step (M = 1) and for the
+    gate-missing matrices of the 13-row piece; affine_qmv_mma for the gate-passing matrices
+    of the same piece (13 >= 3, 13 < 16); qmm/qmm_splitk on every matrix in the 64-row pieces
+    and the longer whole prompts. What did not run is those kernels at the other M values.
+ 2. Nothing in the registry claims a bit-level fact across M: row invariance is NotShown and
+    there is no cost. A certificate here says "a ledger row ran this variant on this
+    substrate class and passed its gates", and the gates are tolerance gates on the
+    forward pass. That is the standard every other entry is held to: mlx-qmm (17 and up) is
+    certified by runs at a handful of lengths, rt-qmv-rows by R-036 at M = 2, 4, 8 and 16.
+    Requiring every M would narrow those too and leave no served registry.
+ 3. Narrowing does not refuse only the tail pieces. attach_checkpoint calls served_kernels,
+    which binds every served band (prefill rows 1..=page_tokens at every context, decode)
+    through bind_bands and refuses on the first band with no fit (K-R6). With my probe
+    (DISPATCH_ROWS = 13..=13) served_kernels on the dense checkpoint refuses:
+    "server.mlx: H-KERNEL-01: a band the server steps in has no served kernel for an
+    operation the model needs (... linear in band [prefill rows=2 context=0..=1 ...] ...
+    mlx-qmatmul-dispatch: it serves rows 13..=13, which do not hold the band's rows)".
+    So the server would refuse to attach either checkpoint at all; the PR body's "a last
+    piece of 2 to 12 or 14 to 16 rows would be refused at attach" (with 64-row pages still
+    working) is not what the code does. Refusing only some prompts would need new design
+    (served bands narrowed and a per-request refusal, or a scheduler that never forms those
+    pieces), and the last piece of most prompts is 1 to 63 rows, so a large share of
+    prompts would be refused.
+ Owed with this call (non-blocking): (a) the entry's comment already says no row ran 2-12 or
+ 14-16; keep that sentence wherever the certificate is printed (intel coverage), so the
+ certificate is read as "rule run at 13 rows". (b) A Mac ledger row that runs prefill
+ pieces across 2..=16 rows (the K-LIN-4 §8 sweep) under PR-MLX-3's gates on both
+ checkpoints, added to the entry's certified list when it lands, and required before any
+ cost or row-invariance claim is attached to this entry. (c) N2 above.
+
+Mac handover (Part 1 list, updated): 1 and 4 unchanged. 2: intel --model must show Head in
+prefill as mlx-qmv [factored] and Linear 2..=16 as mlx-qmatmul-dispatch [by_matrix].
+3: as the PR's Handover 3 (engine (passes, rows) counters against joint() per step). 5:
+unchanged. 6 (new): the dispatch sweep of the judgment above, item (b).
+
+CERTIFIED: PR 108 at 5165a9b0f08fe5227b2bac04bff4d571bf8bd4f7b91d3ec6319534b13c41ba4e

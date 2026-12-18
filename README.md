@@ -1,6 +1,6 @@
 # Atoma-Engineering-Lab
 
-One home for the unified Atoma system: a model-agnostic agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (Rust and Tokio scheduler, C++/Metal core). The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake and then decommissioned.
+One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine built to be model-agnostic (today the served path admits only the two Qwen3.5-0.8B checkpoints, 4-bit and 8-bit, that passed PR-MLX-3) (Rust and Tokio scheduler, C++/Metal core). The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake and then decommissioned.
 
 **The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons all live there; if it is not in that file, it is not decided. The one companion is [FRONTIER.md](FRONTIER.md), summaries of other people's published work only. Nothing in it is a result of this system.
 
@@ -8,7 +8,7 @@ One home for the unified Atoma system: a model-agnostic agentic harness with rep
 
 ## Where things stand
 
-<!-- readme-facts: ledger=40 prereg=12 crates=19 -->
+<!-- readme-facts: ledger=40 prereg=13 crates=19 -->
 
 Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
@@ -17,9 +17,9 @@ Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner'
 | Model forward pass (MLX executor) | **Passes** PR-MLX-3 against a float32 reference. PR-MLX-1 and PR-MLX-2 failed earlier and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
 | Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
-| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. Drafts stay off the served path. | R-036 |
+| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Not timed. | R-036, b1-lane-R15 |
 | Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
-| Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is written, not yet frozen. | R-038, R-039, R-040 |
+| Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is frozen and built (PR 98); its M1 sitting is owed. | R-038, R-039, R-040 |
 | Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |
 | Harness | Fail-closed engine, MCP and model edges, chained receipts and replay. The agent loop has run on `om-server` with a real model; three recorded runs replay from their files. | harness-R15, a-1-harness-server-R15 |
 | Boundary transducer | Ids equal to the reference tokenizer on every Unicode scalar and the baseline prompts. | R-019 |

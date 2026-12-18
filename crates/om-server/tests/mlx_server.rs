@@ -286,7 +286,23 @@ fn acceptance(variable: &str, bits: &str) {
         "--max-running",
         &width,
     ]);
-    let addr = listen_addr(&srv.wait_for("listening on"));
+    let listening = srv.wait_for("listening on");
+    let addr = listen_addr(&listening);
+    // Packet B1-FACTS: the page size is the one the server attached with, read
+    // from its own start line, and each fact is printed with its source.
+    let page: usize = listening
+        .split("page_tokens=")
+        .nth(1)
+        .and_then(|t| t.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|n| n.parse().ok())
+        .expect("page_tokens on the listening line");
+    let width_line = srv.wait_for("om-server: attached with max_running=");
+    assert!(
+        width_line.contains(&format!(
+            "max_running={width} (source: operator: --max-running)"
+        )),
+        "{width_line}"
+    );
 
     // 1. Each prompt served alone, then all of them twice with arrivals in the
     // middle of other replies, the second time in the opposite order.
@@ -336,7 +352,7 @@ fn acceptance(variable: &str, bits: &str) {
             .unwrap();
             // One prefill step, as R-030 had it: then nothing differs, the bits included.
             assert!(
-                ids.len() > om_server::mlx::PAGE_TOKENS as usize,
+                ids.len() > page,
                 "R-030 case {name} fits one prefill step and its reply still differs"
             );
         }

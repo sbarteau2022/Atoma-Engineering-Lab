@@ -25,12 +25,25 @@
 //! with that refusal; no vocabulary is shrunk or invented.
 //!
 //! The wire from the edge to the driver is [`crate::backend`].
+//!
+//! # Kernels: none bound, by design
+//!
+//! This path binds no kernels ([`REFERENCE_KERNELS`]), so every step receipt
+//! it writes is version 1 (its kernels `NotReported(NoKernelRegistry)`), and
+//! a replay of it binds none either. That is a choice, not a gap to fill in
+//! place: the reference executor computes no whole model (its tokens are a
+//! function of the plan, and only the position and paged-attention reference
+//! operations are registered variants), so a receipt naming kernels for every
+//! operation of a band would name arithmetic that did not run. It stays so
+//! until the reference executor computes a whole model; then each of its
+//! operations enters the registry with its oracle variant and this constant
+//! changes with them.
 
 use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
-use om_drive::{EngineSpec, Executor};
+use om_drive::{DraftLane, EngineSpec, Executor};
 use om_ir::core::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
@@ -73,6 +86,13 @@ pub struct ReferenceConfig {
     pub checkpoint_stride: Option<u32>,
     /// Prefix reuse (`--prefix`). The page index by default, as before DAG-2b.
     pub prefix: PrefixChoice,
+    /// The draft lane (`--draft lookup`, packet B1-LANE, ONE_MIND.md
+    /// §8.4.15). Off (`None`) by default.
+    pub draft: Option<DraftLane>,
+    /// Steps in flight (`--pipeline-depth`, packet ASYNC-1, ONE_MIND.md
+    /// §3.4.1.1). 2 by default: the scheduler plans step N+1 while the engine
+    /// runs step N, wherever the result of N cannot change that plan.
+    pub pipeline_depth: u32,
 }
 
 impl Default for ReferenceConfig {
@@ -86,6 +106,8 @@ impl Default for ReferenceConfig {
             regulator: RegulatorChoice::Shadow,
             checkpoint_stride: None,
             prefix: PrefixChoice::Pages,
+            draft: None,
+            pipeline_depth: 2,
         }
     }
 }
@@ -141,9 +163,16 @@ pub fn attach(
             model: checkpoint.description,
             kv_dtype: REFERENCE_DTYPE,
             executor: Executor::Reference,
+            kernels: REFERENCE_KERNELS,
+            draft: None,
         },
     ))
 }
+
+/// The kernels the reference serving path binds: none, by design (see the
+/// module's "Kernels" section). Every reference run and every replay of one
+/// is built with this value.
+pub const REFERENCE_KERNELS: Option<om_core::KernelBinding> = None;
 
 /// The engine spec of a checkpoint folder, as a run of it was made: what
 /// `om_drive::verify_run` is handed to replay on a fresh reference engine.
@@ -153,6 +182,8 @@ pub fn engine_spec(dir: &Path) -> Result<EngineSpec, OmError> {
         model: discover(dir)?.description,
         kv_dtype: REFERENCE_DTYPE,
         executor: Executor::Reference,
+        kernels: REFERENCE_KERNELS,
+        draft: None,
     })
 }
 
@@ -193,19 +224,25 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
 }
 
 /// Starts the reference backend ([`Backend::start`]). Among the refusals is
-/// the executor's own on open, for example a vocabulary above its limit.
+/// the executor's own on open, for example a vocabulary above its limit. The
+/// draft lane of `cfg` goes into the engine spec, where the driver checks it.
 pub fn start(
     identity: Identity,
     spec: EngineSpec,
     cfg: ReferenceConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
+    let spec = EngineSpec {
+        draft: cfg.draft,
+        ..spec
+    };
     let backend = BackendConfig {
         sched: scheduler_config(&spec, &cfg),
         ingress: cfg.ingress,
         queue: cfg.queue,
         regulator: cfg.regulator,
         max_positions: None,
+        pipeline_depth: cfg.pipeline_depth,
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

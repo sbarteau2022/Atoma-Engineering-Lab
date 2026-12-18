@@ -18,7 +18,8 @@
 //! |---|---|
 //! | `abi_version` | must be 3, else refused (the binding has no field) |
 //! | `mode` | must be `RT_MODE_DETERMINISTIC`, else refused (the binding has no field; the engine runs deterministic) |
-//! | `reserved_v3`, `draft_tokens`, `embed_spans` | must be 0 / empty, else refused |
+//! | `reserved_v3`, `embed_spans` | must be 0 / empty, else refused |
+//! | `draft_tokens` | empty, else refused; except through [`engine_plan_with_drafts`] for the drafts a draft lane's admitted proposal made (packet B1-LANE), which go to `Engine::run_drafted` |
 //! | `plan_id` | `plan_id` |
 //! | `seq.seq_id` | `seq_id` |
 //! | `query_tokens(i)` (`cu_seqlens`) | `tokens`; `query_len` must equal its length |
@@ -26,7 +27,9 @@
 //! | `pages_of(i)` (`block_offset`, `block_count`) | `pages` as `PageId` |
 //! | `seq.snapshot_in`, `snapshot_out` | `Option<SnapshotId>`; generation 0 is `None` |
 //! | `seq.sample` | `Greedy` for `RT_SAMPLE_GREEDY`, `Seeded` for `RT_SAMPLE_SEEDED`, else refused |
-//! | `seq.flags`, `draft_count`, `reserved`, `embed_count` | must be 0, else refused |
+//! | `seq.flags` | 0, or `RT_SEQ_RELAY` (packet ASYNC-1), which goes to `Engine::submit` as the relay list ([`relay_ids`]); else refused |
+//! | `reserved`, `embed_count` | must be 0, else refused |
+//! | `seq.draft_offset`, `draft_count` | 0, else refused; except as for `draft_tokens` above |
 //! | `seq.emit_logits` | `emit_logits`; 0 or 1, else refused |
 //!
 //! # Report, engine to scheduler
@@ -44,16 +47,84 @@ use om_engine_sys::engine::{self, PageId, RunFailure, SeqReport, SnapshotId, Ste
 use om_ir::OmError;
 use om_sched::abi::{
     SnapRef, StepPlan, StepResult, RT_ABI_VERSION, RT_INTERNAL, RT_MODE_DETERMINISTIC, RT_OK,
-    RT_SAMPLE_GREEDY, RT_SAMPLE_SEEDED,
+    RT_SAMPLE_GREEDY, RT_SAMPLE_SEEDED, RT_SEQ_RELAY,
 };
+
+/// Packet ASYNC-1. The sequences of `plan` marked `RT_SEQ_RELAY`, in plan
+/// order: the relay list `Engine::submit` takes.
+pub fn relay_ids(plan: &StepPlan) -> Vec<u64> {
+    plan.seqs()
+        .iter()
+        .filter(|s| s.flags == RT_SEQ_RELAY)
+        .map(|s| s.seq_id)
+        .collect()
+}
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("drive.map: {what} ({detail})"))
 }
 
 /// The engine binding's plan for a scheduler plan. Refuses, by field, every
-/// plan that uses something the binding does not carry.
+/// plan that uses something the binding does not carry, drafts included.
 pub fn engine_plan(plan: &StepPlan) -> Result<engine::StepPlan, OmError> {
+    plan_of(plan, None)
+}
+
+/// What a draft lane's admitted proposal planned: the sequence and its
+/// drafts (packet B1-LANE).
+#[derive(Clone, Copy, Debug)]
+pub struct AdmittedDrafts<'a> {
+    pub seq_id: u64,
+    pub tokens: &'a [u32],
+}
+
+/// As [`engine_plan`], and the drafts to run it with. A plan with drafts is
+/// accepted only when `admitted` names them: one sequence, that sequence,
+/// exactly those tokens. Every other plan with drafts is refused as
+/// [`engine_plan`] refuses it; a plan without drafts maps as it does there.
+pub fn engine_plan_with_drafts(
+    plan: &StepPlan,
+    admitted: Option<AdmittedDrafts<'_>>,
+) -> Result<(engine::StepPlan, Vec<u32>), OmError> {
+    if plan.draft_tokens().is_empty() {
+        return Ok((plan_of(plan, None)?, Vec::new()));
+    }
+    let Some(a) = admitted else {
+        return Ok((plan_of(plan, None)?, Vec::new()));
+    };
+    let s = match plan.seqs() {
+        [s] => s,
+        seqs => {
+            return Err(refuse(
+                "drafts are verified for a plan of one sequence only",
+                format!("plan_id={}, seqs={}", plan.plan_id(), seqs.len()),
+            ))
+        }
+    };
+    if s.seq_id != a.seq_id
+        || s.draft_offset != 0
+        || s.draft_count as usize != plan.draft_tokens().len()
+        || plan.draft_tokens() != a.tokens
+    {
+        return Err(refuse(
+            "the plan's drafts are not the ones the draft lane's admitted proposal made",
+            format!(
+                "plan_id={}, seq_id={}, admitted_seq_id={}, drafts={}, admitted={}",
+                plan.plan_id(),
+                s.seq_id,
+                a.seq_id,
+                plan.draft_tokens().len(),
+                a.tokens.len()
+            ),
+        ));
+    }
+    Ok((plan_of(plan, Some(a))?, a.tokens.to_vec()))
+}
+
+fn plan_of(
+    plan: &StepPlan,
+    admitted: Option<AdmittedDrafts<'_>>,
+) -> Result<engine::StepPlan, OmError> {
     if plan.abi_version() != RT_ABI_VERSION {
         return Err(refuse(
             "the plan is another ABI version than the binding's",
@@ -70,7 +141,10 @@ pub fn engine_plan(plan: &StepPlan) -> Result<engine::StepPlan, OmError> {
             format!("plan_id={}, mode={}", plan.plan_id(), plan.mode()),
         ));
     }
-    if plan.reserved_v3() != 0 || !plan.draft_tokens().is_empty() || !plan.embed_spans().is_empty()
+    let drafts_ok = admitted.is_some();
+    if plan.reserved_v3() != 0
+        || (!drafts_ok && !plan.draft_tokens().is_empty())
+        || !plan.embed_spans().is_empty()
     {
         return Err(refuse(
             "the plan has drafts, embeds or a reserved field the binding has no field for",
@@ -104,7 +178,12 @@ pub fn engine_plan(plan: &StepPlan) -> Result<engine::StepPlan, OmError> {
                 ),
             ));
         }
-        if s.flags != 0 || s.draft_count != 0 || s.reserved != 0 || s.embed_count != 0 {
+        if (s.flags != 0 && s.flags != RT_SEQ_RELAY)
+            || (s.flags == RT_SEQ_RELAY && s.draft_count != 0)
+            || (!drafts_ok && s.draft_count != 0)
+            || s.reserved != 0
+            || s.embed_count != 0
+        {
             return Err(refuse(
                 "a flag, draft, reserved or embed field the binding has no field for is set",
                 format!(

@@ -108,7 +108,20 @@ pub enum EngineKind {
         row: &'static str,
         /// The MLX version this build links.
         mlx_version: &'static str,
+        /// What the backend was attached and planned with, each value with
+        /// where it was read (packet B1-FACTS).
+        facts: Vec<AttachFact>,
     },
+}
+
+/// One value a backend was attached or planned with, and where it was read:
+/// a field of the checkpoint's files, of the admitting ledger row, an
+/// executor requirement, an operator flag or a rule of the memory plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachFact {
+    pub name: &'static str,
+    pub value: String,
+    pub source: String,
 }
 
 /// What `GET /v1/engine` reports of a backend: what was asked of it, as
@@ -135,6 +148,9 @@ pub struct BackendInfo {
     /// Prefix reuse: `off`, `pages` (token-chain hash index) or `dag` (the
     /// typed DAG, packet DAG-2b).
     pub prefix: &'static str,
+    /// Steps the driver keeps in flight: 1, or 2 (packet ASYNC-1: the
+    /// scheduler plans step N+1 while the engine runs step N).
+    pub pipeline_depth: u32,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }

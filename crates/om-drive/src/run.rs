@@ -80,12 +80,13 @@ use crate::pipeline::Ran;
 use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
 use crate::policy::{refuse, RegSide};
 use crate::record::ForwardLog;
+use crate::record::StepKernels;
 #[cfg(feature = "test-seam")]
 use crate::record::MAX_REQUEST_ID;
 use om_core::replay::compare;
-use om_core::CoreLog;
 #[cfg(feature = "test-seam")]
 use om_core::Identity;
+use om_core::{CoreLog, Entry};
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use om_ir::OmError;
@@ -489,6 +490,7 @@ pub fn run_with_env(
     dir: &Path,
 ) -> Result<EnvRun, OmError> {
     let ms = cfg.ms_per_tick;
+    let kernels = StepKernels::of(spec)?;
     let engine = build_engine(&cfg, spec, &identity)?;
     let mut pipe = Pipeline::open_with(
         &cfg,
@@ -497,6 +499,8 @@ pub fn run_with_env(
         RegSide::live(cfg.regulator),
         spec.executor.backend(),
         env,
+        kernels,
+        spec.draft,
     )?;
     let mut completions = Vec::new();
     for req in requests {
@@ -736,13 +740,46 @@ fn verify_run_inner(
         ));
     };
 
-    // The replay: the same pipeline, fed the logged inputs.
+    // The replay: the same pipeline, fed the logged inputs, at the depth
+    // the live run had (a run that asked for steps ahead ran at depth 2).
+    let verify_depth = if inputs
+        .receipts()
+        .iter()
+        .any(|r| matches!(r.body().event, InputEvent::RequestStepAhead))
+    {
+        2
+    } else {
+        1
+    };
     let cfg = DriveConfig {
         sched: config.clone(),
         regulator: *reg_log.policy(),
         ms_per_tick: manifest.ms_per_tick,
+        pipeline_depth: verify_depth,
     };
     let identity = recorded.identity().clone();
+    // The record states whether the run bound kernels (K-R3): a run whose
+    // steps name them is replayed with the kernels the spec binds, and the
+    // replay's steps must name the same; a run whose steps do not (every
+    // run recorded before kernels were bound) is replayed binding none.
+    let names_kernels = recorded
+        .entries()
+        .iter()
+        .any(|e| matches!(e, Entry::Step(s) if !s.body().is_version_1()));
+    let kernels = if names_kernels {
+        match StepKernels::of(spec).map_err(|e| named("engine", e))? {
+            Some(k) => Some(k),
+            None => {
+                return Err(refuse(
+                    "drive.verify",
+                    "the run's steps name their kernels and the engine spec binds none",
+                    format!("file={FILE_CORE}"),
+                ))
+            }
+        }
+    } else {
+        None
+    };
     let engine = build_engine(&cfg, spec, &identity).map_err(|e| named("engine", e))?;
     let owned_env;
     let forward_env = match env {
@@ -759,8 +796,25 @@ fn verify_run_inner(
         RegSide::replaying(&reg_log),
         spec.executor.backend(),
         forward_env,
+        kernels,
+        spec.draft,
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
+    // a replay without the run's draft lane, or with another length, is
+    // another policy, and is named as that before the Open is compared.
+    let replay_policy = pipe.inputs.receipts()[0].body().policy;
+    if replay_policy != manifest.sched_policy {
+        return Err(refuse(
+            "drive.verify",
+            "the replay's scheduler policy is not the one the run was made under (a draft lane is part of the policy: replay with the run's draft flags)",
+            format!(
+                "file={FILE_MANIFEST}, logged={}, replay={replay_policy}, replay_draft={}",
+                manifest.sched_policy,
+                spec.draft.map_or("none".to_string(), |l| format!("{:?}", l.length)),
+            ),
+        ));
+    }
     if pipe.inputs.receipts()[0].digest() != first.digest() {
         return Err(refuse(
             "drive.verify",
@@ -769,6 +823,8 @@ fn verify_run_inner(
         ));
     }
     let receipts = inputs.receipts();
+    let mut in_flight: std::collections::VecDeque<om_sched::abi::StepPlan> =
+        std::collections::VecDeque::new();
     let mut plans_rerun = 0usize;
     let mut plans_failed = 0usize;
     let mut i = 1usize;
@@ -787,16 +843,27 @@ fn verify_run_inner(
         }
         Ok(())
     };
+    // Packet ASYNC-1. The replay submits each plan when the log made it and
+    // finishes it when the log takes its result, as the live driver did, so
+    // at depth 2 the engine runs the same steps in the same order and the
+    // regulator is asked in the same order. A plan the log says failed whole
+    // is not given to the engine (the live failure may have been injected);
+    // its forward decision is still made where the live run made it.
+    let outcome_of = |plan_id: u64, from: usize| -> Option<(usize, &InputEvent)> {
+        receipts[from..]
+            .iter()
+            .enumerate()
+            .find_map(|(k, r)| match &r.body().event {
+                e @ InputEvent::StepResult(res) if res.plan_id == plan_id => Some((from + k, e)),
+                e @ InputEvent::StepFailed { plan_id: p, .. } if *p == plan_id => {
+                    Some((from + k, e))
+                }
+                _ => None,
+            })
+    };
     while i < receipts.len() {
         let event = receipts[i].body().event.clone();
         match &event {
-            InputEvent::StepResult(_) | InputEvent::StepFailed { .. } => {
-                return Err(refuse(
-                    "drive.verify",
-                    "a step's result is in the log where no plan was made",
-                    format!("file={FILE_INPUTS}, receipt={i}"),
-                ));
-            }
             InputEvent::Open { .. } => {
                 return Err(refuse(
                     "drive.verify",
@@ -804,81 +871,102 @@ fn verify_run_inner(
                     format!("file={FILE_INPUTS}, receipt={i}"),
                 ));
             }
-            InputEvent::RequestStep => {
+            InputEvent::RequestStep | InputEvent::RequestStepAhead => {
                 let out = pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
                 check(&pipe, i)?;
-                i += 1;
                 if let Output::Plan { plan, .. } = out {
-                    let Some(next) = receipts.get(i) else {
-                        return Err(refuse(
-                            "drive.verify",
-                            "the log ends with a plan whose result was never logged",
-                            format!(
-                                "file={FILE_INPUTS}, receipt={i}, plan_id={}",
-                                plan.plan_id()
-                            ),
-                        ));
-                    };
-                    match &next.body().event {
-                        InputEvent::StepResult(logged) => {
-                            let ex = pipe.execute(&plan).map_err(|e| named("engine", e))?;
-                            match &ex {
-                                Executed::Report { result, .. } if same_result(result, logged) => {}
-                                Executed::Report { result, .. } => {
-                                    return Err(refuse(
-                                        "drive.verify",
-                                        "the engine's result for a plan is not the logged one",
-                                        format!(
-                                            "file={FILE_INPUTS}, receipt={i}, plan_id={}, logged_receipt={}, rerun_receipt={}",
-                                            plan.plan_id(),
-                                            Digest32(logged.receipt_sha256),
-                                            Digest32(result.receipt_sha256)
-                                        ),
-                                    ));
-                                }
-                                Executed::Failed { status, text } => {
-                                    return Err(refuse(
-                                        "drive.verify",
-                                        "the engine refused a plan that the log says it ran",
-                                        format!(
-                                            "file={FILE_INPUTS}, receipt={i}, plan_id={}, status={status}, cause=\"{text}\"",
-                                            plan.plan_id()
-                                        ),
-                                    ));
-                                }
-                            }
-                            pipe.conclude(&plan, ex).map_err(|e| named(FILE_CORE, e))?;
-                            pipe.apply(next.body().event.clone())
-                                .map_err(|e| named(FILE_INPUTS, e))?;
-                            plans_rerun += 1;
-                        }
-                        InputEvent::StepFailed { status, .. } => {
-                            pipe.conclude(
-                                &plan,
-                                Executed::Failed {
-                                    status: *status,
-                                    text: "as logged".to_string(),
-                                },
-                            )
-                            .map_err(|e| named(FILE_CORE, e))?;
-                            pipe.apply(next.body().event.clone())
-                                .map_err(|e| named(FILE_INPUTS, e))?;
-                            plans_failed += 1;
-                        }
-                        _ => {
+                    match outcome_of(plan.plan_id(), i + 1) {
+                        None => {
                             return Err(refuse(
                                 "drive.verify",
-                                "the input after a plan is neither its result nor its failure",
+                                "the log ends with a plan whose result was never logged",
                                 format!(
                                     "file={FILE_INPUTS}, receipt={i}, plan_id={}",
                                     plan.plan_id()
                                 ),
                             ));
                         }
+                        Some((_, InputEvent::StepFailed { status, .. })) => {
+                            pipe.submit_as_failed(&plan, *status)
+                                .map_err(|e| named(FILE_CORE, e))?;
+                        }
+                        Some(_) => pipe.submit(&plan).map_err(|e| named("engine", e))?,
                     }
-                    check(&pipe, i)?;
-                    i += 1;
+                    in_flight.push_back(plan);
                 }
+                i += 1;
+            }
+            InputEvent::StepResult(logged) => {
+                let plan = match in_flight.pop_front() {
+                    Some(p) if p.plan_id() == logged.plan_id => p,
+                    other => {
+                        return Err(refuse(
+                            "drive.verify",
+                            "a step's result is in the log where no plan was made",
+                            format!(
+                                "file={FILE_INPUTS}, receipt={i}, plan_id={}, oldest_in_flight={:?}",
+                                logged.plan_id,
+                                other.map(|p| p.plan_id())
+                            ),
+                        ));
+                    }
+                };
+                let (ran, ex) = pipe
+                    .finish(plan.plan_id())
+                    .map_err(|e| named("engine", e))?;
+                match &ex {
+                    Executed::Report { result, .. } if same_result(result, logged) => {}
+                    Executed::Report { result, .. } => {
+                        return Err(refuse(
+                            "drive.verify",
+                            "the engine's result for a plan is not the logged one",
+                            format!(
+                                "file={FILE_INPUTS}, receipt={i}, plan_id={}, logged_receipt={}, rerun_receipt={}",
+                                plan.plan_id(),
+                                Digest32(logged.receipt_sha256),
+                                Digest32(result.receipt_sha256)
+                            ),
+                        ));
+                    }
+                    Executed::Failed { status, text } => {
+                        return Err(refuse(
+                            "drive.verify",
+                            "the engine refused a plan that the log says it ran",
+                            format!(
+                                "file={FILE_INPUTS}, receipt={i}, plan_id={}, status={status}, cause=\"{text}\"",
+                                plan.plan_id()
+                            ),
+                        ));
+                    }
+                }
+                pipe.conclude(&ran, ex).map_err(|e| named(FILE_CORE, e))?;
+                pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
+                plans_rerun += 1;
+                check(&pipe, i)?;
+                i += 1;
+            }
+            InputEvent::StepFailed { plan_id, .. } => {
+                let plan = match in_flight.pop_front() {
+                    Some(p) if p.plan_id() == *plan_id => p,
+                    other => {
+                        return Err(refuse(
+                            "drive.verify",
+                            "a step's result is in the log where no plan was made",
+                            format!(
+                                "file={FILE_INPUTS}, receipt={i}, plan_id={plan_id}, oldest_in_flight={:?}",
+                                other.map(|p| p.plan_id())
+                            ),
+                        ));
+                    }
+                };
+                let (ran, ex) = pipe
+                    .finish(plan.plan_id())
+                    .map_err(|e| named("engine", e))?;
+                pipe.conclude(&ran, ex).map_err(|e| named(FILE_CORE, e))?;
+                pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
+                plans_failed += 1;
+                check(&pipe, i)?;
+                i += 1;
             }
             _ => {
                 pipe.apply(event).map_err(|e| named(FILE_INPUTS, e))?;
@@ -886,6 +974,13 @@ fn verify_run_inner(
                 i += 1;
             }
         }
+    }
+    if let Some(p) = in_flight.front() {
+        return Err(refuse(
+            "drive.verify",
+            "the log ends with a plan whose result was never logged",
+            format!("file={FILE_INPUTS}, plan_id={}", p.plan_id()),
+        ));
     }
     // The decision log.
     let ours = &pipe.decisions;

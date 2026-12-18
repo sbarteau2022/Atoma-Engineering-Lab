@@ -1,0 +1,33 @@
+R15 review: PR 99 (janitor, submit/docs-upkeep), deletions DEL-1 to DEL-4 (ONE_MIND §8.9)
+Reviewer: the orchestrator (author: the outside janitor, scheduled task). 2026-12-18.
+Head reviewed: 836a4660b5bf3d401f494600f330e93c2b336995c0af550dd22d0397d7c80dfc (merge base with main b2747fa; merges into main 28de43b with no conflict).
+
+Scope check (each row's "What goes" against the diff)
+- DEL-1: rt_mlx_executor.{cpp,h}, tests/test_mlx_executor.cpp, their build.rs and run_tests.sh entries removed; the weightless RT_EXECUTOR_MLX branch in rt_engine.cpp now refuses with RT_UNSUPPORTED naming rt_engine_create_mlx and DEL-1. The source stays under sandbox/mlx-executor/ (checked). In scope.
+- DEL-2: rt_scale_table.h, rt_cpu_head.h, RT_MLX_ARM_SCALE_TABLE/SCALE_PORT/CPU_HEAD, scale_arm_/table_/cpu_head_percent_/condense()/split_head() and the split_token path of commit(), TestArm::{ScaleTable,ScalePort,CpuHead}, the parity runner's arms, k11_exact.sh arms. validate_mlx_settings now admits only NONE and VERIFY; test_mlx_model_executor refuses 2, 3 and 257 by name. In scope; the scripts keep their headers with the 3b735b7 pin.
+- DEL-3: om-core reference.rs and tests/engine_replay.rs removed, lib.rs doc and om-drive record.rs doc updated, the §8.7 row removed, a §11 line added. In scope.
+- DEL-4: rt_engine_create_weighted and its test removed; the rt_abi.h comment says where real weights open. In scope.
+- No reference to a deleted symbol remains outside sandbox/ and evidence/ (grep of ReferenceCore, om_core::reference, rt_engine_create_weighted, make_mlx_executor, rt_scale_table, rt_cpu_head, CpuHead, ScaleTable, ScalePort, RT_MLX_ARM_CPU_HEAD, RT_MLX_ARM_SCALE).
+
+Findings
+F1 (holds the merge, by the §8.9 M1 rule): DEL-1 and DEL-2 change code that builds only with the mlx feature. Nothing under RT_HAVE_MLX_EXECUTOR was compiled here. The Mac must build and run native/rt/tests/run_tests.sh with OM_MLX_ROOT set (test_paged_decode, test_qmv_rows, test_mlx_model_executor) and the om-engine-sys / om-server mlx-feature tests at this head before merge.
+F2 (owed, not blocking): the new refusal of RT_EXECUTOR_MLX without weights in an MLX build has no test; test_engine's mlx_executor_unsupported covers only the build without MLX. Add one case to test_mlx_model_executor (or test_engine under RT_HAVE_MLX_EXECUTOR) that checks RT_UNSUPPORTED and the text "rt_engine_create_mlx".
+F3 (owed, not blocking): engine_replay.rs was the only test of om_core::replay::compare on logs from a real engine step (a corrupted page named at the step that reads it; two requests in the other order named in the first entry). om-core tests/log.rs covers compare on built logs, om-drive verify.rs and isolation.rs cover identity refusal and poisoned pages through verify_run, and PR 107's digest check refuses a stale page by name. The step-naming case on a recorder log is not carried; port it to om-drive.
+F4 (nit): the ONE_MIND §8.9 closed-rows table is right; the PR title also names "README PR-PAGED-5 state", which main already has (197e015), so the README is unchanged by this PR.
+
+What I ran (cloud, x86_64 Linux, head 836a466)
+- cargo test -p om-core -p om-engine-sys -p om-drive: all ok, 0 failed.
+- cargo clippy --workspace --all-targets -D warnings: clean. cargo fmt --check: clean.
+- native/rt/tests/run_tests.sh (OM_MLX_ROOT unset): 13 passed, 0 failed; MLX suites reported not run.
+
+Verdict: the diff does exactly what DEL-1 to DEL-4 name and nothing else. HOLD for F1: the certificate line is added after the Mac run named in F1 passes at this head. DEL-3 and DEL-4 alone need no Mac run.
+
+Re-review 2026-12-18 at head 0c4597b29c334e48a3fcf369499eb84f10bd3bb35ef2fb56f5a1f3e9e3f482d8
+Changes since 836a466: merges of main 3a37676 and 42539f0 (conflict in the §11 log kept both 2026-12-18 rows), and 0c4597b, which drops the TestArm::ScaleTable case from an om-drive record.rs test that main's ASYNC-1 added after DEL-2 removed that variant. Both are in scope (a deletion's leftovers).
+Cloud (x86_64, 0c4597b): cargo test --workspace 1981 passed 0 failed; clippy -D warnings and fmt clean; native run_tests.sh (no MLX) all pass; om-freeze verify, check holes/boundary/doc/claims/wiring, check prov syn all ok. CI gate at 0c4597b: success.
+F1 discharged, M1 (Alexs-Air, 0c4597b, separate worktree and target dir, OM_MLX_ROOT = mlx-lm's mlx 0.32.5 site-packages):
+- native/rt/tests/run_tests.sh: 16 passed, 0 failed; MLX suites ran: test_paged_decode U-BIT 120 pass 0 fail 15 skipped (Hq=16 Hkv=2 D=256 L=8, unsupported -> gather path), negative controls ok; test_qmv_rows 2/0; test_mlx_model_executor 7/0.
+- cargo build --workspace --features mlx: ok. cargo test --features mlx: om-engine-sys 29/0, om-core 75/0, om-drive 136/0, om-server 135/0 (6 ignored, need OM_TOKENIZER_DIR).
+- Limit: om-core tests/mlx_real_model.rs returned early (OM_MLX_MODEL_8BIT/4BIT unset), so no real-checkpoint step ran in this sitting. DEL-1/DEL-2 remove code from that path; its build and unit tests ran, its real-weight run did not.
+F2, F3 stay owed (not blocking). Owner's order 2026-12-18 15:23Z: certify, clean up, run the tests.
+CERTIFIED: PR 99 at 0c4597b29c334e48a3fcf369499eb84f10bd3bb35ef2fb56f5a1f3e9e3f482d8

@@ -101,11 +101,12 @@
 //!                weights:digest vocabulary:digest template:digest geometry_digest:digest
 //!                geometry:bytes  elements  profile  adapter
 //!
-//! step         = "om-core-step" (12)  version:u16 (=1)
+//! step         = "om-core-step" (12)  version:u16 (=1 | =2)
 //!                identity:digest request_id:u64 step_index:u32 phase:u8
 //!                position_start:u32  rows:u16 (1 ..= 65535) input_token:u32*
 //!                output:(0x01 | 0x02 token:u32)*rows  sampling
 //!                plan_id:u64 engine_receipt:digest  band:reported<u16>
+//!                [version 2 only: kernels:reported<count:u32 (1 ..= 65536) kernel*>]
 //!                launches:reported<count:u32 (<= 65536) launch*>
 //!                weight_bytes_read:reported<u64>
 //!                pages_read:page_refs  pages_appended:page_refs
@@ -113,6 +114,14 @@
 //!                logits:reported<digest>  store_calls compiles graph_builds:reported<u32>
 //!                refusal:(0x01 | 0x02 hole:bytes operation:(0x01 | 0x02 u16))  prev:digest
 //! launch       = operation:u16 variant:u16 layer:u16 rows:u16 bytes_read:u64 bytes_written:u64
+//! kernel       = operation:u16 variant:u16 bytes_read:reported<u64>
+//!
+//! A step is written as version 1, without the kernels field, exactly when
+//! its kernels are not reported for want of a kernel registry; otherwise as
+//! version 2 with it. So a step of a build or run that binds no kernels has
+//! the bytes, digest and chain it had before the field existed, and a
+//! version 2 step that says "no kernel registry" is refused as not
+//! canonical.
 //! page_refs    = count:u32 (<= 65536) (id:u64 digest)*
 //! sampling     = 0x01 tie:u8 | 0x02 seed:u64 temperature:u32 bits top_p:u32 bits top_k:u32 tie:u8
 //!
@@ -164,6 +173,10 @@ pub const REQUEST_MAGIC: &[u8; 15] = b"om-core-request";
 pub const REQUEST_TIME_MAGIC: &[u8; 20] = b"om-core-request-time";
 /// The encoding version of every record in this module.
 pub const CORE_VERSION: u16 = 1;
+/// The step encoding version that carries the kernels chosen for the step
+/// (K-R3). Written only for a step whose kernels are anything but "no
+/// kernel registry"; see the grammar above.
+pub const STEP_KERNELS_VERSION: u16 = 2;
 
 /// Most layers a geometry may hold.
 pub const MAX_LAYERS: usize = 4096;
@@ -1898,6 +1911,18 @@ pub struct Launch {
     pub bytes_written: u64,
 }
 
+/// The variant chosen for one operation of a step (K-R3), and the bytes it
+/// read (K-R8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelChoice {
+    pub operation: OperationId,
+    pub variant: VariantId,
+    /// Weight, K/V and state bytes the kernel read over the step, summed over
+    /// its launches, when the executor counts them; the reason when it does
+    /// not.
+    pub bytes_read: Reported<u64>,
+}
+
 /// A page (or snapshot) the step touched: where it is and what it held. The
 /// digest is the tagged digest of `om-core`, whose preimage contains the
 /// identity digest.
@@ -1977,6 +2002,7 @@ pub enum StepField {
     PlanId,
     EngineReceipt,
     Band,
+    Kernels,
     Launches,
     WeightBytesRead,
     PagesRead,
@@ -2003,6 +2029,7 @@ impl StepField {
         StepField::PlanId,
         StepField::EngineReceipt,
         StepField::Band,
+        StepField::Kernels,
         StepField::Launches,
         StepField::WeightBytesRead,
         StepField::PagesRead,
@@ -2029,6 +2056,7 @@ impl StepField {
             StepField::PlanId => "plan_id",
             StepField::EngineReceipt => "engine_receipt",
             StepField::Band => "band",
+            StepField::Kernels => "kernels",
             StepField::Launches => "launches",
             StepField::WeightBytesRead => "weight_bytes_read",
             StepField::PagesRead => "pages_read",
@@ -2076,6 +2104,11 @@ pub struct StepDeterministic {
     /// the outputs.
     pub engine_receipt: Digest32,
     pub band: Reported<BandId>,
+    /// The variant chosen for each operation the step ran, by ascending
+    /// operation id, chosen for `band` (K-R3). Not reported, for want of a
+    /// kernel registry, when the run binds no kernels; such a step is
+    /// encoded as version 1.
+    pub kernels: Reported<Vec<KernelChoice>>,
     pub launches: Reported<Vec<Launch>>,
     /// The sum of `bytes_read` over the launches.
     pub weight_bytes_read: Reported<u64>,
@@ -2192,6 +2225,7 @@ impl StepDeterministic {
             plan_id,
             engine_receipt,
             band,
+            kernels,
             launches,
             weight_bytes_read,
             pages_read,
@@ -2225,6 +2259,20 @@ impl StepDeterministic {
         put_reported(&mut band_bytes, band, |o, b| {
             o.extend_from_slice(&b.0.to_le_bytes())
         });
+        // Empty for a version 1 step: the field is not in its encoding.
+        let mut kernel_bytes = Vec::new();
+        if !self.is_version_1() {
+            put_reported(&mut kernel_bytes, kernels, |o, list| {
+                o.extend_from_slice(&(list.len() as u32).to_le_bytes());
+                for k in list {
+                    o.extend_from_slice(&k.operation.0.to_le_bytes());
+                    o.extend_from_slice(&k.variant.0.to_le_bytes());
+                    put_reported(o, &k.bytes_read, |o, v| {
+                        o.extend_from_slice(&v.to_le_bytes())
+                    });
+                }
+            });
+        }
         let mut launch_bytes = Vec::new();
         put_reported(&mut launch_bytes, launches, |o, list| {
             o.extend_from_slice(&(list.len() as u32).to_le_bytes());
@@ -2280,6 +2328,7 @@ impl StepDeterministic {
             (StepField::PlanId, plan_id.to_le_bytes().to_vec()),
             (StepField::EngineReceipt, engine_receipt.0.to_vec()),
             (StepField::Band, band_bytes),
+            (StepField::Kernels, kernel_bytes),
             (StepField::Launches, launch_bytes),
             (StepField::WeightBytesRead, weight_bytes),
             (StepField::PagesRead, read_bytes),
@@ -2292,6 +2341,21 @@ impl StepDeterministic {
             (StepField::Refusal, refusal_bytes),
             (StepField::Prev, prev.0.to_vec()),
         ]
+    }
+
+    /// Whether the step is written as version 1: its kernels are not
+    /// reported for want of a kernel registry.
+    pub fn is_version_1(&self) -> bool {
+        self.kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry)
+    }
+
+    /// The encoding version this step is written as.
+    pub fn version(&self) -> u16 {
+        if self.is_version_1() {
+            CORE_VERSION
+        } else {
+            STEP_KERNELS_VERSION
+        }
     }
 
     /// The fields in which two steps differ, in encoding order.
@@ -2334,6 +2398,27 @@ impl StepDeterministic {
                 return Err(StepFault::ListTooLong { field, len });
             }
         }
+        if let Reported::Value(list) = &self.kernels {
+            if !self.band.is_reported() {
+                return Err(StepFault::KernelsWithoutBand);
+            }
+            if list.is_empty() {
+                return Err(StepFault::KernelsEmpty);
+            }
+            if list.len() > MAX_LIST {
+                return Err(StepFault::ListTooLong {
+                    field: StepField::Kernels,
+                    len: list.len(),
+                });
+            }
+            if let Some(i) = (1..list.len()).find(|&i| list[i - 1].operation >= list[i].operation) {
+                return Err(StepFault::KernelsNotAscending {
+                    index: i,
+                    previous: list[i - 1].operation,
+                    operation: list[i].operation,
+                });
+            }
+        }
         match (&self.launches, &self.weight_bytes_read) {
             (Reported::Value(list), Reported::Value(total)) => {
                 if list.len() > MAX_LIST {
@@ -2359,7 +2444,7 @@ impl StepDeterministic {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(STEP_MAGIC);
-        out.extend_from_slice(&CORE_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.version().to_le_bytes());
         for (_, bytes) in self.fields() {
             out.extend_from_slice(&bytes);
         }
@@ -2369,7 +2454,7 @@ impl StepDeterministic {
     /// Reads a step back and applies [`StepDeterministic::check`].
     pub fn decode(bytes: &[u8], base: usize) -> Result<StepDeterministic, OmError> {
         let mut r = Reader::new(bytes, base);
-        r.header(STEP_MAGIC, "step")?;
+        let version = r.header_of(STEP_MAGIC, "step", &[CORE_VERSION, STEP_KERNELS_VERSION])?;
         let identity = r.digest("identity digest")?;
         let request_id = r.u64("request id")?;
         let step_index = r.u32("step index")?;
@@ -2403,6 +2488,35 @@ impl StepDeterministic {
         let plan_id = r.u64("plan id")?;
         let engine_receipt = r.digest("engine receipt")?;
         let band = read_reported(&mut r, "band", |r| Ok(BandId(r.u16("band id")?)))?;
+        let kernels = if version == CORE_VERSION {
+            Reported::NotReported(NotReportedReason::NoKernelRegistry)
+        } else {
+            let at = r.at();
+            let kernels = read_reported(&mut r, "kernels", |r| {
+                let at = r.at();
+                let count = r.u32("kernel count")?;
+                r.limit(at, "kernel count", u64::from(count), 6, MAX_LIST)?;
+                let mut list = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    list.push(KernelChoice {
+                        operation: OperationId(r.u16("operation id")?),
+                        variant: VariantId(r.u16("variant id")?),
+                        bytes_read: read_reported(r, "kernel bytes read", |r| {
+                            r.u64("kernel bytes read")
+                        })?,
+                    });
+                }
+                Ok(list)
+            })?;
+            if kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {
+                return Err(r.refuse_at(
+                    at,
+                    "a version 2 step states no kernel registry, which version 1 encodes",
+                    format!("version={version}"),
+                ));
+            }
+            kernels
+        };
         let launches = read_reported(&mut r, "launches", |r| {
             let at = r.at();
             let count = r.u32("launch count")?;
@@ -2456,6 +2570,7 @@ impl StepDeterministic {
             plan_id,
             engine_receipt,
             band,
+            kernels,
             launches,
             weight_bytes_read,
             pages_read,
@@ -2482,13 +2597,34 @@ impl StepDeterministic {
 /// A rule a step broke.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepFault {
-    Rows { rows: usize },
-    OutputsNotRows { rows: usize, outputs: usize },
+    Rows {
+        rows: usize,
+    },
+    OutputsNotRows {
+        rows: usize,
+        outputs: usize,
+    },
     RefusedStepProduced,
     Sampling,
-    ListTooLong { field: StepField, len: usize },
-    TotalNotSum { total: u64, sum: Option<u64> },
+    ListTooLong {
+        field: StepField,
+        len: usize,
+    },
+    TotalNotSum {
+        total: u64,
+        sum: Option<u64>,
+    },
     TotalAndLaunchesDisagree,
+    /// Kernels are reported and the band they were chosen for is not.
+    KernelsWithoutBand,
+    /// Kernels are reported as an empty list.
+    KernelsEmpty,
+    /// The kernels are not one per operation by ascending operation id.
+    KernelsNotAscending {
+        index: usize,
+        previous: OperationId,
+        operation: OperationId,
+    },
 }
 
 impl StepFault {
@@ -2504,6 +2640,13 @@ impl StepFault {
             }
             StepFault::TotalAndLaunchesDisagree => {
                 "the launches and their total must both be reported or both not"
+            }
+            StepFault::KernelsWithoutBand => {
+                "kernels are reported without the band they were chosen for"
+            }
+            StepFault::KernelsEmpty => "kernels are reported as an empty list",
+            StepFault::KernelsNotAscending { .. } => {
+                "the kernels are not one per operation by ascending operation id"
             }
         }
     }
@@ -2524,6 +2667,16 @@ impl StepFault {
                 None => format!("total={total}, sum=overflow"),
             },
             StepFault::TotalAndLaunchesDisagree => "launches/total=mixed".to_string(),
+            StepFault::KernelsWithoutBand => "kernels=reported, band=not_reported".to_string(),
+            StepFault::KernelsEmpty => "kernels=0".to_string(),
+            StepFault::KernelsNotAscending {
+                index,
+                previous,
+                operation,
+            } => format!(
+                "index={index}, previous_operation={}, operation={}",
+                previous.0, operation.0
+            ),
         }
     }
 }
@@ -3124,6 +3277,17 @@ impl<'a> Reader<'a> {
     }
 
     fn header(&mut self, magic: &'static [u8], kind: &str) -> Result<(), OmError> {
+        self.header_of(magic, kind, &[CORE_VERSION]).map(drop)
+    }
+
+    /// The header of a record that is read in any of `versions`; returns
+    /// the version found.
+    fn header_of(
+        &mut self,
+        magic: &'static [u8],
+        kind: &str,
+        versions: &[u16],
+    ) -> Result<u16, OmError> {
         let at = self.at();
         if self.take(magic.len(), "kind tag")? != magic {
             return Err(self.refuse_at(
@@ -3134,14 +3298,15 @@ impl<'a> Reader<'a> {
         }
         let at = self.at();
         let found = self.u16("version")?;
-        if found != CORE_VERSION {
+        if !versions.contains(&found) {
+            let supported: Vec<String> = versions.iter().map(|v| v.to_string()).collect();
             return Err(self.refuse_at(
                 at,
                 &format!("unknown {kind} encoding version"),
-                format!("version={found}, supported={CORE_VERSION}"),
+                format!("version={found}, supported={}", supported.join("|")),
             ));
         }
-        Ok(())
+        Ok(found)
     }
 
     fn finish(&self, kind: &str) -> Result<(), OmError> {
@@ -3753,6 +3918,7 @@ mod tests {
             plan_id: 99,
             engine_receipt: Digest32([2; 32]),
             band: Reported::Value(BandId(5)),
+            kernels: Reported::NotReported(NotReportedReason::NoKernelRegistry),
             launches: Reported::Value(vec![
                 Launch {
                     operation: OperationId(1),
@@ -3811,6 +3977,135 @@ mod tests {
         let back = StepDeterministic::decode(&bytes, 0).unwrap();
         assert_eq!(back, step());
         assert_eq!(back.encode(), bytes);
+    }
+
+    fn chosen() -> Vec<KernelChoice> {
+        vec![
+            KernelChoice {
+                operation: OperationId(3),
+                variant: VariantId(5),
+                bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+            },
+            KernelChoice {
+                operation: OperationId(5),
+                variant: VariantId(9),
+                bytes_read: Reported::Value(4096),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_step_with_no_kernel_registry_is_version_1_and_carries_no_kernels_field() {
+        let s = step();
+        assert!(s.is_version_1());
+        let bytes = s.encode();
+        assert_eq!(&bytes[12..14], &1u16.to_le_bytes());
+        // The launches follow the band directly, as before the field existed.
+        assert_eq!(bytes[119], 0x01, "launches reported");
+        let kernels = s
+            .fields()
+            .into_iter()
+            .find(|(f, _)| *f == StepField::Kernels)
+            .unwrap();
+        assert!(kernels.1.is_empty());
+    }
+
+    #[test]
+    fn a_step_naming_its_kernels_is_version_2_and_round_trips() {
+        let mut s = step();
+        s.kernels = Reported::Value(chosen());
+        let bytes = s.encode();
+        assert_eq!(&bytes[12..14], &STEP_KERNELS_VERSION.to_le_bytes());
+        assert_eq!(&bytes[116..119], &[0x01, 5, 0], "band reported");
+        assert_eq!(&bytes[119..124], &[0x01, 2, 0, 0, 0], "two kernels");
+        assert_eq!(&bytes[124..128], &[3, 0, 5, 0], "linear, variant 5");
+        assert_eq!(
+            &bytes[128..130],
+            &[0x02, NotReportedReason::NoPerKernelCounters.tag()],
+            "bytes not counted"
+        );
+        assert_eq!(&bytes[130..134], &[5, 0, 9, 0], "attention, variant 9");
+        assert_eq!(bytes[134], 0x01);
+        assert_eq!(&bytes[135..143], &4096u64.to_le_bytes());
+        let back = StepDeterministic::decode(&bytes, 0).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(s.differing_fields(&step()), vec![StepField::Kernels]);
+        // Another reason for not reporting is version 2 too.
+        let mut other = step();
+        other.kernels = Reported::NotReported(NotReportedReason::NoPerKernelCounters);
+        let bytes = other.encode();
+        assert_eq!(&bytes[12..14], &STEP_KERNELS_VERSION.to_le_bytes());
+        assert_eq!(StepDeterministic::decode(&bytes, 0).unwrap(), other);
+    }
+
+    #[test]
+    fn a_version_2_step_stating_no_kernel_registry_is_refused_as_not_canonical() {
+        let mut s = step();
+        s.kernels = Reported::NotReported(NotReportedReason::NoPerKernelCounters);
+        let mut bytes = s.encode();
+        assert_eq!(bytes[120], NotReportedReason::NoPerKernelCounters.tag());
+        bytes[120] = NotReportedReason::NoKernelRegistry.tag();
+        let err = StepDeterministic::decode(&bytes, 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("a version 2 step states no kernel registry"),
+            "{err}"
+        );
+        assert!(err.contains("version=2"), "{err}");
+        // An unknown version is refused naming both it reads.
+        let mut bytes = step().encode();
+        bytes[12] = 3;
+        let err = StepDeterministic::decode(&bytes, 0)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("version=3, supported=1|2"), "{err}");
+    }
+
+    #[test]
+    fn kernels_need_their_band_one_per_operation_ascending_and_at_least_one() {
+        let mut s = step();
+        s.kernels = Reported::Value(chosen());
+        s.band = Reported::NotReported(NotReportedReason::NoKernelRegistry);
+        assert_eq!(s.check(), Err(StepFault::KernelsWithoutBand));
+        let err = StepDeterministic::decode(&s.encode(), 0)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("kernels are reported without the band"),
+            "{err}"
+        );
+
+        let mut s = step();
+        s.kernels = Reported::Value(Vec::new());
+        assert_eq!(s.check(), Err(StepFault::KernelsEmpty));
+
+        let mut s = step();
+        let mut list = chosen();
+        list.reverse();
+        s.kernels = Reported::Value(list);
+        assert_eq!(
+            s.check(),
+            Err(StepFault::KernelsNotAscending {
+                index: 1,
+                previous: OperationId(5),
+                operation: OperationId(3),
+            })
+        );
+        let err = StepDeterministic::decode(&s.encode(), 0)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("previous_operation=5, operation=3"), "{err}");
+
+        let mut s = step();
+        let mut list = chosen();
+        list[1].operation = OperationId(3);
+        s.kernels = Reported::Value(list);
+        assert!(matches!(
+            s.check(),
+            Err(StepFault::KernelsNotAscending { index: 1, .. })
+        ));
     }
 
     #[test]

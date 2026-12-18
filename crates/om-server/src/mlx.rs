@@ -25,7 +25,8 @@
 //! that hold by construction; [`plan`] sets them and its tests pin them.
 //!
 //! - **The token budget never cuts a chunk.** A recurrent model prefills one
-//!   page ([`PAGE_TOKENS`]) a step, and the budget is `max_running` pages, so
+//!   page a step (its size is the PR-MLX-3 row's, [`Proven::page_tokens`]),
+//!   and the budget is `max_running` pages, so
 //!   every running sequence always fits whole. It also bounds a step: a long
 //!   prompt adds one page of work a step to the streams already decoding.
 //! - **No recompute.** A preempted sequence would have its generated tokens
@@ -43,17 +44,37 @@
 //! recurrent state live only in the page pool and the snapshot store that the
 //! plan names; the executor keeps nothing by sequence. A phase can therefore
 //! be moved to another device by moving pages, with no change of interface.
+//!
+//! # Where each value comes from (packet B1-FACTS)
+//!
+//! No fact of a model is written here. [`attach_checkpoint`] reads them and
+//! [`MlxFacts`] carries each with its [`Source`], which the server prints at
+//! start and returns in `GET /v1/engine`:
+//!
+//! - the tensor prefixes the executor leaves unread: the checkpoint's own
+//!   files (`om_discover::discover_towers`), and they must be the ones the
+//!   admitting row ran without;
+//! - the page size: the admitting PR-MLX-3 row ([`Proven::page_tokens`]),
+//!   since a reply's bytes depend on where a prompt is cut;
+//! - the K/V and state element types: the executor's requirement, the same
+//!   for every model, which the engine reports again at open and `drive.open`
+//!   checks against the identity;
+//! - the running width: the operator's `--max-running`, else what the memory
+//!   plan holds, at most a default cap whose source is named.
 
 use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
-use crate::engine::{EngineHandle, EngineKind};
+use crate::engine::{AttachFact, EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_weights, template, vocabulary};
+use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{size_memory, Operator, Purpose};
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
+use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
+use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_ir::model::{Dtype, ModelFacts};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
@@ -71,22 +92,36 @@ pub struct Proven {
     /// kernel the row judged, taken on [`PROVEN_MLX_VERSION`] and the M1. Any
     /// other answer is refused at start with `H-KERNEL-PIN-01`.
     pub kernel_answer: &'static str,
+    /// Tokens in a page, and in a prefill chunk, when the row was taken
+    /// (`page_tokens` in its run files). A reply's bytes depend on where a
+    /// prompt is cut, so the checkpoint is served at this size only.
+    pub page_tokens: u32,
+    /// The tensor prefixes the row's run left unread (`ignored_prefixes` in
+    /// its run files). The prefixes read from the checkpoint at attach must
+    /// be these, or the executor would run otherwise than the row proved.
+    pub ran_without: &'static [&'static str],
 }
 
 /// Every checkpoint that may be served. A line is added only with a ledger row
-/// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest.
+/// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest. `page_tokens` and
+/// `ran_without` are what that row's run files record
+/// (`evidence/m1/mlx3/run/*/<width>-ours-{A,B}.txt`); a test reads them back.
 pub const PROVEN: &[Proven] = &[
     Proven {
         weights_digest: "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
         name: "Qwen3.5-0.8B 8-bit",
         row: "R-030",
         kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
+        page_tokens: 64,
+        ran_without: &["vision_tower."],
     },
     Proven {
         weights_digest: "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469",
         name: "Qwen3.5-0.8B 4-bit",
         row: "R-030",
         kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
+        page_tokens: 64,
+        ran_without: &["vision_tower."],
     },
 ];
 
@@ -96,26 +131,208 @@ pub const PROVEN_MLX_VERSION: &str = "0.32.5";
 /// The MLX version this build links; `None` without the `mlx` feature.
 pub const LINKED_MLX_VERSION: Option<&str> = option_env!("OM_MLX_VERSION");
 
-/// Tokens in a page, and in a prefill chunk: the size R-030 was taken at
-/// (`page_tokens 64` in its run files).
-pub const PAGE_TOKENS: u32 = 64;
+/// The element types of the executor's pools: K/V pages and recurrent state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pools {
+    pages: Dtype,
+    state: Dtype,
+}
 
-/// The towers R-030 ran without. A text request never reaches them.
-const IGNORED_PREFIXES: &[&str] = &["vision_tower."];
+/// What the MLX executor keeps in its pools, whatever the model: it refuses
+/// any other (`native/rt/rt_mlx_model_executor.cpp`, S4 and S14), and the
+/// engine reports its pools again at open, where `drive.open` refuses an
+/// identity that states other types (`om-drive/src/pipeline.rs`).
+const EXECUTOR_POOLS: Pools = Pools {
+    pages: Dtype::Bf16,
+    state: Dtype::F32,
+};
 
-/// The element type of the executor's K/V pages for these models.
-const PAGES: Dtype = Dtype::Bf16;
+/// Where [`EXECUTOR_POOLS`] is stated and checked.
+const EXECUTOR_POOLS_SITE: &str =
+    "rt_mlx_model_executor.cpp S4 and S14 refuse any other; drive.open checks the engine's report";
 
-/// The element type its snapshot store keeps recurrent state in. Memory is
-/// sized as if the pages were this wide too, which overstates them.
-const STATE: Dtype = Dtype::F32;
-
-/// Sequences run at once unless the operator asks for another number or the
-/// memory holds fewer. Chosen, not tuned.
+/// The running width when the operator states none and the memory holds at
+/// least this many: the widest the served path was measured at (R-033,
+/// widest 4 sequences; R-035, 1, 2 and 4 streams). Chosen before those rows,
+/// not tuned; a wider default needs a row of its own.
 pub const DEFAULT_MAX_RUNNING: u32 = 4;
 
-/// The least width a server is started with (packet S-2).
+/// The least width a server is started with (packet S-2): R-030 gate 7 found
+/// a joint step bit-identical to the solo ones, so a reply does not depend
+/// on running beside others.
 pub const MIN_RUNNING: u32 = 2;
+
+/// Where an attach-time value was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The checkpoint's own files: the file, and the fields read in it.
+    Checkpoint { file: String, field: String },
+    /// The PR-MLX-3 row that admits the checkpoint ([`Proven`]): the field,
+    /// as its run files record it.
+    Proof {
+        row: &'static str,
+        field: &'static str,
+    },
+    /// A requirement of the executor, refused by it when not met.
+    Executor { site: &'static str },
+    /// A flag the operator gave.
+    Operator { flag: &'static str },
+    /// A rule of this module's memory plan.
+    Plan { rule: String },
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Source::Checkpoint { file, field } => write!(f, "checkpoint {file}: {field}"),
+            Source::Proof { row, field } => write!(
+                f,
+                "PR-MLX-3 row {row}: {field} in its run files (evidence/m1/mlx3/run/)"
+            ),
+            Source::Executor { site } => write!(f, "executor requirement: {site}"),
+            Source::Operator { flag } => write!(f, "operator: {flag}"),
+            Source::Plan { rule } => write!(f, "memory plan: {rule}"),
+        }
+    }
+}
+
+/// A value and where it was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sourced<T> {
+    pub value: T,
+    pub source: Source,
+}
+
+/// The facts the MLX backend is attached with, each with its source. None
+/// is written in this module for a model; see the module documentation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MlxFacts {
+    /// Tokens in a page and in a prefill chunk.
+    pub page_tokens: Sourced<u32>,
+    /// The element type of the K/V pages.
+    pub kv_dtype: Sourced<Dtype>,
+    /// The element type recurrent state is kept in. Memory is sized as if the
+    /// pages were this wide too, which overstates them.
+    pub state_dtype: Sourced<Dtype>,
+    /// Tensor-name prefixes of towers the executor does not run.
+    pub ignored_prefixes: Sourced<Vec<String>>,
+}
+
+impl MlxFacts {
+    /// One line per fact, for the start line and `GET /v1/engine`.
+    pub fn lines(&self) -> Vec<AttachFact> {
+        let line = |name: &'static str, value: String, source: &Source| AttachFact {
+            name,
+            value,
+            source: source.to_string(),
+        };
+        vec![
+            line(
+                "page_tokens",
+                self.page_tokens.value.to_string(),
+                &self.page_tokens.source,
+            ),
+            line(
+                "kv_dtype",
+                self.kv_dtype.value.name().to_string(),
+                &self.kv_dtype.source,
+            ),
+            line(
+                "state_dtype",
+                self.state_dtype.value.name().to_string(),
+                &self.state_dtype.source,
+            ),
+            line(
+                "ignored_prefixes",
+                if self.ignored_prefixes.value.is_empty() {
+                    "none".to_string()
+                } else {
+                    self.ignored_prefixes.value.join("|")
+                },
+                &self.ignored_prefixes.source,
+            ),
+        ]
+    }
+}
+
+/// The facts of a checkpoint whose towers are read and whose row is found.
+///
+/// Refuses, naming the row and the values: a row that states no page size,
+/// and towers that are not the ones the row ran without (`H-ENGINE-01`: the
+/// executor would run otherwise than the row proved).
+pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> {
+    if proof.page_tokens == 0 {
+        return Err(unproven(
+            "the PR-MLX-3 row states no page size, and none is guessed",
+            format!(
+                "checkpoint={}, row={}, page_tokens=0",
+                proof.name, proof.row
+            ),
+        ));
+    }
+    let mut ran_without: Vec<String> = proof.ran_without.iter().map(|p| p.to_string()).collect();
+    ran_without.sort();
+    ran_without.dedup();
+    if towers.prefixes != ran_without {
+        let show = |v: &[String]| {
+            if v.is_empty() {
+                "none".to_string()
+            } else {
+                v.join("|")
+            }
+        };
+        return Err(unproven(
+            "the towers this checkpoint's own files leave outside the text model are not the \
+             ones its PR-MLX-3 row ran without",
+            format!(
+                "read={}, ran_without={}, text_prefix={:?}, row={}",
+                show(&towers.prefixes),
+                show(&ran_without),
+                towers.text_prefix,
+                proof.row
+            ),
+        ));
+    }
+    let field = if towers.prefixes.is_empty() {
+        format!(
+            "no tensor outside the text prefix {:?} in the weight headers",
+            towers.text_prefix
+        )
+    } else {
+        format!(
+            "{} declared; tensor names outside the text prefix {:?} in the weight headers",
+            towers.declared.join(" and "),
+            towers.text_prefix
+        )
+    };
+    let executor = Source::Executor {
+        site: EXECUTOR_POOLS_SITE,
+    };
+    Ok(MlxFacts {
+        page_tokens: Sourced {
+            value: proof.page_tokens,
+            source: Source::Proof {
+                row: proof.row,
+                field: "page_tokens",
+            },
+        },
+        kv_dtype: Sourced {
+            value: EXECUTOR_POOLS.pages,
+            source: executor.clone(),
+        },
+        state_dtype: Sourced {
+            value: EXECUTOR_POOLS.state,
+            source: executor,
+        },
+        ignored_prefixes: Sourced {
+            value: towers.prefixes.clone(),
+            source: Source::Checkpoint {
+                file: "config.json".to_string(),
+                field,
+            },
+        },
+    })
+}
 
 /// What the MLX backend is started with. The defaults are chosen, not tuned.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +344,7 @@ pub struct MlxConfig {
     /// (hole `H-CALIB-01`), so this is the operator's statement.
     pub working_reserve_bytes: u64,
     /// `None`: what the device budget holds, at most [`DEFAULT_MAX_RUNNING`].
+    /// `Some`: the operator's `--max-running`.
     pub max_running: Option<u32>,
     pub max_waiting: u32,
     pub ingress: usize,
@@ -146,6 +364,12 @@ pub struct MlxConfig {
     /// edge; each costs one recurrent state per sequence, counted in the
     /// memory plan. Required there and refused anywhere else.
     pub checkpoint_stride: Option<u32>,
+    /// Steps in flight (`--pipeline-depth`, packet ASYNC-1). 1 by default:
+    /// depth 2 is built and tested on the CPU reference engine only. The
+    /// MLX executor's relay and step capture are checked on the M1 by packet
+    /// ASYNC-M1; until then depth 2 is opt-in here and refused with the
+    /// overlapped step, whose interaction with it nothing has measured.
+    pub pipeline_depth: u32,
 }
 
 impl Default for MlxConfig {
@@ -161,6 +385,7 @@ impl Default for MlxConfig {
             overlap: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
+            pipeline_depth: 1,
         }
     }
 }
@@ -228,6 +453,207 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
     }
 }
 
+// ------------------------------------------------------------- kernels
+
+/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
+/// `page_tokens` rows at any context, and a decode pass of any number of
+/// one-token rows once a prompt is held (a context of two or more after the
+/// step). The scheduler's `prefill_chunk` is the page ([`plan`]).
+pub fn served_bands(page_tokens: u32) -> Vec<Band> {
+    let mut bands = bands_within(
+        Phase::PrefillChunk,
+        RowSpan {
+            min: 1,
+            max: page_tokens,
+        },
+        ContextSpan {
+            min: 1,
+            max: u32::MAX,
+        },
+    );
+    bands.extend(bands_within(
+        Phase::Decode,
+        RowSpan::ANY,
+        ContextSpan {
+            min: 2,
+            max: u32::MAX,
+        },
+    ));
+    bands
+}
+
+/// What `rt_mlx_model_executor.cpp` runs for `operation` in `band` under
+/// `read`, read from its code; `None` for an operation it does not run.
+///
+/// - `linear` hands one row to `mx::quantized_matmul` (MLX `qmv_fast`); a
+///   prefill chunk of 2 to [`DISPATCH_ROWS_MAX`] rows to it too, where MLX
+///   picks a kernel per matrix ([`KernelVariant::MlxQmatmulDispatch`]); a
+///   longer chunk to it, where every matrix goes to `qmm` or `qmm_splitk`;
+///   two or more decode rows to `linear_rows` (`rt_qmv_rows`), which the
+///   executor turns on only under the paged read (`rows_`).
+/// - The head reads the last row of a single-sequence pass only
+///   (`rt_mlx_model_executor.cpp:1378`, `:1384`: `linear(last, ...)`, one
+///   row, so MLX `qmv_fast`) in every prefill chunk and lone decode row; in a
+///   joint decode pass it is `linear_rows` like every matrix.
+/// - `paged_step` is the paged read with one query row and a context before
+///   it: every decode row, and a one-token prefill chunk that follows
+///   another (a context of two or more after it). Every other pass gathers
+///   and runs MLX's attention.
+///
+/// [`served_kernels`] refuses a selection that is not this: the registry
+/// and the executor must name the same kernel for every band served.
+pub fn executor_runs(read: AttnRead, operation: Operation, band: Band) -> Option<KernelVariant> {
+    use KernelVariant::*;
+    let one_row = band.rows().range() == (1, 1);
+    let decode = band.phase() == Phase::Decode;
+    let held_before = band.context().range().0 >= 2;
+    let paged = read == AttnRead::PagedDecode && one_row_per_sequence(band) && held_before;
+    Some(match operation {
+        Operation::Embed => MlxEmbed,
+        Operation::Norm => MlxRmsNorm,
+        Operation::Linear | Operation::Head if one_row => MlxQmv,
+        Operation::Linear | Operation::Head if decode && read == AttnRead::PagedDecode => RtQmvRows,
+        Operation::Linear | Operation::Head if decode => MlxQmv,
+        Operation::Head => MlxQmv,
+        Operation::Linear if band.rows().range().1 <= DISPATCH_ROWS_MAX => MlxQmatmulDispatch,
+        Operation::Linear => MlxQmm,
+        Operation::Position => MlxRope,
+        Operation::AttentionPaged if paged => RtPagedSdpa,
+        Operation::AttentionPaged => MlxSdpa,
+        Operation::GatedDeltaUpdate => MlxGatedDelta,
+        Operation::Activation => MlxSwiglu,
+        Operation::Sample => MlxArgmax,
+        Operation::AttentionSliding
+        | Operation::Mamba2Update
+        | Operation::MoeRoute
+        | Operation::MoeExperts => return None,
+    })
+}
+
+/// The most rows of a prefill chunk for which MLX 0.32.5 may still give a
+/// matrix to a kernel other than `qmm`: `dispatch_qmm_t` sends up to 16 rows
+/// to `qmv_mma` for a matrix that passes its gate (`quantized.cpp`
+/// 2226-2229, read in `evidence/intake/qmv-rows/AUDIT.txt` §3), and the
+/// largest vector limit on the M1 is 14 (`quantized.cpp` 108-120). From 17
+/// rows every matrix goes to `qmm` or `qmm_splitk`. A fact of the MLX
+/// release the executor links, not of a model.
+pub const DISPATCH_ROWS_MAX: u32 = 16;
+
+/// Whether each sequence of a pass in `band` brings one query row: every
+/// decode pass, and a prefill pass of one row.
+fn one_row_per_sequence(band: Band) -> bool {
+    band.phase() == Phase::Decode || band.rows().range() == (1, 1)
+}
+
+/// The served kernels of one checkpoint on one machine: for every served
+/// band, the variant `select` chose for each operation the model needs, and
+/// the attention read that makes the executor run exactly those.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServedKernels {
+    pub bands: Vec<(Band, Vec<(Operation, KernelVariant)>)>,
+    pub attn_read: AttnRead,
+}
+
+impl ServedKernels {
+    /// The variants as the step receipts name them (K-R3). The executor
+    /// counts no bytes per kernel, so each kernel's bytes read is the named
+    /// hole `no_per_kernel_counters` (K-R8).
+    pub fn binding(&self) -> Result<om_core::KernelBinding, OmError> {
+        om_core::KernelBinding::new(
+            self.bands
+                .iter()
+                .map(|(band, chosen)| {
+                    let mut list: Vec<KernelChoice> = chosen
+                        .iter()
+                        .map(|(o, v)| KernelChoice {
+                            operation: o.id(),
+                            variant: v.id(),
+                            bytes_read: Reported::NotReported(
+                                NotReportedReason::NoPerKernelCounters,
+                            ),
+                        })
+                        .collect();
+                    list.sort_by_key(|k| k.operation);
+                    (band.id(), list)
+                })
+                .collect::<Vec<(BandId, Vec<KernelChoice>)>>(),
+        )
+    }
+}
+
+/// Binds the served kernels through the registry (K-R3, K-R6): every
+/// operation `facts` needs, in every [`served_bands`] band of a page of
+/// `page_tokens`, for serving on `machine`. Refuses by name, with the hole, the first band an operation
+/// has no single fit in; refuses a model whose decode passes would need two
+/// attention reads; and refuses a selection the executor would not run
+/// ([`executor_runs`]), naming the band, the operation and both variants.
+pub fn served_kernels(
+    machine: &Machine<'_>,
+    facts: &ModelFacts,
+    page_tokens: u32,
+) -> Result<ServedKernels, OmError> {
+    let model_needs = needs(facts).map_err(|e| match e.hole() {
+        Some(hole) => OmError::Refused(format!("server.mlx: {}: {e}", hole.code())),
+        None => OmError::Refused(format!("server.mlx: {e}")),
+    })?;
+    let registry = Registry::shipped()?;
+    let bound = bind_bands(
+        &registry,
+        machine,
+        &model_needs,
+        Purpose::Serve,
+        &served_bands(page_tokens),
+    )
+    .map_err(|e| {
+        OmError::Refused(format!(
+            "server.mlx: {}: a band the server steps in has no served kernel for an operation \
+             the model needs ({e})",
+            e.hole().code()
+        ))
+    })?;
+    // The read is one setting of the executor: the decode attention chosen
+    // decides it.
+    let attn_read = match bound
+        .iter()
+        .filter(|(b, _)| b.phase() == Phase::Decode)
+        .flat_map(|(_, chosen)| chosen.iter())
+        .find(|(o, _)| *o == Operation::AttentionPaged)
+    {
+        None => AttnRead::PagedDecode,
+        Some((_, e)) if e.variant == KernelVariant::RtPagedSdpa => AttnRead::PagedDecode,
+        Some(_) => AttnRead::GatherSdpa,
+    };
+    agree(&bound, attn_read)
+}
+
+/// The kernels `bound` names, once each is what the executor runs under
+/// `attn_read` ([`executor_runs`]); otherwise refused naming the band, the
+/// operation, both variants and the read.
+fn agree(bound: &BoundBands<'_>, attn_read: AttnRead) -> Result<ServedKernels, OmError> {
+    let mut out = Vec::with_capacity(bound.len());
+    for (band, chosen) in bound {
+        let mut list = Vec::with_capacity(chosen.len());
+        for (operation, entry) in chosen {
+            let runs = executor_runs(attn_read, *operation, *band);
+            if runs != Some(entry.variant) {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: the registry chose a kernel the executor does not run in this \
+                     band (band=[{band}], operation={operation}, chosen={}, executor={}, \
+                     attn_read={attn_read:?})",
+                    entry.variant,
+                    runs.map_or("none", KernelVariant::name)
+                )));
+            }
+            list.push((*operation, entry.variant));
+        }
+        out.push((*band, list));
+    }
+    Ok(ServedKernels {
+        bands: out,
+        attn_read,
+    })
+}
+
 /// A checkpoint that may be served, read and hashed.
 #[derive(Clone, Debug)]
 pub struct Attached {
@@ -236,6 +662,24 @@ pub struct Attached {
     pub proof: &'static Proven,
     /// Bytes of the tensors in the weight files.
     pub weights_bytes: u64,
+    /// The kernels bound for every served band ([`served_kernels`]).
+    pub kernels: ServedKernels,
+    /// What the backend is attached with, each value with its source.
+    pub facts: MlxFacts,
+}
+
+/// The executor's settings for a checkpoint attached with `facts`: the paged
+/// read and the expert path of the PR-MLX-3 runs (`setting paged-decode`,
+/// `moe_path decode-fast` in their run files), and the towers the facts
+/// leave unread.
+pub fn settings(facts: &MlxFacts) -> MlxSettings {
+    MlxSettings {
+        attn_read: AttnRead::PagedDecode,
+        moe_path: MoePath::DecodeFast,
+        profile: false,
+        test_arm: TestArm::Off,
+        ignored_prefixes: facts.ignored_prefixes.value.clone(),
+    }
 }
 
 /// Reads the folder, hashes its weight files and attaches the identity.
@@ -246,17 +690,30 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     let weights_digest = checkpoint.weights_digest()?;
     let proof = proven(&weights_digest)?;
     let weights = discover_weights(dir)?;
+    let facts = read_facts(&discover_towers(dir, &weights.prefix)?, proof)?;
+    // The served kernels, chosen through the registry for this machine
+    // (K-R3); the executor's attention read follows from the choice.
+    let substrate = om_engine_sys::describe()?;
+    let accelerator = om_engine_sys::describe_accelerator()?;
+    let kernels = served_kernels(
+        &Machine {
+            substrate: &substrate,
+            accelerator: accelerator.as_ref(),
+        },
+        &checkpoint.description.facts(),
+        facts.page_tokens.value,
+    )?;
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
-            store: PAGES,
-            activation: PAGES,
+            store: facts.kv_dtype.value,
+            activation: facts.kv_dtype.value,
             accumulation: Dtype::F32,
         },
     );
     // `for_model` states one type for pages and state; this executor has two.
     if elements.state != Fact::NotApplicable {
-        elements.state = Fact::Known(STATE);
+        elements.state = Fact::Known(facts.state_dtype.value);
     }
     let identity = Identity::attach(Attach {
         weights_digest,
@@ -280,35 +737,81 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 weights,
                 weights_digest,
                 kernel_answer: Some(proof.pinned_answer()?),
+                // The read follows the kernels bound through the registry
+                // (`served_kernels`); the rest is what the facts give.
                 settings: MlxSettings {
-                    attn_read: AttnRead::PagedDecode,
-                    moe_path: MoePath::DecodeFast,
-                    profile: false,
-                    test_arm: TestArm::Off,
-                    ignored_prefixes: IGNORED_PREFIXES.iter().map(|p| p.to_string()).collect(),
+                    attn_read: kernels.attn_read,
+                    ..settings(&facts)
                 },
                 // Serving sets this from its own flag. `verify-run` leaves it
                 // off, so a record is replayed without the overlapped step.
                 overlap: false,
             })),
             model: checkpoint.description,
-            kv_dtype: PAGES,
+            kv_dtype: facts.kv_dtype.value,
+            // Every step receipt names the variants of its band (K-R3).
+            kernels: Some(kernels.binding()?),
+            // The draft lane verifies on the reference executor only.
+            draft: None,
         },
         proof,
         weights_bytes,
+        kernels,
+        facts,
     })
+}
+
+/// A scheduler configuration and where its running width came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    pub sched: SchedulerConfig,
+    pub max_running: Sourced<u32>,
+}
+
+impl Planned {
+    /// The plan's facts as lines, for the start line and `GET /v1/engine`.
+    pub fn lines(&self) -> Vec<AttachFact> {
+        vec![AttachFact {
+            name: "max_running",
+            value: self.max_running.value.to_string(),
+            source: self.max_running.source.to_string(),
+        }]
+    }
 }
 
 /// The scheduler's configuration: the width from the device budget, and the
 /// settings that make a reply independent of the load (module documentation).
+/// `model` is the checkpoint's description, `facts` what it was attached with.
 pub fn plan(
-    facts: &ModelFacts,
+    model: &ModelFacts,
+    facts: &MlxFacts,
     weights_bytes: u64,
     device_budget_bytes: Option<u64>,
     cfg: &MlxConfig,
 ) -> Result<SchedulerConfig, OmError> {
-    let has_recurrent = facts.has_recurrent();
-    let context_pages = cfg.context_tokens.div_ceil(PAGE_TOKENS).max(1);
+    plan_sourced(model, facts, weights_bytes, device_budget_bytes, cfg).map(|p| p.sched)
+}
+
+/// [`plan`], with the source of the running width.
+pub fn plan_sourced(
+    model: &ModelFacts,
+    facts: &MlxFacts,
+    weights_bytes: u64,
+    device_budget_bytes: Option<u64>,
+    cfg: &MlxConfig,
+) -> Result<Planned, OmError> {
+    let page_tokens = facts.page_tokens.value;
+    if page_tokens == 0 || !page_tokens.is_multiple_of(om_intel::PAGE_TOKENS) {
+        return Err(OmError::Refused(format!(
+            "server.mlx: the memory plan counts in om-intel's pages, so a page must hold a whole \
+             number of them, at least one (page_tokens={page_tokens}, intel_page_tokens={}, \
+             source={})",
+            om_intel::PAGE_TOKENS,
+            facts.page_tokens.source
+        )));
+    }
+    let has_recurrent = model.has_recurrent();
+    let context_pages = cfg.context_tokens.div_ceil(page_tokens).max(1);
     // Packet DAG-2b. The stride of reuse checkpoints, in this module's pages.
     let reuse_stride =
         match (cfg.prefix, has_recurrent, cfg.checkpoint_stride) {
@@ -338,11 +841,11 @@ pub fn plan(
         };
     // `om-intel` counts in pages of its own size, so it is given whole pages of
     // this one. A stride of the whole context asks for one checkpoint each.
-    let reserved_tokens = context_pages.saturating_mul(PAGE_TOKENS);
-    let intel_stride = |pages: u32| pages.saturating_mul(PAGE_TOKENS) / om_intel::PAGE_TOKENS;
+    let reserved_tokens = context_pages.saturating_mul(page_tokens);
+    let intel_stride = |pages: u32| pages.saturating_mul(page_tokens) / om_intel::PAGE_TOKENS;
     let memory = size_memory(
-        facts,
-        STATE,
+        model,
+        facts.state_dtype.value,
         &Operator {
             purpose: Purpose::Serve,
             context_tokens: reserved_tokens,
@@ -355,9 +858,33 @@ pub fn plan(
         },
     )?;
     let max_running = match cfg.max_running {
-        Some(n) => n,
-        None => memory.max_running.min(DEFAULT_MAX_RUNNING),
+        Some(n) => Sourced {
+            value: n,
+            source: Source::Operator {
+                flag: "--max-running",
+            },
+        },
+        None if memory.max_running < DEFAULT_MAX_RUNNING => Sourced {
+            value: memory.max_running,
+            source: Source::Plan {
+                rule: format!(
+                    "what the device budget holds (usable_bytes={}, per_sequence_bytes={})",
+                    memory.usable_bytes, memory.per_sequence_bytes
+                ),
+            },
+        },
+        None => Sourced {
+            value: DEFAULT_MAX_RUNNING,
+            source: Source::Plan {
+                rule: format!(
+                    "the default cap, the widest width served in R-033 and R-035 (fits={})",
+                    memory.max_running
+                ),
+            },
+        },
     };
+    let sourced_width = max_running.clone();
+    let max_running = max_running.value;
     if max_running < MIN_RUNNING {
         return Err(OmError::Refused(format!(
             "server.mlx: the server batches at least {MIN_RUNNING} sequences (max_running={max_running}, \
@@ -386,26 +913,30 @@ pub fn plan(
         None => 2,
     };
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
-    Ok(SchedulerConfig {
-        page_tokens: PAGE_TOKENS,
+    let sched = SchedulerConfig {
+        page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: if has_recurrent {
             product(max_running, per_sequence_snapshots, "the snapshot count")?
         } else {
             0
         },
-        vocab_size: facts.vocab_size,
+        vocab_size: model.vocab_size,
         has_recurrent,
         mode: DetMode::Deterministic,
         max_running,
         max_seqs_per_step: max_running,
-        token_budget: product(max_running, PAGE_TOKENS, "the token budget")?,
-        prefill_chunk: PAGE_TOKENS,
+        token_budget: product(max_running, page_tokens, "the token budget")?,
+        prefill_chunk: page_tokens,
         prefix_cache,
         max_waiting: cfg.max_waiting,
         persist: false,
         prefix_index,
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
+    };
+    Ok(Planned {
+        sched,
+        max_running: sourced_width,
     })
 }
 
@@ -422,22 +953,41 @@ pub fn start(
         mut spec,
         proof,
         weights_bytes,
+        facts,
+        kernels: _,
     } = attached;
+    if cfg.pipeline_depth > 1 && cfg.overlap {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --pipeline-depth {} with --overlap on: nothing has measured the \
+             overlapped step with two steps in flight (packet ASYNC-M1); pass --overlap off",
+            cfg.pipeline_depth
+        )));
+    }
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
     }
-    let sched = plan(&spec.model.facts(), weights_bytes, device_budget_bytes, cfg)?;
+    let planned = plan_sourced(
+        &spec.model.facts(),
+        &facts,
+        weights_bytes,
+        device_budget_bytes,
+        cfg,
+    )?;
+    let mut lines = facts.lines();
+    lines.extend(planned.lines());
     let backend = BackendConfig {
-        sched,
+        sched: planned.sched,
         ingress: cfg.ingress,
         queue: cfg.queue,
         regulator: cfg.regulator,
         max_positions: Some(cfg.context_tokens),
+        pipeline_depth: cfg.pipeline_depth,
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),
         row: proof.row,
         mlx_version: LINKED_MLX_VERSION.unwrap_or("none"),
+        facts: lines,
     };
     Backend::start(kind, identity, spec, backend, run_dir)
 }
@@ -489,6 +1039,26 @@ mod tests {
         om_discover::from_config_json(json).unwrap().facts()
     }
 
+    /// The towers the PR-MLX-3 rows ran without, as the checkpoint's files
+    /// state them. The repository holds no configuration of those
+    /// checkpoints; `attach_checkpoint` reads the real ones on the Mac.
+    fn proven_towers() -> Towers {
+        Towers {
+            text_prefix: "language_model.".to_string(),
+            declared: vec!["vision_config"],
+            prefixes: vec!["vision_tower.".to_string()],
+        }
+    }
+
+    /// The facts the first PR-MLX-3 row attaches with.
+    fn mlx() -> MlxFacts {
+        read_facts(&proven_towers(), &PROVEN[0]).unwrap()
+    }
+
+    fn page() -> u32 {
+        mlx().page_tokens.value
+    }
+
     fn budget(gib: u64) -> Option<u64> {
         Some(gib << 30)
     }
@@ -507,11 +1077,11 @@ mod tests {
                     context_tokens,
                     ..MlxConfig::default()
                 };
-                let s = plan(&facts, 1 << 30, budget(1024), &cfg).unwrap();
+                let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
                 assert_eq!((s.max_running, s.max_seqs_per_step), (n, n));
                 assert!(s.token_budget >= n * s.prefill_chunk);
-                assert_eq!((s.prefill_chunk, s.page_tokens), (PAGE_TOKENS, PAGE_TOKENS));
-                assert_eq!(s.page_count, n * context_tokens.div_ceil(PAGE_TOKENS));
+                assert_eq!((s.prefill_chunk, s.page_tokens), (page(), page()));
+                assert_eq!(s.page_count, n * context_tokens.div_ceil(page()));
                 assert_eq!(s.snapshot_count, n * 2);
                 assert!(!s.prefix_cache && !s.persist);
                 assert_eq!(s.mode, DetMode::Deterministic);
@@ -523,9 +1093,9 @@ mod tests {
     fn the_width_is_what_the_device_holds_and_never_one() {
         let facts = hybrid();
         let cfg = MlxConfig::default();
-        let wide = plan(&facts, 1 << 30, budget(1024), &cfg).unwrap();
+        let wide = plan(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!(wide.max_running, DEFAULT_MAX_RUNNING);
-        let memory = |bytes| plan(&facts, 1 << 30, Some(bytes), &cfg);
+        let memory = |bytes| plan(&facts, &mlx(), 1 << 30, Some(bytes), &cfg);
         // The first budget that starts is the one that holds two.
         let (mut none, mut some) = (2u64 << 30, 1024u64 << 30);
         while some - none > 1 {
@@ -540,15 +1110,15 @@ mod tests {
             max_running: Some(1),
             ..cfg.clone()
         };
-        let e = plan(&facts, 1 << 30, budget(1024), &one).unwrap_err();
+        let e = plan(&facts, &mlx(), 1 << 30, budget(1024), &one).unwrap_err();
         assert!(e.to_string().contains("at least 2"), "{e}");
         // A width the memory does not hold, and a device that told no budget.
         let many = MlxConfig {
             max_running: Some(1000),
             ..cfg.clone()
         };
-        assert!(plan(&facts, 1 << 30, budget(8), &many).is_err());
-        assert!(plan(&facts, 1 << 30, None, &cfg).is_err());
+        assert!(plan(&facts, &mlx(), 1 << 30, budget(8), &many).is_err());
+        assert!(plan(&facts, &mlx(), 1 << 30, None, &cfg).is_err());
     }
 
     /// Packet DAG-2b. Reuse is the typed DAG or nothing; under it a recurrent
@@ -566,8 +1136,8 @@ mod tests {
                 checkpoint_stride: Some(stride),
                 ..MlxConfig::default()
             };
-            let s = plan(&facts, 1 << 30, budget(1024), &dag).unwrap();
-            let pages = context_tokens / PAGE_TOKENS;
+            let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &dag).unwrap();
+            let pages = context_tokens / page();
             assert!(s.prefix_cache && !s.persist);
             assert_eq!(s.prefix_index, om_sched::PrefixIndex::Dag);
             assert_eq!(s.checkpoint_stride, Some(stride));
@@ -582,7 +1152,8 @@ mod tests {
                 context_tokens,
                 ..MlxConfig::default()
             };
-            let roomy = |c: &MlxConfig| plan(&facts, 1 << 30, budget(6), c).map(|s| s.max_running);
+            let roomy =
+                |c: &MlxConfig| plan(&facts, &mlx(), 1 << 30, budget(6), c).map(|s| s.max_running);
             let with = MlxConfig {
                 max_running: None,
                 ..dag.clone()
@@ -592,7 +1163,7 @@ mod tests {
             }
         }
         let refused = |c: MlxConfig, needle: &str| {
-            let e = plan(&facts, 1 << 30, budget(1024), &c)
+            let e = plan(&facts, &mlx(), 1 << 30, budget(1024), &c)
                 .unwrap_err()
                 .to_string();
             assert!(e.contains(needle), "{e}");
@@ -624,8 +1195,565 @@ mod tests {
             "checkpoint_stride=1",
         );
         // Off is the default and plans as before.
-        let s = plan(&facts, 1 << 30, budget(1024), &base).unwrap();
+        let s = plan(&facts, &mlx(), 1 << 30, budget(1024), &base).unwrap();
         assert!(!s.prefix_cache);
         assert_eq!(s.snapshot_count, 4);
+    }
+
+    // ------------------------------------------------------------ kernels
+
+    use om_ir::core::Fact;
+    use om_ir::model::{FfnKind, WeightFormat};
+    use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
+
+    /// The M1 of ledger row R-006 with the MLX backend compiled in.
+    fn m1_mlx() -> Substrate {
+        Substrate {
+            os: Os::Macos,
+            arch: Arch::Arm64,
+            logical_cores: 8,
+            perf_cores: Some(4),
+            memory_bytes: 8_589_934_592,
+            page_bytes: 16_384,
+            backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+            cpu_name: Some("Apple M1".into()),
+        }
+    }
+
+    /// The accelerator record of R-006.
+    fn m1_metal() -> Accelerator {
+        Accelerator {
+            kind: AcceleratorKind::Metal,
+            unified_memory: true,
+            working_set_bytes: Some(5_726_633_984),
+            max_buffer_bytes: Some(4_294_967_296),
+            name: Some("Apple M1".into()),
+        }
+    }
+
+    /// A test input, not a checkpoint's facts: the hybrid configuration with
+    /// each sparse feed-forward made dense, as both proven checkpoints are,
+    /// and the weights stated as the 4-bit affine format of
+    /// `evidence/m1/v1-audit/intel-4bit.txt` (group 64, bfloat16 scales and
+    /// biases).
+    fn dense_4bit() -> ModelFacts {
+        let mut facts = hybrid();
+        for l in &mut facts.layers {
+            l.ffn = FfnKind::Dense;
+        }
+        facts.numerics.weights = Fact::Known(WeightFormat::Affine {
+            bits: 4,
+            group_size: 64,
+            scale: Dtype::Bf16,
+            bias: Dtype::Bf16,
+        });
+        facts
+    }
+
+    fn band(phase: Phase, rows: u32, context: u32) -> Band {
+        Band::of(phase, rows, context).unwrap()
+    }
+
+    fn chosen(k: &ServedKernels, b: Band, op: Operation) -> KernelVariant {
+        let (_, list) = k.bands.iter().find(|(x, _)| *x == b).unwrap();
+        list.iter().find(|(o, _)| *o == op).unwrap().1
+    }
+
+    #[test]
+    fn every_served_band_binds_the_kernel_the_executor_runs_and_the_receipt_names_it() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let k = served_kernels(&machine, &dense_4bit(), page()).unwrap();
+        assert_eq!(k.attn_read, AttnRead::PagedDecode);
+        assert_eq!(k.bands.len(), served_bands(page()).len());
+        use KernelVariant::*;
+        let decode4 = band(Phase::Decode, 4, 300);
+        let prefill13 = band(Phase::PrefillChunk, 13, 300);
+        let prefill16 = band(Phase::PrefillChunk, 16, 300);
+        let prefill17 = band(Phase::PrefillChunk, 17, 300);
+        let prefill64 = band(Phase::PrefillChunk, 64, 300);
+        let prefill1 = band(Phase::PrefillChunk, 1, 300);
+        let first = band(Phase::PrefillChunk, 1, 1);
+        assert_eq!(chosen(&k, decode4, Operation::Linear), RtQmvRows);
+        assert_eq!(chosen(&k, decode4, Operation::Head), RtQmvRows);
+        assert_eq!(chosen(&k, decode4, Operation::AttentionPaged), RtPagedSdpa);
+        // A short prefill piece is MLX's per-matrix dispatch, not one kernel;
+        // from 17 rows every matrix is `qmm`.
+        assert_eq!(chosen(&k, prefill13, Operation::Linear), MlxQmatmulDispatch);
+        assert_eq!(chosen(&k, prefill16, Operation::Linear), MlxQmatmulDispatch);
+        assert_eq!(chosen(&k, prefill17, Operation::Linear), MlxQmm);
+        assert_eq!(chosen(&k, prefill64, Operation::Linear), MlxQmm);
+        // The head of a prefill chunk reads its last row only: MLX's vector
+        // kernel, factored, at every width.
+        for b in [prefill13, prefill16, prefill17, prefill64] {
+            assert_eq!(chosen(&k, b, Operation::Head), MlxQmv, "{b}");
+        }
+        assert_eq!(chosen(&k, prefill16, Operation::AttentionPaged), MlxSdpa);
+        assert_eq!(chosen(&k, prefill1, Operation::Head), MlxQmv);
+        assert_eq!(chosen(&k, prefill1, Operation::AttentionPaged), RtPagedSdpa);
+        assert_eq!(chosen(&k, first, Operation::AttentionPaged), MlxSdpa);
+        // The receipt binding names one variant per operation in every band,
+        // each with its bytes read as the named hole (K-R8).
+        let binding = k.binding().unwrap();
+        assert_eq!(binding.bands().count(), k.bands.len());
+        let list = binding.get(decode4.id()).unwrap();
+        assert!(list
+            .iter()
+            .any(|c| c.operation == Operation::Linear.id() && c.variant == RtQmvRows.id()));
+        assert!(
+            list.iter()
+                .all(|c| c.bytes_read
+                    == Reported::NotReported(NotReportedReason::NoPerKernelCounters))
+        );
+    }
+
+    #[test]
+    fn a_band_with_no_served_kernel_is_refused_by_name() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let on_m1 = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        // A sparse feed-forward: the executor runs no expert kernel.
+        let e = served_kernels(
+            &on_m1,
+            &{
+                let mut f = dense_4bit();
+                f.layers[0].ffn = hybrid().layers[0].ffn;
+                f
+            },
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("server.mlx: H-KERNEL-01") && e.contains("moe_route"),
+            "{e}"
+        );
+        // No device record: the shared-memory kernels do not fit.
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: None,
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("H-KERNEL-01")
+                && e.contains(
+                    "mlx-embed: it runs on device metal and the hardware record holds none"
+                ),
+            "{e}"
+        );
+        // A device without unified memory.
+        let discrete = Accelerator {
+            unified_memory: false,
+            ..m1_metal()
+        };
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: Some(&discrete),
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("unified_memory"), "{e}");
+        // A host without the MLX backend.
+        let reference = Substrate {
+            backends: Backends::of(&[Backend::Reference]),
+            ..m1_mlx()
+        };
+        let e = served_kernels(
+            &Machine {
+                substrate: &reference,
+                accelerator: Some(&metal),
+            },
+            &dense_4bit(),
+            page(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+    }
+
+    /// The executor check is live: the same registry choice under the
+    /// gather read is refused, naming the band, both variants and the read.
+    #[test]
+    fn a_selection_the_executor_would_not_run_is_refused_naming_both() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let registry = Registry::shipped().unwrap();
+        let bound = bind_bands(
+            &registry,
+            &machine,
+            &needs(&dense_4bit()).unwrap(),
+            Purpose::Serve,
+            &served_bands(page()),
+        )
+        .unwrap();
+        assert!(agree(&bound, AttnRead::PagedDecode).is_ok());
+        let e = agree(&bound, AttnRead::GatherSdpa).unwrap_err().to_string();
+        assert!(
+            e.contains("executor does not run")
+                && e.contains("chosen=rt-paged-sdpa")
+                && e.contains("executor=mlx-sdpa")
+                && e.contains("attn_read=GatherSdpa"),
+            "{e}"
+        );
+    }
+
+    /// The reading of PR 108's first version, planted: `mlx-qmm` named for
+    /// the head and for every prefill chunk of two rows or more. The executor
+    /// check refuses it at the first band where the executor runs something
+    /// else (the review's blocker B2): the band probe and `agree` read the
+    /// executor, not the registry.
+    #[test]
+    fn the_registry_reading_qmm_for_the_head_and_short_pieces_is_refused() {
+        use om_intel::kernels::{Entry, VARIANTS};
+        use om_ir::kernel::RowSpan;
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let qmm = VARIANTS
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        let old_qmm = Entry {
+            operations: &[Operation::Linear, Operation::Head],
+            rows: RowSpan {
+                min: 2,
+                max: u32::MAX,
+            },
+            ..*qmm
+        };
+        let planted: Vec<Entry> = VARIANTS
+            .iter()
+            .filter(|e| {
+                !(e.variant == KernelVariant::MlxQmatmulDispatch
+                    || e.variant == KernelVariant::MlxQmm
+                    || (e.variant == KernelVariant::MlxQmv && e.rows.min >= 2))
+            })
+            .copied()
+            .chain([old_qmm])
+            .collect();
+        let registry = Registry::new(&planted).unwrap();
+        let bound = bind_bands(
+            &registry,
+            &machine,
+            &needs(&dense_4bit()).unwrap(),
+            Purpose::Serve,
+            &served_bands(page()),
+        )
+        .unwrap();
+        let e = agree(&bound, AttnRead::PagedDecode)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("executor does not run")
+                && e.contains("prefill rows=2")
+                && e.contains("chosen=mlx-qmm")
+                && e.contains("executor=mlx-qmatmul-dispatch"),
+            "{e}"
+        );
+        // With only the short pieces taken out of the old entry, the head is
+        // what is refused.
+        let wide = Entry {
+            rows: RowSpan {
+                min: 17,
+                max: u32::MAX,
+            },
+            ..old_qmm
+        };
+        let planted: Vec<Entry> = VARIANTS
+            .iter()
+            .filter(|e| {
+                !(e.variant == KernelVariant::MlxQmm
+                    || (e.variant == KernelVariant::MlxQmv && e.rows.min >= 2))
+            })
+            .copied()
+            .chain([wide])
+            .collect();
+        let registry = Registry::new(&planted).unwrap();
+        let needs_head: Vec<_> = needs(&dense_4bit())
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.operation == Operation::Head)
+            .collect();
+        let bands: Vec<Band> = served_bands(page())
+            .into_iter()
+            .filter(|b| b.phase() == Phase::PrefillChunk && b.rows().range().0 >= 17)
+            .collect();
+        let bound = bind_bands(&registry, &machine, &needs_head, Purpose::Serve, &bands).unwrap();
+        let e = agree(&bound, AttnRead::PagedDecode)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("operation=head")
+                && e.contains("chosen=mlx-qmm")
+                && e.contains("executor=mlx-qmv"),
+            "{e}"
+        );
+    }
+
+    /// Packet B1-FACTS. `page_tokens` and `ran_without` of every row are what
+    /// its run files record, file by file.
+    #[test]
+    fn the_proven_rows_state_what_their_run_files_record() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/mlx3/run");
+        let mut seen = vec![0usize; PROVEN.len()];
+        for read in ["gather-sdpa", "paged-decode"] {
+            for width in ["4bit", "8bit"] {
+                for run in ["A", "B"] {
+                    let path = root.join(read).join(format!("{width}-ours-{run}.txt"));
+                    let text = std::fs::read_to_string(&path)
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    let field = |key: &str| -> Vec<&str> {
+                        let lines: Vec<&str> = text
+                            .lines()
+                            .filter_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+                            .collect();
+                        assert_eq!(lines.len(), 1, "{}: {key}", path.display());
+                        lines[0].split_whitespace().collect()
+                    };
+                    let digest = field("weights_digest")[0];
+                    let i = PROVEN
+                        .iter()
+                        .position(|p| p.weights_digest == digest)
+                        .unwrap_or_else(|| panic!("{}: no row for {digest}", path.display()));
+                    seen[i] += 1;
+                    let page: u32 = field("page_tokens")[0].parse().unwrap();
+                    assert_eq!(PROVEN[i].page_tokens, page, "{}", path.display());
+                    assert_eq!(
+                        PROVEN[i].ran_without,
+                        field("ignored_prefixes").as_slice(),
+                        "{}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert_eq!(seen, vec![4; PROVEN.len()], "each row in four run files");
+    }
+
+    /// Packet B1-FACTS. With the facts each row attaches with, the plan is
+    /// main's before the literals were moved, input for input, refusals
+    /// included. The repository holds no configuration of the proven
+    /// checkpoints, so the models are the real extracts of `om-discover`.
+    #[test]
+    fn each_proven_row_plans_as_main_did() {
+        let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        for p in PROVEN {
+            let facts = read_facts(&proven_towers(), p).unwrap();
+            let mut got = Vec::new();
+            for (name, json) in [
+                (
+                    "hybrid",
+                    include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json"),
+                ),
+                (
+                    "qwq",
+                    include_str!("../../om-discover/testdata/qwq_32b_qwen2.json"),
+                ),
+            ] {
+                let model = om_discover::from_config_json(json).unwrap().facts();
+                for budget in [Some(6u64 << 30), Some(8u64 << 30), Some(1024u64 << 30)] {
+                    for mr in [None, Some(2u32), Some(3)] {
+                        for ctx in [64u32, 65, 2048, 8192] {
+                            for (prefix, stride) in [
+                                (PrefixChoice::Off, None),
+                                (PrefixChoice::Dag, Some(1u32)),
+                                (PrefixChoice::Dag, Some(2)),
+                            ] {
+                                let cfg = MlxConfig {
+                                    max_running: mr,
+                                    context_tokens: ctx,
+                                    prefix,
+                                    checkpoint_stride: stride,
+                                    ..MlxConfig::default()
+                                };
+                                let r = plan(&model, &facts, 1 << 30, budget, &cfg);
+                                got.push(format!(
+                                    "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
+                                    match r {
+                                        Ok(s) => format!("{s:?}"),
+                                        Err(e) => format!("ERR {e}"),
+                                    }
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(got.len(), want.len(), "{}", p.name);
+            for (g, w) in got.iter().zip(&want) {
+                assert_eq!(g, w, "{}", p.name);
+            }
+        }
+    }
+
+    /// Packet B1-FACTS. Each fact is reported with where it was read.
+    #[test]
+    fn every_fact_names_its_source() {
+        let lines = mlx().lines();
+        let got: Vec<(&str, &str)> = lines.iter().map(|l| (l.name, l.value.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("page_tokens", "64"),
+                ("kv_dtype", "bf16"),
+                ("state_dtype", "f32"),
+                ("ignored_prefixes", "vision_tower.")
+            ]
+        );
+        assert_eq!(
+            lines[0].source,
+            "PR-MLX-3 row R-030: page_tokens in its run files (evidence/m1/mlx3/run/)"
+        );
+        for l in &lines[1..3] {
+            assert!(
+                l.source
+                    .starts_with("executor requirement: rt_mlx_model_executor.cpp S4 and S14"),
+                "{l:?}"
+            );
+        }
+        assert_eq!(
+            lines[3].source,
+            "checkpoint config.json: vision_config declared; tensor names outside the text \
+             prefix \"language_model.\" in the weight headers"
+        );
+        // The width: the operator's, what the memory holds, or the default cap.
+        let facts = hybrid();
+        let width = |max_running, bytes| {
+            let cfg = MlxConfig {
+                max_running,
+                ..MlxConfig::default()
+            };
+            let p = plan_sourced(&facts, &mlx(), 1 << 30, Some(bytes), &cfg).ok()?;
+            assert_eq!(p.lines()[0].name, "max_running");
+            Some((p.max_running.value, p.lines()[0].source.clone()))
+        };
+        assert_eq!(
+            width(Some(3), 1024 << 30),
+            Some((3, "operator: --max-running".to_string()))
+        );
+        let (n, why) = width(None, 1024 << 30).unwrap();
+        assert!(
+            n == DEFAULT_MAX_RUNNING && why.contains("default cap") && why.contains("R-033"),
+            "{why}"
+        );
+        // The first budget that starts holds fewer than the cap.
+        let (n, why) = (2u64..).find_map(|step| width(None, step << 26)).unwrap();
+        assert!(
+            (MIN_RUNNING..DEFAULT_MAX_RUNNING).contains(&n)
+                && why.starts_with("memory plan: what the device budget holds (usable_bytes="),
+            "{n} {why}"
+        );
+    }
+
+    /// Packet B1-FACTS. The page size is the attached one, not a constant:
+    /// another row's size plans at that size, and one the memory plan cannot
+    /// count in is refused with its source.
+    #[test]
+    fn the_page_size_is_the_attached_one_and_a_bad_one_is_refused() {
+        let facts = hybrid();
+        let cfg = MlxConfig {
+            max_running: Some(2),
+            context_tokens: 2048,
+            ..MlxConfig::default()
+        };
+        let mut other = mlx();
+        other.page_tokens.value = 32;
+        let s = plan(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
+        assert_eq!((s.page_tokens, s.prefill_chunk), (32, 32));
+        assert_eq!((s.page_count, s.token_budget), (2 * 64, 2 * 32));
+        for bad in [0, 8, 24, 65] {
+            other.page_tokens.value = bad;
+            let e = plan(&facts, &other, 1 << 30, budget(1024), &cfg)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.starts_with("server.mlx: the memory plan counts in om-intel's pages")
+                    && e.contains(&format!("page_tokens={bad}, intel_page_tokens=16"))
+                    && e.contains("source=PR-MLX-3 row R-030"),
+                "{e}"
+            );
+        }
+    }
+
+    /// Packet B1-FACTS. A row with no page size, and a checkpoint whose files
+    /// leave other towers out than its row ran without, are refused by name.
+    #[test]
+    fn a_missing_page_size_and_other_towers_are_refused_by_name() {
+        let bad = Proven {
+            page_tokens: 0,
+            ..PROVEN[1]
+        };
+        let e = read_facts(&proven_towers(), &bad).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            "server.mlx: H-ENGINE-01: the PR-MLX-3 row states no page size, and none is guessed \
+             (checkpoint=Qwen3.5-0.8B 4-bit, row=R-030, page_tokens=0)"
+        );
+        for (prefixes, read) in [
+            (vec![], "none"),
+            (vec!["visual.".to_string()], "visual."),
+            (
+                vec!["mtp.".to_string(), "vision_tower.".to_string()],
+                "mtp.|vision_tower.",
+            ),
+        ] {
+            let towers = Towers {
+                prefixes,
+                ..proven_towers()
+            };
+            let e = read_facts(&towers, &PROVEN[0]).unwrap_err().to_string();
+            assert_eq!(
+                e,
+                format!(
+                    "server.mlx: H-ENGINE-01: the towers this checkpoint's own files leave \
+                     outside the text model are not the ones its PR-MLX-3 row ran without \
+                     (read={read}, ran_without=vision_tower., text_prefix=\"language_model.\", \
+                     row=R-030)"
+                )
+            );
+        }
+        // The real Qwen3.6 extract states no tower: with text tensors only it
+        // reads none, which is not what the rows ran without.
+        let towers = om_discover::towers_from_config(
+            include_str!("../../om-discover/testdata/qwen3_6_moe_text_config.json"),
+            &["language_model.model.layers.0.input_layernorm.weight".to_string()],
+            "language_model.",
+        )
+        .unwrap();
+        let e = read_facts(&towers, &PROVEN[0]).unwrap_err().to_string();
+        assert!(e.contains("(read=none, ran_without=vision_tower."), "{e}");
+        // What the executor is told to leave unread is what was read.
+        assert_eq!(
+            settings(&mlx()).ignored_prefixes,
+            vec!["vision_tower.".to_string()]
+        );
+        // A row's list is compared as a set.
+        let twice = Proven {
+            ran_without: &["vision_tower.", "vision_tower."],
+            ..PROVEN[0]
+        };
+        assert_eq!(read_facts(&proven_towers(), &twice).unwrap(), mlx());
     }
 }

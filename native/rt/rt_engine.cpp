@@ -35,7 +35,6 @@
 #include "rt_executor.h"
 #include "rt_internal.h"
 #ifdef RT_HAVE_MLX_EXECUTOR
-#include "rt_mlx_executor.h"
 #include "rt_mlx_model_executor.h"
 #endif
 #include "rt_embed_pool.h"
@@ -69,8 +68,30 @@ namespace {
 
 using rt::Diag;
 
+// Packet ASYNC-1: the bytes one step left in a page or snapshot it may have
+// written, copied by the worker at the end of the step (rt_engine_set_capture).
+struct Captured {
+    uint32_t kind = 0;  // RT_CAPTURE_PAGE / RT_CAPTURE_SNAPSHOT
+    uint32_t index = 0;
+    uint32_t generation = 0;
+    std::vector<uint8_t> bytes;
+};
+
+// Packet ASYNC-1: what the step the worker ran last left for a sequence, the
+// source of a relayed token (RT_SEQ_RELAY).
+struct RelaySource {
+    uint64_t plan_id = 0;
+    uint32_t next_pos = 0;  // context_len + query_len + accepted drafts
+    uint32_t token = 0;     // the last token the step sampled for the sequence
+    int32_t status = RT_OK; // the sequence's status in that step
+    bool has_token = false;
+};
+
 struct Ticket {
     rt::OwnedPlan plan;
+    bool capture = false;                       // rt_engine_set_capture was on at submit
+    std::vector<Captured> captured;             // filled by the worker when `capture`
+    uint32_t relayed = 0;                       // RT_SEQ_RELAY tokens resolved for this step
     std::vector<rt_page_ref> pinned_pages;      // deduplicated block-table refs
     std::vector<rt_snapshot_ref> pinned_snaps;  // deduplicated non-zero snapshot refs
     std::vector<rt_embed_ref> pinned_embeds;    // deduplicated embed refs
@@ -164,10 +185,11 @@ std::unique_ptr<rt::Executor> build_executor(const rt_model_desc& model, const r
 #ifdef RT_HAVE_MLX_EXECUTOR
     if (weights && !settings)
         rt::fail(RT_INTERNAL, "real weights reached the executor factory with no stated settings");
+    if (!weights && pool.executor == RT_EXECUTOR_MLX)
+        rt::fail(RT_UNSUPPORTED, "pool.executor: RT_EXECUTOR_MLX needs real weights (rt_engine_create_mlx); "
+                                 "the weightless MLX executor was removed (DEL-1)");
     auto exec = weights ? rt::make_mlx_model_executor(model, *weights, *settings, pool.page_tokens)
-        : pool.executor == RT_EXECUTOR_MLX
-        ? rt::make_mlx_executor(model, pool.page_tokens)
-        : rt::make_reference_executor(model, pool.page_tokens);
+                        : rt::make_reference_executor(model, pool.page_tokens);
 #else
     (void)settings;
     if (weights) rt::fail(RT_UNSUPPORTED, "real-weight executor not compiled into this engine (build with rt-mlx)");
@@ -242,6 +264,12 @@ struct rt_engine {
     uint64_t rejected = 0;
     bool shutting_down = false;
     bool overlap = false;  // rt_engine_set_overlap
+    bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
+    // Collected tickets' captures, kept until rt_capture_release.
+    std::unordered_map<uint64_t, std::vector<Captured>> captures;
+    // Worker-only: the outputs of the step the worker ran last, by seq_id. A
+    // relayed token comes from here and nowhere else (packet ASYNC-1).
+    std::unordered_map<uint64_t, RelaySource> relay_src;
     rt_engine_timing timing{};  // running totals; now_ns filled on read
     std::string fault;          // first broken invariant; empty on a healthy engine
 
@@ -593,8 +621,115 @@ struct rt_engine {
         return "ticket " + std::to_string(id) + " plan " + std::to_string(t.plan.plan_id);
     }
 
+    // Packet ASYNC-1. Writes each relayed token into the step's own copy of
+    // the plan and clears its flag; a relay that cannot be resolved is named
+    // in `unresolved` (index -> reason) and its placeholder stays. Worker only.
+    void resolve_relays(uint64_t id, Ticket& t, std::vector<std::pair<size_t, std::string>>& unresolved) {
+        for (size_t i = 0; i < t.plan.seqs.size(); ++i) {
+            rt_seq_plan& s = t.plan.seqs[i];
+            if ((s.flags & RT_SEQ_RELAY) == 0) continue;
+            s.flags &= ~RT_SEQ_RELAY;
+            ++t.relayed;
+            const auto it = relay_src.find(s.seq_id);
+            std::string why;
+            if (it == relay_src.end()) {
+                why = Diag("relay: the step run before this one has no output for the sequence")
+                          .kv("ticket", id)
+                          .kv("seq_id", s.seq_id)
+                          .str();
+            } else if (it->second.status != RT_OK || !it->second.has_token) {
+                why = Diag("relay: the sequence failed in the step run before this one")
+                          .kv("ticket", id)
+                          .kv("seq_id", s.seq_id)
+                          .kv("source_plan_id", it->second.plan_id)
+                          .kv("source_status", rt::status_name(it->second.status))
+                          .str();
+            } else if (it->second.next_pos != s.context_len) {
+                why = Diag("relay: the step run before this one ended the sequence at another position")
+                          .kv("ticket", id)
+                          .kv("seq_id", s.seq_id)
+                          .kv("source_plan_id", it->second.plan_id)
+                          .kv("source_next_pos", it->second.next_pos)
+                          .kv("context_len", s.context_len)
+                          .str();
+            } else {
+                t.plan.tokens[t.plan.cu_seqlens[i]] = it->second.token;
+                continue;
+            }
+            unresolved.emplace_back(i, std::move(why));
+        }
+    }
+
+    // Packet ASYNC-1. The outputs of the step just run become the only relay
+    // source. Worker only.
+    void keep_relay_source(const Ticket& t) {
+        relay_src.clear();
+        for (size_t i = 0; i < t.plan.seqs.size() && i < t.out.seqs.size(); ++i) {
+            const rt_seq_plan& p = t.plan.seqs[i];
+            const rt::SeqOutput& o = t.out.seqs[i];
+            RelaySource r;
+            r.plan_id = t.plan.plan_id;
+            r.status = o.status;
+            r.has_token = !o.tokens.empty();
+            r.token = r.has_token ? o.tokens.back() : 0;
+            r.next_pos = p.context_len + p.query_len + o.accepted_drafts;
+            relay_src[p.seq_id] = r;
+        }
+    }
+
+    // Packet ASYNC-1. Copies every page each sequence may have written and
+    // every snapshot_out, under the mutex (the pools' bookkeeping is shared).
+    // Worker only, before the step's pins are released.
+    void capture_step(Ticket& t) {
+        std::lock_guard<std::mutex> lk(mu);
+        const uint32_t pt = pool_desc.page_tokens;
+        const uint64_t page_bytes = executor->page_floats() * (pages.is_bf16() ? 2u : 4u);
+        const uint64_t snap_bytes = executor->snapshot_floats() * (snapshots.is_bf16() ? 2u : 4u);
+        for (const rt_seq_plan& s : t.plan.seqs) {
+            const uint64_t end = uint64_t(s.context_len) + s.query_len + s.draft_count;
+            const uint64_t first = s.context_len / pt;
+            const uint64_t last = (end + pt - 1) / pt;
+            for (uint64_t b = first; b < last && b < s.block_count; ++b) {
+                const rt_page_ref p = t.plan.block_table[s.block_offset + b];
+                bool seen = false;
+                for (const Captured& c : t.captured)
+                    if (c.kind == RT_CAPTURE_PAGE && c.index == p.index && c.generation == p.generation) seen = true;
+                if (seen) continue;
+                Captured c;
+                c.kind = RT_CAPTURE_PAGE;
+                c.index = p.index;
+                c.generation = p.generation;
+                c.bytes.resize(page_bytes);
+                pages.read_raw(p, c.bytes.data(), page_bytes);
+                t.captured.push_back(std::move(c));
+            }
+            if (s.snapshot_out.generation != 0) {
+                Captured c;
+                c.kind = RT_CAPTURE_SNAPSHOT;
+                c.index = s.snapshot_out.index;
+                c.generation = s.snapshot_out.generation;
+                c.bytes.resize(snap_bytes);
+                snapshots.read_raw(s.snapshot_out, c.bytes.data(), snap_bytes);
+                t.captured.push_back(std::move(c));
+            }
+        }
+    }
+
     void run_ticket(uint64_t id, Ticket& t) noexcept {
         bool threw = true;  // cleared once execute() and its shape check pass
+        std::vector<std::pair<size_t, std::string>> unresolved;
+        try {
+            resolve_relays(id, t, unresolved);
+        } catch (...) {
+            // Only allocation can throw here; the step cannot say which relay
+            // it could not resolve, so it fails as a whole below.
+            t.status = RT_INTERNAL;
+            try {
+                t.failure = step_name(id, t) + ": relay resolution failed: " + current_exception_text();
+            } catch (...) {
+                t.failure.clear();
+            }
+        }
         // Packet SV-7, ONE_MIND.md §8.4.9. Check only in deterministic mode,
         // and only when content checking was turned on before the first
         // submit (rt_engine_set_content_check). The flag is thread-local, so
@@ -603,12 +738,23 @@ struct rt_engine {
         rt::digest_check_enabled() = check;
         rt::digest_check_ns() = 0;
         try {
+            if (t.status != RT_OK) rt::fail(t.status, t.failure);
             executor->execute(t.plan, pages, snapshots, embeds, t.out);
             if (t.out.seqs.size() != t.plan.seqs.size())
                 rt::fail(RT_INTERNAL, Diag("executor returned the wrong number of sequences")
                                           .kv("got", t.out.seqs.size())
                                           .kv("plan_seq_count", t.plan.seqs.size()));
             threw = false;
+            // Packet ASYNC-1: a relay that could not be resolved ran on the
+            // placeholder; its output is discarded and the sequence fails.
+            for (auto& u : unresolved) {
+                rt::SeqOutput& o = t.out.seqs[u.first];
+                o.status = RT_INVALID_ARGUMENT;
+                o.tokens.clear();
+                o.accepted_drafts = 0;
+                o.logits.clear();
+                o.error = std::move(u.second);
+            }
             // An executor may reject individual sequences (e.g. draft_count > 0
             // -> RT_UNSUPPORTED) without throwing. The plan status is then the
             // first failing sequence's status in plan order; other sequences
@@ -679,6 +825,29 @@ struct rt_engine {
                 try {
                     t.failure += "; per-sequence results dropped: out of host memory";
                 } catch (...) {
+                }
+            }
+        }
+
+        try {
+            keep_relay_source(t);
+        } catch (...) {
+            // Out of host memory: no later step can relay from this one, and
+            // a relay that tries is refused with the reason "no output".
+            relay_src.clear();
+        }
+        if (t.capture) {
+            try {
+                capture_step(t);
+            } catch (...) {
+                t.captured.clear();
+                if (t.status == RT_OK) {
+                    t.status = current_exception_status();
+                    try {
+                        t.failure = step_name(id, t) + ": step capture failed: " + current_exception_text();
+                    } catch (...) {
+                        t.failure.clear();
+                    }
                 }
             }
         }
@@ -809,26 +978,6 @@ rt_engine* rt_engine_create(const rt_model_desc* model, const rt_pool_desc* pool
         engine = new rt_engine(*model, *pool, on_complete, ctx);
     });
     return st == RT_OK ? engine : nullptr;
-}
-
-rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weights_desc* weights,
-                                     const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
-                                     rt_error* err) {
-    static const char kSite[] = "rt_engine_create_weighted";
-    if (!model) { null_arg(err, kSite, "model"); return nullptr; }
-    if (!weights) { null_arg(err, kSite, "weights"); return nullptr; }
-    if (!pool) { null_arg(err, kSite, "pool"); return nullptr; }
-    (void)on_complete;
-    (void)ctx;
-    // This call states no executor settings, and the engine assumes none.
-    guarded(err, kSite, [&] {
-        validate_model_desc(*model);
-        validate_pool_desc(*pool);
-        rt::fail(RT_UNSUPPORTED,
-                 "real weights are opened by rt_engine_create_mlx, which states the executor's settings; "
-                 "this call states none and is refused");
-    });
-    return nullptr;
 }
 
 rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_desc* weights,
@@ -984,11 +1133,73 @@ int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err
     if (!engine) return null_arg(err, kSite, "engine");
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
-        if (engine->in_flight != 0)
-            rt::fail(RT_BUSY, Diag("a step is in flight and may be this sequence's")
-                                  .kv("seq_id", seq_id)
-                                  .kv("in_flight", engine->in_flight));
+        // Packet ASYNC-1: only a step that names the sequence refuses it.
+        for (const auto& kv : engine->tickets) {
+            if (kv.second.done) continue;
+            for (const rt_seq_plan& s : kv.second.plan.seqs)
+                if (s.seq_id == seq_id)
+                    rt::fail(RT_BUSY, Diag("a step that names this sequence is in flight")
+                                          .kv("seq_id", seq_id)
+                                          .kv("ticket", kv.first)
+                                          .kv("in_flight", engine->in_flight));
+        }
         engine->executor->end_sequence(seq_id);
+    });
+}
+
+int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_capture";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("step capture is fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", on));
+        engine->capture = on == 1u;
+    });
+}
+
+int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index,
+                        uint32_t generation, void* out, uint64_t bytes, rt_error* err) {
+    static const char kSite[] = "rt_capture_read";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!out && bytes != 0) return null_arg(err, kSite, "out");
+    return guarded(err, kSite, [&] {
+        if (kind != RT_CAPTURE_PAGE && kind != RT_CAPTURE_SNAPSHOT)
+            rt::fail(RT_INVALID_ARGUMENT, Diag("kind: unknown").kv("got", kind).kv("known", "1=page,2=snapshot"));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        const auto it = engine->captures.find(ticket);
+        if (it == engine->captures.end())
+            rt::fail(RT_UNKNOWN_TICKET, Diag("no capture for this ticket; not collected, released, or capture off")
+                                            .kv("ticket", ticket)
+                                            .kv("capture", engine->capture ? "on" : "off"));
+        for (const Captured& c : it->second) {
+            if (c.kind != kind || c.index != index || c.generation != generation) continue;
+            if (bytes != c.bytes.size())
+                rt::fail(RT_INVALID_ARGUMENT, Diag("bytes: not the captured size")
+                                                  .kv("got", bytes)
+                                                  .kv("expected", c.bytes.size()));
+            if (bytes != 0) std::memcpy(out, c.bytes.data(), bytes);
+            return;
+        }
+        rt::fail(RT_INVALID_ARGUMENT, Diag("the step did not capture this ref (it did not write it)")
+                                          .kv("ticket", ticket)
+                                          .kv("kind", kind)
+                                          .kv("index", index)
+                                          .kv("generation", generation));
+    });
+}
+
+int32_t rt_capture_release(rt_engine* engine, uint64_t ticket, rt_error* err) {
+    static const char kSite[] = "rt_capture_release";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->captures.erase(ticket) == 0)
+            rt::fail(RT_UNKNOWN_TICKET, Diag("no capture for this ticket").kv("ticket", ticket));
     });
 }
 
@@ -1192,6 +1403,14 @@ static int32_t submit_impl(const char* site, rt_engine* engine, const rt_step_pl
             rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("plan_id", t.plan.plan_id));
         if (!engine->fault.empty())
             rt::fail(RT_INTERNAL, "engine faulted, refusing new plans; first fault: " + engine->fault);
+        if (engine->capture && engine->captures.size() >= RT_CAPTURE_MAX_HELD) {
+            ++engine->rejected;
+            rt::fail(RT_BUSY, Diag("step capture: too many collected tickets hold a capture; release them first")
+                                  .kv("plan_id", t.plan.plan_id)
+                                  .kv("held", engine->captures.size())
+                                  .kv("max_held", RT_CAPTURE_MAX_HELD));
+        }
+        t.capture = engine->capture;
         if (engine->in_flight >= engine->pool_desc.max_in_flight) {
             ++engine->rejected;
             rt::fail(RT_BUSY, Diag("in-flight limit reached; collect a finished ticket first")
@@ -1378,6 +1597,7 @@ static int32_t collect_impl(const char* site, rt_engine* engine, uint64_t ticket
             *detail = d;
         }
 
+        if (t.capture) engine->captures[ticket] = std::move(t.captured);
         engine->tickets.erase(it);
         --engine->in_flight;
     });

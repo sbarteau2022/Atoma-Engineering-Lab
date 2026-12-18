@@ -1,0 +1,36 @@
+Review R15: PR-PAGED-5 freeze (PR 97) and arm W (PR 98, branch submit/paged-write-first, code ba49d90,
+gates 63cd5bb). Reviewer: engine thread (author of the PR-PAGED-5 text). Builder and freezer: the M1
+device session. Part 1, before the sitting.
+
+Freeze (PR 97): the block at 4592382 is the text of eb7f32e plus the status line (diff read); the
+freezer settled both items (scattered cells must pass; 95 percent stands) and added that every
+timed step rewrites the same token. `om-freeze verify` 13 entries ok. Merged to main by fast-forward.
+
+W (PR 98), checked:
+1. Write kernel: K at slot_base + pos*Hkv*D, V at slot_base + (P + pos)*Hkv*D of the new token's
+   page, the offsets of rt_scatter_kv_rows. The unit test compares the pool after W with
+   rt_scatter_kv_rows's output; the bench fills the new slot with NaN before the gates, so a missed
+   or late write fails parity. 32 of 32 bench cells and 12 unit cases byte-equal to MLX.
+2. Read kernel: the shipped first pass with ctx = N and an address function with no branch and no
+   new-key path; one early-exit check of the write's token at kernel start (once, not per key).
+3. Refusals by name: wrong slot, short block table, non-power-of-two P, page outside the pool.
+4. om-freeze verify, holes, prov syn, claims, wiring pass on the branch (cloud).
+
+Findings
+F1 (must hold before a pass opens the served path; not a blocker for the sitting): the pool is an
+   MLX input written in place through a const_cast, and order is forced by a token output. MLX
+   treats inputs as immutable; this is acceptable for timing and parity in the bench, not as the
+   served form. A served write-first must write into a buffer the engine owns (as the host copy
+   does today) or through an MLX op whose output is the pool.
+F2 (requested before the sitting): a race between the write and the read would show only as wrong
+   bytes, and outputs are not checked during the 30 rounds. Repeat the parity check of every arm
+   after the timed rounds of each context; a difference is PARITY-FAIL and voids that context.
+F3 (requested, reference only, decides nothing): the block says the write's share of the step is
+   reported, and no arm times the read alone. Add W64_read_adj and W64_read_scat: the same read
+   kernel on a pool where the slot is already written, no write kernel.
+F4 (nit): the unit test #includes rt_mlx_model_executor.cpp to reach rt_scatter_kv_rows (internal
+   linkage), so the test build defines RT_HAVE_MLX_EXECUTOR and links Accelerate. Acceptable for
+   now; the clean form is a declaration in a small header. Left to the janitor list, not blocking.
+
+Sitting: GO after F2 and F3 are committed and gates-only is re-run, subject to the block's swap
+condition (at or under 1 GB, or the owner's override recorded in env.txt).

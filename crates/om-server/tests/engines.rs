@@ -54,6 +54,7 @@ fn served(dir: &Path) -> (Attached, SchedulerConfig) {
     };
     let sched = plan(
         &attached.spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,
@@ -76,6 +77,7 @@ fn open(spec: &EngineSpec, identity: &om_core::Identity, sched: &SchedulerConfig
         sched: sched.clone(),
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         ms_per_tick: 1,
+        pipeline_depth: 1,
     };
     Driver::open(cfg, spec, identity.clone()).unwrap()
 }

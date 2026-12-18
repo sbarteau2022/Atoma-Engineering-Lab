@@ -6,9 +6,9 @@
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
 //! [`Recorder`] turns what the scheduler planned and what the engine
-//! returned into `om_core` receipts. It is the driver's equivalent of
-//! `om_core::reference::ReferenceCore::step`, for plans that a scheduler (not
-//! the adapter) built: the same reads of the context pages before the step
+//! returned into `om_core` receipts, for plans that a scheduler built (it
+//! replaced the adapter `om_core::reference::ReferenceCore`, removed by
+//! DEL-3): the same reads of the context pages before the step
 //! and of the written pages and the state after it, the same tags under the
 //! identity, the same fields reported or not reported for the same reasons.
 //! It is shared by the live driver and by [`crate::run::verify_run`], so a
@@ -37,11 +37,13 @@
 //! | `phase` | `Decode` when `position_start` is at or after the attempt's prompt length, else `PrefillChunk` |
 //! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`); earlier rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
-//! | `pages_read` | the plan's context pages, read before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store) |
-//! | `pages_appended` | the pages the step's rows landed in, read after it |
+//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read |
+//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read) |
 //! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
-//! | `band`, `launches`, `weight_bytes_read` | `NotReported(NoKernelRegistry)`, `NotReported(NoPerKernelCounters)` (the reference executor has neither) |
+//! | `band` | for a run that binds kernels ([`StepKernels`]), the band of the executor pass the sequence ran in ([`PassRule`]); else `NotReported(NoKernelRegistry)` |
+//! | `kernels` | the bound variants of that band, filled by the log (K-R3); a run that binds none writes version 1 steps, as before |
+//! | `launches`, `weight_bytes_read` | `NotReported(NoPerKernelCounters)` (no executor counts them) |
 //! | `store_calls`, `compiles`, `graph_builds` | `NotReported(NoStoreCounter)`, `NotReported(NoBuildCounters)` |
 //! | measured `wall_ns`, `encode_ns` | the engine's timeline (`done_ns - submit_ns`) and the report's `encode_ns` |
 //! | measured `gpu_ns`, `launch_times` | `NotReported(NoGpuTimer)`, `NotReported(NoPerKernelCounters)` |
@@ -54,23 +56,25 @@
 //! closes with `StopReason::Refusal`, and the failure is in the scheduler's
 //! logs (`StepFailed`) and the regulator's (a `Skip` with `EngineError`).
 
+use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
 use crate::writer::LogWriter;
-use om_core::{CoreLog, Identity, RequestClose, StepDraft};
-use om_engine_sys::engine::{Engine, PageId, SnapshotId, StepReport};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
+use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
 use om_ir::core::{
     NotReportedReason, PageRef, Phase, Reported, RequestMeasured, RowOutput, SamplingRule,
     StepMeasured, StopReason,
 };
 use om_ir::harness::Digest32;
+use om_ir::kernel::Band;
 use om_ir::regulator::Mode;
 use om_ir::HoleId;
 use om_ir::OmError;
-use om_sched::abi::{StepPlan, RT_OK};
+use om_sched::abi::{SeqPlan, StepPlan, RT_OK};
 use om_sched::types::{FinishReason, Request, RequestSampling};
 use om_sched::Completion;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// The core-log request id of attempt `attempt` of `request`.
@@ -80,6 +84,179 @@ pub fn core_request_id(attempt: u32, request: u64) -> u64 {
 
 /// The largest request id the driver accepts.
 pub const MAX_REQUEST_ID: u64 = (1 << 48) - 1;
+
+/// How the executor groups a plan's sequences into passes: what a step's
+/// band is the band of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PassRule {
+    /// Every sequence is its own pass. The reference executor computes each
+    /// row on its own (`rt_reference_executor.cpp`: per-row loops over the
+    /// sub-plan), so a sequence's rows are its pass.
+    Alone,
+    /// The MLX executor under the served settings
+    /// (`rt_mlx_model_executor.cpp`, `execute`): a sequence of one query
+    /// token with a context, no drafts and no embeddings (`is_row`) is a row;
+    /// the rows, in plan order, go through the model together `max` at a
+    /// time (`kQmvRowsMax`); a group of two or more is one decode pass of
+    /// that many rows, and a group of one, like every other sequence, runs
+    /// alone.
+    Rows { max: u32 },
+}
+
+/// `kQmvRowsMax`, read from the executor's header, the file it compiles.
+fn qmv_rows_max() -> Result<u32, OmError> {
+    const HEADER: &str = include_str!("../../../native/rt/rt_qmv_rows.h");
+    const KEY: &str = "constexpr int kQmvRowsMax = ";
+    HEADER
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(KEY))
+        .and_then(|rest| rest.strip_suffix(';'))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+        .filter(|n| *n >= 2)
+        .ok_or_else(|| {
+            refuse(
+                "drive.kernels",
+                "the row kernel's header states no row cap of two or more",
+                "file=native/rt/rt_qmv_rows.h, key=kQmvRowsMax",
+            )
+        })
+}
+
+/// The kernels a run binds and how its steps fall into passes.
+pub(crate) struct StepKernels {
+    pub binding: KernelBinding,
+    pub rule: PassRule,
+}
+
+impl StepKernels {
+    /// The kernels `spec` binds, if any. The pass rule is the executor's: the
+    /// reference executor's, or the MLX executor's under the served settings
+    /// (the paged read, no test arm). Kernels bound under any other MLX
+    /// setting are refused by name: what that executor groups is not stated
+    /// here. So is a draft lane with kernels bound under the MLX executor's
+    /// row grouping: [`PassRule::joint`] keeps a drafted step out of every
+    /// row group, and no MLX verify arm states that it does so (review
+    /// B2-NET N4), so the band such a step would name is not known.
+    pub fn of(spec: &EngineSpec) -> Result<Option<StepKernels>, OmError> {
+        let Some(binding) = &spec.kernels else {
+            return Ok(None);
+        };
+        let rule = match &spec.executor {
+            Executor::Reference => PassRule::Alone,
+            Executor::Mlx(src)
+                if src.settings.attn_read == AttnRead::PagedDecode
+                    && src.settings.test_arm == TestArm::Off =>
+            {
+                if let Some(lane) = &spec.draft {
+                    return Err(refuse(
+                        "drive.kernels",
+                        "a draft lane is refused with kernels bound under the MLX executor's row \
+                         grouping: how a drafted step groups is not stated",
+                        format!(
+                            "attn_read={:?}, test_arm={:?}, draft={:?}",
+                            src.settings.attn_read, src.settings.test_arm, lane.length
+                        ),
+                    ));
+                }
+                PassRule::Rows {
+                    max: qmv_rows_max()?,
+                }
+            }
+            Executor::Mlx(src) => {
+                return Err(refuse(
+                    "drive.kernels",
+                    "kernels are bound for the MLX executor only under the served settings",
+                    format!(
+                        "attn_read={:?}, test_arm={:?}",
+                        src.settings.attn_read, src.settings.test_arm
+                    ),
+                ))
+            }
+        };
+        Ok(Some(StepKernels {
+            binding: binding.clone(),
+            rule,
+        }))
+    }
+}
+
+impl PassRule {
+    /// For each sequence of `plan`, the band of the joint pass it ran in, or
+    /// `None` when it ran alone. A joint pass's band is a decode band of the
+    /// group's rows at the longest context any of them reaches: the executor
+    /// runs the group with the decode row kernels (`linear_rows`, the paged
+    /// read), a one-token prefill chunk with a context in it included, and
+    /// the binding names what runs. Only the sequences the engine answered OK
+    /// are grouped: a sequence the executor refused inside a group is not
+    /// told apart from one it refused before grouping, so after such a
+    /// refusal a group's band may differ from the executor's (the step is
+    /// then still recorded, under the band stated here).
+    fn joint(self, plan: &StepPlan, report: &StepReport) -> Result<Vec<Option<Band>>, OmError> {
+        let mut out = vec![None; plan.seqs().len()];
+        let PassRule::Rows { max } = self else {
+            return Ok(out);
+        };
+        let rows: Vec<usize> = plan
+            .seqs()
+            .iter()
+            .zip(&report.seqs)
+            .enumerate()
+            .filter(|(_, (s, got))| {
+                got.status == RT_OK
+                    && s.query_len == 1
+                    && s.context_len > 0
+                    && s.draft_count == 0
+                    && s.embed_count == 0
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for group in rows.chunks(max as usize).filter(|g| g.len() >= 2) {
+            let context = group
+                .iter()
+                .map(|&i| plan.seqs()[i].context_len.saturating_add(1))
+                .max()
+                .unwrap_or(0);
+            let band = Band::of(Phase::Decode, group.len() as u32, context)?;
+            for &i in group {
+                out[i] = Some(band);
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The band of the pass a sequence ran in alone (K-R3): its rows, at the
+/// longest context it reached in the pass. A step without drafts is a pass
+/// of the `rows` it kept, in its `phase`. A verify step (drafts, packet
+/// B1-LANE) ran the query and every draft as one pass of `query_len + D`
+/// rows before the rejected rows were rolled back, so its band is that
+/// verify pass's, at the context after all `query_len + D` rows, whatever
+/// was accepted (`rows`, the rows kept, plays no part in it). The forward
+/// record of a verify step names the same band (`pipeline.rs`,
+/// `enumerate`; review B1-LANE F5). `request` names the sequence in a
+/// refusal.
+pub(crate) fn alone_band(
+    plan_id: u64,
+    request: u64,
+    phase: Phase,
+    rows: u32,
+    s: &SeqPlan,
+) -> Result<Band, OmError> {
+    let (pass_phase, pass_rows) = if s.draft_count == 0 {
+        (phase, rows)
+    } else {
+        (Phase::Verify, s.query_len + s.draft_count)
+    };
+    let reached = u64::from(s.context_len) + u64::from(pass_rows);
+    let after = u32::try_from(reached).map_err(|_| {
+        refuse(
+            "drive.record",
+            "a step's context does not fit a band",
+            format!("plan_id={plan_id}, request={request}, context={reached}"),
+        )
+    })?;
+    Band::of(pass_phase, pass_rows, after)
+}
 
 struct Open {
     core_id: u64,
@@ -109,10 +286,27 @@ pub(crate) struct PreRead {
 
 pub(crate) struct Recorder {
     log: LogWriter,
+    /// How steps fall into passes, for a run that binds kernels.
+    rule: Option<PassRule>,
     identity: Identity,
     page_tokens: u32,
     ms_per_tick: u32,
     live: BTreeMap<u64, Live>,
+    /// Page digests already taken, by slot: the packed id (generation
+    /// included), the engine's write stamp when the bytes were read, and the
+    /// digest. Reused while the id and stamp are the same, so a step reads
+    /// and digests only the pages written since (the last page of each
+    /// sequence), not its whole context.
+    digests: BTreeMap<u32, (u64, u64, Digest32)>,
+    /// Pages read and digested, and digests reused; for tests and telemetry.
+    pages_hashed: u64,
+    pages_reused: u64,
+    /// Check every reused digest against the page (see `set_verify_reuse`).
+    verify_reuse: bool,
+    /// Packet ASYNC-1. At pipeline depth 2: each page's digest as the last
+    /// step that wrote it left it, by packed id, from the engine's step
+    /// captures. The context of a step is read here, never live.
+    captured: BTreeMap<u64, Digest32>,
 }
 
 fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
@@ -132,13 +326,24 @@ impl Recorder {
         identity: Identity,
         page_tokens: u32,
         ms_per_tick: u32,
+        kernels: Option<StepKernels>,
     ) -> Result<Recorder, OmError> {
+        let (binding, rule) = match kernels {
+            Some(k) => (Some(k.binding), Some(k.rule)),
+            None => (None, None),
+        };
         Ok(Recorder {
-            log: LogWriter::open(identity.clone())?,
+            log: LogWriter::open(identity.clone(), binding)?,
+            rule,
             identity,
             page_tokens,
             ms_per_tick,
             live: BTreeMap::new(),
+            digests: BTreeMap::new(),
+            pages_hashed: 0,
+            pages_reused: 0,
+            verify_reuse: false,
+            captured: BTreeMap::new(),
         })
     }
 
@@ -220,16 +425,64 @@ impl Recorder {
         Ok(())
     }
 
-    fn page_ref(&self, engine: &mut Engine, page: PageId) -> Result<PageRef, OmError> {
+    /// The digest of `page` as it is now. Taken from the cache when the
+    /// engine's write stamp of the slot has not changed since the digest was
+    /// taken; read and digested otherwise.
+    fn page_ref(&mut self, engine: &mut Engine, page: PageId) -> Result<PageRef, OmError> {
+        let id = page.packed();
+        let stamp = engine.page_write_stamp(page).ok_or_else(|| {
+            refuse(
+                "drive.record",
+                "a page outside the engine's pool",
+                format!("index={}, generation={}", page.index, page.generation),
+            )
+        })?;
+        if let Some(&(cid, cstamp, digest)) = self.digests.get(&page.index) {
+            if cid == id && cstamp == stamp {
+                if self.verify_reuse {
+                    let bytes = engine.read_page(page)?;
+                    if self.identity.tag_page(&bytes).digest() != digest {
+                        return Err(refuse(
+                            "drive.record",
+                            "a reused page digest no longer matches the page's bytes",
+                            format!(
+                                "index={}, generation={}, stamp={stamp}",
+                                page.index, page.generation
+                            ),
+                        ));
+                    }
+                }
+                self.pages_reused += 1;
+                return Ok(PageRef { id, digest });
+            }
+        }
         let bytes = engine.read_page(page)?;
-        Ok(PageRef {
-            id: page.packed(),
-            digest: self.identity.tag_page(&bytes).digest(),
-        })
+        let digest = self.identity.tag_page(&bytes).digest();
+        self.pages_hashed += 1;
+        self.digests.insert(page.index, (id, stamp, digest));
+        Ok(PageRef { id, digest })
     }
 
-    /// Reads the context pages of every sequence of `plan` before the step.
-    pub fn before(&self, engine: &mut Engine, plan: &StepPlan) -> Result<PreRead, OmError> {
+    /// Pages read and digested so far, and page digests reused from the cache.
+    pub fn page_digest_counts(&self) -> (u64, u64) {
+        (self.pages_hashed, self.pages_reused)
+    }
+
+    /// With `on`, every reused digest is checked: the page is read and
+    /// digested anyway, and a digest that no longer matches the bytes is a
+    /// refusal that names the page. Costs what the cache saves; for tests and
+    /// for an operator who wants the cache audited on a live engine.
+    pub fn set_verify_reuse(&mut self, on: bool) {
+        self.verify_reuse = on;
+    }
+
+    /// Digests the context pages of every sequence of `plan` before the
+    /// step. A page whose engine write stamp is the one its cached digest
+    /// was taken at keeps that digest and is not read (with
+    /// [`Recorder::set_verify_reuse`] on, it is read and the digest
+    /// checked); every other page is read and digested, and its digest
+    /// cached.
+    pub fn before(&mut self, engine: &mut Engine, plan: &StepPlan) -> Result<PreRead, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut pages = Vec::with_capacity(plan.seqs().len());
         for (i, s) in plan.seqs().iter().enumerate() {
@@ -254,6 +507,54 @@ impl Recorder {
                         generation: p.generation,
                     },
                 )?);
+            }
+            pages.push(Some(read));
+        }
+        Ok(PreRead { pages })
+    }
+
+    /// Packet ASYNC-1. As [`Recorder::before`] at pipeline depth 2: the
+    /// context pages' digests as the steps that wrote them left them, from
+    /// their captures, applied in plan order. A context page no step of the
+    /// run wrote is refused by name.
+    pub fn before_captured(&mut self, plan: &StepPlan) -> Result<PreRead, OmError> {
+        let pt = u64::from(self.page_tokens);
+        let mut pages = Vec::with_capacity(plan.seqs().len());
+        for (i, s) in plan.seqs().iter().enumerate() {
+            if self.open_of(s.seq_id).is_none() {
+                pages.push(None);
+                continue;
+            }
+            let context = u64::from(s.context_len).div_ceil(pt) as usize;
+            let table = plan.pages_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's block table does not cover a sequence",
+                    format!("plan_id={}, seq_id={}", plan.plan_id(), s.seq_id),
+                )
+            })?;
+            let mut read = Vec::with_capacity(context);
+            for p in table.iter().take(context) {
+                let id = PageId {
+                    index: p.index,
+                    generation: p.generation,
+                }
+                .packed();
+                let digest = *self.captured.get(&id).ok_or_else(|| {
+                    refuse(
+                        "drive.record",
+                        "a context page no captured step of this run wrote",
+                        format!(
+                            "plan_id={}, seq_id={}, index={}, generation={}",
+                            plan.plan_id(),
+                            s.seq_id,
+                            p.index,
+                            p.generation
+                        ),
+                    )
+                })?;
+                self.pages_reused += 1;
+                read.push(PageRef { id, digest });
             }
             pages.push(Some(read));
         }
@@ -297,17 +598,40 @@ impl Recorder {
     /// Records the step receipts of a report, one per sequence the engine
     /// answered OK, in plan order. Returns the tokens the step produced as
     /// `(request, token)`.
+    ///
+    /// A verify step (packet B1-LANE: one query token and drafts) records the
+    /// rows the engine kept: the query token, then the drafts it accepted, as
+    /// input tokens; each row's sampled token as an output; the pages those
+    /// rows were written to. The rejected drafts' rows were rolled back by
+    /// the engine and are not in the receipt. A step without drafts records
+    /// exactly what it recorded before.
     pub fn record(
         &mut self,
         engine: &mut Engine,
         plan: &StepPlan,
         report: &StepReport,
         pre: PreRead,
+        dropped: &BTreeSet<u64>,
     ) -> Result<Vec<(u64, u32)>, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut produced = Vec::new();
+        // Packet ASYNC-1: with a capture, every page the step wrote is
+        // digested from the copy the engine took as the step finished.
+        let fresh: BTreeMap<u64, Digest32> = match &report.capture {
+            Some(c) => c
+                .pages
+                .iter()
+                .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes).digest()))
+                .collect(),
+            None => BTreeMap::new(),
+        };
+        self.pages_hashed += fresh.len() as u64;
+        let joint = match self.rule {
+            Some(rule) => rule.joint(plan, report)?,
+            None => Vec::new(),
+        };
         for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
-            if got.status != RT_OK {
+            if got.status != RT_OK || dropped.contains(&s.seq_id) {
                 continue;
             }
             let id = s.seq_id;
@@ -321,11 +645,17 @@ impl Recorder {
                 })?;
                 (o.core_id, o.prompt_len, o.known)
             };
-            let rows = s.query_len;
-            let tokens = plan.query_tokens(i).ok_or_else(|| {
+            let query = plan.query_tokens(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
                     "the plan's tokens do not cover a sequence",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let drafts = plan.drafts_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's draft tokens do not cover a sequence",
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
@@ -336,20 +666,32 @@ impl Recorder {
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
-            let token = match got.tokens.as_slice() {
-                [t] => *t,
-                other => {
-                    return Err(refuse(
-                        "drive.record",
-                        "the engine returned other than one token for a sequence",
-                        format!(
-                            "plan_id={}, request={id}, tokens={}",
-                            plan.plan_id(),
-                            other.len()
-                        ),
-                    ))
-                }
-            };
+            let accepted = got.accepted_drafts as usize;
+            if got.tokens.len() != accepted + 1 {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine returned other than one token for a sequence",
+                    format!(
+                        "plan_id={}, request={id}, tokens={}, accepted_drafts={accepted}",
+                        plan.plan_id(),
+                        got.tokens.len()
+                    ),
+                ));
+            }
+            if drafts.get(..accepted) != Some(&got.tokens[..accepted]) {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine's accepted drafts are not the plan's drafts",
+                    format!(
+                        "plan_id={}, request={id}, accepted_drafts={accepted}, drafts={}",
+                        plan.plan_id(),
+                        drafts.len()
+                    ),
+                ));
+            }
+            let rows = s.query_len + accepted as u32;
+            let mut tokens = query.to_vec();
+            tokens.extend_from_slice(&got.tokens[..accepted]);
             let table = plan.pages_of(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
@@ -372,13 +714,28 @@ impl Recorder {
                     ),
                 )
             })? {
-                appended.push(self.page_ref(
-                    engine,
-                    PageId {
-                        index: p.index,
-                        generation: p.generation,
+                let page = PageId {
+                    index: p.index,
+                    generation: p.generation,
+                };
+                appended.push(match &report.capture {
+                    None => self.page_ref(engine, page)?,
+                    Some(_) => PageRef {
+                        id: page.packed(),
+                        digest: *fresh.get(&page.packed()).ok_or_else(|| {
+                            refuse(
+                                "drive.record",
+                                "the step's capture holds no copy of a page it wrote",
+                                format!(
+                                    "plan_id={}, request={id}, index={}, generation={}",
+                                    plan.plan_id(),
+                                    page.index,
+                                    page.generation
+                                ),
+                            )
+                        })?,
                     },
-                )?);
+                });
             }
             let state = if s.snapshot_out.generation != 0 {
                 let snap = SnapshotId {
@@ -393,30 +750,58 @@ impl Recorder {
                     ));
                 }
                 // Copied now, because the next step may reuse the snapshot;
-                // digested by the writer.
-                Some(engine.read_snapshot(snap)?)
+                // digested by the writer. With a capture, the copy the
+                // engine took as the step finished.
+                match &report.capture {
+                    None => Some(engine.read_snapshot(snap)?),
+                    Some(c) => Some(
+                        c.snapshot(snap)
+                            .ok_or_else(|| {
+                                refuse(
+                                    "drive.record",
+                                    "the step's capture holds no copy of its snapshot_out",
+                                    format!("plan_id={}, request={id}", plan.plan_id()),
+                                )
+                            })?
+                            .to_vec(),
+                    ),
+                }
             } else {
                 None
             };
-            let produces = end == u64::from(known);
+            let produces = u64::from(s.context_len) + u64::from(s.query_len) == u64::from(known);
             let mut outputs = vec![RowOutput::Unused; rows as usize];
             if produces {
-                if let Some(last) = outputs.last_mut() {
-                    *last = RowOutput::Token(token);
+                // The query's last row, then one row per accepted draft.
+                let first = s.query_len as usize - 1;
+                for (row, &t) in outputs[first..].iter_mut().zip(&got.tokens) {
+                    *row = RowOutput::Token(t);
                 }
             }
+            let phase = if s.context_len >= prompt_len {
+                Phase::Decode
+            } else {
+                Phase::PrefillChunk
+            };
+            // The band of the pass the rows ran in (K-R3), for a run that
+            // binds kernels: the joint decode pass, else the sequence alone
+            // (`alone_band`). The receipt's own phase and rows stay what was
+            // kept.
+            let band = match (self.rule, joint.get(i).copied().flatten()) {
+                (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
+                (Some(_), Some(joint)) => Reported::Value(joint.id()),
+                (Some(_), None) => {
+                    Reported::Value(alone_band(plan.plan_id(), id, phase, rows, s)?.id())
+                }
+            };
             let draft = StepDraft {
-                phase: if s.context_len >= prompt_len {
-                    Phase::Decode
-                } else {
-                    Phase::PrefillChunk
-                },
+                phase,
                 position_start: s.context_len,
-                input_tokens: tokens.to_vec(),
+                input_tokens: tokens,
                 outputs,
                 plan_id: plan.plan_id(),
                 engine_receipt: Digest32(report.receipt_sha256),
-                band: Reported::NotReported(NotReportedReason::NoKernelRegistry),
+                band,
                 launches: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
                 weight_bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
                 pages_read: read,
@@ -446,13 +831,14 @@ impl Recorder {
                         format!("request={id}"),
                     )
                 })?;
-                l.generated.push(token);
+                l.generated.extend_from_slice(&got.tokens);
                 if let Some(o) = l.open.as_mut() {
-                    o.known += 1;
+                    o.known += got.tokens.len() as u32;
                 }
-                produced.push((id, token));
+                produced.extend(got.tokens.iter().map(|&t| (id, t)));
             }
         }
+        self.captured.extend(fresh);
         Ok(produced)
     }
 
@@ -575,8 +961,9 @@ pub struct ForwardRecord {
     pub plan_id: u64,
     pub seq_id: u64,
     pub class: ForwardRecordClass,
-    /// `true` when `speculation_options` offered a set; `false` for
-    /// `Prefill` and `Refused`.
+    /// `true` when `speculation_options` offered a set, or for a verify
+    /// step whose band binds (the set of the one action the plan carries,
+    /// `pipeline.rs` `enumerate`); `false` for `Prefill` and `Refused`.
     pub enumerated: bool,
     pub option_count: u8,
     pub option_digest: Digest32,
@@ -1090,5 +1477,354 @@ impl ForwardLog {
             ));
         }
         Ok(log)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The digest cache's two refusals, each with its fault planted (review
+    //! B2 of `evidence/review/recorder-cache-R15.txt`). No public path makes
+    //! a cached digest stale, so the cache itself is poisoned here.
+    use super::*;
+    use om_engine_sys::engine::PoolConfig;
+    use om_ir::model::Dtype;
+
+    fn engine_and_recorder() -> (Engine, Recorder) {
+        let f = crate::writer::common::Fixture::new(false);
+        let engine = Engine::reference(
+            &f.spec.model,
+            Dtype::F32,
+            [7; 32],
+            PoolConfig {
+                page_tokens: 4,
+                page_count: 4,
+                snapshot_count: 0,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        (engine, Recorder::new(f.identity, 4, 1, None).unwrap())
+    }
+
+    fn first_page(engine: &mut Engine) -> PageId {
+        let page = engine.alloc_pages(1).unwrap()[0];
+        let bytes = engine.read_page(page).unwrap();
+        let filled: Vec<u8> = (0..bytes.len()).map(|i| (i % 251) as u8).collect();
+        engine.write_page(page, &filled).unwrap();
+        page
+    }
+
+    #[test]
+    fn a_poisoned_digest_is_refused_by_name_when_reuse_is_checked() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let page = first_page(&mut engine);
+        let real = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(rec.page_digest_counts(), (1, 0));
+        // The cache now claims other bytes for the same id and stamp.
+        let entry = rec.digests.get_mut(&page.index).unwrap();
+        entry.2 = Digest32([0xab; 32]);
+        // Unchecked, the cache is trusted: the poisoned digest comes back.
+        let trusted = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(trusted.digest, Digest32([0xab; 32]));
+        assert_ne!(trusted.digest, real.digest);
+        // Checked, the same reuse is refused and the page is named.
+        rec.set_verify_reuse(true);
+        let err = rec.page_ref(&mut engine, page).unwrap_err().to_string();
+        assert!(
+            err.contains("a reused page digest no longer matches the page's bytes"),
+            "{err}"
+        );
+        assert!(err.contains(&format!("index={}", page.index)), "{err}");
+    }
+
+    #[test]
+    fn a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let page = first_page(&mut engine);
+        rec.set_verify_reuse(true);
+        let a = rec.page_ref(&mut engine, page).unwrap();
+        let b = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(rec.page_digest_counts(), (1, 1));
+    }
+
+    /// The MLX executor's grouping (`rt_mlx_model_executor.cpp`, `execute`):
+    /// the rows the engine answered, in plan order, `max` at a time; a group
+    /// of two or more is one decode pass at the longest context reached
+    /// after the step, a group of one and every other sequence run alone.
+    #[test]
+    fn rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone() {
+        use om_sched::abi::{
+            EmbedRef, EmbedSpan, PageRef as Slot, PlanLimits, Sampling, SeqStep,
+            RT_INVALID_ARGUMENT,
+        };
+        use om_sched::determinism::Mode as DetMode;
+        let limits = PlanLimits {
+            page_tokens: 16,
+            page_count: 8,
+            snapshot_count: 0,
+            vocab_size: 260,
+            has_recurrent: false,
+        };
+        // (context, query tokens, embedded rows, answered, drafts): a row at
+        // the edge of an octave (context 8, 9 after the step); a prefill
+        // chunk; a row; a row; one query token with an embedded input, which
+        // is not a row (`is_row`: no embeddings); a row the engine refused;
+        // one query token with two drafts, which is not a row either
+        // (`is_row`: no drafts; review B2-NET N4).
+        let shape = [
+            (8, 1, 0, true, 0),
+            (0, 3, 0, true, 0),
+            (3, 1, 0, true, 0),
+            (2, 1, 0, true, 0),
+            (6, 1, 1, true, 0),
+            (5, 1, 0, false, 0),
+            (4, 1, 0, true, 2),
+        ];
+        let seqs = shape
+            .iter()
+            .enumerate()
+            .map(|(i, &(context_len, n, embedded, _, drafts))| SeqStep {
+                seq_id: i as u64 + 1,
+                tokens: vec![7; n],
+                context_len,
+                pages: vec![Slot {
+                    index: i as u32,
+                    generation: 1,
+                }],
+                snapshot_in: None,
+                snapshot_out: None,
+                sample: Sampling::Greedy,
+                drafts: vec![7; drafts],
+                emit_logits: false,
+                embed_spans: (0..embedded)
+                    .map(|_| EmbedSpan {
+                        query_offset: 0,
+                        rows: 1,
+                        embed: EmbedRef {
+                            index: 0,
+                            generation: 1,
+                        },
+                        embed_row: 0,
+                        reserved: 0,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let plan = StepPlan::build(1, DetMode::Deterministic, seqs, &limits).unwrap();
+        let report = StepReport {
+            plan_id: 1,
+            status: RT_INVALID_ARGUMENT,
+            failure: String::new(),
+            seqs: shape
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, _, _, ok, _))| om_engine_sys::engine::SeqReport {
+                    seq_id: i as u64 + 1,
+                    status: if ok { RT_OK } else { RT_INVALID_ARGUMENT },
+                    tokens: if ok { vec![7] } else { vec![] },
+                    accepted_drafts: 0,
+                    snapshot_out: None,
+                })
+                .collect(),
+            logits: vec![],
+            receipt_sha256: [0; 32],
+            capture: None,
+            encode_ns: 0,
+            gpu_ns: 0,
+            timeline: om_engine_sys::engine::Timeline {
+                submit_ns: 0,
+                start_ns: 0,
+                exec_end_ns: 0,
+                done_ns: 0,
+            },
+        };
+        // The context after the step decides the band: 9 is past the octave
+        // that holds the 8 before it, so a band at the context before the
+        // step would be another band.
+        let pair = Some(Band::of(Phase::Decode, 2, 9).unwrap());
+        assert_ne!(pair, Some(Band::of(Phase::Decode, 2, 8).unwrap()));
+        assert_eq!(
+            PassRule::Rows { max: 2 }.joint(&plan, &report).unwrap(),
+            vec![pair, None, pair, None, None, None, None]
+        );
+        let three = Some(Band::of(Phase::Decode, 3, 9).unwrap());
+        assert_eq!(
+            PassRule::Rows { max: 8 }.joint(&plan, &report).unwrap(),
+            vec![three, None, three, three, None, None, None]
+        );
+        assert_eq!(
+            PassRule::Alone.joint(&plan, &report).unwrap(),
+            vec![None; 7]
+        );
+        // The cap the served rule uses is the executor header's.
+        assert!(qmv_rows_max().unwrap() >= 2);
+    }
+
+    /// Kernels are bound for the MLX executor only under the served settings
+    /// (the paged read, no test arm): what it groups under another setting
+    /// is not stated here, so such a spec is refused by name.
+    #[test]
+    fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
+        use crate::config::MlxSource;
+        use om_engine_sys::engine::{MlxSettings, MoePath};
+        use om_engine_sys::weights::{TensorNaming, WeightsDesc};
+        use om_ir::model::Supplied;
+        let f = crate::writer::common::Fixture::new(false);
+        let one = KernelBinding::new(vec![(
+            Band::of(Phase::Decode, 1, 2).unwrap().id(),
+            vec![om_ir::core::KernelChoice {
+                operation: om_ir::kernel::Operation::Position.id(),
+                variant: om_ir::kernel::KernelVariant::MlxRope.id(),
+                bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+            }],
+        )])
+        .unwrap();
+        let spec = |attn_read, test_arm| EngineSpec {
+            executor: Executor::Mlx(Box::new(MlxSource {
+                dir: std::path::PathBuf::from("/checkpoint"),
+                weights: WeightsDesc {
+                    naming: TensorNaming::SafetensorsV1,
+                    shards: vec![std::path::PathBuf::from("/checkpoint/a.safetensors")],
+                    prefix: String::new(),
+                    quant_group_size: 64,
+                    quant_bits: 4,
+                    quant_rules: vec![],
+                    norm_eps: Supplied::stated(1e-6),
+                    attn_output_gate: Supplied::stated(false),
+                    attn_qk_norm: Supplied::stated(false),
+                    moe: None,
+                    gated_delta: None,
+                    tie_embeddings: Supplied::stated(true),
+                },
+                weights_digest: [0; 32],
+                kernel_answer: None,
+                settings: MlxSettings {
+                    attn_read,
+                    moe_path: MoePath::DecodeFast,
+                    profile: false,
+                    test_arm,
+                    ignored_prefixes: vec![],
+                },
+                overlap: false,
+            })),
+            kernels: Some(one.clone()),
+            model: f.spec.model.clone(),
+            kv_dtype: f.spec.kv_dtype,
+            draft: None,
+        };
+        let served = StepKernels::of(&spec(AttnRead::PagedDecode, TestArm::Off))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
+        // A draft lane beside that grouping is refused by name (review
+        // B2-NET N4): no MLX verify arm states how a drafted step groups.
+        let mut drafting = spec(AttnRead::PagedDecode, TestArm::Off);
+        drafting.draft = Some(crate::lane::DraftLane {
+            length: crate::lane::DraftLength::Fixed(2),
+        });
+        let e = StepKernels::of(&drafting).err().unwrap().to_string();
+        assert!(
+            e.starts_with("drive.kernels: a draft lane is refused")
+                && e.contains("attn_read=PagedDecode")
+                && e.contains("test_arm=Off")
+                && e.contains("draft=Fixed(2)"),
+            "{e}"
+        );
+        for (read, arm) in [
+            (AttnRead::PagedDecode, TestArm::Verify),
+            (AttnRead::GatherSdpa, TestArm::Off),
+        ] {
+            let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
+            assert!(
+                e.contains("drive.kernels")
+                    && e.contains("only under the served settings")
+                    && e.contains(&format!("attn_read={read:?}"))
+                    && e.contains(&format!("test_arm={arm:?}")),
+                "{e}"
+            );
+        }
+        // The reference executor: each sequence alone. No binding: none.
+        // (The fixture's spec is the integration crate's type, so its fields
+        // are copied over.)
+        let reference = |kernels| EngineSpec {
+            model: f.spec.model.clone(),
+            kv_dtype: f.spec.kv_dtype,
+            executor: Executor::Reference,
+            kernels,
+            draft: None,
+        };
+        assert_eq!(
+            StepKernels::of(&reference(Some(one)))
+                .unwrap()
+                .unwrap()
+                .rule,
+            PassRule::Alone
+        );
+        assert!(StepKernels::of(&reference(None)).unwrap().is_none());
+    }
+
+    /// The band of a sequence's own pass (`alone_band`): a verify step's is
+    /// the band of its `1 + D` rows at the context after all of them,
+    /// whatever was kept; pinned at an octave edge (review B2-NET N6), where
+    /// the context after the rows kept is in the octave below.
+    #[test]
+    fn a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft() {
+        use om_sched::abi::{PageRef as Slot, PlanLimits, Sampling, SeqStep};
+        use om_sched::determinism::Mode as DetMode;
+        let limits = PlanLimits {
+            page_tokens: 16,
+            page_count: 8,
+            snapshot_count: 0,
+            vocab_size: 260,
+            has_recurrent: false,
+        };
+        let step = |context_len: u32, drafts: usize| SeqStep {
+            seq_id: 1,
+            tokens: vec![7],
+            context_len,
+            pages: vec![Slot {
+                index: 0,
+                generation: 1,
+            }],
+            snapshot_in: None,
+            snapshot_out: None,
+            sample: Sampling::Greedy,
+            drafts: vec![7; drafts],
+            emit_logits: false,
+            embed_spans: vec![],
+        };
+        let band = |context_len: u32, drafts: usize, kept: u32| {
+            let plan = StepPlan::build(
+                1,
+                DetMode::Deterministic,
+                vec![step(context_len, drafts)],
+                &limits,
+            )
+            .unwrap();
+            alone_band(1, 1, Phase::Decode, kept, &plan.seqs()[0]).unwrap()
+        };
+        // Context 7, one draft rejected: the pass of two rows reached 9;
+        // the one row kept reached 8, the last of the octave below.
+        let at_edge = Band::of(Phase::Verify, 2, 9).unwrap();
+        assert_ne!(at_edge, Band::of(Phase::Verify, 2, 8).unwrap());
+        assert_eq!(band(7, 1, 1), at_edge);
+        assert_eq!(band(7, 1, 2), at_edge);
+        // Four drafts, one kept: the pass of five rows to context 12.
+        assert_eq!(band(7, 4, 2), Band::of(Phase::Verify, 5, 12).unwrap());
+        // No drafts: the decode of the row kept.
+        assert_eq!(band(7, 0, 1), Band::of(Phase::Decode, 1, 8).unwrap());
+    }
+
+    #[test]
+    fn a_page_outside_the_pool_is_refused_by_name() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let outside = PageId {
+            index: 4,
+            generation: 1,
+        };
+        let err = rec.page_ref(&mut engine, outside).unwrap_err().to_string();
+        assert!(err.contains("a page outside the engine's pool"), "{err}");
+        assert!(err.contains("index=4"), "{err}");
     }
 }

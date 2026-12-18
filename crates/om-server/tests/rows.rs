@@ -16,7 +16,7 @@
 use om_drive::{regulator_policy, unit_weights, DriveConfig, Driver};
 use om_engine_sys::engine::{Engine, PageId, Sample, SeqPlan, SnapshotId, StepPlan};
 use om_ir::regulator::Mode;
-use om_server::mlx::{attach_checkpoint, plan, MlxConfig, PAGE_TOKENS};
+use om_server::mlx::{attach_checkpoint, plan, MlxConfig};
 use std::path::{Path, PathBuf};
 
 /// Prompt lengths: one token, either side of a page's end, and either side of
@@ -55,13 +55,15 @@ struct Run {
     context: Vec<u32>,
     steps: Vec<u32>,
     plans: u64,
+    /// The attached page size (`MlxFacts::page_tokens`, packet B1-FACTS).
+    page: u32,
 }
 
 impl Run {
     fn seq(&self, i: usize, take: usize, emit_logits: bool) -> SeqPlan {
         let tokens = self.next[i][..take].to_vec();
-        let per = CONTEXT.div_ceil(PAGE_TOKENS);
-        let pages = (self.context[i] + take as u32).div_ceil(PAGE_TOKENS);
+        let per = CONTEXT.div_ceil(self.page);
+        let pages = (self.context[i] + take as u32).div_ceil(self.page);
         // The driver allocates both pools once, so every slot is of generation 1.
         let snap = |step: u32| SnapshotId {
             index: 2 * i as u32 + step % 2,
@@ -117,7 +119,7 @@ impl Run {
     /// Feeds a prompt alone, in the server's pieces, but for its last `keep` tokens.
     fn prefill(&mut self, i: usize, keep: usize) {
         while self.next[i].len() > keep {
-            let take = (self.next[i].len() - keep).min(PAGE_TOKENS as usize);
+            let take = (self.next[i].len() - keep).min(self.page as usize);
             let more = self.next[i].len() > take;
             self.step(&[(i, take)], None);
             if !more {
@@ -162,12 +164,13 @@ fn batch_equals_solo(variable: &str) {
     };
     let sched = plan(
         &attached.spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,
     )
     .unwrap();
-    assert!(sched.page_count >= PROMPTS.len() as u32 * CONTEXT.div_ceil(PAGE_TOKENS));
+    assert!(sched.page_count >= PROMPTS.len() as u32 * CONTEXT.div_ceil(sched.page_tokens));
     assert!(sched.snapshot_count >= 2 * PROMPTS.len() as u32);
     let open = || {
         let cfg = DriveConfig {
@@ -175,6 +178,7 @@ fn batch_equals_solo(variable: &str) {
                 .unwrap(),
             sched: sched.clone(),
             ms_per_tick: 1,
+            pipeline_depth: 1,
         };
         let mut run = Run {
             driver: Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap(),
@@ -184,6 +188,7 @@ fn batch_equals_solo(variable: &str) {
             context: vec![0; PROMPTS.len()],
             steps: vec![0; PROMPTS.len()],
             plans: 0,
+            page: sched.page_tokens,
         };
         for i in 0..PROMPTS.len() {
             run.prefill(i, if i == LATE { PROMPTS[LATE] } else { 0 });

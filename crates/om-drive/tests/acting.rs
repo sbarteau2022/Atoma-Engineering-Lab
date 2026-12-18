@@ -413,10 +413,12 @@ fn acting_on_an_engine_the_driver_did_not_build_is_refused_at_open() {
 /// The plant: the reference executor's own kernel entries, each claimed to
 /// run the verify phase too. The reference executor refuses any draft, so
 /// the claim is false and every draft it lets the enumerator offer is a
-/// lossy option (a plan the default's bytes are not shown for).
+/// lossy option (a plan the default's bytes are not shown for). The served
+/// MLX entries are left out: this run is on the reference executor.
 fn planted_registry() -> Registry<'static> {
     let entries: Vec<Entry> = VARIANTS
         .iter()
+        .filter(|e| e.backend == Backend::Reference)
         .map(|e| Entry {
             phases: &[Phase::PrefillChunk, Phase::Decode, Phase::Verify],
             ..*e

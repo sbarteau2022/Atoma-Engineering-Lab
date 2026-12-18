@@ -81,7 +81,7 @@ fn break_one(d: &mut Driver, id: u64) {
 #[test]
 fn the_text_of_every_refused_plan_is_kept_not_only_the_last() {
     let f = Fixture::new(false);
-    let mut d = open(&f, serial(), Mode::Shadow);
+    let mut d = open_serial(&f, serial(), Mode::Shadow);
     for id in [1u64, 2, 3] {
         break_one(&mut d, id);
     }
@@ -108,7 +108,7 @@ fn the_text_of_every_refused_plan_is_kept_not_only_the_last() {
 #[test]
 fn only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted() {
     let f = Fixture::new(false);
-    let mut d = open(&f, serial(), Mode::Off);
+    let mut d = open_serial(&f, serial(), Mode::Off);
     let total = MAX_FAILURES_KEPT + 6;
     for id in 1..=total as u64 {
         break_one(&mut d, id);

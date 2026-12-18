@@ -25,7 +25,7 @@
 //!   in the driver's.
 
 use crate::policy::refuse;
-use om_core::{CoreLog, Identity, RequestClose, RequestOpen, StepDraft};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, RequestOpen, StepDraft};
 use om_ir::core::{Reported, RequestMeasured, StepMeasured};
 use om_ir::OmError;
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
@@ -89,8 +89,20 @@ fn apply(log: &mut CoreLog, identity: &Identity, op: Op) -> Result<(), OmError> 
     }
 }
 
-fn write(identity: Identity, ops: Receiver<Op>, refused: Arc<OnceLock<OmError>>) -> CoreLog {
+fn write(
+    identity: Identity,
+    kernels: Option<KernelBinding>,
+    ops: Receiver<Op>,
+    refused: Arc<OnceLock<OmError>>,
+) -> CoreLog {
     let mut log = CoreLog::new(&identity);
+    // Bound before anything is recorded (the log refuses it after), so every
+    // step names the kernels of its band (K-R3).
+    if let Some(binding) = kernels {
+        if let Err(e) = log.bind_kernels(binding) {
+            let _ = refused.set(e);
+        }
+    }
     // After a refusal the rest is taken and dropped, so a driver waiting for
     // room gets it and reads the refusal at its next call.
     for op in ops {
@@ -108,13 +120,14 @@ fn gone() -> OmError {
 }
 
 impl LogWriter {
-    pub fn open(identity: Identity) -> Result<LogWriter, OmError> {
+    /// Opens the writer of a log that binds `kernels`, if any.
+    pub fn open(identity: Identity, kernels: Option<KernelBinding>) -> Result<LogWriter, OmError> {
         let (ops, rx) = sync_channel(QUEUE);
         let refused = Arc::new(OnceLock::new());
         let theirs = Arc::clone(&refused);
         let thread = std::thread::Builder::new()
             .name("om-drive-log".to_string())
-            .spawn(move || write(identity, rx, theirs))
+            .spawn(move || write(identity, kernels, rx, theirs))
             .map_err(|e| {
                 refuse(
                     "drive.record",
@@ -203,7 +216,7 @@ impl Drop for LogWriter {
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 #[cfg(test)]
 mod tests {
@@ -276,7 +289,7 @@ mod tests {
     fn the_writers_log_is_the_one_written_in_line() {
         let id = identity();
         let state = |k: u32| vec![k as u8; if k.is_multiple_of(2) { 3 << 20 } else { 5 }];
-        let w = LogWriter::open(id.clone()).unwrap();
+        let w = LogWriter::open(id.clone(), None).unwrap();
         let mut plain = CoreLog::new(&id);
         for r in [1, 2] {
             w.begin(open(r)).unwrap();
@@ -312,7 +325,7 @@ mod tests {
     /// are made than the queue holds, and there is no log to be had.
     #[test]
     fn a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log() {
-        let w = LogWriter::open(identity()).unwrap();
+        let w = LogWriter::open(identity(), None).unwrap();
         w.begin(open(1)).unwrap();
         w.step(9, draft(0, Reported::Value(None)), None, measured())
             .unwrap();
@@ -334,7 +347,7 @@ mod tests {
     /// the log returns it.
     #[test]
     fn a_refusal_of_the_last_operation_is_returned_at_the_end() {
-        let w = LogWriter::open(identity()).unwrap();
+        let w = LogWriter::open(identity(), None).unwrap();
         w.finish(5, close(), END).unwrap();
         let e = w.into_log().unwrap_err().to_string();
         assert!(e.contains("cannot be finished"), "{e}");

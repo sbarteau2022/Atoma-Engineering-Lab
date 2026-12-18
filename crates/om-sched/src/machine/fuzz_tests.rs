@@ -2,9 +2,15 @@
 //! blocks, checked against an oracle that records, for every page slot and snapshot, the step ends of the state that
 //! wrote it. A reused position must hold the bytes this request's own prompt would have written.
 //!
+//! Coverage (packet B1-DAG, review N2 of DAG-2b): checkpoint strides 1 to 4 pages on the recurrent model, and the
+//! test counts every reuse by the stride and by the sequences live in the step that reads it; every stride of 1, 2
+//! and 4, and the dense model, must show reuses read beside 2, 3 and 4 live sequences. The deterministic test below
+//! the random one runs two live sequences that share a start, judged by the same oracle.
+//!
 //! Provenance: written by the M1 session as reviewer of PR 76 (evidence/review/om-dag-2a-fuzz.txt), made permanent
-//! by the certifier on its advice. Consumer: `cargo test -p om-sched` (400 seeds; SEEDS=n for more, PAGES=1 runs the
-//! same workload under the page index without the oracle).
+//! by the certifier on its advice; the coverage count and the deterministic test added in packet B1-DAG. Consumer:
+//! `cargo test -p om-sched` (400 seeds; SEEDS=n for more, PAGES=1 runs the same workload under the page index without
+//! the oracle).
 
 use super::support::*;
 use super::*;
@@ -30,6 +36,9 @@ struct O {
     cuts: BTreeMap<u64, Vec<u32>>,
     bad: Vec<String>,
     reused: u64,
+    /// Reuses by (checkpoint stride, sequences live in the step that read
+    /// them): admissions whose first step reads a prefix.
+    cover: BTreeMap<(Option<u32>, usize), u64>,
     readmit: u64,
     adopted: u64,
     cancels: u64,
@@ -50,6 +59,12 @@ impl O {
                 let cuts = &self.cuts[&id];
                 let c = row.context_len;
                 self.reused += u64::from(c);
+                if c > 0 {
+                    *self
+                        .cover
+                        .entry((s.core.cfg.checkpoint_stride, plan.seqs().len()))
+                        .or_default() += 1;
+                }
                 for p in 0..c {
                     let end = cuts.iter().copied().find(|&x| x > p);
                     let want: Vec<u32> = cuts.iter().copied().filter(|&x| Some(x) <= end).collect();
@@ -90,6 +105,8 @@ fn fuzz() {
         .and_then(|x| x.parse().ok())
         .unwrap_or(400);
     let mut tot = [0u64; 8];
+    let mut cover: BTreeMap<(Option<u32>, usize), u64> = BTreeMap::new();
+    let mut from_sibling = 0u64;
     let mut bad = 0;
     let mut stalls = 0;
     let mut again = 0;
@@ -97,17 +114,22 @@ fn fuzz() {
     for seed in 0..seeds {
         let mut r = Rng(seed);
         let rec = r.n(2) == 1;
-        let mr = 1 + r.n(4) as u32;
+        let mr = 2 + r.n(3) as u32;
         let chunk = [4, 6, 8, 12][r.n(4) as usize];
         let eff = if rec { 4 } else { chunk };
+        let stride = rec.then(|| 1 + r.n(4) as u32);
+        // A checkpoint every `stride` pages of 4 ids: prompts and the pool
+        // grow by the ids between two checkpoints past the first, so that a
+        // wide stride still has prompts that share a checkpointed start.
+        let grow = 4 * (stride.unwrap_or(1) - 1);
         let c = SchedulerConfig {
             prefix_index: PrefixIndex::Dag,
-            page_count: 12 + r.n(14) as u32,
+            page_count: 12 + grow / 4 + r.n(14) as u32,
             snapshot_count: 2 * mr + 1 + r.n(6) as u32,
             prefill_chunk: chunk,
             max_running: mr,
-            token_budget: eff + mr - 1 + r.n(6) as u32,
-            checkpoint_stride: if rec { Some(1 + r.n(3) as u32) } else { None },
+            token_budget: eff + mr - 1 + r.n(u64::from(eff * mr)) as u32,
+            checkpoint_stride: stride,
             ..cfg(rec, true)
         };
         let c = SchedulerConfig {
@@ -129,10 +151,10 @@ fn fuzz() {
                 let (mut ids, mut spans) = if !pool.is_empty() && r.n(4) > 0 {
                     pool[r.n(pool.len() as u64) as usize].clone()
                 } else {
-                    let n = 1 + r.n(13) as u32;
+                    let n = 1 + r.n(u64::from(13 + grow)) as u32;
                     ((1..=n).collect(), vec![sp(SpanKind::System, 0, n)])
                 };
-                if r.n(3) > 0 && ids.len() < 26 {
+                if r.n(3) > 0 && ids.len() < (26 + grow) as usize {
                     let a = ids.len() as u32;
                     let n = 1 + r.n(5) as u32;
                     ids.extend((0..n).map(|i| 40 + i + r.n(2) as u32));
@@ -198,7 +220,7 @@ fn fuzz() {
                 for d in done {
                     let (mut p, mut q) = prompts[&d.id].clone();
                     let a = p.len() as u32;
-                    if !d.tokens.is_empty() && p.len() < 26 {
+                    if !d.tokens.is_empty() && p.len() < (26 + grow) as usize {
                         p.extend(&d.tokens);
                         q.push(sp(SpanKind::AssistantTurn, a, p.len() as u32));
                         pool.push((p, q));
@@ -259,6 +281,10 @@ fn fuzz() {
         {
             tot[i] += v;
         }
+        for (k, v) in &o.cover {
+            *cover.entry(*k).or_default() += v;
+        }
+        from_sibling += s.core.typed.as_ref().map_or(0, |t| t.sibling_blocks());
         if !o.bad.is_empty() {
             bad += 1;
             if bad < 4 {
@@ -267,8 +293,110 @@ fn fuzz() {
         }
     }
     println!("FUZZ seeds {seeds} bad {bad} stalls {stalls} asked-again {again}; reused ids {}, readmitted {}, adopted {}, cancels {}, preempted {}, pages evicted {}, snapshots evicted {}", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5], tot[6]);
+    println!("FUZZ reuses by (stride, live sequences): {cover:?}; blocks taken from a sibling's listing {from_sibling}");
     assert_eq!(bad, 0);
     assert_eq!(stalls, 0, "a session was not idle after 5000 steps");
+    if !pages_index {
+        assert!(
+            from_sibling > 0,
+            "fuzz: no block was taken from a sibling's listing (seeds={seeds})"
+        );
+        for stride in [Some(1), Some(2), Some(4), None] {
+            for live in 2..=4 {
+                assert!(
+                    cover.get(&(stride, live)).copied().unwrap_or(0) > 0,
+                    "fuzz: no reuse read beside other live sequences (stride={stride:?} live={live} seeds={seeds})"
+                );
+            }
+        }
+    }
     // A step that plans nothing while work waits is a fault for om-drive (it dies loud): the core admits again.
     assert_eq!(again, 0, "the core answered no step while work was waiting");
+}
+
+/// Packet B1-DAG (review N2 of DAG-2b): two live sequences that share a start, judged by the oracle above. X (system
+/// 0..4, document 4..20, user turn) runs alone. Then B and C are submitted together and run side by side: B's document
+/// parts from X's at id 17, C's at id 13, so B reads X's blocks to 16 and C to 12, both at once, then both write
+/// their own pages beside each other. On the recurrent model the reuse ends at a checkpoint: every `stride` pages of
+/// 4, so stride 2 leaves C 8 and stride 4 leaves C nothing (B's 16 is a multiple of 4, 8 and 16).
+#[test]
+fn two_live_sequences_that_share_a_start_read_only_what_their_own_prompts_write() {
+    for (recurrent, stride, want_b, want_c) in [
+        (false, None, 16, 12),
+        (true, Some(1), 16, 12),
+        (true, Some(2), 16, 8),
+        (true, Some(4), 16, 0),
+    ] {
+        let at = format!("recurrent={recurrent} stride={stride:?}");
+        let c = SchedulerConfig {
+            prefix_index: PrefixIndex::Dag,
+            prefill_chunk: 4,
+            checkpoint_stride: stride,
+            snapshot_count: 16,
+            ..cfg(recurrent, true)
+        };
+        let mut s = session(c);
+        let mut o = O::default();
+        let prompt = |part: Option<usize>, user: u32| -> (Vec<u32>, Vec<Span>) {
+            let mut ids: Vec<u32> = (1..=20).collect();
+            if let Some(p) = part {
+                ids[p] = 300 + p as u32;
+            }
+            ids.extend([user, user + 1]);
+            let spans = vec![
+                sp(SpanKind::System, 0, 4),
+                sp(SpanKind::Document, 4, 20),
+                sp(SpanKind::UserTurn, 20, 22),
+            ];
+            (ids, spans)
+        };
+        let drive = |s: &mut Session, o: &mut O| -> Vec<StepPlan> {
+            let mut plans = Vec::new();
+            while let Some(plan) = s.next_step().unwrap() {
+                o.step(s, &plan);
+                let a = scripted_answers(&plan);
+                s.complete_step(result_of(&plan, &a)).unwrap();
+                s.take_stray_completions();
+                s.check_conservation().unwrap();
+                plans.push(plan);
+            }
+            assert!(s.is_idle(), "{at}: stalled");
+            plans
+        };
+        for (id, (ids, spans)) in [
+            (1u64, prompt(None, 40)),
+            (2, prompt(Some(17), 50)),
+            (3, prompt(Some(13), 60)),
+        ] {
+            o.cuts.insert(id, planned_cuts(ids.len(), 4));
+            s.submit_typed(req(id, ids, 6), spans).unwrap();
+            if id == 1 {
+                drive(&mut s, &mut o);
+            }
+        }
+        let plans = drive(&mut s, &mut o);
+        // B and C are planned together from their first step: each reads its
+        // reused prefix while the other is live.
+        let first = &plans[0];
+        let rows: BTreeMap<u64, u32> = first
+            .seqs()
+            .iter()
+            .map(|r| (r.seq_id, r.context_len))
+            .collect();
+        assert_eq!(
+            rows,
+            BTreeMap::from([(2, want_b), (3, want_c)]),
+            "{at}: first step"
+        );
+        let both = plans.iter().filter(|p| p.seqs().len() == 2).count();
+        assert!(both > 1, "{at}: B and C ran side by side ({both} steps)");
+        assert!(o.bad.is_empty(), "{at}: {:?}", o.bad);
+        assert_eq!(o.reused, u64::from(want_b + want_c), "{at}");
+        crate::replay::verify(
+            s.input_log(),
+            s.decision_log(),
+            Box::new(crate::policy::FcfsLazyLru),
+        )
+        .unwrap();
+    }
 }
