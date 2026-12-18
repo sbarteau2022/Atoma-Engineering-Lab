@@ -1,0 +1,61 @@
+acting-finish-cost: the scheduler points priced at cost to finish (R22 card)
+
+Date: 2026-12-18. Branch: submit/acting-finish-cost, on submit/acting-cost
+(PR 114). Author: the audit thread; under R15 it needs another session's
+review. Owner, 2026-12-18 15:38Z: "agreed on the scheduler scoring".
+
+PART 1. PREREGISTRATION (committed before the policy code was changed and
+before any run; the commit that adds this part holds no change to
+crates/om-drive/src)
+
+1.1 What PR 114 measured (evidence/review/acting-cost-2026-12-18.txt).
+    Acting priced each option at its own work in the present step, so it
+    always held, took one token and spilled one page: 2.0x to 6.1x the
+    engine steps for the same replies. Its one saving: in the tight pool
+    it removed every preemption and with them 12 % (dense) and 26 %
+    (recurrent) of the tokens given to the engine.
+
+1.2 The rule to be built (ACTING_RULES, policy version 3). Every option is
+    priced at the engine tokens still owed to finish what the decision is
+    about, including recompute the option is expected to force. Microseconds
+    are the measured rate times those tokens. Nothing prices the present
+    step alone.
+    - admission, admit or hold: both owe the request's uncached prompt
+      tokens. Admit also owes R tokens of recompute, where
+        demand  = sum over running requests and this one of
+                  ceil((prompt + max_new_tokens) / page_tokens)
+        R       = max(0, demand - pool pages) * page_tokens.
+      max_new_tokens is an upper bound of what a request generates; no
+      length is predicted. Ties go to the default (admit).
+    - preempt, which victim: the tokens the victim has computed (prompt
+      plus generated), which it recomputes. Pages freed are not a cost.
+    - take and evict: every lossless option owes the same tokens to finish
+      (a smaller chunk or a smaller eviction defers work and removes none),
+      so the default stands and the regulator is not asked. They are asked
+      again when a measured cost per engine step exists (none does: the
+      driver measures one mean rate).
+
+1.3 Hypotheses, with the line that kills each. Same test, same six cases
+    (crates/om-drive/tests/acting_cost.rs), reference executor, counts.
+    H-A  Roomy pool (4 cases): acting equals Off in steps, tokens_in and
+         the step every request ends on.
+         KILL: any of the three differs in any roomy case.
+    H-B  Tight pool (2 cases): acting gives the engine no more tokens than
+         Off, and preempts no more often.
+         KILL: tokens_in above Off's, or preemptions above Off's, in either.
+    H-C  Tight pool: acting takes at most 1.25 times Off's engine steps
+         (PR 114: 4.8x dense, 2.0x recurrent).
+         KILL: steps above 1.25 x Off in either tight case.
+    H-D  Replies are the same tokens as Off in every case (G-REG-5).
+         KILL: any reply differs.
+    The 1.25 of H-C is chosen, not derived: it is the most extra latency I
+    would call a fair price for removing recompute, set before seeing a
+    number.
+
+1.4 What this cannot show, whatever the counts. It is a count on a toy
+    executor, not a time. Every request in this workload generates exactly
+    max_new_tokens (no stop token fires), so the bound is the true length
+    and this test says nothing about predicting length. It uses no history:
+    it is not evidence that the system learns (owner's ship gate,
+    2026-12-18 15:49Z). A prefix shared by two requests is counted once per
+    request in `demand`, which over-states pressure.
