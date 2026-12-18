@@ -68,6 +68,7 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_towers, discover_weights, template, vocabulary, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_engine_sys::weights::{NormOffsets, WeightConventions};
 use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{size_memory, Operator, Purpose};
 use om_ir::core::{
@@ -253,6 +254,41 @@ impl MlxFacts {
             ),
         ]
     }
+}
+
+/// The weight conventions the executor was handed (packet MC-1), one line
+/// each, with where discovery read them. These used to be literals in the
+/// executor; the attach report now shows what it runs with.
+pub fn convention_lines(conventions: &WeightConventions) -> Vec<AttachFact> {
+    let source = || conventions.source.clone();
+    let line = |name: &'static str, value: String| AttachFact {
+        name,
+        value,
+        source: source(),
+    };
+    let offsets = NormOffsets::ROLES
+        .iter()
+        .zip(conventions.norm_offsets.as_array())
+        .map(|(role, offset)| format!("{role}={offset}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let mut lines = vec![
+        line(
+            "ffn_activation",
+            conventions.ffn_activation.name().to_string(),
+        ),
+        line("norm_offsets", offsets),
+    ];
+    match &conventions.gated_delta {
+        Some(g) => lines.extend([
+            line("gd_conv_layout", g.conv_layout.name().to_string()),
+            line("gd_conv_activation", g.conv_activation.name().to_string()),
+            line("gd_gate_activation", g.gate_activation.name().to_string()),
+            line("gd_l2_eps", g.l2_eps.to_string()),
+        ]),
+        None => lines.push(line("gated_delta", "none".to_string())),
+    }
+    lines
 }
 
 /// The facts of a checkpoint whose towers are read and whose row is found.
@@ -974,6 +1010,9 @@ pub fn start(
         cfg,
     )?;
     let mut lines = facts.lines();
+    if let Executor::Mlx(source) = &spec.executor {
+        lines.extend(convention_lines(&source.weights.conventions));
+    }
     lines.extend(planned.lines());
     let backend = BackendConfig {
         sched: planned.sched,
@@ -995,6 +1034,48 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_weight_conventions_are_reported_with_their_source() {
+        use om_engine_sys::weights::{Activation, ConvLayout, GatedDeltaConventions};
+        let mut c = WeightConventions {
+            ffn_activation: Activation::Silu,
+            norm_offsets: NormOffsets {
+                input: 1.0,
+                ..NormOffsets::default()
+            },
+            gated_delta: Some(GatedDeltaConventions {
+                l2_eps: 1e-6,
+                conv_activation: Activation::Silu,
+                gate_activation: Activation::Silu,
+                conv_layout: ConvLayout::ChannelKernel,
+            }),
+            source: "cited".into(),
+        };
+        let shown = |c: &WeightConventions| -> Vec<(String, String, String)> {
+            convention_lines(c)
+                .into_iter()
+                .map(|l| (l.name.to_string(), l.value, l.source))
+                .collect()
+        };
+        let row = |n: &str, v: &str| (n.to_string(), v.to_string(), "cited".to_string());
+        assert_eq!(
+            shown(&c),
+            [
+                row("ffn_activation", "silu"),
+                row(
+                    "norm_offsets",
+                    "input=1|post_attention=0|final=0|q=0|k=0|gated=0"
+                ),
+                row("gd_conv_layout", "channel_kernel"),
+                row("gd_conv_activation", "silu"),
+                row("gd_gate_activation", "silu"),
+                row("gd_l2_eps", "0.000001"),
+            ]
+        );
+        c.gated_delta = None;
+        assert_eq!(shown(&c)[2], row("gated_delta", "none"));
+    }
 
     #[test]
     fn only_a_digest_with_a_row_is_served_and_the_refusal_names_the_hole() {

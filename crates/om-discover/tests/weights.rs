@@ -6,15 +6,18 @@
 //! test adds the quantization block of the source's own test
 //! (`src/rt/discover.rs`, `qwen_quantized`) and says so: it is not presented
 //! as the block of a real checkpoint, and no real one is in the repository.
-//! The tensor names are the two the source's test passes.
+//! The tensor names are the two the source's test passes, plus (packet MC-1)
+//! one gated-delta conv1d tensor in the layout `mlx_lm` writes, because the
+//! weight conventions are read from the stored shapes.
 //!
 //! Provenance: written in this repository (first added in commit 8208df2,
 //! 2026-12-13, "Rebuild model discovery in the workspace (intake
 //! IR-A-ADAPT-01, stage I7)").
 
-use om_discover::{from_config_json, weights_from_config};
+use om_discover::{from_config_json, weights_from_config, TensorShape};
 use om_engine_sys::weights::{
-    GatedDeltaGeometry, MoeGeometry, QuantRule, TensorNaming, WeightsDesc,
+    Activation, ConvLayout, GatedDeltaConventions, GatedDeltaGeometry, MoeGeometry, NormOffsets,
+    QuantRule, TensorNaming, WeightConventions, WeightsDesc,
 };
 use om_ir::model::{Mixer, Supplied};
 use serde_json::{json, Value};
@@ -22,11 +25,38 @@ use std::path::PathBuf;
 
 const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
 
-fn names(prefix: &str) -> Vec<String> {
+/// The extract's conv1d channels: 2 * key_heads * key_dim + value_heads *
+/// value_dim = 2 * 16 * 128 + 32 * 128.
+const CONV_CHANNELS: u64 = 8192;
+
+fn tensor(name: String, shape: &[u64]) -> TensorShape {
+    (name, shape.to_vec())
+}
+
+/// The source test's two names, without a conv1d tensor.
+fn plain(prefix: &str) -> Vec<TensorShape> {
     vec![
-        format!("{prefix}model.layers.0.input_layernorm.weight"),
-        format!("{prefix}model.embed_tokens.weight"),
+        tensor(
+            format!("{prefix}model.layers.0.input_layernorm.weight"),
+            &[2048],
+        ),
+        tensor(format!("{prefix}model.embed_tokens.weight"), &[248320, 256]),
     ]
+}
+
+/// `plain` and one conv1d tensor of the given shape.
+fn with_conv(prefix: &str, shape: &[u64]) -> Vec<TensorShape> {
+    let mut t = plain(prefix);
+    t.push(tensor(
+        format!("{prefix}model.layers.0.linear_attn.conv1d.weight"),
+        shape,
+    ));
+    t
+}
+
+/// The layout `mlx_lm` writes (`[channels, kernel, 1]`).
+fn names(prefix: &str) -> Vec<TensorShape> {
+    with_conv(prefix, &[CONV_CHANNELS, 4, 1])
 }
 
 /// The real configuration with the source test's quantization block, then `edit`.
@@ -46,11 +76,15 @@ fn shard() -> Vec<PathBuf> {
 }
 
 fn read(json: &str, prefix: &str) -> WeightsDesc {
-    weights_from_config(json, &names(prefix), shard()).unwrap_or_else(|e| panic!("{e}"))
+    read_with(json, &names(prefix))
 }
 
-fn refusal(json: &str, tensor_names: &[String], shards: Vec<PathBuf>) -> String {
-    match weights_from_config(json, tensor_names, shards) {
+fn read_with(json: &str, tensors: &[TensorShape]) -> WeightsDesc {
+    weights_from_config(json, tensors, shard()).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn refusal(json: &str, tensors: &[TensorShape], shards: Vec<PathBuf>) -> String {
+    match weights_from_config(json, tensors, shards) {
         Ok(w) => panic!("accepted, with prefix {:?}", w.prefix),
         Err(e) => e.to_string(),
     }
@@ -107,7 +141,30 @@ fn the_descriptor_carries_every_value_and_where_it_came_from() {
                 value_dim: 128,
                 conv_kernel: 4,
             }),
+            conventions: WeightConventions {
+                ffn_activation: Activation::Silu,
+                // Stored as `mlx_lm` writes them: nothing is added at load.
+                norm_offsets: NormOffsets::default(),
+                gated_delta: Some(GatedDeltaConventions {
+                    l2_eps: 1e-6,
+                    conv_activation: Activation::Silu,
+                    gate_activation: Activation::Silu,
+                    conv_layout: ConvLayout::ChannelKernel,
+                }),
+                source: w.conventions.source.clone(),
+            },
         }
+    );
+    assert!(
+        w.conventions.source.starts_with("mlx-lm 0.32.2")
+            && w.conventions
+                .source
+                .contains("models/qwen3_5.py (sha256 851449fd")
+            && w.conventions
+                .source
+                .ends_with("reference sanitize applies: false"),
+        "{}",
+        w.conventions.source
     );
 }
 
@@ -167,14 +224,18 @@ fn the_header_s_rules_stop_a_descriptor_the_engine_could_not_load() {
 fn the_prefix_comes_from_the_tensor_names() {
     assert_eq!(read(&quantized(|_| {}), "").prefix, "");
     assert_eq!(
-        refusal(&quantized(|_| {}), &["vision.x".to_string()], shard()),
+        refusal(
+            &quantized(|_| {}),
+            &[tensor("vision.x".into(), &[1])],
+            shard()
+        ),
         "discover.tensor_names: the names follow neither \"language_model.model.\" nor \
          \"model.layers.\" (names=1, first=\"vision.x\")"
     );
     assert_eq!(
         refusal(
             &quantized(|_| {}),
-            &["model.layers.1.input_layernorm.weight".to_string()],
+            &[tensor("model.layers.1.input_layernorm.weight".into(), &[1])],
             shard()
         ),
         "discover.tensor_names: the tensor every checkpoint of this naming has is missing \
@@ -318,8 +379,9 @@ fn d10_geometry_stated_in_part_is_refused_and_never_written_as_zero() {
         ),
         "discover.num_experts: must be a non-negative integer that fits 32 bits (got=\"256\")"
     );
-    // A checkpoint that states no experts and no gated-delta value has neither geometry.
-    let w = read(
+    // A checkpoint that states no experts and no gated-delta value has
+    // neither geometry (and so holds no conv1d tensor).
+    let w = read_with(
         &quantized(|v| {
             for key in [
                 "num_experts",
@@ -333,9 +395,10 @@ fn d10_geometry_stated_in_part_is_refused_and_never_written_as_zero() {
                 remove(v, "text_config", key);
             }
         }),
-        "",
+        &plain(""),
     );
     assert_eq!((w.moe, w.gated_delta), (None, None));
+    assert_eq!(w.conventions.gated_delta, None);
 }
 
 #[test]
@@ -366,5 +429,169 @@ fn a_stated_value_is_marked_stated_and_the_reference_default_follows_the_family(
     assert_eq!(
         next.moe.unwrap().norm_topk_prob,
         Supplied::reference_default(false)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Packet MC-1: the weight conventions come from the family's cited reference
+// code and the stored shapes, never from a literal in the executor.
+
+fn next(v: &mut Value) {
+    v["model_type"] = json!("qwen3_next");
+    v["text_config"]["model_type"] = json!("qwen3_next");
+}
+
+const ALL_ONE: NormOffsets = NormOffsets {
+    input: 1.0,
+    post_attention: 1.0,
+    final_norm: 1.0,
+    q: 1.0,
+    k: 1.0,
+    gated: 0.0,
+};
+
+#[test]
+fn an_unsanitized_qwen3_5_checkpoint_states_the_moved_axes_and_the_zero_centred_norms() {
+    let w = read_with(&quantized(|_| {}), &with_conv("", &[CONV_CHANNELS, 1, 4]));
+    let c = &w.conventions;
+    assert_eq!(
+        c.gated_delta.unwrap().conv_layout,
+        ConvLayout::ChannelOneKernel
+    );
+    // qwen3_5.py sanitize lines 350-372: input, post-attention, final, q and
+    // k take +1; the gated-delta output norm is not among its norm_keys.
+    assert_eq!(c.norm_offsets, ALL_ONE);
+    assert!(
+        c.source.ends_with("reference sanitize applies: true"),
+        "{}",
+        c.source
+    );
+    // The engine's own check passes it.
+    let model = from_config_json(&quantized(|v| {
+        v["text_config"]["moe_intermediate_size"] = json!(512)
+    }))
+    .unwrap();
+    let mut stated = w.clone();
+    stated.moe.as_mut().unwrap().intermediate = Some(512);
+    stated.check_against(&model).unwrap();
+    let raw = stated.to_raw().unwrap();
+    assert_eq!(raw.conventions().gd_conv_layout, 2);
+    assert_eq!(
+        raw.conventions().norm_offset,
+        [1.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+    );
+    assert_eq!(raw.conventions().gd_l2_eps, 1e-6);
+}
+
+#[test]
+fn conv_shapes_the_reference_would_not_read_are_refused() {
+    let json = quantized(|_| {});
+    assert_eq!(
+        refusal(&json, &plain(""), shard()),
+        "discover.tensor_names: the configuration states gated-delta layers and no conv1d tensor \
+         is present, so the stored conv layout cannot be read (looked_for=*conv1d.weight, \
+         tensors=2)"
+    );
+    assert_eq!(
+        refusal(&json, &with_conv("", &[CONV_CHANNELS, 3, 1]), shard()),
+        "discover.tensor_shapes: a conv1d tensor is neither [channels, kernel, 1] nor [channels, \
+         1, kernel] for the stated kernel (tensor=model.layers.0.linear_attn.conv1d.weight, \
+         shape=[8192, 3, 1], linear_conv_kernel_dim=4)"
+    );
+    assert_eq!(
+        refusal(&json, &with_conv("", &[CONV_CHANNELS, 4]), shard()),
+        "discover.tensor_shapes: a conv1d tensor is neither [channels, kernel, 1] nor [channels, \
+         1, kernel] for the stated kernel (tensor=model.layers.0.linear_attn.conv1d.weight, \
+         shape=[8192, 4], linear_conv_kernel_dim=4)"
+    );
+    let mut mixed = names("");
+    mixed.push(tensor(
+        "model.layers.1.linear_attn.conv1d.weight".into(),
+        &[CONV_CHANNELS, 1, 4],
+    ));
+    assert_eq!(
+        refusal(&json, &mixed, shard()),
+        "discover.tensor_shapes: the conv1d tensors are stored in two layouts \
+         (model.layers.0.linear_attn.conv1d.weight=channel_kernel, \
+         model.layers.1.linear_attn.conv1d.weight=channel_one_kernel)"
+    );
+    let no_gd = quantized(|v| {
+        for key in [
+            "linear_num_key_heads",
+            "linear_num_value_heads",
+            "linear_key_head_dim",
+            "linear_value_head_dim",
+            "linear_conv_kernel_dim",
+        ] {
+            remove(v, "text_config", key);
+        }
+    });
+    assert_eq!(
+        refusal(&no_gd, &names(""), shard()),
+        "discover.tensor_names: a conv1d tensor in a checkpoint whose configuration states no \
+         gated-delta geometry (tensor=model.layers.0.linear_attn.conv1d.weight)"
+    );
+}
+
+#[test]
+fn a_stated_activation_must_be_the_one_the_reference_runs() {
+    let silu = read(
+        &quantized(|v| v["text_config"]["hidden_act"] = json!("silu")),
+        "",
+    );
+    assert_eq!(silu.conventions.ffn_activation, Activation::Silu);
+    let e = refusal(
+        &quantized(|v| v["text_config"]["hidden_act"] = json!("gelu")),
+        &names(""),
+        shard(),
+    );
+    assert!(
+        e.starts_with(
+            "discover.hidden_act: the configuration names an activation its family's reference \
+             does not use (the reference fixes it in code) (hidden_act=\"gelu\", \
+             reference=\"silu\", read_from=models/qwen3_5.py"
+        ),
+        "{e}"
+    );
+}
+
+#[test]
+fn qwen3_next_sanitizes_only_a_checkpoint_with_unstacked_experts() {
+    let json = quantized(next);
+    // Stored as mlx_lm writes it: read as stored.
+    let stored = read(&json, "");
+    assert_eq!(stored.conventions.norm_offsets, NormOffsets::default());
+    // The reference returns the weights unchanged without
+    // mlp.experts.0.up_proj, so a [C, 1, K] conv1d would reach it unmoved.
+    let e = refusal(&json, &with_conv("", &[CONV_CHANNELS, 1, 4]), shard());
+    assert!(
+        e.starts_with(
+            "discover.tensor_shapes: the conv1d tensors are in the unsanitized layout, and the \
+             family's reference would not rewrite them for this checkpoint \
+             (tensor=model.layers.0.linear_attn.conv1d.weight, read_from=models/qwen3_next.py"
+        ),
+        "{e}"
+    );
+    // With unstacked experts it sanitizes: axes moved, norms +1.
+    let mut unstacked = with_conv("", &[CONV_CHANNELS, 1, 4]);
+    unstacked.push(tensor(
+        "model.layers.0.mlp.experts.0.up_proj.weight".into(),
+        &[512, 2048],
+    ));
+    let w = read_with(&json, &unstacked);
+    assert_eq!(w.conventions.norm_offsets, ALL_ONE);
+    assert_eq!(
+        w.conventions.gated_delta.unwrap().conv_layout,
+        ConvLayout::ChannelOneKernel
+    );
+    // Unstacked experts with sanitized conv1d: the norms still take +1.
+    let mut sanitized = names("");
+    sanitized.push(tensor(
+        "model.layers.0.mlp.experts.0.up_proj.weight".into(),
+        &[512, 2048],
+    ));
+    assert_eq!(
+        read_with(&json, &sanitized).conventions.norm_offsets,
+        ALL_ONE
     );
 }

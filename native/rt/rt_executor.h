@@ -102,6 +102,12 @@ std::unique_ptr<Executor> make_reference_executor(const rt_model_desc& model, ui
 // rt_engine_create and the executors. Throws Failure(RT_INVALID_ARGUMENT).
 void validate_model(const rt_model_desc& model);
 
+// Checks an rt_weight_conventions against its rt_weights_desc (rules in
+// rt_abi.h, packet MC-1). Needs no executor, so an engine built without MLX
+// checks it too. Throws RT_INVALID_ARGUMENT naming the field.
+void validate_weight_conventions(const rt_weights_desc& w, const rt_weight_conventions& c);
+
+
 // Model shape derived from a descriptor (attention vs recurrent layer counts).
 ModelShape model_shape(const rt_model_desc& model);
 KvLayout kv_layout(const rt_model_desc& model, uint32_t page_tokens);

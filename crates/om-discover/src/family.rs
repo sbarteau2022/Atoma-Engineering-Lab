@@ -137,6 +137,129 @@ pub(crate) fn weights_defaults(
 }
 
 // ---------------------------------------------------------------------------
+// Weight conventions (packet MC-1): what the family's reference code does to
+// the stored weights at load, and the constants it holds in code. The MLX
+// executor used to hold these as literals (the shifted-norm suffix list, the
+// conv1d layout test, the gated-delta eps 1e-6, SiLU).
+// ---------------------------------------------------------------------------
+
+/// The reference's `mlx-lm` release and the wheel it was read from.
+pub(crate) const CONVENTIONS_READ_FROM: &str =
+    "mlx-lm 0.32.2 (wheel mlx_lm-0.32.2-py3-none-any.whl, sha256 \
+     5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04, the release the PR-MLX \
+     reference figures were taken with)";
+
+/// When the reference's `sanitize` rewrites a checkpoint (moves the conv1d
+/// axes and adds 1 to the zero-centred norms). A checkpoint that `mlx_lm`
+/// itself wrote is already rewritten and is read as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SanitizeWhen {
+    /// `qwen3_5.py` `TextModel.sanitize`: `has_unsanitized_conv1d = any(
+    /// "conv1d.weight" in k and v.shape[-1] != 1 ...)`; the conv1d axes are
+    /// moved per tensor on the same test and the norms take +1 when any
+    /// conv1d is unsanitized.
+    AnyConv1dUnsanitized,
+    /// `qwen3_next.py` `Model.sanitize`: returns the weights unchanged unless
+    /// a `model.layers.N.mlp.experts.0.up_proj.weight` is present (experts
+    /// not yet stacked); then the conv1d axes move on the shape test and the
+    /// norms take +1.
+    UnstackedExperts,
+}
+
+/// A norm role the reference stores zero-centred (`RT_NORM_ROLE_*` order,
+/// see `om_engine_sys::weights::NormOffsets`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NormRole {
+    Input,
+    PostAttention,
+    Final,
+    Q,
+    K,
+}
+
+/// One family's weight conventions, each with the line it was read at.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConventionFamily {
+    pub model_types: &'static [&'static str],
+    pub sanitize: SanitizeWhen,
+    /// Roles that take +1 when the reference sanitizes (its `norm_keys`).
+    /// The gated-delta output norm is not among them in any listed family.
+    pub zero_centred: &'static [NormRole],
+    /// The activation name of the feed-forward, the conv1d and the gated
+    /// output, as the configuration's `hidden_act` would spell it.
+    pub ffn_activation: &'static str,
+    pub gd_conv_activation: &'static str,
+    pub gd_gate_activation: &'static str,
+    /// The `eps` the reference passes to `normalize_qk` (added to sum(x^2)).
+    pub gd_l2_eps: f32,
+    pub read_from: &'static str,
+}
+
+const QWEN_NORM_KEYS: &[NormRole] = &[
+    NormRole::Input,
+    NormRole::PostAttention,
+    NormRole::Final,
+    NormRole::Q,
+    NormRole::K,
+];
+
+pub(crate) const CONVENTION_FAMILIES: &[ConventionFamily] = &[
+    ConventionFamily {
+        model_types: &["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text"],
+        sanitize: SanitizeWhen::AnyConv1dUnsanitized,
+        zero_centred: QWEN_NORM_KEYS,
+        ffn_activation: "silu",
+        gd_conv_activation: "silu",
+        gd_gate_activation: "silu",
+        gd_l2_eps: 1e-6,
+        read_from: "models/qwen3_5.py (sha256 \
+                    851449fd9989d6bf4b3c4fed92ddc3be5f1e781eb2246f89c54d7eff2518d9c6): sanitize \
+                    lines 350-372 (norm_keys input_layernorm, post_attention_layernorm, model.norm, \
+                    q_norm, k_norm take +1 when has_unsanitized_conv1d; conv1d moveaxis(2, 1) when \
+                    shape[-1] != 1), line 169 `nn.silu(self.conv1d(...))`, line 181 \
+                    `normalize_qk(..., eps=1e-6)`, line 21 MLP = qwen3_next Qwen3NextMLP, line 22 \
+                    RMSNormGated = qwen3_next Qwen3NextRMSNormGated (weight not in norm_keys); \
+                    models/qwen3_5_moe.py (sha256 \
+                    ef9e8e1f6a5c097b29587c8330e8eb9c9cbdc52fbb4597fbc2362606c1996619) line 52 hands \
+                    its weights to the same sanitize; models/qwen3_next.py (sha256 \
+                    67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11) line 162 \
+                    `swiglu(gate_proj(x), up_proj(x))`, line 69 `precise_swiglu(hidden, gate, x)`; \
+                    models/activations.py lines 10-18 (both are silu(gate) * x)",
+    },
+    ConventionFamily {
+        model_types: &["qwen3_next"],
+        sanitize: SanitizeWhen::UnstackedExperts,
+        zero_centred: QWEN_NORM_KEYS,
+        ffn_activation: "silu",
+        gd_conv_activation: "silu",
+        gd_gate_activation: "silu",
+        gd_l2_eps: 1e-6,
+        read_from: "models/qwen3_next.py (sha256 \
+                    67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11): sanitize \
+                    lines 480-516 (returns unchanged without mlp.experts.0.up_proj; otherwise \
+                    norm_keys take +1 and conv1d moveaxis(2, 1) when shape[-1] != 1), line 264 \
+                    `nn.silu(self.conv1d(...))`, line 276 `normalize_qk(..., eps=1e-6)`, line 162 \
+                    `swiglu(...)`, line 69 `precise_swiglu(...)`; models/activations.py lines 10-18",
+    },
+];
+
+/// The conventions entry of a configuration: the text type first, then the
+/// root type.
+pub(crate) fn convention_family(
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+) -> Option<&'static ConventionFamily> {
+    let find = |t: &str| {
+        CONVENTION_FAMILIES
+            .iter()
+            .find(|f| f.model_types.contains(&t))
+    };
+    text_type
+        .and_then(find)
+        .or_else(|| root_type.and_then(find))
+}
+
+// ---------------------------------------------------------------------------
 // Numeric facts: the named rules for a key the configuration does not state.
 // ---------------------------------------------------------------------------
 
@@ -383,6 +506,26 @@ mod tests {
                 assert!(!seen.contains(t), "{t} is listed twice");
                 seen.push(t);
             }
+        }
+    }
+
+    #[test]
+    fn every_weights_family_has_exactly_one_conventions_entry_with_its_lines() {
+        // Packet MC-1: a family the weights descriptor reads and no
+        // conventions entry would reach the executor with nothing to state.
+        for t in WEIGHTS_FAMILY_TYPES {
+            let n = CONVENTION_FAMILIES
+                .iter()
+                .filter(|f| f.model_types.contains(t))
+                .count();
+            assert_eq!(n, 1, "{t}");
+        }
+        for f in CONVENTION_FAMILIES {
+            for t in f.model_types {
+                assert!(WEIGHTS_FAMILY_TYPES.contains(t), "{t} has no tensor naming");
+            }
+            assert!(f.read_from.contains("sha256") && f.read_from.contains("line"));
+            assert!(f.gd_l2_eps.is_finite() && f.gd_l2_eps > 0.0);
         }
     }
 
