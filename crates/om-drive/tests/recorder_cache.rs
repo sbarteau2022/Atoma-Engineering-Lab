@@ -124,3 +124,71 @@ fn a_write_behind_the_schedulers_back_is_not_answered_from_the_cache() {
         "the written page was not digested again"
     );
 }
+
+/// The premise the cache stands on (review F1 of
+/// `evidence/review/recorder-cache-R15.txt`): a step changes no page outside
+/// the pages its rows land in. Every pool page is read before and after each
+/// step; a page whose bytes changed must be among the step's
+/// `pages_appended`. A pool of 24 pages and one of 14 (one request alone
+/// needs 13), prefix cache on, dense and recurrent. This holds for the reference executor; the MLX executor's run
+/// of it is the Mac's.
+#[test]
+fn a_step_changes_no_page_outside_the_pages_its_rows_land_in() {
+    let tight = Shape {
+        pages: 14,
+        max_running: 3,
+        max_seqs_per_step: 3,
+        token_budget: 16,
+        prefill_chunk: 8,
+        max_waiting: 64,
+        prefix_cache: true,
+    };
+    for recurrent in [false, true] {
+        for shape in [Shape::small(), tight] {
+            let f = Fixture::new(recurrent);
+            let mut d = open(&f, shape, Mode::Shadow);
+            for r in workload() {
+                d.submit(r).unwrap();
+            }
+            let slots: Vec<om_engine_sys::engine::PageId> = (0..shape.pages)
+                .map(|index| om_engine_sys::engine::PageId {
+                    index,
+                    generation: 1,
+                })
+                .collect();
+            let read_all = |d: &mut Driver| -> Vec<Vec<u8>> {
+                let e = d.engine_mut();
+                slots.iter().map(|p| e.read_page(*p).unwrap()).collect()
+            };
+            let mut seen = 0usize;
+            let mut checked = 0u32;
+            while !d.core().is_idle() {
+                let before = read_all(&mut d);
+                step_clean(&mut d);
+                let after = read_all(&mut d);
+                let log = d.core_log().unwrap();
+                let entries = log.entries();
+                let mut appended = std::collections::BTreeSet::new();
+                for e in &entries[seen..] {
+                    if let om_core::Entry::Step(s) = e {
+                        appended.extend(s.body().pages_appended.iter().map(|p| p.id));
+                    }
+                }
+                seen = entries.len();
+                for (p, (b, a)) in slots.iter().zip(before.iter().zip(&after)) {
+                    if b != a {
+                        checked += 1;
+                        assert!(
+                            appended.contains(&p.packed()),
+                            "slot {} changed outside the step's written pages {appended:?} \
+                             (recurrent={recurrent}, pages={})",
+                            p.index,
+                            shape.pages
+                        );
+                    }
+                }
+            }
+            assert!(checked > 0, "no page changed at all");
+        }
+    }
+}

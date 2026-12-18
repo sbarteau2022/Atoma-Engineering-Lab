@@ -1040,7 +1040,7 @@ pub struct Engine {
     vocab: u32,
     caps: Caps,
     /// One stamp per page slot, changed every time this binding lets the
-    /// engine write the slot: an allocation, [`Engine::write_page`], or a
+    /// engine write the slot: an allocation, a free, [`Engine::write_page`], or a
     /// submitted step whose positions fall on it. Every write of page bytes
     /// goes through one of those calls (an overlapped step writes no page
     /// until a plan uses it, `rt_engine_set_overlap`), so a reader that saw a
