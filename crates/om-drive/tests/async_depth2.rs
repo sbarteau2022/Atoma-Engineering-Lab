@@ -1,0 +1,254 @@
+//! Packet ASYNC-1 (ONE_MIND.md §3.4.1.1): the driver at pipeline depth 2 on
+//! the CPU reference engine. The scheduler plans the next step while the
+//! engine runs one; each planned-ahead sequence takes its query token from
+//! the step before it inside the engine (`RT_SEQ_RELAY`); the recorder reads
+//! pages from the engine's step captures.
+//!
+//! What is held here, against the same requests at depth 1: every request's
+//! tokens and finish reason; the core log, step for step (engine receipts,
+//! context and appended page digests), when no request ends on a stop
+//! token; `verify_run` on the depth-2 run. Nothing here is a timing: the
+//! overlap's worth is measured on the M1 (packet ASYNC-M1).
+//!
+//! Provenance: written in this repository.
+
+mod common;
+use common::*;
+use om_core::replay::compare;
+use om_drive::{verify_run, Driver, Outcome};
+use om_ir::regulator::Mode;
+use om_sched::types::{FinishReason, Request};
+use std::collections::BTreeMap;
+
+/// Four running at once, pages to spare: once the prompts are in, every
+/// step is a decode the scheduler can plan ahead.
+fn shape() -> Shape {
+    Shape {
+        pages: 48,
+        max_running: 4,
+        max_seqs_per_step: 4,
+        token_budget: 32,
+        prefill_chunk: 16,
+        max_waiting: 64,
+        prefix_cache: true,
+    }
+}
+
+fn reqs() -> Vec<Request> {
+    vec![
+        request(1, prompt(1, 9), 14),
+        seeded(2, prompt(2, 13), 11, 77),
+        request(3, prompt(3, 6), 17),
+        seeded(4, prompt(4, 11), 9, 5),
+    ]
+}
+
+struct Ran {
+    run: Run,
+    ended: BTreeMap<u64, (Vec<u32>, FinishReason)>,
+}
+
+fn drive(f: &Fixture, depth: u32, name: &str, reqs: Vec<Request>) -> Ran {
+    let mut cfg = drive_config(f, shape(), Mode::Shadow);
+    cfg.pipeline_depth = depth;
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    for r in reqs {
+        d.submit(r).unwrap();
+    }
+    let run = finish_run(d, name);
+    let ended = run
+        .ended
+        .iter()
+        .map(|e| match &e.outcome {
+            Outcome::Completed(c) => (e.request, (c.tokens.clone(), c.reason)),
+            other => panic!("request {} did not complete: {other:?}", e.request),
+        })
+        .collect();
+    Ran { run, ended }
+}
+
+fn finish_run(mut d: Driver, name: &str) -> Run {
+    let mut steps = 0;
+    while !d.core().is_idle() {
+        let r = d.step().unwrap();
+        d.check_conservation().unwrap();
+        if let om_drive::StepKind::NoPlan(_) = r.kind {
+            panic!("stalled: {r:?}");
+        }
+        steps += 1;
+    }
+    let ended = d.take_ended();
+    let stats = d.core().stats();
+    let drive = d.stats();
+    let inputs = d.input_log().encode();
+    let decisions = d.decision_log().encode();
+    let regulator_receipts = d.regulator_log().unwrap().receipts().len();
+    let dir = Dir::new(name);
+    let record = d.finish(&dir.file("run")).unwrap();
+    Run {
+        ended,
+        steps,
+        stats,
+        drive,
+        inputs,
+        decisions,
+        regulator_receipts,
+        record,
+        dir,
+    }
+}
+
+// The same requests at depth 1 and depth 2: the same tokens and reasons, the
+// same core log (every step's engine receipt and page digests), and the
+// depth-2 run verifies.
+#[test]
+fn depth_two_gives_the_depth_one_run() {
+    let f = Fixture::new(false);
+    let one = drive(&f, 1, "async-d1", reqs());
+    let two = drive(&f, 2, "async-d2", reqs());
+    assert_eq!(one.ended, two.ended);
+    assert_eq!(one.run.steps, two.run.steps);
+    assert_eq!(one.run.drive.ahead_planned, 0);
+    assert!(
+        two.run.drive.ahead_planned * 2 > two.run.steps,
+        "most steps were planned ahead: {:?}",
+        two.run.drive
+    );
+    assert_eq!(two.run.stats.ahead_steps, two.run.drive.ahead_planned);
+    assert_eq!(two.run.stats.late_finishes, 0);
+    let a = read_logs(&one.run.record).core;
+    let b = read_logs(&two.run.record).core;
+    let report = compare(&a, &b).unwrap();
+    assert_eq!(
+        report.first_difference, None,
+        "the depth-2 core log is not the depth-1 one"
+    );
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+    assert_eq!(v.plans_rerun as u64, two.run.steps);
+    let v1 = verify_run(&one.run.record.dir, one.run.record.digest, &f.spec).unwrap();
+    assert_eq!(v1.plans_rerun as u64, one.run.steps);
+}
+
+// A request that ends on a stop token while it is already in the step
+// planned ahead finishes one step late: the same tokens and reason as at
+// depth 1, the token of the extra step dropped from every record, and the
+// run verifies. Its core log differs only by that extra step's engine
+// receipt, so it is not compared here.
+#[test]
+fn a_stop_token_is_seen_one_step_late() {
+    let f = Fixture::new(false);
+    let free = drive(&f, 1, "async-stop-free", reqs());
+    // Stop request 1 at its 5th token and request 2 at its 3rd.
+    let stop_at = |id: u64, k: usize| free.ended[&id].0[k];
+    let mut with_stops = reqs();
+    with_stops[0].stop_tokens = vec![stop_at(1, 4)];
+    with_stops[1].stop_tokens = vec![stop_at(2, 2)];
+    let one = drive(&f, 1, "async-stop-d1", with_stops.clone());
+    let two = drive(&f, 2, "async-stop-d2", with_stops);
+    assert_eq!(one.ended, two.ended);
+    assert_eq!(two.ended[&1].1, FinishReason::Stop);
+    assert_eq!(two.ended[&2].1, FinishReason::Stop);
+    assert!(two.run.stats.late_finishes >= 1, "{:?}", two.run.stats);
+    let v = verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+    assert_eq!(v.plans_rerun as u64, two.run.steps);
+}
+
+// A cancel while two steps are in flight ends the request once, after the
+// last of them; the others are untouched and the run verifies.
+#[test]
+fn a_cancel_between_steps_with_two_in_flight() {
+    let f = Fixture::new(false);
+    let one = drive(&f, 1, "async-cancel-ref", reqs());
+    let mut cfg = drive_config(&f, shape(), Mode::Shadow);
+    cfg.pipeline_depth = 2;
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    for r in reqs() {
+        d.submit(r).unwrap();
+    }
+    // Step until a step ahead is in flight with request 3 in it.
+    let mut guard = 0;
+    while d.stats().ahead_planned < 3 {
+        d.step().unwrap();
+        guard += 1;
+        assert!(guard < 100);
+    }
+    assert!(d.core().in_flight_count() == 1);
+    d.cancel(3).unwrap();
+    assert!(
+        d.core().running_ids().contains(&3),
+        "a request in flight is not finished before its step"
+    );
+    let run = finish_run(d, "async-cancel-d2");
+    let mut cancelled = 0;
+    for e in &run.ended {
+        match &e.outcome {
+            Outcome::Completed(c) if c.id == 3 => {
+                assert_eq!(c.reason, FinishReason::Cancelled);
+                cancelled += 1;
+            }
+            Outcome::Completed(c) => assert_eq!(
+                (c.tokens.clone(), c.reason),
+                one.ended[&c.id],
+                "request {}",
+                c.id
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(cancelled, 1);
+    let v = verify_run(&run.record.dir, run.record.digest, &f.spec).unwrap();
+    assert_eq!(v.plans_rerun as u64, run.drive.steps);
+}
+
+// More requests than may run at once: the scheduler declines to plan ahead
+// while a request waits for admission (its admission depends on the step in
+// flight) and the run still gives the depth-1 tokens and core log.
+#[test]
+fn waiting_requests_fall_back_to_depth_one_steps() {
+    let f = Fixture::new(false);
+    let many: Vec<Request> = workload().into_iter().take(8).collect();
+    let one = drive(&f, 1, "async-many-d1", many.clone());
+    let two = drive(&f, 2, "async-many-d2", many);
+    assert_eq!(one.ended, two.ended);
+    assert!(two.run.drive.ahead_declined > 0, "{:?}", two.run.drive);
+    let report = compare(
+        &read_logs(&one.run.record).core,
+        &read_logs(&two.run.record).core,
+    )
+    .unwrap();
+    assert_eq!(report.first_difference, None);
+    verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+}
+
+// A recurrent model never plans ahead (the state of the step in flight is
+// the next step's input) and runs at depth 2 as at depth 1.
+#[test]
+fn a_recurrent_model_runs_at_depth_two_without_steps_ahead() {
+    let f = Fixture::new(true);
+    let one = drive(&f, 1, "async-rec-d1", reqs());
+    let two = drive(&f, 2, "async-rec-d2", reqs());
+    assert_eq!(one.ended, two.ended);
+    assert_eq!(two.run.drive.ahead_planned, 0);
+    let report = compare(
+        &read_logs(&one.run.record).core,
+        &read_logs(&two.run.record).core,
+    )
+    .unwrap();
+    assert_eq!(report.first_difference, None);
+    verify_run(&two.run.record.dir, two.run.record.digest, &f.spec).unwrap();
+}
+
+// The configuration refuses a depth the scheduler cannot hold.
+#[test]
+fn a_depth_outside_one_and_two_is_refused() {
+    let f = Fixture::new(false);
+    for depth in [0, 3] {
+        let mut cfg = drive_config(&f, shape(), Mode::Shadow);
+        cfg.pipeline_depth = depth;
+        let e = match Driver::open(cfg, &f.spec, f.identity.clone()) {
+            Ok(_) => panic!("depth {depth} opened"),
+            Err(e) => e.to_string(),
+        };
+        assert!(e.contains("pipeline_depth must be 1 or 2"), "{e}");
+    }
+}

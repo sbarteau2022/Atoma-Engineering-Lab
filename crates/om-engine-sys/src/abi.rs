@@ -66,6 +66,14 @@ pub const RT_INTERNAL: i32 = 7;
 pub const RT_SHUTDOWN: i32 = 8;
 pub const RT_UNKNOWN_TICKET: i32 = 9;
 
+/// `rt_seq_plan.flags`: the one query token is the token the engine sampled
+/// for the sequence in the step it ran just before (packet ASYNC-1).
+pub const RT_SEQ_RELAY: u32 = 1;
+/// `rt_capture_read` kinds and the bound on held captures (packet ASYNC-1).
+pub const RT_CAPTURE_PAGE: u32 = 1;
+pub const RT_CAPTURE_SNAPSHOT: u32 = 2;
+pub const RT_CAPTURE_MAX_HELD: u32 = 8;
+
 pub const RT_EXECUTOR_REFERENCE: u32 = 1;
 pub const RT_EXECUTOR_MLX: u32 = 2;
 

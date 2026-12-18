@@ -1067,4 +1067,284 @@ RT_TEST(destroy_with_uncollected_tickets) {
     }
 }
 
+// ---------------------------------------------------------------- packet ASYNC-1
+
+// Collects a done ticket into `out` (callback already seen).
+int32_t collect_into(rt_engine* e, uint64_t t, uint32_t nseq, ResultBuf& out) {
+    out.prepare(nseq, 64, 256u * nseq);
+    rt_error err{};
+    const int32_t st = rt_collect(e, t, &out.r, &err);
+    if (st != RT_OK) std::fprintf(stderr, "  collect failed: %d %s\n", err.status, err.message);
+    return st;
+}
+
+// The depth-2 loop: prefill and a relayed decode in flight together give the
+// tokens and receipts of the same two steps run one at a time with the token
+// in hand (packet ASYNC-1, RT_SEQ_RELAY).
+RT_TEST(relayed_decode_equals_the_planned_decode) {
+    std::vector<uint32_t> tokens[2];
+    uint8_t receipts[2][2][32];
+    for (int arm = 0; arm < 2; ++arm) {
+        Waiter w;
+        rt_engine* e = create(&w);
+        CHECK(e != nullptr);
+        if (!e) return;
+        Prefill p = make_prefill(e, false);
+        PlanBuf b1, b2;
+        build(b1, {p.a}, 1);
+        SeqIn d;
+        d.id = p.a.id;
+        d.context_len = 6;
+        d.pages = p.a.pages;
+        d.snap_in = p.a.snap_out;
+        d.snap_out = alloc_snap(e);
+        ResultBuf r1, r2;
+        if (arm == 0) {
+            // Depth 1: the decode is planned once the prefill's token is known.
+            CHECK(run(e, w, b1, r1) == RT_OK);
+            d.query = r1.seq_tokens(0);
+            build(b2, {d}, 2);
+            CHECK(run(e, w, b2, r2) == RT_OK);
+        } else {
+            // Depth 2: the decode is submitted before the prefill has run.
+            d.query = {0};
+            build(b2, {d}, 2);
+            b2.seqs[0].flags = RT_SEQ_RELAY;
+            uint64_t t1 = 0, t2 = 0;
+            rt_error err{};
+            CHECK(rt_submit(e, &b1.plan, &t1, &err) == RT_OK);
+            CHECK(rt_submit(e, &b2.plan, &t2, &err) == RT_OK);
+            CHECK(wait_done(w, t1) && wait_done(w, t2));
+            CHECK(collect_into(e, t1, 1, r1) == RT_OK);
+            CHECK(collect_into(e, t2, 1, r2) == RT_OK);
+        }
+        CHECK(r1.r.status == RT_OK && r2.r.status == RT_OK);
+        tokens[arm] = {r1.tokens[0], r2.tokens[0]};
+        std::memcpy(receipts[arm][0], r1.r.receipt_sha256, 32);
+        std::memcpy(receipts[arm][1], r2.r.receipt_sha256, 32);
+        rt_engine_destroy(e);
+    }
+    CHECK(tokens[0] == tokens[1]);
+    CHECK(std::memcmp(receipts[0][0], receipts[1][0], 32) == 0);
+    CHECK(std::memcmp(receipts[0][1], receipts[1][1], 32) == 0);
+}
+
+// A relay whose source failed, or that names another position, fails that
+// sequence alone with the reason; the other sequence of the step is served.
+RT_TEST(an_unresolvable_relay_fails_its_sequence_alone) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    Prefill p = make_prefill(e);
+    PlanBuf b1, b2;
+    build(b1, {p.a, p.b}, 1);
+    ResultBuf r1;
+    CHECK(run(e, w, b1, r1) == RT_OK);
+    // A at the wrong position (5, the prefill ended it at 6); B correct.
+    SeqIn a;
+    a.id = p.a.id;
+    a.query = {0};
+    a.context_len = 5;
+    a.pages = {p.a.pages[0], p.a.pages[1]};
+    a.snap_in = r1.seqs[0].snapshot_out;
+    a.snap_out = alloc_snap(e);
+    SeqIn bq;
+    bq.id = p.b.id;
+    bq.query = {0};
+    bq.context_len = 3;
+    bq.pages = p.b.pages;
+    bq.snap_in = r1.seqs[1].snapshot_out;
+    bq.snap_out = alloc_snap(e);
+    build(b2, {a, bq}, 2);
+    b2.seqs[0].flags = RT_SEQ_RELAY;
+    b2.seqs[1].flags = RT_SEQ_RELAY;
+    uint64_t t2 = 0;
+    rt_error err{};
+    CHECK(rt_submit(e, &b2.plan, &t2, &err) == RT_OK);
+    CHECK(wait_done(w, t2));
+    ResultBuf r2;
+    r2.prepare(2, 64, 512);
+    rt_step_detail det{};
+    CHECK(rt_collect_detail(e, t2, &r2.r, &det, &err) == RT_OK);
+    CHECK(r2.r.status == RT_INVALID_ARGUMENT);
+    CHECK(r2.seqs[0].status == RT_INVALID_ARGUMENT && r2.seqs[0].token_count == 0);
+    CHECK(r2.seqs[1].status == RT_OK && r2.seqs[1].token_count == 1);
+    CHECK(std::string(det.failure.message).find("relay: the step run before this one ended the sequence at another position") !=
+          std::string::npos);
+    CHECK(std::string(det.failure.message).find("context_len=5") != std::string::npos);
+
+    // A relay with no source at all (the step before had no such sequence).
+    SeqIn c = bq;
+    c.context_len = 4;
+    c.snap_in = r2.seqs[1].snapshot_out;
+    c.snap_out = alloc_snap(e);
+    c.pages = {p.b.pages[0], alloc_pages(e, 1)[0]};
+    PlanBuf b3;
+    build(b3, {c}, 3);
+    b3.seqs[0].flags = RT_SEQ_RELAY;
+    b3.seqs[0].seq_id = 999;
+    uint64_t t3 = 0;
+    CHECK(rt_submit(e, &b3.plan, &t3, &err) == RT_OK);
+    CHECK(wait_done(w, t3));
+    ResultBuf r3;
+    r3.prepare(1, 64, 256);
+    rt_step_detail det3{};
+    CHECK(rt_collect_detail(e, t3, &r3.r, &det3, &err) == RT_OK);
+    CHECK(r3.seqs[0].status == RT_INVALID_ARGUMENT);
+    CHECK(std::string(det3.failure.message).find("has no output for the sequence") != std::string::npos);
+    rt_engine_destroy(e);
+}
+
+RT_TEST(a_malformed_relay_is_refused_at_submit) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    Prefill p = make_prefill(e, false);
+    PlanBuf b;
+    SeqIn d;
+    d.id = p.a.id;
+    d.context_len = 6;
+    d.pages = p.a.pages;
+    d.snap_in = p.a.snap_out;
+    d.snap_out = alloc_snap(e);
+    struct Case {
+        const char* name;
+        std::vector<uint32_t> query;
+        uint32_t flags;
+        const char* says;
+    };
+    const Case cases[] = {
+        {"placeholder not 0", {5}, RT_SEQ_RELAY, "placeholder token 0"},
+        {"two rows", {0, 0}, RT_SEQ_RELAY, "RT_SEQ_RELAY needs query_len 1"},
+        {"unknown flag", {0}, 2u, "must be 0 or RT_SEQ_RELAY"},
+    };
+    for (const Case& k : cases) {
+        SeqIn q = d;
+        q.query = k.query;
+        if (k.query.size() == 2) q.context_len = 5;
+        build(b, {q}, 7);
+        b.seqs[0].flags = k.flags;
+        uint64_t t = 0;
+        rt_error err{};
+        const int32_t st = rt_submit(e, &b.plan, &t, &err);
+        if (st != RT_INVALID_ARGUMENT || std::string(err.message).find(k.says) == std::string::npos) {
+            std::fprintf(stderr, "  case %s: status=%d message=%s\n", k.name, st, err.message);
+            CHECK(false);
+        }
+    }
+    rt_engine_destroy(e);
+}
+
+// Step capture holds what the step left in the pages it wrote and its
+// snapshot_out: the same bytes a live read gives once nothing else runs.
+RT_TEST(step_capture_holds_what_a_live_read_gives) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_error err{};
+    CHECK(rt_engine_set_capture(e, 2, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_engine_set_capture(e, 1, &err) == RT_OK);
+    rt_engine_caps c{};
+    CHECK(rt_engine_describe(e, &c, &err) == RT_OK);
+    Prefill p = make_prefill(e, false);
+    PlanBuf b;
+    build(b, {p.a}, 1);
+    uint64_t t = 0;
+    CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+    CHECK(rt_engine_set_capture(e, 0, &err) == RT_BUSY);
+    CHECK(wait_done(w, t));
+    std::vector<uint8_t> cap(c.page_bytes), live(c.page_bytes);
+    CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, p.a.pages[0].index, p.a.pages[0].generation, cap.data(),
+                          cap.size(), &err) == RT_UNKNOWN_TICKET);  // not collected yet
+    ResultBuf r;
+    CHECK(collect_into(e, t, 1, r) == RT_OK);
+    for (const rt_page_ref& pg : p.a.pages) {
+        CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, pg.index, pg.generation, cap.data(), cap.size(), &err) == RT_OK);
+        CHECK(rt_page_read_raw(e, pg, live.data(), live.size(), &err) == RT_OK);
+        CHECK(cap == live);
+    }
+    std::vector<uint8_t> scap(c.snapshot_bytes), slive(c.snapshot_bytes);
+    CHECK(rt_capture_read(e, t, RT_CAPTURE_SNAPSHOT, p.a.snap_out.index, p.a.snap_out.generation, scap.data(),
+                          scap.size(), &err) == RT_OK);
+    CHECK(rt_snapshot_read_raw(e, p.a.snap_out, slive.data(), slive.size(), &err) == RT_OK);
+    CHECK(scap == slive);
+    // A page the step did not write was not captured, and a wrong size is refused.
+    const std::vector<rt_page_ref> other = alloc_pages(e, 1);
+    CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, other[0].index, other[0].generation, cap.data(), cap.size(),
+                          &err) == RT_INVALID_ARGUMENT);
+    CHECK(std::string(err.message).find("did not capture this ref") != std::string::npos);
+    CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, p.a.pages[0].index, p.a.pages[0].generation, cap.data(),
+                          cap.size() - 4, &err) == RT_INVALID_ARGUMENT);
+    CHECK(rt_capture_release(e, t, &err) == RT_OK);
+    CHECK(rt_capture_release(e, t, &err) == RT_UNKNOWN_TICKET);
+    CHECK(rt_capture_read(e, t, RT_CAPTURE_PAGE, p.a.pages[0].index, p.a.pages[0].generation, cap.data(),
+                          cap.size(), &err) == RT_UNKNOWN_TICKET);
+    rt_engine_destroy(e);
+}
+
+// Captures are bounded: past RT_CAPTURE_MAX_HELD unreleased ones, submit
+// refuses until one is released.
+RT_TEST(unreleased_captures_bound_submit) {
+    Waiter w;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    rt_error err{};
+    CHECK(rt_engine_set_capture(e, 1, &err) == RT_OK);
+    Prefill p = make_prefill(e, false);
+    PlanBuf b;
+    build(b, {p.a}, 1);
+    std::vector<uint64_t> held;
+    for (uint32_t i = 0; i < RT_CAPTURE_MAX_HELD; ++i) {
+        ResultBuf r;
+        uint64_t t = 0;
+        CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+        CHECK(wait_done(w, t));
+        CHECK(collect_into(e, t, 1, r) == RT_OK);
+        held.push_back(t);
+    }
+    uint64_t t = 0;
+    CHECK(rt_submit(e, &b.plan, &t, &err) == RT_BUSY);
+    CHECK(std::string(err.message).find("release them first") != std::string::npos);
+    CHECK(rt_capture_release(e, held[0], &err) == RT_OK);
+    CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+    CHECK(wait_done(w, t));
+    rt_engine_destroy(e);
+}
+
+// end_sequence refuses only while a step that names the sequence is in flight.
+RT_TEST(end_sequence_refuses_only_for_its_own_step) {
+    Waiter w;
+    w.gate_enabled = true;
+    rt_engine* e = create(&w);
+    CHECK(e != nullptr);
+    if (!e) return;
+    Prefill p = make_prefill(e, false);
+    PlanBuf b;
+    build(b, {p.a}, 1);
+    uint64_t t = 0;
+    rt_error err{};
+    CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
+    CHECK(wait_parked(w, 1));
+    // The ticket is done (its callback is parked): no step names 101 now.
+    CHECK(rt_engine_end_sequence(e, p.a.id, &err) == RT_OK);
+    PlanBuf b2;
+    SeqIn q = p.a;
+    q.id = 303;
+    q.pages = alloc_pages(e, 2);
+    q.snap_out = alloc_snap(e);
+    build(b2, {q}, 2);
+    uint64_t t2 = 0;
+    CHECK(rt_submit(e, &b2.plan, &t2, &err) == RT_OK);  // queued behind the parked worker
+    CHECK(rt_engine_end_sequence(e, 303, &err) == RT_BUSY);
+    CHECK(std::string(err.message).find("a step that names this sequence is in flight") != std::string::npos);
+    CHECK(rt_engine_end_sequence(e, p.a.id, &err) == RT_OK);
+    open_gate(w);
+    CHECK(wait_done(w, t2));
+    rt_engine_destroy(e);
+}
+
 RT_TEST_MAIN()

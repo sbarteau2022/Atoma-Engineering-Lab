@@ -128,6 +128,9 @@ pub struct BackendConfig {
     pub regulator: RegulatorChoice,
     /// Most positions one request may take. `None`: only the pool bounds it.
     pub max_positions: Option<u32>,
+    /// Steps in flight, 1 or 2 (packet ASYNC-1, ONE_MIND.md §3.4.1.1). The
+    /// driver refuses any other number.
+    pub pipeline_depth: u32,
 }
 
 /// A running backend: the driver thread and the bridge that feeds
@@ -160,6 +163,7 @@ impl Backend {
             queue,
             regulator,
             max_positions,
+            pipeline_depth,
         } = cfg;
         if u64::from(sched.max_waiting) + u64::from(sched.max_running) > u64::from(MAX_LIVE) {
             return Err(refuse(
@@ -185,6 +189,7 @@ impl Backend {
             token_budget: sched.token_budget,
             max_positions,
             prefix: prefix_name(&sched),
+            pipeline_depth,
             ingress,
             faults: Arc::clone(&faults),
         };
@@ -199,6 +204,7 @@ impl Backend {
             regulator: regulator_policy(regulator.mode(), entries, unit_weights()?)?,
             sched,
             ms_per_tick: 1,
+            pipeline_depth,
         };
         let salt = identity.digest().0.to_vec();
         let service = Service::spawn(drive, spec, identity, ingress)?;

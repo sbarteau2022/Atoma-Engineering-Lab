@@ -89,6 +89,10 @@ pub struct ReferenceConfig {
     /// The draft lane (`--draft lookup`, packet B1-LANE, ONE_MIND.md
     /// §8.4.15). Off (`None`) by default.
     pub draft: Option<DraftLane>,
+    /// Steps in flight (`--pipeline-depth`, packet ASYNC-1, ONE_MIND.md
+    /// §3.4.1.1). 2 by default: the scheduler plans step N+1 while the engine
+    /// runs step N, wherever the result of N cannot change that plan.
+    pub pipeline_depth: u32,
 }
 
 impl Default for ReferenceConfig {
@@ -103,6 +107,7 @@ impl Default for ReferenceConfig {
             checkpoint_stride: None,
             prefix: PrefixChoice::Pages,
             draft: None,
+            pipeline_depth: 2,
         }
     }
 }
@@ -237,6 +242,7 @@ pub fn start(
         queue: cfg.queue,
         regulator: cfg.regulator,
         max_positions: None,
+        pipeline_depth: cfg.pipeline_depth,
     };
     Backend::start(EngineKind::Reference, identity, spec, backend, run_dir)
 }

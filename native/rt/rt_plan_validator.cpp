@@ -183,7 +183,20 @@ void validate_plan(const OwnedPlan& plan, const ModelShape& model, const PoolSha
     for (uint32_t i = 0; i < seq_count; ++i) {
         const rt_seq_plan& s = plan.seqs[i];
 
-        if (s.flags != 0) invalid(seq_field(i, "flags") + ": must be 0 in ABI v1");
+        if (s.flags != 0 && s.flags != RT_SEQ_RELAY)
+            invalid(seq_field(i, "flags") + ": must be 0 or RT_SEQ_RELAY (got " + std::to_string(s.flags) + ")");
+        if (s.flags == RT_SEQ_RELAY) {
+            // Packet ASYNC-1: a relayed token is one decode row with nothing
+            // else attached, and its slot holds the placeholder 0.
+            if (s.query_len != 1 || s.draft_count != 0 || s.embed_count != 0 || s.context_len == 0)
+                invalid(seq_field(i, "flags") +
+                        ": RT_SEQ_RELAY needs query_len 1, draft_count 0, embed_count 0, context_len > 0 (query_len=" +
+                        std::to_string(s.query_len) + ", draft_count=" + std::to_string(s.draft_count) +
+                        ", embed_count=" + std::to_string(s.embed_count) +
+                        ", context_len=" + std::to_string(s.context_len) + ")");
+            if (plan.cu_seqlens[i] >= plan.tokens.size() || plan.tokens[plan.cu_seqlens[i]] != 0)
+                invalid(seq_field(i, "flags") + ": RT_SEQ_RELAY needs the placeholder token 0 in the sequence's slot");
+        }
         if (s.reserved != 0) invalid(seq_field(i, "reserved") + ": must be 0");
         if (!seq_ids.insert(s.seq_id).second) {
             invalid(seq_field(i, "seq_id") + ": " + std::to_string(s.seq_id) + " is duplicated");

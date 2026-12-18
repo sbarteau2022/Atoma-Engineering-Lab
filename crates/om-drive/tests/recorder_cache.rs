@@ -33,7 +33,7 @@ fn step_clean(d: &mut Driver) {
 fn every_reused_digest_matches_its_page_dense_and_recurrent() {
     for recurrent in [false, true] {
         let f = Fixture::new(recurrent);
-        let mut d = open(&f, Shape::small(), Mode::Shadow);
+        let mut d = open_serial(&f, Shape::small(), Mode::Shadow);
         d.set_page_digest_check(true);
         for r in workload() {
             d.submit(r).unwrap();
@@ -56,7 +56,7 @@ fn a_decode_step_digests_at_most_one_new_page_per_sequence() {
     // decode step writes one row, so it re-reads at most the one page the
     // step before wrote into, and reuses every older page.
     let f = Fixture::new(false);
-    let mut d = open(&f, Shape::small(), Mode::Shadow);
+    let mut d = open_serial(&f, Shape::small(), Mode::Shadow);
     d.set_page_digest_check(true);
     d.submit(request(1, prompt(7, 21), 24)).unwrap();
     let mut per_step = Vec::new();
@@ -86,7 +86,7 @@ fn a_write_behind_the_schedulers_back_is_not_answered_from_the_cache() {
     // step digests the page again instead of reusing the old digest, and the
     // digest check finds nothing stale.
     let f = Fixture::new(false);
-    let mut d = open(&f, Shape::small(), Mode::Shadow);
+    let mut d = open_serial(&f, Shape::small(), Mode::Shadow);
     d.set_page_digest_check(true);
     d.submit(request(1, prompt(3, 21), 12)).unwrap();
     // Past the prompt: page 0 (the first the scheduler hands out) holds the
@@ -146,7 +146,7 @@ fn a_step_changes_no_page_outside_the_pages_its_rows_land_in() {
     for recurrent in [false, true] {
         for shape in [Shape::small(), tight] {
             let f = Fixture::new(recurrent);
-            let mut d = open(&f, shape, Mode::Shadow);
+            let mut d = open_serial(&f, shape, Mode::Shadow);
             for r in workload() {
                 d.submit(r).unwrap();
             }

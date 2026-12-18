@@ -88,6 +88,12 @@ pub struct DriveConfig {
     /// request's deadline, in ticks, into the core log's `time_budget_ms`
     /// (no decision reads it). At least 1.
     pub ms_per_tick: u32,
+    /// Packet ASYNC-1 (ONE_MIND.md §3.4.1.1). Steps in flight at most: 1 runs
+    /// plan, step, result in turn; 2 plans the next step while the engine
+    /// runs one, where the scheduler finds that safe
+    /// (`InputEvent::RequestStepAhead`), and records steps from the
+    /// engine's step captures.
+    pub pipeline_depth: u32,
 }
 
 /// A regulator policy of `max_running` entries: policy version 1, base draft

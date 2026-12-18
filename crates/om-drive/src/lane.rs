@@ -1098,6 +1098,7 @@ mod record_faults {
             sched: super::common::sched_config(&f, super::common::Shape::small()),
             regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
+            pipeline_depth: 1,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),
@@ -1164,7 +1165,9 @@ mod record_faults {
         let report = engine
             .run_drafted(&engine_plan(&prefill).unwrap(), &[])
             .unwrap();
-        let produced = rec.record(&mut engine, &prefill, &report, pre).unwrap();
+        let produced = rec
+            .record(&mut engine, &prefill, &report, pre, &Default::default())
+            .unwrap();
         assert_eq!(produced.len(), 1);
         let y0 = produced[0].1;
 
@@ -1209,7 +1212,7 @@ mod record_faults {
         let r = planted(&|r| r.seqs[0].accepted_drafts += 1);
         let pre = rec.before(&mut engine, &verify).unwrap();
         let e = rec
-            .record(&mut engine, &verify, &r, pre)
+            .record(&mut engine, &verify, &r, pre, &Default::default())
             .unwrap_err()
             .to_string();
         assert!(
@@ -1229,7 +1232,7 @@ mod record_faults {
         });
         let pre = rec.before(&mut engine, &verify).unwrap();
         let e = rec
-            .record(&mut engine, &verify, &r, pre)
+            .record(&mut engine, &verify, &r, pre, &Default::default())
             .unwrap_err()
             .to_string();
         assert!(
@@ -1239,7 +1242,9 @@ mod record_faults {
         );
         // The real answer records: the query's token and each accepted draft.
         let pre = rec.before(&mut engine, &verify).unwrap();
-        let produced = rec.record(&mut engine, &verify, &report, pre).unwrap();
+        let produced = rec
+            .record(&mut engine, &verify, &report, pre, &Default::default())
+            .unwrap();
         assert_eq!(
             produced.iter().map(|p| p.1).collect::<Vec<_>>(),
             real.tokens

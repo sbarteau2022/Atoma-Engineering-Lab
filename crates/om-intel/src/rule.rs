@@ -132,7 +132,7 @@ impl RuleId {
             RuleId::P1 => "page_tokens = 16, the source's addressing contract (open question Q9).",
             RuleId::P2 => "page_count = every usable byte not held by snapshots, in whole pages; pages beyond the running sequences' need are the prefix cache.",
             RuleId::P3 => "snapshot_count = 0 with no recurrent layer. Otherwise each running sequence keeps an in-flight pair, because the plan validator forbids a step's output snapshot from aliasing its input, plus reuse checkpoints: one per stride boundary that fits in the context, and the prompt-end slab when the prompt length is not a multiple of the stride. A recurrent plan that does not supply a checkpoint stride is refused.",
-            RuleId::P4 => "max_in_flight = 1: the driver keeps one plan in flight until PR-SCHED-1 is decided.",
+            RuleId::P4 => "max_in_flight = 1 on the MLX executor: depth 2 (ASYNC-1) is checked on the CPU reference engine only; packet ASYNC-M1 checks it on the M1.",
             RuleId::P5 => "host_page_count = 0: the spill tier is not in this repository (Phase 3).",
             RuleId::Q1 => "max_seqs_per_step = min(max_running, 256), the plan limit.",
             RuleId::Q2 => "token_budget = prefill_chunk = 512, the values of the source's real-model drivers.",
