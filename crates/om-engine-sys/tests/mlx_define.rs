@@ -6,8 +6,9 @@
 //! the MLX executor, the probe said reference only, and `om-server --engine
 //! mlx` refused every model. No cloud build compiles the MLX arm, so this
 //! test reads `build.rs` and `native/rt` as text and holds the structure
-//! that makes the miss impossible: one builder, one define site inside it,
-//! and every file that reads the define compiled by this crate's build.
+//! the miss broke: one builder, one define site inside it, and every file
+//! that reads the define compiled by this crate's build. It is a check of
+//! text, not of the compiled MLX arm: the M1 run is what proves the build.
 //!
 //! Provenance: written in this repository (2026-12-18, audit thread, branch
 //! `submit/mlx-substrate-backend`, answering R15 finding D1 of
@@ -39,6 +40,18 @@ fn every_compile_goes_through_the_one_builder_that_sets_the_define() {
     let build = build_rs();
     let block = native_block(&build);
     let define_call = format!("define(\"{DEFINE}\"");
+    // R15 E1: a compiler made any other way (`Build::default()`, an imported
+    // `Build`), or the define taken back off by flag, would pass the counts
+    // below unseen.
+    assert_eq!(
+        build.matches("Build::").count(),
+        1,
+        "build.rs names cc's Build once, where the shared builder creates it"
+    );
+    assert!(
+        !build.contains("\"-U"),
+        "build.rs must not undefine a macro by flag"
+    );
     assert_eq!(
         build.matches("cc::Build::new()").count(),
         1,
