@@ -1,0 +1,263 @@
+POOL-FLUX: a page pool that can grow and give memory back
+Packet and R22 card. Audit thread, 2026-12-18. Base: main bef3d41.
+Status: DESIGN AND PREREGISTRATION ONLY. Nothing here is built or measured.
+Every number below that is not cited to a file in this repo is a published
+claim, read as an abstract or a search excerpt, and is marked [abstract] or
+[excerpt]. None was reproduced here.
+
+Owner, 2026-12-18 15:27Z: "The engine allocated a large fixed page pool,
+producing a 4.3-4.7 GB footprint."
+Owner, 2026-12-18 15:38Z: "the page pool policy needs the ability to flux."
+
+
+1. STEP BACK: WHAT THE CODE DOES TODAY (read from source, main bef3d41)
+
+ C-1 The pool is one array, made whole at engine creation.
+     native/rt/rt_page_pool.cpp:57-64: mlx zeros({page_count, page_floats}) on
+     the GPU, then eval and synchronize. Every page is written with zeros
+     before the first request arrives, so every page is backed by real memory
+     from the start.
+ C-2 The ABI has no way to change it. rt_pool_desc.page_count
+     (native/rt/rt_abi.h:202) is read once at create; rt_engine_caps reports
+     the same number back. There is no grow, trim or committed-count call.
+ C-3 The size is "everything that is left". crates/om-intel/src/resolve.rs
+     :418: page_count = (usable - snapshots) / page_bytes, where usable is the
+     device budget minus weights minus the working reserve. The plan claims the
+     whole budget whether or not any request needs it.
+ C-4 The kernel reads the pool as ONE contiguous array.
+     native/rt/rt_mlx_model_executor.cpp:1348-1349 slices the device array and
+     reshapes it to {page_count, 2, P, Hkv, D}. A design that splits the pool
+     into several arrays breaks this read.
+ C-5 A page is zeroed when it is handed out (rt_page_pool.cpp:106-116), not
+     only at creation. So a page whose memory was given back and comes back as
+     zeros, or as anything else, is the same page to every reader. Giving
+     memory back cannot change a value. This is what makes the change lossless.
+ C-6 Free pages are taken lowest index first (rt_page_pool.cpp:101-104). Live
+     pages therefore pack toward index 0 and the top of the array empties
+     first. Whole extents at the top become free without any compaction.
+ C-7 The embed pool has the same shape (native/rt/rt_embed_pool.cpp:52-54).
+ C-8 Measured consequence, already on record: evidence/review/
+     inf1-m1-sitting-R15.txt F3: "Our footprint is 4.3 to 4.7 GB from the
+     start (pages=512 x 64 tokens allocated up front) against 1.5 to 2.4 GB
+     resting for the others", and F1: swap rose 0.2 to 2.4 GB during each of
+     our runs on the 8 GB M1. That finding ends "a later packet sizes the pool
+     from the request load". This is that packet.
+ C-9 Not known: how much of the 4.3-4.7 GB is the pool and how much is
+     weights, snapshots, the MLX buffer cache and the working reserve. No row
+     splits it. P-0 below measures it before anything is built.
+
+
+2. RESEARCH: THE FRONTIER (read before the design)
+
+ N-1 vAttention (Prabhu et al., ASPLOS 2025, arXiv 2405.04437) [excerpt of
+     sections 5 and 8]. Reserve one large contiguous virtual buffer ahead of
+     time and attach physical memory at run time, so the attention kernel is
+     unchanged. Two policies that matter here: deferred reclamation (a
+     finished request's memory stays backed and is handed to the next request)
+     and allocating ahead of need in the background. Built on CUDA virtual
+     memory calls. Section 8.1 is titled "Managing KV cache via Unified
+     Memory"; its body was not read.
+     Bearing: this is our C-4 exactly. Keep the one contiguous array, separate
+     address space from backing.
+ N-2 "Elastic KV Cache for LLM Serving: A Working Reclamation Mechanism, and
+     Why Chunked Prefill Already Closes the Gap" (Sivashanmugam, arXiv
+     2608.23658) [abstract]. Builds a userspace grow/shrink of the KV pool on
+     the CUDA virtual memory path; decommit "in a few milliseconds", recommit
+     "in tens of milliseconds"; never out of memory. Then reports a NEGATIVE
+     result: lowering one static setting recovered more KV than the controller
+     did, at nearly equal latency.
+     Bearing: a working mechanism is not a reason to have a controller. The
+     cheapest static change must be an arm of the test, and the controller is
+     built only if it beats that arm. Stage order in section 4 follows this.
+ N-3 eLLM (Xu et al., DAC 2026, arXiv 2506.15155) [abstract]. One physical
+     pool shared by activations and KV through a "virtual tensor", grown and
+     shrunk like memory ballooning, CPU memory as overflow. Claims 2.32x
+     decode throughput and 3x batch at 128K inputs, on datacenter GPUs.
+     Bearing: our working reserve (activations, logits) and the page pool are
+     two fixed carve-outs of one budget (C-3). One elastic pool is the end
+     state; this packet does not go that far.
+ N-4 Prism / kvcached (arXiv 2505.04021) [abstract]. Ballooning between
+     several models on one GPU. Bearing: only when more than one model shares
+     the device. Not this packet.
+ N-5 VAMP, "Dynamic HBM Repartitioning for Multi-Turn MoE Serving" (arXiv
+     2609.13537) [abstract]. When a KV allocation cannot be met it compares
+     the ESTIMATED FUTURE WORK of three choices (move weights out, evict a
+     cached prefix that may need prefill again, preempt) and takes the least.
+     Bearing: nearest neighbour to the decision in section 5. It is the same
+     cost-to-finish comparison PR 118 put at admission, applied to memory.
+ N-6 GrowPage (arXiv 2609.03494) [abstract]. Per-request KV budget that
+     either compresses or takes another page at each boundary. Lossy
+     (compression). Bearing: out of scope; the lossy class is closed (Q12).
+ N-7 MLX Metal allocator (ml-explore/mlx, mlx/backend/metal/allocator.cpp at
+     commit 30cf178) [source excerpt]. malloc makes a shared-storage MTLBuffer
+     and adds it to a residency set (wired, up to the wired limit). There is
+     also make_buffer(ptr, size), which wraps caller-owned memory with
+     newBuffer(ptr, size, options, nullptr), with the comment "The caller owns
+     this memory, so it is not wired." Limits: set_memory_limit,
+     set_cache_limit, set_wired_limit, clear_cache.
+     Bearing: on that MLX commit an array can sit on memory we reserved
+     ourselves. NOT CHECKED: whether the MLX version this repo builds against
+     has make_buffer, and how an array is constructed over it. P-0 checks.
+ N-8 Apple Metal docs [excerpt]. MTLHeap.setPurgeableState applies to the
+     whole heap, never to one resource in it. A resource marked volatile or
+     empty may lose its contents.
+     Bearing: purgeable state cannot release part of one buffer. It would
+     force one heap per extent, which breaks C-4.
+
+ What the frontier does NOT cover, as far as this search went: any of the
+ above on Apple unified memory, where "GPU memory" is the same pages the rest
+ of the machine swaps. All measured mechanisms are CUDA. The M1 numbers are
+ ours to produce.
+
+
+3. WHERE THE CHANGE LANDS, AND WHAT IT MUST NOT BREAK
+
+ R-1 Replay. A page's bytes are defined from the moment it is handed out
+     (C-5). The extent state is not part of any digest today and must stay out
+     of the token path. A run with flux on and a run with flux off must give
+     identical tokens and identical run-record digests (H-3).
+ R-2 Content check (SV-7). Digests cover allocated slots only. Giving back a
+     free extent touches no allocated slot.
+ R-3 Pins and generations. Only an extent whose every slot is free and
+     unretired may be given back. A stale ref to a slot in a released extent
+     must still fail with RT_STALE_REF, so slot metadata stays for the whole
+     ceiling even when the bytes are gone.
+ R-4 Scheduler. om-drive sizes its decisions on page_count
+     (Knowledge::with_pool in PR 118; sched.page_count). With flux there are
+     two numbers: the ceiling (address space) and the committed count. The
+     scheduler keeps planning against the ceiling; committed is an engine
+     fact reported in caps and the step result.
+ R-5 Fail loud. A commit that the OS refuses is RT_OUT_OF_PAGES with the
+     ceiling, the committed count and the asked count in the message. No
+     silent fall back to a smaller pool.
+ R-6 Reference executor. The non-MLX pool already holds one vector per slot
+     (rt_page_pool.cpp:115). It gets the same extent state and the same ABI so
+     the cloud tests exercise the rule; its memory numbers mean nothing.
+ R-7 G-WIRE. Any new pub item needs its section 8.7 row; the row belongs to
+     the engine thread.
+
+
+4. DESIGN, IN STAGES. EACH STAGE IS BUILT ONLY IF THE ONE BEFORE LEAVES A GAP.
+
+ P-0 MEASURE FIRST (M1, no code change beyond a probe)
+     a. Split the resting footprint: phys_footprint and MLX active / cache /
+        peak memory after (i) weights load, (ii) pool creation, (iii) the
+        first request, (iv) clear_cache. This fills C-9.
+     b. Record the pinned MLX version and whether make_buffer exists in it.
+     c. Probe, standalone, 1 GiB: mmap an anonymous page-aligned range, wrap
+        it without copy, run one GPU read and one GPU write over part of it.
+        Record phys_footprint before touch, after touch, after
+        madvise(MADV_FREE_REUSABLE) on half of it, and after MADV_FREE_REUSE
+        and touching again; and the wall time of each call. Record whether
+        the GPU read of an untouched or released range returns zeros or
+        faults.
+     Output: one ledger row. If (c) fails, stage 1 falls back to "do not
+     zero-fill at creation and let MLX allocate lazily" and stage 2 is
+     redesigned before any ABI change.
+
+ P-1 RESERVE THE CEILING, BACK ON FIRST USE (no ABI change, no policy)
+     The pool array sits on a reserved range of ceiling x page_bytes. Creation
+     writes nothing. A page is first touched when alloc zero-fills it (C-5).
+     Nothing is ever given back. This is the "cheapest static arm" N-2 says
+     must exist: footprint follows the high-water mark of live pages.
+     Also in this stage: page_count from om-intel becomes a ceiling, and the
+     memory plan states it as one (resolve.rs:418, the plan's printed fields).
+
+ P-2 GIVE BACK (ABI change)
+     Extents of E pages (E from P-0c: the smallest size whose give-back and
+     re-back cost is under the bound in H-4). State per extent: backed or
+     released. New ABI, additive:
+       rt_engine_caps: page_ceiling, extent_pages
+       rt_engine_pool_state(engine, out): backed_extents, backed_pages,
+         free_pages, high_water_pages
+       rt_engine_pool_trim(engine, keep_extents): releases whole free extents
+         above keep_extents, top down; returns how many were released;
+         RT_BUSY names the first extent that holds a live or pinned page.
+     Re-backing is implicit in alloc. abi_layout.cpp, om-engine-sys/abi.rs and
+     the layout tests change in the same commit.
+
+ P-3 WHO DECIDES: A MEMORY POINT IN THE REGULATOR (only if P-2 beats P-1)
+     Options at the end of a step: hold, release k extents. (Grow is not an
+     option to choose: it happens when a page is needed, and refusing it is
+     the admission decision PR 118 already prices.)
+     Price, in the regulator's units, cost to finish:
+       hold     = pressure cost of the backed-but-free pages over the horizon
+       release  = give-back cost now + expected re-back cost
+                  (probability the extent is needed again within the horizon
+                   x measured re-back time)
+     Lossless by R-1, so it is inside the open class and may act.
+     The probability term is the only place history enters. Without history it
+     is 1 (never release before the engine is idle) or 0 (always release);
+     with history it is the measured share of steps in which demand returned
+     above the extent within the horizon. That makes P-3 a candidate for the
+     ship gate's second half (ONE_MIND 5.1 G-SHIP): the with-history arm
+     against the same build with history withheld, one workload, equal
+     replies. It is a candidate, not evidence.
+     Pressure cost needs an input the engine does not read today: the OS
+     memory pressure level, or swap growth per step. Until that is wired the
+     honest price for hold is 0 and the point ties to the default. Stated so
+     nobody reads a tie as a decision.
+
+
+5. PREREGISTRATION (frozen before any run; M1, Qwen3.5-0.8B 8-bit, the S-6
+   prompts and stream counts, G-STAT for every timing line)
+
+ Arms: A0 main as is. A1 stage P-1. A2 stage P-2 with a fixed rule
+ (release every fully free extent when the engine has been idle for one
+ step). A3 stage P-3, with history. A3n stage P-3, history withheld.
+
+ H-1 (diagnosis) In A0 the footprint after pool creation is within 5 % of the
+     footprint at the end of the run. KILL: it grows by more than 5 % during
+     the run, which would mean the pool is not the up-front cost C-1 says.
+ H-2 (P-1 pays) Resting footprint of A1 after creation is lower than A0 by at
+     least 80 % of ceiling x page_bytes, and peak footprint of A1 over the
+     workload is lower than A0's. KILL: either fails.
+ H-3 (lossless) Tokens and run-record digests are identical across A0, A1,
+     A2, A3. KILL: any difference. No tolerance.
+ H-4 (cost) Decode tokens per second of A1 and A2 are not lower than A0
+     (ratio interval's lower bound at or above 0.97). First-token time is not
+     higher (upper bound at or below 1.03). KILL: either bound is crossed.
+     Give-back and re-back time per extent are reported, not judged.
+ H-5 (is give-back worth an ABI change) On a workload with a burst followed
+     by a quiet stretch at least as long as the burst, A2's footprint in the
+     quiet stretch is lower than A1's by at least 25 % of A1's pool bytes.
+     KILL: less than that. Then P-2 and P-3 are not built and the packet
+     closes at P-1, the same outcome N-2 reports.
+ H-6 (swap) Swap growth during the run in A1 is at most half of A0's.
+     Reported with the machine's starting swap. KILL: not halved.
+ H-7 (learning, G-SHIP part 2 candidate) A3 has fewer re-back stalls than A2
+     at equal or lower time-averaged footprint, and beats A3n on the same
+     measure. KILL: no difference from A3n. Run only if H-5 stands.
+
+ Not claimed by any line: a throughput gain. The pool does not make a token
+ faster. What it can change is whether an 8 GB machine swaps while we run.
+
+
+6. WHAT THIS DOES NOT DO
+
+ L-1 Nothing is built. P-0 needs the Mac; P-1 onward need the MLX build.
+ L-2 The macOS mechanism (N-7, P-0c) is read from source at one MLX commit and
+     from Apple's docs. Whether a no-copy buffer over a partly released range
+     behaves on the M1 GPU is unknown until the probe runs.
+ L-3 Frontier items are abstracts and excerpts. Full texts were not read.
+ L-4 One model, one machine. The 25 % and 5 % thresholds are set before any
+     measurement and may turn out to be the wrong size; they are not to be
+     moved after the first run without a recorded amendment.
+ L-5 The embed pool and snapshot slots (C-7) are not in scope. Same pattern,
+     next packet if H-2 stands.
+ L-6 The single elastic pool of N-3 (reserve and pages together) is the end
+     state and is not designed here.
+
+
+7. TASKS (fix-and-test, in order; owner's agent on the Mac unless marked)
+
+ T-1 P-0 probe and ledger row.                                   [Mac]
+ T-2 P-1 in rt_page_pool.cpp behind the existing constructor; reference pool
+     keeps per-slot vectors; H-1..H-4, H-6 on the Mac.            [Mac]
+ T-3 om-intel: the plan names page_count a ceiling; text and tests. [cloud]
+ T-4 P-2 ABI, both pools, layout tests, stale-ref and pin tests on a released
+     extent (R-3), fault injection for a refused commit (R-5).  [cloud + Mac]
+ T-5 H-5 run. Stop here if it is killed.                         [Mac]
+ T-6 P-3 point in om-ir / om-drive, prereg amendment for the pressure input,
+     H-7 with the history-withheld arm.                      [engine thread]
+ Each of T-2, T-4, T-6 needs R15 by a session that did not write it.
