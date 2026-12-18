@@ -21,3 +21,13 @@ What I ran (cloud, x86_64 Linux, head 836a466)
 - native/rt/tests/run_tests.sh (OM_MLX_ROOT unset): 13 passed, 0 failed; MLX suites reported not run.
 
 Verdict: the diff does exactly what DEL-1 to DEL-4 name and nothing else. HOLD for F1: the certificate line is added after the Mac run named in F1 passes at this head. DEL-3 and DEL-4 alone need no Mac run.
+
+Re-review 2026-12-18 at head 0c4597b29c334e48a3fcf369499eb84f10bd3bb35ef2fb56f5a1f3e9e3f482d8
+Changes since 836a466: merges of main 3a37676 and 42539f0 (conflict in the §11 log kept both 2026-12-18 rows), and 0c4597b, which drops the TestArm::ScaleTable case from an om-drive record.rs test that main's ASYNC-1 added after DEL-2 removed that variant. Both are in scope (a deletion's leftovers).
+Cloud (x86_64, 0c4597b): cargo test --workspace 1981 passed 0 failed; clippy -D warnings and fmt clean; native run_tests.sh (no MLX) all pass; om-freeze verify, check holes/boundary/doc/claims/wiring, check prov syn all ok. CI gate at 0c4597b: success.
+F1 discharged, M1 (Alexs-Air, 0c4597b, separate worktree and target dir, OM_MLX_ROOT = mlx-lm's mlx 0.32.5 site-packages):
+- native/rt/tests/run_tests.sh: 16 passed, 0 failed; MLX suites ran: test_paged_decode U-BIT 120 pass 0 fail 15 skipped (Hq=16 Hkv=2 D=256 L=8, unsupported -> gather path), negative controls ok; test_qmv_rows 2/0; test_mlx_model_executor 7/0.
+- cargo build --workspace --features mlx: ok. cargo test --features mlx: om-engine-sys 29/0, om-core 75/0, om-drive 136/0, om-server 135/0 (6 ignored, need OM_TOKENIZER_DIR).
+- Limit: om-core tests/mlx_real_model.rs returned early (OM_MLX_MODEL_8BIT/4BIT unset), so no real-checkpoint step ran in this sitting. DEL-1/DEL-2 remove code from that path; its build and unit tests ran, its real-weight run did not.
+F2, F3 stay owed (not blocking). Owner's order 2026-12-18 15:23Z: certify, clean up, run the tests.
+CERTIFIED: PR 99 at 0c4597b29c334e48a3fcf369499eb84f10bd3bb35ef2fb56f5a1f3e9e3f482d8
