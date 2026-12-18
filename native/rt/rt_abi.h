@@ -535,7 +535,8 @@ typedef struct rt_mlx_settings {
     const char* const* ignored_prefixes;
 } rt_mlx_settings; /* 32 bytes */
 
-/* Always refused (RT_UNSUPPORTED, after the descriptors are checked) since
+/* Always refused (RT_UNSUPPORTED, after the model and pool descriptors are
+ * checked; the weights and settings are only required non-NULL) since
  * packet MC-1: this call states no weight conventions and the engine assumes
  * none. Real weights are opened by rt_engine_create_mlx_conv, which takes the
  * rules below. The symbol stays because ABI v3 has it.
@@ -566,8 +567,10 @@ rt_engine* rt_engine_create_mlx(const rt_model_desc* model, const rt_weights_des
  * since this entry exists; real weights are opened here. Every value is
  * checked before the executor is built (RT_INVALID_ARGUMENT naming the field):
  * the gated-delta fields are 0 exactly when weights.gd_key_heads is 0, codes
- * are from the lists below, eps and offsets are finite, eps > 0. An activation
- * code the executor has no kernel for is RT_UNSUPPORTED naming it. */
+ * are from the lists below, eps and offsets are finite, eps > 0. Every code
+ * in the activation list has a kernel today, so an unknown code is always
+ * RT_INVALID_ARGUMENT; the executor's own RT_UNSUPPORTED check is reached only
+ * if a code is listed here before its kernel exists. */
 #define RT_ACT_SILU 1u                      /* x * sigmoid(x) */
 #define RT_CONV_LAYOUT_CHANNEL_KERNEL 1u    /* conv1d.weight stored [channels, kernel, 1]: read as stored */
 #define RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL 2u /* stored [channels, 1, kernel]: axis 2 moved to 1 at load */

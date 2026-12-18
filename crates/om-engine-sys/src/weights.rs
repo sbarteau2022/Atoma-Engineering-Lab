@@ -695,6 +695,27 @@ mod tests {
                     .to_string()
             )
         );
+        // R15 (mc1-R15.txt, F4): conventions for gated-delta layers the
+        // checkpoint does not have.
+        let mut w = desc();
+        w.gated_delta = None;
+        assert_eq!(
+            w.check_against(&ffn_only).map_err(|e| e.to_string()),
+            Err(
+                "weights.conventions.gated_delta: conventions for gated-delta layers the \
+                 checkpoint does not have (source=test)"
+                    .to_string()
+            )
+        );
+        // R15 (F6): role k, not only q, is held to the absent rule.
+        let mut w = desc();
+        w.attn_qk_norm = Supplied::stated(false);
+        w.conventions.norm_offsets.q = 0.0;
+        assert_eq!(
+            refused(w),
+            "weights.conventions.norm_offsets: the checkpoint has no tensor of this role, so its \
+             offset must be 0 (role=k, offset=1, source=test)"
+        );
     }
 
     #[test]

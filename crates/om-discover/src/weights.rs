@@ -17,7 +17,7 @@ use crate::cfg::{as_object, as_str, as_u32, parse, present, refuse, show, Cfg, O
 use crate::checkpoint::{read_text, weight_files};
 use crate::family::{
     convention_family, weights_defaults, ConventionFamily, NormRole, SanitizeWhen,
-    CONVENTIONS_READ_FROM, WEIGHTS_FAMILY_TYPES,
+    CONVENTIONS_READ_FROM, CONVENTION_FAMILIES, WEIGHTS_FAMILY_TYPES,
 };
 use crate::safetensors::read_header;
 use om_engine_sys::weights::{
@@ -65,7 +65,6 @@ fn conventions(
     c: &Cfg<'_>,
     family: &ConventionFamily,
     tensors: &[TensorShape],
-    prefix: &str,
     gated_delta: Option<&GatedDeltaGeometry>,
     attn_qk_norm: bool,
 ) -> Result<WeightConventions, OmError> {
@@ -83,7 +82,6 @@ fn conventions(
             ));
         }
     }
-    let local = |name: &str| name.strip_prefix(prefix).unwrap_or(name).to_string();
     let conv: Vec<(&String, &Vec<u64>)> = tensors
         .iter()
         .filter(|(name, _)| name.contains("conv1d.weight"))
@@ -94,8 +92,9 @@ fn conventions(
     let unsanitized = |shape: &Vec<u64>| shape.last().is_some_and(|&last| last != 1);
     let sanitizes = match family.sanitize {
         SanitizeWhen::AnyConv1dUnsanitized => conv.iter().any(|(_, shape)| unsanitized(shape)),
+        // The reference tests the RAW checkpoint key (qwen3_next.py
+        // `Model.sanitize`), before any prefix is stripped (R15 finding 1).
         SanitizeWhen::UnstackedExperts => tensors.iter().any(|(name, _)| {
-            let name = local(name);
             name.starts_with("model.layers.") && name.ends_with(".mlp.experts.0.up_proj.weight")
         }),
     };
@@ -377,22 +376,24 @@ pub fn weights_from_config(
         })
     };
 
-    let Some(family) = convention_family(model_type, root_type) else {
-        return Err(refuse(
+    let family = convention_family(model_type, root_type).map_err(|why| {
+        refuse(
             "model_type",
-            "no weight conventions are recorded for this family",
+            why,
             format!(
-                "text_config.model_type={model_type:?}, model_type={root_type:?}, \
-                 families={WEIGHTS_FAMILY_TYPES:?}"
+                "text_config.model_type={model_type:?}, model_type={root_type:?}, roots={:?}",
+                CONVENTION_FAMILIES
+                    .iter()
+                    .flat_map(|f| f.model_types.iter().map(|(r, t)| format!("{r}/{t}")))
+                    .collect::<Vec<_>>()
             ),
-        ));
-    };
+        )
+    })?;
     let attn_qk_norm = Supplied::reference_default(defaults.attn_qk_norm);
     let conventions = conventions(
         &c,
         family,
         tensors,
-        prefix,
         gated_delta.as_ref(),
         attn_qk_norm.value,
     )?;

@@ -595,3 +595,59 @@ fn qwen3_next_sanitizes_only_a_checkpoint_with_unstacked_experts() {
         ALL_ONE
     );
 }
+
+#[test]
+fn qwen3_next_tests_the_raw_key_for_unstacked_experts_as_its_reference_does() {
+    // R15 (mc1-R15.txt finding 1, planted fault F1): `Model.sanitize` tests
+    // the raw checkpoint key. Under a `language_model.` prefix the key does
+    // not start with `model.layers.`, so the reference returns the weights
+    // unchanged and a [C, 1, K] conv1d reaches it unmoved: refused here too.
+    let json = quantized(next);
+    let mut prefixed = with_conv("language_model.", &[CONV_CHANNELS, 1, 4]);
+    prefixed.push(tensor(
+        "language_model.model.layers.0.mlp.experts.0.up_proj.weight".into(),
+        &[512, 2048],
+    ));
+    let e = refusal(&json, &prefixed, shard());
+    assert!(
+        e.contains("the conv1d tensors are in the unsanitized layout"),
+        "{e}"
+    );
+    // Stored sanitized under the same prefix: read as stored, no +1.
+    let mut stored = names("language_model.");
+    stored.push(tensor(
+        "language_model.model.layers.0.mlp.experts.0.up_proj.weight".into(),
+        &[512, 2048],
+    ));
+    assert_eq!(
+        read_with(&json, &stored).conventions.norm_offsets,
+        NormOffsets::default()
+    );
+}
+
+#[test]
+fn the_conventions_family_follows_the_root_model_type() {
+    // R15 (mc1-R15.txt findings 2 and 3): mlx-lm picks its module by the
+    // root model_type and has none for a bare `*_text` type.
+    let e = refusal(
+        &quantized(|v| v["model_type"] = json!("qwen3_5_text")),
+        &names("language_model."),
+        shard(),
+    );
+    assert!(
+        e.starts_with("discover.model_type: mlx-lm has no module for this root model_type"),
+        "{e}"
+    );
+    let e = refusal(
+        &quantized(|v| v["text_config"]["model_type"] = json!("qwen3_next")),
+        &names("language_model."),
+        shard(),
+    );
+    assert!(
+        e.starts_with(
+            "discover.model_type: text_config.model_type is not the one paired with the root \
+             model_type"
+        ),
+        "{e}"
+    );
+}

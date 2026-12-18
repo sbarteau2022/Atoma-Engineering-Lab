@@ -457,6 +457,9 @@ RT_TEST(weight_conventions_are_stated_and_checked) {
     c.norm_offset[RT_NORM_ROLE_Q] = 1.0f;  // w.attn_qk_norm is 0
     refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=q"});
     c = ok;
+    c.norm_offset[RT_NORM_ROLE_K] = 1.0f;  // R15 F6: role k alone, q at 0
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=k"});
+    c = ok;
     c.norm_offset[RT_NORM_ROLE_INPUT] = std::numeric_limits<float>::quiet_NaN();
     refused(w, c, RT_INVALID_ARGUMENT, {"conventions.norm_offset", "role=input", "not a finite"});
 
@@ -465,6 +468,10 @@ RT_TEST(weight_conventions_are_stated_and_checked) {
     c = ok;
     refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_activation", "got=0"});
     c.gd_conv_activation = RT_ACT_SILU;
+    // R15 F3: the gate activation is checked on its own, with the conv one stated.
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "got=0"});
+    c.gd_gate_activation = 7;
+    refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "got=7"});
     c.gd_gate_activation = RT_ACT_SILU;
     refused(gd, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_layout", "got=0"});
     c.gd_conv_layout = RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL;
