@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for LANE-RECENCY (evidence/review/lane-recency-rule.txt), 2026-12-18.
 # Reruns evidence/review/lane-recency-rule.out.txt: the three match rules of
 # draft lane S on real Qwen3.5-0.8B token streams, and the structural count.
 # Needs the branch fixtures/qwen35-tokenizer fetched (it holds the tokenizer

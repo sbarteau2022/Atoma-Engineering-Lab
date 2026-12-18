@@ -272,3 +272,28 @@ edited afterwards except by a dated amendment that says what and why.
  6.7 Standing after this part: the cost bound is amortized O(n log n) per
      reply, by argument and by count; the owner's O(n) or O(1) is not met and
      needs a rule change (5.7). MLX-unverified as before.
+
+7. AFTER THE R15 RE-CHECK (2026-12-18; Part 2 of lane-linear-R15.txt, P2-1 to
+   P2-5; shipped with LANE-RECENCY, PR 132)
+ 7.1 P2-1, accepted. Both counts are now taken inside the loop that does the
+     work: `extended_by` adds one per token compared, `fold_prefix` adds the
+     length of each block handed to the hash. The reviewer's N1 and N2,
+     re-planted as the same work with these loops (compare from token 0; hash
+     from no parent over every block), now fail two lane tests each.
+ 7.2 P2-2, accepted. `LaneState::last_appended` (test build only) counts the
+     tokens an ask appends to the automaton; the policy test asserts it is
+     the whole sequence at the first ask and exactly 3 at each later one
+     (asks are at every third length). N8 (rebuild past 64 tokens) now fails
+     that test.
+ 7.3 P2-3, accepted. 6.4 miscounted. The argument, corrected: an append does
+     at most four splay or access operations (read of q, reparent of q, read
+     of the link, assign to root) and attaches at most two nodes as leaves
+     with no access (the new state and a clone); the same potential charges
+     each O(log n) amortized. The module comment of lane.rs says the same.
+ 7.4 P2-4, accepted. One configuration (pool of 12 pages, recurrent, prefix
+     cache on) never asked. The H-3 test now submits a fourth request once
+     the first three are done, so it runs alone, and requires of all 19
+     configurations at least one ask that carries a chain.
+ 7.5 P2-5, accepted. "Ids of running sequences, in admission order." heads
+     `running_ids` again (om-sched machine.rs).
+ 7.6 Not answered here: P2-6 (note). The bound stands as in 6.7.
