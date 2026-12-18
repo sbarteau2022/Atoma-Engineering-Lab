@@ -149,8 +149,15 @@ pub struct BackendInfo {
     /// typed DAG, packet DAG-2b).
     pub prefix: &'static str,
     /// Steps the driver keeps in flight: 1, or 2 (packet ASYNC-1: the
-    /// scheduler plans step N+1 while the engine runs step N).
+    /// scheduler plans step N+1 while the engine runs step N). The depth
+    /// served, which is 1 when the configuration can never plan a step
+    /// ahead (packet F3-CAPTURE).
     pub pipeline_depth: u32,
+    /// The depth asked (`--pipeline-depth`, or the engine's default).
+    pub pipeline_depth_asked: u32,
+    /// Why the configuration can never plan a step ahead
+    /// (`om_sched::NoAhead::name`), `None` when some step may be.
+    pub no_step_ahead: Option<&'static str>,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }

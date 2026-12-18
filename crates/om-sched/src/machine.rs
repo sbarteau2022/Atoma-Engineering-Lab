@@ -99,6 +99,48 @@ mod typed;
 /// planned ahead of its result.
 pub const MAX_IN_FLIGHT: usize = 2;
 
+/// Packet F3-CAPTURE. Why a configuration can never plan a step ahead,
+/// whatever its requests: the conditions of `build_ahead` that hold for a
+/// whole run. A driver asked for two steps in flight under one of them runs
+/// one, and says which.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoAhead {
+    /// The model has a recurrent layer: the state the step in flight writes
+    /// is the next step's input.
+    RecurrentLayers,
+    /// The typed (DAG) prefix index (`PrefixIndex::Dag`).
+    TypedIndex,
+    /// The policy drafts (the draft lane, packet B1-LANE).
+    DraftLane,
+}
+
+impl NoAhead {
+    /// The name reports and records use.
+    pub fn name(self) -> &'static str {
+        match self {
+            NoAhead::RecurrentLayers => "recurrent_layers",
+            NoAhead::TypedIndex => "typed_index",
+            NoAhead::DraftLane => "draft_lane",
+        }
+    }
+}
+
+/// Packet F3-CAPTURE. The first run-long reason `cfg` can never plan a step
+/// ahead, `None` when some step may be. `drafts` is whether the policy
+/// drafts ([`Policy::draft_rules`] is `Some`). `build_ahead` asks this, so
+/// the two cannot disagree.
+pub fn never_ahead(cfg: &SchedulerConfig, drafts: bool) -> Option<NoAhead> {
+    if cfg.has_recurrent {
+        Some(NoAhead::RecurrentLayers)
+    } else if cfg.prefix_index == PrefixIndex::Dag {
+        Some(NoAhead::TypedIndex)
+    } else if drafts {
+        Some(NoAhead::DraftLane)
+    } else {
+        None
+    }
+}
+
 /// The policy decision point a [`RefusalKind::PolicyAnswer`] names.
 pub const POINT_EVICT: u64 = 2;
 /// See [`POINT_EVICT`].
@@ -618,6 +660,12 @@ impl SchedulerCore {
     /// the site and its numbers.
     pub fn fault_cause(&self) -> Option<&str> {
         self.fault_cause.as_deref()
+    }
+
+    /// Packet F3-CAPTURE. Why this core can never plan a step ahead, or
+    /// `None` (see [`never_ahead`]).
+    pub fn never_ahead(&self) -> Option<NoAhead> {
+        never_ahead(&self.cfg, self.policy.draft_rules().is_some())
     }
 
     /// The caller's last tick.
@@ -2015,9 +2063,7 @@ impl SchedulerCore {
         let Some(flight) = self.in_flight.front() else {
             return Ok(None);
         };
-        if self.cfg.has_recurrent
-            || self.typed.is_some()
-            || self.policy.draft_rules().is_some()
+        if self.never_ahead().is_some()
             || !self.waiting.is_empty()
             || flight.entries.len() != self.running.len()
         {

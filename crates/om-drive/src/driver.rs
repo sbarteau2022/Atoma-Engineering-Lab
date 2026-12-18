@@ -426,7 +426,7 @@ impl Driver {
                 }
             }
         }
-        if self.cfg.pipeline_depth > 1 && self.pipe.in_flight() == 1 {
+        if self.pipe.served().depth > 1 && self.pipe.in_flight() == 1 {
             match self.apply(InputEvent::RequestStepAhead)? {
                 Output::Plan { plan, .. } => {
                     if let Err(e) = self.pipe.submit(&plan) {
@@ -592,6 +592,21 @@ impl Driver {
     /// page. Costs the reads the cache saves; for tests and audits.
     pub fn set_page_digest_check(&mut self, on: bool) {
         self.pipe.set_page_digest_check(on);
+    }
+
+    /// Packet F3-CAPTURE. The steps in flight asked, the steps in flight
+    /// served, and why a configuration that can never plan a step ahead is
+    /// served one.
+    pub fn served_depth(&self) -> crate::pipeline::ServedDepth {
+        self.pipe.served()
+    }
+
+    /// Whether the engine copies what each step wrote for the recorder
+    /// (step capture, packet ASYNC-1): on only when two steps are served.
+    /// Without it the recorder reads pages live, and the page digest check
+    /// ([`Driver::set_page_digest_check`]) reads them.
+    pub fn step_capture(&self) -> bool {
+        self.pipe.engine.capture()
     }
 
     /// The draft lane's survival and cost tables as this run built them,

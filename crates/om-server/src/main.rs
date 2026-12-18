@@ -987,6 +987,11 @@ fn verify(
                 "  regulator_mode={:?} identity={}",
                 v.manifest.regulator_mode, v.manifest.identity
             );
+            println!(
+                "  pipeline_depth={} no_step_ahead={}",
+                v.served.depth,
+                v.served.no_ahead.map_or("none", |n| n.name())
+            );
             match engine {
                 EngineName::Reference => println!("  {REFERENCE_LABEL}; the replay ran on a fresh reference executor and says nothing about any model"),
                 EngineName::Mlx => println!("  the replay ran every plan again on a fresh MLX engine over {}", model.display()),
@@ -1067,7 +1072,7 @@ async fn run(
                 eprintln!(
                     "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
                      driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
-                     token_budget={}, max_waiting={}, ingress={}); run record -> {} at shutdown",
+                     token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown",
                     i.regulator,
                     i.pages,
                     i.page_tokens,
@@ -1075,8 +1080,19 @@ async fn run(
                     i.token_budget,
                     i.max_waiting,
                     i.ingress,
+                    i.pipeline_depth,
                     i.run_dir
                 );
+                // Packet F3-CAPTURE: a depth asked and not served is said.
+                if let Some(why) = i.no_step_ahead {
+                    if i.pipeline_depth_asked != i.pipeline_depth {
+                        eprintln!(
+                            "om-server: --pipeline-depth {} served as {}: this configuration can \
+                             never plan a step ahead ({why}), so no step capture",
+                            i.pipeline_depth_asked, i.pipeline_depth
+                        );
+                    }
+                }
                 if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
                     for f in facts {
                         eprintln!(
