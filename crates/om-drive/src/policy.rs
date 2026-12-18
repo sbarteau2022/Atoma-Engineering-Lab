@@ -117,6 +117,7 @@ use om_sched::abi::pages_needed;
 use om_sched::policy::{
     Admission, AdmissionView, EvictionView, PolicyId, PreemptView, SeqView, Take, Victim,
 };
+use om_sched::types::FinishReason;
 use om_sched::{FcfsLazyLru, Policy};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -222,12 +223,20 @@ impl Knowledge {
         self.history.is_some()
     }
 
-    /// A request finished by a stop token (`capped` false) or by length
-    /// (`capped` true) having generated `generated` tokens. Kept only when
-    /// the history is read: the withheld arm holds nothing measured.
-    pub fn finished(&mut self, generated: u32, capped: bool) {
+    /// A request ended for `reason` having generated `generated` tokens.
+    /// Only an end by a stop token or by length says how long a reply runs:
+    /// a stop keeps its count, a length keeps `u32::MAX` (longer than any
+    /// count), and any other end (cancel, deadline, an engine failure) is
+    /// not kept. Kept only when the history is read: the withheld arm holds
+    /// nothing measured.
+    pub fn finished(&mut self, reason: &FinishReason, generated: u32) {
+        let kept = match reason {
+            FinishReason::Stop => generated,
+            FinishReason::Length => u32::MAX,
+            _ => return,
+        };
         if let Some(h) = self.history.as_mut() {
-            h.push_back(if capped { u32::MAX } else { generated });
+            h.push_back(kept);
             while h.len() > HISTORY_WINDOW {
                 h.pop_front();
             }
@@ -1415,7 +1424,7 @@ mod tests {
     fn withheld_counts_every_request_at_its_bound_whatever_finished() {
         let mut k = two(false);
         for _ in 0..10 {
-            k.finished(2, false);
+            k.finished(&FinishReason::Stop, 2);
         }
         assert!(!k.reads_history());
         assert_eq!(k.counted_len(1).unwrap(), 32);
@@ -1427,10 +1436,10 @@ mod tests {
     fn fewer_than_four_longer_lengths_is_the_bound() {
         let mut k = two(true);
         for n in [5, 6, 7] {
-            k.finished(n, false);
+            k.finished(&FinishReason::Stop, n);
         }
         assert_eq!(k.counted_len(1).unwrap(), 32);
-        k.finished(8, false);
+        k.finished(&FinishReason::Stop, 8);
         // Four kept: sorted 5 6 7 8, index ceil(12/4) - 1 = 2, so 7.
         assert_eq!(k.counted_len(1).unwrap(), 8 + 7);
         // 4 pages + 2 pages fit in 8: nothing owed.
@@ -1441,7 +1450,7 @@ mod tests {
     fn only_lengths_above_what_the_request_has_generated_are_read() {
         let mut k = two(true);
         for n in [2, 3, 4, 9, 10, 11, 12] {
-            k.finished(n, false);
+            k.finished(&FinishReason::Stop, n);
         }
         // Nothing generated: 7 kept, index ceil(21/4) - 1 = 5, so 11.
         assert_eq!(k.counted_len(1).unwrap(), 8 + 11);
@@ -1457,17 +1466,17 @@ mod tests {
     fn a_capped_length_is_longer_than_any_count_and_predicts_the_bound() {
         let mut k = two(true);
         for _ in 0..3 {
-            k.finished(3, false);
+            k.finished(&FinishReason::Stop, 3);
         }
-        k.finished(24, true);
+        k.finished(&FinishReason::Length, 24);
         // 3 3 3 MAX, index 2: 3.
         assert_eq!(k.counted_len(1).unwrap(), 8 + 3);
-        k.finished(16, true);
+        k.finished(&FinishReason::Length, 16);
         // 3 3 3 MAX MAX, index ceil(15/4) - 1 = 3: MAX, cut to the cap.
         assert_eq!(k.counted_len(1).unwrap(), 32);
         // A prediction is cut to the request's own cap.
         for _ in 0..3 {
-            k.finished(20, false);
+            k.finished(&FinishReason::Stop, 20);
         }
         assert_eq!(k.counted_len(2).unwrap(), 4 + 4);
     }
@@ -1476,15 +1485,81 @@ mod tests {
     fn the_history_keeps_the_last_sixty_four() {
         let mut k = two(true);
         for _ in 0..HISTORY_WINDOW {
-            k.finished(2, false);
+            k.finished(&FinishReason::Stop, 2);
         }
         assert_eq!(k.counted_len(1).unwrap(), 8 + 2);
         // 64 longer ones push every short one out.
         for _ in 0..HISTORY_WINDOW {
-            k.finished(20, false);
+            k.finished(&FinishReason::Stop, 20);
         }
         assert_eq!(k.history.as_ref().unwrap().len(), HISTORY_WINDOW);
         assert_eq!(k.counted_len(1).unwrap(), 8 + 20);
+    }
+
+    #[test]
+    fn a_length_equal_to_what_the_request_has_generated_is_not_above_it() {
+        let mut k = two(true);
+        for _ in 0..4 {
+            k.finished(&FinishReason::Stop, 4);
+        }
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 4);
+        // Request 1 has generated exactly 4: no kept length is above it.
+        *k.known_len.get_mut(&1).unwrap() += 4;
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+    }
+
+    #[test]
+    fn only_a_stop_or_a_length_end_is_kept() {
+        let mut k = two(true);
+        for reason in [
+            FinishReason::Cancelled,
+            FinishReason::Deadline,
+            FinishReason::Engine(-1),
+            FinishReason::StepFailed(-1),
+        ] {
+            for _ in 0..4 {
+                k.finished(&reason, 2);
+            }
+        }
+        assert!(k.history.as_ref().unwrap().is_empty());
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+        k.finished(&FinishReason::Stop, 2);
+        k.finished(&FinishReason::Length, 2);
+        assert_eq!(
+            k.history
+                .as_ref()
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![2, u32::MAX]
+        );
+    }
+
+    #[test]
+    fn the_asking_request_is_counted_at_its_prediction_too() {
+        // Running: prompt 8, cap 24. Asking: prompt 4, cap 24 (7 pages at
+        // its bound, which with the runner's would be over the pool).
+        let mut k = Knowledge::new().with_pool(8, 4).with_history();
+        k.queued(1, 8, 24);
+        k.queued(2, 4, 24);
+        k.running.insert(1);
+        assert_eq!(k.admission_pressure(2).unwrap(), (8 + 7 - 8) * 4);
+        for _ in 0..4 {
+            k.finished(&FinishReason::Stop, 4);
+        }
+        // Runner 12 tokens (3 pages), asker 8 tokens (2 pages): they fit.
+        assert_eq!(k.counted_len(2).unwrap(), 4 + 4);
+        assert_eq!(k.admission_pressure(2).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_rules_text_states_the_constants_the_code_uses() {
+        // The digest hashes the text, so the text must move with the code.
+        assert_eq!(HISTORY_WINDOW, 64);
+        assert_eq!(HISTORY_MIN, 4);
+        assert!(HISTORY_RULES.contains(&format!("its last {HISTORY_WINDOW} requests")));
+        assert!(HISTORY_RULES.contains(&format!("with fewer than {HISTORY_MIN} the prediction")));
     }
 
     #[test]
