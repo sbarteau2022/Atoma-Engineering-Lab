@@ -1,0 +1,69 @@
+//! The harness's embedded short-term memory: a Qdrant Edge shard in process,
+//! keyword search (BM25) only, every entry admitted by a receipt.
+//!
+//! Provenance: written in this repository (packet MEM-1, 2026-12-18) for the
+//! R22 card `evidence/review/harness-r22.txt` (section 11: answer A-1, rulings
+//! R-1 and R-2). The engine is the published crate `qdrant-edge` 0.9.0
+//! (Apache-2.0, source `qdrant/qdrant`, `lib/edge`), used through its public
+//! API only; no source of it is copied. No code is carried from another
+//! repository.
+//!
+//! What this crate is. After a research step the run commits a summary here
+//! ([`Memory::commit`]); later steps recall from it ([`Memory::recall`]). An
+//! entry is a summary text plus its provenance: the digest of the receipt that
+//! admitted it and the digests of the sources it summarizes. Nothing enters
+//! without a receipt digest, and [`Memory::withdraw`] removes exactly the
+//! entries one receipt admitted.
+//!
+//! What it is not. It is not the GlobalMind and gets no hyperbolic ranking
+//! (rule 5 of ONE_MIND.md §3.5.1): ranking is BM25 and nothing else. It is
+//! not the research library either; that is hosted (A-1). It holds no dense
+//! vectors: there is no embedding model beside the served model (R-1).
+//!
+//! The `edge` feature. The engine sits behind the Cargo feature `edge`, off by
+//! default, so the default workspace build does not compile it (R-2). With the
+//! feature off the crate still compiles and [`open`] returns an error that
+//! names the feature. There is no silent no-op: [`Memory`] has no value
+//! without the feature, so nothing else can be called.
+//!
+//! JSON. The engine stores a point's payload as JSON. That is confined to the
+//! storage edge of this crate (`store.rs`, feature `edge`); the public API is
+//! typed structs and [`om_ir::harness::Digest32`], and no JSON type appears in
+//! any public signature.
+//!
+//! Determinism, stated plainly (details at [`Memory::recall`]):
+//! - The order of a recall is score (descending), then entry id (ascending).
+//!   Two scores are tied only when the two `f32` are equal; the tie is broken
+//!   by the id's bytes, and the search asks for more than `k` points when a tie
+//!   runs across the `k`-th place so the cut is never the engine's choice.
+//! - The answer digest covers the ordered (id, text digest) list and no score,
+//!   because a score is an `f32` the engine computed. [`Hit::score`] is
+//!   informational. The measured bit-stability of scores is in the tests.
+//! - A search is not a replayable input. The harness keeps the answer digest
+//!   in its receipt and replay never asks the shard (H-LIB-2).
+//!
+//! One process owns a shard directory (the engine's own rule; the R22 card
+//! 3.1 item 5 says to treat it as true until checked). This crate does not
+//! lock the directory. A second [`open`] of the same directory while the first
+//! [`Memory`] is alive is the caller's fault.
+
+mod entry;
+mod identity;
+
+#[cfg(feature = "edge")]
+mod store;
+
+#[cfg(not(feature = "edge"))]
+mod absent;
+
+pub use entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SUMMARY_BYTES};
+pub use identity::{
+    config_description, Identity, ENGINE_VERSION, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR,
+    TEXT_VECTOR,
+};
+
+#[cfg(feature = "edge")]
+pub use store::{open, Memory};
+
+#[cfg(not(feature = "edge"))]
+pub use absent::{open, Memory};

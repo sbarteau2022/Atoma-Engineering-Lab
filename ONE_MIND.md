@@ -351,6 +351,7 @@ Allowed at the edge, decoded exactly once into typed IR:
 - MCP JSON-RPC over stdio in `om-harness-mcp`, and the model endpoint's HTTP/JSON in `om-harness-model`, the two edge crates of the harness (§3.6). Each reads and writes JSON with a strict hand-written reader and writer, and `om-harness-model` reuses the one in `om-harness-mcp`; `serde_json` appears in each only as a dev-dependency, to check that reader and writer against an independent one.
 - `config.json` and the safetensors header at model load in `om-discover`. These formats are JSON by their own definition. They are read once and become a typed model description.
 - `tokenizer.json` and the chat template, at model load, by the same edge crate. They are read once and become a typed vocabulary and a typed template (§3.4.6). The transducer that uses them is inside the boundary and sees neither file.
+- The payload of the harness's short-term memory in `om-memory` (§3.6, R22 card `evidence/review/harness-r22.txt` A-1, R-1, R-2): the embedded Qdrant Edge engine stores a point's payload as JSON. It is built and read in that crate's `store.rs` only, behind the non-default `edge` feature, and no JSON type is in the crate's public API; entries, ids, digests and answers are typed structs, and the engine's payload is checked against its own SHA-256 and id on every read.
 
 Outside the boundary entirely: external baseline engines used in §7. They are Python or C++ programs run as separate processes and measured, never linked.
 
@@ -385,6 +386,7 @@ Atoma-Engineering-Lab/
     om-server            process edge
     om-harness-mcp       MCP edge of the harness: JSON-RPC 2.0 over stdio to a program pinned by file hash, strict hand-written JSON
     om-harness-model     model edge of the harness: HTTP/1.1 client for an OpenAI-compatible endpoint behind `ModelPort`, strict hand-written JSON
+    om-memory            the harness's embedded short-term memory on an in-process Qdrant Edge shard (feature `edge`, off by default): commit a receipt-admitted summary, BM25 recall in a fixed order with an answer digest, withdrawal by receipt; library only, wiring is PORT-1 (MEM-1)
     om-frontier          skills pinned by digest and the frontier loop: stages under owner approval, gated isolated orders, one chained log per target (PH-3)
     om-transduce         boundary transducer: one program compiled per vocabulary, text in and typed spans of ids out, no JSON (§3.4.6)
     om-bench             battery runner, external-baseline drivers, statistics
@@ -3950,6 +3952,7 @@ Owner's standing order (2026-12-17): every implementation pushed to main is chec
 | om-harness-model | entry | The harness command `om-loop`: runs a task through the agent loop (`om-harness`) against `om-server`'s chat route, replays it, and says whether the run may open a frontier goal (`om-frontier::entry_reason`) | Judges and MCP tools in the plan it builds, which today offers `finish` and one shell (A-2, A-3); the frontier loop itself, whose seats have no model behind them (H-HARNESS-01) |
 | om-freeze | tool | The gate checker CI runs | |
 | om-bench | tool | The PR-MEM-3 hyperbolicity estimator, run by hand | |
+| om-memory | crate | MEM-1 (2026-12-18): the harness's embedded short-term memory, a Qdrant Edge shard in process, BM25 only, every entry admitted by a receipt digest. Library only: nothing in `om-harness` or `om-loop` depends on it, so no run commits to or recalls from it. Behind the non-default `edge` feature; with it off `open` returns an error that names the feature | PORT-1: `MemoryPort` in `om-ir` and `om-harness`, the commit and recall tool targets, the phased plan and replay by answer digest; then the shipped `om-loop` build turns `edge` on (R-2) |
 | om-harness-mcp::stdio | module | MCP stdio tool executor, pinned by file hash; tests only. `om-loop` uses the crate's JSON alone | An MCP tool in `om-loop`'s plan |
 | om-harness-mcp::engineering | module | The `engineering_verify` tool behind the MCP edge; tests only | The same |
 | om-harness-mcp::rpc | module | JSON-RPC 2.0 messages of the MCP stdio transport; called only by `om-harness-mcp::stdio` | An MCP tool in `om-loop`'s plan |
@@ -4032,6 +4035,7 @@ Taken 2026-12-17 at main `3b735b7` by three scoped read-only subagents (engine a
 | MCP edge | `om-harness-mcp::{stdio, rpc, engineering}` | no (§8.7); `json` is wired | none | Conformance against our own test server only | An MCP tool in `om-loop`'s plan |
 | Packet-plan engine | `om-harness` `Engine::run`, top-level `receipt`, `judge`, `replay` | partly (through `EnginePort`) | none | G-HAR-1/2 stated on it | Route packet plans through `om-loop`, or retire with a §11 line |
 | Frontier loop | `om-frontier` (all but `entry`) | no (§8.7) | none | Seats have no model (H-HARNESS-01) | A model behind the seats |
+| Short-term memory | `om-memory` | no (§8.7): library only, no caller in `om-harness` or `om-loop`; behind the non-default `edge` feature | none beyond its own tests (latency at 1,000 and 20,000 entries printed by `crates/om-memory/tests/latency.rs`, no bound preregistered; not a ledger row) | Qdrant Edge 0.9.0 in process, BM25 over one sparse field with the engine's IDF modifier; summaries only, no dense vectors (R-1); an entry carries its receipt digest and source digests and is refused without a receipt; ids are content digests so a commit twice is one point; recall orders by score then id and returns an answer digest over ids and text digests, not scores (scores are `f32` and differ in the last bits when the same entries are built in another order, measured); withdrawal by receipt; identity record (schema and configuration digest) refused on mismatch; a changed summary, a missing receipt or an older schema fails loudly | PORT-1 (wiring and replay), then H-LIB-3 on the M1 (resident memory with 100,000 entries) |
 | PR-MEM-3 and PR-SIG-1 readers | `om-bench` | tool | R-024, R-028, R-029 C | One admitted graph | More K-CODE graphs |
 | Gate checkers | `om-freeze` | CI | not a bench | | Close IR-A-CORE-01 (`check intake parity`) |
 
