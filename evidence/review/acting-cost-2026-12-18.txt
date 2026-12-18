@@ -1,0 +1,78 @@
+What the acting regulator changes against Off, counted (audit thread, 2026-12-18)
+Asked by the owner: "test the policy quickly and see what the policy at this stage of
+implementation is actually slated to save". Not a review and not a certificate; the author
+of the test wrote this file. Tree: main 42539f0 plus crates/om-drive/tests/acting_cost.rs.
+Command: cargo +1.100.1 test -p om-drive --test acting_cost -- --nocapture
+
+Scope. CPU reference executor (the only executor on which the scheduler points may act,
+om_ir::regulator::acting_lossless; on MLX every scheduler set is the default alone and
+acting is refused; om-server offers shadow and off). The fourteen requests of
+tests/common workload(), 3 running at most, 16-token step budget, 8-token prefill chunk.
+Every reply is the same tokens in both modes (asserted). The figures are counts of
+scheduler work. They are not times and say nothing about the M1 or a real model.
+Columns: steps = engine steps; tokens_in = tokens given to the engine (prefill + decode,
+recomputed ones included); mean_end / last_end = the step on which a request ended.
+
+   Compiling om-drive v0.1.0 (/home/claude/wt-audit/crates/om-drive)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+     Running tests/acting_cost.rs (/home/claude/target-audit/debug/build/om-drive/01bd777c460c9eac/out/acting_cost-01bd777c460c9eac)
+ACTING-COST dense | tight pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          65        406      315      91        7        72     37.8       65
+  acting      311        358      262      96        0        64    158.1      311
+  acting at admission: 288 decisions, 288 not the default, chose {"admit 0": 288}
+  acting at pages: 4 decisions, 4 not the default, chose {"spill 1": 4}
+  acting at take: 233 decisions, 233 not the default, chose {"take 1": 233}
+ACTING-COST dense | roomy pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          48        342      246      96        0         0     27.4       48
+  acting      295        342      246      96        0         0    147.8      295
+  acting at admission: 272 decisions, 272 not the default, chose {"admit 0": 272}
+  acting at take: 217 decisions, 217 not the default, chose {"take 1": 217}
+ACTING-COST dense | roomy pool, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          48        342      246      96        0         0     27.4       48
+  acting      295        342      246      96        0         0    147.8      295
+  acting at admission: 272 decisions, 272 not the default, chose {"admit 0": 272}
+  acting at take: 217 decisions, 217 not the default, chose {"take 1": 217}
+ACTING-COST recurrent | tight pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          77        507      422      85       16        92     44.4       77
+  acting      153        374      278      96        0        64     76.1      153
+  acting at admission: 139 decisions, 139 not the default, chose {"admit 0": 139}
+ACTING-COST recurrent | roomy pool, arrivals every 2 steps
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          57        342      246      96        0         0     33.1       57
+  acting      157        390      294      96        0         0     77.8      157
+  acting at admission: 144 decisions, 144 not the default, chose {"admit 0": 144}
+ACTING-COST recurrent | roomy pool, all at the start
+  mode      steps  tokens_in  prefill  decode  preempt   evicted mean_end last_end
+  off          57        342      246      96        0         0     33.1       57
+  acting      157        390      294      96        0         0     77.8      157
+  acting at admission: 144 decisions, 144 not the default, chose {"admit 0": 144}
+
+Reading.
+1. Acting left the default at every decision it was asked (admission, take, pages) and
+   always took the option with the least work in the present step: hold the request
+   ("admit 0"), prefill one token ("take 1"), evict one page ("spill 1").
+2. Cost in steps: 2.0 to 6.1 times the default's steps for the same replies (dense 65 to
+   311, 48 to 295; recurrent 77 to 153, 57 to 157). The mean step on which a request ends
+   moves from 27 to 44 out to 76 to 158.
+3. The one saving: in the tight pool, running one request at a time removed every
+   preemption (7 and 16 to 0) and the recompute behind it, so the engine was given 12 %
+   (406 to 358) and 26 % (507 to 374) fewer tokens. In a roomy pool there is nothing to
+   save: tokens_in is equal for the dense model and 14 % higher for the recurrent one
+   (342 to 390; the prefill column rises by the same 48, cause not traced here).
+4. Cause, read from crates/om-drive/src/policy.rs: every option's predicted error is 0,
+   and its cost is the work of that option in this step (measured rate times its tokens,
+   plus its pages). An option that does less now always scores lower; nothing prices the
+   work it leaves for later steps, the requests it keeps waiting, or the extra steps.
+   The speculation point already normalises by tokens produced (F_tok = F / E[T],
+   ONE_MIND §3.6 item 4); the three scheduler points do not.
+5. What follows for "slated to save". With a cost that is linear in tokens, a per-token
+   objective ties every option and the default stands, so the scheduler points can save
+   only where measured cost is not linear in the work: (a) recompute avoided under memory
+   pressure, counted above; (b) rows per pass, where one step serves several rows for
+   less than their sum (not priced: no per-step fixed cost enters the option's cost);
+   (c) kernel variant choice, where the shipped registry has one variant per served site;
+   (d) drafts, which are outside every lossless set today.

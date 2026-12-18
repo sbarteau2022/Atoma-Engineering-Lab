@@ -219,6 +219,11 @@ struct Seq {
     pages: Vec<PageRef>,
     /// Chain hashes of the full blocks accounted so far.
     hashes: Vec<BlockHash>,
+    /// The same chain, kept for the draft rule when the prefix cache is off
+    /// and `hashes` stays empty (LANE-LINEAR): extended in `ask_drafts`, one
+    /// page hash per full computed page, so the rule never hashes or
+    /// compares the whole sequence.
+    draft_chain: Vec<BlockHash>,
     /// Current recurrent state (None before the first step).
     snap: Option<SnapRef>,
     /// Snapshot slots this sequence owns (2 for recurrent models).
@@ -1603,6 +1608,7 @@ impl SchedulerCore {
                 computed: hit_tokens,
                 pages: hit_pages,
                 hashes,
+                draft_chain: Vec::new(),
                 snap,
                 own_snaps,
                 generated: 0,
@@ -2262,9 +2268,30 @@ impl SchedulerCore {
         if cap == 0 {
             return Ok(Vec::new());
         }
+        if !self.cfg.prefix_cache {
+            let seq = &mut self.running[i];
+            let full = (seq.computed / pt) as usize;
+            seq.draft_chain.truncate(full);
+            for b in seq.draft_chain.len()..full {
+                let block = seq
+                    .tokens
+                    .get(b * pt as usize..(b + 1) * pt as usize)
+                    .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, seq_id, 5))?;
+                let h =
+                    BlockManager::chain_hash(seq.draft_chain.last(), block, &seq.req.cache_salt);
+                seq.draft_chain.push(h);
+            }
+        }
+        let seq = &self.running[i];
+        let chain: &[BlockHash] = if self.cfg.prefix_cache {
+            &seq.hashes
+        } else {
+            &seq.draft_chain
+        };
         let view = DraftView {
             seq_id,
             tokens: &seq.tokens,
+            chain,
             salt: &seq.req.cache_salt,
             stop_tokens: &seq.req.stop_tokens,
             page_tokens: pt,

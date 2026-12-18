@@ -1,0 +1,797 @@
+== 2026-12-18T16:54:05Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1739.38M  free = 1332.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mtest head bef3d417df935ad048d35236114924e80a1bcc363d3e75f39c104a107c535e11
+== cmd: cargo test --release --offline -p om-drive --features mlx --no-fail-fast -- --nocapture --test-threads=1
+   Compiling libc v0.2.191
+   Compiling smallvec v1.16.6
+   Compiling serde v1.0.230
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-drive)
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-transduce)
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-regulator)
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-core)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-discover)
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-dag)
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-intel)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-sched)
+    Finished `release` profile [optimized] target(s) in 49.60s
+     Running unittests src/lib.rs (~/wdt-mtest/release/build/om-drive/8d7616207cbac378/out/om_drive-8d7616207cbac378)
+
+running 31 tests
+test front::tests::a_full_ingress_is_a_typed_refusal_that_sends_nothing ... ok
+test front::tests::a_panicked_driver_thread_is_a_refusal_that_carries_the_panic ... 
+thread '<unnamed>' (7446550) panicked at crates/om-drive/src/front.rs:746:13:
+the pool broke at page 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (7446551) panicked at crates/om-drive/src/front.rs:756:68:
+plain text
+
+thread '<unnamed>' (7446552) panicked at crates/om-drive/src/front.rs:761:13:
+Box<dyn Any>
+ok
+test lane::record_faults::a_lane_on_another_executor_than_the_reference_one_is_refused_by_name ... ok
+test lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts ... ok
+test lane::tests::a_fixed_length_outside_the_abi_range_is_refused_by_name ... ok
+test lane::tests::a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains ... ok
+test lane::tests::a_rebuild_refuses_every_log_the_live_lane_cannot_write_by_name ... ok
+test lane::tests::most_recent_beats_earliest_and_short_matches_abstain ... ok
+test lane::tests::the_cells_bucket_as_the_owner_cell_does ... ok
+test lane::tests::the_lane_prefix_is_the_chain_hash_recomputed_from_the_tokens ... ok
+test lane::tests::the_lane_proposes_what_followed_the_most_recent_match_and_stops_before_a_stop_token ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_every_prefix ... ok
+test policy::tests::a_planned_chunk_is_taken_as_named_and_never_put_to_the_regulator ... ok
+test policy::tests::a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx ... ok
+test policy::tests::acting_on_two_options_is_refused_by_name_and_names_no_action_to_run ... ok
+test policy::tests::every_error_a_policy_meets_during_an_input_is_kept_in_order ... ok
+test policy::tests::off_writes_no_forward_class_of_decision ... ok
+test policy::tests::one_option_is_a_count_and_not_a_choice ... ok
+test policy::tests::seventeen_options_is_too_many_to_ask_not_no_choice ... ok
+test policy::tests::shadow_keeps_the_default_when_the_regulator_proposes_another ... ok
+test policy::tests::shadow_records_the_regulator_answer_beside_the_default ... ok
+test policy::tests::the_option_set_digest_does_not_depend_on_order ... ok
+test record::tests::a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused ... ok
+test record::tests::a_page_outside_the_pool_is_refused_by_name ... ok
+test record::tests::a_poisoned_digest_is_refused_by_name_when_reuse_is_checked ... ok
+test record::tests::a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft ... ok
+test record::tests::kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused ... ok
+test record::tests::rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone ... ok
+test writer::tests::a_refusal_of_the_last_operation_is_returned_at_the_end ... ok
+test writer::tests::a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log ... ok
+test writer::tests::the_writers_log_is_the_one_written_in_line ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/acting.rs (~/wdt-mtest/release/build/om-drive/17111b2b7fd89c09/out/acting-17111b2b7fd89c09)
+
+running 5 tests
+test a_draft_or_a_lane_offered_in_acting_is_refused_by_name ... ok
+test a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it ... 
+thread 'a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it' (7446632) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28689-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_scheduler_option_outside_the_served_executors_set_is_refused_in_acting_by_name ... ok
+test acting_on_an_engine_the_driver_did_not_build_is_refused_at_open ... 
+thread 'acting_on_an_engine_the_driver_did_not_build_is_refused_at_open' (7446634) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28689-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape ... 
+thread 'replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape' (7446635) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28689-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it
+    acting_on_an_engine_the_driver_did_not_build_is_refused_at_open
+    replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+error: test failed, to rerun pass `-p om-drive --test acting`
+     Running tests/async_depth2.rs (~/wdt-mtest/release/build/om-drive/0a261b3bc5119c38/out/async_depth2-0a261b3bc5119c38)
+
+running 7 tests
+test a_cancel_between_steps_with_two_in_flight ... 
+thread 'a_cancel_between_steps_with_two_in_flight' (7446642) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_cancel_shutdown_leaves_a_finishing_request_to_its_end ... 
+thread 'a_cancel_shutdown_leaves_a_finishing_request_to_its_end' (7446647) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_depth_outside_one_and_two_is_refused ... 
+thread 'a_depth_outside_one_and_two_is_refused' (7446654) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_recurrent_model_runs_at_depth_two_without_steps_ahead ... 
+thread 'a_recurrent_model_runs_at_depth_two_without_steps_ahead' (7446658) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28691-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_stop_token_is_seen_one_step_late ... 
+thread 'a_stop_token_is_seen_one_step_late' (7446659) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test depth_two_gives_the_depth_one_run ... 
+thread 'depth_two_gives_the_depth_one_run' (7446660) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test waiting_requests_fall_back_to_depth_one_steps ... 
+thread 'waiting_requests_fall_back_to_depth_one_steps' (7446661) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28691-6/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_cancel_between_steps_with_two_in_flight
+    a_cancel_shutdown_leaves_a_finishing_request_to_its_end
+    a_depth_outside_one_and_two_is_refused
+    a_recurrent_model_runs_at_depth_two_without_steps_ahead
+    a_stop_token_is_seen_one_step_late
+    depth_two_gives_the_depth_one_run
+    waiting_requests_fall_back_to_depth_one_steps
+
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+error: test failed, to rerun pass `-p om-drive --test async_depth2`
+     Running tests/batch_solo.rs (~/wdt-mtest/release/build/om-drive/43e4fd9d5e5c4210/out/batch_solo-43e4fd9d5e5c4210)
+
+running 4 tests
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense ... 
+thread 'a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense' (7446676) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28696-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta ... 
+thread 'a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta' (7446679) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28696-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... 
+thread 'dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4' (7446692) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28696-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... 
+thread 'gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4' (7446695) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28696-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense
+    a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta
+    dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4
+    gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+error: test failed, to rerun pass `-p om-drive --test batch_solo`
+     Running tests/cancel.rs (~/wdt-mtest/release/build/om-drive/3b76a82258ee31d1/out/cancel-3b76a82258ee31d1)
+
+running 5 tests
+test a_deadline_is_a_tick_and_ends_the_request_typed ... 
+thread 'a_deadline_is_a_tick_and_ends_the_request_typed' (7446713) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28705-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves ... 
+thread 'a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves' (7446716) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28705-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_queued_request_cancels_without_touching_the_pool ... 
+thread 'a_queued_request_cancels_without_touching_the_pool' (7446720) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28705-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_running_request_cancels_and_its_pages_return_at_once ... 
+thread 'a_running_request_cancels_and_its_pages_return_at_once' (7446722) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28705-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test cancels_scattered_through_a_workload_never_break_the_accounting ... 
+thread 'cancels_scattered_through_a_workload_never_break_the_accounting' (7446727) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28705-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_deadline_is_a_tick_and_ends_the_request_typed
+    a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves
+    a_queued_request_cancels_without_touching_the_pool
+    a_running_request_cancels_and_its_pages_return_at_once
+    cancels_scattered_through_a_workload_never_break_the_accounting
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+error: test failed, to rerun pass `-p om-drive --test cancel`
+     Running tests/dag.rs (~/wdt-mtest/release/build/om-drive/7b519e333870e053/out/dag-7b519e333870e053)
+
+running 6 tests
+test a_changed_document_reuses_its_longest_shared_start ... 
+thread 'a_changed_document_reuses_its_longest_shared_start' (7446758) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test an_untyped_submit_under_the_dag_is_one_span ... 
+thread 'an_untyped_submit_under_the_dag_is_one_span' (7446763) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test reuse_after_each_span_kind_gives_the_reply_alone ... 
+thread 'reuse_after_each_span_kind_gives_the_reply_alone' (7446774) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill ... 
+thread 'several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill' (7446775) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_same_ids_under_another_kind_are_not_reused ... 
+thread 'the_same_ids_under_another_kind_are_not_reused' (7446776) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test typed_submits_are_refused_by_name_where_they_mean_nothing ... 
+thread 'typed_submits_are_refused_by_name_where_they_mean_nothing' (7446780) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28709-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_changed_document_reuses_its_longest_shared_start
+    an_untyped_submit_under_the_dag_is_one_span
+    reuse_after_each_span_kind_gives_the_reply_alone
+    several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill
+    the_same_ids_under_another_kind_are_not_reused
+    typed_submits_are_refused_by_name_where_they_mean_nothing
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p om-drive --test dag`
+     Running tests/forward.rs (~/wdt-mtest/release/build/om-drive/c2e9d9951de3ad80/out/forward-c2e9d9951de3ad80)
+
+running 21 tests
+test a_cause_over_the_limit_is_refused_by_name_and_never_shortened ... ok
+test a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut ... 
+thread 'a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut' (7446783) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice ... 
+thread 'a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice' (7446784) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test acting_on_a_speculation_option_is_refused ... 
+thread 'acting_on_a_speculation_option_is_refused' (7446785) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test forward_log_refuses_version_1 ... ok
+test off_records_no_decision_and_says_off ... 
+thread 'off_records_no_decision_and_says_off' (7446788) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test one_option_is_recorded_by_count_and_is_not_a_choice ... ok
+test prefill_steps_are_not_enumerated_as_decode_steps ... 
+thread 'prefill_steps_are_not_enumerated_as_decode_steps' (7446790) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test probe_and_model_facts_failures_go_into_the_record_with_their_cause ... 
+thread 'probe_and_model_facts_failures_go_into_the_record_with_their_cause' (7446794) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test seventeen_options_are_classified_and_recorded_as_too_many_to_ask ... ok
+test shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit ... 
+thread 'shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit' (7446796) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-6/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_option_set_digest_is_independent_of_order ... ok
+test verify_run_refuses_altered_fields_on_refused_records ... 
+thread 'verify_run_refuses_altered_fields_on_refused_records' (7446798) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-7/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_cause ... 
+thread 'verify_run_refuses_an_altered_cause' (7446799) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-8/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_class ... 
+thread 'verify_run_refuses_an_altered_class' (7446800) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-9/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_enumerated ... 
+thread 'verify_run_refuses_an_altered_enumerated' (7446802) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-10/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_hole ... 
+thread 'verify_run_refuses_an_altered_hole' (7446803) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-11/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_option_count ... 
+thread 'verify_run_refuses_an_altered_option_count' (7446804) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-12/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_option_digest ... 
+thread 'verify_run_refuses_an_altered_option_digest' (7446805) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-13/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_regulator_answer ... 
+thread 'verify_run_refuses_an_altered_regulator_answer' (7446806) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-14/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test verify_run_refuses_an_altered_taken_answer ... 
+thread 'verify_run_refuses_an_altered_taken_answer' (7446807) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28712-15/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut
+    a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice
+    acting_on_a_speculation_option_is_refused
+    off_records_no_decision_and_says_off
+    prefill_steps_are_not_enumerated_as_decode_steps
+    probe_and_model_facts_failures_go_into_the_record_with_their_cause
+    shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit
+    verify_run_refuses_altered_fields_on_refused_records
+    verify_run_refuses_an_altered_cause
+    verify_run_refuses_an_altered_class
+    verify_run_refuses_an_altered_enumerated
+    verify_run_refuses_an_altered_hole
+    verify_run_refuses_an_altered_option_count
+    verify_run_refuses_an_altered_option_digest
+    verify_run_refuses_an_altered_regulator_answer
+    verify_run_refuses_an_altered_taken_answer
+
+test result: FAILED. 5 passed; 16 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s
+
+error: test failed, to rerun pass `-p om-drive --test forward`
+     Running tests/g3_status.rs (~/wdt-mtest/release/build/om-drive/bb454edaa12e7942/out/g3_status-bb454edaa12e7942)
+
+running 2 tests
+test the_g3_row_is_outside_every_preregistration_block ... ok
+test the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/greg5.rs (~/wdt-mtest/release/build/om-drive/2f001d5aea33e20f/out/greg5-2f001d5aea33e20f)
+
+running 2 tests
+test g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow ... 
+thread 'g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow' (7446819) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28714-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test recurrent_model_runs_and_verifies_in_shadow ... 
+thread 'recurrent_model_runs_and_verifies_in_shadow' (7446820) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28714-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow
+    recurrent_model_runs_and_verifies_in_shadow
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `-p om-drive --test greg5`
+     Running tests/isolation.rs (~/wdt-mtest/release/build/om-drive/02f1b26c45ca54ce/out/isolation-02f1b26c45ca54ce)
+
+running 6 tests
+test a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome ... 
+thread 'a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome' (7446823) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28715-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing ... 
+thread 'a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing' (7446824) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28715-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_sequence_status_stays_that_sequences_and_ends_only_it ... 
+thread 'a_sequence_status_stays_that_sequences_and_ends_only_it' (7446825) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28715-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone ... 
+thread 'a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone' (7446826) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28715-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause ... 
+thread 'in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause' (7446827) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28715-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_plan_mapping_refuses_what_the_binding_has_no_field_for ... ok
+
+failures:
+
+failures:
+    a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome
+    a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing
+    a_sequence_status_stays_that_sequences_and_ends_only_it
+    a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone
+    in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause
+
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+error: test failed, to rerun pass `-p om-drive --test isolation`
+     Running tests/kernels.rs (~/wdt-mtest/release/build/om-drive/e06dcb6530802eb8/out/kernels-e06dcb6530802eb8)
+
+running 4 tests
+test a_run_that_binds_kernels_names_them_in_every_step_and_verifies ... 
+thread 'a_run_that_binds_kernels_names_them_in_every_step_and_verifies' (7446831) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28716-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_run_that_binds_no_kernels_writes_version_1_byte_for_byte ... 
+thread 'a_run_that_binds_no_kernels_writes_version_1_byte_for_byte' (7446832) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28716-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows ... 
+thread 'a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows' (7446833) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28716-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test each_step_names_the_kernels_of_its_own_band ... 
+thread 'each_step_names_the_kernels_of_its_own_band' (7446834) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28716-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_run_that_binds_kernels_names_them_in_every_step_and_verifies
+    a_run_that_binds_no_kernels_writes_version_1_byte_for_byte
+    a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows
+    each_step_names_the_kernels_of_its_own_band
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p om-drive --test kernels`
+     Running tests/lane.rs (~/wdt-mtest/release/build/om-drive/ace9c441e6d3c8e4/out/lane-ace9c441e6d3c8e4)
+
+running 11 tests
+test a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it ... 
+thread 'a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it' (7446836) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without ... 
+thread 'a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without' (7446837) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_dense_verify_pass_equals_its_solo_steps_bit_for_bit ... 
+thread 'a_dense_verify_pass_equals_its_solo_steps_bit_for_bit' (7446838) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without ... 
+thread 'a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without' (7446839) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28717-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit ... 
+thread 'a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit' (7446840) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28717-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_lane_the_configuration_cannot_hold_is_refused_by_name ... 
+thread 'a_lane_the_configuration_cannot_hold_is_refused_by_name' (7446849) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes ... 
+thread 'a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes' (7446852) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-6/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries ... 
+thread 'a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries' (7446853) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-7/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test draft_rows_on_recycled_pages_keep_every_reused_digest_true ... 
+thread 'draft_rows_on_recycled_pages_keep_every_reused_digest_true' (7446855) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-8/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_prefix_digest_is_the_page_chain_hash ... ok
+test the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays ... 
+thread 'the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays' (7446857) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28717-9/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it
+    a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without
+    a_dense_verify_pass_equals_its_solo_steps_bit_for_bit
+    a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without
+    a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit
+    a_lane_the_configuration_cannot_hold_is_refused_by_name
+    a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes
+    a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries
+    draft_rows_on_recycled_pages_keep_every_reused_digest_true
+    the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays
+
+test result: FAILED. 1 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+error: test failed, to rerun pass `-p om-drive --test lane`
+     Running tests/lane_faults.rs (~/wdt-mtest/release/build/om-drive/cab2f66825ada727/out/lane_faults-cab2f66825ada727)
+
+running 1 test
+test a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal ... 
+thread 'a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal' (7446861) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28718-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p om-drive --test lane_faults`
+     Running tests/reasons.rs (~/wdt-mtest/release/build/om-drive/e0dd5235ab3d632b/out/reasons-e0dd5235ab3d632b)
+
+running 3 tests
+test only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted ... 
+thread 'only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted' (7446863) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28719-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test the_text_of_every_refused_plan_is_kept_not_only_the_last ... 
+thread 'the_text_of_every_refused_plan_is_kept_not_only_the_last' (7446864) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28719-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test work_the_driver_has_no_store_for_is_refused_when_the_driver_opens ... 
+thread 'work_the_driver_has_no_store_for_is_refused_when_the_driver_opens' (7446865) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28719-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted
+    the_text_of_every_refused_plan_is_kept_not_only_the_last
+    work_the_driver_has_no_store_for_is_refused_when_the_driver_opens
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p om-drive --test reasons`
+     Running tests/recorder_cache.rs (~/wdt-mtest/release/build/om-drive/f862844e1c1d7f99/out/recorder_cache-f862844e1c1d7f99)
+
+running 4 tests
+test a_decode_step_digests_at_most_one_new_page_per_sequence ... 
+thread 'a_decode_step_digests_at_most_one_new_page_per_sequence' (7446869) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28720-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_step_changes_no_page_outside_the_pages_its_rows_land_in ... 
+thread 'a_step_changes_no_page_outside_the_pages_its_rows_land_in' (7446870) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28720-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_write_behind_the_schedulers_back_is_not_answered_from_the_cache ... 
+thread 'a_write_behind_the_schedulers_back_is_not_answered_from_the_cache' (7446871) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28720-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test every_reused_digest_matches_its_page_dense_and_recurrent ... 
+thread 'every_reused_digest_matches_its_page_dense_and_recurrent' (7446872) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28720-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_decode_step_digests_at_most_one_new_page_per_sequence
+    a_step_changes_no_page_outside_the_pages_its_rows_land_in
+    a_write_behind_the_schedulers_back_is_not_answered_from_the_cache
+    every_reused_digest_matches_its_page_dense_and_recurrent
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+error: test failed, to rerun pass `-p om-drive --test recorder_cache`
+     Running tests/records.rs (~/wdt-mtest/release/build/om-drive/4495728d7f79b588/out/records-4495728d7f79b588)
+
+running 3 tests
+test a_hold_a_cancel_and_a_finish_are_records_with_their_reasons ... 
+thread 'a_hold_a_cancel_and_a_finish_are_records_with_their_reasons' (7446879) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28721-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_refused_input_is_a_decision_before_it_is_an_error ... 
+thread 'a_refused_input_is_a_decision_before_it_is_an_error' (7446880) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28721-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs ... 
+thread 'every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs' (7446881) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28721-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_hold_a_cancel_and_a_finish_are_records_with_their_reasons
+    a_refused_input_is_a_decision_before_it_is_an_error
+    every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+error: test failed, to rerun pass `-p om-drive --test records`
+     Running tests/replay_page.rs (~/wdt-mtest/release/build/om-drive/b9469d73179a4575/out/replay_page-b9469d73179a4575)
+
+running 1 test
+test one_corrupted_page_is_named_at_the_step_that_reads_it ... 
+thread 'one_corrupted_page_is_named_at_the_step_that_reads_it' (7446883) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28722-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    one_corrupted_page_is_named_at_the_step_that_reads_it
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+error: test failed, to rerun pass `-p om-drive --test replay_page`
+     Running tests/seam.rs (~/wdt-mtest/release/build/om-drive/cbc0555071138644/out/seam-cbc0555071138644)
+
+running 3 tests
+test every_public_item_of_the_seam_is_behind_the_feature_in_the_source ... ok
+test no_other_manifest_in_the_workspace_enables_the_seam ... ok
+test the_feature_exists_and_is_not_a_default ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/smoke.rs (~/wdt-mtest/release/build/om-drive/c84e833b74936542/out/smoke-c84e833b74936542)
+
+running 3 tests
+test smoke_dense ... 
+thread 'smoke_dense' (7446892) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28724-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test smoke_hgdn ... 
+thread 'smoke_hgdn' (7446893) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28724-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test workload_runs_and_verifies ... 
+thread 'workload_runs_and_verifies' (7446894) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28724-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    smoke_dense
+    smoke_hgdn
+    workload_runs_and_verifies
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+error: test failed, to rerun pass `-p om-drive --test smoke`
+     Running tests/threaded.rs (~/wdt-mtest/release/build/om-drive/065e324ad2dae3ba/out/threaded-065e324ad2dae3ba)
+
+running 7 tests
+test a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal ... 
+thread 'a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal' (7446896) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed ... 
+thread 'a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed' (7446897) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_dropped_stream_sends_a_cancel_down_the_same_ingress ... 
+thread 'a_dropped_stream_sends_a_cancel_down_the_same_ingress' (7446898) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients ... 
+thread 'a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients' (7446899) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test backpressure_is_typed_at_the_ingress_and_at_the_queue ... 
+thread 'backpressure_is_typed_at_the_ingress_and_at_the_queue' (7446900) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test cancel_shutdown_settles_every_live_stream_and_closes_the_door ... 
+thread 'cancel_shutdown_settles_every_live_stream_and_closes_the_door' (7446901) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times ... 
+thread 'four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times' (7446902) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28725-6/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal
+    a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed
+    a_dropped_stream_sends_a_cancel_down_the_same_ingress
+    a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients
+    backpressure_is_typed_at_the_ingress_and_at_the_queue
+    cancel_shutdown_settles_every_live_stream_and_closes_the_door
+    four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times
+
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+error: test failed, to rerun pass `-p om-drive --test threaded`
+     Running tests/verify.rs (~/wdt-mtest/release/build/om-drive/347e3f34ab83cfbe/out/verify-347e3f34ab83cfbe)
+
+running 7 tests
+test a_denser_sample_of_a_second_run_with_acting_and_recurrent_state ... 
+thread 'a_denser_sample_of_a_second_run_with_acting_and_recurrent_state' (7446905) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28726-0/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test a_fresh_run_verifies_and_says_what_it_checked ... 
+thread 'a_fresh_run_verifies_and_says_what_it_checked' (7446908) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28726-1/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test a_planted_state_digest_is_refused_by_the_replay_at_every_step ... 
+thread 'a_planted_state_digest_is_refused_by_the_replay_at_every_step' (7446909) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-hgdn-28726-2/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position ... 
+thread 'every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position' (7446910) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28726-3/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test swapping_two_heads_in_the_manifest_is_refused ... 
+thread 'swapping_two_heads_in_the_manifest_is_refused' (7446912) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28726-4/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_other_manifest_fields_are_checked_against_the_logs ... 
+thread 'the_other_manifest_fields_are_checked_against_the_logs' (7446913) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28726-5/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+test the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter ... 
+thread 'the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter' (7446914) panicked at crates/om-drive/tests/common/mod.rs:85:10:
+called `Result::unwrap()` on an `Err` value: Refused("discover.safetensors.header: the stated header length is above the format's limit or runs past the end of the file (path=~/wdt-mtest/tmp/om-drive-dense-28726-6/._model.safetensors, header_bytes=2199142139136, limit=100000000, file_bytes=4096)")
+FAILED
+
+failures:
+
+failures:
+    a_denser_sample_of_a_second_run_with_acting_and_recurrent_state
+    a_fresh_run_verifies_and_says_what_it_checked
+    a_planted_state_digest_is_refused_by_the_replay_at_every_step
+    every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position
+    swapping_two_heads_in_the_manifest_is_refused
+    the_other_manifest_fields_are_checked_against_the_logs
+    the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter
+
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+error: test failed, to rerun pass `-p om-drive --test verify`
+   Doc-tests om_drive
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 18 targets failed:
+    `-p om-drive --test acting`
+    `-p om-drive --test async_depth2`
+    `-p om-drive --test batch_solo`
+    `-p om-drive --test cancel`
+    `-p om-drive --test dag`
+    `-p om-drive --test forward`
+    `-p om-drive --test greg5`
+    `-p om-drive --test isolation`
+    `-p om-drive --test kernels`
+    `-p om-drive --test lane`
+    `-p om-drive --test lane_faults`
+    `-p om-drive --test reasons`
+    `-p om-drive --test recorder_cache`
+    `-p om-drive --test records`
+    `-p om-drive --test replay_page`
+    `-p om-drive --test smoke`
+    `-p om-drive --test threaded`
+    `-p om-drive --test verify`
+== exit 101
+== 2026-12-18T16:55:08Z AFTER
+vm.swapusage: total = 3072.00M  used = 1731.38M  free = 1340.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

@@ -13,7 +13,7 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
-use crate::config::{DriveConfig, EngineSpec, Executor, MlxSource};
+use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
@@ -274,6 +274,13 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             format!("pipeline_depth={}", cfg.pipeline_depth),
         ));
     }
+    if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
+        return Err(refuse(
+            "drive.open",
+            "length_history in-run is a rule of the acting regulator; off and shadow run the default policy, which reads no history",
+            format!("regulator_mode={:?}", cfg.regulator.mode()),
+        ));
+    }
     Ok(())
 }
 
@@ -439,7 +446,11 @@ impl Pipeline {
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
-            know: Knowledge::new(),
+            know: match cfg.length_history {
+                LengthHistory::Withheld => Knowledge::new(),
+                LengthHistory::InRun => Knowledge::new().with_history(),
+            }
+            .with_pool(cfg.sched.page_count, cfg.sched.page_tokens),
             fault: None,
             backend,
             lane: lane_state,
@@ -570,11 +581,11 @@ impl Pipeline {
         let now = self.core.now();
         if let (Some(req), Output::Queued) = (&submitted, &applied.output) {
             self.rec.submitted(req);
-            self.shared
-                .borrow_mut()
-                .know
-                .known_len
-                .insert(req.id, req.prompt.len() as u32);
+            self.shared.borrow_mut().know.queued(
+                req.id,
+                req.prompt.len() as u32,
+                req.max_new_tokens,
+            );
         }
         for d in &applied.decisions {
             match &d.body().decision {
@@ -588,8 +599,10 @@ impl Pipeline {
                         .reg
                         .event(|r| r.admit(SeqId(*request), &keys))?;
                     self.regulated.insert(*request);
+                    self.shared.borrow_mut().know.running.insert(*request);
                 }
                 Decision::Preempted { victim, .. } => {
+                    self.shared.borrow_mut().know.running.remove(victim);
                     self.rec.preempted(*victim)?;
                     self.release(*victim)?;
                 }
@@ -608,7 +621,11 @@ impl Pipeline {
         };
         for c in finished {
             self.rec.finished(&c)?;
-            self.shared.borrow_mut().know.known_len.remove(&c.id);
+            {
+                let mut sh = self.shared.borrow_mut();
+                sh.know.finished(&c.reason, c.tokens.len() as u32);
+                sh.know.ended(c.id);
+            }
             self.completions.push(c);
         }
         Ok(applied.output)

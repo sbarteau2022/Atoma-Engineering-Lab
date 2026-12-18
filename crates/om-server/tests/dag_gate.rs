@@ -159,6 +159,7 @@ fn open(attached: &Attached, sched: &SchedulerConfig) -> Driver {
         sched: sched.clone(),
         ms_per_tick: 1,
         pipeline_depth: 1,
+        length_history: om_drive::LengthHistory::Withheld,
     };
     Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap()
 }

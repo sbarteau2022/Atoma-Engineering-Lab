@@ -95,6 +95,16 @@ std::vector<PagedRun> paged_runs_from_block_table(const std::vector<uint32_t>& b
 mlx::core::array paged_sdpa_runs(const mlx::core::array& q, const mlx::core::array& new_k,
                                  const mlx::core::array& new_v, const PagedRunsView& kv, float scale,
                                  const PagedSdpaSelect& sel, mlx::core::StreamOrDevice s = {});
+// PR-PAGED-5 arm W (write-first), one new token: writes new_k/new_v [Hkv, 1, D] into token ctx's
+// slot of its page (block ctx / P of kv.block_table) on the GPU, the same bytes and offsets as the
+// served executor's host row write, then reads all ctx + 1 keys through the block table in one loop
+// with no new-key path. The pool is modified in place. Returns [Hq, 1, D] bf16, byte-equal to
+// paged_sdpa on the same inputs. write_token must equal kv.ctx (refused as a wrong slot otherwise);
+// a block table shorter than ceil((ctx + 1) / P) is refused before launch.
+mlx::core::array paged_sdpa_write_first(const mlx::core::array& q, const mlx::core::array& new_k,
+                                        const mlx::core::array& new_v, const PagedKvView& kv,
+                                        uint32_t write_token, float scale, const PagedSdpaSelect& sel,
+                                        mlx::core::StreamOrDevice s = {});
 // Typed configuration for paged_sdpa_rows. No environment variables are read.
 struct PagedSdpaRowsConfig {
     int rows_per_simdgroup = 1;    // power of two in [1, 32]

@@ -71,7 +71,9 @@ pub mod record;
 pub mod run;
 mod writer;
 
-pub use config::{regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor, MlxSource};
+pub use config::{
+    regulator_policy, unit_weights, DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource,
+};
 pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };

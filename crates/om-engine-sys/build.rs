@@ -94,6 +94,16 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", rt.join(h).display());
     }
+    let mlx = mlx_root();
+    // Every C++ file of this crate is compiled through this one builder, and
+    // the MLX define is set here and nowhere else. The pools and the engine
+    // change shape with it, and the probe (rt_substrate.cpp) states which
+    // backends the build holds under it: om-intel's selection refuses a
+    // backend the probe does not name (H-KERNEL-01). When the probe was
+    // compiled apart without the define, a build holding the MLX executor
+    // reported backends=reference and no model could be served on MLX
+    // (found on the M1, 2026-12-18, evidence commit 34d0c98).
+    // `tests/mlx_define.rs` holds this to one site.
     let native = || {
         let mut build = cc::Build::new();
         build
@@ -103,21 +113,20 @@ fn main() {
             .warnings(true)
             .extra_warnings(true)
             .warnings_into_errors(true);
+        if mlx.is_some() {
+            build.define("RT_HAVE_MLX_EXECUTOR", None);
+        }
         build
     };
     native()
         .file(rt.join("rt_substrate.cpp"))
         .compile("om_rt_substrate");
-    let mlx = mlx_root();
     let mut engine = native();
     engine.flag("-pthread");
     for f in ENGINE {
         engine.file(rt.join(f));
     }
     if let Some(root) = &mlx {
-        // The pools and the engine change shape with this define, so every
-        // engine file is compiled with it, not only the executor's.
-        engine.define("RT_HAVE_MLX_EXECUTOR", None);
         engine.flag("-isystem");
         engine.flag(root.join("include").to_str().expect("checked in mlx_root"));
         for f in MLX {
