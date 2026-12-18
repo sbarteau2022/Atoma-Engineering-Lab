@@ -165,3 +165,128 @@ WHAT I RAN (head 46ea665, CARGO_INCREMENTAL=0, debug info off, --offline)
 
 Owed before a re-review: B1 to B4 fixed, each with its test; F2 to F4 tests are cheap and close
 three surviving mutants.
+
+========================================================================================
+Part 2 (re-review)
+Head reviewed: f22f47148835f00c901ed677c234bc5a75e9a729e8a302a2651df72f31ea5025 (f22f471, the
+fixes; parent 51d9552, the merge of main 910daab). Reviewer: the same R15 subagent, 2026-12-18.
+Diff read: 51d9552..f22f471 in full, and the PR body's "R15 review fixes" section.
+
+VERDICT
+Certified. B1 to B4 are fixed, each with a test that fails when its fix is planted back out
+(mutants below). The workspace and every gate pass at f22f471. Two new stop-token mutants survive
+the PR's tests (N2, N3 below). In both, the code is correct as it reads. Both would fail loudly
+(the core's own stop-token check latches a named fault) rather than give wrong tokens. They are
+owed tests, not blockers.
+
+BLOCKERS FROM PART 1
+B1 (stop tokens drafted). Fixed.
+   - lane.rs `propose` cuts the copied window before its first token that is in
+     `view.stop_tokens`, and abstains when the cut leaves nothing.
+   - om-sched `DraftView` gains `stop_tokens`; machine.rs `ask_drafts` fills it from the drafted
+     sequence's own request (`&seq.req.stop_tokens`).
+   - The draft rule text, which the policy digest hashes, now says "cut before the request's first
+     stop token".
+   - Tests:
+     - the unit table in lane.rs: stop {6} gives [4, 5], {5, 9} gives [4], {4} gives none;
+     - om-drive `a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes`, the
+       reviewer's Part 1 repro, which now completes with the plain run's tokens;
+     - om-server `a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from_completes`.
+   - The served test finds its input by a deterministic search of n in 0..64 (the PR body says n =
+     10). If the search finds nothing, it fails by name rather than passing vacuously; checked by
+     reading.
+   - The reviewer's scratch test r15b_second_stop_token (stop set [7, 204] on the Part 1 prompt)
+     also passes: plain and lane both give [198, 138, 198, 198, 132, 138, 58, 138].
+B2 (verify without the lane). Fixed.
+   - run.rs `verify_run_inner` compares the replay's scheduler policy digest with the manifest's
+     before comparing pools.
+   - It refuses with "drive.verify: the replay's scheduler policy is not the one the run was made
+     under (a draft lane is part of the policy: replay with the run's draft flags)", naming the
+     file, both digests and the replay's draft setting.
+   - The tables test asserts this message both with no lane and with Fixed(4) against a
+     MatchLength record. Mutant N5 (the check disabled) is caught.
+B3 (non-reference executor). Fixed.
+   - `a_lane_on_another_executor_than_the_reference_one_is_refused_by_name` opens a pipeline with
+     Backend::Mlx and the lane on, and asserts the refusal text.
+   - Mutant R4 (the refusal removed) is caught.
+B4 (write stamps of draft rows, the PR 107 interaction). Fixed.
+   - `draft_rows_on_recycled_pages_keep_every_reused_digest_true`: 16 pages, prefix cache off,
+     dense and recurrent, MatchLength and Fixed(4), digest check on.
+   - Mutant R6 (stamp range without the drafts) is caught by it.
+   - R7 (R6 plus the digest check off) passes every lane test. It is caught only by PR 107's
+     `record::tests::a_poisoned_digest_is_refused_by_name_when_reuse_is_checked`. That is by
+     design: B1-REC makes the check the only guard, and Part 1 already showed verify_run cannot see
+     a stale hit that replay reproduces.
+
+PART 1 FINDINGS
+F2 (binding prefix): closed. `a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains`
+   catches R8 (and R2).
+F3 (R2): closed. Caught by the proposal table and the stale-prefix test.
+F4 (R5): closed. The recorder test now accepts 2 drafts and asserts pages_appended ==
+   [pages[1], pages[2]] and input_tokens.
+F9 (line cite): closed. lane.rs cites line 50, where 4096 is. The PR body's "lines 49 to 64" for
+   the Cell is right: it spans _context_bucket to _key.
+F10 (SeqReport::tokens doc): closed.
+F1 (scope): unchanged. f22f471 touches only files the PR already changed, and om-engine-sys
+   engine.rs for the F10 doc fix (5 lines, doc only). The orchestrator's approval of record.rs and
+   the oracle in scope stands as Part 1 left it.
+F5 to F8: unchanged and non-blocking, as Part 1 said:
+   - F5: the forward band of a verify pass;
+   - F6: rejected draft pages stay held;
+   - F7: GET /v1/engine does not name the lane;
+   - F8: one-sequence drafting.
+
+NEW FINDINGS (none blocks)
+N2. Mutant: `ask_drafts` takes stop tokens from `self.running[0]` instead of the drafted sequence.
+   - Result: survives the om-drive, om-sched and om-engine-sys suites and the om-server lane test.
+   - Why: under the default policy, a plan of one sequence is almost always running[0]. Decode goes
+     first in running order, the first sequence of a step always takes at least one token, and with
+     a budget above 1 a second sequence joins. The reviewer's scratch test (two requests, budget 1,
+     1200 pages, A with max_new 3000, B the Part 1 prompt with stop [204]) passes both with the
+     mutant and without it.
+   - Reachable: by a policy that declines (Take::Skip) running[0], or by a typed-cut prefill skipped
+     over budget.
+   - Owed: an om-sched unit test with a stub policy that declines running[0], drafts for running[1]
+     with different stop tokens, and asserts the DraftView's stop_tokens.
+N3. Mutant: `propose` checks only the first stop token (`view.stop_tokens.first() == Some(t)`).
+   - Result: survives the PR's suites and the server test. The unit case {5, 9} cannot tell,
+     because 5 is listed first, and the served path sets one stop token.
+   - Caught by: the reviewer's r15b_second_stop_token (stop [7, 204]), which fails under the mutant.
+   - Owed: a unit case whose copied stop token is not first in the set, e.g. {9, 5} giving [4].
+   - Real requests: a chat request with several stop ids (EOS and an end-of-turn) would hit it.
+     The core's stop-token check would latch the named fault, as in Part 1's B1.
+N6. PR body nit: Gate 2 still says "after merging main 2570996 (PR 106)". The branch now merges
+   910daab (51d9552).
+N7. Observation, not this PR's: `om-freeze check intake parity` exits 0 at f22f471. gate.yml says
+   to delete the IR-A-CORE-01 allowance when it is clean. That is main's business.
+
+MUTANTS (Part 2; each applied by script, tests run, files restored with git checkout and touched)
+Suite: cargo test --offline -p om-drive -p om-engine-sys -p om-sched --no-fail-fast (25 binaries,
+292 tests). For N1 to N4, also -p om-server --test lane.
+  #    mutant                                                                 result
+  R2   lane draft starts at the match's last token                            caught (2: proposal table, stale prefix)
+  R4   pipeline: non-reference executor refusal removed                       caught (Backend::Mlx refusal test)
+  R5   record.rs: pages_appended without the accepted rows' pages             caught (record_faults recorder test)
+  R6   engine: write-stamp range without the drafts                           caught (recycled-pages test)
+  R7   R6 plus the digest check off                                           caught only by PR 107's poisoned-digest unit test (by design)
+  R8   lane: binding prefix from the proposal                                 caught (stale-prefix test)
+  N1   lane: cut after the stop token (`.map(|i| i + 1)`)                     caught (proposal table, om-drive repro, server EOS test)
+  N2   sched: DraftView.stop_tokens from running[0]                           SURVIVED (all; see N2)
+  N3   lane: only the first stop token checked                                SURVIVED the PR's tests; caught by reviewer's r15b (see N3)
+  N4   sched: DraftView.stop_tokens empty                                     caught (om-drive repro, server EOS test)
+  N5   run.rs: B2 policy-digest check disabled                                caught (tables test)
+
+WHAT I RAN (head f22f471, own target dir, CARGO_INCREMENTAL=0, debug info off, --offline)
+- cargo test --workspace --no-fail-fast: 134 binaries, 1911 passed, 0 failed, 23 ignored.
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0.
+- cargo fmt --all -- --check: exit 0.
+- om-freeze: verify: 13 entries ok. check holes, boundary, doc, prov syn, claims and wiring: ok.
+  check intake parity: exit 0.
+- native/rt/tests/run_tests.sh: 13 passed, 0 failed. The MLX suites were not run (OM_MLX_ROOT
+  unset), and run_parity.sh was not re-run.
+- python3 -I -B scripts/docs/gen_index.py --check: exit 0. scripts/docs/check_readme.py: README OK.
+- Reviewer scratch tests (not committed): r15b_second_stop_token and
+  r15b_drafted_sequence_is_not_the_first_running both pass at f22f471.
+- This file sits on a merge of f22f471 into the review branch. The merge adds only this file.
+
+CERTIFIED: PR 109 at f22f47148835f00c901ed677c234bc5a75e9a729e8a302a2651df72f31ea5025
