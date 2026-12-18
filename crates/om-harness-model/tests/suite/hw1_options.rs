@@ -96,8 +96,10 @@ fn ph2_case(name: &str) -> Vec<u8> {
 
 // ------------------------------------------------------------------ parity
 
-/// The run of the build before HW-1 (`2b606f5`), made with the same peer
-/// script, task and options as the test below (see the README beside it).
+/// The run of the build before HW-1 (`om-loop` built at `2b606f5`), made
+/// with the peer script and task kept beside it and the options of the test
+/// below (`--context-window 8192 --token-ceiling 100000`), in a scratch
+/// directory on the cloud host, 2026-12-18. Its files are copied unchanged.
 fn before() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/hw1/defaults-2b606f5")
 }
