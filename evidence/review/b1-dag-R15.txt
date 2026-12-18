@@ -1,0 +1,47 @@
+R15 review: B1-DAG (PR 106, submit/b1-dag), N4 and N2 of om-dag-2b-R15
+Reviewer: orchestrator (engine thread), 2026-12-18. Author: B1-DAG subagent.
+Packet: ONE_MIND §8.4.15. Gate: G-B1.
+
+Re-run by the reviewer at head c74b5b0: cargo test -p om-dag -p om-sched, all
+suites ok (om-sched lib 132 passed, 400-seed fuzz included).
+
+Read: Dag::shared_starts returns every prefill-written sibling under the same
+parent, kind, start and salt sharing at least one id, longest first, ties to
+the smaller identity. TypedIndex::lookup walks the whole spans and the one
+partly shared span; a block is taken from the span's own listing or from a
+start that shares the prompt to that block's end, only when cached on its
+listed page; the reuse point still needs n <= blocks, a chunk cut, a page
+edge and a checkpoint (typed.rs after the walk). A block that would cross into
+the next span is handled in that span's turn, and the walk never passes a
+partly shared span, so a sibling's earlier ids are always this prompt's.
+
+Reviewer's planted faults (reverted after), om-dag + om-sched suites:
+D1 shared-end filter replaced by "any listed block" ......... caught (5)
+D2 shared_starts sorted shortest first ...................... caught (3)
+D3 sibling listing taken without the cached check ........... caught (5)
+D4 shared_starts ignores the parent ......................... caught (5)
+D5 shared_starts ignores the salt ........................... caught (3)
+Author: 14 planted, 12 caught; M5 (walk one span further) and M7 (fence at
+the span end) argued equivalent in the PR. I agree with both arguments.
+
+Findings (none blocks):
+F1 Beyond the packet's literal N4: a hash listed only under the node of the
+   request that wrote it first is now found from a later prompt's whole span
+   through a sibling's listing. Correct by the same argument (same parent,
+   same ids to the block's end, the core re-derives the chain); covered by
+   a_block_listed_under_a_sibling_is_found_from_a_span_that_is_a_node.
+F2 The fuzz workload changed (2 to 4 running, strides 1 to 4, larger token
+   budgets, prompts that grow with the stride). Seeds before and after are not
+   comparable runs; 400 seeds stay permanent, one 3,000-seed run reported by
+   the author (bad 0, stalls 0).
+F3 Not finished under R22: the gate's live part (4 live, strides 1, 2, 4) has
+   not compiled with the mlx feature or run on the M1; the memory figures in
+   the Mac handover are computed from om-intel's formulas, not run.
+F4 Older than this PR: om-sched machine.rs turns the index's lookup error into
+   inv(Dag, id, 2) and drops its text. Owed: carry the text (fail loud).
+F5 A reference-engine byte test with several live sequences belongs in
+   om-drive/tests/dag.rs (outside the packet). Owed.
+
+Verdict: CERTIFIED. Merged by the orchestrator with the author's row text for
+§8.8 "Typed context DAG", §8.7 `om-server --prefix dag` and §8.4.13 DAG-2.
+CERTIFIED: PR 106 at c74b5b06966cecffb39947afca13fa3b99047e493ef48bf0f902ab2880c2c97d
