@@ -113,6 +113,17 @@ pub(crate) struct Recorder {
     page_tokens: u32,
     ms_per_tick: u32,
     live: BTreeMap<u64, Live>,
+    /// Page digests already taken, by slot: the packed id (generation
+    /// included), the engine's write stamp when the bytes were read, and the
+    /// digest. Reused while the id and stamp are the same, so a step reads
+    /// and digests only the pages written since (the last page of each
+    /// sequence), not its whole context.
+    digests: BTreeMap<u32, (u64, u64, Digest32)>,
+    /// Pages read and digested, and digests reused; for tests and telemetry.
+    pages_hashed: u64,
+    pages_reused: u64,
+    /// Check every reused digest against the page (see `set_verify_reuse`).
+    verify_reuse: bool,
 }
 
 fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
@@ -139,6 +150,10 @@ impl Recorder {
             page_tokens,
             ms_per_tick,
             live: BTreeMap::new(),
+            digests: BTreeMap::new(),
+            pages_hashed: 0,
+            pages_reused: 0,
+            verify_reuse: false,
         })
     }
 
@@ -220,16 +235,59 @@ impl Recorder {
         Ok(())
     }
 
-    fn page_ref(&self, engine: &mut Engine, page: PageId) -> Result<PageRef, OmError> {
+    /// The digest of `page` as it is now. Taken from the cache when the
+    /// engine's write stamp of the slot has not changed since the digest was
+    /// taken; read and digested otherwise.
+    fn page_ref(&mut self, engine: &mut Engine, page: PageId) -> Result<PageRef, OmError> {
+        let id = page.packed();
+        let stamp = engine.page_write_stamp(page).ok_or_else(|| {
+            refuse(
+                "drive.record",
+                "a page outside the engine's pool",
+                format!("index={}, generation={}", page.index, page.generation),
+            )
+        })?;
+        if let Some(&(cid, cstamp, digest)) = self.digests.get(&page.index) {
+            if cid == id && cstamp == stamp {
+                if self.verify_reuse {
+                    let bytes = engine.read_page(page)?;
+                    if self.identity.tag_page(&bytes).digest() != digest {
+                        return Err(refuse(
+                            "drive.record",
+                            "a reused page digest no longer matches the page's bytes",
+                            format!(
+                                "index={}, generation={}, stamp={stamp}",
+                                page.index, page.generation
+                            ),
+                        ));
+                    }
+                }
+                self.pages_reused += 1;
+                return Ok(PageRef { id, digest });
+            }
+        }
         let bytes = engine.read_page(page)?;
-        Ok(PageRef {
-            id: page.packed(),
-            digest: self.identity.tag_page(&bytes).digest(),
-        })
+        let digest = self.identity.tag_page(&bytes).digest();
+        self.pages_hashed += 1;
+        self.digests.insert(page.index, (id, stamp, digest));
+        Ok(PageRef { id, digest })
+    }
+
+    /// Pages read and digested so far, and page digests reused from the cache.
+    pub fn page_digest_counts(&self) -> (u64, u64) {
+        (self.pages_hashed, self.pages_reused)
+    }
+
+    /// With `on`, every reused digest is checked: the page is read and
+    /// digested anyway, and a digest that no longer matches the bytes is a
+    /// refusal that names the page. Costs what the cache saves; for tests and
+    /// for an operator who wants the cache audited on a live engine.
+    pub fn set_verify_reuse(&mut self, on: bool) {
+        self.verify_reuse = on;
     }
 
     /// Reads the context pages of every sequence of `plan` before the step.
-    pub fn before(&self, engine: &mut Engine, plan: &StepPlan) -> Result<PreRead, OmError> {
+    pub fn before(&mut self, engine: &mut Engine, plan: &StepPlan) -> Result<PreRead, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut pages = Vec::with_capacity(plan.seqs().len());
         for (i, s) in plan.seqs().iter().enumerate() {

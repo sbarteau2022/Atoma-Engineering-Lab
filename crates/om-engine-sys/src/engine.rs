@@ -1030,6 +1030,15 @@ pub struct Engine {
     _model: RawModel,
     vocab: u32,
     caps: Caps,
+    /// One stamp per page slot, changed every time this binding lets the
+    /// engine write the slot: an allocation, [`Engine::write_page`], or a
+    /// submitted step whose positions fall on it. Every write of page bytes
+    /// goes through one of those calls (an overlapped step writes no page
+    /// until a plan uses it, `rt_engine_set_overlap`), so a reader that saw a
+    /// slot at a stamp has the bytes it would read now while the stamp is the
+    /// same. See [`Engine::page_write_stamp`].
+    write_stamps: Vec<u64>,
+    next_stamp: u64,
 }
 
 impl Engine {
@@ -1197,6 +1206,8 @@ impl Engine {
             handle,
             vocab,
             _model: raw,
+            write_stamps: vec![0; caps.page_count as usize],
+            next_stamp: 0,
             caps,
         })
     }
@@ -1290,6 +1301,25 @@ impl Engine {
         self.vocab
     }
 
+    /// Marks a page slot as possibly written: its stamp changes. A slot
+    /// outside the pool is left alone; the engine refuses the call that names
+    /// it.
+    fn touch(&mut self, index: u32) {
+        if let Some(st) = self.write_stamps.get_mut(index as usize) {
+            self.next_stamp += 1;
+            *st = self.next_stamp;
+        }
+    }
+
+    /// The write stamp of `page`'s slot (see the field `write_stamps`): equal
+    /// stamps for the same [`PageId`] mean no write through this binding in
+    /// between, so a digest taken at the earlier stamp still holds. `None`
+    /// for a slot outside the pool. Callers key a cache by the packed id,
+    /// which carries the generation, and by this stamp.
+    pub fn page_write_stamp(&self, page: PageId) -> Option<u64> {
+        self.write_stamps.get(page.index as usize).copied()
+    }
+
     /// Allocates `count` pages.
     pub fn alloc_pages(&mut self, count: u32) -> Result<Vec<PageId>, OmError> {
         let mut out = vec![
@@ -1304,10 +1334,18 @@ impl Engine {
         if status != abi::RT_OK {
             return Err(engine_error("page_alloc", status, &err));
         }
+        for r in &out {
+            self.touch(r.index);
+        }
         Ok(out.into_iter().map(PageId::from_raw).collect())
     }
 
     pub fn free_pages(&mut self, pages: &[PageId]) -> Result<(), OmError> {
+        // A freed slot's bytes are no one's until it is allocated again; the
+        // stamp moves so no cached digest of the old page is taken as current.
+        for p in pages {
+            self.touch(p.index);
+        }
         let raw: Vec<abi::rt_page_ref> = pages.iter().map(|p| p.raw()).collect();
         let mut err = blank_error();
         let status = sys::page_free(&mut self.handle, &raw, &mut err);
@@ -1378,6 +1416,8 @@ impl Engine {
 
     /// Overwrites a page's bytes. `bytes` must be exactly one page.
     pub fn write_page(&mut self, page: PageId, bytes: &[u8]) -> Result<(), OmError> {
+        // Before the call: a refused write may still have changed bytes.
+        self.touch(page.index);
         let mut err = blank_error();
         let status = sys::page_write_raw(&mut self.handle, page.raw(), bytes, &mut err);
         if status != abi::RT_OK {
@@ -1500,6 +1540,17 @@ impl Engine {
         drafts: &[u32],
     ) -> Result<StepReport, RunFailure> {
         let buf = PlanBuf::new(plan, drafts).map_err(RunFailure::Binding)?;
+        // The step may write rows at [context_len, context_len + rows), drafts
+        // included, whether or not it succeeds.
+        let pt = u64::from(self.caps.page_tokens.max(1));
+        for s in &plan.seqs {
+            let first = u64::from(s.context_len) / pt;
+            let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
+            let last = end.div_ceil(pt);
+            for p in s.pages.iter().take(last as usize).skip(first as usize) {
+                self.touch(p.index);
+            }
+        }
         let emitting = plan.seqs.iter().filter(|s| s.emit_logits).count() * (1 + drafts.len());
         let logits_floats = emitting.checked_mul(self.vocab as usize).ok_or_else(|| {
             RunFailure::Binding(refuse(

@@ -790,6 +790,18 @@ impl Pipeline {
         self.rec.log()
     }
 
+    /// Context pages the recorder read and digested, and digests it reused
+    /// because the page was not written since (packet B1-REC).
+    pub fn page_digest_counts(&self) -> (u64, u64) {
+        self.rec.page_digest_counts()
+    }
+
+    /// Checks every page digest the recorder reuses against the page's
+    /// bytes, refusing a stale one by name (see `Recorder::set_verify_reuse`).
+    pub fn set_page_digest_check(&mut self, on: bool) {
+        self.rec.set_verify_reuse(on);
+    }
+
     /// Ends the pipeline and hands over the logs. Refuses while a
     /// request is live or a step is in flight.
     pub fn into_logs(self) -> Result<Logs, OmError> {
