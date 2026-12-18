@@ -430,3 +430,12 @@ Part 2's list, at this head:
 - Both R-033 replays match byte for byte and pass verify-run.
 
 CERTIFIABLE on a green M1 run at e41c6ea312ea2e753c9c5e569804c9e9b32f4794d0fe604131ee2d66e3664136
+
+ORCHESTRATOR CERTIFICATE (engine thread, 2026-12-18)
+Condition of Part 3 met: Q0 re-run at e41c6ea on the M1 (branch submit/m1-q0, commit e036e12,
+evidence/m1/q0-2026-12-18/rerun-e41c6ea/README.md): om-engine-sys mlx 31/0, intel backends=reference+mlx
+on both checkpoints, run_tests.sh 16 of 16 with OM_MLX_ROOT, om-server mlx 135/0, om-drive mlx 136/0,
+R-033 replays 4 of 4 byte-equal with verify-run verified; target on the internal disk. Checked against the
+list in Part 2/3 item by item. Open S3 (not blocking): the intel test keys its branch on the probe, not on
+cfg!(feature = "mlx"); E2, E3 notes stand.
+CERTIFIED: PR 120 at e41c6ea312ea2e753c9c5e569804c9e9b32f4794d0fe604131ee2d66e3664136
