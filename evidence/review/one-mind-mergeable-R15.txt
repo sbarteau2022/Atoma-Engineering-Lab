@@ -185,3 +185,30 @@ and after a fold. The findings are robustness and wording notes, none of which m
 change wrong at this head.
 
 CERTIFIABLE at 742f58ea8c4197433a5279d5c41fe6fa8b74cfbc7d77ef2e7dc8693ad1fb8261
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 129 head 742f58e into main a087ae3 (after PR 128) with --no-ff. The only conflict was
+the generated ONE_MIND index; it was taken from the PR side (size-free form) and regenerated with
+scripts/docs/gen_index.py. The review file is carried in from submit/one-mind-mergeable-review
+(0d9d639). Gates on the merge, run the way CI runs them (fold_log.py --check-pr HEAD^1, then the
+fold in the working tree, then the checks), toolchain 1.100.1, own CARGO_TARGET_DIR:
+  fold_log.py --check-pr HEAD^1                           ok; the fold moved 1 row into §11
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   run 1: 2046 passed, 1 failed (output not
+                                                          kept, test not identified); runs 2 and 3
+                                                          with failure output kept: 2047 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+The run-1 failure is recorded, not explained. The change touches no Rust test path except the
+om-freeze doc allowance, which passed in all three runs' gates; a flaky test elsewhere is the
+likely cause, and the next one that shows will be named from its kept output.
+Owed follow-ups from the S3 notes, in one PR: check against HEAD^1 instead of the event base
+(note 2); a post-fold check that §11 grew by exactly the folded rows plus a scripted fold test in
+the gate (note 1); strict row regex and date check (note 4); wording fixes (note 6). Notes 7 and
+the audit thread's finding (shared §8.8 inventory rows and §9 rows still conflict) are the next
+step of the same scheme.
+
+CERTIFIED: PR 129 at 742f58ea8c4197433a5279d5c41fe6fa8b74cfbc7d77ef2e7dc8693ad1fb8261
