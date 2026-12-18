@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Provenance: written in this repository for packets K-10 and K-11 (ONE_MIND.md 8.4.7), 2026-12-16.
 # Consumer: evidence/m1/k11-arms/exact.txt. Exactness, not a timing: each test arm against main's paged step on
-# the 13 prompts of PR-MLX-3, 64 greedy tokens: the tokens, the K/V pages and recurrent state left behind, and,
-# for scale-table, the bits of the logits at every step. Any difference exits 1.
+# the 13 prompts of PR-MLX-3, 64 greedy tokens: the tokens and the K/V pages and recurrent state left behind.
+# Any difference exits 1. The scale-table and cpu-head arms were removed (DEL-2); exact.txt was taken at 3b735b7.
 # Usage: scripts/bench/k11_exact.sh <8|4 ...> [-- <case> ...]   (the parity runner must be built)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -45,7 +45,7 @@ for q in "${WIDTHS[@]}"; do
     for f in "$W"/*.u32; do
         n=$(($(wc -c < "$f") / 4)); one paged-decode,logits-fnv; T=$TOKENS S=$STATE L=$LOGITS
         LINE="${q}bit $(basename "$f" .u32) prompt $n main tokens $T state $S logits $L :"
-        for a in scale-table,logits-fnv token-only overlap scale-table cpu-head=10 cpu-head=20 cpu-head=30; do
+        for a in token-only overlap; do
             one "paged-decode,$a"; R=ok
             [ "$TOKENS" = "$T" ] || R=TOKENS-DIFFER
             [ "$STATE" = "$S" ] || R=$R,STATE-DIFFERS
