@@ -74,6 +74,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 | `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
 | `scripts/` | Measurement and verification scripts named by the ledger |
+| `adjustment-log/` | A pull request's ONE_MIND §11 row, one `.row` file each, folded into §11 on main after the merge |
 
 Where each kind of file goes is [section 3.3](ONE_MIND.md) of the plan.
 

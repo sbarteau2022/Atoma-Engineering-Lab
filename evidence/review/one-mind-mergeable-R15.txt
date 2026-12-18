@@ -1,0 +1,187 @@
+Independent R15 review, PR 129 (ONE_MIND: open pull requests stop conflicting on the §11 log and the index)
+==========================================================================================================
+Reviewer: independent R15 subagent (did not write the change). 2026-12-18.
+
+Heads
+- Assigned head:    972a9de0b8757f30327cce9fd3433736197ff73db3c4319fba39b79943060c4f
+- Head at write-up: 742f58ea8c4197433a5279d5c41fe6fa8b74cfbc7d77ef2e7dc8693ad1fb8261
+  742f58e is a merge commit. Its parents are 972a9de and main b76edce33fca... (PR 115).
+  - The PR's eight paths are byte-identical at 972a9de and 742f58e: `git diff 972a9de 742f58e
+    -- .github scripts/docs crates/om-freeze adjustment-log` is empty.
+  - `git diff b76edce 742f58e` is exactly the PR's eight-file delta (235+/39-), the same delta
+    as `git diff 87cc849 972a9de`.
+  - `git show --remerge-diff 742f58e` shows one conflict, in the ONE_MIND index. It was resolved
+    to the size-free form that gen_index.py produces. `gen_index.py --check` passes at 742f58e.
+  - Correction to the relay: `git diff 972a9de 742f58e -- scripts .github crates adjustment-log`
+    is not empty. It lists PR 115's files that came in from main (crates/om-drive,
+    crates/om-server, scripts/bench/pump_live.sh). No file of this PR changed in the merge.
+- Base: main 87cc849 at assignment, b76edce at write-up.
+
+Gates (cargo +1.100.1 --offline -j 2, CARGO_INCREMENTAL=0; python3 -I -B)
+                                   row file pending (742f58e)   after a local fold (uncommitted, as the CI gate does)
+  cargo fmt --all -- --check       ok                           -
+  clippy -p om-freeze --all-targets -D warnings   ok (run at 972a9de; om-freeze sources identical at 742f58e, fresh)
+  cargo test -p om-freeze          167 passed, 0 failed         -
+  om-freeze verify                 ok (13 entries)              ok (13 entries)
+  om-freeze check holes            ok                           ok
+  om-freeze check boundary         ok                           ok
+  om-freeze check doc              ok                           ok
+  om-freeze check prov syn         ok                           ok
+  om-freeze check claims           ok                           ok
+  om-freeze check wiring           ok                           ok
+  scripts/docs/check_readme.py     README OK                    README OK
+  scripts/docs/gen_index.py --check  ok                         ok
+  fold_log.py --check-pr b76edce   exit 0
+  fold_log.py (fold)               "folded 1 row(s)". The row lands after the PR 115 row, the last
+                                   table line of §11. adjustment-log/ is removed. A second run says
+                                   "no pending rows", exit 0.
+  The workspace test suite was not run (shared memory, as instructed). The CI run on 742f58e was
+  in progress at write-up, and its logs cannot be read from this session.
+
+1. Does the design remove the conflicts? (simulated in a scratch worktree from 742f58e)
+- Branch A adds adjustment-log/2026-12-19-aaa.row, whose row has `a | b` inside backticks.
+  Branch B adds 2026-12-19-bbb.row, a new ### heading in §3, and the regenerated index.
+  Both merge into a third branch C with no conflict. On C, `--check` and `gen_index --check` pass.
+- The real sequence, with fold-log simulated by fold + gen_index + commit on main:
+  - 129 lands and is folded.
+  - A's merge ref merges clean, and --check-pr passes.
+  - A lands and is folded.
+  - B's merge ref against the new main merges clean (B never touched §11).
+  - --check-pr passes, and the fold plus `gen_index --check` pass on it.
+  - After B lands and is folded, §11 ends with the 129, A and B rows, and adjustment-log/ is gone.
+- The old pattern: branches X and Y each append a §11 line directly. Merging both still
+  conflicts, as before. --check-pr against the base refuses each (exit 1, "adds 1 row(s)
+  directly ... Put each in its own file adjustment-log/<date>-<topic>.row").
+- Open PRs, simulated against main + 129 + its fold:
+  - 127 does not touch ONE_MIND and merges clean (--check-pr exit 0).
+  - 117 and 128 conflict once, only in the index hunk (old size table against the new list).
+    Neither adds a §11 row.
+  - 124 conflicts in the index, in §8.7 (against PR 115, independent of this change) and at the
+    §11 tail, because it added one §11 line directly.
+  - Remedy, simulated for 124: regenerate the index and move the row into
+    adjustment-log/2026-12-18-*.row. --check-pr then exits 0.
+  - So none is blocked forever. Each needs one main merge plus gen_index, and 124 also needs its
+    row moved into a file. The refusal message says how.
+
+2. fold_log.py correctness
+- §11 boundaries: exactly one "## 11. Design adjustment log" is required, and the section ends
+  at "\n## 12. ". Either failing is loud.
+- Insertion: the rows go after the last "| " line of §11, which is today the last table row.
+- Row regex: it accepts real rows with `|` inside backticks. 58 existing rows have that.
+  It refuses these:
+  - two lines;
+  - a trailing space after the last pipe;
+  - a 2-cell row;
+  - a name whose date differs from the row's date;
+  - a .md file or a subdirectory in the folder.
+  CRLF is normalised by read_text() and accepted, which is harmless.
+- Order: Path-sorted, so files fold in date order and then alphabetically by topic within a day.
+- Directory: it is removed only when empty after the unlinks. Validation guarantees it is empty.
+  An empty directory is left in place (git does not track it).
+- --check-pr: it compares the net count of "| 2" lines in §11 of the working tree with the base.
+  - Editing an existing row is net 0 and is accepted. Removing rows is accepted.
+  - On the merge ref with base = the merge commit's first parent, it measures exactly what the
+    PR adds.
+- Failure modes are loud. A malformed row also fails --check-pr, because the row files are
+  validated first.
+
+3. Workflows
+- fold-log.yml:
+  - main is unprotected and has no rulesets (branches/main: protected=false; rulesets []), so
+    `permissions: contents: write` is enough for the GITHUB_TOKEN push.
+  - A GITHUB_TOKEN push starts no workflow, so the fold commit cannot retrigger fold-log. A
+    PAT-triggered rerun would also stop: no rows, an unchanged index, an empty diff, exit 0.
+  - The retry loop resets to origin/main on every attempt and refolds there. That is correct,
+    and a concurrent fold leads to "nothing to fold". After 5 failed attempts it exits 1, loud.
+  - checkout@v7 is the same action and version as gate.yml, whose run on main 87cc849 succeeded
+    on this SHA-256 repository.
+  - No ${{ }} expression appears in a run: block, and row text is only written into the
+    document by Python, so there is no injection path.
+  - concurrency fold-log, no cancel: at most one run is pending, and each run folds everything
+    on the latest main, so no row is lost.
+- gate.yml step:
+  - The base SHA goes through env, not inline. pull_request runs --check-pr then fold. push and
+    workflow_dispatch run --check then fold. The fold happens before every later check, in the
+    runner only.
+
+4. Other consumers
+- Nothing reads the removed index lines. The only matches are the script itself, and
+  check_readme.py, which computes the ledger count from §9 on its own.
+- om-freeze claims reads §9 and §9.1, not §11. repro/all.sh reads §9 only.
+- The live-root tests in crates/om-freeze/tests/doc.rs list the root directories. With the
+  allowance they pass while the row is pending.
+- §0 table, §3.3 tree and placement table, §8.4.1 packet rules, the §11 intro and the README
+  map row all describe the mechanism correctly. Exceptions are under S3.
+
+5. Planted faults (each in a scratch worktree, then reverted)
+- F1, the fold drops a row (`[...][1:]`):
+  - It prints "folded 1 row(s)", leaves the row absent from §11 and deletes the file.
+  - The 7 om-freeze checks, check_readme and gen_index --check all pass. NOT CAUGHT by any
+    check.
+- F2, --check-pr never fails (`if added > 10**9`):
+  - A direct §11 line exits 0, and all checks pass. NOT CAUGHT.
+- F3, the G-DOC-1 allowance is removed from ALLOWED_ROOT_DIRS:
+  - With the row pending it is CAUGHT. `om-freeze check doc` exits 1 ("adjustment-log: loose
+    root directory"). The tests check_doc_layout_on_the_live_root_runs_and_names_its_gate and
+    k5_the_live_ledger_check_runs_and_every_finding_names_its_gate fail (165 passed, 2 failed).
+  - After the fold, which is what the CI gate runs, `check doc` exits 0. CI does not catch it;
+    local runs before a fold do.
+
+Findings
+
+S1 (blocks): none.
+
+S2 (must fix before certify): none.
+
+S3 (notes):
+- S3-1. Nothing tests fold_log.py and the fold checks no post-condition. F1 and F2 above pass
+  every gate. A fold that lost a row on main would delete its only file copy silently (git
+  history keeps it). Suggested fixes:
+  - after writing, assert that §11 holds the old rows plus exactly the folded lines, in order;
+  - add a small scripted test of fold, --check and --check-pr refusal, run by the gate.
+- S3-2. --check-pr compares against github.event.pull_request.base.sha. GITHUB_SHA's first
+  parent measures exactly what the merge ref adds, by construction. If the payload's base ever
+  trails the parent the merge ref was built on, any fold commits in between are counted
+  against the PR. Simulated: B's merge ref on a main two folds ahead, checked against the
+  older base, is refused with "adds 2 row(s)"; against HEAD^1 it passes. Suggest
+  `--check-pr HEAD^1` (or counting rows between merge-base(HEAD^1,HEAD^2) and HEAD^2).
+- S3-3. The count is net and keyed on lines that start with "| 2", which leaves loopholes:
+  - replacing the last row with a new one is net 0;
+  - a row written "|2026-..." (no space) is not counted.
+  Both pass --check-pr. Such edits at the table's end still conflict with the next fold commit.
+  A PR that folds pending rows by hand (the fallback the fold-log failure message names) is
+  refused, because it adds rows; counting removed .row files would allow it.
+- S3-4. The ROW regex accepts a 4-cell row ("| d | a | b | c |") and an invalid date such as
+  2026-13-45. `--check bogus` exits 0 (extra arguments after --check are ignored).
+- S3-5. The fold commit on main gets no gate run (GITHUB_TOKEN push). fold-log runs only
+  check_readme and gen_index, which is enough today: om-freeze reads no part of §11. Also, if
+  README facts on main go stale, `set -e` stops every fold until README is fixed. Rows wait on
+  main meanwhile, and PR gates still fold them in the runner.
+- S3-6. Wording:
+  - The row and the PR body say "G-DOC-1 allows adjustment-log/ (.row files only)". G-DOC-1
+    allows the directory but does not restrict its contents; fold_log.py enforces .row-only.
+  - doc.rs says the folder is "empty or absent on main between merges". It is present on main
+    from each merge until its fold, and indefinitely if fold-log fails.
+  - Fold-log bot commits are a standing exception to "reaches main only by the certifier's
+    merge". §3.3 documents the workflow but not the exception in the §8.4.1 rule.
+- S3-7. Scope of the hypothesis in the row: "the next ten merges leave no ONE_MIND conflict in
+  any open PR that follows the rule, except where two PRs add a heading at the same place".
+  Simulated:
+  - two PRs that each append a §9 ledger row still conflict (no heading involved);
+  - two PRs that each add a preregistration at the end of §6 conflict in the index prereg table
+    and the heading list.
+  The hypothesis is likely to be falsified by §9 appends. Suggest saying §11 and index sizes
+  only, or giving §9 the same treatment later.
+- S3-8. Rows fold in file-name order, not merge order, and after rows of any date (the table
+  is already not date-sorted). Two PRs that pick the same <date>-<topic> name get an add/add
+  conflict; that is rare.
+- S3-9. The G-DOC-1 allowance is pinned only by the live-root tests while a row is pending.
+  The CI gate folds first, so CI never exercises it (F3). A unit assertion that
+  ALLOWED_ROOT_DIRS contains "adjustment-log" would pin it.
+
+Verdict: the mechanism does what it claims for §11 and the index. It was simulated end to end
+on SHA-256 git, with the open PRs given a one-time path. Every gate passes with the row pending
+and after a fold. The findings are robustness and wording notes, none of which makes the
+change wrong at this head.
+
+CERTIFIABLE at 742f58ea8c4197433a5279d5c41fe6fa8b74cfbc7d77ef2e7dc8693ad1fb8261
