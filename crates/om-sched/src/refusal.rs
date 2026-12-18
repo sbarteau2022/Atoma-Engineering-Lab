@@ -164,7 +164,7 @@ kinds! {
     PlanIdMismatch = 15, "sched.complete", "the result is for another plan than the one in flight", ["plan_id", "in_flight", ""];
     PlanAlreadyCompleted = 16, "sched.complete", "this plan was already completed", ["plan_id", "", ""];
     ResultSetMismatch = 17, "sched.complete", "the results do not cover exactly the plan's sequences", ["results", "plan_seqs", "seq_id"];
-    ResultTokens = 18, "sched.complete", "an OK sequence must carry exactly one token and no accepted draft", ["token_count", "accepted_drafts", ""];
+    ResultTokens = 18, "sched.complete", "an OK sequence must carry one token more than its accepted drafts", ["token_count", "accepted_drafts", ""];
     ResultTokenOutOfVocab = 19, "sched.complete", "a sampled token is not below vocab_size", ["token", "vocab_size", ""];
     ResultTokensOutside = 20, "sched.complete", "a result row names tokens outside the token buffer", ["token_offset", "token_count", "tokens"];
     StatusInconsistent = 21, "sched.complete", "the plan status is not the first failing sequence's status", ["status", "expected", ""];
@@ -192,6 +192,8 @@ kinds! {
     ConfigPrefixIndex = 43, "sched.open", "the typed-DAG prefix index needs the prefix cache on and persistence off", ["prefix_cache", "persist", ""];
     SpansNotTiled = 44, "sched.submit", "the spans do not tile the prompt in order", ["spans", "prompt_len", ""];
     TypedNeedsDag = 45, "sched.submit", "a typed submit needs the typed-DAG prefix index", ["", "", ""];
+    DraftAnswer = 47, "sched.policy", "a policy's drafts are more than the cap, outside the vocabulary or hold a stop token", ["drafts", "cap", "token"];
+    ResultDrafts = 48, "sched.complete", "the accepted drafts are more than were planned or are not the planned ones", ["accepted_drafts", "drafts", "position"];
     ConfigDagBudget = 46, "sched.open", "under the typed-DAG prefix index the step budget must hold a whole planned chunk beside a decode of every other running request", ["token_budget", "chunk", "max_running"];
 }
 
@@ -232,7 +234,7 @@ impl Refusal {
     pub const fn is_fault(&self) -> bool {
         matches!(
             self.kind,
-            RefusalKind::Invariant | RefusalKind::PolicyAnswer
+            RefusalKind::Invariant | RefusalKind::PolicyAnswer | RefusalKind::DraftAnswer
         )
     }
 }

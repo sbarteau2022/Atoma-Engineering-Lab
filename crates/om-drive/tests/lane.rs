@@ -1,0 +1,457 @@
+//! Packet B1-LANE (ONE_MIND.md §8.4.15): the draft lane on the reference CPU
+//! engine, through the scheduler, the regulator and the driver.
+//!
+//! - A run with the lane gives every request the tokens of the run without
+//!   it, byte for byte, on the dense model and on the model with a
+//!   gated-delta layer, with drafts both accepted and rejected (the counts
+//!   are asserted, so a lane that never drafts or never misses fails here).
+//!   The recorder re-reads every reused page digest in these runs
+//!   (`set_page_digest_check`), the only check of the drafts term of the
+//!   binding's write range.
+//! - The engine's verify is exact: one verify pass with drafts equals the
+//!   solo steps it stands for, in tokens, in the page bytes it keeps, in the
+//!   recurrent state it hands on, and rejected rows are restored bit for bit.
+//! - The survival and cost tables rebuilt from the run's written logs equal
+//!   the live ones, and `verify_run` replays a drafted run.
+//! - The band the forward enumerator names for a decode row that shares its
+//!   pass with a longer context is the longer context's band.
+//!
+//! Provenance: written in this repository (2026-12-18, packet B1-LANE). No
+//! source file is carried.
+
+mod common;
+
+use common::*;
+use om_drive::lane::prefix_digest;
+use om_drive::{DraftLane, DraftLength, Driver, EngineSpec, LaneTables};
+use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
+use om_ir::model::Dtype;
+use om_ir::proposal::ProposalVerdict;
+use om_ir::regulator::{EventBody, Mode};
+use om_sched::types::Request;
+use std::collections::BTreeMap;
+
+fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
+    EngineSpec {
+        draft: Some(DraftLane { length }),
+        ..f.spec.clone()
+    }
+}
+
+/// The fixtures' configuration with room in the regulator for two keys per
+/// running sequence (the pooled key and the lane's).
+fn lane_config(f: &Fixture, s: Shape, mode: Mode) -> om_drive::DriveConfig {
+    let mut c = drive_config(f, s, mode);
+    c.regulator =
+        om_drive::regulator_policy(mode, 2 * s.max_running, om_drive::unit_weights().unwrap())
+            .unwrap();
+    c
+}
+
+/// A prompt that repeats a block, so the lane has something to match.
+fn looping(seed: u32, block: u32, times: u32) -> Vec<u32> {
+    let b = prompt(seed, block);
+    (0..times).flat_map(|_| b.clone()).collect()
+}
+
+fn reqs() -> Vec<Request> {
+    vec![
+        request(1, looping(3, 5, 4), 24),
+        request(2, looping(8, 7, 3), 30),
+        request(3, prompt(5, 9), 20),
+        request(4, looping(11, 3, 6), 28),
+        seeded(5, looping(2, 4, 4), 12, 77),
+    ]
+}
+
+fn one_at_a_time() -> Shape {
+    Shape {
+        max_seqs_per_step: 1,
+        max_running: 1,
+        ..Shape::small()
+    }
+}
+
+fn drive(
+    f: &Fixture,
+    s: Shape,
+    spec: &EngineSpec,
+    reqs: &[Request],
+) -> (Driver, BTreeMap<u64, Vec<u32>>) {
+    let mut d = Driver::open(lane_config(f, s, Mode::Shadow), spec, f.identity.clone()).unwrap();
+    d.set_page_digest_check(true);
+    for r in reqs {
+        d.submit(r.clone()).unwrap();
+    }
+    run_checked(&mut d).unwrap();
+    let ended = d.take_ended();
+    (d, tokens_of(&ended))
+}
+
+fn totals(t: &LaneTables) -> (u64, u64, u64) {
+    t.cost.values().fold((0, 0, 0), |a, r| {
+        (a.0 + r.passes, a.1 + r.drafted, a.2 + r.accepted)
+    })
+}
+
+fn lane_tokens_equal(recurrent: bool) {
+    let f = Fixture::new(recurrent);
+    let mut drafted_all = 0;
+    let mut accepted_all = 0;
+    for shape in [one_at_a_time(), Shape::small()] {
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs());
+        for length in [
+            DraftLength::Fixed(1),
+            DraftLength::Fixed(4),
+            DraftLength::MatchLength,
+        ] {
+            let (d, got) = drive(&f, shape, &lane_spec(&f, length), &reqs());
+            assert_eq!(
+                got, plain,
+                "recurrent={recurrent}, {length:?}, width={}",
+                shape.max_seqs_per_step
+            );
+            let t = d.lane_tables().unwrap();
+            let (passes, drafted, accepted) = totals(&t);
+            assert!(passes > 0, "{length:?}: the lane never drafted");
+            if length == DraftLength::Fixed(1) {
+                assert_eq!(drafted, passes, "one draft a pass");
+            }
+            // Every proposal the lane made was admitted (nothing in a live
+            // run is stale), and each was verified once.
+            let reg = d.regulator_log().unwrap();
+            let verdicts: Vec<ProposalVerdict> = reg
+                .receipts()
+                .iter()
+                .filter_map(|r| match &r.body().event {
+                    EventBody::Propose(b) => Some(b.verdict),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(verdicts.len() as u64, passes);
+            assert!(verdicts.iter().all(|v| *v == ProposalVerdict::Admitted));
+            drafted_all += drafted;
+            accepted_all += accepted;
+        }
+    }
+    assert!(accepted_all > 0, "no draft was ever accepted");
+    assert!(accepted_all < drafted_all, "no draft was ever rejected");
+}
+
+#[test]
+fn a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without() {
+    lane_tokens_equal(false);
+}
+
+#[test]
+fn a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without() {
+    lane_tokens_equal(true);
+}
+
+#[test]
+fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays() {
+    for recurrent in [false, true] {
+        let f = Fixture::new(recurrent);
+        let spec = lane_spec(&f, DraftLength::MatchLength);
+        let (d, _) = drive(&f, Shape::small(), &spec, &reqs());
+        let live = d.lane_tables().unwrap();
+        assert!(totals(&live).0 > 0);
+        let from_driver = LaneTables::rebuild(&d.regulator_log().unwrap(), d.input_log()).unwrap();
+        assert_eq!(from_driver, live);
+        let dir = Dir::new(if recurrent { "lane-hgdn" } else { "lane-dense" });
+        let rec = d.finish(&dir.file("run")).unwrap();
+        let logs = read_logs(&rec);
+        assert_eq!(
+            LaneTables::rebuild(&logs.regulator, &logs.inputs).unwrap(),
+            live
+        );
+        om_drive::verify_run(&rec.dir, rec.digest, &spec).unwrap();
+        // Replayed without the lane, the scheduler's policy is another one:
+        // refused, by name.
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("drive."), "{e}");
+    }
+}
+
+#[test]
+fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
+    let f = Fixture::new(false);
+    let spec = lane_spec(&f, DraftLength::MatchLength);
+    // The regulator sized for one key per sequence.
+    let e = Driver::open(
+        drive_config(&f, Shape::small(), Mode::Shadow),
+        &spec,
+        f.identity.clone(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(e.starts_with("drive.lane:"), "{e}");
+    assert!(e.contains("max_entries=3, max_running=3, need=6"), "{e}");
+    for n in [0u8, 17] {
+        let e = Driver::open(
+            lane_config(&f, Shape::small(), Mode::Shadow),
+            &lane_spec(&f, DraftLength::Fixed(n)),
+            f.identity.clone(),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(e.contains(&format!("draft_len={n}")), "{e}");
+    }
+}
+
+// ------------------------------------------------- exact verify, U-1, oracle
+
+struct Bench {
+    engine: Engine,
+    pages: Vec<PageId>,
+    snaps: Vec<SnapshotId>,
+}
+
+const PT: u32 = 4;
+
+fn bench(f: &Fixture) -> Bench {
+    let mut engine = Engine::reference(
+        &f.spec.model,
+        Dtype::F32,
+        f.identity.record().parts().weights.0,
+        PoolConfig {
+            page_tokens: PT,
+            page_count: 8,
+            snapshot_count: if f.recurrent { 4 } else { 0 },
+            max_in_flight: 1,
+        },
+    )
+    .unwrap();
+    let pages = engine.alloc_pages(8).unwrap();
+    let snaps = if f.recurrent {
+        engine.alloc_snapshots(4).unwrap()
+    } else {
+        Vec::new()
+    };
+    Bench {
+        engine,
+        pages,
+        snaps,
+    }
+}
+
+impl Bench {
+    /// One step of `tokens` after `context`; the snapshots alternate.
+    fn step(
+        &mut self,
+        context: u32,
+        tokens: Vec<u32>,
+        drafts: &[u32],
+        n: usize,
+    ) -> (Vec<u32>, u32) {
+        let rows = context + tokens.len() as u32 + drafts.len() as u32;
+        let snap = |i: usize| self.snaps.get(i % 2).copied();
+        let plan = StepPlan {
+            plan_id: n as u64 + 1,
+            seqs: vec![SeqPlan {
+                seq_id: 1,
+                context_len: context,
+                tokens,
+                pages: self.pages[..rows.div_ceil(PT) as usize].to_vec(),
+                snapshot_in: if n == 0 { None } else { snap(n + 1) },
+                snapshot_out: snap(n),
+                sample: Sample::Greedy,
+                emit_logits: false,
+            }],
+        };
+        let r = self.engine.run_drafted(&plan, drafts).unwrap();
+        (r.seqs[0].tokens.clone(), r.seqs[0].accepted_drafts)
+    }
+
+    fn bytes(&mut self) -> Held {
+        let pages = self
+            .pages
+            .clone()
+            .into_iter()
+            .map(|p| self.engine.read_page(p).unwrap())
+            .collect();
+        let s0 = self
+            .snaps
+            .first()
+            .map(|&s| self.engine.read_snapshot(s).unwrap());
+        let s1 = self
+            .snaps
+            .get(1)
+            .map(|&s| self.engine.read_snapshot(s).unwrap());
+        (pages, s0, s1)
+    }
+}
+
+/// Every page's bytes, then the two recurrent snapshots' (when the model has
+/// recurrent layers).
+type Held = (Vec<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>);
+
+fn exact_verify(recurrent: bool) {
+    let f = Fixture::new(recurrent);
+    let prompt = prompt(4, 6);
+    // Solo: the prompt, then six decode steps.
+    let mut solo = bench(&f);
+    let (t, _) = solo.step(0, prompt.clone(), &[], 0);
+    let mut ys = vec![t[0]];
+    let mut after = Vec::new();
+    for n in 1..=6usize {
+        let ctx = (prompt.len() + n - 1) as u32;
+        let (t, _) = solo.step(ctx, vec![*ys.last().unwrap()], &[], n);
+        ys.push(t[0]);
+        after.push(solo.bytes());
+    }
+    // ys[0] is the prompt's token, ys[k] the k-th decode step's.
+    for accept in 0..=5usize {
+        let mut drafted = bench(&f);
+        drafted.step(0, prompt.clone(), &[], 0);
+        let before = drafted.bytes();
+        // Five drafts: the solo run's next tokens, the one after `accept`
+        // changed so that it is rejected.
+        let mut drafts: Vec<u32> = ys[1..6].to_vec();
+        if accept < drafts.len() {
+            drafts[accept] = (drafts[accept] + 1) % 260;
+        }
+        let (tokens, a) = drafted.step(prompt.len() as u32, vec![ys[0]], &drafts, 1);
+        assert_eq!(a as usize, accept, "recurrent={recurrent}");
+        assert_eq!(
+            tokens,
+            ys[1..=accept + 1],
+            "recurrent={recurrent}, accept={accept}"
+        );
+        // The verify pass kept the rows of 1 + accept solo steps, bit for
+        // bit, and restored the rejected rows to what they held before it:
+        // the solo run never wrote them, so every page equals the solo run's
+        // after step 1 + accept.
+        let (pages, s0, s1) = drafted.bytes();
+        let (want_pages, want_s0, want_s1) = &after[accept];
+        for (i, (got, want)) in pages.iter().zip(want_pages).enumerate() {
+            assert_eq!(
+                got, want,
+                "recurrent={recurrent}, page {i}, accept={accept}"
+            );
+        }
+        if recurrent {
+            // The pass read snapshot 0 (the prompt's state) and wrote
+            // snapshot 1: the state after the last kept row, which the solo
+            // run's step 1 + accept wrote to snapshot (1 + accept) % 2.
+            assert_eq!(s0, before.1, "the input state is untouched");
+            let solo_state = if (accept + 1) % 2 == 0 {
+                want_s0
+            } else {
+                want_s1
+            };
+            assert_eq!(&s1, solo_state, "recurrent state, accept={accept}");
+        }
+    }
+}
+
+#[test]
+fn a_dense_verify_pass_equals_its_solo_steps_bit_for_bit() {
+    exact_verify(false);
+}
+
+#[test]
+fn a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit() {
+    exact_verify(true);
+}
+
+#[test]
+fn the_prefix_digest_is_the_page_chain_hash() {
+    // A whole page's digest is the scheduler's own block hash.
+    let t = [1u32, 2, 3, 4];
+    assert_eq!(
+        prefix_digest(&t, 4, b"").0,
+        om_sched::pages::BlockManager::chain_hash(None, &t, b"")
+    );
+}
+
+// ------------------------------------------- the band of a shared decode pass
+
+/// The forward enumerator's band for a decode row is read from its pass
+/// (`pipeline.rs` `pass_of`): the rows of every sequence in the plan and the
+/// longest context any of them reaches. A drafted plan holds one sequence
+/// (the core asks for drafts only then), so in a lane run a decode row
+/// shares its pass with longer contexts exactly in the plans that carry no
+/// drafts. On the shipped registry the default band has no kernel
+/// (H-KERNEL-01), and the refusal names the band: here it must be the band
+/// of the longest context in the pass, not of the row's own.
+#[test]
+fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
+    use om_drive::record::{ForwardLog, ForwardRecordClass};
+    use om_drive::run::{run_with_env, ForwardEnv, FILE_FORWARD};
+    use om_ir::core::Phase;
+    use om_ir::kernel::Band;
+    use std::num::NonZeroU32;
+
+    let f = Fixture::new(false);
+    let spec = lane_spec(&f, DraftLength::MatchLength);
+    let mut env = ForwardEnv::shipped().unwrap();
+    // No device, as opposed to "not looked": enumeration reaches the bands.
+    env.accelerator = Ok(None);
+    let dir = Dir::new("lane-band");
+    let run = run_with_env(
+        lane_config(&f, Shape::small(), Mode::Shadow),
+        &spec,
+        f.identity.clone(),
+        vec![
+            request(1, looping(3, 3, 2), 14),
+            request(2, prompt(9, 60), 2),
+        ],
+        &env,
+        &dir.file("run"),
+    )
+    .unwrap();
+    let plans: BTreeMap<u64, om_sched::record::StepPlanParts> = run
+        .executed_plans
+        .iter()
+        .map(|b| {
+            let p = om_sched::abi::StepPlan::decode(b).unwrap();
+            (p.plan_id, p)
+        })
+        .collect();
+    let bytes = std::fs::read(run.record.dir.join(FILE_FORWARD)).unwrap();
+    let log = ForwardLog::decode_verified(&bytes, run.record.manifest.heads.forward).unwrap();
+    let mut shared = 0;
+    let mut drafted = 0;
+    for r in log.records() {
+        if r.class == ForwardRecordClass::Prefill {
+            continue;
+        }
+        assert_eq!(r.class, ForwardRecordClass::Refused, "{r:?}");
+        let p = &plans[&r.plan_id];
+        let own = p.seqs.iter().find(|s| s.seq_id == r.seq_id).unwrap();
+        let others: Vec<_> = p.seqs.iter().filter(|s| s.seq_id != r.seq_id).collect();
+        let rows: u32 = 1 + others.iter().map(|s| s.query_len).sum::<u32>();
+        let other_context = others
+            .iter()
+            .map(|s| s.context_len + s.query_len)
+            .max()
+            .unwrap_or(0);
+        let mine = own.context_len + 1;
+        let band = Band::of_rows(
+            Phase::Decode,
+            NonZeroU32::new(rows).unwrap(),
+            mine.max(other_context),
+        );
+        let alone = Band::of_rows(Phase::Decode, NonZeroU32::new(rows).unwrap(), mine);
+        let cause = r.cause.as_deref().unwrap();
+        assert!(cause.contains(&band.to_string()), "{band} not in {cause}");
+        if band != alone {
+            shared += 1;
+            assert!(!cause.contains(&alone.to_string()), "{cause}");
+        }
+        if !p.draft_tokens.is_empty() {
+            drafted += 1;
+            assert!(others.is_empty(), "a drafted plan holds one sequence");
+        }
+    }
+    assert!(
+        shared > 0,
+        "no decode row shared a pass with a longer context"
+    );
+    assert!(drafted > 0, "the lane drafted nothing in this run");
+}

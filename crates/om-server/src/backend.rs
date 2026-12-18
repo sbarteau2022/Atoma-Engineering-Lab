@@ -189,8 +189,14 @@ impl Backend {
             faults: Arc::clone(&faults),
         };
         let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
+        // With the draft lane on, every running sequence holds two regulator
+        // entries, the pooled key's and the lane's; the driver refuses fewer.
+        let entries = match spec.draft {
+            Some(_) => sched.max_running.saturating_mul(2),
+            None => sched.max_running,
+        };
         let drive = DriveConfig {
-            regulator: regulator_policy(regulator.mode(), sched.max_running, unit_weights()?)?,
+            regulator: regulator_policy(regulator.mode(), entries, unit_weights()?)?,
             sched,
             ms_per_tick: 1,
         };

@@ -52,7 +52,7 @@
 //!   in flight is answered `NoPlan(InFlight)`.
 
 use crate::abi::{
-    PageRef, PlanLimits, Sampling, SeqResult, SeqStep, SnapRef, StepPlan, StepResult,
+    PageRef, PlanLimits, Sampling, SeqResult, SeqStep, SnapRef, StepPlan, StepResult, MAX_DRAFTS,
     MAX_SEQS_PER_PLAN, MAX_TOKENS_PER_PLAN, RT_OK,
 };
 use crate::determinism::derive_seed;
@@ -61,8 +61,8 @@ use crate::log::{
 };
 use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
-    policy_digest, Admission, AdmissionView, EvictionView, PageMeta, Phase, Placement, Policy,
-    PreemptView, RunView, SeqView, Take,
+    policy_digest, Admission, AdmissionView, DraftView, EvictionView, PageMeta, Phase, Placement,
+    Policy, PreemptView, RunView, SeqView, Take,
 };
 use crate::record::{
     CancelState, Decision, EvictStop, InputEvent, NoPlanReason, PlanEntry, PlanLimit, Release,
@@ -204,6 +204,9 @@ struct InFlightEntry {
     seq_id: u64,
     query_len: u32,
     out: Option<SnapRef>,
+    /// The drafts planned after the query token (packet B1-LANE); empty for
+    /// every plan of a policy that does not draft.
+    drafts: Vec<u32>,
 }
 
 struct InFlight {
@@ -1778,6 +1781,11 @@ impl SchedulerCore {
         } else {
             PlanLimit::Runnable
         };
+        let drafts = if self.policy.draft_rules().is_some() && chosen.len() == 1 {
+            self.ask_drafts(chosen[0].0, chosen[0].1)?
+        } else {
+            Vec::new()
+        };
         let mut steps = Vec::with_capacity(chosen.len());
         let mut entries = Vec::with_capacity(chosen.len());
         for &(seq_id, q, _) in &chosen {
@@ -1804,11 +1812,20 @@ impl SchedulerCore {
                 .get(start..start + q as usize)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 5))?
                 .to_vec();
+            // A sequence may hold pages past this step's rows: the draft pages
+            // of an earlier step whose drafts were not all accepted. The plan
+            // names exactly the pages its rows fall on.
+            let need = (seq.computed + q + drafts.len() as u32).div_ceil(pt) as usize;
+            let pages = seq
+                .pages
+                .get(..need)
+                .ok_or_else(|| inv(InvariantSite::PagesConservation, seq_id, need as u64))?
+                .to_vec();
             steps.push(SeqStep {
                 seq_id,
                 tokens: query,
                 context_len: seq.computed,
-                pages: seq.pages.clone(),
+                pages,
                 snapshot_in: if self.cfg.has_recurrent {
                     seq.snap
                 } else {
@@ -1816,7 +1833,7 @@ impl SchedulerCore {
                 },
                 snapshot_out: out,
                 sample,
-                drafts: Vec::new(),
+                drafts: drafts.clone(),
                 emit_logits: false,
                 embed_spans: Vec::new(),
             });
@@ -1824,6 +1841,7 @@ impl SchedulerCore {
                 seq_id,
                 query_len: q,
                 out,
+                drafts: drafts.clone(),
             });
         }
         let limits = PlanLimits {
@@ -1860,6 +1878,80 @@ impl SchedulerCore {
         });
         self.in_flight = Some(InFlight { plan_id, entries });
         Ok(Some(plan))
+    }
+
+    /// Packet B1-LANE. Asks the policy's draft rule for the one sequence of
+    /// a step and grants the pages the drafts' rows fall on. Asks only for a
+    /// decode of one query token after a context with greedy sampling (the
+    /// shape whose verify is exact, U-1). The cap is the ABI maximum, what
+    /// the request may still generate after the step's own token, and what
+    /// the held and free pages hold, so drafts never evict or preempt.
+    fn ask_drafts(&mut self, seq_id: u64, q: u32) -> Result<Vec<u32>, Refusal> {
+        let pt = self.cfg.page_tokens;
+        let i = self
+            .running
+            .iter()
+            .position(|s| s.req.id == seq_id)
+            .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 11))?;
+        let seq = &self.running[i];
+        if q != 1
+            || seq.pending() != 1
+            || seq.computed == 0
+            || seq.req.sampling != RequestSampling::Greedy
+        {
+            return Ok(Vec::new());
+        }
+        let by_len = seq
+            .req
+            .max_new_tokens
+            .saturating_sub(seq.generated)
+            .saturating_sub(1);
+        let room = (seq.pages.len() + self.free_pages.len()) as u64 * u64::from(pt);
+        let by_pages = room.saturating_sub(u64::from(seq.computed) + 1);
+        let cap = (MAX_DRAFTS as u64).min(u64::from(by_len)).min(by_pages) as u32;
+        if cap == 0 {
+            return Ok(Vec::new());
+        }
+        let view = DraftView {
+            seq_id,
+            tokens: &seq.tokens,
+            salt: &seq.req.cache_salt,
+            page_tokens: pt,
+            steps: seq.steps,
+            cap,
+        };
+        let drafts = self.policy.draft(&view);
+        if drafts.len() as u64 > u64::from(cap) {
+            return Err(Refusal::new(
+                RefusalKind::DraftAnswer,
+                seq_id,
+                [drafts.len() as u64, u64::from(cap), 0],
+            ));
+        }
+        if let Some(&bad) = drafts
+            .iter()
+            .find(|&&t| t >= self.cfg.vocab_size || seq.req.stop_tokens.contains(&t))
+        {
+            return Err(Refusal::new(
+                RefusalKind::DraftAnswer,
+                seq_id,
+                [drafts.len() as u64, u64::from(cap), u64::from(bad)],
+            ));
+        }
+        let need = (seq.computed + 1 + drafts.len() as u32).div_ceil(pt) as usize;
+        let missing = need.saturating_sub(seq.pages.len());
+        if missing > 0 {
+            let mut granted = Vec::with_capacity(missing);
+            for _ in 0..missing {
+                granted.push(self.pop_page()?);
+            }
+            self.running[i].pages.extend_from_slice(&granted);
+            self.pending.push(Decision::Granted {
+                seq: seq_id,
+                pages: granted,
+            });
+        }
+        Ok(drafts)
     }
 
     // --------------------------------------------------------- completion
@@ -2109,7 +2201,8 @@ impl SchedulerCore {
                     ],
                 ));
             };
-            if tokens.len() != 1 || row.accepted_drafts != 0 {
+            let accepted = row.accepted_drafts as usize;
+            if tokens.len() != accepted + 1 {
                 return Err(Refusal::new(
                     RefusalKind::ResultTokens,
                     e.seq_id,
@@ -2120,11 +2213,28 @@ impl SchedulerCore {
                     ],
                 ));
             }
-            if tokens[0] >= self.cfg.vocab_size {
+            // Packet B1-LANE: the tokens a verify pass returns before its own
+            // are the drafts it accepted, in order.
+            if accepted > e.drafts.len() {
+                return Err(Refusal::new(
+                    RefusalKind::ResultDrafts,
+                    e.seq_id,
+                    [accepted as u64, e.drafts.len() as u64, 0],
+                ));
+            }
+            if let Some(j) = (0..accepted).find(|&j| tokens[j] != e.drafts[j]) {
+                return Err(Refusal::new(
+                    RefusalKind::ResultDrafts,
+                    e.seq_id,
+                    [accepted as u64, e.drafts.len() as u64, j as u64],
+                ));
+            }
+            let last = tokens[accepted];
+            if last >= self.cfg.vocab_size {
                 return Err(Refusal::new(
                     RefusalKind::ResultTokenOutOfVocab,
                     e.seq_id,
-                    [u64::from(tokens[0]), u64::from(self.cfg.vocab_size), 0],
+                    [u64::from(last), u64::from(self.cfg.vocab_size), 0],
                 ));
             }
         }
@@ -2170,19 +2280,27 @@ impl SchedulerCore {
                 abnormal = true;
                 continue;
             }
-            let token = result
+            let row_tokens = result
                 .tokens_of(row)
-                .and_then(|t| t.first().copied())
+                .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
+            let accepted = row.accepted_drafts as usize;
+            let token = *row_tokens
+                .get(accepted)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 10))?;
             {
                 let seq = &mut self.running[idx];
-                seq.computed += e.query_len;
-                seq.steps += 1;
                 if seq.generated == 0 {
                     self.stats.prefill_tokens += u64::from(e.query_len);
                 } else {
                     self.stats.decode_tokens += u64::from(e.query_len);
                 }
+                // Packet B1-LANE: accepted drafts are generated tokens whose
+                // K/V this step wrote; the step's own token stays pending.
+                seq.tokens.extend_from_slice(&row_tokens[..accepted]);
+                seq.generated += accepted as u32;
+                seq.computed += e.query_len + accepted as u32;
+                seq.steps += 1;
+                tokens_out += accepted as u32;
             }
             if let Some(out) = e.out {
                 if let Some(p) = self.running[idx].snap {
@@ -2686,6 +2804,8 @@ impl Session {
 
 #[cfg(test)]
 mod defect_tests;
+#[cfg(test)]
+mod draft_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]

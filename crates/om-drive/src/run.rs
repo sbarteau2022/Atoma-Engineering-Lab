@@ -497,6 +497,7 @@ pub fn run_with_env(
         RegSide::live(cfg.regulator),
         spec.executor.backend(),
         env,
+        spec.draft,
     )?;
     let mut completions = Vec::new();
     for req in requests {
@@ -759,6 +760,7 @@ fn verify_run_inner(
         RegSide::replaying(&reg_log),
         spec.executor.backend(),
         forward_env,
+        spec.draft,
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
     if pipe.inputs.receipts()[0].digest() != first.digest() {

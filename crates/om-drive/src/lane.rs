@@ -1,0 +1,1049 @@
+//! The first served draft lane (packet B1-LANE, ONE_MIND.md §8.4.15): lane S,
+//! the session suffix automaton (SPEC-D2), its proposals put to the
+//! regulator's binding rule, and the per-lane survival and cost tables built
+//! from logged events (SPEC-S2, part d).
+//!
+//! Provenance: written in this repository (2026-12-18, packet B1-LANE). The
+//! suffix automaton is the textbook online construction (Blumer et al.,
+//! "The smallest automaton recognizing the subwords of a text", 1985); the
+//! match rule is LIT-A-SPEC-08 of FRONTIER.md: the most recent earlier
+//! occurrence beats the earliest, a match shorter than three tokens is no
+//! match, and the lane abstains when it has none. The table cell is the
+//! owner's MetaAutomaton cell (`evidence/intake/owner-papers/meta_automaton.py.txt`
+//! lines 49-64) without temperature and top-k (AUDIT.txt P9: drafts are
+//! asked for greedy decodes only).
+//!
+//! # What the lane does
+//!
+//! Off unless the operator asks (`om-server serve --draft lookup`, carried
+//! as [`EngineSpec::draft`](crate::EngineSpec)). When on, the scheduler asks
+//! the draft rule for a step that holds one greedy decode sequence
+//! (`om_sched::policy::DraftView`). The lane keeps, per sequence, an
+//! automaton over every token the sequence holds (its prompt, what it
+//! generated, and the tool results that are part of its prompt). It finds
+//! the longest suffix of those tokens that occurred before, at least three
+//! tokens long, takes the most recent earlier occurrence, and proposes the
+//! tokens that followed it: a fixed operator count, or as many as the match
+//! is long, at most the core's cap (16 or fewer).
+//!
+//! The proposal is typed (`om_ir::proposal::Proposal`, kind `Lookup`) and
+//! bound to the attached model's identity digest, to the chain hash of the
+//! prefix the lane saw, to the regulator's policy digest and to the step.
+//! The regulator judges it against the state the core hands the rule (a
+//! chain hash recomputed from the core's tokens, not the lane's cache) and
+//! receipts the verdict. Only an admitted proposal is planned; the verify is
+//! the engine's exact greedy verify (U-1), so the tokens emitted are the
+//! tokens of the run without the lane.
+//!
+//! # Cost
+//!
+//! Appending one token to an automaton is amortized O(log V) for its
+//! transitions plus the length of its suffix-link chain, which is at most the
+//! sequence length (a sequence of one repeated token is the worst case). The
+//! prefix chain hash the regulator checks is recomputed from the core's
+//! tokens every drafted step: one SHA-256 pass over the sequence. Both are
+//! per sequence and per step on the CPU, outside the engine's step.
+
+use crate::policy::{refuse, RegulatedPolicy, Shared};
+use om_ir::harness::Digest32;
+use om_ir::proposal::{Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict};
+use om_ir::regulator::{EventBody, ObservationSource, ProposerKey, SeqId, MAX_DRAFTS};
+use om_ir::OmError;
+use om_regulator::proposal::{lane_key, proposal_digest};
+use om_regulator::RegulatorLog;
+use om_sched::log::InputLog;
+use om_sched::pages::{BlockHash, BlockManager};
+use om_sched::policy::{
+    Admission, AdmissionView, DraftView, EvictionView, Policy, PolicyId, PreemptView, SeqView,
+    Take, Victim,
+};
+use om_sched::record::InputEvent;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// The shortest suffix match the lane drafts from (LIT-A-SPEC-08).
+pub const MIN_MATCH: u32 = 3;
+
+/// The name lane S's proposer key is made from (`om_regulator::proposal::lane_key`).
+pub const LOOKUP_LANE: &str = "lookup";
+
+/// How many tokens the lane drafts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftLength {
+    /// The operator's count, 1 to 16, or fewer when the core's cap or the
+    /// continuation is shorter.
+    Fixed(u8),
+    /// As many as the match is long, capped as above.
+    MatchLength,
+}
+
+/// The draft lane an operator turned on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DraftLane {
+    pub length: DraftLength,
+}
+
+impl DraftLane {
+    /// Refuses a fixed length outside `1..=16`.
+    pub fn check(&self) -> Result<(), OmError> {
+        if let DraftLength::Fixed(n) = self.length {
+            if n == 0 || n > MAX_DRAFTS {
+                return Err(refuse(
+                    "drive.lane",
+                    "a fixed draft length is outside 1..=16",
+                    format!("draft_len={n}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The draft rule in words, hashed into the scheduler policy's digest.
+    pub fn rules(&self) -> String {
+        let length = match self.length {
+            DraftLength::Fixed(n) => format!("{n} tokens (fixed by the operator)"),
+            DraftLength::MatchLength => "as many tokens as the match is long".to_string(),
+        };
+        format!(
+            "lane S (lookup): a suffix automaton over every token of the one greedy decode sequence of a step; \
+             the longest suffix that occurred before, at least {MIN_MATCH} tokens, at its most recent earlier occurrence; \
+             drafts the tokens that followed it, {length}, at most the core's cap; \
+             the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
+             and only a proposal the regulator admits is planned"
+        )
+    }
+}
+
+// ------------------------------------------------------------ the automaton
+
+#[derive(Clone, Debug)]
+struct State {
+    len: u32,
+    link: Option<u32>,
+    next: BTreeMap<u32, u32>,
+    /// The end position of the most recent occurrence of this state's
+    /// strings.
+    latest: u32,
+    /// `latest` before the last append that moved it: the most recent
+    /// occurrence that ends before the current last token.
+    prev: Option<u32>,
+}
+
+/// A suffix automaton over one sequence's tokens, with the chain hash of
+/// their full pages.
+#[derive(Clone, Debug)]
+pub(crate) struct Automaton {
+    states: Vec<State>,
+    last: u32,
+    tokens: Vec<u32>,
+    page_tokens: u32,
+    salt: Vec<u8>,
+    /// Chain hashes of the full pages of `tokens`.
+    chain: Vec<BlockHash>,
+}
+
+impl Automaton {
+    fn new(page_tokens: u32, salt: &[u8]) -> Automaton {
+        Automaton {
+            states: vec![State {
+                len: 0,
+                link: None,
+                next: BTreeMap::new(),
+                latest: 0,
+                prev: None,
+            }],
+            last: 0,
+            tokens: Vec::new(),
+            page_tokens,
+            salt: salt.to_vec(),
+            chain: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, c: u32) {
+        let i = self.tokens.len() as u32;
+        self.tokens.push(c);
+        let pt = self.page_tokens as usize;
+        if self.tokens.len().is_multiple_of(pt) {
+            let block = &self.tokens[self.tokens.len() - pt..];
+            let h = BlockManager::chain_hash(self.chain.last(), block, &self.salt);
+            self.chain.push(h);
+        }
+        let cur = self.states.len() as u32;
+        self.states.push(State {
+            len: self.states[self.last as usize].len + 1,
+            link: None,
+            next: BTreeMap::new(),
+            latest: i,
+            prev: None,
+        });
+        let mut p = Some(self.last);
+        while let Some(pp) = p {
+            let st = &mut self.states[pp as usize];
+            if st.next.contains_key(&c) {
+                break;
+            }
+            st.next.insert(c, cur);
+            p = st.link;
+        }
+        let link = match p {
+            None => 0,
+            Some(pp) => {
+                let q = self.states[pp as usize].next[&c];
+                if self.states[pp as usize].len + 1 == self.states[q as usize].len {
+                    q
+                } else {
+                    let clone = self.states.len() as u32;
+                    let mut st = self.states[q as usize].clone();
+                    st.len = self.states[pp as usize].len + 1;
+                    self.states.push(st);
+                    let mut r = Some(pp);
+                    while let Some(rr) = r {
+                        let st = &mut self.states[rr as usize];
+                        if st.next.get(&c) != Some(&q) {
+                            break;
+                        }
+                        st.next.insert(c, clone);
+                        r = st.link;
+                    }
+                    self.states[q as usize].link = Some(clone);
+                    clone
+                }
+            }
+        };
+        self.states[cur as usize].link = Some(link);
+        self.last = cur;
+        // Every proper suffix state of the new token gained the end `i`.
+        let mut s = Some(link);
+        while let Some(x) = s {
+            if x == 0 {
+                break;
+            }
+            let st = &mut self.states[x as usize];
+            st.prev = Some(st.latest);
+            st.latest = i;
+            s = st.link;
+        }
+    }
+
+    /// The longest suffix that occurred before, as (length, end of its most
+    /// recent earlier occurrence), when it is at least [`MIN_MATCH`] long.
+    fn longest_match(&self) -> Option<(u32, u32)> {
+        let p = self.states[self.last as usize].link?;
+        let st = &self.states[p as usize];
+        if st.len < MIN_MATCH {
+            return None;
+        }
+        Some((st.len, st.prev?))
+    }
+
+    /// The chain hash of `tokens` as the lane has it.
+    fn prefix(&self) -> Digest32 {
+        let pt = self.page_tokens as usize;
+        let tail = &self.tokens[self.chain.len() * pt..];
+        if tail.is_empty() {
+            Digest32(self.chain.last().copied().unwrap_or([0u8; 32]))
+        } else {
+            Digest32(BlockManager::chain_hash(
+                self.chain.last(),
+                tail,
+                &self.salt,
+            ))
+        }
+    }
+}
+
+/// The chain hash of a prefix: the page chain hash (`BlockManager::chain_hash`,
+/// the id the prefix cache and the DAG use) over its full pages, then over
+/// the partial last page if there is one. Computed from the tokens given.
+pub fn prefix_digest(tokens: &[u32], page_tokens: u32, salt: &[u8]) -> Digest32 {
+    let mut parent: Option<BlockHash> = None;
+    for block in tokens.chunks(page_tokens.max(1) as usize) {
+        parent = Some(BlockManager::chain_hash(parent.as_ref(), block, salt));
+    }
+    Digest32(parent.unwrap_or([0u8; 32]))
+}
+
+// --------------------------------------------------------------- the tables
+
+/// The table cell: context bucket (prefix tokens / 4096) and draft length
+/// bucket (1, 2, 3, then 8, 16), as the owner's MetaAutomaton cell without
+/// temperature and top-k.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Cell {
+    pub context_bucket: u32,
+    pub length_bucket: u8,
+}
+
+/// Tokens per context bucket (owner's `meta_automaton.py`, line 52).
+const CONTEXT_BUCKET_TOKENS: u32 = 4096;
+
+impl Cell {
+    pub fn of(prefix_len: u32, drafted: u8) -> Cell {
+        Cell {
+            context_bucket: prefix_len / CONTEXT_BUCKET_TOKENS,
+            length_bucket: match drafted {
+                0..=3 => drafted,
+                4..=8 => 8,
+                _ => 16,
+            },
+        }
+    }
+}
+
+/// One cell of a lane's cost table: verify passes, tokens drafted and
+/// accepted in them, and the engine's measured encode time of those passes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CostRow {
+    pub passes: u64,
+    pub drafted: u64,
+    pub accepted: u64,
+    pub encode_ns: u64,
+}
+
+/// One cell of a lane's survival table: positions drafted and positions
+/// that survived the verify.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurvivalRow {
+    pub drafted: u64,
+    pub survived: u64,
+}
+
+/// The survival table (SPEC-S2) and the cost table (part d), per lane key.
+/// Integer counts only, built from events the logs hold, so a replay of the
+/// logs rebuilds them ([`LaneTables::rebuild`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaneTables {
+    /// By (lane, cell, draft position 1..=16).
+    pub survival: BTreeMap<([u8; 32], Cell, u8), SurvivalRow>,
+    /// By (lane, cell).
+    pub cost: BTreeMap<([u8; 32], Cell), CostRow>,
+}
+
+impl LaneTables {
+    /// One verify pass of `drafted` drafts of which `accepted` survived.
+    pub fn record(
+        &mut self,
+        lane: ProposerKey,
+        prefix_len: u32,
+        drafted: u8,
+        accepted: u8,
+        encode_ns: u64,
+    ) {
+        let cell = Cell::of(prefix_len, drafted);
+        for pos in 1..=drafted {
+            let row = self.survival.entry((lane.0, cell, pos)).or_default();
+            row.drafted += 1;
+            if pos <= accepted {
+                row.survived += 1;
+            }
+        }
+        let row = self.cost.entry((lane.0, cell)).or_default();
+        row.passes += 1;
+        row.drafted += u64::from(drafted);
+        row.accepted += u64::from(accepted);
+        row.encode_ns = row.encode_ns.saturating_add(encode_ns);
+    }
+
+    /// Rebuilds the tables from a run's regulator log and scheduler input
+    /// log. An admitted proposal is a verify pass when the next event of its
+    /// (sequence, lane) is an observation of the engine's counts; its time
+    /// is the encode time of the step result with that engine receipt. A
+    /// failed pass (a Skip) is not in the tables. Refuses, by name, an
+    /// admitted proposal with no pass, a pass whose drafted count is not the
+    /// proposal's, and a pass with no step result.
+    pub fn rebuild(reg: &RegulatorLog, inputs: &InputLog) -> Result<LaneTables, OmError> {
+        let results: Vec<([u8; 32], u64)> = inputs
+            .receipts()
+            .iter()
+            .filter_map(|r| match &r.body().event {
+                InputEvent::StepResult(s) => Some((s.receipt_sha256, s.encode_ns)),
+                _ => None,
+            })
+            .collect();
+        let mut cursor = 0usize;
+        let mut pending: BTreeMap<(u64, [u8; 32]), (u32, u8)> = BTreeMap::new();
+        let mut tables = LaneTables::default();
+        for (n, r) in reg.receipts().iter().enumerate() {
+            match &r.body().event {
+                EventBody::Propose(b) if b.verdict == ProposalVerdict::Admitted => {
+                    let f = b.header.fields();
+                    if pending
+                        .insert((b.seq.0, b.key.0), (f.prefix_len, b.header.len()))
+                        .is_some()
+                    {
+                        return Err(refuse(
+                            "drive.lane.rebuild",
+                            "a proposal was admitted before the one before it was verified",
+                            format!("receipt={n}, seq={}", b.seq.0),
+                        ));
+                    }
+                }
+                EventBody::Observe(b) => {
+                    let Some((prefix_len, drafted)) = pending.remove(&(b.seq.0, b.key.0)) else {
+                        continue;
+                    };
+                    let ObservationSource::EngineTelemetry(t) = b.source else {
+                        return Err(refuse(
+                            "drive.lane.rebuild",
+                            "a verify pass is observed from another source than the engine",
+                            format!("receipt={n}, seq={}", b.seq.0),
+                        ));
+                    };
+                    if t.drafted() != drafted {
+                        return Err(refuse(
+                            "drive.lane.rebuild",
+                            "a verify pass drafted another count than its proposal",
+                            format!(
+                                "receipt={n}, seq={}, proposed={drafted}, drafted={}",
+                                b.seq.0,
+                                t.drafted()
+                            ),
+                        ));
+                    }
+                    let Some(at) = results[cursor..]
+                        .iter()
+                        .position(|(rc, _)| *rc == t.engine_receipt().0)
+                    else {
+                        return Err(refuse(
+                            "drive.lane.rebuild",
+                            "a verify pass has no step result with its engine receipt",
+                            format!("receipt={n}, engine_receipt={}", t.engine_receipt()),
+                        ));
+                    };
+                    cursor += at;
+                    let encode_ns = results[cursor].1;
+                    cursor += 1;
+                    tables.record(b.key, prefix_len, t.drafted(), t.accepted(), encode_ns);
+                }
+                EventBody::Skip(b) => {
+                    pending.remove(&(b.seq.0, b.key.0));
+                }
+                EventBody::Release(b) => {
+                    if let Some(((seq, _), _)) = pending
+                        .range((b.seq.0, [0u8; 32])..=(b.seq.0, [0xff; 32]))
+                        .next()
+                    {
+                        return Err(refuse(
+                            "drive.lane.rebuild",
+                            "a sequence was released with an admitted proposal never verified",
+                            format!("receipt={n}, seq={seq}"),
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(((seq, _), _)) = pending.iter().next() {
+            return Err(refuse(
+                "drive.lane.rebuild",
+                "the log ends with an admitted proposal never verified",
+                format!("seq={seq}"),
+            ));
+        }
+        Ok(tables)
+    }
+}
+
+// ------------------------------------------------------------ the live lane
+
+/// The drafts the regulator admitted for the step being planned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Planned {
+    pub seq: u64,
+    pub tokens: Vec<u32>,
+    pub prefix_len: u32,
+}
+
+/// The lane's live state, kept in the pipeline's shared state.
+pub(crate) struct LaneState {
+    pub key: ProposerKey,
+    pub config: DraftLane,
+    /// The attached model's identity digest.
+    pub model: Digest32,
+    /// The regulator policy's digest the lane makes its proposals under.
+    pub policy: Digest32,
+    automata: BTreeMap<u64, Automaton>,
+    pub planned: Option<Planned>,
+    pub tables: LaneTables,
+}
+
+impl LaneState {
+    pub fn new(config: DraftLane, model: Digest32, policy: Digest32) -> LaneState {
+        LaneState {
+            key: lane_key(LOOKUP_LANE),
+            config,
+            model,
+            policy,
+            automata: BTreeMap::new(),
+            planned: None,
+            tables: LaneTables::default(),
+        }
+    }
+
+    /// Drops what the lane holds for a sequence that ended or gave up its
+    /// pages.
+    pub fn forget(&mut self, seq: u64) {
+        self.automata.remove(&seq);
+    }
+
+    /// The lane's proposal for the sequence `view` shows, or `None` when the
+    /// lane abstains.
+    fn propose(&mut self, view: &DraftView<'_>) -> Result<Option<Proposal>, OmError> {
+        let a = self
+            .automata
+            .entry(view.seq_id)
+            .or_insert_with(|| Automaton::new(view.page_tokens, view.salt));
+        let extends = a.page_tokens == view.page_tokens
+            && a.salt == view.salt
+            && view.tokens.starts_with(&a.tokens);
+        if !extends {
+            *a = Automaton::new(view.page_tokens, view.salt);
+        }
+        for &t in &view.tokens[a.tokens.len()..] {
+            a.push(t);
+        }
+        let Some((len, end)) = a.longest_match() else {
+            return Ok(None);
+        };
+        let want = match self.config.length {
+            DraftLength::Fixed(n) => u32::from(n),
+            DraftLength::MatchLength => len,
+        }
+        .min(view.cap)
+        .min(u32::from(MAX_DRAFTS));
+        let start = end as usize + 1;
+        let take = (want as usize).min(a.tokens.len() - start);
+        if take == 0 {
+            return Ok(None);
+        }
+        let fields = ProposalFields {
+            kind: ProposalKind::Lookup,
+            model: self.model,
+            prefix: a.prefix(),
+            prefix_len: a.tokens.len() as u32,
+            policy: self.policy,
+            made_at_step: u64::from(view.steps),
+            expires_after_steps: 0,
+        };
+        Proposal::new(fields, a.tokens[start..start + take].to_vec()).map(Some)
+    }
+}
+
+/// The regulated policy with lane S as its draft rule. Every other decision
+/// point is the regulated policy's.
+pub(crate) struct DraftingPolicy {
+    inner: RegulatedPolicy,
+    shared: Rc<RefCell<Shared>>,
+    rules: String,
+}
+
+impl DraftingPolicy {
+    pub fn new(inner: RegulatedPolicy, shared: Rc<RefCell<Shared>>, lane: DraftLane) -> Self {
+        DraftingPolicy {
+            inner,
+            shared,
+            rules: lane.rules(),
+        }
+    }
+
+    fn ask(&self, view: &DraftView<'_>) -> Result<Vec<u32>, OmError> {
+        let mut sh = self.shared.borrow_mut();
+        let Shared { reg, lane, .. } = &mut *sh;
+        let lane = lane.as_mut().ok_or_else(|| {
+            refuse(
+                "drive.lane",
+                "the draft rule was asked with no lane attached",
+                format!("seq={}", view.seq_id),
+            )
+        })?;
+        let seq = SeqId(view.seq_id);
+        // A sequence admitted in this same input is not in the regulator
+        // yet (the driver admits it after the input); the lane abstains.
+        if !reg.is_live(seq, lane.key) {
+            return Ok(Vec::new());
+        }
+        let Some(proposal) = lane.propose(view)? else {
+            return Ok(Vec::new());
+        };
+        let header = proposal.header(proposal_digest(&proposal));
+        let at = ProposalBinding {
+            model: lane.model,
+            prefix: prefix_digest(view.tokens, view.page_tokens, view.salt),
+            prefix_len: view.tokens.len() as u32,
+            step: u64::from(view.steps),
+        };
+        let key = lane.key;
+        let mut verdict = None;
+        reg.event(|r| {
+            let p = r.propose(seq, key, header, at)?;
+            verdict = Some(p.verdict);
+            Ok(p.receipt)
+        })?;
+        if verdict != Some(ProposalVerdict::Admitted) {
+            return Ok(Vec::new());
+        }
+        let tokens = proposal.tokens().to_vec();
+        lane.planned = Some(Planned {
+            seq: view.seq_id,
+            tokens: tokens.clone(),
+            prefix_len: at.prefix_len,
+        });
+        Ok(tokens)
+    }
+}
+
+impl Policy for DraftingPolicy {
+    fn id(&self) -> PolicyId {
+        self.inner.id()
+    }
+    fn rules(&self) -> &'static str {
+        self.inner.rules()
+    }
+    fn admission(&self, view: &AdmissionView) -> Admission {
+        self.inner.admission(view)
+    }
+    fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
+        self.inner.evict(view)
+    }
+    fn take(&self, view: &SeqView) -> Take {
+        self.inner.take(view)
+    }
+    fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
+        self.inner.preempt(view)
+    }
+    fn draft_rules(&self) -> Option<String> {
+        Some(self.rules.clone())
+    }
+    fn draft(&self, view: &DraftView<'_>) -> Vec<u32> {
+        let asked = self.ask(view);
+        self.inner.settle(Vec::new(), asked)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auto(tokens: &[u32]) -> Automaton {
+        let mut a = Automaton::new(4, b"s");
+        for &t in tokens {
+            a.push(t);
+        }
+        a
+    }
+
+    /// The longest suffix with an earlier occurrence and that occurrence's
+    /// most recent end, by brute force.
+    fn brute(tokens: &[u32]) -> Option<(u32, u32)> {
+        let n = tokens.len();
+        for len in (1..n).rev() {
+            let suffix = &tokens[n - len..];
+            let ends: Vec<usize> = (len - 1..n - 1)
+                .filter(|&e| &tokens[e + 1 - len..=e] == suffix)
+                .collect();
+            if let Some(&e) = ends.last() {
+                return (len as u32 >= MIN_MATCH).then_some((len as u32, e as u32));
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_match_is_the_longest_and_most_recent_on_every_prefix() {
+        // A deterministic sweep over small alphabets, where repeats are
+        // frequent, against the brute force.
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for alphabet in [1u64, 2, 3, 5] {
+            for _ in 0..40 {
+                let mut tokens = Vec::new();
+                let mut a = Automaton::new(4, b"s");
+                for _ in 0..60 {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    let t = (x % alphabet) as u32;
+                    tokens.push(t);
+                    a.push(t);
+                    assert_eq!(a.longest_match(), brute(&tokens), "tokens={tokens:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn most_recent_beats_earliest_and_short_matches_abstain() {
+        // "1 2 3 9 ... 1 2 3 7 ... 1 2 3": the continuation is 7, not 9.
+        let a = auto(&[1, 2, 3, 9, 5, 1, 2, 3, 7, 6, 1, 2, 3]);
+        assert_eq!(a.longest_match(), Some((3, 7)));
+        assert_eq!(a.tokens[8], 7);
+        // Two tokens repeat: no match.
+        assert_eq!(auto(&[1, 2, 5, 1, 2]).longest_match(), None);
+    }
+
+    #[test]
+    fn the_lane_prefix_is_the_chain_hash_recomputed_from_the_tokens() {
+        for n in 1..14 {
+            let tokens: Vec<u32> = (0..n).map(|i| i * 7 % 5).collect();
+            let a = auto(&tokens);
+            assert_eq!(a.prefix(), prefix_digest(&tokens, 4, b"s"), "n={n}");
+            assert_ne!(a.prefix(), prefix_digest(&tokens, 4, b"t"), "n={n}: salt");
+        }
+        assert_ne!(
+            prefix_digest(&[1, 2], 4, b""),
+            prefix_digest(&[1, 2, 0], 4, b"")
+        );
+    }
+
+    #[test]
+    fn the_cells_bucket_as_the_owner_cell_does() {
+        assert_eq!(
+            Cell::of(0, 1),
+            Cell {
+                context_bucket: 0,
+                length_bucket: 1
+            }
+        );
+        assert_eq!(Cell::of(4095, 3).length_bucket, 3);
+        assert_eq!(
+            Cell::of(4096, 4),
+            Cell {
+                context_bucket: 1,
+                length_bucket: 8
+            }
+        );
+        assert_eq!(Cell::of(9000, 9).length_bucket, 16);
+        let mut t = LaneTables::default();
+        let k = lane_key(LOOKUP_LANE);
+        t.record(k, 10, 4, 2, 100);
+        t.record(k, 10, 4, 4, 50);
+        let c = Cell::of(10, 4);
+        assert_eq!(
+            t.survival[&(k.0, c, 1)],
+            SurvivalRow {
+                drafted: 2,
+                survived: 2
+            }
+        );
+        assert_eq!(
+            t.survival[&(k.0, c, 3)],
+            SurvivalRow {
+                drafted: 2,
+                survived: 1
+            }
+        );
+        assert_eq!(
+            t.cost[&(k.0, c)],
+            CostRow {
+                passes: 2,
+                drafted: 8,
+                accepted: 6,
+                encode_ns: 150
+            }
+        );
+    }
+
+    #[test]
+    fn a_fixed_length_outside_the_abi_range_is_refused_by_name() {
+        for n in [0u8, 17] {
+            let e = DraftLane {
+                length: DraftLength::Fixed(n),
+            }
+            .check()
+            .unwrap_err()
+            .to_string();
+            assert!(e.starts_with("drive.lane:"), "{e}");
+            assert!(e.contains(&format!("draft_len={n}")), "{e}");
+        }
+    }
+
+    // ------------------------------------------- rebuild: planted faults
+
+    use crate::config::{regulator_policy, unit_weights};
+    use om_ir::regulator::{Mode, VerifierReceipt, VerifierVerdict};
+    use om_regulator::{policy_digest, Regulator};
+
+    const SEQ: SeqId = SeqId(3);
+
+    fn digest(n: u8) -> Digest32 {
+        Digest32([n; 32])
+    }
+
+    /// A regulator and its log with sequence [`SEQ`] admitted on the lane.
+    fn admitted() -> (Regulator, RegulatorLog, ProposerKey) {
+        let policy = regulator_policy(Mode::Shadow, 4, unit_weights().unwrap()).unwrap();
+        let mut reg = Regulator::new(policy);
+        let mut log = RegulatorLog::new(policy);
+        let lane = lane_key(LOOKUP_LANE);
+        log.append(reg.admit(SEQ, &[lane]).unwrap()).unwrap();
+        (reg, log, lane)
+    }
+
+    /// Proposes `len` drafts, bound to what the regulator holds: admitted.
+    fn propose(reg: &mut Regulator, log: &mut RegulatorLog, lane: ProposerKey, len: u32) {
+        let fields = ProposalFields {
+            kind: ProposalKind::Lookup,
+            model: digest(1),
+            prefix: digest(2),
+            prefix_len: 8,
+            policy: policy_digest(reg.policy()),
+            made_at_step: 5,
+            expires_after_steps: 0,
+        };
+        let p = Proposal::new(fields, (0..len).collect()).unwrap();
+        let at = ProposalBinding {
+            model: digest(1),
+            prefix: digest(2),
+            prefix_len: 8,
+            step: 5,
+        };
+        let done = reg
+            .propose(SEQ, lane, p.header(proposal_digest(&p)), at)
+            .unwrap();
+        assert_eq!(done.verdict, ProposalVerdict::Admitted);
+        log.append(done.receipt).unwrap();
+    }
+
+    fn refusal(log: &RegulatorLog) -> String {
+        LaneTables::rebuild(log, &InputLog::new())
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn a_rebuild_refuses_every_log_the_live_lane_cannot_write_by_name() {
+        // A second admitted proposal before the first was verified.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        propose(&mut reg, &mut log, lane, 2);
+        let e = refusal(&log);
+        assert!(
+            e.starts_with("drive.lane.rebuild:")
+                && e.contains("admitted before the one before it was verified")
+                && e.contains("receipt=2"),
+            "{e}"
+        );
+        // A verify observed from a verifier, not the engine.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        let v = VerifierReceipt::new(digest(9), VerifierVerdict::Pass).unwrap();
+        log.append(
+            reg.observe(SEQ, lane, ObservationSource::VerifierReceipt(v))
+                .unwrap(),
+        )
+        .unwrap();
+        let e = refusal(&log);
+        assert!(
+            e.contains("observed from another source than the engine") && e.contains("seq=3"),
+            "{e}"
+        );
+        // A verify of another count than the proposal's.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        log.append(reg.observe_engine(SEQ, lane, 3, 1, digest(9)).unwrap())
+            .unwrap();
+        let e = refusal(&log);
+        assert!(
+            e.contains("drafted another count than its proposal")
+                && e.contains("proposed=2, drafted=3"),
+            "{e}"
+        );
+        // A verify whose engine receipt no step result of the input log has.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        log.append(reg.observe_engine(SEQ, lane, 2, 1, digest(9)).unwrap())
+            .unwrap();
+        let e = refusal(&log);
+        assert!(
+            e.contains("has no step result with its engine receipt")
+                && e.contains(&format!("engine_receipt={}", digest(9))),
+            "{e}"
+        );
+        // A release, and the log's end, with a proposal never verified.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        let mut released = log.clone();
+        released.append(reg.release(SEQ).unwrap()).unwrap();
+        let e = refusal(&released);
+        assert!(
+            e.contains("released with an admitted proposal never verified") && e.contains("seq=3"),
+            "{e}"
+        );
+        let e = refusal(&log);
+        assert!(
+            e.contains("the log ends with an admitted proposal never verified")
+                && e.contains("seq=3"),
+            "{e}"
+        );
+        // A skipped pass is not pending: the log rebuilds to empty tables.
+        let (mut reg, mut log, lane) = admitted();
+        propose(&mut reg, &mut log, lane, 2);
+        log.append(
+            reg.skip(SEQ, lane, om_ir::regulator::SkipReason::EngineError)
+                .unwrap(),
+        )
+        .unwrap();
+        log.append(reg.release(SEQ).unwrap()).unwrap();
+        assert_eq!(
+            LaneTables::rebuild(&log, &InputLog::new()).unwrap(),
+            LaneTables::default()
+        );
+    }
+}
+
+// The integration tests' fixtures, as `writer.rs` loads them for its own
+// unit tests (whose copy is private to that module).
+#[cfg(test)]
+#[allow(clippy::duplicate_mod)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+/// Planted faults at the recorder's two draft refusals (packet B1-LANE). The
+/// reference engine answers a verify correctly, so each fault is planted in
+/// its real report before the recorder reads it.
+#[cfg(test)]
+mod record_faults {
+    use super::common::{prompt, request, Fixture};
+    use crate::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
+    use crate::record::Recorder;
+    use om_engine_sys::engine::{Engine, PageId, PoolConfig, StepReport};
+    use om_ir::model::Dtype;
+    use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
+    use om_sched::determinism::Mode as DetMode;
+
+    const PT: u32 = 4;
+    const PAGES: u32 = 8;
+    const VOCAB: u32 = 260;
+
+    fn step(
+        seq_id: u64,
+        tokens: Vec<u32>,
+        context: u32,
+        pages: &[PageId],
+        drafts: Vec<u32>,
+    ) -> SeqStep {
+        let rows = context + tokens.len() as u32 + drafts.len() as u32;
+        SeqStep {
+            seq_id,
+            tokens,
+            context_len: context,
+            pages: pages[..rows.div_ceil(PT) as usize]
+                .iter()
+                .map(|p| PageRef {
+                    index: p.index,
+                    generation: p.generation,
+                })
+                .collect(),
+            snapshot_in: None,
+            snapshot_out: None,
+            sample: Sampling::Greedy,
+            drafts,
+            emit_logits: false,
+            embed_spans: Vec::new(),
+        }
+    }
+
+    fn plan(plan_id: u64, seqs: Vec<SeqStep>) -> StepPlan {
+        let limits = PlanLimits {
+            page_tokens: PT,
+            page_count: PAGES,
+            snapshot_count: 0,
+            vocab_size: VOCAB,
+            has_recurrent: false,
+        };
+        StepPlan::build(plan_id, DetMode::Deterministic, seqs, &limits).unwrap()
+    }
+
+    #[test]
+    fn the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts() {
+        let f = Fixture::new(false);
+        let mut engine = Engine::reference(
+            &f.spec.model,
+            Dtype::F32,
+            f.identity.record().parts().weights.0,
+            PoolConfig {
+                page_tokens: PT,
+                page_count: PAGES,
+                snapshot_count: 0,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        let pages = engine.alloc_pages(PAGES).unwrap();
+        let mut rec = Recorder::new(f.identity.clone(), PT, 1).unwrap();
+        let p = prompt(4, 6);
+        rec.submitted(&request(1, p.clone(), 8));
+        rec.admitted(1, 0).unwrap();
+
+        // The prompt, recorded as before: one token.
+        let prefill = plan(1, vec![step(1, p.clone(), 0, &pages, Vec::new())]);
+        let pre = rec.before(&mut engine, &prefill).unwrap();
+        let report = engine
+            .run_drafted(&engine_plan(&prefill).unwrap(), &[])
+            .unwrap();
+        let produced = rec.record(&mut engine, &prefill, &report, pre).unwrap();
+        assert_eq!(produced.len(), 1);
+        let y0 = produced[0].1;
+
+        // One decode step with two drafts.
+        let drafts = vec![(y0 + 1) % VOCAB, (y0 + 2) % VOCAB];
+        let verify = plan(2, vec![step(1, vec![y0], 6, &pages, drafts.clone())]);
+        let (eplan, d) = engine_plan_with_drafts(
+            &verify,
+            Some(AdmittedDrafts {
+                seq_id: 1,
+                tokens: &drafts,
+            }),
+        )
+        .unwrap();
+        let report = engine.run_drafted(&eplan, &d).unwrap();
+        let real = report.seqs[0].clone();
+        assert_eq!(real.tokens.len(), real.accepted_drafts as usize + 1);
+
+        let planted = |edit: &dyn Fn(&mut StepReport)| {
+            let mut r = report.clone();
+            edit(&mut r);
+            r
+        };
+        // Tokens and accepted drafts that do not agree.
+        let r = planted(&|r| r.seqs[0].accepted_drafts += 1);
+        let pre = rec.before(&mut engine, &verify).unwrap();
+        let e = rec
+            .record(&mut engine, &verify, &r, pre)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.starts_with("drive.record:")
+                && e.contains("the engine returned other than one token for a sequence")
+                && e.contains(&format!(
+                    "tokens={}, accepted_drafts={}",
+                    real.tokens.len(),
+                    real.accepted_drafts + 1
+                )),
+            "{e}"
+        );
+        // An accepted token that is not the plan's draft.
+        let r = planted(&|r| {
+            r.seqs[0].accepted_drafts = 1;
+            r.seqs[0].tokens = vec![drafts[0] + 1, drafts[1]];
+        });
+        let pre = rec.before(&mut engine, &verify).unwrap();
+        let e = rec
+            .record(&mut engine, &verify, &r, pre)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("the engine's accepted drafts are not the plan's drafts")
+                && e.contains("accepted_drafts=1, drafts=2"),
+            "{e}"
+        );
+        // The real answer records: the query's token and each accepted draft.
+        let pre = rec.before(&mut engine, &verify).unwrap();
+        let produced = rec.record(&mut engine, &verify, &report, pre).unwrap();
+        assert_eq!(
+            produced.iter().map(|p| p.1).collect::<Vec<_>>(),
+            real.tokens
+        );
+    }
+}
