@@ -380,3 +380,20 @@ tests. The S3 notes are closed or accepted. The re-pin of case-01 is the direct 
 consequence of the F1 fix and is recorded where M-1 will look.
 
 CERTIFIABLE at 8ac7c41e70a0e763334c8bbb207f2add72523d2b1c4cdacbe09d826d673084a0
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 128 head 8ac7c41 into main b76edce with --no-ff (merge cc1046c). The only conflict
+was the generated ONE_MIND index; it was regenerated with scripts/docs/gen_index.py, not edited
+by hand. Gates on the merge, toolchain 1.100.1, own CARGO_TARGET_DIR:
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2047 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+Owed (non-blocking, from R2-1): a tie test at 3 bits with values 3 and 2 in the mind read.
+The change is library code on the mind read path; it does not touch the engine shell, an
+executor or attach, so no M1 suite is owed for this certificate.
+
+CERTIFIED: PR 128 at 8ac7c41e70a0e763334c8bbb207f2add72523d2b1c4cdacbe09d826d673084a0
