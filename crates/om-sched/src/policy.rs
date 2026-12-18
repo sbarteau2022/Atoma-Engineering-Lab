@@ -194,6 +194,9 @@ pub struct DraftView<'a> {
     pub tokens: &'a [u32],
     /// The request's cache salt (what else changes the K/V of a prefix).
     pub salt: &'a [u8],
+    /// The request's stop tokens. A draft holding one is refused
+    /// (`DraftAnswer`), so a draft rule cuts its draft before the first.
+    pub stop_tokens: &'a [u32],
     pub page_tokens: u32,
     /// Steps the sequence has completed.
     pub steps: u32,

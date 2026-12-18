@@ -1916,6 +1916,7 @@ impl SchedulerCore {
             seq_id,
             tokens: &seq.tokens,
             salt: &seq.req.cache_salt,
+            stop_tokens: &seq.req.stop_tokens,
             page_tokens: pt,
             steps: seq.steps,
             cap,

@@ -393,7 +393,10 @@ pub struct SeqReport {
     /// `rt_seq_result::status`: `RT_OK` (0) or the `RT_*` code that refused
     /// this sequence.
     pub status: i32,
-    /// The token the sequence produced; empty when `status` is not `RT_OK`.
+    /// The tokens the sequence produced: one per kept row, so
+    /// `accepted_drafts + 1` of them ([`Engine::run_drafted`]: each accepted
+    /// draft, then the token after the last); empty when `status` is not
+    /// `RT_OK`.
     pub tokens: Vec<u32>,
     /// `rt_seq_result::accepted_drafts`. 0 unless the step came from
     /// [`Engine::run_drafted`].
@@ -1040,7 +1043,7 @@ pub struct Engine {
     vocab: u32,
     caps: Caps,
     /// One stamp per page slot, changed every time this binding lets the
-    /// engine write the slot: an allocation, [`Engine::write_page`], or a
+    /// engine write the slot: an allocation, a free, [`Engine::write_page`], or a
     /// submitted step whose positions fall on it. Every write of page bytes
     /// goes through one of those calls (an overlapped step writes no page
     /// until a plan uses it, `rt_engine_set_overlap`), so a reader that saw a
