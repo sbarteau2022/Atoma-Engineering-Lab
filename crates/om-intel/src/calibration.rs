@@ -304,7 +304,7 @@ impl CalibrationStore {
         }
         let mut store = CalibrationStore::new(fingerprint, engine_version, registry);
         let mut last: Option<Key> = None;
-        for (i, r) in body.chunks_exact(RECORD).enumerate() {
+        for (i, r) in body.as_chunks::<RECORD>().0.iter().enumerate() {
             let ids = (u16_at(r, 0), u16_at(r, 2), u16_at(r, 4));
             let unknown = |what: &str, id: u16| refuse(what, format!("record={i}, id={id}"));
             let operation = Operation::from_id(OperationId(ids.0))
