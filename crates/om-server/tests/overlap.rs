@@ -148,6 +148,7 @@ fn run(
         sched: sched.clone(),
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         ms_per_tick: 1,
+        pipeline_depth: 1,
     };
     let mut d = Driver::open(cfg, &spec, identity.clone()).unwrap();
     let mut first = request(FIRST, passage(0, 70));
@@ -303,6 +304,7 @@ fn the_overlap_and_the_content_check_refuse_each_other_and_a_late_change() {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched,
         ms_per_tick: 1,
+        pipeline_depth: 1,
     };
     let mut d = Driver::open(cfg, spec, attached.identity.clone()).unwrap();
     let e = d.engine_mut();

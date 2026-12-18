@@ -181,6 +181,14 @@ pub struct SchedStats {
     pub rejected: u64,
     /// Requests that finished as cancelled or past their deadline.
     pub cancelled: u64,
+    /// Packet ASYNC-1. Steps planned ahead, while the step before them was
+    /// in flight.
+    pub ahead_steps: u64,
+    /// Packet ASYNC-1. Sequences whose end (a stop token, an engine or step
+    /// failure, a cancel) was learnt while they were already in the step
+    /// planned ahead: they finish when that step completes, and its token for
+    /// them is dropped.
+    pub late_finishes: u64,
 }
 
 /// Persistence work the core asks its driver to do (sans-IO). Emitted only

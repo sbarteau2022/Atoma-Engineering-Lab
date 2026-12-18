@@ -33,11 +33,12 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--draft lookup [--draft-len N]]]
+                  [--draft lookup [--draft-len N]] [--pipeline-depth 1|2]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
-                  [--prefix off|dag [--checkpoint-stride PAGES]]]
+                  [--prefix off|dag [--checkpoint-stride PAGES]]
+                  [--pipeline-depth 1|2]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
                  [--engine reference|mlx] [--draft lookup [--draft-len N]]
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
@@ -78,6 +79,14 @@ const USAGE: &str =
                   runs alone has its next step enqueued before the token of
                   this one is read. A step past a reply's end is discarded.
                   The replies are the same either way.
+  --pipeline-depth
+                  with --engine: steps in flight, 1 or 2 (packet ASYNC-1). At
+                  2 the scheduler plans step N+1 while the engine runs step N,
+                  wherever N's result cannot change that plan, and a finish
+                  learnt at N is seen one step late; the tokens and receipts
+                  are those of depth 1. The reference engine's default is 2.
+                  --engine mlx defaults to 1 and takes 2 only with
+                  --overlap off (not yet checked on the M1: packet ASYNC-M1).
   --prefix        with --engine: prefix reuse. off; pages (the page index,
                   found by token-chain hash; the reference engine's default);
                   dag (the typed DAG: found by span path, only state the
@@ -402,6 +411,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                     v => return Err(format!("--overlap {v}: need on or off")),
                 };
                 engine_flags.push(("--overlap", Some(EngineName::Mlx)));
+            }
+            "--pipeline-depth" => {
+                let v = args.next().ok_or("--pipeline-depth needs 1 or 2")?;
+                let n = match v.as_str() {
+                    "1" => 1,
+                    "2" => 2,
+                    _ => return Err(format!("--pipeline-depth {v}: need 1 or 2")),
+                };
+                config.pipeline_depth = n;
+                mlx_config.pipeline_depth = n;
+                engine_flags.push(("--pipeline-depth", None));
             }
             "--prefix" => {
                 let v = args.next().ok_or("--prefix needs off, pages or dag")?;
@@ -1338,6 +1358,55 @@ mod tests {
     }
 
     #[test]
+    fn the_pipeline_depth_is_one_or_two_and_belongs_to_an_engine() {
+        // Packet ASYNC-1: the reference engine runs two steps in flight unless
+        // told one; the MLX engine one unless told two.
+        assert_eq!(ReferenceConfig::default().pipeline_depth, 2);
+        assert_eq!(MlxConfig::default().pipeline_depth, 1);
+        for (engine, n) in [("reference", "1"), ("mlx", "2")] {
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = parse(&[
+                "--engine",
+                engine,
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--pipeline-depth",
+                n,
+            ])
+            else {
+                panic!("--engine {engine} is selected");
+            };
+            let depth = match args.config {
+                EngineConfig::Reference(c) => c.pipeline_depth,
+                EngineConfig::Mlx(c) => c.pipeline_depth,
+            };
+            assert_eq!(depth.to_string(), n);
+        }
+        for bad in ["0", "3", "two"] {
+            assert_eq!(
+                parse(&[
+                    "--engine",
+                    "reference",
+                    "--model",
+                    "/m",
+                    "--run-dir",
+                    "/r",
+                    "--pipeline-depth",
+                    bad
+                ]),
+                Err(format!("--pipeline-depth {bad}: need 1 or 2"))
+            );
+        }
+        assert_eq!(
+            parse(&["--pipeline-depth", "2"]),
+            Err("--pipeline-depth belongs to --engine; without it no engine is linked (hole H-ENGINE-01)".into())
+        );
+    }
+
+    #[test]
     fn the_reference_engine_is_opt_in_and_its_flags_come_with_it() {
         let default: SocketAddr = "127.0.0.1:4800".parse().unwrap();
         // No flag, no engine.
@@ -1399,6 +1468,7 @@ mod tests {
                 checkpoint_stride: None,
                 prefix: PrefixChoice::Pages,
                 draft: None,
+                pipeline_depth: 2,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.

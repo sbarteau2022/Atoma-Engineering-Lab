@@ -422,6 +422,59 @@ pub struct StepReport {
     pub encode_ns: u64,
     pub gpu_ns: u64,
     pub timeline: Timeline,
+    /// With step capture on ([`Engine::set_capture`]), the bytes the step
+    /// left in every page and snapshot it may have written, taken by the
+    /// engine at the end of the step (packet ASYNC-1); `None` with capture off.
+    pub capture: Option<StepCapture>,
+}
+
+/// What one step left in the pages and snapshots it may have written: for
+/// each sequence the pages holding positions `[context_len, context_len +
+/// rows + drafts)` and its `snapshot_out`, whatever the step's status, as the
+/// engine copied them before the next step could run (packet ASYNC-1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepCapture {
+    pub pages: Vec<(PageId, Vec<u8>)>,
+    pub snapshots: Vec<(SnapshotId, Vec<u8>)>,
+}
+
+impl StepCapture {
+    /// The captured bytes of `page`, when the step wrote it.
+    pub fn page(&self, page: PageId) -> Option<&[u8]> {
+        self.pages
+            .iter()
+            .find(|(p, _)| *p == page)
+            .map(|(_, b)| b.as_slice())
+    }
+
+    /// The captured bytes of `snap`, when it was a `snapshot_out` of the step.
+    pub fn snapshot(&self, snap: SnapshotId) -> Option<&[u8]> {
+        self.snapshots
+            .iter()
+            .find(|(s, _)| *s == snap)
+            .map(|(_, b)| b.as_slice())
+    }
+}
+
+/// A submitted step that has not been collected: what [`Engine::submit`]
+/// returns and [`Engine::collect`] takes (packet ASYNC-1). Dropping it
+/// without collecting leaves the ticket to the engine, which drops it when it
+/// is destroyed.
+#[derive(Debug)]
+pub struct Pending {
+    ticket: u64,
+    plan_id: u64,
+    seq_ids: Vec<u64>,
+    /// The pages and snapshots each sequence may write, for the capture.
+    writes: Vec<(Vec<PageId>, Option<SnapshotId>)>,
+    drafts: usize,
+    logits_floats: usize,
+}
+
+impl Pending {
+    pub fn plan_id(&self) -> u64 {
+        self.plan_id
+    }
 }
 
 /// An engine call the engine itself refused, with the `RT_*` status it
@@ -484,7 +537,41 @@ fn to_u32(site: &str, what: &str, n: usize) -> Result<u32, OmError> {
 }
 
 impl PlanBuf {
-    fn new(plan: &StepPlan, drafts: &[u32]) -> Result<PlanBuf, OmError> {
+    /// The buffers for `plan`, with `relay` naming the sequences whose one query
+    /// token is relayed (`RT_SEQ_RELAY`): each must be in the plan once, with
+    /// the placeholder token 0 as its only query token, and no drafts.
+    fn relayed(plan: &StepPlan, drafts: &[u32], relay: &[u64]) -> Result<PlanBuf, OmError> {
+        for (k, id) in relay.iter().enumerate() {
+            if relay[..k].contains(id) {
+                return Err(refuse(
+                    "submit",
+                    "a relayed sequence is named twice",
+                    format!("plan_id={}, seq_id={id}", plan.plan_id),
+                ));
+            }
+            match plan.seqs.iter().find(|s| s.seq_id == *id) {
+                None => {
+                    return Err(refuse(
+                        "submit",
+                        "a relayed sequence is not in the plan",
+                        format!("plan_id={}, seq_id={id}", plan.plan_id),
+                    ))
+                }
+                Some(s) if s.tokens != [0] || !drafts.is_empty() => {
+                    return Err(refuse(
+                        "submit",
+                        "a relayed sequence must have the one placeholder token 0 and no drafts",
+                        format!(
+                            "plan_id={}, seq_id={id}, tokens={}, drafts={}",
+                            plan.plan_id,
+                            s.tokens.len(),
+                            drafts.len()
+                        ),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
         if !drafts.is_empty() && plan.seqs.len() != 1 {
             return Err(refuse(
                 "submit",
@@ -536,7 +623,11 @@ impl PlanBuf {
                 first_position: s.context_len,
                 block_offset,
                 block_count,
-                flags: 0,
+                flags: if relay.contains(&s.seq_id) {
+                    abi::RT_SEQ_RELAY
+                } else {
+                    0
+                },
                 snapshot_in: s.snapshot_in.map_or(none, SnapshotId::raw),
                 snapshot_out: s.snapshot_out.map_or(none, SnapshotId::raw),
                 sample,
@@ -741,6 +832,18 @@ mod sys {
             seq_id: u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_set_capture(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_capture_read(
+            engine: *mut RtEngine,
+            ticket: u64,
+            kind: u32,
+            index: u32,
+            generation: u32,
+            out: *mut c_void,
+            bytes: u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_capture_release(engine: *mut RtEngine, ticket: u64, err: *mut abi::rt_error) -> i32;
         fn rt_engine_overlap_get(
             engine: *const RtEngine,
             out: *mut abi::rt_overlap_stats,
@@ -983,6 +1086,40 @@ mod sys {
         unsafe { rt_engine_set_overlap(h.0.as_ptr(), u32::from(on), err) }
     }
 
+    pub fn set_capture(h: &mut Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_capture(h.0.as_ptr(), u32::from(on), err) }
+    }
+
+    pub fn capture_read(
+        h: &mut Handle,
+        ticket: u64,
+        kind: u32,
+        r: (u32, u32),
+        out: &mut [u8],
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        // SAFETY: `h` is live; `out` is `out.len()` writable bytes, the count
+        // passed, which is all the callee writes; `err` is exclusive.
+        unsafe {
+            rt_capture_read(
+                h.0.as_ptr(),
+                ticket,
+                kind,
+                r.0,
+                r.1,
+                out.as_mut_ptr().cast::<c_void>(),
+                out.len() as u64,
+                err,
+            )
+        }
+    }
+
+    pub fn capture_release(h: &mut Handle, ticket: u64, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_capture_release(h.0.as_ptr(), ticket, err) }
+    }
+
     pub fn end_sequence(h: &mut Handle, seq_id: u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
         unsafe { rt_engine_end_sequence(h.0.as_ptr(), seq_id, err) }
@@ -1051,6 +1188,8 @@ pub struct Engine {
     /// same. See [`Engine::page_write_stamp`].
     write_stamps: Vec<u64>,
     next_stamp: u64,
+    /// Step capture is on ([`Engine::set_capture`], packet ASYNC-1).
+    capture: bool,
 }
 
 impl Engine {
@@ -1219,6 +1358,7 @@ impl Engine {
             vocab,
             _model: raw,
             write_stamps: vec![0; caps.page_count as usize],
+            capture: false,
             next_stamp: 0,
             caps,
         })
@@ -1551,7 +1691,36 @@ impl Engine {
         plan: &StepPlan,
         drafts: &[u32],
     ) -> Result<StepReport, RunFailure> {
-        let buf = PlanBuf::new(plan, drafts).map_err(RunFailure::Binding)?;
+        let pending = self.submit(plan, drafts, &[])?;
+        self.collect(pending)
+    }
+
+    /// Turns step capture on or off (`rt_engine_set_capture`, packet
+    /// ASYNC-1): with it on, every report carries [`StepReport::capture`].
+    /// Only before the first step; the engine refuses with `BUSY` after.
+    pub fn set_capture(&mut self, on: bool) -> Result<(), OmError> {
+        let mut err = blank_error();
+        let status = sys::set_capture(&mut self.handle, on, &mut err);
+        if status != abi::RT_OK {
+            return Err(engine_error("set_capture", status, &err));
+        }
+        self.capture = on;
+        Ok(())
+    }
+
+    /// Submits `plan` without waiting (packet ASYNC-1): the depth-2 loop
+    /// holds two of these. `drafts` as [`Engine::run_drafted`]; `relay` names
+    /// the sequences whose one query token (the placeholder 0) is the token
+    /// the engine sampled for them in the step it runs just before this one
+    /// (`RT_SEQ_RELAY`). Steps run in the order they are submitted;
+    /// [`Engine::collect`] takes them in any order.
+    pub fn submit(
+        &mut self,
+        plan: &StepPlan,
+        drafts: &[u32],
+        relay: &[u64],
+    ) -> Result<Pending, RunFailure> {
+        let buf = PlanBuf::relayed(plan, drafts, relay).map_err(RunFailure::Binding)?;
         // The step may write rows at [context_len, context_len + rows), drafts
         // included, whether or not it succeeds.
         let pt = u64::from(self.caps.page_tokens.max(1));
@@ -1581,14 +1750,47 @@ impl Engine {
                 message: message(&err),
             }));
         }
-        let mut result = ResultBuf::new(
-            plan.seqs.len(),
-            plan.seqs.len() + drafts.len(),
+        let writes = plan
+            .seqs
+            .iter()
+            .map(|s| {
+                let first = u64::from(s.context_len) / pt;
+                let end = u64::from(s.context_len) + (s.tokens.len() + drafts.len()) as u64;
+                let last = end.div_ceil(pt);
+                let mut pages: Vec<PageId> = Vec::new();
+                for p in s.pages.iter().take(last as usize).skip(first as usize) {
+                    if !pages.contains(p) {
+                        pages.push(*p);
+                    }
+                }
+                (pages, s.snapshot_out)
+            })
+            .collect();
+        Ok(Pending {
+            ticket,
+            plan_id: plan.plan_id,
+            seq_ids: plan.seqs.iter().map(|s| s.seq_id).collect(),
+            writes,
+            drafts: drafts.len(),
             logits_floats,
+        })
+    }
+
+    /// Waits for a submitted step and returns its report, as
+    /// [`Engine::run_drafted`] does; with capture on, the report carries what
+    /// the step left in its pages and snapshots, and the engine's copy is
+    /// released.
+    pub fn collect(&mut self, pending: Pending) -> Result<StepReport, RunFailure> {
+        let mut err = blank_error();
+        let mut result = ResultBuf::new(
+            pending.seq_ids.len(),
+            pending.seq_ids.len() + pending.drafts,
+            pending.logits_floats,
         );
         let started = Instant::now();
         loop {
-            let status = sys::collect_detail(&mut self.handle, ticket, &mut result, &mut err);
+            let status =
+                sys::collect_detail(&mut self.handle, pending.ticket, &mut result, &mut err);
             match status {
                 abi::RT_OK => break,
                 abi::RT_NOT_READY => {
@@ -1597,8 +1799,9 @@ impl Engine {
                             "collect",
                             "the step was not done in time",
                             format!(
-                                "ticket={ticket}, plan_id={}, waited_ms={}",
-                                plan.plan_id,
+                                "ticket={}, plan_id={}, waited_ms={}",
+                                pending.ticket,
+                                pending.plan_id,
                                 started.elapsed().as_millis()
                             ),
                         )));
@@ -1614,16 +1817,22 @@ impl Engine {
                 }
             }
         }
+        let logits_floats = pending.logits_floats;
+        let capture = if self.capture {
+            Some(self.take_capture(&pending).map_err(RunFailure::Binding)?)
+        } else {
+            None
+        };
         let r = &result.result;
-        if r.plan_id != plan.plan_id || r.seq_count as usize != plan.seqs.len() {
+        if r.plan_id != pending.plan_id || r.seq_count as usize != pending.seq_ids.len() {
             return Err(RunFailure::Binding(refuse(
                 "run",
                 "the result is not for the plan submitted",
                 format!(
                     "plan_id={}, result_plan_id={}, seqs={}, result_seqs={}",
-                    plan.plan_id,
+                    pending.plan_id,
                     r.plan_id,
-                    plan.seqs.len(),
+                    pending.seq_ids.len(),
                     r.seq_count
                 ),
             )));
@@ -1637,19 +1846,19 @@ impl Engine {
                 "the engine returned another number of logits than the plan asked for",
                 format!(
                     "plan_id={}, expected={logits_floats}, got={}",
-                    plan.plan_id, r.logits_count
+                    pending.plan_id, r.logits_count
                 ),
             )));
         }
-        let mut seqs = Vec::with_capacity(plan.seqs.len());
-        for (planned, got) in plan.seqs.iter().zip(&result.seqs) {
-            if got.seq_id != planned.seq_id {
+        let mut seqs = Vec::with_capacity(pending.seq_ids.len());
+        for (planned, got) in pending.seq_ids.iter().zip(&result.seqs) {
+            if got.seq_id != *planned {
                 return Err(RunFailure::Binding(refuse(
                     "run",
                     "a sequence's result is not the sequence planned",
                     format!(
                         "plan_id={}, seq_id={}, result_seq_id={}",
-                        plan.plan_id, planned.seq_id, got.seq_id
+                        pending.plan_id, planned, got.seq_id
                     ),
                 )));
             }
@@ -1664,7 +1873,7 @@ impl Engine {
                             "a sequence's tokens lie outside the returned tokens",
                             format!(
                                 "plan_id={}, seq_id={}, token_offset={}, token_count={}, returned={}",
-                                plan.plan_id,
+                                pending.plan_id,
                                 got.seq_id,
                                 got.token_offset,
                                 got.token_count,
@@ -1704,6 +1913,57 @@ impl Engine {
                 exec_end_ns: result.detail.exec_end_ns,
                 done_ns: result.detail.done_ns,
             },
+            capture,
         })
+    }
+
+    /// Reads every page and snapshot `pending` may have written from the
+    /// engine's capture, then releases it. A ref the engine did not capture
+    /// is a broken contract (the engine captures by the same write rule).
+    fn take_capture(&mut self, pending: &Pending) -> Result<StepCapture, OmError> {
+        let mut cap = StepCapture::default();
+        let page_bytes = self.caps.page_bytes as usize;
+        let snap_bytes = self.caps.snapshot_bytes as usize;
+        let mut err = blank_error();
+        for (pages, snap) in &pending.writes {
+            for p in pages {
+                if cap.page(*p).is_some() {
+                    continue;
+                }
+                let mut bytes = vec![0u8; page_bytes];
+                let st = sys::capture_read(
+                    &mut self.handle,
+                    pending.ticket,
+                    abi::RT_CAPTURE_PAGE,
+                    (p.index, p.generation),
+                    &mut bytes,
+                    &mut err,
+                );
+                if st != abi::RT_OK {
+                    return Err(engine_error("capture_read", st, &err));
+                }
+                cap.pages.push((*p, bytes));
+            }
+            if let Some(sn) = snap {
+                let mut bytes = vec![0u8; snap_bytes];
+                let st = sys::capture_read(
+                    &mut self.handle,
+                    pending.ticket,
+                    abi::RT_CAPTURE_SNAPSHOT,
+                    (sn.index, sn.generation),
+                    &mut bytes,
+                    &mut err,
+                );
+                if st != abi::RT_OK {
+                    return Err(engine_error("capture_read", st, &err));
+                }
+                cap.snapshots.push((*sn, bytes));
+            }
+        }
+        let st = sys::capture_release(&mut self.handle, pending.ticket, &mut err);
+        if st != abi::RT_OK {
+            return Err(engine_error("capture_release", st, &err));
+        }
+        Ok(cap)
     }
 }

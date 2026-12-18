@@ -178,6 +178,7 @@ fn batch_equals_solo(variable: &str) {
                 .unwrap(),
             sched: sched.clone(),
             ms_per_tick: 1,
+            pipeline_depth: 1,
         };
         let mut run = Run {
             driver: Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap(),

@@ -364,6 +364,12 @@ pub struct MlxConfig {
     /// edge; each costs one recurrent state per sequence, counted in the
     /// memory plan. Required there and refused anywhere else.
     pub checkpoint_stride: Option<u32>,
+    /// Steps in flight (`--pipeline-depth`, packet ASYNC-1). 1 by default:
+    /// depth 2 is built and tested on the CPU reference engine only. The
+    /// MLX executor's relay and step capture are checked on the M1 by packet
+    /// ASYNC-M1; until then depth 2 is opt-in here and refused with the
+    /// overlapped step, whose interaction with it nothing has measured.
+    pub pipeline_depth: u32,
 }
 
 impl Default for MlxConfig {
@@ -379,6 +385,7 @@ impl Default for MlxConfig {
             overlap: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
+            pipeline_depth: 1,
         }
     }
 }
@@ -949,6 +956,13 @@ pub fn start(
         facts,
         kernels: _,
     } = attached;
+    if cfg.pipeline_depth > 1 && cfg.overlap {
+        return Err(OmError::Refused(format!(
+            "server.mlx: --pipeline-depth {} with --overlap on: nothing has measured the \
+             overlapped step with two steps in flight (packet ASYNC-M1); pass --overlap off",
+            cfg.pipeline_depth
+        )));
+    }
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
     }
@@ -967,6 +981,7 @@ pub fn start(
         queue: cfg.queue,
         regulator: cfg.regulator,
         max_positions: Some(cfg.context_tokens),
+        pipeline_depth: cfg.pipeline_depth,
     };
     let kind = EngineKind::Mlx {
         weights_digest: proof.weights_digest.to_string(),

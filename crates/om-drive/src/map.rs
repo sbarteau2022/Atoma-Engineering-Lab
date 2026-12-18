@@ -27,7 +27,8 @@
 //! | `pages_of(i)` (`block_offset`, `block_count`) | `pages` as `PageId` |
 //! | `seq.snapshot_in`, `snapshot_out` | `Option<SnapshotId>`; generation 0 is `None` |
 //! | `seq.sample` | `Greedy` for `RT_SAMPLE_GREEDY`, `Seeded` for `RT_SAMPLE_SEEDED`, else refused |
-//! | `seq.flags`, `reserved`, `embed_count` | must be 0, else refused |
+//! | `seq.flags` | 0, or `RT_SEQ_RELAY` (packet ASYNC-1), which goes to `Engine::submit` as the relay list ([`relay_ids`]); else refused |
+//! | `reserved`, `embed_count` | must be 0, else refused |
 //! | `seq.draft_offset`, `draft_count` | 0, else refused; except as for `draft_tokens` above |
 //! | `seq.emit_logits` | `emit_logits`; 0 or 1, else refused |
 //!
@@ -46,8 +47,18 @@ use om_engine_sys::engine::{self, PageId, RunFailure, SeqReport, SnapshotId, Ste
 use om_ir::OmError;
 use om_sched::abi::{
     SnapRef, StepPlan, StepResult, RT_ABI_VERSION, RT_INTERNAL, RT_MODE_DETERMINISTIC, RT_OK,
-    RT_SAMPLE_GREEDY, RT_SAMPLE_SEEDED,
+    RT_SAMPLE_GREEDY, RT_SAMPLE_SEEDED, RT_SEQ_RELAY,
 };
+
+/// Packet ASYNC-1. The sequences of `plan` marked `RT_SEQ_RELAY`, in plan
+/// order: the relay list `Engine::submit` takes.
+pub fn relay_ids(plan: &StepPlan) -> Vec<u64> {
+    plan.seqs()
+        .iter()
+        .filter(|s| s.flags == RT_SEQ_RELAY)
+        .map(|s| s.seq_id)
+        .collect()
+}
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("drive.map: {what} ({detail})"))
@@ -167,7 +178,8 @@ fn plan_of(
                 ),
             ));
         }
-        if s.flags != 0
+        if (s.flags != 0 && s.flags != RT_SEQ_RELAY)
+            || (s.flags == RT_SEQ_RELAY && s.draft_count != 0)
             || (!drafts_ok && s.draft_count != 0)
             || s.reserved != 0
             || s.embed_count != 0

@@ -148,6 +148,9 @@ pub struct BackendInfo {
     /// Prefix reuse: `off`, `pages` (token-chain hash index) or `dag` (the
     /// typed DAG, packet DAG-2b).
     pub prefix: &'static str,
+    /// Steps the driver keeps in flight: 1, or 2 (packet ASYNC-1: the
+    /// scheduler plans step N+1 while the engine runs step N).
+    pub pipeline_depth: u32,
     pub ingress: usize,
     pub faults: Arc<Faults>,
 }

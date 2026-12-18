@@ -36,7 +36,7 @@ fn reqs() -> Vec<Request> {
 /// `page` is flipped through the engine once plan `plan` has completed.
 fn session(f: &Fixture, flip: Option<(u64, PageId)>) -> CoreLog {
     let mut d = Driver::open(
-        drive_config(f, Shape::small(), Mode::Shadow),
+        drive_config_serial(f, Shape::small(), Mode::Shadow),
         &f.spec,
         f.identity.clone(),
     )

@@ -158,6 +158,7 @@ fn open(attached: &Attached, sched: &SchedulerConfig) -> Driver {
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         sched: sched.clone(),
         ms_per_tick: 1,
+        pipeline_depth: 1,
     };
     Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap()
 }

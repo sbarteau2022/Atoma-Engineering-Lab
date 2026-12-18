@@ -74,7 +74,7 @@ use om_sched::abi::{SeqPlan, StepPlan, RT_OK};
 use om_sched::types::{FinishReason, Request, RequestSampling};
 use om_sched::Completion;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 /// The core-log request id of attempt `attempt` of `request`.
@@ -303,6 +303,10 @@ pub(crate) struct Recorder {
     pages_reused: u64,
     /// Check every reused digest against the page (see `set_verify_reuse`).
     verify_reuse: bool,
+    /// Packet ASYNC-1. At pipeline depth 2: each page's digest as the last
+    /// step that wrote it left it, by packed id, from the engine's step
+    /// captures. The context of a step is read here, never live.
+    captured: BTreeMap<u64, Digest32>,
 }
 
 fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
@@ -339,6 +343,7 @@ impl Recorder {
             pages_hashed: 0,
             pages_reused: 0,
             verify_reuse: false,
+            captured: BTreeMap::new(),
         })
     }
 
@@ -508,6 +513,54 @@ impl Recorder {
         Ok(PreRead { pages })
     }
 
+    /// Packet ASYNC-1. As [`Recorder::before`] at pipeline depth 2: the
+    /// context pages' digests as the steps that wrote them left them, from
+    /// their captures, applied in plan order. A context page no step of the
+    /// run wrote is refused by name.
+    pub fn before_captured(&mut self, plan: &StepPlan) -> Result<PreRead, OmError> {
+        let pt = u64::from(self.page_tokens);
+        let mut pages = Vec::with_capacity(plan.seqs().len());
+        for (i, s) in plan.seqs().iter().enumerate() {
+            if self.open_of(s.seq_id).is_none() {
+                pages.push(None);
+                continue;
+            }
+            let context = u64::from(s.context_len).div_ceil(pt) as usize;
+            let table = plan.pages_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's block table does not cover a sequence",
+                    format!("plan_id={}, seq_id={}", plan.plan_id(), s.seq_id),
+                )
+            })?;
+            let mut read = Vec::with_capacity(context);
+            for p in table.iter().take(context) {
+                let id = PageId {
+                    index: p.index,
+                    generation: p.generation,
+                }
+                .packed();
+                let digest = *self.captured.get(&id).ok_or_else(|| {
+                    refuse(
+                        "drive.record",
+                        "a context page no captured step of this run wrote",
+                        format!(
+                            "plan_id={}, seq_id={}, index={}, generation={}",
+                            plan.plan_id(),
+                            s.seq_id,
+                            p.index,
+                            p.generation
+                        ),
+                    )
+                })?;
+                self.pages_reused += 1;
+                read.push(PageRef { id, digest });
+            }
+            pages.push(Some(read));
+        }
+        Ok(PreRead { pages })
+    }
+
     fn open_of(&self, id: u64) -> Option<&Open> {
         self.live.get(&id).and_then(|l| l.open.as_ref())
     }
@@ -558,15 +611,27 @@ impl Recorder {
         plan: &StepPlan,
         report: &StepReport,
         pre: PreRead,
+        dropped: &BTreeSet<u64>,
     ) -> Result<Vec<(u64, u32)>, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut produced = Vec::new();
+        // Packet ASYNC-1: with a capture, every page the step wrote is
+        // digested from the copy the engine took as the step finished.
+        let fresh: BTreeMap<u64, Digest32> = match &report.capture {
+            Some(c) => c
+                .pages
+                .iter()
+                .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes).digest()))
+                .collect(),
+            None => BTreeMap::new(),
+        };
+        self.pages_hashed += fresh.len() as u64;
         let joint = match self.rule {
             Some(rule) => rule.joint(plan, report)?,
             None => Vec::new(),
         };
         for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
-            if got.status != RT_OK {
+            if got.status != RT_OK || dropped.contains(&s.seq_id) {
                 continue;
             }
             let id = s.seq_id;
@@ -649,13 +714,28 @@ impl Recorder {
                     ),
                 )
             })? {
-                appended.push(self.page_ref(
-                    engine,
-                    PageId {
-                        index: p.index,
-                        generation: p.generation,
+                let page = PageId {
+                    index: p.index,
+                    generation: p.generation,
+                };
+                appended.push(match &report.capture {
+                    None => self.page_ref(engine, page)?,
+                    Some(_) => PageRef {
+                        id: page.packed(),
+                        digest: *fresh.get(&page.packed()).ok_or_else(|| {
+                            refuse(
+                                "drive.record",
+                                "the step's capture holds no copy of a page it wrote",
+                                format!(
+                                    "plan_id={}, request={id}, index={}, generation={}",
+                                    plan.plan_id(),
+                                    page.index,
+                                    page.generation
+                                ),
+                            )
+                        })?,
                     },
-                )?);
+                });
             }
             let state = if s.snapshot_out.generation != 0 {
                 let snap = SnapshotId {
@@ -670,8 +750,22 @@ impl Recorder {
                     ));
                 }
                 // Copied now, because the next step may reuse the snapshot;
-                // digested by the writer.
-                Some(engine.read_snapshot(snap)?)
+                // digested by the writer. With a capture, the copy the
+                // engine took as the step finished.
+                match &report.capture {
+                    None => Some(engine.read_snapshot(snap)?),
+                    Some(c) => Some(
+                        c.snapshot(snap)
+                            .ok_or_else(|| {
+                                refuse(
+                                    "drive.record",
+                                    "the step's capture holds no copy of its snapshot_out",
+                                    format!("plan_id={}, request={id}", plan.plan_id()),
+                                )
+                            })?
+                            .to_vec(),
+                    ),
+                }
             } else {
                 None
             };
@@ -744,6 +838,7 @@ impl Recorder {
                 produced.extend(got.tokens.iter().map(|&t| (id, t)));
             }
         }
+        self.captured.extend(fresh);
         Ok(produced)
     }
 
@@ -1534,6 +1629,7 @@ mod tests {
                 .collect(),
             logits: vec![],
             receipt_sha256: [0; 32],
+            capture: None,
             encode_ns: 0,
             gpu_ns: 0,
             timeline: om_engine_sys::engine::Timeline {

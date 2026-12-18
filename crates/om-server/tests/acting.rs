@@ -68,6 +68,7 @@ fn acting_on_the_mlx_engine_refuses_a_two_option_admission_by_name() {
             regulator: regulator_policy(mode, sched.max_running, unit_weights().unwrap()).unwrap(),
             sched: sched.clone(),
             ms_per_tick: 1,
+            pipeline_depth: 1,
         };
         let mut d = Driver::open(cfg, &attached.spec, attached.identity.clone()).unwrap();
         // Alone, the first request offers no choice, and Acting serves it.

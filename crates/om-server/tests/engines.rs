@@ -77,6 +77,7 @@ fn open(spec: &EngineSpec, identity: &om_core::Identity, sched: &SchedulerConfig
         sched: sched.clone(),
         regulator: regulator_policy(Mode::Off, sched.max_running, unit_weights().unwrap()).unwrap(),
         ms_per_tick: 1,
+        pipeline_depth: 1,
     };
     Driver::open(cfg, spec, identity.clone()).unwrap()
 }

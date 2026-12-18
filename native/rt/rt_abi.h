@@ -278,6 +278,25 @@ typedef struct rt_sample_spec {
  * only at positions [context_len, context_len + query_len + draft_count) of each
  * sequence, so only the pages holding those positions, and no other page.
  */
+/*
+ * One Mind addition (packet ASYNC-1, ONE_MIND.md §3.4.3, 2026-12-18): the
+ * token relay of the depth-2 step loop (S2, SV-4). A sequence with
+ * RT_SEQ_RELAY in `flags` names its one query token as "the token this
+ * engine sampled for the same seq_id in the step it ran immediately before
+ * this one". Its slot in plan.tokens must be 0 (a placeholder), query_len 1,
+ * draft_count 0, embed_count 0, context_len > 0. When the step starts, the
+ * engine takes the token from the previous step's output, requires that step
+ * to have ended the sequence at exactly this context_len with status RT_OK,
+ * writes it into its copy of the plan and clears the flag. The receipt hashes
+ * that resolved plan, so a relayed step and the same step planned with the
+ * token in hand have the same receipt. A relay that cannot be resolved fails
+ * that sequence alone (RT_INVALID_ARGUMENT, with the reason); its row is
+ * computed on the placeholder into its own pages and discarded, and the
+ * sequence is ending. No other flag bit exists. Added without a struct
+ * change, so RT_ABI_VERSION stays 3.
+ */
+#define RT_SEQ_RELAY 1u
+
 typedef struct rt_seq_plan {
     uint64_t seq_id;
     uint32_t query_len;
@@ -285,7 +304,7 @@ typedef struct rt_seq_plan {
     uint32_t first_position;
     uint32_t block_offset; /* into plan.block_table */
     uint32_t block_count;
-    uint32_t flags;        /* must be 0 in ABI v1 */
+    uint32_t flags;        /* 0, or RT_SEQ_RELAY (One Mind addition) */
     rt_snapshot_ref snapshot_in;
     rt_snapshot_ref snapshot_out;
     rt_sample_spec sample;
@@ -735,8 +754,11 @@ int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
 
 /* The sequence takes no more steps, whatever the cause. A step enqueued ahead
  * for it is discarded, and on return nothing on the GPU reads its pages. The
- * caller says this before it reuses them. RT_BUSY while a step is in flight.
- * Does nothing for a sequence with no step ahead. */
+ * caller says this before it reuses them. RT_BUSY while a step that names
+ * this sequence is queued or running (packet ASYNC-1: a step in flight for
+ * other sequences no longer refuses it, since the depth-2 loop ends a
+ * sequence while the next step runs). Does nothing for a sequence with no
+ * step ahead. */
 int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err);
 
 typedef struct rt_overlap_stats {
@@ -748,6 +770,32 @@ typedef struct rt_overlap_stats {
 } rt_overlap_stats; /* 32 bytes */
 
 int32_t rt_engine_overlap_get(const rt_engine* engine, rt_overlap_stats* out, rt_error* err);
+
+/* Packet ASYNC-1, ONE_MIND.md §3.4.3 (2026-12-18). Step capture: with on = 1,
+ * the worker copies, at the end of every step and before it unpins anything,
+ * the bytes of each page the step may have written (per sequence, the pages
+ * holding positions [context_len, context_len + query_len + draft_count), the
+ * write rule of rt_executor.h) and of each non-zero snapshot_out, whatever
+ * the step's status. rt_collect keeps them under the ticket until
+ * rt_capture_release. This is how a caller with two steps in flight reads
+ * what one step left in its pages: a live read would see the next step's
+ * rows, or be refused (RT_BUSY) because the next step pins the page. Only
+ * before the first rt_submit, RT_BUSY after. While on, rt_submit refuses
+ * (RT_BUSY) when RT_CAPTURE_MAX_HELD collected tickets are not released.
+ * Added without a struct change, so RT_ABI_VERSION stays 3. */
+#define RT_CAPTURE_PAGE 1u
+#define RT_CAPTURE_SNAPSHOT 2u
+#define RT_CAPTURE_MAX_HELD 8u
+int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err);
+/* Copies the captured bytes of one page (kind RT_CAPTURE_PAGE) or snapshot
+ * (RT_CAPTURE_SNAPSHOT) of a collected ticket. bytes must be the page or
+ * snapshot size of rt_engine_caps. RT_UNKNOWN_TICKET when the ticket holds no
+ * capture (not collected yet, released, or capture off); RT_INVALID_ARGUMENT
+ * when the step did not capture that ref. */
+int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index,
+                        uint32_t generation, void* out, uint64_t bytes, rt_error* err);
+/* Drops a collected ticket's capture. RT_UNKNOWN_TICKET when it holds none. */
+int32_t rt_capture_release(rt_engine* engine, uint64_t ticket, rt_error* err);
 
 /* Packet S-2, hole H-KERNEL-PIN-01. SHA-256 over what the executor's first
  * recurrent layer gives, with the loaded weights, for two fixed inputs of 1

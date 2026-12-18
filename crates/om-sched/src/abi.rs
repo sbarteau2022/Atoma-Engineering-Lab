@@ -80,6 +80,10 @@ pub const MAX_TOKENS_PER_PLAN: u64 = 1 << 20;
 pub const MAX_BLOCK_TABLE_LEN: u64 = 1 << 22;
 /// `kMaxDrafts` of `rt_internal.h`.
 pub const MAX_DRAFTS: usize = 16;
+/// `RT_SEQ_RELAY` (packet ASYNC-1, a One Mind addition to `rt_abi.h`): the
+/// sequence's one query token is the token the engine's step run just before
+/// this one produced for it. The plan carries the placeholder 0 in its slot.
+pub const RT_SEQ_RELAY: u32 = 1;
 
 /// One field of a C struct as the header declares it: its name and its C type
 /// (`uint32_t`, `const rt_page_ref*`, ...).
@@ -885,5 +889,83 @@ impl StepPlan {
             plan.seqs.push(row);
         }
         Ok(plan)
+    }
+
+    /// Packet ASYNC-1. Marks the named sequences `RT_SEQ_RELAY`: each must
+    /// be a decode of the one placeholder token 0 after a context, with no
+    /// drafts and no embedded rows, the shape the engine's validator accepts
+    /// for a relay. The checks run before the first change.
+    pub fn with_relay(mut self, seq_ids: &[u64]) -> Result<StepPlan, PlanError> {
+        let mut marked = BTreeSet::new();
+        let mut rows = Vec::with_capacity(seq_ids.len());
+        for &id in seq_ids {
+            let Some(i) = self.seqs.iter().position(|s| s.seq_id == id) else {
+                return Err(bad(
+                    None,
+                    "flags",
+                    format!("relay names seq {id}, not in the plan"),
+                ));
+            };
+            if !marked.insert(id) {
+                return Err(bad(Some(i), "flags", format!("relay names seq {id} twice")));
+            }
+            let s = &self.seqs[i];
+            if s.query_len != 1 || s.draft_count != 0 || s.embed_count != 0 || s.context_len == 0 {
+                return Err(bad(
+                    Some(i),
+                    "flags",
+                    format!(
+                        "a relay needs query_len 1, no drafts, no embedded rows and a context \
+                         (query_len {}, drafts {}, embeds {}, context_len {})",
+                        s.query_len, s.draft_count, s.embed_count, s.context_len
+                    ),
+                ));
+            }
+            let at = self.cu_seqlens[i] as usize;
+            if self.tokens[at] != 0 {
+                return Err(bad(
+                    Some(i),
+                    "tokens",
+                    format!("a relay carries the placeholder 0, not {}", self.tokens[at]),
+                ));
+            }
+            rows.push(i);
+        }
+        for i in rows {
+            self.seqs[i].flags = RT_SEQ_RELAY;
+        }
+        Ok(self)
+    }
+
+    /// Packet ASYNC-1. The plan as the engine runs it: each relay's
+    /// placeholder replaced by the token `relayed` names for its sequence
+    /// (the token the step run just before produced) and its flag cleared.
+    /// A relay with no token there keeps the placeholder 0, flag cleared:
+    /// the engine failed that sequence, and its row is not recorded.
+    pub fn resolve_relays(&self, relayed: &BTreeMap<u64, u32>) -> StepPlan {
+        let mut out = self.clone();
+        for i in 0..out.seqs.len() {
+            if out.seqs[i].flags & RT_SEQ_RELAY == 0 {
+                continue;
+            }
+            out.seqs[i].flags &= !RT_SEQ_RELAY;
+            if let Some(&t) = relayed.get(&out.seqs[i].seq_id) {
+                let at = out.cu_seqlens[i] as usize;
+                out.tokens[at] = t;
+            }
+        }
+        out
+    }
+
+    /// Packet ASYNC-1. Whether any sequence is a relay.
+    pub fn has_relay(&self) -> bool {
+        self.seqs.iter().any(|s| s.flags & RT_SEQ_RELAY != 0)
+    }
+
+    /// Packet ASYNC-1. Whether `seqs()[i]` is a relay.
+    pub fn is_relay(&self, i: usize) -> bool {
+        self.seqs
+            .get(i)
+            .is_some_and(|s| s.flags & RT_SEQ_RELAY != 0)
     }
 }

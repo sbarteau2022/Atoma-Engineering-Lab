@@ -37,6 +37,7 @@
 //!          | 0x07 plan_id:u64 status:i32      StepFailed
 //!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
 //!          | 0x09 request spans                 SubmitTyped
+//!          | 0x0a                             RequestStepAhead
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
@@ -144,6 +145,15 @@ tagged! {
         /// Work exists and nothing could be planned. Not expected; the log
         /// says so when it happens.
         Stalled = 3,
+        /// Packet ASYNC-1. A step ahead was asked for with no step in
+        /// flight: the driver asks with `RequestStep` instead.
+        NothingInFlight = 4,
+        /// Packet ASYNC-1. The result of the step in flight can change the
+        /// next plan (a request waits for admission, a prefill continues,
+        /// recurrent state, the typed index, drafts, a sequence that ends by
+        /// length or is cancelled, or pages that only an eviction or a
+        /// preemption could give), so it is planned after the result.
+        AheadUnsafe = 5,
     }
 }
 tagged! {
@@ -222,6 +232,12 @@ pub enum InputEvent {
     Tick { now: u64 },
     /// The driver asks for the next step.
     RequestStep,
+    /// Packet ASYNC-1 (ONE_MIND.md §3.4.1.1). The driver asks for the step
+    /// after the one in flight, to be planned before that step's result is
+    /// known. Planned only where the result cannot change the plan a
+    /// `RequestStep` after it would build (see `SchedulerCore`); otherwise
+    /// answered `NoPlan`.
+    RequestStepAhead,
     /// The engine's result for the step in flight.
     StepResult(StepResult),
     /// The step in flight failed as a whole.
@@ -550,6 +566,7 @@ impl InputEvent {
                 w.u64(*now);
             }
             InputEvent::RequestStep => w.u8(0x05),
+            InputEvent::RequestStepAhead => w.u8(0x0a),
             InputEvent::StepResult(s) => {
                 w.u8(0x06);
                 put_step_result(w, s);
@@ -1035,6 +1052,7 @@ impl InputEvent {
             },
             0x04 => InputEvent::Tick { now: r.u64("now")? },
             0x05 => InputEvent::RequestStep,
+            0x0a => InputEvent::RequestStepAhead,
             0x06 => InputEvent::StepResult(get_step_result(r)?),
             0x07 => InputEvent::StepFailed {
                 plan_id: r.u64("plan id")?,
