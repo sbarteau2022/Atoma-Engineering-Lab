@@ -7,9 +7,9 @@
 //!        <prompt tokens> <new tokens> <gather-sdpa|paged-decode>
 //!        <pages out file|-> <ignored prefix ...>
 //! `,content-check` after the attention read turns the engine's content check
-//! on (packet SV-7b). `,token-only` asks for no logits; `,overlap` and
-//! `,cpu-head=<percent>` are packet K-11's arms, `,scale-table` and
-//! `,scale-port` packet K-10's; they ask for none either.
+//! on (packet SV-7b). `,token-only` asks for no logits; `,overlap` is packet
+//! K-11's arm and asks for none either (the K-10 and K-11 (b) arms were removed,
+//! DEL-2).
 //! `,logits-fnv` asks for the logits under any arm and prints a hash of their
 //! bits after each step: a check of exactness, not a timing.
 //!
@@ -59,23 +59,15 @@ pub fn main(args: &[String]) -> ! {
         .collect();
     let mut words = args[5].split(',');
     let attn = words.next().unwrap_or_default();
-    let (mut content_check, mut token_only, mut test_arm) = (false, false, TestArm::Off);
+    let (mut content_check, mut token_only, test_arm) = (false, false, TestArm::Off);
     let mut overlap = false;
     let mut logits_fnv = false;
     for word in words {
-        match (word, word.strip_prefix("cpu-head=")) {
-            ("content-check", _) => content_check = true,
-            ("token-only", _) => token_only = true,
-            ("logits-fnv", _) => logits_fnv = true,
-            ("overlap", _) => (token_only, overlap) = (true, true),
-            ("scale-table", _) => (token_only, test_arm) = (true, TestArm::ScaleTable),
-            ("scale-port", _) => (token_only, test_arm) = (true, TestArm::ScalePort),
-            (_, Some(p)) => {
-                let p = p
-                    .parse()
-                    .unwrap_or_else(|_| stop(&format!("not a percentage ({p})")));
-                (token_only, test_arm) = (true, TestArm::CpuHead(p));
-            }
+        match word {
+            "content-check" => content_check = true,
+            "token-only" => token_only = true,
+            "logits-fnv" => logits_fnv = true,
+            "overlap" => (token_only, overlap) = (true, true),
             _ => stop(&format!("unknown arm (got={word})")),
         }
     }
