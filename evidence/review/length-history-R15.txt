@@ -267,3 +267,90 @@ om-drive, run only where marked)
 
  Four survivors of fifteen: M1, M7, M16, M18. Each is a test gap, not a
  fault in the code as written.
+
+
+================================== PART 2 ==================================
+Re-review of the author's answer. 2026-12-18. Same reviewer, same worktree
+and target dir (not the author's). Reviewed: 2cd03c1..63ed402
+(git diff 2cd03c1 63ed402), checked out detached at 63ed402.
+
+VERDICT: CERTIFIABLE at 63ed402. No blocking finding, no should-fix. All
+seven should-fix items of part 1 are answered; the five re-planted mutants
+are all caught. Four notes.
+
+WHAT WAS RUN (at 63ed402)
+ cargo +1.100.1 fmt --all -- --check: exit 0.
+ cargo +1.100.1 clippy --workspace --all-targets -- -D warnings: exit 0.
+ cargo +1.100.1 test -p om-drive --no-fail-fast: every binary ok, 0 failed
+   (the lib now 41 tests, 37 before; acting_cost 7).
+ cargo +1.100.1 test -p om-drive --test acting_cost length_history_on --
+   --nocapture --test-threads=1, parsed as in part 1.
+ Mutants M1, M7, M16, M17, M18 re-planted one at a time and reverted.
+
+FINDINGS
+
+ P2-1. NOTE. No decision rule changed, and the numbers did not move.
+    The code change is Knowledge::finished(&FinishReason, u32)
+    (policy.rs:232-244): Stop keeps its count, Length keeps u32::MAX, any
+    other reason returns; pipeline.rs:572 now passes c.reason through. Same
+    behaviour as the match it replaces. counted_len, admission_pressure,
+    the rules text, names and versions are untouched by the diff.
+    The printed lines of all 64 grid cases (seeds 1 to 8), three arms each,
+    are identical to those at 2cd03c1: steps, engine tokens, preemptions,
+    evicted pages, mean end step and holds (diff of the two outputs empty).
+    So the withheld arm still equals Acting at 17e1ea9 in all 64 cases
+    (part 1, finding 2), and the totals are as quoted: development
+    2714/15661/115, 3109/14658/18, 3085/14728/22; hold-out 7662/44168/220,
+    8667/41916/52, 8497/41874/54; 0 more steps, 2 more tokens, 34
+    identical; 23 of 24 arrival pairs.
+
+ P2-2. NOTE. The surviving mutants are now caught.
+    M1  "> generated" to ">="
+        unit: a_length_equal_to_what_the_request_has_generated_is_not_
+        above_it. integration: hold-out seeds (the exact totals).
+    M7  every completion feeds the history (now "_ => generated" in
+        Knowledge::finished)
+        unit: only_a_stop_or_a_length_end_is_kept. Integration passes: no
+        committed run ends a request any other way (5.7 says so).
+    M16 HISTORY_WINDOW 64 to 8
+        unit: the_rules_text_states_the_constants_the_code_uses.
+        integration: hold-out seeds (the exact totals).
+    M17 the withheld arm also given the history
+        integration: roomy pool, development seeds, hold-out seeds (the
+        three-digests assertion in every grid case). Unit passes, as it
+        must: the fault is in the pipeline.
+    M18 asking request counted at its bound
+        unit: the_asking_request_is_counted_at_its_prediction_too.
+        integration: hold-out seeds (the exact totals).
+    0 survivors of the 5.
+
+ P2-3. NOTE. Part 5.7 is accurate and nothing above it was rewritten (the
+    diff of length-history.txt removes no line). Its numbers are the ones
+    of part 1 (6 of 24 dense cases, 36 live predictions; recurrent seed 8,
+    40 steps, 9 of 24 capped; dense seeds 6 and 8 at 15 of 24; longest
+    history 22). The W, N and index runs are attributed correctly: they
+    were mine, on the hold-out, and "still pass H-2 and H-3" is exactly
+    what I observed. Two points of precision, neither a correction:
+    - I observed pass or fail of the two kill lines under those mutants,
+      not their totals. The totals do move: with the exact totals now
+      asserted, W = 8 fails the hold-out test. "Not a knife-edge" is fair
+      for the kill lines; it is not a claim that the counts are unchanged.
+    - "they change no decision" (dense, first bullet): what is shown is
+      that in those six cases steps, engine tokens, preemptions, evicted
+      pages, mean end step and the number of holds equal withheld's. The
+      decisions were not compared one by one.
+
+ P2-4. NOTE. What the new assertions do and do not pin.
+    - acting_cost.rs:601-604 asserts steps and engine tokens of the three
+      hold-out arms; preemptions and end-step sums of 5.4 are printed, not
+      asserted.
+    - acting_cost.rs:417-419 asserts the three digests differ. That the
+      withheld digest is the acting policy's (name, version 4, rules) is
+      pinned by the unit test the_history_policy_is_named_apart..., not
+      end to end; the two together cover it.
+    - The two items 5.7 lists as still owed (a committed InRun run with a
+      cancel; a workload long enough for the window to bind) are real and
+      stated. Neither blocks: the cancel path is pinned at the unit level
+      and ran and replayed by hand in part 1; the window is pinned at the
+      unit level and the results claim nothing about it.
+    - The dead final clamp is left, with the reason given. Agreed.
