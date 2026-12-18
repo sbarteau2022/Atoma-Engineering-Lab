@@ -1,0 +1,203 @@
+Review R15: the K-E4 qmv rows sweep after PR 121 (merged to main at 3293cd19), and PR 130 (branch
+submit/ke4-rows-sweep-2, head a5687ad056ac28c0bcc70b13bf8b9193d301d2ed72fe003cc909db96903a99dd), judged against PR-LIN-3
+revision 2 (ONE_MIND.md, the block between PREREG:PR-LIN-3:BEGIN and END, lines 2978 to 3073 at the head) and K-LIN-3
+item 8's "What exists" paragraph. Reviewer: an R15 subagent that wrote none of it and is not the first R15. Date
+2026-12-18. Nothing here ran on Metal.
+
+Severity: S1 blocks; S2 fix before certify (here: settle before PR-LIN-3 is frozen, since the frozen files and text
+cannot change after); S3 note.
+
+VERDICT: REJECTED. The code does what revision 2 says in every place the text decides, the F1 to F11 claims check out,
+and PR 130's one line is right. But revision 2 is not ready to freeze: seven gaps in it (N1 to N7, S2) leave a rule to the
+code or to no one, and three of them change the reader as well as the text (N2, N3, N5). No S1.
+
+What PR 130 is. One line, scripts/bench/tests/test_qmv_rows_sweep.sh:379: the KILL-K9 test cell moves from 6.375 to
+6.390625. With a KILL-VERIFY-ONLY limit moved to 6.375 (the builder's mutant kill-verify-limit), 6.375 is not above
+6.375 and the test passed; 6.390625 (6 + 25/64, exact in the fixture's dyadic times, so the interval has no width) is
+above 6.375 and below 6.4. Correct. git diff origin/main...a5687ad is that line only; the six frozen files, test_qmv_rows.cpp,
+the mutant script and the PR-LIN-3 block are byte-equal at 3293cd19, at a5687ad and on main b76edce.
+
+Method
+- Worktree at a5687ad. Read the block, item 8, the .sh, .mm, .py, the test, the mutant script, test_qmv_rows.cpp,
+  rt_qmv_rows_check.h, the register arrays of rt_qmv_rows_ru.h, crates/om-freeze/src/freeze.rs, therm_gate.sh and
+  PR-PAGED-5/3's procedure lines; the first R15 (0dfbaf2:evidence/review/ke4-rows-sweep-R15.txt).
+- Each F claim checked against file and line (below), not taken from the builder.
+- Harness: compiled as C++ (Metal hook removed) against MLX 0.32.5's headers, -fsyntax-only -Wall -Wextra -Werror: OK.
+  test_qmv_rows.cpp the same with -DRT_HAVE_MLX_EXECUTOR: OK. Then a CPU stand-in of the harness (scratch, not committed):
+  the hook replaced by a wall-clock interval, R and RU replaced by rows computed alone (RU's launcher refusal kept
+  through rt_qmv_rows_check.h, R's harness guard as shipped), stream on MLX's CPU back end, linked to the mlx-cpu 0.32.5
+  wheel; run with --gates-only and timed at 8 and 4 bit on two scratch checkpoints (hidden 512, vocab 256, tied, 9
+  matrices in 5 shapes, feed-forward names included). Gates: PARITY-OK lines, six REFUSED-AS-PLANTED, "FAULTS bits=b
+  refused=6 of 6", "GATES-ONLY bits=b done", exit 0; --gates-only --csv refused by name, exit 2. Timed: FLUSH line, 3,300
+  cold and 3,300 warm rows a width, header with flush_bytes=268435456 regimes=cold,warm. The reader, given those files
+  and a test_qmv_rows log in rt_test's format, read every gate as passed and judged the sitting (frozen tree:
+  KILL-VERIFY-ONLY, as row-by-row stand-ins must give; unfrozen: "VERDICT: none (PR-LIN-3 is not frozen)"). So the
+  harness's output formats and the reader's parser agree end to end, which no cloud test shows (the test writes its
+  own fixtures). On MLX (CPU) the flush's sum of a u32 arange of 2^26 words is u32 and equals n(n-1)/2 mod 2^32, the
+  value Flush::read checks.
+- scripts/bench/tests/test_qmv_rows_sweep.sh: 110 passed, 0 failed (about 3 minutes).
+- scripts/bench/tests/qmv_rows_sweep_mutants.sh: all 32 mutants caught (the first 13 in this worktree in one run; that
+  run was stopped to save time and the other 19 were run by the same script, by name, in two scratch worktrees at the
+  head; each run first passed the files as they are, and both ended "every mutant run was caught", exit 0). Numbers in "Mutants" below.
+- 21 mutants of my own (below), each on a fresh `git archive` of the head.
+- native/rt/tests/run_tests.sh test_qmv_rows_check: 1 passed (portable). om-freeze verify: 13 entries ok (no PR-LIN-3
+  line). gen_index.py --check: ok. CI check-run on a5687ad, "fmt / clippy / test / freeze": success. No cargo
+  workspace suite run (CI ran it).
+
+The first R15's findings, checked at 3293cd19 (and the head, where the files are equal)
+F1 settled. Harness: kFlushBytes = 256 MiB (.mm:57); Flush builds a u32 arange once, evaluates it and checks every read
+   (.mm:104-143); time_step reads the flush, then mx::synchronize, waits for every committed buffer and clears g_done,
+   all before t0 (.mm:148-156), so the flush is outside the window; the cold pass passes the flush to every call, the 5
+   unmeasured ones too (.mm:569-578), then the warm pass with nullptr and the same rotation (.mm:569-590); the CSV has a
+   regime column (.mm:568, :586). The header prints flush_bytes and regimes (.mm:288-291) and the runner puts it into
+   env.txt (.sh:179-180). Reader judges "cold" keys only (.py:386, :398) and reports warm and cold/warm (.py:336-358).
+   Text: "Regime (F1)" (ONE_MIND 3025). Matches.
+F2 settled. Text now: any gate failure is VOID, RU's parity failure is its own result (3013-3021). Runner: every gate at
+   both widths runs whatever the one before gave (.sh:112-123), any failure is VOID with no timed call (.sh:162-167); a
+   stopped harness is VOID and no later run starts (.sh:174-177). Harness returns 1 on PARITY-FAIL before any timing
+   (.mm:506-509). Reader as below (choice 1). Matches, except N5.
+F3 spec only, as the builder says, and true: "Frozen files (F3)" (2999-3003) names the six files, which are exactly the
+   runner's SOURCES (.sh:46-47), hashed into env.txt BEFORE and AFTER (.sh:145) and printed by --gates-only (.sh:127).
+   What a failing M1 gate after the freeze means is now said (3005), but the procedure cannot be carried out: N1.
+F4 settled. No NO_VERDICT text remains; the reader prints "VERDICT: none (PR-LIN-3 is not frozen)" (.py:206, :366) when
+   preregistrations.freeze has no PR-LIN-3 line (.py:95-116, :218).
+F5 settled. "Measurement fault (F5)" (3048-3050); reader .py:374-402. See N3 for what the text leaves out.
+F6 settled. Gate 1 named with its output count (3015); the count is right: RU rows {1,2,3,5,8,9,16,17,31,32} = 124, times
+   kOut 4,096 = 507,904 (test_qmv_rows.cpp:20, :79). Runner runs it with the harness's MLX (.sh:114); reader reads its R
+   and RU counts and FAIL lines (.py:159-177).
+F7 settled. `2>&1 | tee -a harness.log` (.sh:173), gate logs 2>&1 (.sh:114, :119); pipefail keeps the harness's status.
+F8 settled. --gates-only refuses --csv, --parity, --matrices by name (.mm:256-266); seen on the CPU run.
+F9 settled. Ten noisy cells pinned to literals and a separate implementation (test:250-285); R1, R3, R4, R5, R9, R12 caught.
+F10 settled. Section 4 of the test (test:467-653) runs the sitting and --gates-only end to end with stand-ins and checks
+   the call order; S2, S3, S5, S7 caught.
+F11 settled. Text "Reported, not judged" (3059): result[32][4] 128 + wf[4][16] 64 + s[4] 4 + b[4] 4 + x_thread[16] 16 =
+   216 floats (rt_qmv_rows_ru.h:26, :39-43).
+
+The builder's stated choices, ruled
+1. R and RU both failing parity is VOID (.py:207-213). The text names two outcomes and no precedence: N4. The choice
+   is sound (R failing contradicts R-036, so the reference build or machine is not R-036's and RU's difference is not
+   attributable), but it is not in the block. Needs one sentence before freeze; code may stay.
+2. The t(32) bound per layer shape, head excluded (.py:395-402). The t(32) line lacks "on every layer shape", but the
+   statistic is defined per shape only (3037) and "The head's ratios" are reported, not judged (3057); no other reading
+   exists. Matches; a clarifying "on every layer shape" is welcome (S3).
+3. Kill checked before Pass (.py:406-416). Immaterial: Kill needs a lower bound above 4.0 on a feed-forward RU 4-bit
+   cold t(8)/t(1); that cell is a layer-shape cell (the head is excluded from ff, .py:378-379) whose upper bound is at
+   least its lower bound, so above 1.5, so Pass is blocked; a faulty cell has lower bound below 1 and cannot kill. Pass
+   and Kill are exclusive; my mutant V-pass-before-kill (Pass tested first) survives as an equivalent mutant. When both
+   kill lines hold the reader prints KILL-VERIFY-ONLY (.py:406-411); the block lists the two consequences without the
+   verdict precedence (S3, N9).
+4. A fault blocks Pass only in a judged cold RU cell (.py:394-402). That is what "A faulty judged cell of RU at a width
+   makes Pass unavailable" says. The text is too weak: N3.
+5. Unfrozen prints "VERDICT: none" even when VOID (.py:205-206). The block's words exactly (3052). Matches; no amendment.
+6. The reader checks that a PR-LIN-3 line exists and is well formed, not the block hash (.py:95-116). The block says the
+   reader decides "from preregistrations.freeze alone" (2982); om-freeze verify (CI) checks the hash. Matches. What is
+   missing is the binding of the sitting to the freeze commit: N2.
+
+Findings
+N1 (S2, text) The re-freeze the block prescribes cannot be done. "If an M1 gate below fails at the frozen commit ...
+   this block gets a dated revision naming the new commit and hashes, and a non-author freezes it again" (3005). The
+   freezer refuses a second entry for an id (crates/om-freeze/src/freeze.rs:310-314), verify refuses a block whose bytes
+   changed after its entry (freeze.rs:100-116, :118-137) and refuses a removed entry (check_no_removed_entries); text
+   after END is an amendment outside the hash (freeze.rs:11-12). So a frozen PR-LIN-3 can neither be revised nor
+   re-entered, and the reader keys on the id PR-LIN-3 and refuses two lines for it (.py:44, :114-115). Before freeze,
+   say what happens instead: e.g. a new block with its own id (PR-LIN-3b) supersedes this one before any timing, and
+   the fix's reader keys on that id.
+N2 (S2, text and code) The verdict is not bound to the frozen commit. The block: "The freeze names one commit. At that
+   commit, it names the SHA-256 of all six files" and the gates run "at the frozen commit" (2999, 3013). But the freeze
+   line holds id, block hash, commit and date only (freeze.rs Entry), so the six hashes are named nowhere unless the
+   freezer writes them into the block; the runner records commit= and the six hashes in env.txt (.sh:145), and nothing
+   compares them with the entry: the reader prints the entry's commit (.py:219) and judges any sitting it is given. A
+   sitting taken at another commit (a reader threshold moved, a weakened test_qmv_rows.cpp, which is gate 1 and whose
+   507,904-output power the block cites but which is not among the six files) gets a mechanical PASS or KILL. Before
+   freeze: say the sitting is taken at the freeze commit and who checks it; preferably the reader reads env.txt's
+   BEFORE commit= (and the six hashes) and prints VOID unless they equal the entry's commit (and the files there), and
+   either test_qmv_rows.cpp (with run_tests.sh) joins the hashed set or the commit check covers it. Name where the six
+   hashes are written.
+N3 (S2, text) A fault in an RU series outside the two judged cells leaves Pass, though it shares their denominator. All
+   RU cells of one shape and width divide by the same RU t(1) series. An upper bound below 1 at t(2), t(4) or t(16)
+   means that t(1) is inflated or that t(M) is deflated; an inflated t(1) lowers t(8)/t(1) and t(32)/t(1), the direction
+   that earns Pass. The text makes only a "judged" cell block Pass (3049) and does not define "judged"; the test pins
+   the weak reading ("a FAULT in a cell that is not judged leaves Pass", test:387, an RU M=4 fault at 0.75 and a PASS).
+   Author's call before freeze: a cold RU fault at any M on a layer shape makes Pass unavailable at that width (perhaps
+   also an R or Q1 fault on the same shape and width, which share its flush and rotation), and name the judged cells
+   (RU, cold, layer shapes, t(8) and t(32)). Code and the test change with it.
+N4 (S2, text) R and RU both failing has no rule. "An RU parity failure is itself the result" and "An R parity failure
+   ... stops the sitting as a regression on main" (3020-3021) both apply; the reader prints VOID, and does so across
+   widths (an R failure at 4 bit voids an RU failure at 8 bit), and prints RU-NOT-BITWISE when RU fails beside a
+   non-parity gate failure (a planted fault not refused, a missing count) (.py:207). Write both rules into the block.
+N5 (S2, code and text) A parity failure found in the timed run is VOID in a real sitting, though the reader and its
+   test say RU-NOT-BITWISE. The harness repeats the parity check in each timed run (.mm:459-509). If it fails there after
+   the three gates passed (a nondeterministic kernel), the harness exits 1 before
+   timing, the runner writes "VOID: the harness stopped (exit 1) at b bit" (.sh:174-176), and the reader, seeing VOID.txt,
+   returns before it opens any parity file (.py:222-228): VERDICT: VOID. Shown: the test's own fixture `ru-fails` plus
+   that VOID.txt line gives "VERDICT: VOID", exit 1. The reader's branch that turns a parity-file failure into
+   RU-NOT-BITWISE (.py:287-291) and the test "an RU row unequal in a timed run's parity is RU-NOT-BITWISE" (test:344)
+   run only on a directory the runner never writes (no VOID.txt). Before freeze, say what a timed-run parity failure
+   after passing gates is; if RU-NOT-BITWISE (as "in every case", 3016, suggests), the reader reads the parity files
+   before it honours VOID.txt; if VOID, drop the branch and the test or make them say so.
+N6 (S2, text) VOID causes and the repeat rule. The block names one VOID cause (a gate failure) and allows a repeat only
+   "after a VOID under the gate rule above" (3033). The runner also voids a stopped harness (.sh:174-177), a harness.log
+   without its header (.sh:179), and a thermal limit (.sh:181-182; this one inherited from PR-PAGED-1's frozen rule
+   through PR-PAGED-5 and -3, therm_gate.sh:4-5); and the reader refuses with no verdict (exit 2) an interrupted or
+   malformed sitting (.py:141-148, :297-314) and a checkpoint without feed-forward shapes (.py:380-382), a refusal the
+   verdict list does not name. Under "one sitting, not repeated" a thermal limit or an interrupted run decides H-LIN-3
+   never. List every cause and whether a repeat follows it.
+N7 (S2, text) RU's own t(1) is the denominator, and nothing compares it with one-row qmv_fast (Q1's t(1)), while "What a
+   pass opens" registers RU for rows 1 to 32 (3064). An RU slower than qmv_fast at one row has flattered ratios and,
+   registered for row 1, slows every served decode step. The reader prints every arm's t(1) (.py:349) and judges none.
+   Author's call before freeze: a Pass line on RU t(1) / Q1 t(1), cold, every layer shape (same pairing, an upper bound
+   near 1), or register RU for rows 2 to 32 only.
+N8 (S3, tests) Survivors among my mutants that are test gaps, the code being right as read: the fault boundary (upper
+   bound <= 1 a fault: survives; no cell at exactly 1); a fault at t(32) only not blocking Pass (survives: the only RU
+   t(32) fault in the tests sits beside a kill); the KILL-VERIFY-ONLY limit at >= 6.4, or moved to 6.45 (both survive:
+   the tests pin it to [6.390625, 6.5); a cell at 6.40625 would pin it from above); and the freeze line: an id matched
+   by prefix (PR-LIN-30 or PR-LIN-3b read as PR-LIN-3), two PR-LIN-3 lines accepted, the commit field unchecked, a
+   missing preregistrations.freeze read as not frozen: all four survive.
+N9 (S3, text) Name the verdict precedence: KILL-VERIFY-ONLY when both kill lines hold; Kill and Pass exclusive (choice 3).
+N10 (S3) Within one harness run a parity failure returns before the planted faults (.mm:506-509 before :512), so that
+   width's log does not show gate 3. The runner's "every gate runs even after one fails" (.sh:16-17, :110-111) holds
+   across gate 1 and the two widths, not between gates 2 and 3 of one width. VOID either way.
+N11 (S3) The statistic's exact convention (order statistics 251 and 9,750 of 10,000, Python's random.Random(20261218)
+   with randrange(30), the median of 30 as the mean of the 15th and 16th) is the frozen reader's, not the block's. Fine
+   once the reader is frozen with it; say so in the block.
+
+Mutants
+- The builder's script, every mutant caught (32): R1, R3, R4, R5, R9, R12, unpaired, pass-t8-limit, pass-t32-8bit,
+  kill-at-or-above, kill-verify-limit, kill-lower-bound, pass-upper-bound (first run, in this worktree); kill-any-shape,
+  warm-judged, head-judged, fault-ignored, fault-kill-voids, frozen-ignored, void-ignored, ru-over-r, gate-test-unread
+  and S2, S3, S5, S7, void-gates-time, gates-stop-early, stderr-dropped, header-unrecorded, mlx-root-not-passed,
+  gates-only-exit-0 (by name, in two scratch worktrees).
+- Mine, 21, on a fresh copy of the head each (the unchanged copy passes 110 of 110):
+  Flush placement (.mm): F-flush-inside-window (a second flush read after t0, inside the window): SURVIVES;
+    F-flush-measured-only (the 5 unmeasured calls not flushed): SURVIVES. No cloud test reaches the harness.
+  Gate before timing: G-runner-gates-after-timing (the sitting skips run_gates): CAUGHT; G-runner-8bit-gate-only (no
+    4-bit gate): CAUGHT; G-reader-parity-gate-unread (gate parity failures do not stop timing being read): CAUGHT;
+    G-mm-parity-after-timing (the harness times after a parity failure outside --gates-only): SURVIVES (.mm).
+  Verdict order: V-pass-before-kill: SURVIVES, equivalent (choice 3); V-k9-before-verify: CAUGHT; V-void-before-ru (a VOID
+    line outranks RU-NOT-BITWISE): CAUGHT.
+  FAULT rule: X-fault-at-or-below-1: SURVIVES (N8); X-fault-blocks-t8-only: SURVIVES (N8); X-fault-counts-for-pass (a
+    faulty judged cell passes): CAUGHT.
+  Freeze check: Z-freeze-prefix-id, Z-freeze-dup-accepted, Z-freeze-commit-unchecked, Z-freeze-file-missing-unfrozen:
+    all SURVIVE (N8).
+  Per-shape statistic: S-t32-first-shape-only (t(32) judged on one layer shape): CAUGHT; S-den-other-width (t(1) of the
+    other width): CAUGHT; S-kill-max-over-shapes-point (Kill reads the point, not the lower bound): CAUGHT;
+    S-verify-at-or-above and S-verify-limit-6.45: SURVIVE (N8).
+  9 caught, 12 survive: 3 reach Metal code only, 1 is equivalent, 8 are test gaps (N8).
+
+Unverified until the M1 (no Metal here)
+- The build of the .mm with -fobjc-arc and the Metal frameworks; the timing hook; that 256 MiB read by the GPU evicts
+  the weights from the M1's system-level cache (the direction follows from size; the effect is unmeasured); that the
+  flush's command buffers finish before g_done is cleared on Metal (they should: Flush::read calls item(), then
+  mx::synchronize and the commit counter wait, .mm:120-125, :149-151); the two flush mutants and G-mm-parity-after-timing above.
+- RU's and R's bitwise equality with qmv_fast on Metal (gate 1 and gate 2), RU's planted-fault refusals on the GPU path,
+  every timing property. `scripts/bench/qmv_rows_sweep.sh --gates-only` and run_tests.sh test_qmv_rows with OM_MLX_ROOT
+  on the M1 decide those.
+
+Is PR-LIN-3 revision 2 ready to freeze as written? No. Before a non-author freezes it, the author settles N1 to N7 in
+the block (N2, N3 and N5 change the reader too, and so the frozen files and their hashes), and the clarifications of
+choices 1 and 2 and N9 to N11 come with them. Apart from N1, which prescribes what the freezer cannot do, the text
+and the code agree wherever the text decides; the gaps are rules it leaves to the code or to no one.
+
+The review commit on submit/ke4-rows-sweep-2-review adds this file only.
+
+REJECTED at a5687ad056ac28c0bcc70b13bf8b9193d301d2ed72fe003cc909db96903a99dd
