@@ -376,7 +376,7 @@ verdict "the Kill line reads the lower bound: a cell at 4.0 whose interval spans
     ratio=4:cold:1024x3584:RU:8:4.0 wide=4:cold:1024x3584:RU:8 -- "Kill: 4-bit 1024x3584 RU t(8)/t(1) lower bound 3."
 verdict "Pass reads the upper bound: a cell at 1.5 whose interval spans 1.5 does not pass" "VERDICT: INCONCLUSIVE" \
     ratio=8:cold:16x1024:RU:8:1.5 wide=8:cold:16x1024:RU:8 -- "Pass: 8-bit 16x1024 RU t(8)/t(1) upper bound 1."
-verdict "6.375 is KILL-K9, not above 6.4" "VERDICT: KILL-K9" ratio=4:cold:3584x1024:RU:8:6.375
+verdict "6.390625, just under 6.4, is KILL-K9, not KILL-VERIFY-ONLY" "VERDICT: KILL-K9" ratio=4:cold:3584x1024:RU:8:6.390625
 verdict "a lower bound above 6.4 is KILL-VERIFY-ONLY" "VERDICT: KILL-VERIFY-ONLY" ratio=4:cold:3584x1024:RU:8:6.5
 verdict "exactly 4.0 is not above 4.0: no kill, and Pass fails" "VERDICT: INCONCLUSIVE" ratio=4:cold:3584x1024:RU:8:4.0
 verdict "the Kill line is read at 4 bit only" "VERDICT: INCONCLUSIVE" ratio=8:cold:3584x1024:RU:8:5
