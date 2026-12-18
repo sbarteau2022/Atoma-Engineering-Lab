@@ -1,0 +1,106 @@
+LANE-RECENCY: what it takes to bring draft lane S from O(n log n) to O(n) per reply
+Author: audit thread, 2026-12-18. Base: main 846f244 (LANE-LINEAR, PRs 123 and 127, merged).
+Asked by the owner 2026-12-18 20:31Z: "is O of N good enough? ... set the agent back
+out and figure out what it's going to take to get it to O(n) or to an even better state."
+Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
+
+1. CONTEXT (the code this lands in)
+  crates/om-drive/src/lane.rs. Per sequence a suffix automaton; after every append the
+  lane holds (length, end) of "the longest suffix that occurred before, at least 3 tokens,
+  at its most recent earlier occurrence" (rules(), hashed into the scheduler policy
+  digest). The draft is the tokens that followed that end. Callers: om-sched ask_drafts,
+  for a step of one greedy decode sequence; the regulator admits by binding.
+  LANE-LINEAR made the per-ask hash and compare O(page) and the recency read
+  O(log n) amortized with a link-cut forest: every append assigns "end = i" to every
+  suffix-link ancestor of the new state (a path-to-root assignment) and reads one node.
+  Measured (card lane-linear.txt 5, 6.4): 8.7 ms for 65,536 appends of a period-2
+  stream, 28.6 ms for a non-repeating stream (18.5 ms before the forest), worst growth
+  on Thue-Morse 4.68x per 4x tokens. A model step on the M1 is of the order of 10 ms
+  or more (R-035), so the lane's CPU is four to five orders below the step it drafts
+  for. The goal it serves is tokens per second of the served path; a log factor here
+  cannot be seen there. What is left to win is (a) the bound itself, (b) the constant
+  on text that does not repeat, (c) memory: the forest holds six u32 arrays per state.
+
+2. FRONTIER (read 2026-12-18)
+  F-1 The exact problem is a form of rightmost Lempel-Ziv: point each match at its
+      most recent earlier occurrence. Ellert, Fischer, Pedersen, "New Advances in
+      Rightmost Lempel-Ziv", SPIRE 2023 (doi 10.1007/978-3-031-43980-3_15), abstract:
+      plain LZ77 is O(n), and "It is unknown whether this time can be achieved for the
+      rightmost LZ parsing"; best known O(n(1 + log sigma / sqrt(log n))), Belazzougui
+      and Puglisi, SODA 2016, offline and with word-packing structures.
+  F-2 Online: Larsson, "Most Recent Match Queries in On-Line Suffix Trees", CPM 2014
+      (doi 10.1007/978-3-319-07566-2_26), abstract: augments Ukkonen's construction
+      "maintaining indexing time within a logarithmic factor". That is the bound the
+      lane has now, by a different structure.
+  F-3 SAM-Decoding (arXiv 2411.10666, read for LANE-LINEAR card 2) keeps one stored
+      end position per state, which is O(1) amortized and is not the most recent one.
+  Reading: an exact most-recent rule at O(n) total is not known for the general
+  problem. Our query is narrower (only the longest repeated suffix at each position,
+  asked once, in order), so F-1 does not prove ours is as hard; nobody has published
+  the narrower case either. Authors' reading, not a theorem.
+
+3. DESIGN CANDIDATES
+  D-A Keep the rule, change the structure. Every exact method that keeps "most recent
+      end" per state by walking the root path pays one unit per change of preferred
+      child on that path (the link-cut analysis). If the number of such changes per
+      token grows with n on some stream, no method of this family is O(n). H-1 counts it.
+  D-B "Carry" rule, O(1) amortized, exact while a match continues. Proven here:
+      let q be the end the lane holds at step i-1 for the longest repeated suffix s
+      (any length, also below 3). If token[q+1] == token[i], then s+token[i] occurs
+      ending at q+1, its length is the largest a repeated suffix at i can have
+      (len(s)+1), and when q was the most recent end of s, q+1 is the most recent end
+      of s+token[i] (an occurrence ending later at r would put s ending at r-1 > q).
+      So: on a continuing match the answer is q+1 with no structure at all.
+      When the match does not continue, the lane takes one stored end per state:
+      stored[state] is set to i when the state is created (a clone takes the stored end
+      of the state it splits from) and again each time the state is the answer state;
+      the answer is the value held before that update. Every stored end is a true
+      earlier end of the state's strings, so the LENGTH of the match is always exact
+      and the position is always a real occurrence; it can be older than the most
+      recent one only after a break. One u32 per state, no forest.
+  D-C "First" rule (F-3): stored end = the first end, never updated. O(1), simplest.
+  D-B and D-C change which occurrence is drafted from after a break, so the rules()
+  text and the policy digest change: a rule change, the owner's call. They would be
+  added as a second lane variant with its own rules text, the present rule left
+  byte-identical and the default, until the owner chooses.
+
+4. HYPOTHESES, fixed now, with kill lines
+  Tool: sandbox/lane-rules (own workspace), real Qwen3.5-0.8B tokenizer from branch
+  fixtures/qwen35-tokenizer through om-transduce. Three rules run side by side on the
+  same automaton: E exact most recent (reference, by walking the links), B carry, C first.
+  Corpora, token ids of the whole file unless said:
+    P3, P5   prompts/p3.txt, prompts/p5.txt of the fixtures branch (baseline prompts)
+    CODE     crates/om-sched/src/machine.rs at 846f244
+    PROSE    the first 200,000 bytes of ONE_MIND.md at 846f244
+    JSONL    evidence/intake/tokenizer/tool-parity/cases.jsonl at 846f244
+    EDIT     crates/om-sched/src/machine.rs at 1fcaca0 followed by the same file at
+             846f244, scored on the second file only (a model rewriting a file it was
+             given: the case lookup drafting is for)
+  Score at every position i < n-1 where rule E has a match of 3 or more:
+    hit   = the token after the rule's end equals token[i+1]
+    run   = how many of the next 16 tokens agree, stopping at the first that differs
+    same  = the rule's end equals E's end
+  H-1 (D-A is not O(n)). Preferred-child changes per append under E, on Thue-Morse and
+      Fibonacci streams of 2^12 to 2^18 tokens, grow by more than 1.03x per doubling at
+      the two largest doublings of at least one of the two streams.
+      KILL: both streams at or below 1.03x at both: then a structure with one path
+      object per preferred path could be linear and D-A is to be built instead.
+  H-2 (carry costs nothing measurable). On every corpus, hit(B) is within 0.5
+      percentage points of hit(E) and mean run(B) within 2% of mean run(E).
+      KILL: any corpus outside either bound: B is not proposed as a default.
+  H-3 (first is worse than carry). On at least 4 of the 6 corpora hit(C) is lower
+      than hit(B), and on EDIT by more than 1 percentage point.
+      KILL: otherwise C is as good, and being simpler it is the one to propose.
+  H-4 (agreement). same(B) is at least 90% on every corpus. Reported; a miss does not
+      kill B if H-2 holds, but is stated beside it.
+  H-5 (cost, only if a variant is built in lane.rs). The carry lane does at most 2
+      stored-end reads or writes per append on the seven streams of lane-linear 6.4,
+      counted where they happen, and 65,536 appends of the non-repeating stream take
+      no longer than the 18.5 ms measured before the forest (same machine, release).
+      KILL: a count that grows with n, or a slower run.
+  What none of this shows: acceptance by a model. hit and run are measured against the
+  text itself, as a stand-in for a greedy model that copies. The M1 acceptance of any
+  new rule is owed before it becomes a default.
+
+5. RESULTS
+  (not run yet)
