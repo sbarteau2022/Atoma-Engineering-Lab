@@ -1,0 +1,91 @@
+Re-check (R15), PR 112 at f7beaac (fixes 0afcd1c..f7beaac)
+----------------------------------------------------------
+Method:
+- Fresh worktree at f7beaac (since removed); nothing pushed; /home/claude/atoma-engineering-lab untouched.
+- Baseline passed: om-sched 150; om-drive full suite; native test_engine and test_plan_validator.
+- My P1 probes (shutdown(Cancel) after an in-flight cancel, and after a late stop) now pass at depth 1 and depth 2.
+- Re-planted the original mutants and added three for the fixes.
+  P1 was taken out of the tree for the mutant runs, so the author's own tests had to kill D8.
+
+Mutants
+ M7  StepFailed finishes at once though in N+1     KILLED (om-sched: a_whole_step_failure_with_a_step_ahead_finishes_after_it)
+ M1  build_ahead: no waiting check                  KILLED (om-sched: each_unsafe_condition_alone_declines_the_step_ahead)
+ M4  no free-page shortfall check                   KILLED (om-sched, same test)
+ M11 no doomed check                                KILLED (om-sched, same test)
+ C5  capture only when the step status is OK        KILLED (native: a_failed_step_is_captured_too)
+ D8  shutdown no longer skips is_doomed (fix 1 undone)        KILLED (async_depth2: a_cancel_shutdown_leaves_a_finishing_request_to_its_end)
+ D9  no relay_src clear on a step refused at submit           SURVIVED (no test reaches it; the author records this)
+ D10 relay guard removed (if false)                           SURVIVED (no test reaches it; recorded in ONE_MIND 3.4.1.1 "Not done")
+
+Fix 1 (S1), Driver::shutdown skips a request already finishing: correct.
+- The skipped request is a running sequence that is already doomed.
+- run_until_idle then finishes it with its decided reason: Cancelled, Deadline, Stop, or Engine/StepFailed.
+- Waiting requests are never doomed, so they are still cancelled.
+- No new defect.
+- A client cancel of a finishing request still answers AlreadyCancelling. That answer is non-fatal in
+  front.rs and changes nothing. Accepted.
+
+Fix 4, the relay_src clear on a refused step and the guard in Pipeline::finish: both checked for false refusals.
+- The guard refuses only when a relay row comes back RT_OK and the host has no source for that sequence.
+- The engine resolves a relay only from the last step it ran, with an OK row, a token, and next_pos == context_len.
+- Case A, step N refused at submit (map or engine):
+  - The engine never ran N, so its source is N-1. Its next_pos is N's context, which is at least one
+    position short of N+1's context_len, so the engine fails the row and the guard does not fire.
+  - The pipeline now clears its source, so the recorded plan keeps placeholder 0, as the engine's does.
+  - Finding 4(a) is fixed.
+- Case B, collect returns Err after the engine ran N: the host clears its source but the engine kept one.
+  If N+1 carried relays, the engine resolves them and answers OK, so the guard refuses and the driver dies.
+  This is a loud refusal of a real host/engine disagreement, not a silent mismatch, on a path that is not
+  reachable today (collect errors after a run are buffer or binding faults).
+- verify_run's submit_as_failed path:
+  - A logged StepFailed(N) comes from case A, or from a collect Err on a step with no relays after it
+    (with relays after it, the live run would have died under the guard, so no complete log exists).
+  - The replay never runs N. finish(N) is reached after N+1 is submitted and before finish(N+1), exactly
+    as live, and it clears the source. The engine fails the N+1 relays by position, as it did live.
+  - So the guard does not fire on replay, and replay matches live.
+- Other cases checked: a relay sequence that was not in the previous step (the scheduler requires every
+  relay to be in N), and an OK row with no token (the engine's has_token check fails it too).
+- I found no honest run that the guard refuses.
+
+Fix 5: AI-P4 text and rule string now state that --pipeline-depth 2 overrides the value, and that its
+host copies are not in the plan. Accepted.
+
+Fix 6: each unsafe condition is isolated against a control that does plan ahead. M1, M4 and M11 are now
+killed by om-sched alone.
+
+Residual, accepted (S3, recorded by the author in ONE_MIND 3.4.1.1 "Not done"):
+- No Rust test fails a single row at depth 2. The C++ suite now covers the capture of a failed step,
+  which was the concrete risk in finding 3.
+- The relay guard and the refused-step clear have no test that reaches them (D9 and D10 survive).
+  Both are fail-loud or recording-consistency paths, not correctness paths for an honest run.
+
+New defects introduced by f7beaac: none found.
+
+CERTIFIED: PR 112 at f7beaac
+
+----------------------------------------------------------------------
+Orchestrator audit of the re-check, 2026-12-18 (engine thread)
+----------------------------------------------------------------------
+The re-check could not be pushed from its session; this file is its text
+from the project folder, unchanged above this line. The orchestrator did
+not review the code a third time. It checked that the re-check holds and
+re-ran the gates on the PR head.
+- PR head is f7beaac11830d3434e5e746c44abc89613bde3183b2661bcf3abeb0208f062ac,
+  based on main 9639cb3; the first review on the PR branch matches the
+  project-folder copy byte for byte.
+- The re-check covers every first-review finding (1 to 6), re-plants the
+  surviving mutants (M7, C5 now killed; M1, M4, M11 killed by om-sched
+  alone) and adds three for the fixes. D9 and D10 survive and are recorded
+  in ONE_MIND 3.4.1.1 "Not done"; accepted as fail-loud and
+  record-consistency paths, not correctness paths for an honest run.
+- Gates at f7beaac (cloud, rustc 1.97): fmt and clippy -D warnings clean;
+  workspace tests 1,990 passed, 0 failed, 23 ignored; om-freeze verify 13
+  ok, holes, boundary, doc, prov syn, claims, wiring ok; gen_index --check
+  and check_readme ok; native run_tests.sh all portable suites PASS, the
+  four MLX suites not run (no MLX here). CI "fmt / clippy / test / freeze"
+  succeeded on f7beaac.
+- Owed on the Mac: the four MLX suites at this head (the engine shell's
+  end_sequence rule and step capture are shared with the MLX executor),
+  and om-server --engine mlx with the default depth 1.
+
+CERTIFIED: PR 112 at f7beaac11830d3434e5e746c44abc89613bde3183b2661bcf3abeb0208f062ac
