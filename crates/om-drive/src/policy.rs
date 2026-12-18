@@ -364,6 +364,24 @@ impl RegSide {
         }
     }
 
+    /// Whether `(seq, key)` is admitted in the regulator.
+    pub fn is_live(&self, seq: SeqId, key: om_ir::regulator::ProposerKey) -> bool {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => {
+                reg.state_of(seq, key).is_some()
+            }
+        }
+    }
+
+    /// The digest of the regulator's policy.
+    pub fn policy_digest(&self) -> Digest32 {
+        match self {
+            RegSide::Live { reg, .. } | RegSide::Replay { reg, .. } => {
+                om_regulator::policy_digest(reg.policy())
+            }
+        }
+    }
+
     /// Replaying: whether every logged receipt was consumed.
     pub fn replay_position(&self) -> Option<(usize, usize)> {
         match self {
@@ -384,6 +402,8 @@ pub(crate) struct Shared {
     /// The executor the run's engine was built with. An acting regulator is
     /// held to its lossless sets.
     pub backend: Backend,
+    /// The draft lane, when the operator turned one on (packet B1-LANE).
+    pub lane: Option<crate::lane::LaneState>,
 }
 
 /// In `Acting`, refuses a decision with an option outside its point's
@@ -440,7 +460,7 @@ impl RegulatedPolicy {
         }
     }
 
-    fn settle<T>(&self, default: T, asked: Result<T, OmError>) -> T {
+    pub(crate) fn settle<T>(&self, default: T, asked: Result<T, OmError>) -> T {
         match asked {
             Ok(answer) => answer,
             Err(e) => {
@@ -934,6 +954,7 @@ mod tests {
             know,
             fault: None,
             backend: Backend::Reference,
+            lane: None,
         }));
         (
             RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow),
@@ -1079,6 +1100,7 @@ mod tests {
             know: Knowledge::new(),
             fault: None,
             backend,
+            lane: None,
         };
         let mut reference = shared(Backend::Reference);
         let v = reference

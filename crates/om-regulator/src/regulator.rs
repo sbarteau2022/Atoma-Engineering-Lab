@@ -40,15 +40,17 @@ use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::law::Status;
 use crate::observe::{observe_spec, SpecObservation};
 use crate::operator::{caps_for, not_admitted, reading_of, PredictionOperator};
+use crate::proposal::admission;
 use crate::receipt::{policy_digest, seal, Receipt, RegulatorLog};
 use crate::retired::{self, Level};
 use om_ir::harness::Digest32;
+use om_ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
 use om_ir::regulator::{
     AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
     FreeEnergyTerms, KappaDef, KeyList, Mode, NoSurprise, ObsDef, ObservationSource, ObserveBody,
-    OpDef, OptionTerms, PlanAction, Policy, ProposerKey, Reading, ReceiptBody, ReleaseBody, SeqId,
-    SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord, ThrottleRule, Verdict,
-    MAX_OPTIONS,
+    OpDef, OptionTerms, PlanAction, Policy, ProposeBody, ProposerKey, Reading, ReceiptBody,
+    ReleaseBody, SeqId, SkipBody, SkipReason, SpecState, Subject, Surprise, ThrottleRecord,
+    ThrottleRule, Verdict, MAX_OPTIONS,
 };
 use om_ir::{HoleId, OmError};
 
@@ -104,6 +106,14 @@ fn surprise_of(
 pub struct Decided {
     pub verdict: Verdict,
     pub receipt: Option<Receipt>,
+}
+
+/// What putting a draft proposal to the admission rule returns: the verdict
+/// and the receipt that recorded it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proposed {
+    pub verdict: ProposalVerdict,
+    pub receipt: Receipt,
 }
 
 /// The regulator. Plain data: equality compares every field, with every `f64`
@@ -319,6 +329,35 @@ impl Regulator {
         let (keys, n) = self.op.release_keys(seq)?;
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
+    }
+
+    /// Event Propose (packet B1-LANE): puts a draft proposal of lane `key` for
+    /// `seq` to the one admission rule ([`crate::proposal::admission`])
+    /// against the state the sequence is in (`at`) and this regulator's
+    /// policy digest, and records the verdict. A refused proposal is a
+    /// receipted verdict, not an error; the error is a (sequence, key) that
+    /// is not admitted. No state changes: what the drafts earn is an
+    /// Observe of the verify pass, as for any engine telemetry.
+    pub fn propose(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        header: ProposalHeader,
+        at: ProposalBinding,
+    ) -> Result<Proposed, OmError> {
+        self.ensure_seq()?;
+        if self.op.state_of(seq, key).is_none() {
+            return Err(not_admitted("regulator.propose", seq, key));
+        }
+        let verdict = admission(&header, &at, self.policy_digest);
+        let receipt = self.seal_event(EventBody::Propose(ProposeBody {
+            seq,
+            key,
+            header,
+            at,
+            verdict,
+        }));
+        Ok(Proposed { verdict, receipt })
     }
 
     /// Event Decide. See the module documentation for the three modes.
@@ -555,6 +594,7 @@ impl Regulator {
             EventBody::Observe(b) => self.observe(b.seq, b.key, b.source),
             EventBody::Skip(b) => self.skip_counts(b.seq, b.key, b.why, b.drafted, b.accepted),
             EventBody::Release(b) => self.release(b.seq),
+            EventBody::Propose(b) => Ok(self.propose(b.seq, b.key, b.header, b.at)?.receipt),
             EventBody::Decide(b) => {
                 self.decide(b.subject(), b.decision())?
                     .receipt

@@ -17,7 +17,7 @@ mod common;
 use common::*;
 use om_core::{CoreLog, Entry, KernelBinding};
 use om_drive::run::FILE_CORE;
-use om_drive::{verify_run, Driver, RunRecord};
+use om_drive::{verify_run, DraftLane, DraftLength, Driver, EngineSpec, RunRecord};
 use om_intel::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use om_intel::Purpose;
 use om_ir::core::{KernelChoice, NotReportedReason, OperationId, Phase, Reported, VariantId};
@@ -187,19 +187,18 @@ fn a_run_that_binds_kernels_names_them_in_every_step_and_verifies() {
     }
 }
 
-/// A binding that names another pair of variants in every band: markers, so
-/// that a step recorded in any band but its own names other kernels. It is
-/// not a selection (the variants do not implement the operations; the log
-/// checks ids, not what a variant does), and the run is the reference
+/// A binding that names another triple of variants in every band: markers,
+/// so that a step recorded in any band but its own names other kernels. It
+/// is not a selection (the variants do not implement the operations; the
+/// log checks ids, not what a variant does), and the run is the reference
 /// executor's: this tests the band the recorder states, not the registry.
 /// Per band, its kernels as (operation id, variant id) pairs.
 type Markers = Vec<(Band, Vec<(u16, u16)>)>;
 
-fn marker_binding(shape: Shape) -> (KernelBinding, Markers) {
+fn marker_binding(bands: &[Band]) -> (KernelBinding, Markers) {
     let all = KernelVariant::ALL;
     let n = all.len();
-    let bands = bands_of(shape);
-    assert!(bands.len() <= n * n, "a distinct pair for every band");
+    assert!(bands.len() <= n * n * n, "a distinct triple for every band");
     let named: Vec<(Band, Vec<(u16, u16)>)> = bands
         .iter()
         .enumerate()
@@ -207,7 +206,8 @@ fn marker_binding(shape: Shape) -> (KernelBinding, Markers) {
             (
                 *b,
                 vec![
-                    (Operation::Position.id().0, all[i / n].id().0),
+                    (Operation::Embed.id().0, all[i / (n * n)].id().0),
+                    (Operation::Position.id().0, all[(i / n) % n].id().0),
                     (Operation::AttentionPaged.id().0, all[i % n].id().0),
                 ],
             )
@@ -247,7 +247,7 @@ fn each_step_names_the_kernels_of_its_own_band() {
     for recurrent in [false, true] {
         let mut f = Fixture::new(recurrent);
         let shape = Shape::small();
-        let (binding, named) = marker_binding(shape);
+        let (binding, named) = marker_binding(&bands_of(shape));
         f.spec.kernels = Some(binding);
         let dir = Dir::new("kernels-markers");
         let rec = run(&f, shape, &dir);
@@ -352,4 +352,141 @@ fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
         bound.kernels = Some(reference_binding(&f, Shape::small()));
         verify_run(&rec.dir, rec.digest, &bound).unwrap();
     }
+}
+
+/// A verify step of the draft lane (packet B1-LANE) runs the query and its
+/// D drafts as one pass of 1 + D rows, then rolls the rejected rows back:
+/// its receipt keeps the query and the accepted drafts, and its band is the
+/// verify pass's, `Band::of(Verify, 1 + D, context + 1 + D)`, whatever was
+/// accepted (the B1-LANE review, F5, found the forward record naming a
+/// one-row decode band for it). With one draft a pass (`Fixed(1)`), every
+/// verify step is a pass of two rows: each step names either its own plain
+/// band or that verify band, a step that kept two decode rows names the
+/// verify band, and the steps in verify bands are exactly the lane's passes.
+/// With four, the band's rows are those of the pass, never fewer than kept.
+#[test]
+fn a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows() {
+    let looping = |seed: u32, block: u32, times: u32| -> Vec<u32> {
+        let b = prompt(seed, block);
+        (0..times).flat_map(|_| b.clone()).collect()
+    };
+    // One draft a pass: accepted (two rows kept) and rejected (one).
+    let (mut accepted, mut rejected) = (0u64, 0u64);
+    for recurrent in [false, true] {
+        for length in [DraftLength::Fixed(1), DraftLength::Fixed(4)] {
+            let f = Fixture::new(recurrent);
+            let shape = Shape::small();
+            // Bound wide (decode and verify of 1 to 17 rows), so that a step
+            // in a wrong band is seen by the assertions below rather than
+            // refused by the log as unbound.
+            let mut bands = bands_of(shape);
+            for phase in [Phase::Decode, Phase::Verify] {
+                bands.extend(bands_within(
+                    phase,
+                    RowSpan {
+                        min: if phase == Phase::Decode { 2 } else { 1 },
+                        max: 17,
+                    },
+                    ContextSpan {
+                        min: 2,
+                        max: CONTEXT,
+                    },
+                ));
+            }
+            let (binding, named) = marker_binding(&bands);
+            let spec = EngineSpec {
+                kernels: Some(binding),
+                draft: Some(DraftLane { length }),
+                ..f.spec.clone()
+            };
+            let mut cfg = drive_config(&f, shape, Mode::Shadow);
+            cfg.regulator = om_drive::regulator_policy(
+                Mode::Shadow,
+                2 * shape.max_running,
+                om_drive::unit_weights().unwrap(),
+            )
+            .unwrap();
+            let mut d = Driver::open(cfg, &spec, f.identity.clone()).unwrap();
+            d.set_page_digest_check(true);
+            for r in [
+                request(1, looping(3, 5, 4), 24),
+                request(2, looping(8, 7, 3), 30),
+                request(3, prompt(5, 9), 20),
+                request(4, looping(11, 3, 6), 28),
+            ] {
+                d.submit(r).unwrap();
+            }
+            while !d.core().is_idle() {
+                let r = d.step().unwrap();
+                assert!(d.failures().is_empty(), "a step failed: {:?}", d.failures());
+                if let om_drive::StepKind::NoPlan(_) = r.kind {
+                    panic!("stalled: {r:?}");
+                }
+            }
+            let passes: u64 = d
+                .lane_tables()
+                .unwrap()
+                .cost
+                .values()
+                .map(|c| c.passes)
+                .sum();
+            assert!(passes > 0, "{length:?}: the lane never drafted");
+            let dir = Dir::new("kernels-verify");
+            let rec = d.finish(&dir.file("run")).unwrap();
+            let log = core_log(&rec);
+            let of = |b: Band| named.iter().find(|(x, _)| *x == b).map(|(_, l)| l);
+            let (mut verify, mut kept_two) = (0u64, 0u64);
+            for e in log.entries() {
+                let Entry::Step(s) = e else { continue };
+                let step = s.body();
+                let rows = step.input_tokens.len() as u32;
+                let at = step.position_start;
+                let Reported::Value(id) = step.band else {
+                    panic!("a bound step names no band");
+                };
+                let band = bands
+                    .iter()
+                    .copied()
+                    .find(|b| b.id() == id)
+                    .expect("a band of the binding");
+                let plain = Band::of(step.phase, rows, at + rows).unwrap();
+                let ctx = format!("recurrent={recurrent} {length:?} at={at} rows={rows}");
+                if band.phase() == Phase::Verify {
+                    verify += 1;
+                    assert_eq!(step.phase, Phase::Decode, "{ctx}");
+                    match length {
+                        DraftLength::Fixed(1) => {
+                            assert_eq!(band, Band::of(Phase::Verify, 2, at + 2).unwrap(), "{ctx}")
+                        }
+                        _ => {
+                            let (lo, hi) = band.rows().range();
+                            assert!(lo >= 2 && hi <= 5 && hi >= rows, "{ctx} band={band}");
+                        }
+                    }
+                } else {
+                    assert_eq!(band, plain, "{ctx}");
+                }
+                if step.phase == Phase::Decode && rows == 2 {
+                    kept_two += 1;
+                    assert_eq!(band.phase(), Phase::Verify, "{ctx}");
+                }
+                let Reported::Value(list) = &step.kernels else {
+                    panic!("a bound step names no kernels ({ctx})");
+                };
+                let got: Vec<(u16, u16)> =
+                    list.iter().map(|k| (k.operation.0, k.variant.0)).collect();
+                assert_eq!(Some(&got), of(band), "{ctx} band={band}");
+            }
+            assert_eq!(verify, passes, "recurrent={recurrent} {length:?}");
+            if length == DraftLength::Fixed(1) {
+                accepted += kept_two;
+                rejected += passes - kept_two;
+            }
+            verify_run(&rec.dir, rec.digest, &spec).unwrap();
+        }
+    }
+    assert!(
+        accepted > 0 && rejected > 0,
+        "accepted={accepted} rejected={rejected}"
+    );
 }

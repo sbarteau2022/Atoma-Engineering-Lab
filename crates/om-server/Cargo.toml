@@ -35,6 +35,7 @@ sha2 = "0.10.9"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
 
 [dev-dependencies]
+om-regulator = { path = "../om-regulator" }
 hyper = { version = "1", default-features = false, features = ["client"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client", "client-legacy"] }
 

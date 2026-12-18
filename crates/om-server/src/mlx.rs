@@ -744,6 +744,8 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             kv_dtype: facts.kv_dtype.value,
             // Every step receipt names the variants of its band (K-R3).
             kernels: Some(kernels.binding()?),
+            // The draft lane verifies on the reference executor only.
+            draft: None,
         },
         proof,
         weights_bytes,

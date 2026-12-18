@@ -275,11 +275,13 @@ const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through
 
 /// Every kernel variant in this source tree.
 ///
-/// The two references run inside the oracle's executor, which refuses a
-/// plan with drafts (`rt_reference_executor.cpp`: "speculative drafts are
-/// not implemented by the CPU oracle"), so neither serves the verify phase.
-/// Their suites are among those of ledger rows R-001 (Linux) and R-003
-/// (the M1).
+/// The two references run inside the oracle's executor. Their suites are
+/// among those of ledger rows R-001 (Linux) and R-003 (the M1), which ran
+/// when that executor refused every plan with drafts, so neither entry
+/// serves the verify phase. The executor verifies drafts since packet
+/// B1-LANE (`rt_reference_executor.cpp`, one pass of 1 + D rows); no ledger
+/// row certifies these entries for that phase yet, so a verify band stays
+/// without a reference variant (H-KERNEL-01).
 ///
 /// The MLX rows are what `rt_mlx_model_executor.cpp` runs under the served
 /// settings, read from the executor's code: per band at most one of them

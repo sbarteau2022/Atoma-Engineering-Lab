@@ -446,8 +446,8 @@ run_fault M67 crates/om-drive/src/record.rs om-drive \
     "Group a row that embeds into a joint pass (X4)"
 
 run_fault M68 crates/om-drive/src/record.rs om-drive \
-    "let after = u32::try_from(end).map_err(|_| {" \
-    "let after = u32::try_from(u64::from(s.context_len)).map_err(|_| {" \
+    "let reached = u64::from(s.context_len) + u64::from(pass_rows);" \
+    "let reached = u64::from(s.context_len);" \
     "Record a sequence's own pass at the context before the step (X5)" "--test kernels"
 
 run_fault M69 crates/om-drive/src/run.rs om-drive \
@@ -490,6 +490,18 @@ run_fault M75 crates/om-intel/src/kernels.rs om-intel \
     "        certified: JOINT," \
     "        certified: SERVED_UNDER_LOAD," \
     "Certify rt-qmv-rows by rows that ran before its code (B1)"
+
+# ---- Merge of main 3a37676 (B1-LANE): a verify step's band is its pass's.
+
+run_fault M76 crates/om-drive/src/record.rs om-drive \
+    "(Phase::Verify, s.query_len + s.draft_count)" \
+    "(phase, rows)" \
+    "Record a verify step in the band of the rows it kept (B1-LANE F5)" "--test kernels"
+
+run_fault M77 crates/om-drive/src/record.rs om-drive \
+    "(Phase::Verify, s.query_len + s.draft_count)" \
+    "(Phase::Verify, rows)" \
+    "Count a verify pass's rows without its rejected drafts" "--test kernels"
 
 echo "----"
 echo "Summary: $KILLED/$TOTAL killed, $SURVIVED survived"

@@ -43,7 +43,7 @@ use crate::backend::{Backend, BackendConfig, PrefixChoice, RegulatorChoice};
 use crate::engine::{EngineHandle, EngineKind};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint};
-use om_drive::{EngineSpec, Executor};
+use om_drive::{DraftLane, EngineSpec, Executor};
 use om_ir::core::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
@@ -86,6 +86,9 @@ pub struct ReferenceConfig {
     pub checkpoint_stride: Option<u32>,
     /// Prefix reuse (`--prefix`). The page index by default, as before DAG-2b.
     pub prefix: PrefixChoice,
+    /// The draft lane (`--draft lookup`, packet B1-LANE, ONE_MIND.md
+    /// §8.4.15). Off (`None`) by default.
+    pub draft: Option<DraftLane>,
 }
 
 impl Default for ReferenceConfig {
@@ -99,6 +102,7 @@ impl Default for ReferenceConfig {
             regulator: RegulatorChoice::Shadow,
             checkpoint_stride: None,
             prefix: PrefixChoice::Pages,
+            draft: None,
         }
     }
 }
@@ -155,6 +159,7 @@ pub fn attach(
             kv_dtype: REFERENCE_DTYPE,
             executor: Executor::Reference,
             kernels: REFERENCE_KERNELS,
+            draft: None,
         },
     ))
 }
@@ -173,6 +178,7 @@ pub fn engine_spec(dir: &Path) -> Result<EngineSpec, OmError> {
         kv_dtype: REFERENCE_DTYPE,
         executor: Executor::Reference,
         kernels: REFERENCE_KERNELS,
+        draft: None,
     })
 }
 
@@ -213,13 +219,18 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
 }
 
 /// Starts the reference backend ([`Backend::start`]). Among the refusals is
-/// the executor's own on open, for example a vocabulary above its limit.
+/// the executor's own on open, for example a vocabulary above its limit. The
+/// draft lane of `cfg` goes into the engine spec, where the driver checks it.
 pub fn start(
     identity: Identity,
     spec: EngineSpec,
     cfg: ReferenceConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
+    let spec = EngineSpec {
+        draft: cfg.draft,
+        ..spec
+    };
     let backend = BackendConfig {
         sched: scheduler_config(&spec, &cfg),
         ingress: cfg.ingress,

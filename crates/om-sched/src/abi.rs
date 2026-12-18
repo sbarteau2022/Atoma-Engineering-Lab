@@ -343,6 +343,13 @@ impl StepPlan {
         let lo = s.block_offset as usize;
         self.block_table.get(lo..lo + s.block_count as usize)
     }
+    /// The drafts of sequence `i` of the plan (`draft_offset`,
+    /// `draft_count` into `draft_tokens`).
+    pub fn drafts_of(&self, i: usize) -> Option<&[u32]> {
+        let s = self.seqs.get(i)?;
+        let lo = s.draft_offset as usize;
+        self.draft_tokens.get(lo..lo + s.draft_count as usize)
+    }
     /// Sequence ids in plan order.
     pub fn seq_ids(&self) -> Vec<u64> {
         self.seqs.iter().map(|s| s.seq_id).collect()
@@ -480,7 +487,8 @@ pub struct SeqStep {
     pub snapshot_in: Option<SnapRef>,
     pub snapshot_out: Option<SnapRef>,
     pub sample: Sampling,
-    /// Speculative draft tokens, at most 16. This crate plans none.
+    /// Speculative draft tokens, at most 16. The core plans them only when
+    /// its policy has a draft rule (packet B1-LANE), and none otherwise.
     pub drafts: Vec<u32>,
     pub emit_logits: bool,
     pub embed_spans: Vec<EmbedSpan>,
