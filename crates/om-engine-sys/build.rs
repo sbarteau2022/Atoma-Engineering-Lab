@@ -105,10 +105,19 @@ fn main() {
             .warnings_into_errors(true);
         build
     };
-    native()
-        .file(rt.join("rt_substrate.cpp"))
-        .compile("om_rt_substrate");
     let mlx = mlx_root();
+    // The probe states which backends this build holds (RT_BACKEND_MLX under
+    // the define), and om-intel's selection refuses a backend the probe does
+    // not name (H-KERNEL-01). So the probe is compiled with the same define
+    // as the engine: without it a build that holds the MLX executor reports
+    // backends=reference and no model can be served on MLX (found on the M1,
+    // 2026-12-18, evidence/m1/q0-2026-12-18/ on submit/m1-q0).
+    let mut substrate = native();
+    substrate.file(rt.join("rt_substrate.cpp"));
+    if mlx.is_some() {
+        substrate.define("RT_HAVE_MLX_EXECUTOR", None);
+    }
+    substrate.compile("om_rt_substrate");
     let mut engine = native();
     engine.flag("-pthread");
     for f in ENGINE {
