@@ -60,6 +60,10 @@ pub(super) struct TypedIndex {
     node_blocks: BTreeMap<SpanId, BTreeMap<u32, (BlockHash, PageRef)>>,
     /// Which node lists a hash, and under which block index.
     owner: BTreeMap<BlockHash, (SpanId, u32)>,
+    /// Blocks the lookups took from a listing other than the span's own
+    /// node, for the random test's coverage count.
+    #[cfg(test)]
+    from_sibling: std::cell::Cell<u64>,
 }
 
 /// One reuse the lookup found.
@@ -78,6 +82,8 @@ impl TypedIndex {
             reqs: BTreeMap::new(),
             node_blocks: BTreeMap::new(),
             owner: BTreeMap::new(),
+            #[cfg(test)]
+            from_sibling: std::cell::Cell::new(0),
         })
     }
 
@@ -148,6 +154,27 @@ impl TypedIndex {
     /// long. `cached` says whether a block is cached now on the listed page;
     /// `checkpoint` whether a recurrent checkpoint is stored at the end of a
     /// block (always true for a model with no recurrent layer).
+    ///
+    /// The walk goes span by span along the request's path, and takes block
+    /// after block, contiguous from 0, while one is listed and cached. A
+    /// block ending inside span `i` is taken from the listing of the span's
+    /// own node, or else from a shared start of the span
+    /// ([`Dag::shared_starts`]: a prefill-written sibling under the same
+    /// parent, kind, start and salt) that shares this prompt's ids to the
+    /// block's end. Such a listing names this prompt's own chain: the parent
+    /// identity fixes every id before the span, the shared start the ids in
+    /// it. The listing is the one its writer made (the writer rule holds),
+    /// and the core re-derives the chain of every block it is given.
+    /// Review N4 of DAG-2b (packet B1-DAG): the cached length is asked of
+    /// every shared start, not only of the one that shares the most ids, so
+    /// a start whose pages are gone does not hide a shorter one still cached;
+    /// and a block listed under a sibling (whose request wrote it first) is
+    /// found from a span that is a node too. The walk goes past span `i`
+    /// only when the span is reusable whole; the span after the last
+    /// reusable one is the last walked. The reuse point is then the deepest
+    /// cut of the chunk plan that is a page edge, at or below the shared ids
+    /// and below the prompt's last id, with a checkpoint for a recurrent
+    /// model: a cut of both the writer's plan and this one.
     pub(super) fn lookup(
         &self,
         id: u64,
@@ -162,46 +189,68 @@ impl TypedIndex {
         };
         let total = prompt.len() as u32;
         let hit = self.dag.lookup(&r.path)?;
-        let pt = self.page_tokens;
-        // The blocks that end inside the reusable spans, contiguous from 0.
+        let pt = u64::from(self.page_tokens);
         let mut blocks: Vec<BlockHash> = Vec::new();
-        let mut whole = true;
-        'walk: for p in &r.path[..hit.reusable] {
-            if let Some(list) = self.node_blocks.get(&p.id) {
-                for (&b, (h, page)) in list {
-                    if b as usize != blocks.len() || !cached(h, page) {
-                        whole = false;
-                        break 'walk;
-                    }
-                    blocks.push(*h);
-                }
+        // The end of the ids this prompt is known to share with what was
+        // walked: a reusable span's end, or a shared start's.
+        let mut shared_ids = 0u32;
+        'spans: for (i, span) in r.spans.iter().enumerate().take(hit.reusable + 1) {
+            let whole = i < hit.reusable;
+            let own = whole.then(|| self.node_blocks.get(&r.path[i].id)).flatten();
+            let parent = i.checked_sub(1).map(|j| r.path[j].id);
+            // Asked once per span, and only when the span's own listing
+            // cannot give the next block.
+            let mut starts: Option<Vec<(SpanId, u32)>> = None;
+            if whole {
+                shared_ids = span.end;
             }
-        }
-        let mut reusable_ids = hit.reusable_ids;
-        // Packet DAG-2b (owner 2026-12-17): past the last whole span, the
-        // longest start the next span shares with a stored sibling. Its
-        // blocks that end inside the shared ids are reused.
-        if whole && hit.reusable < r.spans.len() {
-            let parent = hit.reusable.checked_sub(1).map(|i| r.path[i].id);
-            let span = &r.spans[hit.reusable];
-            if let Some((node, end)) = self.dag.shared_start(parent, span, prompt, salt)? {
-                if let Some(list) = self.node_blocks.get(&node) {
-                    for (&b, (h, page)) in list {
-                        if (b + 1) * pt > end || b as usize != blocks.len() || !cached(h, page) {
-                            break;
-                        }
+            loop {
+                let b = blocks.len() as u32;
+                if (u64::from(b) + 1) * pt > u64::from(span.end) {
+                    break;
+                }
+                if let Some((h, page)) = own.and_then(|l| l.get(&b)) {
+                    if cached(h, page) {
                         blocks.push(*h);
+                        continue;
                     }
                 }
-                reusable_ids = end;
+                if starts.is_none() {
+                    let s = self.dag.shared_starts(parent, span, prompt, salt)?;
+                    if !whole {
+                        shared_ids = s.first().map_or(span.start, |&(_, end)| end);
+                    }
+                    starts = Some(s);
+                }
+                let end = (u64::from(b) + 1) * pt;
+                let found = starts
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|&&(_, shared_end)| end <= u64::from(shared_end))
+                    .find_map(|(node, _)| {
+                        let listed = self.node_blocks.get(node)?.get(&b)?;
+                        cached(&listed.0, &listed.1).then_some((node, listed.0))
+                    });
+                match found {
+                    Some((_node, h)) => {
+                        #[cfg(test)]
+                        if !whole || *_node != r.path[i].id {
+                            self.from_sibling.set(self.from_sibling.get() + 1);
+                        }
+                        blocks.push(h);
+                    }
+                    None => break 'spans,
+                }
             }
         }
-        let limit = reusable_ids.min(total.saturating_sub(1));
+        let limit = shared_ids.min(total.saturating_sub(1));
+        let page_tokens = self.page_tokens;
         for c in (1..=limit / self.chunk).rev().map(|k| k * self.chunk) {
-            if !c.is_multiple_of(pt) {
+            if !c.is_multiple_of(page_tokens) {
                 continue;
             }
-            let n = (c / pt) as usize;
+            let n = (c / page_tokens) as usize;
             if n <= blocks.len() && checkpoint(&blocks[n - 1]) {
                 blocks.truncate(n);
                 return Ok(TypedHit { hashes: blocks });
@@ -311,6 +360,12 @@ impl TypedIndex {
         &mut self,
     ) -> &mut BTreeMap<SpanId, BTreeMap<u32, (BlockHash, PageRef)>> {
         &mut self.node_blocks
+    }
+
+    /// Blocks the lookups took from a sibling's listing so far, for tests.
+    #[cfg(test)]
+    pub(super) fn sibling_blocks(&self) -> u64 {
+        self.from_sibling.get()
     }
 
     /// Live request paths, block listings, and the DAG's export, for tests.
@@ -478,6 +533,105 @@ mod tests {
         t.add(4, d_spans, &d, b"x").unwrap();
         let h = t.lookup(4, &d, b"x", |_, _| true, |_| true).unwrap();
         assert!(h.hashes.is_empty(), "another salt");
+    }
+
+    /// System `[1, 2, 3, 4]` (block 0), then a document of eight ids
+    /// (blocks 1 and 2), then a user turn `[99]` when `user`.
+    fn doc(d: [u32; 8], user: bool) -> (Vec<TokenId>, Vec<Span>) {
+        let mut ids: Vec<TokenId> = vec![1, 2, 3, 4];
+        ids.extend(d);
+        let mut spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 12)];
+        if user {
+            ids.push(99);
+            spans.push(sp(SpanKind::UserTurn, 12, 13));
+        }
+        (ids, spans)
+    }
+
+    /// Notes blocks `0..n` of `ids` for request `id` as the core would: a
+    /// block whose hash is listed already was not this request's page (the
+    /// cache kept the first), every other one was. Returns the chain.
+    fn note_as_core(t: &mut TypedIndex, id: u64, ids: &[TokenId], n: u32) -> Vec<BlockHash> {
+        let mut out: Vec<BlockHash> = Vec::new();
+        for b in 0..n {
+            let blk = &ids[(b * 4) as usize..((b + 1) * 4) as usize];
+            let h = BlockManager::chain_hash(out.last(), blk, b"s");
+            let page = PageRef {
+                index: id as u32 * 100 + b,
+                generation: 1,
+            };
+            let kept = !t.owner.contains_key(&h);
+            t.note_block(id, b, h, page, kept, 12).unwrap();
+            out.push(h);
+        }
+        out
+    }
+
+    #[test]
+    fn a_longest_shared_start_gone_from_the_cache_leaves_a_shorter_one_that_is_cached() {
+        // Packet B1-DAG (review N4 of DAG-2b). X's document is d0..d7, its
+        // three blocks listed. X's block 1 leaves the cache. Y's document
+        // shares X's first four ids: Y finds nothing past block 0, prefills
+        // block 1 again and lists it under its own node. Z's document shares
+        // six ids with X and four with Y. X is the longest shared start, but
+        // its block 1 is gone; Y's is cached, so Z reuses two blocks.
+        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let (x, x_spans) = doc([10, 11, 12, 13, 14, 15, 16, 17], false);
+        t.add(1, x_spans, &x, b"s").unwrap();
+        let xs = note_as_core(&mut t, 1, &x, 3);
+        t.progress(1, 12, &x, b"s").unwrap();
+        t.forget(&xs[1]);
+        let (y, y_spans) = doc([10, 11, 12, 13, 30, 31, 32, 33], true);
+        t.add(2, y_spans, &y, b"s").unwrap();
+        assert_eq!(hit(&t, 2, &y), 1, "Y: X's block 1 is gone");
+        let ys = note_as_core(&mut t, 2, &y, 3);
+        assert_eq!(ys[1], xs[1], "the same ids, the same chain");
+        t.progress(2, 13, &y, b"s").unwrap();
+        let (z, z_spans) = doc([10, 11, 12, 13, 14, 15, 98, 97], true);
+        t.add(3, z_spans, &z, b"s").unwrap();
+        let got = t.lookup(3, &z, b"s", |_, _| true, |_| true).unwrap();
+        assert_eq!(got.hashes, xs[..2].to_vec(), "Z: blocks 0 and 1, Y's");
+        // A recurrent model reuses only to a stored checkpoint: none at the
+        // end of block 1 leaves block 0.
+        let got = t.lookup(3, &z, b"s", |_, _| true, |h| *h != xs[1]).unwrap();
+        assert_eq!(got.hashes, xs[..1].to_vec(), "no checkpoint at block 1");
+        // Y's block 1 not cached on its listed page: X's listing is gone
+        // too, so block 0 only.
+        let got = t.lookup(3, &z, b"s", |h, _| *h != xs[1], |_| true).unwrap();
+        assert_eq!(got.hashes, xs[..1].to_vec(), "block 1 cached nowhere");
+    }
+
+    #[test]
+    fn a_block_listed_under_a_sibling_is_found_from_a_span_that_is_a_node() {
+        // X's document is d0..d7. Y's shares its first four ids, so Y reuses
+        // blocks 0 and 1 (X's listings) and lists only its own block 2. Z
+        // asks Y's whole document again with a user turn: Y's node is
+        // reusable whole, but its listing starts at block 2; block 1 is X's,
+        // found through X, a shared start of the document that shares its
+        // ids up to the block's end.
+        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let (x, x_spans) = doc([10, 11, 12, 13, 14, 15, 16, 17], false);
+        t.add(1, x_spans, &x, b"s").unwrap();
+        let xs = note_as_core(&mut t, 1, &x, 3);
+        t.progress(1, 12, &x, b"s").unwrap();
+        let (y, y_spans) = doc([10, 11, 12, 13, 30, 31, 32, 33], false);
+        t.add(2, y_spans, &y, b"s").unwrap();
+        assert_eq!(hit(&t, 2, &y), 2, "Y reuses X's blocks 0 and 1");
+        let ys = note_as_core(&mut t, 2, &y, 3);
+        t.progress(2, 12, &y, b"s").unwrap();
+        let (z, z_spans) = doc([10, 11, 12, 13, 30, 31, 32, 33], true);
+        t.add(3, z_spans, &z, b"s").unwrap();
+        let got = t.lookup(3, &z, b"s", |_, _| true, |_| true).unwrap();
+        assert_eq!(got.hashes, vec![xs[0], xs[1], ys[2]], "Z: all three");
+        // Y's own listing of block 2 is no longer its page in the cache: it is
+        // not taken (behind `forget`, which drops such a listing first).
+        let got = t.lookup(3, &z, b"s", |h, _| *h != ys[2], |_| true).unwrap();
+        assert_eq!(got.hashes, vec![xs[0], xs[1]], "block 2 not cached");
+        // Y's block 2 leaves the cache. X lists a block 2 too, but X's
+        // document parts from Z's inside it: it is not Z's chain and is not
+        // taken.
+        t.forget(&ys[2]);
+        assert_eq!(hit(&t, 3, &z), 2, "Z: blocks 0 and 1");
     }
 
     #[test]

@@ -254,12 +254,21 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
             weights_digest,
             row,
             mlx_version,
+            facts,
         } => serde_json::json!({
             "kind": "mlx",
             "loads_weights": true,
             "weights_digest": weights_digest,
             "proven_by": row,
             "mlx_version": mlx_version,
+            "facts": facts
+                .iter()
+                .map(|f| serde_json::json!({
+                    "name": f.name,
+                    "value": f.value,
+                    "source": f.source,
+                }))
+                .collect::<Vec<_>>(),
         }),
     };
     engine["regulator"] = r.regulator.into();

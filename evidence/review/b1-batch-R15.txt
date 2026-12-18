@@ -1,0 +1,35 @@
+R15 review: B1-BATCH (PR 105, submit/b1-batch), PR-BATCH-1 draft + batch_solo test
+Reviewer: orchestrator (engine thread), 2026-12-18. Author: B1-BATCH subagent.
+Packet: ONE_MIND §8.4.15. Gate: G-B1.
+
+Re-run by the reviewer at head a786307: om-drive tests/batch_solo.rs 4 passed.
+(The author ran the full om-drive and om-server suites, clippy, fmt and the
+om-freeze gates after merging main 197e015.)
+
+Reviewer's planted faults (reverted after):
+B1 om-engine-sys run(): a one-token row reads its token from offset 0
+   (every row of a decode plan gets row 0's token) ............. caught (9)
+B2 om-drive pass_of(): other rows' context clamped to 1 ........ survived;
+   equivalent for this test: other_context only feeds om-intel's speculation
+   band (speculation.rs:340), never a token. No driver test covers a batched
+   pass's band: passed to B1-LANE.
+
+Arithmetic re-done: bound E(n) = n x 836.8 / (783.8 + 53.0 n) gives 1.88 and
+3.36 (8-bit, n = 2 and 4); 921.4 / 513.7 = 1.79 and 1842.8 / 619.7 = 2.97
+(4-bit). 53.0 = 2 x 20.2 + 12.6. mlx-lm E(4) = 4 x 39.19 / 52.32 = 3.00
+(R-035). All agree.
+
+Findings (none blocks; the block is a DRAFT and is not frozen):
+F1 Tokens are a coarse oracle on the reference stand-in: a 1e-2 logit offset
+   on the gated-delta fixture is not caught (stated in the file). Bit parity
+   of logits, pages and state is the Mac's gate (B1-BATCH-M4).
+F2 The bound takes R-032's 1,024-token step while the cells' 4,000-byte prompt
+   is 1,093 tokens; INFERENCE, labelled so.
+F3 The 0.85 and 0.60 lines are the author's proposal; the freezer settles them
+   (listed under "Freezer's to settle").
+F4 Widths 8 and contexts over 1,024 keys are not in the cloud test.
+
+Verdict: CERTIFIED (test code and draft prereg text). Merged by the
+orchestrator with the author's §8.8 next-push text; the §8.7 row for A4's flag
+waits for its name at the freeze.
+CERTIFIED: PR 105 at a7863072b85254ca0f707ed00616efcf932c544fd4097ba4f58b608c3e4f882b

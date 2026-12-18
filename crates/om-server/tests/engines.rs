@@ -54,6 +54,7 @@ fn served(dir: &Path) -> (Attached, SchedulerConfig) {
     };
     let sched = plan(
         &attached.spec.model.facts(),
+        &attached.facts,
         attached.weights_bytes,
         Some(8 << 30),
         &cfg,

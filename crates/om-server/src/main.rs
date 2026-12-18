@@ -969,6 +969,14 @@ async fn run(
                     i.ingress,
                     i.run_dir
                 );
+                if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
+                    for f in facts {
+                        eprintln!(
+                            "om-server: attached with {}={} (source: {})",
+                            f.name, f.value, f.source
+                        );
+                    }
+                }
             }
             (engine, label, Some(backend))
         }
