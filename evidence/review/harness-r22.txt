@@ -549,3 +549,89 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       /managing/config
     github.com/open-telemetry/semantic-conventions-genai release v0.1.0;
       opentelemetry.io/blog/2026/genai-observability/
+
+
+11. OWNER'S ANSWERS AND THE RULINGS THAT FOLLOW (2026-12-18 20:28Z)
+
+  The owner answered section 8 in the project chat (voice-typed). What he
+  decided, in order:
+
+  A-1  Qdrant is split. The hosted Qdrant endpoint holds the research
+       library; it is not held on the constrained machine. The harness has
+       the model query the hosted endpoint first. The embedded Qdrant Edge
+       shard is the harness's short-term memory: after research, a summary
+       is committed there, and the agentic run recalls from it.
+       This replaces section 4's reading (Edge as the research library).
+  A-2  A hosted HyperDX endpoint exists. For now the embedded store is
+       built; the export waits.
+  A-3  What telemetry may leave the machine is left to this thread; he
+       objects if he disagrees.
+  A-4  Every large agentic run follows R22 as first principles: it always
+       researches and hypothesizes before it builds.
+  A-5  The brigade is the default way to attack a problem: layered
+       adversarial audit and certification, no drift, coherent and
+       refactored code, parity proven before shipping, quality gates and
+       throughput benchmarks as proof.
+
+  Not answered, so ruled here on technical grounds and open to his objection:
+
+  R-1  (Q4) The short-term memory is keyword search (BM25) first. There is
+       no embedding model beside the served model on the 8 GB M1, and BM25
+       needs none. Vectors are added when a measured embedding source
+       exists.
+  R-2  (Q6) qdrant-edge sits behind a cargo feature (`edge`) of the new
+       crate. The default workspace build and gate stay at their present
+       weight; the shipped om-loop build turns the feature on, and one CI
+       job builds and tests it. Without the feature, a plan that names the
+       memory is refused at start with an error that names the feature.
+  R-3  (Q7, A-3) Egress is off by default. When the owner turns the export
+       on, it carries only timings, counts, digests, decision kinds and
+       token counts. It never carries prompt or reply text, file contents,
+       paths, or any secret. It requires TLS; a plain-text endpoint is
+       refused.
+  R-4  (Q8) PR-HAR-1 Amendment 1 stays DRAFT. Making a preregistration
+       binding is the owner's word and he has not given it.
+
+  Design as revised
+    hosted library   LibraryPort. One HTTPS query per research step; the
+                     answer is kept in the run folder by digest, so replay
+                     never needs the network (H-LIB-2 unchanged). Needs the
+                     endpoint, collection, embedding rule and key from the
+                     owner; until then the port refuses with an error that
+                     names what is missing. Needs TLS at the edge, which the
+                     harness does not have today (F-7).
+    short-term       MemoryPort on an embedded EdgeShard, BM25. Two calls:
+    memory           commit (a summary with the digests of the library
+                     answers it came from) and recall. Each recall answer is
+                     kept by digest like a library answer. H-LIB-1, H-LIB-3
+                     and H-LIB-4 now read on this store.
+    run policy       The plan carries phases: research, hypothesize, build.
+                     A build-phase tool call is refused until the run holds
+                     a research record (hosted query, then a committed
+                     summary) and a hypothesis record. Refusal is an error
+                     naming the missing record, not a silent skip.
+    telemetry        Section 4 unchanged: the receipt chain is the only
+                     authority; SQLite is a projection that can be rebuilt.
+
+  Packets as dispatched (first wave, disjoint files)
+    HW-1   as in section 7.
+    OBS-1  as in section 7.
+    MEM-1  new crate om-memory on qdrant-edge (feature `edge`): commit,
+           recall, BM25, identity of the shard, withdrawal by receipt.
+           Replaces LIB-3. Done when H-LIB-1 and H-LIB-4 pass in the cloud
+           and three planted faults fail (a point without a receipt, a
+           changed summary, an older schema).
+  Second wave, after the first is certified
+    PORT-1 om-ir and om-harness: LibraryPort, MemoryPort, the tool
+           targets, the phased plan and its refusals, replay (was LIB-2,
+           now carries A-4).
+    OBS-2  as in section 7.
+    LIB-H  the hosted client over TLS (was LIB-4). Waits on the endpoint.
+    OBS-3  the export under R-3. Waits on the endpoint.
+    M1-H   as in section 7.
+  LIB-1 (the PLE intake audit) is done by the orchestrator before PORT-1.
+
+  All of it lands in this pull request, per the rule of fewer PRs. Each
+  subagent pushes to its own submit/har-* branch; the orchestrator audits,
+  runs the gates and merges into submit/harness-r22. The independent R15
+  is the nightly review's.
