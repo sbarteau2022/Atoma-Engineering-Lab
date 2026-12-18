@@ -191,3 +191,37 @@ What checked out
   - All gates green at b0bf240 and 1b9c9b8.
 
 CERTIFIABLE at 1b9c9b8d3fa8a9b7850950774dd3fedde929f669bf43e0940c33a01ac52586b8
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 124 head 1b9c9b8 into main 92c1ddd with --no-ff (after PRs 128, 129 and 127). Three
+conflicts, all in ONE_MIND.md, resolved by hand and recorded here:
+  - the generated index: regenerated with scripts/docs/gen_index.py;
+  - §8.8 "Scheduler core", "Driver and pipeline" and "Receipt recorder" rows: the PR's
+    F3-CAPTURE wording kept, and PUMP-1's sentence from main ("client streams and acks
+    awaitable (PUMP-1: a waiting request holds no thread)") kept in the driver row; the
+    "Edge delivery" row from main kept unchanged;
+  - §11: the PR added its row at the end of the table directly; under PR 129's scheme the row
+    now travels as adjustment-log/2026-12-18-f3-capture.row, word for word, and the
+    fold-log workflow folds it on main.
+Gates on the merge, run as CI runs them (fold_log.py --check-pr HEAD^1, fold, then checks),
+toolchain 1.100.1, own CARGO_TARGET_DIR:
+  fold_log.py --check-pr HEAD^1                           ok; the fold moved 1 row into §11
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2052 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+MLX-unverified. The change sets the depth served on every engine, the MLX one included, and
+om-engine-sys gains a getter; Linux CI never builds the mlx feature. Owed on the M1 (the
+nightly M1 pass picks this certificate up): M1 and M2 as the review lists them above (the mlx
+feature test suites at this merge with OM_MLX_ROOT set; om-server --engine mlx
+--pipeline-depth 2 --overlap off on Qwen3.5-0.8B 4-bit, checking pipeline_depth 1,
+pipeline_depth_asked 2, no_step_ahead "recurrent_layers", byte-equal replies to depth 1,
+verify-run passes). The four native suites are not owed: nothing under native/ changes.
+Owed in the cloud (non-blocking, one follow-up PR): N1 to N4 tests (open cross-check, pool
+max_in_flight, GET /v1/engine with --draft lookup, the start-line note); N6 the om-intel rule.rs
+P4 text; N7 the mlx.rs depth-2-with-overlap refusal keyed on the asked depth.
+
+CERTIFIED: PR 124 at 1b9c9b8d3fa8a9b7850950774dd3fedde929f669bf43e0940c33a01ac52586b8 (MLX-unverified)
