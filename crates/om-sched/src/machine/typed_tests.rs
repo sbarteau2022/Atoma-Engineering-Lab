@@ -649,3 +649,52 @@ fn a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without() {
         assert!(hits.iter().any(|h| *h > 0), "nothing was reused: {hits:?}");
     }
 }
+
+/// Packet B1-DAG (review N4 of DAG-2b), through the core. X's prompt is
+/// cached, then a request that writes its whole reply by decode takes every
+/// page of the pool, so X's pages leave the cache while X's nodes stay in the
+/// DAG. Y shares X's first four document ids and writes those pages again,
+/// listed under its own node. Z shares six document ids with X and four with
+/// Y: X is the longest shared start and its pages are gone; Y's are cached,
+/// and Z reuses them. Dense and recurrent (stride 1).
+#[test]
+fn a_shared_start_whose_pages_are_gone_leaves_a_shorter_cached_one_to_reuse() {
+    for recurrent in [false, true] {
+        let mut s = session(SchedulerConfig {
+            page_count: 12,
+            prefill_chunk: 4,
+            snapshot_count: 12,
+            ..dag_cfg(recurrent)
+        });
+        let doc = |d: [u32; 8], user: u32| -> (Vec<u32>, Vec<Span>) {
+            let mut ids = vec![1, 2, 3, 4];
+            ids.extend(d);
+            ids.push(user);
+            let spans = vec![
+                sp(SpanKind::System, 0, 4),
+                sp(SpanKind::Document, 4, 12),
+                sp(SpanKind::UserTurn, 12, 13),
+            ];
+            (ids, spans)
+        };
+        let (x, xs) = doc([10, 11, 12, 13, 14, 15, 16, 17], 7);
+        run_one(&mut s, req(1, x, 1), Some(xs));
+        // 48 positions: every page of the pool, written by decode.
+        run_one(&mut s, req(2, vec![200], 47), None);
+        let (y, ys) = doc([10, 11, 12, 13, 30, 31, 32, 33], 8);
+        run_one(&mut s, req(3, y, 1), Some(ys));
+        assert_eq!(
+            hit_of(&s, 3),
+            0,
+            "recurrent={recurrent}: X's pages are gone"
+        );
+        let (z, zs) = doc([10, 11, 12, 13, 14, 15, 98, 97], 9);
+        run_one(&mut s, req(4, z, 1), Some(zs));
+        assert_eq!(
+            hit_of(&s, 4),
+            8,
+            "recurrent={recurrent}: Y's blocks 0 and 1, though X shares more"
+        );
+        assert!(s.core.typed.as_ref().unwrap().sibling_blocks() > 0);
+    }
+}
