@@ -17,7 +17,8 @@ ITEM BY ITEM
    N2 mutant (X1, stop tokens from running[0]) now fails it.
    N3: the lane unit table gains {9, 5} -> [4] and {7, 8, 6} -> [4, 5]. Kills both my
    first-only mutant (X2) and a take(2) mutant (X3).
-2. b1-lane-R15 F5 / b2-net-R15 F5 (the verify band of a drafted step's forward record): closed.
+2. b1-lane-R15 F5, also named in b2-net-R15 Part 2 (the verify band of a drafted step's forward
+   record): closed.
    - pipeline.rs `enumerate` no longer runs speculation_options for a step with drafts. It
      binds the verify band of query_len + D rows at the context after all of them, through the
      same `record::alone_band` the recorder's band line now uses. So the two sites cannot drift
