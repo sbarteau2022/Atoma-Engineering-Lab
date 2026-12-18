@@ -141,3 +141,156 @@ REJECT: PR 120 at 79d9128a46c9b4e161a25ccf3b1edde4cc71496edf45af12fb3f3e7e1b4a29
 cloud-run recurrence check; the exact regression (M1) passes every cloud gate. The fix itself is
 right. With D1 remedied the line becomes:
 CERTIFIABLE: PR 120 at <remedied head id>, on a green M1 re-run at that head (with MAC RE-RUN above)
+
+
+PART 2. RE-REVIEW AT f896189
+Reviewed 2026-12-18, same reviewer, cloud host. Subject: PR 120 head
+f896189f223d8035d746dd5813d1a661d03287ee0d79799070dfa209c6930f27 (one commit on 79d9128):
+crates/om-engine-sys/build.rs (+16 -16) and the new crates/om-engine-sys/tests/mlx_define.rs (97
+lines). The MLX arm still cannot be built here.
+
+VERDICT
+D1 is closed. The exact regression (main's build.rs) and every plausible way to reintroduce it
+now fail in the cloud. D3 and D4 are closed. One S2 remains open (E1): a builder spelled other than
+`cc::Build::new()` reintroduces the defect and passes. It does not block, and a two-line fix is
+given below. Certifiable on a green M1 re-run at the head (last line).
+
+WHAT CHANGED
+- build.rs:97-120: mlx_root() resolves first, and the define is set once, inside the shared
+  `native()` builder, under `if mlx.is_some()`. Every compile in the file (probe :121-123, engine
+  :124-146, abi_layout :149, accel_metal :154-157, torus kernel :178-181) goes through `native()`.
+  The engine's own define (old :129) is removed. The comment cites evidence commit 34d0c98.
+- tests/mlx_define.rs reads build.rs and native/rt as text. Test 1 (:37-69) checks that
+  `cc::Build::new()` appears once and inside `native`, that `define("RT_HAVE_MLX_EXECUTOR"`
+  appears once and inside `native`, that `if mlx.is_some()` is inside `native`, and that mlx_root()
+  comes before `native`. Test 2 (:71-97) lists every native/rt .cpp/.mm that contains the define,
+  requires rt_substrate.cpp among them (so it cannot pass with an empty list), and requires each one
+  to be named in build.rs.
+
+D1  CLOSED. M1 (main's build.rs) now fails test 1. So do M3 (engine with its own builder) and M4
+    (the define misspelled). See the tables.
+D2  Moved to the Mac's Q0 instructions (coordinator: Q0 restarts at f896189 with `cargo test -p
+    om-engine-sys --features mlx` and must show backends=reference+mlx). Not verifiable from here.
+    It is a condition of the certificate below.
+D3  CLOSED. There is one define site (build.rs:117). Every file now sees the same define state,
+    and test 1 holds it there. Files that ignore the define (abi_layout.cpp, rt_accel_metal.mm,
+    rt_torus_kernel.mm) now also receive it on MLX builds. This is harmless: they include only
+    rt_abi.h or their own header (Part 1, C2), so they need no MLX include path. Only the M1 can
+    show that this compiles.
+D4  CLOSED. build.rs:105 cites commit 34d0c98, which exists on origin (head of submit/m1-q0).
+
+NEW FINDINGS
+E1  [S2] Test 1 matches one spelling of the compiler: the literal `cc::Build::new()` (mlx_define.rs:
+    42-46). Three other spellings of a separate probe builder reintroduce the exact Q0 defect and
+    pass every cloud gate:
+    - N1: `cc::Build::default()`.
+    - N1b: `use cc::Build; Build::new()`.
+    - N1c: `native()...flag("-URT_HAVE_MLX_EXECUTOR")`.
+    The doc comment (:8-10) says the structure "makes the miss impossible". It does not. A fix that
+    the reviewer tried in the mutant tree adds two lines at the top of test 1:
+        assert_eq!(build.matches("Build::").count(), 1, "one compiler, however spelled");
+        assert!(!build.contains("\"-U"), "no file may undefine what the builder defines");
+    The head passes it (30 passed), and it catches N1, N1b and N1c. Not blocking: the plausible ways
+    back (restoring the old code, adding a builder the way this file already writes one, a second
+    define site, a misspelled define, an uncompiled reader) are all caught. If adopted, adopt it
+    before the M1 run starts, since the certificate is per head.
+E2  [S3] Test 2 checks that a reader is named in build.rs, not that it is compiled. A name in the
+    rerun-if-changed list (build.rs:59-66) passes (N2b). The test also scans only .cpp and .mm, so a
+    .cc reader is missed (N2d). Neither file would be compiled by this crate, so neither can split
+    the define state inside it. The test's message (:93-94) overstates what it checks.
+E3  [S3] The scan reads only sources, not headers. A misspelled define in a header (N3b, in
+    rt_page_pool.h) passes in the cloud. That is a different defect class: the header and its .cpp
+    disagree, and on the Mac it shows up as a compile failure rather than a silent reference-only
+    probe. A typo in the probe's own #ifdef is caught (N3).
+
+MUTANTS AT f896189
+Cloud runs: `cargo test -p om-engine-sys` with the feature off, and run_tests.sh test_substrate.
+"build" means the build script fails.
+
+Part 1 mutants, adapted to the new structure:
+
+| id  | mutant                                                  | result                      | caught |
+|-----|---------------------------------------------------------|-----------------------------|--------|
+| M0  | none (PR head)                                          | 30 passed                   | -      |
+| M1  | main's build.rs                                         | mlx_define test 1 FAIL      | yes    |
+| M2  | define unconditional in native()                        | build FAIL (mlx/mlx.h)      | yes    |
+| M2b | unconditional, plus a decoy `if mlx.is_some() {}`       | build FAIL                  | yes    |
+| M3  | engine on its own cc::Build::new(), no define           | test 1 FAIL                 | yes    |
+| M4  | define misspelled in native()                           | test 1 FAIL                 | yes    |
+| M5  | probe never sets RT_BACKEND_MLX (#ifdef kept)           | pass                        | NO (*) |
+| M6  | probe always sets RT_BACKEND_MLX                        | lib :478 and test 2 FAIL    | yes    |
+| M7  | condition inverted (mlx.is_none())                      | build FAIL                  | yes    |
+| M8  | main exactly (build.rs, lib.rs, no mlx_define.rs)       | pass                        | NO (**)|
+
+Mutants the new design invites:
+
+| id   | mutant                                                 | result       | caught      |
+|------|--------------------------------------------------------|--------------|-------------|
+| N1   | probe built with cc::Build::default(), no define       | pass         | NO (E1)     |
+| N1b  | probe built with `use cc::Build; Build::new()`         | pass         | NO (E1)     |
+| N1c  | probe through native() plus -URT_HAVE_MLX_EXECUTOR     | pass         | NO (E1)     |
+| N1d  | probe through a second closure on cc::Build::new()     | test 1 FAIL  | yes         |
+| N2   | new .cpp reading the define, not compiled              | test 2 FAIL  | yes         |
+| N2b  | same, but named in the rerun-if-changed list           | pass         | NO (E2)     |
+| N2c  | same, compiled through native() (control)              | pass         | correct     |
+| N2d  | new .cc reading the define, not compiled               | pass         | NO (E2)     |
+| N3   | typo in the probe's #ifdef                             | test 2 FAIL  | yes         |
+| N3b  | typo in a header #ifdef (rt_page_pool.h)               | pass         | NO (E3)     |
+| N3c  | probe uses #if defined(...) instead (control)          | pass         | correct     |
+| N4   | define as .flag("-D...") in native(), not .define()    | test 1 FAIL  | yes         |
+
+With E1's two lines added: the head still passes (30 passed), and N1, N1b and N1c each fail test 1.
+
+(*)  M5 can only be caught where MLX builds: on the Mac, by the lib.rs:478 assertion under
+     --features mlx and by the om-server MLX suites.
+(**) M8 removes the test as well. Only review stops it.
+
+The PR head is also stronger than Part 1's state in one respect: with the define in the shared
+builder, a feature-off build that defines it no longer compiles (M2, M7: rt_embed_pool.h needs
+mlx/mlx.h). It fails at build time instead of at the probe assertion.
+
+FAILS LOUD (re-checked at f896189)
+- Feature off: `om-server intel` prints backends=reference. `verify-run --engine mlx` refuses with
+  "H-ENGINE-01: this build has no MLX executor; build om-server with --features mlx (feature=off)",
+  exit 1.
+- Feature on: OM_MLX_ROOT unset panics at build.rs:34; an empty root panics at build.rs:42.
+
+SCOPE
+Two files: the build change and its test. Nothing beyond the fix.
+
+GATES AT f896189
+| gate                                                        | result                                |
+|-------------------------------------------------------------|---------------------------------------|
+| cargo fmt --all -- --check                                  | pass                                  |
+| cargo clippy --workspace --all-targets -D warnings          | pass                                  |
+| cargo test --workspace --no-fail-fast                       | pass: 138 suites, 1983 passed,        |
+|                                                             | 0 failed, 23 ignored (+1 suite and    |
+|                                                             | +2 tests over 79d9128: mlx_define)    |
+| native/rt/tests/run_tests.sh (OM_MLX_ROOT unset)            | 13 passed, 0 failed; 3 MLX suites     |
+|                                                             | not run                               |
+| om-freeze verify                                            | 13 entries ok                         |
+| om-freeze check holes, boundary, doc, prov syn, claims,     | all ok                                |
+| wiring                                                      |                                       |
+| scripts/docs/gen_index.py --check                           | pass                                  |
+| scripts/docs/check_readme.py                                | README OK                             |
+| CI check-runs on the head                                   | 1: "fmt / clippy / test / freeze",    |
+|                                                             | completed, success                    |
+|                                                             | (2026-12-18T17:18:18Z)                |
+
+THE M1 RUN AT f896189 MUST SHOW
+- The build is on the internal disk, not the exFAT drive.
+- `cargo test --release --offline -p om-engine-sys --features mlx`: every test passes, including
+  tests::this_machine_is_identified (lib.rs:478) and both mlx_define tests.
+- `om-server intel --model` for the 8-bit and the 4-bit checkpoint: the machine line reads
+  backends=reference+mlx.
+- `cargo test --release --offline -p om-server --features mlx`: every target passes, including the
+  13 that failed in Q0 (acting 1, dag_gate 4, engines 1, mlx_server 2, overlap 3, rows 2).
+- `cargo test --release --offline -p om-drive --features mlx` still passes.
+- native/rt/tests/run_tests.sh with OM_MLX_ROOT: 16 of 16.
+- `om-server --engine mlx` starts on both checkpoints. Both R-033 replays complete, compare
+  byte-for-byte with R-033, and pass verify-run.
+- The MLX build compiles abi_layout.cpp and rt_accel_metal.mm with the define (D3 note).
+
+If E1 is adopted, the head changes, and this line and the M1 run apply to the new head instead.
+
+CERTIFIABLE: PR 120 at f896189f223d8035d746dd5813d1a661d03287ee0d79799070dfa209c6930f27, on a green M1 re-run at that head
