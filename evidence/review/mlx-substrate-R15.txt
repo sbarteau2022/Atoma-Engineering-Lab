@@ -1,0 +1,143 @@
+Independent review (R15) of PR 120: the substrate probe compiled with the MLX define
+Reviewed 2026-12-18, on the cloud host (Linux x86_64, 4 cores). The reviewer did not write the PR.
+Subject: branch submit/mlx-substrate-backend, head
+79d9128a46c9b4e161a25ccf3b1edde4cc71496edf45af12fb3f3e7e1b4a297e, base main
+bef3d417df935ad048d35236114924e80a1bcc363d3e75f39c104a107c535e11. Diff: crates/om-engine-sys/build.rs
+(+12 -3) and crates/om-engine-sys/src/lib.rs (+4, one assertion in the probe test).
+The MLX arm cannot be built here (it needs libmlx.dylib); nothing below was run on a Mac.
+
+VERDICT
+REJECT, with one cause: there is no recurrence check that runs in the cloud (D1). The code change
+itself is right (C1 to C4) and small; with D1 remedied it is certifiable on a green M1 re-run at the
+remedied head, with the additions to that run listed under MAC RE-RUN.
+
+METHOD
+- Read build.rs at the head and at main, native/rt/rt_substrate.cpp, every native/rt file that tests
+  RT_HAVE_MLX_EXECUTOR or any other feature define, om-engine-sys describe(), om-intel fit(),
+  om-server mlx::attach_checkpoint and check_build, the CI workflow, and the Q0 logs on
+  submit/m1-q0 (34d0c98, evidence/m1/q0-2026-12-18/).
+- History of the define on the probe: git log -L on rt_substrate.cpp and build.rs.
+- Gates at the head in an own worktree and CARGO_TARGET_DIR, cargo --offline, python -I -B.
+- Eight mutants in a second worktree, each run through `cargo test -p om-engine-sys` and
+  `native/rt/tests/run_tests.sh test_substrate` (what the cloud can run), restored after each.
+- Fail-loud probes: feature off (binary), feature on with OM_MLX_ROOT unset, empty, and stubbed.
+
+ROOT CAUSE: CONFIRMED BY THE EVIDENCE
+- native/rt/rt_substrate.cpp:104-107 sets RT_BACKEND_MLX only under #ifdef RT_HAVE_MLX_EXECUTOR.
+- At main, crates/om-engine-sys/build.rs:108-110 compiled rt_substrate.cpp with `native()` and no
+  define; the define was given to the engine builder only (main build.rs:120). This has been so since
+  the mlx feature entered build.rs (2b3f37c, 2026-12-13): the probe of an MLX build never named MLX.
+- Consumer: om_engine_sys::describe() turns the bits into Backends (src/lib.rs:425), and om-intel
+  Variant::fit refuses a variant whose backend the substrate lacks (crates/om-intel/src/kernels.rs:705,
+  Unfit::BackendNotCompiled, printed "backend mlx is not compiled into this build" at :620).
+  om-server mlx::attach_checkpoint calls describe() and served_kernels() (crates/om-server/src/mlx.rs:
+  696-703), the path B2-NET (PR 108, merged 9983d39) put every served band on.
+- Q0 shows exactly this: intel-4bit.log line 8 `backends=reference` on an MLX build;
+  serve-start-4bit.log refuses with H-KERNEL-01 "mlx-embed: backend mlx is not compiled into this
+  build"; cargo-om-server.log fails 13 tests in 6 targets (acting 1, dag_gate 4, engines 1,
+  mlx_server 2, overlap 3, rows 2), all MLX attach; om-drive and run_tests.sh (16/16, MLX suites
+  included: they compile with -DRT_HAVE_MLX_EXECUTOR, run_tests.sh:33) pass. Consistent with the
+  stated cause and with no other.
+
+CHECKED AND FOUND RIGHT
+C1  The fix addresses the cause, not a symptom. build.rs:115-120 defines RT_HAVE_MLX_EXECUTOR on the
+    probe's builder under the same condition (`mlx.is_some()`, which is Some exactly when
+    CARGO_FEATURE_MLX is set, build.rs:32) as the engine (build.rs:126-129). Nothing Rust-side
+    invents a backend: Backends come only from the probe's bits (src/lib.rs:425); no cfg!(feature)
+    shortcut elsewhere reports one (grep of every `feature = "mlx"` in crates/*/src).
+C2  Every translation unit whose behaviour depends on the define now gets it in the MLX build.
+    Dependents: rt_substrate.cpp (direct); rt_engine.cpp, rt_page_pool.{h,cpp},
+    rt_snapshot_store.{h,cpp}, rt_embed_pool.{h,cpp} and every engine TU that includes those headers,
+    all in ENGINE (build.rs:69-80) and compiled with the define. The TUs compiled without it do not
+    depend on it: abi_layout.cpp includes only rt_abi.h; rt_accel_metal.mm only rt_abi.h;
+    rt_internal.h only rt_abi.h; rt_torus_kernel.mm only its own header; rt_abi.h has no feature
+    #if. Other defines: RT_TESTING is never defined by build.rs (consistent); RT_COMMON_CRYPTO and
+    RT_CONTENT_TAG_PORTABLE are decided inside rt_content_tag.cpp. No other drift found.
+C3  Fails loud, feature off: the probe reports only the reference backend (the new assertion holds,
+    and `om-server intel` prints `backends=reference`); `om-server verify-run --engine mlx` refuses
+    by name: "server.mlx: H-ENGINE-01: this build has no MLX executor; build om-server with
+    --features mlx (feature=off)", exit 1 (check_build, crates/om-server/src/mlx.rs:442-447, before
+    any probe or selection).
+C4  Fails loud, feature on: OM_MLX_ROOT unset panics at build.rs:34 naming OM_MLX_ROOT=unset; an
+    empty root panics at build.rs:42 naming the missing file; a stub root (empty mlx.h and
+    libmlx.dylib) fails compiling the engine ("'mlx' does not name a type"). mlx_root() now runs
+    before the probe is compiled (at main it ran after); both orders fail before anything links.
+C5  Scope: two files, the define and one assertion. Nothing beyond the fix.
+
+DEFECTS
+D1  [S1, blocking] No recurrence check runs in the cloud. The new assertion (src/lib.rs:478,
+    `has(Mlx) == cfg!(feature = "mlx")`) can only fail in the cloud in the direction the bug did not
+    go: MLX named in a build without it. The exact regression, the probe compiled without the define
+    in an MLX build, is invisible to every cloud gate: mutant M1 (main's build.rs restored) passes
+    `cargo test -p om-engine-sys`, run_tests.sh and, by construction, CI. The PR body's "so this
+    cannot regress silently" is true only on a Mac running om-engine-sys with --features mlx, which
+    no queue runs (see D2). Why CI never caught it: gate.yml:36 runs on ubuntu-latest and gate.yml:64
+    runs `cargo test --workspace` with default features; the mlx feature cannot build there
+    (build.rs:40 requires libmlx.dylib); every om-server MLX test is required-features = ["mlx"]
+    (crates/om-server/Cargo.toml:44-64); the cloud tests of MLX selection use a hand-made Substrate
+    with Backend::Mlx (crates/om-server/src/intel.rs:1410-1419), never the probe of an MLX build; and
+    the probe test before this PR asserted the Reference bit only (src/lib.rs:474). So the drift
+    lived only in a build graph the cloud never compiles, and every PR since 108 was certified on
+    gates that cannot see it. A check that can is cheap. Either:
+    (a) apply the define at one site, inside the shared `native()` builder when mlx.is_some()
+        (harmless for abi_layout/accel_metal/torus, which do not test it: C2), and add a cloud test
+        in om-engine-sys that reads build.rs and native/rt and asserts that `RT_HAVE_MLX_EXECUTOR`
+        is defined at exactly that one site and that every native/rt TU testing the define,
+        directly or through a native/rt header, is compiled through `native()`; or
+    (b) keep per-builder defines but drive them from one list, and have build.rs emit that list
+        (cargo:rustc-env, independent of the feature) so a cloud test asserts every compiled TU
+        that depends on the define is in it.
+    Either catches M1, M3 and M4 below with the feature off. Without one, this is the same class of
+    defect waiting for the next TU.
+D2  [S2] The Mac re-run as described ("re-runs the whole Q0 packet") does not run the new assertion:
+    Q0's packet is run_tests.sh, om-drive, om-server, intel and the replays (README table); `cargo
+    test -p om-server --features mlx` does not run om-engine-sys's unit tests. The assertion has
+    never executed in the direction it exists for. Condition below.
+D3  [S3] Two independent define sites (build.rs:118 and :129) for one fact. The fix makes them agree
+    today; nothing keeps them agreeing (mutant M3). D1 (a) removes this.
+D4  [S3] build.rs:113-114 cites evidence/m1/q0-2026-12-18/ "on submit/m1-q0", a branch not merged
+    to main. If that branch is not merged the citation dangles; merge the evidence or cite the
+    commit (34d0c98).
+
+MUTANTS (cloud: `cargo test -p om-engine-sys`, feature off; and run_tests.sh test_substrate)
+  id  mutant                                                     om-engine-sys  run_tests  caught
+  M0  none (PR head)                                             pass (28)      pass       -
+  M1  drop the probe define (main's build.rs exactly)            pass           pass       NO
+  M2  probe define unconditional (feature off defines it)        FAIL :478      pass       yes
+  M3  probe keeps the define, engine builder loses it            pass           pass       NO
+  M4  typo in the probe define (RT_HAVE_MLX_EXECUTR)             pass           pass       NO
+  M5  rt_substrate.cpp never sets RT_BACKEND_MLX                 pass           pass       NO
+  M6  rt_substrate.cpp sets RT_BACKEND_MLX unconditionally       FAIL :478      pass       yes
+  M7  condition inverted (mlx.is_none())                         FAIL :478      pass       yes
+  M8  main exactly (build.rs and test as at bef3d41)             pass           pass       NO
+  The PR's test catches every "MLX claimed without the executor" mutant and none of the "executor
+  without the claim" mutants, which is the bug. M1, M3, M4 are what D1's check must catch in the
+  cloud; M5 can only be caught where MLX builds (the Mac: om-server MLX suites, and the new
+  assertion under -p om-engine-sys --features mlx). run_tests.sh test_substrate checks the Reference
+  bit only and is never compiled with the define, even with OM_MLX_ROOT set (run_tests.sh:61, 84-97).
+
+GATES AT THE HEAD (79d9128)
+  cargo fmt --all -- --check                               pass
+  cargo clippy --workspace --all-targets -D warnings       pass
+  cargo test --workspace --no-fail-fast                    pass: 137 suites, 1981 passed, 0 failed,
+                                                           23 ignored
+  native/rt/tests/run_tests.sh (OM_MLX_ROOT unset)         13 passed, 0 failed; 3 MLX suites not run
+  om-freeze verify                                         13 entries ok
+  om-freeze check holes|boundary|doc|prov syn|claims|wiring  all ok
+  scripts/docs/gen_index.py --check                        pass
+  scripts/docs/check_readme.py                             README OK
+  CI check-runs on the head                                1: "fmt / clippy / test / freeze"
+                                                           completed, success (2026-12-18T17:07:21Z)
+  (MLX arm: not buildable here.)
+
+MAC RE-RUN (required at whatever head is finally proposed, in addition to the Q0 packet)
+  - cargo test --release --offline -p om-engine-sys --features mlx: the new assertion passes.
+  - om-server intel --model (8-bit and 4-bit): the machine line reads backends=reference+mlx.
+  - the 13 om-server --features mlx tests of Q0 pass; om-drive --features mlx still passes;
+    run_tests.sh with OM_MLX_ROOT 16 of 16; both R-033 replays and verify-run.
+  - CARGO_TARGET_DIR on the internal disk, not the exFAT drive (Q0 README, wd-target-attempt/).
+
+REJECT: PR 120 at 79d9128a46c9b4e161a25ccf3b1edde4cc71496edf45af12fb3f3e7e1b4a297e. Cause: D1, no
+cloud-run recurrence check; the exact regression (M1) passes every cloud gate. The fix itself is
+right. With D1 remedied the line becomes:
+CERTIFIABLE: PR 120 at <remedied head id>, on a green M1 re-run at that head (with MAC RE-RUN above)
