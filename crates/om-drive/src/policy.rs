@@ -130,7 +130,7 @@ pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> 
 /// The name an acting regulated policy reports.
 pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
 /// The version an acting regulated policy reports.
-pub const ACTING_POLICY_VERSION: u32 = 3;
+pub const ACTING_POLICY_VERSION: u32 = 4;
 
 const ACTING_RULES: &str = "\
 the default policy fcfs-lazy-lru asks first and its answer is the default option of every decision; \
@@ -138,8 +138,9 @@ once the engine has produced one timeline, a decision with two or more options i
 only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
 every option is priced at the engine tokens still owed to finish what the decision is about, with the recompute the option is expected to force, and at the measured microseconds of those tokens; no option is priced at the present step alone; \
 admission: admit or hold the front request (asked only while a sequence is running); both owe the request's uncached prompt tokens and its first pages; admit also owes page_tokens times the pages by which the running requests and this one, each at ceil((prompt + max_new_tokens) / page_tokens), exceed the pool; \
-preempt: any other running sequence, one option per distinct page count, priced at the tokens the victim has computed and would recompute, pages freed not counted; \
-take and evict: every lossless option owes the same tokens to finish, so the default stands and the regulator is not asked; \
+take: q, q/2 or 1 query tokens for a prefill of a non-recurrent, unaligned sequence, each owing the prefill's pending tokens and their pages, so they tie and the default stands; \
+evict: all, half or one of the victims the default chose, in its order, each owing the pages wanted, so they tie and the default stands; \
+preempt: acting is not asked and the default's victim stands; in shadow, any other running sequence, one option per distinct page count, priced at the tokens the victim has computed and would recompute, pages freed not counted (acted on, that price lost tokens to the default on one case); \
 predicted error 0; ties go to the default";
 
 /// What the driver knows and the policy reads. Updated only by the pipeline,
@@ -875,19 +876,85 @@ impl Policy for RegulatedPolicy {
         self.settle(default, asked)
     }
 
-    /// Every count of the default's victims owes the same pages to finish
-    /// (`need` of them are wanted; a smaller eviction is followed by
-    /// another), so the default stands and the regulator is not asked
-    /// (ACTING_RULES).
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
-        self.inner.evict(view)
+        let default = self.inner.evict(view);
+        let asked = (|| {
+            let mut sh = self.shared.borrow_mut();
+            let k = default.len();
+            if !sh.know.measured() || k < 2 {
+                return Ok(default.clone());
+            }
+            let mut counts = vec![k];
+            for c in [k / 2, 1] {
+                if c >= 1 && !counts.contains(&c) {
+                    counts.push(c);
+                }
+            }
+            let options: Vec<(PlanAction, PlanCost)> = counts
+                .iter()
+                .map(|&c| {
+                    (
+                        PlanAction::Pages {
+                            keep: (view.candidates.len() - c) as u32,
+                            spill: c as u32,
+                        },
+                        // `k` pages are wanted whatever is spilled now.
+                        cost(0, 0, k as u32),
+                    )
+                })
+                .collect();
+            let chosen = sh
+                .ask(Subject::Engine, DecisionPoint::PageResidency, &options)?
+                .chosen();
+            Ok(default[..counts[chosen]].to_vec())
+        })();
+        self.settle(default.clone(), asked)
     }
 
-    /// Every chunk of a prefill owes the same tokens to finish (a smaller
-    /// chunk defers tokens and removes none), so the default stands and the
-    /// regulator is not asked (ACTING_RULES).
     fn take(&self, view: &SeqView) -> Take {
-        self.inner.take(view)
+        let default = self.inner.take(view);
+        let asked = (|| {
+            let mut sh = self.shared.borrow_mut();
+            let Take::Query(q) = default else {
+                return Ok(default);
+            };
+            if !sh.know.measured()
+                || view.phase != om_sched::policy::Phase::Prefill
+                || view.recurrent
+                || view.align
+                || view.cut.is_some()
+            {
+                return Ok(default);
+            }
+            let mut qs = vec![q];
+            for c in [q / 2, 1] {
+                if c >= 1 && !qs.contains(&c) {
+                    qs.push(c);
+                }
+            }
+            if qs.len() < 2 {
+                return Ok(default);
+            }
+            // Whatever is taken now, the prefill owes all its pending
+            // tokens and the pages that hold them.
+            let owed = u64::from(view.pending);
+            let pages = pages_needed(view.computed, view.pending, view.page_tokens)
+                .saturating_sub(pages_needed(view.computed, 0, view.page_tokens));
+            let options: Vec<(PlanAction, PlanCost)> = qs
+                .iter()
+                .map(|&c| {
+                    (
+                        PlanAction::StepBudget { tokens: c },
+                        cost(owed, sh.know.micros(owed), pages),
+                    )
+                })
+                .collect();
+            let chosen = sh
+                .ask(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?
+                .chosen();
+            Ok(Take::Query(qs[chosen]))
+        })();
+        self.settle(default, asked)
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
@@ -897,7 +964,9 @@ impl Policy for RegulatedPolicy {
             let Some(d) = default else {
                 return Ok(default);
             };
-            if !sh.know.measured() || view.candidates.len() < 2 {
+            // Acting leaves the victim to the default (ACTING_RULES); the
+            // price is recorded in Shadow, where it runs nothing.
+            if self.mode == Mode::Acting || !sh.know.measured() || view.candidates.len() < 2 {
                 return Ok(default);
             }
             let total: u32 = view
@@ -946,7 +1015,7 @@ mod tests {
     fn policy() -> (RegulatedPolicy, Rc<RefCell<Shared>>) {
         let reg =
             RegSide::live(regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap());
-        let mut know = Knowledge::new();
+        let mut know = Knowledge::new().with_pool(64, 4);
         know.measure(1_000_000, 100);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
@@ -1030,7 +1099,7 @@ mod tests {
             all.contains("request=5") && all.contains("request=6") && all.contains("request=7")
         );
         // A request the driver knows is no error and leaves the fault as it was.
-        shared.borrow_mut().know.known_len.insert(8, 10);
+        shared.borrow_mut().know.queued(8, 10, 6);
         assert_eq!(p.admission(&view(8)), Admission::Admit);
         assert_eq!(shared.borrow().fault.clone().unwrap().to_string(), all);
     }
