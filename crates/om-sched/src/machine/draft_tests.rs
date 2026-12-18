@@ -439,32 +439,105 @@ impl crate::policy::Policy for WatchesTheChain {
 /// full page before the query token, none missing, so a draft rule hashes
 /// and compares at most the tokens after it. Dense and recurrent, with and
 /// without the prefix cache (the second request repeats the first's prompt,
-/// so its pages are cache hits), with salted requests.
+/// so its pages are cache hits), with a salted request; and (R15 F5) with
+/// several sequences running, with a pool small enough to preempt, under the
+/// typed DAG index, with persist, and at checkpoint stride 2.
 #[test]
 fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() {
-    for (recurrent, prefix) in [(false, false), (false, true), (true, true)] {
+    let mut cases: Vec<(String, SchedulerConfig)> = Vec::new();
+    for (recurrent, prefix) in [(false, false), (false, true), (true, false), (true, true)] {
+        let name = format!("recurrent={recurrent}, prefix={prefix}");
+        cases.push((format!("one sequence, {name}"), one_seq(recurrent, prefix)));
+        cases.push((format!("four running, {name}"), cfg(recurrent, prefix)));
+        cases.push((
+            format!("pool of 12 pages, {name}"),
+            SchedulerConfig {
+                page_count: 12,
+                max_running: 3,
+                ..cfg(recurrent, prefix)
+            },
+        ));
+    }
+    for recurrent in [false, true] {
+        cases.push((
+            format!("typed DAG index, recurrent={recurrent}"),
+            SchedulerConfig {
+                prefix_index: crate::types::PrefixIndex::Dag,
+                ..one_seq(recurrent, true)
+            },
+        ));
+        cases.push((
+            format!("typed DAG index, pool of 12 pages, recurrent={recurrent}"),
+            SchedulerConfig {
+                prefix_index: crate::types::PrefixIndex::Dag,
+                page_count: 12,
+                max_running: 3,
+                ..cfg(recurrent, true)
+            },
+        ));
+        cases.push((
+            format!("persist, recurrent={recurrent}"),
+            SchedulerConfig {
+                persist: true,
+                ..one_seq(recurrent, true)
+            },
+        ));
+    }
+    cases.push((
+        "checkpoint stride 2".to_string(),
+        SchedulerConfig {
+            checkpoint_stride: Some(2),
+            ..one_seq(true, true)
+        },
+    ));
+    let mut asks_with_five_pages = 0;
+    for (name, c) in cases {
         let seen: Rc<RefCell<Vec<(usize, usize, bool)>>> = Rc::default();
-        let c = one_seq(recurrent, prefix);
         let pt = c.page_tokens as usize;
+        let (cache, alone) = (c.prefix_cache, c.max_running == 1);
         let mut s = session_with(c, Box::new(WatchesTheChain { seen: seen.clone() }));
         let prompt: Vec<u32> = (0..3 * pt as u32 + 1).map(|i| 1 + i % 9).collect();
-        s.submit(req(1, prompt.clone(), 4 * pt as u32 + 3)).unwrap();
-        s.submit(req(2, prompt.clone(), 2 * pt as u32)).unwrap();
-        let mut salted = req(3, prompt, 2 * pt as u32 + 1);
+        let lens = [4 * pt as u32 + 3, 2 * pt as u32, 2 * pt as u32 + 1];
+        s.submit(req(1, prompt.clone(), lens[0])).unwrap();
+        s.submit(req(2, prompt.clone(), lens[1])).unwrap();
+        let mut salted = req(3, prompt.clone(), lens[2]);
         salted.cache_salt = b"tenant".to_vec();
         s.submit(salted).unwrap();
         let (done, _) = run(&mut s, verify_answers);
-        assert_eq!(done.len(), 3);
+        assert_eq!(done.len(), 3, "{name}");
         let seen = seen.borrow();
-        assert!(seen.len() > 6 * pt / 4, "asks: {}", seen.len());
+        // With several running, a step of one sequence (the only kind the
+        // rule is asked about) may not occur; alone it always does.
+        assert!(!alone || !seen.is_empty(), "{name}: no ask");
         for &(tokens, entries, same) in seen.iter() {
-            let what = format!("recurrent={recurrent}, prefix={prefix}, tokens={tokens}");
+            let what = format!("{name}, tokens={tokens}");
             assert!(same, "{what}: the chain is not the chain of the tokens");
             assert_eq!(entries, (tokens - 1) / pt, "{what}: entries");
             assert!(tokens - entries * pt <= pt, "{what}: tail");
         }
-        assert!(seen.iter().any(|&(_, entries, _)| entries >= 5));
+        asks_with_five_pages += seen.iter().filter(|x| x.1 >= 5).count();
+        // What keeping the chain costs the core: nothing with the prefix
+        // cache on (the view carries `hashes`); with it off, one page hash
+        // per full page, never a page twice while a sequence keeps its pages.
+        let hashed = s.core().draft_chain_pages_hashed();
+        if cache {
+            assert_eq!(hashed, 0, "{name}");
+        } else {
+            let needed = seen.iter().any(|x| x.1 > 0);
+            assert_eq!(hashed > 0, needed, "{name}");
+            if alone {
+                let pages: u64 = lens
+                    .iter()
+                    .map(|&l| (prompt.len() as u64 + u64::from(l)) / pt as u64)
+                    .sum();
+                assert!(
+                    hashed <= pages,
+                    "{name}: {hashed} page hashes for {pages} pages"
+                );
+            }
+        }
     }
+    assert!(asks_with_five_pages > 20);
 }
 
 #[test]
