@@ -478,10 +478,16 @@ pub fn served_bands(page_tokens: u32) -> Vec<Band> {
 /// What `rt_mlx_model_executor.cpp` runs for `operation` in `band` under
 /// `read`, read from its code; `None` for an operation it does not run.
 ///
-/// - `linear` hands one row to `mx::quantized_matmul` (MLX `qmv`); several
-///   rows of a prefill chunk to it too (MLX `qmm` and kin); two or more
-///   decode rows to `linear_rows` (`rt_qmv_rows`), which the executor turns
-///   on only under the paged read (`rows_`).
+/// - `linear` hands one row to `mx::quantized_matmul` (MLX `qmv_fast`); a
+///   prefill chunk of 2 to [`DISPATCH_ROWS_MAX`] rows to it too, where MLX
+///   picks a kernel per matrix ([`KernelVariant::MlxQmatmulDispatch`]); a
+///   longer chunk to it, where every matrix goes to `qmm` or `qmm_splitk`;
+///   two or more decode rows to `linear_rows` (`rt_qmv_rows`), which the
+///   executor turns on only under the paged read (`rows_`).
+/// - The head reads the last row of a single-sequence pass only
+///   (`rt_mlx_model_executor.cpp:1378`, `:1384`: `linear(last, ...)`, one
+///   row, so MLX `qmv_fast`) in every prefill chunk and lone decode row; in a
+///   joint decode pass it is `linear_rows` like every matrix.
 /// - `paged_step` is the paged read with one query row and a context before
 ///   it: every decode row, and a one-token prefill chunk that follows
 ///   another (a context of two or more after it). Every other pass gathers
@@ -501,7 +507,9 @@ pub fn executor_runs(read: AttnRead, operation: Operation, band: Band) -> Option
         Operation::Linear | Operation::Head if one_row => MlxQmv,
         Operation::Linear | Operation::Head if decode && read == AttnRead::PagedDecode => RtQmvRows,
         Operation::Linear | Operation::Head if decode => MlxQmv,
-        Operation::Linear | Operation::Head => MlxQmm,
+        Operation::Head => MlxQmv,
+        Operation::Linear if band.rows().range().1 <= DISPATCH_ROWS_MAX => MlxQmatmulDispatch,
+        Operation::Linear => MlxQmm,
         Operation::Position => MlxRope,
         Operation::AttentionPaged if paged => RtPagedSdpa,
         Operation::AttentionPaged => MlxSdpa,
@@ -514,6 +522,15 @@ pub fn executor_runs(read: AttnRead, operation: Operation, band: Band) -> Option
         | Operation::MoeExperts => return None,
     })
 }
+
+/// The most rows of a prefill chunk for which MLX 0.32.5 may still give a
+/// matrix to a kernel other than `qmm`: `dispatch_qmm_t` sends up to 16 rows
+/// to `qmv_mma` for a matrix that passes its gate (`quantized.cpp`
+/// 2226-2229, read in `evidence/intake/qmv-rows/AUDIT.txt` §3), and the
+/// largest vector limit on the M1 is 14 (`quantized.cpp` 108-120). From 17
+/// rows every matrix goes to `qmm` or `qmm_splitk`. A fact of the MLX
+/// release the executor links, not of a model.
+pub const DISPATCH_ROWS_MAX: u32 = 16;
 
 /// Whether each sequence of a pass in `band` brings one query row: every
 /// decode pass, and a prefill pass of one row.
@@ -1237,12 +1254,26 @@ mod tests {
         assert_eq!(k.bands.len(), served_bands(page()).len());
         use KernelVariant::*;
         let decode4 = band(Phase::Decode, 4, 300);
+        let prefill13 = band(Phase::PrefillChunk, 13, 300);
         let prefill16 = band(Phase::PrefillChunk, 16, 300);
+        let prefill17 = band(Phase::PrefillChunk, 17, 300);
+        let prefill64 = band(Phase::PrefillChunk, 64, 300);
         let prefill1 = band(Phase::PrefillChunk, 1, 300);
         let first = band(Phase::PrefillChunk, 1, 1);
         assert_eq!(chosen(&k, decode4, Operation::Linear), RtQmvRows);
+        assert_eq!(chosen(&k, decode4, Operation::Head), RtQmvRows);
         assert_eq!(chosen(&k, decode4, Operation::AttentionPaged), RtPagedSdpa);
-        assert_eq!(chosen(&k, prefill16, Operation::Linear), MlxQmm);
+        // A short prefill piece is MLX's per-matrix dispatch, not one kernel;
+        // from 17 rows every matrix is `qmm`.
+        assert_eq!(chosen(&k, prefill13, Operation::Linear), MlxQmatmulDispatch);
+        assert_eq!(chosen(&k, prefill16, Operation::Linear), MlxQmatmulDispatch);
+        assert_eq!(chosen(&k, prefill17, Operation::Linear), MlxQmm);
+        assert_eq!(chosen(&k, prefill64, Operation::Linear), MlxQmm);
+        // The head of a prefill chunk reads its last row only: MLX's vector
+        // kernel, factored, at every width.
+        for b in [prefill13, prefill16, prefill17, prefill64] {
+            assert_eq!(chosen(&k, b, Operation::Head), MlxQmv, "{b}");
+        }
         assert_eq!(chosen(&k, prefill16, Operation::AttentionPaged), MlxSdpa);
         assert_eq!(chosen(&k, prefill1, Operation::Head), MlxQmv);
         assert_eq!(chosen(&k, prefill1, Operation::AttentionPaged), RtPagedSdpa);
@@ -1362,6 +1393,101 @@ mod tests {
                 && e.contains("chosen=rt-paged-sdpa")
                 && e.contains("executor=mlx-sdpa")
                 && e.contains("attn_read=GatherSdpa"),
+            "{e}"
+        );
+    }
+
+    /// The reading of PR 108's first version, planted: `mlx-qmm` named for
+    /// the head and for every prefill chunk of two rows or more. The executor
+    /// check refuses it at the first band where the executor runs something
+    /// else (the review's blocker B2): the band probe and `agree` read the
+    /// executor, not the registry.
+    #[test]
+    fn the_registry_reading_qmm_for_the_head_and_short_pieces_is_refused() {
+        use om_intel::kernels::{Entry, VARIANTS};
+        use om_ir::kernel::RowSpan;
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let qmm = VARIANTS
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxQmm)
+            .unwrap();
+        let old_qmm = Entry {
+            operations: &[Operation::Linear, Operation::Head],
+            rows: RowSpan {
+                min: 2,
+                max: u32::MAX,
+            },
+            ..*qmm
+        };
+        let planted: Vec<Entry> = VARIANTS
+            .iter()
+            .filter(|e| {
+                !(e.variant == KernelVariant::MlxQmatmulDispatch
+                    || e.variant == KernelVariant::MlxQmm
+                    || (e.variant == KernelVariant::MlxQmv && e.rows.min >= 2))
+            })
+            .copied()
+            .chain([old_qmm])
+            .collect();
+        let registry = Registry::new(&planted).unwrap();
+        let bound = bind_bands(
+            &registry,
+            &machine,
+            &needs(&dense_4bit()).unwrap(),
+            Purpose::Serve,
+            &served_bands(page()),
+        )
+        .unwrap();
+        let e = agree(&bound, AttnRead::PagedDecode)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("executor does not run")
+                && e.contains("prefill rows=2")
+                && e.contains("chosen=mlx-qmm")
+                && e.contains("executor=mlx-qmatmul-dispatch"),
+            "{e}"
+        );
+        // With only the short pieces taken out of the old entry, the head is
+        // what is refused.
+        let wide = Entry {
+            rows: RowSpan {
+                min: 17,
+                max: u32::MAX,
+            },
+            ..old_qmm
+        };
+        let planted: Vec<Entry> = VARIANTS
+            .iter()
+            .filter(|e| {
+                !(e.variant == KernelVariant::MlxQmm
+                    || (e.variant == KernelVariant::MlxQmv && e.rows.min >= 2))
+            })
+            .copied()
+            .chain([wide])
+            .collect();
+        let registry = Registry::new(&planted).unwrap();
+        let needs_head: Vec<_> = needs(&dense_4bit())
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.operation == Operation::Head)
+            .collect();
+        let bands: Vec<Band> = served_bands(page())
+            .into_iter()
+            .filter(|b| b.phase() == Phase::PrefillChunk && b.rows().range().0 >= 17)
+            .collect();
+        let bound = bind_bands(&registry, &machine, &needs_head, Purpose::Serve, &bands).unwrap();
+        let e = agree(&bound, AttnRead::PagedDecode)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("operation=head")
+                && e.contains("chosen=mlx-qmm")
+                && e.contains("executor=mlx-qmv"),
             "{e}"
         );
     }

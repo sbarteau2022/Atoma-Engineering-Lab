@@ -20,8 +20,8 @@ use om_drive::run::FILE_CORE;
 use om_drive::{verify_run, Driver, RunRecord};
 use om_intel::kernels::{bands_within, bind_bands, needs, Machine, Registry};
 use om_intel::Purpose;
-use om_ir::core::{KernelChoice, NotReportedReason, Phase, Reported};
-use om_ir::kernel::{ContextSpan, KernelVariant, Operation, RowSpan};
+use om_ir::core::{KernelChoice, NotReportedReason, OperationId, Phase, Reported, VariantId};
+use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_ir::regulator::Mode;
 use std::fs;
 
@@ -29,26 +29,9 @@ use std::fs;
 /// budget of the workload (52 tokens).
 const CONTEXT: u32 = 1024;
 
-/// The registry's kernels for the reference executor's two registered
-/// operations, in every band a run of `shape` can step in: a prefill chunk of
-/// up to `prefill_chunk` rows, and a decode row once a token is held. The
-/// reference executor runs each sequence alone (`PassRule::Alone`).
-fn reference_binding(f: &Fixture, shape: Shape) -> KernelBinding {
-    let substrate = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
-    let machine = Machine {
-        substrate: &substrate,
-        accelerator: None,
-    };
-    let model_needs: Vec<_> = needs(&f.spec.model.facts())
-        .unwrap()
-        .into_iter()
-        .filter(|n| matches!(n.operation, Operation::Position | Operation::AttentionPaged))
-        .collect();
-    assert_eq!(
-        model_needs.len(),
-        2,
-        "the fixture has attention with a position"
-    );
+/// Every band a run of `shape` can step in: a prefill chunk of up to
+/// `prefill_chunk` rows, and a decode row once a token is held.
+fn bands_of(shape: Shape) -> Vec<Band> {
     let mut bands = bands_within(
         Phase::PrefillChunk,
         RowSpan {
@@ -68,6 +51,29 @@ fn reference_binding(f: &Fixture, shape: Shape) -> KernelBinding {
             max: CONTEXT,
         },
     ));
+    bands
+}
+
+/// The registry's kernels for the reference executor's two registered
+/// operations, in every band of [`bands_of`]. The reference executor runs
+/// each sequence alone (`PassRule::Alone`).
+fn reference_binding(f: &Fixture, shape: Shape) -> KernelBinding {
+    let substrate = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+    let machine = Machine {
+        substrate: &substrate,
+        accelerator: None,
+    };
+    let model_needs: Vec<_> = needs(&f.spec.model.facts())
+        .unwrap()
+        .into_iter()
+        .filter(|n| matches!(n.operation, Operation::Position | Operation::AttentionPaged))
+        .collect();
+    assert_eq!(
+        model_needs.len(),
+        2,
+        "the fixture has attention with a position"
+    );
+    let bands = bands_of(shape);
     let registry = Registry::shipped().unwrap();
     let bound = bind_bands(&registry, &machine, &model_needs, Purpose::Verify, &bands).unwrap();
     KernelBinding::new(
@@ -181,6 +187,103 @@ fn a_run_that_binds_kernels_names_them_in_every_step_and_verifies() {
     }
 }
 
+/// A binding that names another pair of variants in every band: markers, so
+/// that a step recorded in any band but its own names other kernels. It is
+/// not a selection (the variants do not implement the operations; the log
+/// checks ids, not what a variant does), and the run is the reference
+/// executor's: this tests the band the recorder states, not the registry.
+/// Per band, its kernels as (operation id, variant id) pairs.
+type Markers = Vec<(Band, Vec<(u16, u16)>)>;
+
+fn marker_binding(shape: Shape) -> (KernelBinding, Markers) {
+    let all = KernelVariant::ALL;
+    let n = all.len();
+    let bands = bands_of(shape);
+    assert!(bands.len() <= n * n, "a distinct pair for every band");
+    let named: Vec<(Band, Vec<(u16, u16)>)> = bands
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            (
+                *b,
+                vec![
+                    (Operation::Position.id().0, all[i / n].id().0),
+                    (Operation::AttentionPaged.id().0, all[i % n].id().0),
+                ],
+            )
+        })
+        .collect();
+    let binding = KernelBinding::new(
+        named
+            .iter()
+            .map(|(b, list)| {
+                (
+                    b.id(),
+                    list.iter()
+                        .map(|&(o, v)| KernelChoice {
+                            operation: OperationId(o),
+                            variant: VariantId(v),
+                            bytes_read: Reported::NotReported(
+                                NotReportedReason::NoPerKernelCounters,
+                            ),
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    (binding, named)
+}
+
+/// Review blocker B3 of `evidence/review/b2-net-R15.txt`: each step names the
+/// kernels of its own band. On the reference executor every sequence is its
+/// own pass, so a step's band is its phase, its rows and its context after
+/// the step (`position_start + rows`). With a different pair of variants in
+/// every band, a step recorded at the context before the step, or in any
+/// other band, names other kernels; the run must also replay.
+#[test]
+fn each_step_names_the_kernels_of_its_own_band() {
+    for recurrent in [false, true] {
+        let mut f = Fixture::new(recurrent);
+        let shape = Shape::small();
+        let (binding, named) = marker_binding(shape);
+        f.spec.kernels = Some(binding);
+        let dir = Dir::new("kernels-markers");
+        let rec = run(&f, shape, &dir);
+        let log = core_log(&rec);
+        let of = |b: Band| named.iter().find(|(x, _)| *x == b).map(|(_, l)| l);
+        let (mut steps, mut edge) = (0, 0);
+        for e in log.entries() {
+            let Entry::Step(s) = e else { continue };
+            let step = s.body();
+            let rows = step.input_tokens.len() as u32;
+            let own = Band::of(step.phase, rows, step.position_start + rows).unwrap();
+            let before = Band::of(step.phase, rows, step.position_start).unwrap();
+            assert_eq!(
+                step.band,
+                Reported::Value(own.id()),
+                "recurrent={recurrent} position_start={} rows={rows}",
+                step.position_start
+            );
+            let Reported::Value(list) = &step.kernels else {
+                panic!("a bound step names no kernels (recurrent={recurrent})");
+            };
+            let got: Vec<(u16, u16)> = list.iter().map(|k| (k.operation.0, k.variant.0)).collect();
+            assert_eq!(Some(&got), of(own), "recurrent={recurrent} band={own}");
+            steps += 1;
+            if before != own {
+                // At an octave edge the band before the step names other
+                // kernels: a recorder that used it would be seen here.
+                assert_ne!(of(before), Some(&got));
+                edge += 1;
+            }
+        }
+        assert!(steps > 0 && edge > 0, "steps={steps} edge={edge}");
+        verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+    }
+}
+
 /// The receipts of this workload with no kernels bound, as the build before
 /// kernels were bound wrote them: main at 28de43b, the same workload and
 /// `receipts` fold run there, twice, in separate processes, with the same
@@ -241,5 +344,12 @@ fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
         assert_eq!(log.entries().len(), entries, "recurrent={recurrent}");
         assert_eq!(receipts(&log), pinned, "recurrent={recurrent}");
         verify_run(&rec.dir, rec.digest, &f.spec).unwrap();
+        // A record of version 1 replays unbound even under a spec that
+        // binds kernels (a run recorded before kernels were bound, verified
+        // by today's attach): the record, not the spec, says whether its
+        // steps name kernels.
+        let mut bound = f.spec.clone();
+        bound.kernels = Some(reference_binding(&f, Shape::small()));
+        verify_run(&rec.dir, rec.digest, &bound).unwrap();
     }
 }

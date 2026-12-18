@@ -1321,9 +1321,14 @@ mod tests {
             &not_oracle("mlx-qmv"),
             &not_oracle("mlx-qmm"),
             &not_oracle("rt-qmv-rows"),
+            &not_oracle("mlx-qmatmul-dispatch"),
         ]
         .map(|s| s.as_str())
         .join("; ");
+        // The head runs on one row of a pass: never the matrix kernels.
+        let head = [&not_oracle("mlx-qmv"), &not_oracle("rt-qmv-rows")]
+            .map(|s| s.as_str())
+            .join("; ");
         let decode = format!(
             "  band [decode rows=1 context=4097..=8192 id=0x604d]
     embed (model) -> none (H-KERNEL-01; {})
@@ -1334,7 +1339,7 @@ mod tests {
     gated_delta_update (30 layers) -> none (H-KERNEL-01; {})
     moe_route (40 layers) -> none (H-KERNEL-01)
     moe_experts (40 layers) -> none (H-KERNEL-01)
-    head (model) -> none (H-KERNEL-01; {weights})
+    head (model) -> none (H-KERNEL-01; {head})
     activation (40 layers) -> none (H-KERNEL-01; {})
     sample (model) -> none (H-KERNEL-01; {})
     2 of 11 operations have a variant

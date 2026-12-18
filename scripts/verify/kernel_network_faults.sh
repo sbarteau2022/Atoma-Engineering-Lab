@@ -432,6 +432,65 @@ run_fault M65 crates/om-intel/src/kernels.rs om-intel \
     "" \
     "State a variant's set-aside reason once per entry"
 
+# ---- R15 of PR 108: the survivors X3 to X12, and B2's misreading.
+
+run_fault M66 crates/om-drive/src/record.rs om-drive \
+    ".map(|&i| plan.seqs()[i].context_len.saturating_add(1))" \
+    ".map(|&i| plan.seqs()[i].context_len)" \
+    "Record a joint pass at the context before the step (X3)"
+
+run_fault M67 crates/om-drive/src/record.rs om-drive \
+    "                    && s.embed_count == 0
+" \
+    "" \
+    "Group a row that embeds into a joint pass (X4)"
+
+run_fault M68 crates/om-drive/src/record.rs om-drive \
+    "let after = u32::try_from(end).map_err(|_| {" \
+    "let after = u32::try_from(u64::from(s.context_len)).map_err(|_| {" \
+    "Record a sequence's own pass at the context before the step (X5)" "--test kernels"
+
+run_fault M69 crates/om-drive/src/run.rs om-drive \
+    "    } else {
+        None
+    };
+    let engine = build_engine(" \
+    "    } else {
+        StepKernels::of(spec).map_err(|e| named(\"engine\", e))?
+    };
+    let engine = build_engine(" \
+    "Replay a run that named no kernels binding the spec's (X6)" "--test kernels"
+
+run_fault M70 crates/om-intel/src/kernels.rs om-intel \
+    "Unfit::Phase(_) | Unfit::Rows { .. } | Unfit::Context { .. }" \
+    "Unfit::Phase(_) | Unfit::Rows { .. }" \
+    "Count an entry of another context as serving the band (X8)"
+
+run_fault M71 crates/om-drive/src/record.rs om-drive \
+    "                    && src.settings.test_arm == TestArm::Off =>" \
+    "                    =>" \
+    "Accept MLX kernels under a test arm (X12)"
+
+run_fault M72 crates/om-server/src/mlx.rs om-server \
+    "        Operation::Head => MlxQmv," \
+    "        Operation::Head => MlxQmm," \
+    "Read the head of a prefill pass as qmm (B2a)"
+
+run_fault M73 crates/om-server/src/mlx.rs om-server \
+    "Operation::Linear if band.rows().range().1 <= DISPATCH_ROWS_MAX => MlxQmatmulDispatch," \
+    "" \
+    "Read a prefill piece of 2 to 16 rows as qmm (B2b)"
+
+run_fault M74 crates/om-intel/src/kernels.rs om-intel \
+    "const DISPATCH_ROWS: RowSpan = RowSpan { min: 2, max: 16 };" \
+    "const DISPATCH_ROWS: RowSpan = RowSpan { min: 2, max: 1 };" \
+    "Register no dispatch entry for pieces of 2 to 16 rows (B2b)"
+
+run_fault M75 crates/om-intel/src/kernels.rs om-intel \
+    "        certified: JOINT," \
+    "        certified: SERVED_UNDER_LOAD," \
+    "Certify rt-qmv-rows by rows that ran before its code (B1)"
+
 echo "----"
 echo "Summary: $KILLED/$TOTAL killed, $SURVIVED survived"
 [ "$SURVIVED" -eq 0 ]

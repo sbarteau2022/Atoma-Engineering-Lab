@@ -17,8 +17,11 @@
 //! - The kernels the served MLX executor runs (throughput class,
 //!   `rt_mlx_model_executor.cpp`, compiled only with the `mlx` feature):
 //!   each row is certified by the ledger rows that passed on the served path
-//!   on the M1 (R-030 PR-MLX-3, R-033 replies under load, R-034 the served
-//!   64-token schedule), and none has a measured cost: every cost is hole
+//!   on the M1 and ran that row's code at their pins (R-030 PR-MLX-3 at
+//!   `eadef0c`, R-033 replies under load at `58f02cb` and `d1c347e`, R-034
+//!   the served 64-token schedule at `2a45776`; the joint pass of several
+//!   sequences, `rt_qmv_rows`, only by R-036 at `d2c3cec`, the first pin
+//!   that holds it), and none has a measured cost: every cost is hole
 //!   `H-CALIB-01`. Each band has at most one fit among them, so no ranking
 //!   is needed for the served path (rule "one fit is chosen" below). The
 //!   MLX and Metal kernels of the source under `sandbox/` are not rows.
@@ -169,25 +172,39 @@ pub const SERVED_AFFINE: &[AffineAccept] = &[
 ];
 
 /// The parity receipts of the served MLX path on the M1: PR-MLX-3 on both
-/// checkpoints and both reads (R-030) and its gates on the served 64-token
-/// schedule (R-034).
+/// checkpoints and both reads (R-030, at `eadef0c`), and its gates on the
+/// served 64-token schedule (R-034, at `2a45776`). Each pin holds the code
+/// of every entry certified by it (checked by `git show <pin>:` of
+/// `native/rt/rt_mlx_model_executor.cpp`; listed in PR 108). Neither pin
+/// holds a pass of several sequences: the executor of that time computed
+/// each sequence as its own pass (R-035).
 const SERVED: &[(SubstrateClass, &str)] = &[(MACOS_ARM64, "R-030"), (MACOS_ARM64, "R-034")];
 
-/// As [`SERVED`], with the joint decode steps under load (R-033): the
-/// receipt of a kernel that only a step of several sequences reaches.
-const SERVED_JOINT: &[(SubstrateClass, &str)] = &[
+/// As [`SERVED`], with R-033 (400 of 400 replies under load, at `58f02cb`
+/// and `d1c347e`): every sequence still its own pass, so R-033 certifies a
+/// kernel that a served decode step of one sequence runs (the paged read,
+/// the device argmax), not a joint pass.
+const SERVED_UNDER_LOAD: &[(SubstrateClass, &str)] = &[
     (MACOS_ARM64, "R-030"),
     (MACOS_ARM64, "R-033"),
     (MACOS_ARM64, "R-034"),
 ];
 
-/// Row invariance of a served MLX kernel: shown end to end on the served
-/// path, not kernel by kernel.
+/// The receipt of the joint pass of several rows (`rt_qmv_rows`,
+/// `build_rows`, `build_verify`): R-036 (PR-VERIFY-M-1 at `d2c3cec`, the
+/// first pin holding `native/rt/rt_qmv_rows.h`), as card K-LIN-3 §9 names
+/// it.
+const JOINT: &[(SubstrateClass, &str)] = &[(MACOS_ARM64, "R-036")];
+
+/// Row invariance of a served MLX kernel in a pass of several rows: shown
+/// end to end on the served executor, not kernel by kernel (card K-LIN-3
+/// §9). R-030's gate 7 is not evidence for it: at `eadef0c` two sequences
+/// in one plan ran as two passes.
 const JOINT_EQUALS_SOLO: &str =
-    "R-030 gate 7 (a joint step of several sequences is bit-identical to \
-                                 each sequence's solo step, through every kernel of the step) and \
-                                 R-033 (400 of 400 replies under load equal the prompt served \
-                                 alone)";
+    "R-036 property 1 (a verify pass of M rows equals M single steps at M = 2, 4, 8 and 16, \
+     both checkpoints, runs A and B) and crates/om-server/tests/rows.rs (200 sequence steps \
+     in 42 shared passes equal solo in tokens, logits, pages and snapshots; \
+     evidence/review/s7c-R15.txt); a pass of one row is that row alone";
 
 const TWO_PHASES: &[Phase] = &[Phase::PrefillChunk, Phase::Decode];
 const ATTN_AND_GD: KindSet = KindSet::of(&[LayerKind::FullAttention, LayerKind::GatedDelta]);
@@ -197,6 +214,21 @@ const ONE_UP: RowSpan = RowSpan::ANY;
 const ONE_ROW: RowSpan = RowSpan { min: 1, max: 1 };
 const TWO_UP: RowSpan = RowSpan {
     min: 2,
+    max: u32::MAX,
+};
+/// The prefill rows where MLX 0.32.5 may give a matrix to a kernel other
+/// than `qmm`: `dispatch_qmm_t` sends up to 16 rows to `qmv_mma` for a
+/// matrix that passes its gate (`quantized.cpp` 2226-2229), and the largest
+/// vector limit on generation 13 is 14 (`quantized.cpp` 108-120); both read
+/// in `evidence/intake/qmv-rows/AUDIT.txt` §3. A fact of the MLX release
+/// the executor links, not of a model.
+const DISPATCH_ROWS: RowSpan = RowSpan { min: 2, max: 16 };
+/// From 17 rows: every matrix goes to `qmm` or `qmm_splitk`. Read for
+/// generation 13 (the M1 every certifying row ran on), where the vector limit
+/// is 14, 10 or 6 rows by shape; a generation with a limit above 16 needs a
+/// fresh reading before these spans hold there.
+const QMM_ROWS: RowSpan = RowSpan {
+    min: 17,
     max: u32::MAX,
 };
 /// A context of at least two tokens after the step: the sequence held at
@@ -233,10 +265,13 @@ const MLX: Entry = Entry {
     costs: &[],
 };
 
-/// The paged read's row invariance on the served path.
-const PAGED_ROWS: &str = "R-030 gate 7 and R-033 with the paged read served (R-030 passed both \
-                          reads); rt::paged_sdpa reads each sequence's own pages through its own \
-                          block table (native/rt/rt_paged_sdpa.cpp)";
+/// The paged read's row invariance on the served path: in a joint pass the
+/// executor calls it once per row, each on its own pages
+/// (`rt_mlx_model_executor.cpp` `build_rows`).
+const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through its own block \
+                          table (native/rt/rt_paged_sdpa.cpp), called once per row of a joint \
+                          pass (build_rows); R-036 property 1 and crates/om-server/tests/rows.rs \
+                          (s7c-R15) show the joint pass equal to solo";
 
 /// Every kernel variant in this source tree.
 ///
@@ -256,7 +291,7 @@ const PAGED_ROWS: &str = "R-030 gate 7 and R-033 with the paged read served (R-0
 /// has no row here.
 ///
 /// The paged read for decode is registered because it is what the server
-/// runs and what R-030, R-033 and R-034 certified; ledger rows R-021 and
+/// runs and what R-030, R-033 and R-034 ran; ledger rows R-021 and
 /// R-038 to R-040 measured it slower than the gather read in the
 /// microbenchmark and say it is not registered for decode until changed and
 /// measured. Registering both reads for decode would leave two unranked fits
@@ -353,14 +388,52 @@ pub const VARIANTS: &[Entry] = &[
         },
         ..MLX
     },
-    // Several rows of a prefill chunk: MLX's matrix kernels, per weight
-    // (K-LIN-4). Not row-invariant, so no decode band.
+    // The head of a prefill chunk of several rows: the executor takes the
+    // last row only (`rt_mlx_model_executor.cpp:1378`, then
+    // `linear(last, ...)` at `:1384`), one row, so MLX's vector kernel
+    // (K-LIN-2, K-LIN-5 §2). R-030 (whole prompts of 13 to 1,024 rows) and
+    // R-034 (pieces of 13 to 64 rows) ran it at their pins.
     Entry {
-        variant: KernelVariant::MlxQmm,
-        operations: &[Operation::Linear, Operation::Head],
+        variant: KernelVariant::MlxQmv,
+        operations: &[Operation::Head],
         layer_kinds: ATTN_AND_GD,
         phases: &[Phase::PrefillChunk],
         rows: TWO_UP,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::Factored),
+        row_invariance: RowInvariance::Proven {
+            evidence: "the head reads one row of the pass, the last \
+                       (rt_mlx_model_executor.cpp:1378, :1384)",
+        },
+        ..MLX
+    },
+    // A prefill chunk of 2 to 16 rows: MLX's per-matrix dispatch (the
+    // variant's own text). Certified by the rows that ran such a piece at
+    // their pins: case chat-b02, 13 rows, fed whole by R-030 and as one
+    // piece by R-034 (`evidence/m1/mlx3/cases-mlx3.txt`, SHA-256
+    // `ca8c13df...`, the `cases_sha256` both runs print). No ledger row ran
+    // a piece of 2 to 12 or 14 to 16 rows.
+    Entry {
+        variant: KernelVariant::MlxQmatmulDispatch,
+        operations: &[Operation::Linear],
+        layer_kinds: ATTN_AND_GD,
+        phases: &[Phase::PrefillChunk],
+        rows: DISPATCH_ROWS,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::ByMatrix),
+        row_invariance: RowInvariance::NotShown,
+        ..MLX
+    },
+    // A prefill chunk of 17 rows or more: every matrix goes to MLX's matrix
+    // kernels `qmm` or `qmm_splitk`, per weight (K-LIN-4). Not
+    // row-invariant, so no decode band. The head is not among its
+    // operations (above).
+    Entry {
+        variant: KernelVariant::MlxQmm,
+        operations: &[Operation::Linear],
+        layer_kinds: ATTN_AND_GD,
+        phases: &[Phase::PrefillChunk],
+        rows: QMM_ROWS,
         weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
         form: Some(DequantForm::PerWeight),
         row_invariance: RowInvariance::NotShown,
@@ -374,7 +447,8 @@ pub const VARIANTS: &[Entry] = &[
             variant: KernelVariant::MlxQmv,
             evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
                        factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
-                       single steps at M = 2, 4, 8, 16) and R-030 gate 7",
+                       single steps at M = 2, 4, 8, 16) and crates/om-server/tests/rows.rs \
+                       (s7c-R15)",
         },
         operations: &[Operation::Linear, Operation::Head],
         layer_kinds: ATTN_AND_GD,
@@ -382,7 +456,7 @@ pub const VARIANTS: &[Entry] = &[
         rows: TWO_UP,
         weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
         form: Some(DequantForm::Factored),
-        certified: SERVED_JOINT,
+        certified: JOINT,
         ..MLX
     },
     // Half-split RoPE: `mx::fast::rope`, not traditional.
@@ -423,7 +497,7 @@ pub const VARIANTS: &[Entry] = &[
         row_invariance: RowInvariance::Proven {
             evidence: PAGED_ROWS,
         },
-        certified: SERVED_JOINT,
+        certified: SERVED_UNDER_LOAD,
         ..MLX
     },
     Entry {
@@ -436,7 +510,7 @@ pub const VARIANTS: &[Entry] = &[
         row_invariance: RowInvariance::Proven {
             evidence: PAGED_ROWS,
         },
-        certified: SERVED_JOINT,
+        certified: SERVED_UNDER_LOAD,
         ..MLX
     },
     // The gated-delta update: conv1d and SiLU on the window, rms_norm of q
@@ -460,7 +534,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::MlxArgmax,
         operations: &[Operation::Sample],
         layer_kinds: KindSet::NONE,
-        certified: SERVED_JOINT,
+        certified: SERVED_UNDER_LOAD,
         ..MLX
     },
 ];
@@ -1522,18 +1596,36 @@ mod tests {
                 assert_eq!(e.class, KernelClass::Oracle, "{}", e.variant);
                 assert_eq!(e.backend, Backend::Reference, "{}", e.variant);
             } else {
-                // The served MLX kernels: throughput, on Metal, certified on
-                // the M1 by the served-path rows only, never in verify.
+                // The served MLX kernels: throughput, on Metal, never in
+                // verify, certified on the M1 by rows whose pin holds the
+                // entry's code. The joint pass `rt_qmv_rows` exists from
+                // R-036's pin on and is certified by R-036 alone (card K-LIN-3
+                // §9); every other entry ran at the pins of R-030, R-033 and
+                // R-034, which hold no joint pass.
                 assert_eq!(e.class, KernelClass::Throughput, "{}", e.variant);
                 assert_eq!(e.backend, Backend::Mlx, "{}", e.variant);
                 assert_eq!(e.device, Device::Accelerator(AcceleratorKind::Metal));
                 assert!(!e.phases.contains(&Phase::Verify), "{}", e.variant);
-                assert!(
-                    e.certified
-                        .iter()
-                        .all(|(c, row)| *c == MACOS_ARM64
-                            && ["R-030", "R-033", "R-034"].contains(row))
-                );
+                let rows: Vec<&str> = e.certified.iter().map(|(_, r)| *r).collect();
+                assert!(e.certified.iter().all(|(c, _)| *c == MACOS_ARM64));
+                if e.variant == KernelVariant::RtQmvRows {
+                    assert_eq!(rows, ["R-036"], "{}", e.variant);
+                } else {
+                    assert!(
+                        !rows.is_empty()
+                            && rows.iter().all(|r| ["R-030", "R-033", "R-034"].contains(r)),
+                        "{}: {rows:?}",
+                        e.variant
+                    );
+                }
+                // No row-invariance or family evidence of a served entry
+                // cites R-030's gate 7: it ran two sequences as two passes.
+                if let RowInvariance::Proven { evidence } = e.row_invariance {
+                    assert!(!evidence.contains("gate 7"), "{}", e.variant);
+                }
+                if let Family::EqualTo { evidence, .. } = e.family {
+                    assert!(!evidence.contains("gate 7"), "{}", e.variant);
+                }
             }
             // A quantized reader states its form; nothing else does.
             assert_eq!(
@@ -1605,6 +1697,7 @@ mod tests {
              context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, mlx-qmv: it is of class \
              throughput, and the purpose needs class oracle; mlx-qmm: it is of class throughput, \
              and the purpose needs class oracle; rt-qmv-rows: it is of class throughput, and the \
+             purpose needs class oracle; mlx-qmatmul-dispatch: it is of class throughput, and the \
              purpose needs class oracle)"
         );
     }
@@ -1814,6 +1907,31 @@ mod tests {
         // Only band-shape misses: no entry this band could have had.
         let e = chosen(&[prefill_only], &s, &a).unwrap_err();
         assert_eq!(e.hole(), HoleId::Kernel01, "{e}");
+        // An entry for another context or other rows is not in band either
+        // (each clause of the rule, so dropping one is seen).
+        let short_context = Entry {
+            variant: KernelVariant::ReferencePosition,
+            context: ContextSpan { min: 0, max: 8 },
+            ..decode
+        };
+        let wide_only = Entry {
+            variant: KernelVariant::ReferencePosition,
+            rows: RowSpan {
+                min: 2,
+                max: u32::MAX,
+            },
+            ..decode
+        };
+        for other in [short_context, wide_only] {
+            let e = chosen(&[decode, other], &s, &a).unwrap_err();
+            assert!(
+                e.set_aside
+                    .iter()
+                    .any(|(_, why)| matches!(why, Unfit::Context { .. } | Unfit::Rows { .. })),
+                "{e}"
+            );
+            assert_eq!(e.hole(), HoleId::Discover01, "{e}");
+        }
         // An in-band entry unfit for another reason is the kernel's hole.
         let oracle_only = Entry {
             variant: KernelVariant::ReferencePosition,

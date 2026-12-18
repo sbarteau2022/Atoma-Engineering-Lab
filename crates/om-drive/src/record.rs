@@ -1381,11 +1381,14 @@ mod tests {
 
     /// The MLX executor's grouping (`rt_mlx_model_executor.cpp`, `execute`):
     /// the rows the engine answered, in plan order, `max` at a time; a group
-    /// of two or more is one decode pass at the longest context reached, a
-    /// group of one and every other sequence run alone.
+    /// of two or more is one decode pass at the longest context reached
+    /// after the step, a group of one and every other sequence run alone.
     #[test]
     fn rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone() {
-        use om_sched::abi::{PageRef as Slot, PlanLimits, Sampling, SeqStep, RT_INVALID_ARGUMENT};
+        use om_sched::abi::{
+            EmbedRef, EmbedSpan, PageRef as Slot, PlanLimits, Sampling, SeqStep,
+            RT_INVALID_ARGUMENT,
+        };
         use om_sched::determinism::Mode as DetMode;
         let limits = PlanLimits {
             page_tokens: 16,
@@ -1394,19 +1397,22 @@ mod tests {
             vocab_size: 260,
             has_recurrent: false,
         };
-        // (context, query tokens, answered): a row; a prefill chunk; a row;
-        // a row; a row the engine refused.
+        // (context, query tokens, embedded rows, answered): a row at the
+        // edge of an octave (context 8, 9 after the step); a prefill chunk;
+        // a row; a row; one query token with an embedded input, which is not
+        // a row (`is_row`: no embeddings); a row the engine refused.
         let shape = [
-            (4, 1, true),
-            (0, 3, true),
-            (9, 1, true),
-            (2, 1, true),
-            (5, 1, false),
+            (8, 1, 0, true),
+            (0, 3, 0, true),
+            (3, 1, 0, true),
+            (2, 1, 0, true),
+            (6, 1, 1, true),
+            (5, 1, 0, false),
         ];
         let seqs = shape
             .iter()
             .enumerate()
-            .map(|(i, &(context_len, n, _))| SeqStep {
+            .map(|(i, &(context_len, n, embedded, _))| SeqStep {
                 seq_id: i as u64 + 1,
                 tokens: vec![7; n],
                 context_len,
@@ -1419,7 +1425,18 @@ mod tests {
                 sample: Sampling::Greedy,
                 drafts: vec![],
                 emit_logits: false,
-                embed_spans: vec![],
+                embed_spans: (0..embedded)
+                    .map(|_| EmbedSpan {
+                        query_offset: 0,
+                        rows: 1,
+                        embed: EmbedRef {
+                            index: 0,
+                            generation: 1,
+                        },
+                        embed_row: 0,
+                        reserved: 0,
+                    })
+                    .collect(),
             })
             .collect();
         let plan = StepPlan::build(1, DetMode::Deterministic, seqs, &limits).unwrap();
@@ -1430,7 +1447,7 @@ mod tests {
             seqs: shape
                 .iter()
                 .enumerate()
-                .map(|(i, &(_, _, ok))| om_engine_sys::engine::SeqReport {
+                .map(|(i, &(_, _, _, ok))| om_engine_sys::engine::SeqReport {
                     seq_id: i as u64 + 1,
                     status: if ok { RT_OK } else { RT_INVALID_ARGUMENT },
                     tokens: if ok { vec![7] } else { vec![] },
@@ -1449,22 +1466,114 @@ mod tests {
                 done_ns: 0,
             },
         };
-        let pair = Some(Band::of(Phase::Decode, 2, 10).unwrap());
+        // The context after the step decides the band: 9 is past the octave
+        // that holds the 8 before it, so a band at the context before the
+        // step would be another band.
+        let pair = Some(Band::of(Phase::Decode, 2, 9).unwrap());
+        assert_ne!(pair, Some(Band::of(Phase::Decode, 2, 8).unwrap()));
         assert_eq!(
             PassRule::Rows { max: 2 }.joint(&plan, &report).unwrap(),
-            vec![pair, None, pair, None, None]
+            vec![pair, None, pair, None, None, None]
         );
-        let three = Some(Band::of(Phase::Decode, 3, 10).unwrap());
+        let three = Some(Band::of(Phase::Decode, 3, 9).unwrap());
         assert_eq!(
             PassRule::Rows { max: 8 }.joint(&plan, &report).unwrap(),
-            vec![three, None, three, three, None]
+            vec![three, None, three, three, None, None]
         );
         assert_eq!(
             PassRule::Alone.joint(&plan, &report).unwrap(),
-            vec![None; 5]
+            vec![None; 6]
         );
         // The cap the served rule uses is the executor header's.
         assert!(qmv_rows_max().unwrap() >= 2);
+    }
+
+    /// Kernels are bound for the MLX executor only under the served settings
+    /// (the paged read, no test arm): what it groups under another setting
+    /// is not stated here, so such a spec is refused by name.
+    #[test]
+    fn kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused() {
+        use crate::config::MlxSource;
+        use om_engine_sys::engine::{MlxSettings, MoePath};
+        use om_engine_sys::weights::{TensorNaming, WeightsDesc};
+        use om_ir::model::Supplied;
+        let f = crate::writer::common::Fixture::new(false);
+        let one = KernelBinding::new(vec![(
+            Band::of(Phase::Decode, 1, 2).unwrap().id(),
+            vec![om_ir::core::KernelChoice {
+                operation: om_ir::kernel::Operation::Position.id(),
+                variant: om_ir::kernel::KernelVariant::MlxRope.id(),
+                bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+            }],
+        )])
+        .unwrap();
+        let spec = |attn_read, test_arm| EngineSpec {
+            executor: Executor::Mlx(Box::new(MlxSource {
+                dir: std::path::PathBuf::from("/checkpoint"),
+                weights: WeightsDesc {
+                    naming: TensorNaming::SafetensorsV1,
+                    shards: vec![std::path::PathBuf::from("/checkpoint/a.safetensors")],
+                    prefix: String::new(),
+                    quant_group_size: 64,
+                    quant_bits: 4,
+                    quant_rules: vec![],
+                    norm_eps: Supplied::stated(1e-6),
+                    attn_output_gate: Supplied::stated(false),
+                    attn_qk_norm: Supplied::stated(false),
+                    moe: None,
+                    gated_delta: None,
+                    tie_embeddings: Supplied::stated(true),
+                },
+                weights_digest: [0; 32],
+                kernel_answer: None,
+                settings: MlxSettings {
+                    attn_read,
+                    moe_path: MoePath::DecodeFast,
+                    profile: false,
+                    test_arm,
+                    ignored_prefixes: vec![],
+                },
+                overlap: false,
+            })),
+            kernels: Some(one.clone()),
+            model: f.spec.model.clone(),
+            kv_dtype: f.spec.kv_dtype,
+        };
+        let served = StepKernels::of(&spec(AttnRead::PagedDecode, TestArm::Off))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
+        for (read, arm) in [
+            (AttnRead::PagedDecode, TestArm::Verify),
+            (AttnRead::PagedDecode, TestArm::ScaleTable),
+            (AttnRead::GatherSdpa, TestArm::Off),
+        ] {
+            let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
+            assert!(
+                e.contains("drive.kernels")
+                    && e.contains("only under the served settings")
+                    && e.contains(&format!("attn_read={read:?}"))
+                    && e.contains(&format!("test_arm={arm:?}")),
+                "{e}"
+            );
+        }
+        // The reference executor: each sequence alone. No binding: none.
+        // (The fixture's spec is the integration crate's type, so its fields
+        // are copied over.)
+        let reference = |kernels| EngineSpec {
+            model: f.spec.model.clone(),
+            kv_dtype: f.spec.kv_dtype,
+            executor: Executor::Reference,
+            kernels,
+        };
+        assert_eq!(
+            StepKernels::of(&reference(Some(one)))
+                .unwrap()
+                .unwrap()
+                .rule,
+            PassRule::Alone
+        );
+        assert!(StepKernels::of(&reference(None)).unwrap().is_none());
     }
 
     #[test]
