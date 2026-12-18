@@ -537,3 +537,28 @@ a control that shows they move, and M14, M17 and M18 fail. The code change is a 
 that returns two lengths and adds one integer to the core; the answers, digests and replay
 are unchanged and all gates pass. P2-1, P2-2 and P2-4 are real but need a contrived edit or
 only thin a check that still holds; they can ride with the next change to this file.
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 127 head 57a157e into main c6c9da9 with --no-ff; it merged with no conflict. The
+review file comes from submit/lane-linear-review (f72ff25). Gates, toolchain 1.100.1, own
+CARGO_TARGET_DIR, run on the same merge one commit earlier (on b0211eb; the only difference to
+this merge is the §11 fold commit c6c9da9, which touches ONE_MIND.md and adjustment-log/ only):
+  fold_log.py --check-pr HEAD^1                           ok
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2049 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+Re-run on this merge: fold --check-pr, gen_index --check, check_readme, verify, check doc,
+claims, wiring: all ok.
+Scope note for the owner's 17:46Z hold ("needs to be O(n) or O(1)"): this change makes the
+lane's CPU cost O(n log n) per reply, not O(n) or O(1). O(1) needs a first-occurrence rule,
+which changes the drafting rule and is the owner's call. The hold on long-context runs is
+not lifted by this certificate alone; the owner decides whether O(n log n) is enough.
+Owed (non-blocking): P2-1, P2-2 (N8: a rebuild of the automaton past 64 tokens survives),
+P2-4, with the next change to lane.rs. No engine shell, executor or attach code changes, so
+no M1 suite is owed for this certificate.
+
+CERTIFIED: PR 127 at 57a157e67b60d584a9bfb0f1d3cd338f69f5cbba4dee83c5943488d2da0c35f5
