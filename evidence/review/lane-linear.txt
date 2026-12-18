@@ -122,3 +122,94 @@ edited afterwards except by a dated amendment that says what and why.
 
 
 ------------------------------------------------------------------ RESULTS
+
+5. RESULTS (2026-12-18, cloud host, toolchain 1.100.1)
+
+ 5.1 H-1 HOLDS. At main bef3d41, a throwaway timing (not committed) of
+     Automaton::push, `cargo test --release -p om-drive --lib`, period-2
+     tokens, page 16:
+        n        period 2      generator over 1000
+        8,192    68 ms         2.4 ms
+        16,384   271 ms        4.8 ms
+        32,768   1,208 ms      10.3 ms
+        65,536   5,405 ms      18.5 ms
+     4.0x, 4.5x and 4.5x per doubling on period 2: quadratic. Linear on the
+     stream without repeats. One run each; the host is shared.
+
+ 5.2 H-3 WAS KILLED AS FIRST BUILT, and the design was amended. With the
+     prefix cache off the core keeps no chain at all (machine.rs registers
+     full blocks only under cfg.prefix_cache), so `SeqState.hashes` was empty
+     at every ask and D-2/D-3 fell back to the whole sequence. The new test
+     caught it at the first ask (dense, prefix cache off, 13 tokens).
+     AMENDMENT to D-1 (2026-12-18, after that failure): with the prefix cache
+     off the core keeps `Seq.draft_chain`, extended in `ask_drafts` by one
+     page hash per full computed page (amortized one SHA-256 of a page per
+     page_tokens tokens, only for sequences the draft rule is asked about).
+     With the cache on the view carries `hashes` as designed. `hashes` itself
+     is not filled when the cache is off, so nothing else in the core sees a
+     difference.
+     After the amendment H-3 HOLDS: om-sched
+     `the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token`
+     (dense without the cache, dense with it, recurrent with it; a repeated
+     prompt so pages are cache hits; one salted request): at every ask the
+     chain equals the recomputed one and has floor((tokens - 1) / page) entries.
+
+ 5.3 H-2 HOLDS. Link-cut steps (rotations plus path hops) for n appends,
+     om-drive `the_recency_work_of_n_appends_grows_no_faster_than_n_log_n`:
+        pattern               4,096     16,384     65,536   growth per 4x
+        one repeated token    12,286    49,150     196,606  4.00, 4.00
+        period 2              32,742    131,046    524,262  4.00, 4.00
+        period 7              32,682    130,986    524,202  4.01, 4.00
+        Fibonacci word        113,462   550,090    2,593,235  4.85, 4.71
+        generator over 4      70,106    331,888    1,526,472  4.73, 4.60
+        generator over 1000   16,233    66,372     274,638  4.09, 4.14
+     Largest is 40 steps per token (Fibonacci word, 65,536); the 64 n log2 n
+     line is 1,024 per token there, so that line is loose and the growth line
+     is the one that binds.
+
+ 5.4 H-4 HOLDS. (a) brute force equals the automaton on every prefix of the
+     random sweep (unchanged test) and of the six patterns at 96 tokens (new).
+     (b) the folded prefix equals prefix_digest at every length 1 to 5,000
+     with the core's chain, with a lagging chain and with a chain longer than
+     the tokens. (c) every existing test passes; edits to existing tests:
+     the hand-built DraftView gained its chain, and
+     `a_proposal_over_a_stale_prefix_is_refused...` now uses 16 tokens
+     instead of 15. Reason, stated because it is more than a field: the lane
+     now compares its chain with the core's, so a planted stale entry that
+     the core's chain reaches is found by the lane itself, which rebuilds
+     (new test `a_lane_chain_that_differs_from_the_cores_is_rebuilt...`).
+     Only the lane's newest entry, for the page holding the query token, is
+     out of the core's reach; the old test's point (the regulator's binding
+     does not come from the lane's cache) is kept by planting there.
+
+ 5.5 H-5, reported only. Same throwaway timing after the fix:
+        n        period 2     generator over 1000
+        8,192    2.1 ms       3.1 ms
+        16,384   1.9 ms       4.8 ms
+        32,768   4.1 ms       11.0 ms
+        65,536   8.7 ms       28.6 ms
+     Period 2 at 65,536: 5,405 ms to 8.7 ms. The stream without repeats is
+     slower at 65,536 (18.5 to 28.6 ms, one run each, 0.15 to 0.44
+     microseconds per token): the forest costs more than a short walk did.
+
+ 5.6 Gates at the fix commit: fmt clean; clippy --workspace --all-targets
+     -D warnings clean; workspace tests 1,987 passed, 0 failed; om-freeze
+     doc, claims, holes, wiring, boundary, prov syn, intake parity ok; README
+     check ok. MLX suites not run: the lane is refused on MLX
+     (pipeline.rs, drive.lane), and the om-sched change is one field on a
+     view and one private field, but this is MLX-UNVERIFIED until the staging
+     Mac pass runs.
+
+ 5.7 What this does and does not show.
+     Shown: per ask, the lane's hashing and comparing no longer grow with the
+     sequence, and the recency update is O(log n) amortized by count.
+     NOT O(1): the owner asked for O(n) or O(1). The total is O(n log n) for a
+     reply, not O(n). I found no way to keep "longest suffix, then its most
+     recent earlier occurrence" in O(1) amortized; SAM-Decoding gets O(1) by
+     drafting from the first occurrence. That is a rule change (new policy
+     digest, new acceptance evidence) and is the owner's call.
+     Not measured: engine time, tokens per second, the M1. Not changed: the
+     automaton's memory, O(n) states per sequence (two per token at most,
+     plus the forest's five words per state); the one-time O(n log n) build
+     at the first ask and after a preemption gives the pages up; the core's
+     own per-step work outside ask_drafts.

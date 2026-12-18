@@ -192,6 +192,11 @@ pub struct DraftView<'a> {
     /// Every token the sequence holds: the prompt, then what was generated.
     /// The last one is the query token of this step.
     pub tokens: &'a [u32],
+    /// The chain hashes (`BlockManager::chain_hash`, salted with `salt`) of
+    /// the full pages of `tokens` the core has accounted: the first
+    /// `chain.len() * page_tokens` tokens. A draft rule that binds its draft
+    /// to the prefix hashes on from the last entry instead of from the start.
+    pub chain: &'a [BlockHash],
     /// The request's cache salt (what else changes the K/V of a prefix).
     pub salt: &'a [u8],
     /// The request's stop tokens. A draft holding one is refused
