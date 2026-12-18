@@ -1,0 +1,5 @@
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-core)
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-drive)
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-server)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 9.39s

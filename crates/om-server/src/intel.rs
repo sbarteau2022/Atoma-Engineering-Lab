@@ -1389,13 +1389,23 @@ mod tests {
             ..stated
         };
         let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap();
+        // The machine is the live probe's, so why the MLX kernels are set
+        // aside depends on the build: one without the MLX executor does not
+        // hold the backend; one with it (the `mlx` feature, where the probe
+        // names the backend) holds it and lacks the device, since this
+        // report was given no accelerator record. The M1 found the second
+        // arm untested (2026-12-18, Q0 at 79d9128).
+        let why = if machine.backends.has(Backend::Mlx) {
+            "it runs on device metal and the hardware record holds none"
+        } else {
+            "backend mlx is not compiled into this build"
+        };
         assert!(
-            text.contains(
+            text.contains(&format!(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
-                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: backend \
-                 mlx is not compiled into this build; rt-paged-sdpa: backend mlx is not \
-                 compiled into this build)\n"
-            ),
+                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: {why}; \
+                 rt-paged-sdpa: {why})\n"
+            )),
             "{text}"
         );
         assert!(

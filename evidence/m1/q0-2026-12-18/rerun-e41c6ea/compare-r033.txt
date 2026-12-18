@@ -1,0 +1,4 @@
+replay1 4bit: 413 lines compared with R-033, 0 differ, 0 extra | s2_accept verdict: PASS
+replay1 8bit: 413 lines compared with R-033, 0 differ, 0 extra | s2_accept verdict: PASS
+replay2 4bit: 413 lines compared with R-033, 0 differ, 0 extra | s2_accept verdict: PASS
+replay2 8bit: 413 lines compared with R-033, 0 differ, 0 extra | s2_accept verdict: PASS

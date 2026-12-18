@@ -1,0 +1,356 @@
+LENGTH-HISTORY: independent R15 review
+Reviewer: independent adversarial reviewer (not the author). 2026-12-18.
+Reviewed: commits 17e1ea9..2cd03c1 (git diff 17e1ea9 2cd03c1), in a separate
+worktree at 2cd03c1 with its own CARGO_TARGET_DIR, toolchain cargo +1.100.1.
+Nothing in the author's code was changed; every probe and mutant below was
+applied in the review worktree and reverted (git checkout, touch).
+
+VERDICT: CERTIFIABLE at 2cd03c1. No blocking finding. Seven SHOULD-FIX (four
+test gaps, three wording points in part 5) and notes.
+
+
+WHAT WAS RUN
+
+ R-1 cargo +1.100.1 test -p om-drive --test acting_cost -- --nocapture
+     7 passed, 0 failed. Run again with --test-threads=1 for the two grid
+     tests so the per-case lines could be parsed without interleaving.
+ R-2 cargo +1.100.1 test -p om-drive -p om-sched --no-fail-fast: all pass.
+ R-3 cargo +1.100.1 fmt --all -- --check: exit 0.
+     cargo +1.100.1 clippy --workspace --all-targets -- -D warnings: exit 0.
+ R-4 A second worktree at 17e1ea9 (own target dir) to compare the withheld
+     arm against the code before the change (finding 2).
+ R-5 A temporary print in counted_len and at the completion feed
+     (pipeline.rs:570) to read what the rule actually did on the hold-out
+     grid (findings 5, 6, 12). Reverted.
+ R-6 A temporary test file (not committed) for depth 1 against depth 2,
+     draft lane, caps of 1 and 2, and cancels (findings 9 to 12).
+ R-7 15 mutants, one at a time (table at the end).
+
+
+FINDINGS
+
+ 1. NOTE. The code is the frozen design of part 3. No deviation found.
+    crates/om-drive/src/policy.rs:
+    - :158 HISTORY_WINDOW = 64, :161 HISTORY_MIN = 4.
+    - :228-234 finished(): a Length end is kept as u32::MAX ("longer than
+      any count"), a Stop end as its token count; trimmed from the front
+      above 64.
+    - :254 survivors are the kept counts strictly greater than g
+      (*n > generated), g = held - prompt.
+    - :255 fewer than 4 survivors: the bound.
+    - :259 index (3k).div_ceil(4) - 1 of the ascending sort.
+    - :260-262 prompt + min(L, max_new), then max(held + 1), then
+      min(bound). Never above the bound. Integers only (no float in the
+      diff outside the pre-existing mean_end print in the test).
+    - :301 the prediction replaces the bound for the running requests and
+      for the asking one; nothing else in admission() changed.
+    pipeline.rs:573-576 feeds only Stop and Length completions; every other
+    FinishReason (Engine, StepFailed, Cancelled, deadline, pool) is skipped.
+    Nothing looks tuned after the data: the four mutants that move a
+    parameter (index +1, index -1, minimum 4 to 5, window 64 to 8) all
+    still pass the hold-out H-2 and H-3 assertions, so the pass does not
+    sit on a knife edge of the chosen values.
+
+ 2. NOTE. The withheld arm is unchanged.
+    - ACTING_RULES extracted from policy.rs at 17e1ea9 and at 2cd03c1 (the
+      literal, with Rust line continuations applied): equal, 1627 bytes
+      both, as 5.1 says. ACTING_POLICY_NAME and ACTING_POLICY_VERSION (4)
+      are untouched context lines of the diff.
+    - counted_len returns the bound before reading anything new when
+      history is None (:247-249), with the same refusal text as before.
+    - The printed tables of the two pre-existing acting_cost tests at
+      17e1ea9 and at 2cd03c1 are identical line for line (diff empty).
+    - Stronger: the part-4 workload driven at 17e1ea9 in Acting (a
+      temporary test in the 17e1ea9 worktree, same generator) gives the
+      same steps, engine tokens and preemptions as the "withheld" line at
+      2cd03c1 in all 64 grid cases (seeds 1 to 8). 0 differences.
+
+ 3. NOTE. Every number in 5.3, 5.4 and 5.5 reproduces from the printed
+    output.
+    5.3: 2714/15661/115, 3109/14658/18, 3085/14728/22; 4 more steps,
+    4 more tokens, 8 identical. 5.2's "9 to 19 of 24 stop early on seeds 1
+    and 2": printed 11, 9 (dense), 19, 15 (recurrent).
+    5.4: 7662/44168/220/95000, 8667/41916/52/105238, 8497/41874/54/103393;
+    0 cases with more steps, 2 with more tokens (recurrent seed 4, pages
+    28, both arrival rates, +4 each), 34 identical. 170 fewer steps (1.96
+    %), 835 more than Off (10.9 %), tokens 5.19 % under Off.
+    5.5: all 24 dense cases identical in steps and tokens; dense capped
+    9 to 14 of 24 (stopped 10 to 15); the 170 steps are recurrent seeds 4,
+    5, 6, 8 (48, 80, 2, 40), stopped 21, 18, 16, 15; seeds 3 and 7 are 0.
+    Arrival pairs: 23 of 24 equal, the other (recurrent, seed 5, 40 pages)
+    differs by one step in both arms. 10238 and 1845 (18.0 %) are right.
+    H-5 run counts (64 + 16 + 8) match the test code (acting_cost.rs:155-
+    162 replays every InRun run).
+
+ 4. NOTE. The generator matches part 4 as clarified in 5.2, and the
+    clarifications are honest. acting_cost.rs:322-355: MMIX constants,
+    state >> 33 (high 31 bits), x then y per request, 4 + x mod 37,
+    16 + y mod 17, i mod 6 = 5 takes the shared prefix over its first
+    min(16, len) tokens, i mod 5 = 4 is seeded, stops are t mod 13 = 5
+    (asserted 20). Three at the start, pools 28 and 40, arrivals every 1
+    and 3. None of the three clarifications changes a kill line or picks
+    between outcomes; the stop rule was not changed. Parts 1 to 4 are
+    byte-identical between 17e1ea9 and 2cd03c1 (the diff of the file has
+    no removed line above the results line). 2cd03c1 edits only one bullet
+    of 5.5, and the corrected count (23 of 24) is the right one.
+    What cannot be checked from here: that no run of the arm preceded
+    17e1ea9. The commit order supports it; the commit times are 16:26:04
+    (preregistration) and 16:41:43 (code and results), fifteen minutes
+    apart. I found nothing in the code or the numbers that suggests a
+    parameter was set after data.
+
+ 5. SHOULD-FIX (wording, 5.5 first bullet). "the three-quarter point is a
+    capped one and the prediction is the bound" is not true of every dense
+    case. With a print in counted_len, on the hold-out grid the dense
+    runs printed 72 predictions below the bound (live run and its replay
+    together, so 36 live), in 6 of the 24 dense cases (seed 7 at 40 pages; seed 8 at 28 and 40 pages; both arrival
+    rates). They changed no step or token count, so "identical to
+    withheld" stands; the stated reason does not. Say: the prediction is
+    the bound in 18 of 24 dense cases, and where it is not it changed no
+    count.
+
+ 6. SHOULD-FIX (wording, 5.5 first bullet). "The rule gains only where
+    fewer than a quarter of recent replies hit their cap" reads as a
+    property of a run and is not one. Recurrent seed 8 gains 40 steps
+    with 9 of 24 replies capped (37.5 %); dense seeds 6 and 8 have the
+    same 15 of 24 early stops and gain nothing; recurrent seeds 3 (16
+    stopped) and 7 (15 stopped) gain nothing. What is true by construction
+    (checked on all 1504 printed below-bound predictions, live and replay): a prediction is
+    below the bound only when at most floor(k/4) of the k kept counts
+    ABOVE g are capped, at the moment it is asked. The early-stop count of
+    a run does not separate the cases that gain from those that do not;
+    the fixture does, and why is not established by this packet.
+
+ 7. SHOULD-FIX (wording, 5.5 or 5.1). The window W = 64 never bound in any
+    run of the packet. Each run has 24 requests (14 in H-4); the longest
+    history at any prediction on the hold-out grid was 22. So the results
+    are for "every finished request of the run", and say nothing about a
+    window. Mutant M16 (window 8) passes every test including the
+    hold-out H-2 and H-3 assertions. Also, part 3 says the effect of W, N
+    and the three-quarter point "is reported on the development seeds
+    only (section 5)"; 5.3 reports that they were left as set, and no
+    effect of any of them.
+
+ 8. SHOULD-FIX (test gap). The strict ">" of the survivor filter
+    (policy.rs:254) is not pinned. Mutant M1 (">=") passes all six unit
+    tests and all of acting_cost. No unit test has a kept count equal to
+    g. One assertion closes it (for example four kept counts of which one
+    equals g: three survive under ">", four under ">=").
+
+ 9. SHOULD-FIX (test gap). "Only Stop and Length feed the history"
+    (pipeline.rs:573-576) is not pinned. Mutant M7 (every completion
+    feeds, cancelled ones included) passes everything: no test in the
+    packet ends a request any other way under InRun. I ran one by hand
+    (three cancels at step 20, both fixtures, seeds 4 and 5): the real
+    code runs and replays; there is no committed test of it.
+
+10. SHOULD-FIX (test gap). The asking request's own prediction is not
+    pinned. Mutant M18 (running requests predicted, the asker counted at
+    its bound) passes everything. In the unit fixture the asker (prompt 4,
+    cap 4) needs 2 pages either way, and the hold-out assertion is only
+    the two booleans.
+
+11. SHOULD-FIX (test gap). Nothing ties the constants to the rules text or
+    the arm to the record end to end.
+    - HISTORY_RULES (policy.rs:167-168) spells "64" and "4" as literals.
+      A change of HISTORY_WINDOW or HISTORY_MIN leaves the text, and so
+      the policy digest, as it was (M16 changes the window and no digest
+      or test notices). Assert the constants against the text, or build
+      the text from them.
+    - No test asserts that a Withheld acting run's record carries the
+      acting digest. Mutant M17 (the withheld arm also given the history,
+      so it reports the history policy) fails only the hold-out H-2
+      assertion, because the two arms become equal; the rest of the
+      om-drive suite passes. The comparison in finding 2 was done by hand.
+    - The hold-out test asserts H-2 and H-3 as booleans
+      (acting_cost.rs:590-591). The totals quoted in 5.4 are printed, not
+      asserted: mutants M2, M3 and M8 change the rule and the integration
+      tests pass (the unit tests catch them). If the quoted totals are to
+      be a regression lock, assert them.
+
+12. NOTE. Replay (H-5) is sound; nothing found that fails silently.
+    run.rs:757-768 computes the history policy's digest with the caller's
+    draft flags and sets InRun only on an exact match; any other digest
+    replays Withheld, and run.rs:823 then refuses a replay whose opening
+    policy digest is not the manifest's. Checked by hand:
+    - InRun with a draft lane (Fixed(4), acting, both fixtures): live run
+      completes; verify_run with the same spec reruns every plan (267 and
+      173). verify_run without the lane, and with the other lane length,
+      both refuse by name ("the replay's scheduler policy is not the one
+      the run was made under ..."). The message blames the draft flags,
+      which is the cause there.
+    - A Withheld record cannot be replayed as InRun: the arm is read from
+      manifest.sched_policy, which run.rs:724 ties to the first input
+      receipt and the manifest digest binds. Mutant M12 (always InRun)
+      fails 51 tests across the om-drive suite; mutant M6 (always
+      Withheld) fails four acting_cost tests. Neither passes quietly.
+    - A record whose digest is the history policy's but whose regulator
+      is not Acting is refused at open (pipeline.rs:275).
+    - A digest that matches neither: replays Withheld and is refused at
+      run.rs:823.
+
+13. NOTE. Edge cases, all clean.
+    - Preempted requests: over the 4608 Stop and Length completions of the
+      hold-out grid (all arms and the replays), known_len - prompt equals
+      the completion's token count every time, so g is the generated count
+      (stop token included, as in the kept counts) and is not counted
+      twice after a preemption and recompute. 332 printed predictions
+      (live and replay, so 166 live) were for an asking request with
+      g > 0, a preempted one returning.
+    - 48 completions ended by Stop exactly at their cap; they are kept as
+      their count, which is what part 3 says.
+    - max_new_tokens 0 is refused by the scheduler (om-sched
+      machine.rs:925) before the policy sees it. Caps of 1 and 2 mixed
+      into the workload: replies equal withheld's, the run replays.
+    - u32: prompt + max_new above u32::MAX is refused at machine.rs:946;
+      the code uses saturating_add; 3k is at most 192. u32::MAX as the
+      capped mark cannot collide with a real count.
+    - Depth 2: the acting_cost runs are at pipeline_depth 2 and do plan
+      ahead (one RequestStepAhead per step in the input log). Depth 1 and
+      depth 2 InRun runs give the same replies and both replay; two live
+      depth-2 runs of the same workload have the same decision-log head.
+      The history is changed only in apply(), from the completions of an
+      applied input, and the replay applies the logged inputs in order
+      through the same function at the recorded depth.
+    - Ordering: VecDeque in arrival order, sort_unstable on u32 (equal
+      keys are indistinguishable), BTreeMap and BTreeSet elsewhere.
+
+14. NOTE. The last clamp is dead code. Since L > g, prompt + min(max_new,
+    L) is already at least held + 1 whenever max_new > g, and is the bound
+    otherwise; .max(held + 1) and .min(bound) never change the value
+    (policy.rs:262). Harmless, and it states the design's sentence; it
+    cannot be tested.
+
+
+MUTANTS (one at a time; unit = cargo test -p om-drive --lib policy::tests,
+integration = cargo test -p om-drive --test acting_cost; "suite" = all of
+om-drive, run only where marked)
+
+ M1  policy.rs:254  "> generated" to ">= generated"
+     SURVIVES. unit pass, integration pass. (finding 8)
+ M2  policy.rs:259  quantile index + 1
+     caught by unit: a_capped_length..., fewer_than_four...,
+     only_lengths_above... Integration passes.
+ M3  policy.rs:259  quantile index - 1
+     caught by unit: the same three. Integration passes.
+ M4  policy.rs:230  capped kept as its count, not u32::MAX
+     caught by unit: a_capped_length...; and by integration:
+     length_history_changes_nothing_where_every_reply_runs_to_its_cap.
+ M5  policy.rs:231  window never trimmed
+     caught by unit: the_history_keeps_the_last_sixty_four. Integration
+     passes (the window never binds, finding 7).
+ M6  run.rs:764     verify_run always Withheld
+     caught by integration: roomy pool, every-reply-to-its-cap,
+     development seeds, hold-out seeds (the replay refuses).
+ M7  pipeline.rs:576 every completion feeds the history
+     SURVIVES. unit pass, integration pass. (finding 9)
+ M8  policy.rs:255  "< HISTORY_MIN" to "<= HISTORY_MIN"
+     caught by unit: a_capped_length..., fewer_than_four...,
+     only_lengths_above... Integration passes.
+ M10 pipeline.rs:573-574 Stop and Length swapped
+     caught by integration: every-reply-to-its-cap, hold-out seeds.
+     Unit passes (the feed is in the pipeline).
+ M11 policy.rs:254  filter on held, prompt not subtracted
+     caught by unit (four tests) and by integration (hold-out seeds).
+ M12 run.rs:764     verify_run always InRun
+     caught by the suite: 51 tests fail. acting_cost alone passes (it
+     replays only InRun runs).
+ M13 pipeline.rs:275 InRun not refused outside Acting
+     caught by integration: length_history_is_refused_outside_acting.
+ M16 policy.rs:158  HISTORY_WINDOW 64 to 8
+     SURVIVES. unit pass, integration pass. (findings 7, 11)
+ M17 pipeline.rs:408 the withheld arm also given the history
+     caught only by integration: hold-out seeds (H-2 fails because the
+     arms are equal). The rest of the suite passes. (finding 11)
+ M18 policy.rs:301  asking request counted at its bound
+     SURVIVES. unit pass, integration pass. (finding 10)
+
+ Four survivors of fifteen: M1, M7, M16, M18. Each is a test gap, not a
+ fault in the code as written.
+
+
+================================== PART 2 ==================================
+Re-review of the author's answer. 2026-12-18. Same reviewer, same worktree
+and target dir (not the author's). Reviewed: 2cd03c1..63ed402
+(git diff 2cd03c1 63ed402), checked out detached at 63ed402.
+
+VERDICT: CERTIFIABLE at 63ed402. No blocking finding, no should-fix. All
+seven should-fix items of part 1 are answered; the five re-planted mutants
+are all caught. Four notes.
+
+WHAT WAS RUN (at 63ed402)
+ cargo +1.100.1 fmt --all -- --check: exit 0.
+ cargo +1.100.1 clippy --workspace --all-targets -- -D warnings: exit 0.
+ cargo +1.100.1 test -p om-drive --no-fail-fast: every binary ok, 0 failed
+   (the lib now 41 tests, 37 before; acting_cost 7).
+ cargo +1.100.1 test -p om-drive --test acting_cost length_history_on --
+   --nocapture --test-threads=1, parsed as in part 1.
+ Mutants M1, M7, M16, M17, M18 re-planted one at a time and reverted.
+
+FINDINGS
+
+ P2-1. NOTE. No decision rule changed, and the numbers did not move.
+    The code change is Knowledge::finished(&FinishReason, u32)
+    (policy.rs:232-244): Stop keeps its count, Length keeps u32::MAX, any
+    other reason returns; pipeline.rs:572 now passes c.reason through. Same
+    behaviour as the match it replaces. counted_len, admission_pressure,
+    the rules text, names and versions are untouched by the diff.
+    The printed lines of all 64 grid cases (seeds 1 to 8), three arms each,
+    are identical to those at 2cd03c1: steps, engine tokens, preemptions,
+    evicted pages, mean end step and holds (diff of the two outputs empty).
+    So the withheld arm still equals Acting at 17e1ea9 in all 64 cases
+    (part 1, finding 2), and the totals are as quoted: development
+    2714/15661/115, 3109/14658/18, 3085/14728/22; hold-out 7662/44168/220,
+    8667/41916/52, 8497/41874/54; 0 more steps, 2 more tokens, 34
+    identical; 23 of 24 arrival pairs.
+
+ P2-2. NOTE. The surviving mutants are now caught.
+    M1  "> generated" to ">="
+        unit: a_length_equal_to_what_the_request_has_generated_is_not_
+        above_it. integration: hold-out seeds (the exact totals).
+    M7  every completion feeds the history (now "_ => generated" in
+        Knowledge::finished)
+        unit: only_a_stop_or_a_length_end_is_kept. Integration passes: no
+        committed run ends a request any other way (5.7 says so).
+    M16 HISTORY_WINDOW 64 to 8
+        unit: the_rules_text_states_the_constants_the_code_uses.
+        integration: hold-out seeds (the exact totals).
+    M17 the withheld arm also given the history
+        integration: roomy pool, development seeds, hold-out seeds (the
+        three-digests assertion in every grid case). Unit passes, as it
+        must: the fault is in the pipeline.
+    M18 asking request counted at its bound
+        unit: the_asking_request_is_counted_at_its_prediction_too.
+        integration: hold-out seeds (the exact totals).
+    0 survivors of the 5.
+
+ P2-3. NOTE. Part 5.7 is accurate and nothing above it was rewritten (the
+    diff of length-history.txt removes no line). Its numbers are the ones
+    of part 1 (6 of 24 dense cases, 36 live predictions; recurrent seed 8,
+    40 steps, 9 of 24 capped; dense seeds 6 and 8 at 15 of 24; longest
+    history 22). The W, N and index runs are attributed correctly: they
+    were mine, on the hold-out, and "still pass H-2 and H-3" is exactly
+    what I observed. Two points of precision, neither a correction:
+    - I observed pass or fail of the two kill lines under those mutants,
+      not their totals. The totals do move: with the exact totals now
+      asserted, W = 8 fails the hold-out test. "Not a knife-edge" is fair
+      for the kill lines; it is not a claim that the counts are unchanged.
+    - "they change no decision" (dense, first bullet): what is shown is
+      that in those six cases steps, engine tokens, preemptions, evicted
+      pages, mean end step and the number of holds equal withheld's. The
+      decisions were not compared one by one.
+
+ P2-4. NOTE. What the new assertions do and do not pin.
+    - acting_cost.rs:601-604 asserts steps and engine tokens of the three
+      hold-out arms; preemptions and end-step sums of 5.4 are printed, not
+      asserted.
+    - acting_cost.rs:417-419 asserts the three digests differ. That the
+      withheld digest is the acting policy's (name, version 4, rules) is
+      pinned by the unit test the_history_policy_is_named_apart..., not
+      end to end; the two together cover it.
+    - The two items 5.7 lists as still owed (a committed InRun run with a
+      cancel; a workload long enough for the window to bind) are real and
+      stated. Neither blocks: the cancel path is pinned at the unit level
+      and ran and replayed by hand in part 1; the window is pinned at the
+      unit level and the results claim nothing about it.
+    - The dead final clamp is left, with the reason given. Agreed.

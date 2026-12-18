@@ -67,7 +67,7 @@
 //! fresh engine would not fail the same way, and the logged `StepFailed`
 //! input is applied as logged.
 
-use crate::config::{DriveConfig, EngineSpec};
+use crate::config::{DriveConfig, EngineSpec, LengthHistory};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
 // under the `test-seam` feature (off by default; see Cargo.toml).
@@ -751,11 +751,27 @@ fn verify_run_inner(
     } else {
         1
     };
+    // Packet LENGTH-HISTORY: reading the run's measured lengths is another
+    // scheduler policy, so the record's policy digest says whether the run
+    // did. Any other digest replays withheld and is compared below.
+    let drafts = spec.draft.map(|l| l.rules());
+    let history_digest = om_sched::policy::policy_digest_of(
+        crate::policy::HISTORY_POLICY_NAME,
+        crate::policy::HISTORY_POLICY_VERSION,
+        crate::policy::HISTORY_RULES,
+        drafts.as_deref(),
+    );
+    let length_history = if manifest.sched_policy == history_digest {
+        LengthHistory::InRun
+    } else {
+        LengthHistory::Withheld
+    };
     let cfg = DriveConfig {
         sched: config.clone(),
         regulator: *reg_log.policy(),
         ms_per_tick: manifest.ms_per_tick,
         pipeline_depth: verify_depth,
+        length_history,
     };
     let identity = recorded.identity().clone();
     // The record states whether the run bound kernels (K-R3): a run whose

@@ -37,12 +37,18 @@
 //!
 //! # Cost
 //!
-//! Appending one token to an automaton is amortized O(log V) for its
-//! transitions plus the length of its suffix-link chain, which is at most the
-//! sequence length (a sequence of one repeated token is the worst case). The
-//! prefix chain hash the regulator checks is recomputed from the core's
-//! tokens every drafted step: one SHA-256 pass over the sequence. Both are
-//! per sequence and per step on the CPU, outside the engine's step.
+//! Per ask, none of the lane's work grows with the sequence (LANE-LINEAR,
+//! `evidence/review/lane-linear.txt`). Appending one token to an automaton is
+//! amortized O(log V) for its transitions plus amortized O(log n) for the
+//! most recent end positions, which are one path assignment on a link-cut
+//! forest over the suffix links ([`Recency`]); a walk of that path was as
+//! long as the sequence on periodic text. The prefix chain hash the regulator
+//! checks, and the lane's check that the view extends what it holds, start
+//! from the core's chain of the sequence's full pages (`DraftView::chain`):
+//! at most one page of SHA-256 and under two pages of token compares. The
+//! first ask for a sequence (and the first after its pages were given up)
+//! builds the automaton over everything the sequence holds, once. All of it
+//! is per sequence on the CPU, outside the engine's step.
 
 use crate::policy::{refuse, RegulatedPolicy, Shared};
 use om_ir::harness::Digest32;
@@ -117,17 +123,150 @@ impl DraftLane {
 
 // ------------------------------------------------------------ the automaton
 
+/// No node (the link-cut forest's null).
+const NONE: u32 = u32::MAX;
+
+/// The most recent end position of every automaton state, kept as a
+/// link-cut forest over the suffix-link tree (LANE-LINEAR, D-4).
+///
+/// Appending token `i` gives the end `i` to every state on the suffix-link
+/// path of the new state: one path-to-root assignment. A walk of that path is
+/// as long as the sequence on periodic text; here the path is one splay tree
+/// after an `access`, and the assignment is one lazy tag. Amortized
+/// O(log states) per operation. The forest is never re-rooted (the automaton's
+/// root stays the root), so no path reversal is kept.
+#[derive(Clone, Debug, Default)]
+struct Recency {
+    /// Splay children: `[0]` is toward the root of the path.
+    ch: Vec<[u32; 2]>,
+    /// Splay parent, or the path's parent when the node is a splay root.
+    par: Vec<u32>,
+    val: Vec<u32>,
+    /// A value assigned to the node and still owed to its splay children.
+    tag: Vec<u32>,
+    /// Rotations and path hops so far: the count the cost bound is tested on.
+    work: u64,
+    scratch: Vec<u32>,
+}
+
+impl Recency {
+    /// A new node under `parent` (`NONE` for the root), holding `val`.
+    fn add(&mut self, parent: u32, val: u32) -> u32 {
+        self.ch.push([NONE, NONE]);
+        self.par.push(parent);
+        self.val.push(val);
+        self.tag.push(NONE);
+        self.ch.len() as u32 - 1
+    }
+
+    fn is_splay_root(&self, x: u32) -> bool {
+        let p = self.par[x as usize];
+        p == NONE || (self.ch[p as usize][0] != x && self.ch[p as usize][1] != x)
+    }
+
+    fn apply(&mut self, x: u32, v: u32) {
+        self.val[x as usize] = v;
+        self.tag[x as usize] = v;
+    }
+
+    fn push_down(&mut self, x: u32) {
+        let t = self.tag[x as usize];
+        if t != NONE {
+            for c in self.ch[x as usize] {
+                if c != NONE {
+                    self.apply(c, t);
+                }
+            }
+            self.tag[x as usize] = NONE;
+        }
+    }
+
+    fn rotate(&mut self, x: u32) {
+        let p = self.par[x as usize];
+        let g = self.par[p as usize];
+        let d = usize::from(self.ch[p as usize][1] == x);
+        let inner = self.ch[x as usize][d ^ 1];
+        if !self.is_splay_root(p) {
+            let side = usize::from(self.ch[g as usize][1] == p);
+            self.ch[g as usize][side] = x;
+        }
+        self.par[x as usize] = g;
+        self.ch[x as usize][d ^ 1] = p;
+        self.par[p as usize] = x;
+        self.ch[p as usize][d] = inner;
+        if inner != NONE {
+            self.par[inner as usize] = p;
+        }
+        self.work += 1;
+    }
+
+    fn splay(&mut self, x: u32) {
+        let mut stack = std::mem::take(&mut self.scratch);
+        stack.clear();
+        let mut y = x;
+        stack.push(y);
+        while !self.is_splay_root(y) {
+            y = self.par[y as usize];
+            stack.push(y);
+        }
+        while let Some(y) = stack.pop() {
+            self.push_down(y);
+        }
+        self.scratch = stack;
+        while !self.is_splay_root(x) {
+            let p = self.par[x as usize];
+            if !self.is_splay_root(p) {
+                let g = self.par[p as usize];
+                let zig_zig = (self.ch[g as usize][0] == p) == (self.ch[p as usize][0] == x);
+                self.rotate(if zig_zig { p } else { x });
+            }
+            self.rotate(x);
+        }
+    }
+
+    /// Makes the path from the root to `x` one splay tree with `x` at its
+    /// top and nothing below `x` on it.
+    fn access(&mut self, x: u32) {
+        let mut below = NONE;
+        let mut y = x;
+        while y != NONE {
+            self.splay(y);
+            self.ch[y as usize][1] = below;
+            below = y;
+            y = self.par[y as usize];
+            self.work += 1;
+        }
+        self.splay(x);
+    }
+
+    fn read(&mut self, x: u32) -> u32 {
+        self.splay(x);
+        self.val[x as usize]
+    }
+
+    /// Gives `v` to `x` and every node above it.
+    fn assign_to_root(&mut self, x: u32, v: u32) {
+        self.access(x);
+        self.apply(x, v);
+    }
+
+    /// Moves `x` (with everything under it) from its parent to `parent`.
+    fn reparent(&mut self, x: u32, parent: u32) {
+        self.access(x);
+        let above = self.ch[x as usize][0];
+        if above != NONE {
+            self.par[above as usize] = NONE;
+            self.ch[x as usize][0] = NONE;
+        }
+        self.par[x as usize] = parent;
+    }
+}
+
 #[derive(Clone, Debug)]
 struct State {
     len: u32,
     link: Option<u32>,
     next: BTreeMap<u32, u32>,
-    /// The end position of the most recent occurrence of this state's
-    /// strings.
-    latest: u32,
-    /// `latest` before the last append that moved it: the most recent
-    /// occurrence that ends before the current last token.
-    prev: Option<u32>,
 }
 
 /// A suffix automaton over one sequence's tokens, with the chain hash of
@@ -141,23 +280,30 @@ pub(crate) struct Automaton {
     salt: Vec<u8>,
     /// Chain hashes of the full pages of `tokens`.
     chain: Vec<BlockHash>,
+    /// The most recent end position of each state's strings (node ids are
+    /// state ids).
+    recency: Recency,
+    /// The match as of the last append: see [`Automaton::longest_match`].
+    matched: Option<(u32, u32)>,
 }
 
 impl Automaton {
     fn new(page_tokens: u32, salt: &[u8]) -> Automaton {
+        let mut recency = Recency::default();
+        recency.add(NONE, 0);
         Automaton {
             states: vec![State {
                 len: 0,
                 link: None,
                 next: BTreeMap::new(),
-                latest: 0,
-                prev: None,
             }],
             last: 0,
             tokens: Vec::new(),
             page_tokens,
             salt: salt.to_vec(),
             chain: Vec::new(),
+            recency,
+            matched: None,
         }
     }
 
@@ -175,9 +321,10 @@ impl Automaton {
             len: self.states[self.last as usize].len + 1,
             link: None,
             next: BTreeMap::new(),
-            latest: i,
-            prev: None,
         });
+        // The new state's strings end at `i` and nowhere else. Its place in
+        // the forest is set once its link is known.
+        self.recency.add(NONE, i);
         let mut p = Some(self.last);
         while let Some(pp) = p {
             let st = &mut self.states[pp as usize];
@@ -197,7 +344,13 @@ impl Automaton {
                     let clone = self.states.len() as u32;
                     let mut st = self.states[q as usize].clone();
                     st.len = self.states[pp as usize].len + 1;
+                    // The clone takes q's place under q's link and holds
+                    // every end q's strings have.
+                    let above = st.link.unwrap_or(NONE);
                     self.states.push(st);
+                    let ends = self.recency.read(q);
+                    self.recency.add(above, ends);
+                    self.recency.reparent(q, clone);
                     let mut r = Some(pp);
                     while let Some(rr) = r {
                         let st = &mut self.states[rr as usize];
@@ -213,29 +366,25 @@ impl Automaton {
             }
         };
         self.states[cur as usize].link = Some(link);
+        self.recency.par[cur as usize] = link;
         self.last = cur;
+        // The link's strings are the longest suffix that occurred before;
+        // what the forest holds for it, before this append reaches it, is
+        // the end of the most recent earlier occurrence.
+        let len = self.states[link as usize].len;
+        self.matched = if link != 0 && len >= MIN_MATCH {
+            Some((len, self.recency.read(link)))
+        } else {
+            None
+        };
         // Every proper suffix state of the new token gained the end `i`.
-        let mut s = Some(link);
-        while let Some(x) = s {
-            if x == 0 {
-                break;
-            }
-            let st = &mut self.states[x as usize];
-            st.prev = Some(st.latest);
-            st.latest = i;
-            s = st.link;
-        }
+        self.recency.assign_to_root(link, i);
     }
 
     /// The longest suffix that occurred before, as (length, end of its most
     /// recent earlier occurrence), when it is at least [`MIN_MATCH`] long.
     fn longest_match(&self) -> Option<(u32, u32)> {
-        let p = self.states[self.last as usize].link?;
-        let st = &self.states[p as usize];
-        if st.len < MIN_MATCH {
-            return None;
-        }
-        Some((st.len, st.prev?))
+        self.matched
     }
 
     /// The chain hash of `tokens` as the lane has it.
@@ -252,6 +401,33 @@ impl Automaton {
             ))
         }
     }
+
+    /// The first token index the lane compares against a view whose core
+    /// chain is `core`: everything before it is covered by the last chain
+    /// entry both sides hold, or `None` when those entries differ.
+    fn agrees_from(&self, core: &[BlockHash]) -> Option<usize> {
+        let k = self.chain.len().min(core.len());
+        if k > 0 && self.chain[k - 1] != core[k - 1] {
+            return None;
+        }
+        Some(k * self.page_tokens as usize)
+    }
+
+    /// Whether `view` shows the tokens the lane holds, then possibly more.
+    /// A chain entry commits to every token before it (SHA-256 chain), so
+    /// one entry and the tokens after it stand for the whole comparison.
+    fn extended_by(&self, view: &DraftView<'_>) -> bool {
+        if self.page_tokens != view.page_tokens
+            || self.salt != view.salt
+            || self.tokens.len() > view.tokens.len()
+        {
+            return false;
+        }
+        match self.agrees_from(view.chain) {
+            Some(from) => self.tokens[from..] == view.tokens[from..self.tokens.len()],
+            None => false,
+        }
+    }
 }
 
 /// The chain hash of a prefix: the page chain hash (`BlockManager::chain_hash`,
@@ -260,6 +436,25 @@ impl Automaton {
 pub fn prefix_digest(tokens: &[u32], page_tokens: u32, salt: &[u8]) -> Digest32 {
     let mut parent: Option<BlockHash> = None;
     for block in tokens.chunks(page_tokens.max(1) as usize) {
+        parent = Some(BlockManager::chain_hash(parent.as_ref(), block, salt));
+    }
+    Digest32(parent.unwrap_or([0u8; 32]))
+}
+
+/// The same chain hash as [`prefix_digest`], folded from the core's chain of
+/// the sequence's full pages (`DraftView::chain`) over the tokens after it:
+/// at most one page of hashing when the chain is current (LANE-LINEAR, D-2).
+/// Entries of `chain` past the full pages `tokens` holds are not used.
+pub fn prefix_digest_after(
+    chain: &[BlockHash],
+    tokens: &[u32],
+    page_tokens: u32,
+    salt: &[u8],
+) -> Digest32 {
+    let pt = page_tokens.max(1) as usize;
+    let k = chain.len().min(tokens.len() / pt);
+    let mut parent: Option<BlockHash> = k.checked_sub(1).map(|j| chain[j]);
+    for block in tokens[k * pt..].chunks(pt) {
         parent = Some(BlockManager::chain_hash(parent.as_ref(), block, salt));
     }
     Digest32(parent.unwrap_or([0u8; 32]))
@@ -495,10 +690,7 @@ impl LaneState {
             .automata
             .entry(view.seq_id)
             .or_insert_with(|| Automaton::new(view.page_tokens, view.salt));
-        let extends = a.page_tokens == view.page_tokens
-            && a.salt == view.salt
-            && view.tokens.starts_with(&a.tokens);
-        if !extends {
+        if !a.extended_by(view) {
             *a = Automaton::new(view.page_tokens, view.salt);
         }
         for &t in &view.tokens[a.tokens.len()..] {
@@ -576,7 +768,7 @@ impl DraftingPolicy {
         let header = proposal.header(proposal_digest(&proposal));
         let at = ProposalBinding {
             model: lane.model,
-            prefix: prefix_digest(view.tokens, view.page_tokens, view.salt),
+            prefix: prefix_digest_after(view.chain, view.tokens, view.page_tokens, view.salt),
             prefix_len: view.tokens.len() as u32,
             step: u64::from(view.steps),
         };
@@ -766,10 +958,27 @@ mod tests {
 
     // ------------------------------------------- what the lane proposes
 
-    fn view<'a>(tokens: &'a [u32], stop: &'a [u32], cap: u32) -> DraftView<'a> {
+    /// The chain the core holds when it asks about `tokens`: the full pages
+    /// before the query token (`SeqState.hashes` at `computed = len - 1`).
+    fn core_chain(tokens: &[u32], pt: usize, salt: &[u8]) -> Vec<BlockHash> {
+        let mut chain: Vec<BlockHash> = Vec::new();
+        for block in tokens[..tokens.len() - 1].chunks_exact(pt) {
+            let h = BlockManager::chain_hash(chain.last(), block, salt);
+            chain.push(h);
+        }
+        chain
+    }
+
+    fn view<'a>(
+        tokens: &'a [u32],
+        chain: &'a [BlockHash],
+        stop: &'a [u32],
+        cap: u32,
+    ) -> DraftView<'a> {
         DraftView {
             seq_id: 1,
             tokens,
+            chain,
             salt: b"s",
             stop_tokens: stop,
             page_tokens: 4,
@@ -781,7 +990,8 @@ mod tests {
     /// The tokens lane S proposes for `tokens`, or `None` when it abstains.
     fn proposed(length: DraftLength, tokens: &[u32], stop: &[u32], cap: u32) -> Option<Vec<u32>> {
         let mut lane = LaneState::new(DraftLane { length }, digest(1), digest(2));
-        lane.propose(&view(tokens, stop, cap))
+        let chain = core_chain(tokens, 4, b"s");
+        lane.propose(&view(tokens, &chain, stop, cap))
             .unwrap()
             .map(|p| p.tokens().to_vec())
     }
@@ -815,7 +1025,8 @@ mod tests {
         assert_eq!(proposed(m, &[1, 2, 7, 1, 2], &[], 16), None);
         // The proposal binds the chain hash of the tokens it was made over.
         let mut lane = LaneState::new(DraftLane { length: m }, digest(1), digest(2));
-        let p = lane.propose(&view(&t, &[], 16)).unwrap().unwrap();
+        let chain = core_chain(&t, 4, b"s");
+        let p = lane.propose(&view(&t, &chain, &[], 16)).unwrap().unwrap();
         let fields = p.header(proposal_digest(&p)).fields();
         assert_eq!(fields.prefix, prefix_digest(&t, 4, b"s"));
         assert_eq!(
@@ -869,16 +1080,23 @@ mod tests {
     #[test]
     fn a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains() {
         let (policy, shared) = live_lane();
-        let t = [1, 2, 3, 9, 8, 7, 1, 2, 3, 4, 5, 6, 1, 2, 3];
-        let v = view(&t, &[], 16);
-        assert_eq!(policy.draft(&v), vec![4, 5, 6]);
+        // Sixteen tokens of four-token pages: the lane holds four chain
+        // entries, the core three (the query token's page is not accounted
+        // until its step ends).
+        let t = [1, 2, 3, 9, 8, 7, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4];
+        let chain = core_chain(&t, 4, b"s");
+        assert_eq!(chain.len(), 3);
+        let v = view(&t, &chain, &[], 16);
+        assert_eq!(policy.draft(&v), vec![5, 6, 1, 2]);
         assert_eq!(last_verdict(&shared), ProposalVerdict::Admitted);
-        // Plant a stale cache: the lane's chain hash of its last full page
-        // no longer matches the tokens. The binding is recomputed from the
-        // core's tokens, so the regulator refuses the prefix, receipted.
+        // Plant a stale cache in the one entry the lane cannot check against
+        // the core's chain: its chain hash of the last page no longer
+        // matches the tokens. The binding is computed from what the core
+        // holds, so the regulator refuses the prefix, receipted.
         {
             let mut sh = shared.borrow_mut();
             let a = sh.lane.as_mut().unwrap().automata.get_mut(&1).unwrap();
+            assert_eq!(a.chain.len(), 4);
             *a.chain.last_mut().unwrap() = [0xee; 32];
         }
         assert_eq!(policy.draft(&v), Vec::<u32>::new());
@@ -887,6 +1105,208 @@ mod tests {
             ProposalVerdict::Refused(om_ir::proposal::ProposalRefusal::Prefix)
         );
         assert!(shared.borrow().fault.is_none());
+    }
+
+    /// LANE-LINEAR: a stale entry the core's chain does reach is not
+    /// proposed over at all. The lane sees the two chains differ, drops what
+    /// it holds, rebuilds from the view and its proposal is admitted.
+    #[test]
+    fn a_lane_chain_that_differs_from_the_cores_is_rebuilt_from_the_view() {
+        let (policy, shared) = live_lane();
+        let t = [1, 2, 3, 9, 8, 7, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4];
+        let chain = core_chain(&t, 4, b"s");
+        let v = view(&t, &chain, &[], 16);
+        assert_eq!(policy.draft(&v), vec![5, 6, 1, 2]);
+        {
+            let mut sh = shared.borrow_mut();
+            let a = sh.lane.as_mut().unwrap().automata.get_mut(&1).unwrap();
+            a.chain[1] = [0xee; 32];
+            a.chain[2] = [0xee; 32];
+        }
+        assert_eq!(policy.draft(&v), vec![5, 6, 1, 2]);
+        assert_eq!(last_verdict(&shared), ProposalVerdict::Admitted);
+        let sh = shared.borrow();
+        let a = &sh.lane.as_ref().unwrap().automata[&1];
+        assert_eq!(a.chain, core_chain(&[&t[..], &[0]].concat(), 4, b"s"));
+    }
+
+    // ------------------------------------------------- LANE-LINEAR: cost
+
+    /// The six sequences of H-2.
+    fn pattern(kind: usize, n: usize) -> Vec<u32> {
+        let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut gen = |m: u64| {
+            x = x
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((x >> 33) % m) as u32
+        };
+        match kind {
+            0 => vec![7; n],
+            1 => (0..n).map(|i| (i % 2) as u32).collect(),
+            2 => (0..n).map(|i| (i % 7) as u32).collect(),
+            3 => {
+                // The Fibonacci word: a -> ab, b -> a.
+                let (mut a, mut b) = (vec![0u32], vec![0u32, 1]);
+                while b.len() < n {
+                    let next = [&b[..], &a[..]].concat();
+                    a = std::mem::replace(&mut b, next);
+                }
+                b.truncate(n);
+                b
+            }
+            4 => (0..n).map(|_| gen(4)).collect(),
+            _ => (0..n).map(|_| gen(1000)).collect(),
+        }
+    }
+
+    const PATTERNS: [&str; 6] = [
+        "one repeated token",
+        "period 2",
+        "period 7",
+        "Fibonacci word",
+        "generator over 4",
+        "generator over 1000",
+    ];
+
+    /// H-4a beyond the random sweep: the periodic sequences, whose
+    /// suffix-link paths are as long as the sequence.
+    #[test]
+    fn the_match_is_the_longest_and_most_recent_on_the_periodic_sequences() {
+        for (kind, name) in PATTERNS.iter().enumerate() {
+            let tokens = pattern(kind, 96);
+            let mut a = Automaton::new(4, b"s");
+            for (i, &t) in tokens.iter().enumerate() {
+                a.push(t);
+                assert_eq!(a.longest_match(), brute(&tokens[..=i]), "{name}, i={i}");
+            }
+        }
+    }
+
+    /// H-2: the link-cut steps of n appends grow by at most 6x per 4x of n
+    /// and stay under 64 n log2 n, on every pattern. A walk of the
+    /// suffix-link path took n^2 / 2 steps on the first two.
+    #[test]
+    fn the_recency_work_of_n_appends_grows_no_faster_than_n_log_n() {
+        for (kind, name) in PATTERNS.iter().enumerate() {
+            let mut before: Option<u64> = None;
+            for n in [4096usize, 16384, 65536] {
+                let mut a = Automaton::new(16, b"s");
+                for t in pattern(kind, n) {
+                    a.push(t);
+                }
+                let work = a.recency.work;
+                let bound = 64 * n as u64 * u64::from(n.ilog2());
+                println!("LANE-LINEAR H-2 {name}: n={n} work={work} bound={bound}");
+                assert!(work <= bound, "{name}: n={n} work={work} > {bound}");
+                if let Some(b) = before {
+                    assert!(work <= 6 * b, "{name}: n={n} work={work} > 6 x {b}");
+                }
+                before = Some(work);
+            }
+        }
+    }
+
+    /// H-4b and the arithmetic of H-3: with the chain the core holds, the
+    /// folded prefix is the prefix digest of the whole sequence, it hashes
+    /// at most one page, and the lane compares under two pages, at every
+    /// length.
+    #[test]
+    fn with_the_cores_chain_the_prefix_and_the_compare_cost_a_page_at_any_length() {
+        let pt = 16usize;
+        let tokens = pattern(4, 5000);
+        let mut a = Automaton::new(pt as u32, b"s");
+        let mut held = 0usize;
+        for n in 1..=tokens.len() {
+            let t = &tokens[..n];
+            let chain = core_chain(t, pt, b"s");
+            assert_eq!(chain.len(), (n - 1) / pt);
+            assert_eq!(
+                prefix_digest_after(&chain, t, pt as u32, b"s"),
+                prefix_digest(t, pt as u32, b"s"),
+                "n={n}"
+            );
+            // What the fold hashes: the tokens after the chain.
+            assert!(n - chain.len() * pt <= pt, "n={n}");
+            // The lane is asked at some lengths only (here every third).
+            if n % 3 == 0 {
+                let v = DraftView {
+                    seq_id: 1,
+                    tokens: t,
+                    chain: &chain,
+                    salt: b"s",
+                    stop_tokens: &[],
+                    page_tokens: pt as u32,
+                    steps: 0,
+                    cap: 16,
+                };
+                assert!(a.extended_by(&v), "n={n}");
+                let from = a.agrees_from(&chain).unwrap();
+                assert!(held - from < 2 * pt, "n={n}: compares {}", held - from);
+                for &x in &t[held..] {
+                    a.push(x);
+                }
+                held = n;
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_that_does_not_extend_what_the_lane_holds_is_seen_through_the_chain() {
+        let pt = 4usize;
+        let tokens = pattern(5, 41);
+        let a = {
+            let mut a = Automaton::new(pt as u32, b"s");
+            for &t in &tokens[..38] {
+                a.push(t);
+            }
+            a
+        };
+        let extends = |t: &[u32], salt: &'static [u8], page: u32| {
+            let chain = core_chain(t, page as usize, salt);
+            a.extended_by(&DraftView {
+                seq_id: 1,
+                tokens: t,
+                chain: &chain,
+                salt,
+                stop_tokens: &[],
+                page_tokens: page,
+                steps: 0,
+                cap: 16,
+            })
+        };
+        assert!(extends(&tokens, b"s", 4));
+        assert!(extends(&tokens[..38], b"s", 4));
+        // Shorter than what the lane holds; another salt; another page size.
+        assert!(!extends(&tokens[..37], b"s", 4));
+        assert!(!extends(&tokens, b"t", 4));
+        assert!(!extends(&tokens, b"s", 8));
+        // One token changed, at every position the lane holds: before the
+        // last common chain entry (seen in the entry) and after it (seen in
+        // the tokens).
+        for i in 0..38 {
+            let mut t = tokens.clone();
+            t[i] ^= 1;
+            assert!(!extends(&t, b"s", 4), "i={i}");
+        }
+        // A change past what the lane holds is an extension.
+        let mut t = tokens.clone();
+        t[39] ^= 1;
+        assert!(extends(&t, b"s", 4));
+        // A core chain that lags (fewer entries than full pages) costs more
+        // compares and changes no answer.
+        let lagging = &core_chain(&tokens, 4, b"s")[..3];
+        assert_eq!(a.agrees_from(lagging), Some(12));
+        assert_eq!(
+            prefix_digest_after(lagging, &tokens, 4, b"s"),
+            prefix_digest(&tokens, 4, b"s")
+        );
+        // Entries past the pages the tokens hold are not used.
+        let long = core_chain(&tokens, 4, b"s");
+        assert_eq!(
+            prefix_digest_after(&long, &tokens[..9], 4, b"s"),
+            prefix_digest(&tokens[..9], 4, b"s")
+        );
     }
 
     // ------------------------------------------- rebuild: planted faults
@@ -1099,6 +1519,7 @@ mod record_faults {
             regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
+            length_history: crate::LengthHistory::Withheld,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),

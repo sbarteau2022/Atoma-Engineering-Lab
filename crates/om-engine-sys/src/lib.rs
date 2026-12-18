@@ -472,6 +472,10 @@ mod tests {
         assert!(s.memory_bytes >= 1 << 28);
         assert!(s.page_bytes.is_power_of_two() && s.page_bytes >= 4096);
         assert!(s.backends.has(Backend::Reference));
+        // The probe names the MLX backend exactly when this build holds the
+        // MLX executor: a build with the executor whose probe says
+        // reference-only cannot serve on MLX (om-intel refuses the backend).
+        assert_eq!(s.backends.has(Backend::Mlx), cfg!(feature = "mlx"));
         if let Some(p) = s.perf_cores {
             assert!(p >= 1 && p <= s.logical_cores);
         }
