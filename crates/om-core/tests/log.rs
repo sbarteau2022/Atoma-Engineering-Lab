@@ -787,3 +787,179 @@ fn bytes_read_per_output_token_is_exact_when_reported_and_says_why_when_not() {
     assert!(m.contains("no output tokens"), "{m}");
     assert!(refused(session_bytes_read_per_output_token(&z)).contains("no output tokens"));
 }
+
+// ------------------------------------------------- kernels bound per band (K-R3)
+
+mod kernels {
+    use super::*;
+    use om_core::KernelBinding;
+    use om_ir::core::{BandId, KernelChoice, OperationId, Phase, VariantId};
+    use om_ir::kernel::{Band, KernelVariant, Operation};
+
+    fn band(rows: u32, context: u32) -> BandId {
+        Band::of(Phase::Decode, rows, context).unwrap().id()
+    }
+
+    fn choice(o: Operation, v: KernelVariant) -> KernelChoice {
+        KernelChoice {
+            operation: o.id(),
+            variant: v.id(),
+            bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
+        }
+    }
+
+    /// Plain data for the log's rules: which variant is bound where claims
+    /// nothing about a machine.
+    fn binding() -> KernelBinding {
+        KernelBinding::new(vec![(
+            band(1, 3),
+            vec![
+                choice(Operation::Linear, KernelVariant::MlxQmv),
+                choice(Operation::AttentionPaged, KernelVariant::RtPagedSdpa),
+            ],
+        )])
+        .unwrap()
+    }
+
+    fn in_band(position: u32, token: u32, out: u32) -> om_core::StepDraft {
+        let mut d = draft(position, token, out);
+        d.band = Reported::Value(band(1, 3));
+        d
+    }
+
+    #[test]
+    fn a_bound_log_writes_the_kernels_of_each_steps_band_and_reads_them_back() {
+        let mut l = log();
+        l.bind_kernels(binding()).unwrap();
+        l.begin(open(1, 10)).unwrap();
+        l.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
+        l.record_step(1, in_band(1, 4, 5), measured(2)).unwrap();
+        let steps: Vec<_> = l.steps_of(1).cloned().collect();
+        for s in &steps {
+            assert_eq!(
+                s.body().kernels,
+                Reported::Value(binding().get(band(1, 3)).unwrap().to_vec())
+            );
+            assert_eq!(s.body().version(), om_ir::core::STEP_KERNELS_VERSION);
+        }
+        l.finish(
+            1,
+            close(StopReason::Budget),
+            RequestMeasured { total_wall_ns: 3 },
+        )
+        .unwrap();
+        let bytes = l.encode().unwrap();
+        let back = CoreLog::decode_verified(&bytes, l.head()).unwrap();
+        assert_eq!(back.entries(), l.entries());
+        // The same steps unbound are version 1 and differ in that field alone.
+        let mut plain = log();
+        plain.begin(open(1, 10)).unwrap();
+        plain.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
+        let a = plain.steps_of(1).next().unwrap().body().clone();
+        assert!(a.is_version_1());
+        assert_eq!(
+            steps[0].body().differing_fields(&a),
+            vec![StepField::Kernels]
+        );
+    }
+
+    #[test]
+    fn a_bound_log_refuses_a_step_with_no_band_or_in_a_band_it_did_not_bind() {
+        let mut l = log();
+        l.bind_kernels(binding()).unwrap();
+        l.begin(open(1, 10)).unwrap();
+        let mut d = in_band(0, 3, 4);
+        d.band = Reported::NotReported(NotReportedReason::NoKernelRegistry);
+        let m = refused(l.record_step(1, d, measured(1)));
+        assert!(
+            m.contains("a step of a run that bound kernels states no band")
+                && m.contains("band=no_kernel_registry"),
+            "{m}"
+        );
+        let mut d = in_band(0, 3, 4);
+        d.band = Reported::Value(band(2, 3));
+        let m = refused(l.record_step(1, d, measured(1)));
+        assert!(
+            m.contains("a step in a band the run bound no kernels for")
+                && m.contains(&format!("band={:#06x}", band(2, 3).0)),
+            "{m}"
+        );
+        assert_eq!(l.steps_of(1).count(), 0, "nothing was recorded");
+    }
+
+    #[test]
+    fn kernels_are_bound_once_and_before_anything_is_recorded() {
+        let mut l = log();
+        l.bind_kernels(binding()).unwrap();
+        let m = refused(l.bind_kernels(binding()));
+        assert!(m.contains("kernels are bound twice"), "{m}");
+        let mut l = log();
+        l.begin(open(1, 10)).unwrap();
+        let m = refused(l.bind_kernels(binding()));
+        assert!(
+            m.contains("kernels are bound after the log began") && m.contains("open=1"),
+            "{m}"
+        );
+        assert!(l.kernels().is_none());
+    }
+
+    #[test]
+    fn a_binding_is_refused_by_what_is_wrong_with_it() {
+        let one = |b: BandId, list: Vec<KernelChoice>| refused(KernelBinding::new(vec![(b, list)]));
+        assert!(refused(KernelBinding::new(vec![])).contains("a kernel binding with no band"));
+        let m = one(
+            BandId(1),
+            vec![choice(Operation::Linear, KernelVariant::MlxEmbed)],
+        );
+        assert!(m.contains("a band id that is not a band"), "{m}");
+        let m = one(band(1, 3), vec![]);
+        assert!(m.contains("a band with no kernel"), "{m}");
+        let mut bad = choice(Operation::Linear, KernelVariant::MlxEmbed);
+        bad.operation = OperationId(0);
+        assert!(one(band(1, 3), vec![bad]).contains("an unknown operation id"));
+        let mut bad = choice(Operation::Linear, KernelVariant::MlxEmbed);
+        bad.variant = VariantId(0);
+        assert!(one(band(1, 3), vec![bad]).contains("an unknown variant id"));
+        let m = one(
+            band(1, 3),
+            vec![
+                choice(Operation::Linear, KernelVariant::MlxQmv),
+                choice(Operation::Linear, KernelVariant::RtQmvRows),
+            ],
+        );
+        assert!(m.contains("operations not strictly ascending"), "{m}");
+        let list = vec![choice(Operation::Linear, KernelVariant::MlxQmv)];
+        let m = refused(KernelBinding::new(vec![
+            (band(1, 3), list.clone()),
+            (band(1, 3), list),
+        ]));
+        assert!(m.contains("a band given twice"), "{m}");
+    }
+
+    #[test]
+    fn a_forged_log_mixing_steps_that_name_kernels_with_steps_that_do_not_is_refused() {
+        let mut l = log();
+        l.bind_kernels(binding()).unwrap();
+        l.begin(open(1, 10)).unwrap();
+        l.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
+        l.record_step(1, in_band(1, 4, 5), measured(2)).unwrap();
+        l.finish(
+            1,
+            close(StopReason::Budget),
+            RequestMeasured { total_wall_ns: 3 },
+        )
+        .unwrap();
+        let m = forge_and_read(&l, |f| {
+            let mut b = om_ir::core::StepDeterministic::decode(&f[0].body, 0).unwrap();
+            b.kernels = Reported::NotReported(NotReportedReason::NoKernelRegistry);
+            f[0] = frame(0x01, b.encode(), f[0].measured.clone());
+        })
+        .unwrap_err();
+        assert!(
+            m.contains("a log mixes steps that name their kernels with steps that do not")
+                && m.contains("frame=1")
+                && m.contains("step_version=2"),
+            "{m}"
+        );
+    }
+}

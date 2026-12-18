@@ -141,5 +141,5 @@ pub mod replay;
 
 pub use digest::{request_open_digest, RequestOpen};
 pub use identity::{Attach, GeometryExtras, Identity, ModelSource, PageTag, StateTag};
-pub use log::{CoreLog, RequestClose, StepDraft};
+pub use log::{CoreLog, KernelBinding, RequestClose, StepDraft};
 pub use receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};

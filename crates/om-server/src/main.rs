@@ -705,7 +705,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Command::Intel(Some(request)) => {
-            return match intel::model_report(&machine, &request) {
+            return match intel::model_report(&machine, &accelerator, &request) {
                 Ok(text) => {
                     println!("machine {machine}");
                     println!("accelerator {accelerator}\n");

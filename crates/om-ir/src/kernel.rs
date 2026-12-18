@@ -42,7 +42,7 @@
 //! in one band can never be given two variants.
 
 use crate::core::{BandId, OperationId, Phase, VariantId};
-use crate::model::{Dtype, WeightFormat};
+use crate::model::{Dtype, LayerKind, WeightFormat};
 use crate::substrate::AcceleratorKind;
 use crate::OmError;
 use std::fmt;
@@ -99,6 +99,11 @@ pub enum Operation {
     MoeExperts,
     /// The output head: the residual stream to vocabulary logits.
     Head,
+    /// The elementwise activation of a feed-forward part (SwiGLU of a dense
+    /// or expert feed-forward: `silu(gate) * up`).
+    Activation,
+    /// The choice of the next token from a row's logits.
+    Sample,
 }
 
 impl Operation {
@@ -114,6 +119,8 @@ impl Operation {
         Operation::MoeRoute,
         Operation::MoeExperts,
         Operation::Head,
+        Operation::Activation,
+        Operation::Sample,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -129,6 +136,8 @@ impl Operation {
             Operation::MoeRoute => "moe_route",
             Operation::MoeExperts => "moe_experts",
             Operation::Head => "head",
+            Operation::Activation => "activation",
+            Operation::Sample => "sample",
         }
     }
 
@@ -146,6 +155,8 @@ impl Operation {
             Operation::MoeRoute => 9,
             Operation::MoeExperts => 10,
             Operation::Head => 11,
+            Operation::Activation => 12,
+            Operation::Sample => 13,
         })
     }
 
@@ -174,10 +185,16 @@ impl fmt::Display for Operation {
     }
 }
 
-/// Every kernel variant in this source tree. One variant per kernel that is
-/// in `native/` and holds a parity receipt; the registry row that describes
-/// it is in `om_intel::kernels`. A kernel that exists only in a source
-/// repository or under `sandbox/` has no variant.
+/// Every kernel variant in this source tree. One variant per kernel that an
+/// executor in `native/` runs and that holds a parity receipt; the registry
+/// row that describes it is in `om_intel::kernels`. A kernel that exists
+/// only in a source repository or under `sandbox/` has no variant.
+///
+/// The `Mlx*` and `Rt*` variants are what the served MLX executor
+/// (`native/rt/rt_mlx_model_executor.cpp`, compiled only with the `mlx`
+/// feature) runs. `Mlx*` names a kernel of the MLX library the executor
+/// calls; `Rt*` names a kernel of this repository it calls
+/// (`native/rt/rt_qmv_rows.h`, `native/rt/rt_paged_sdpa.cpp`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KernelVariant {
     /// `native/rt/rt_attention_reference.cpp`: paged causal attention and
@@ -186,26 +203,95 @@ pub enum KernelVariant {
     /// `native/rt/rt_position.cpp`: rotary and toroidal-phase position
     /// transforms, angles in double, on the CPU.
     ReferencePosition,
+    /// The executor's `embed`: `mx::take` of the quantized rows, scales and
+    /// biases of the token ids, then `mx::dequantize` to bfloat16.
+    MlxEmbed,
+    /// The executor's `rms`: `mx::fast::rms_norm` with the stored weight.
+    MlxRmsNorm,
+    /// The executor's `linear` on one row: `mx::quantized_matmul`, affine,
+    /// which MLX gives to its vector kernel (`qmv_fast` on the M1; ONE_MIND
+    /// §3.4.5.1 K-LIN-2). Dequantization form: factored (MLX `qdot`,
+    /// K-LIN-6).
+    MlxQmv,
+    /// The executor's `linear` on several rows: `mx::quantized_matmul`,
+    /// affine, which MLX gives to `qmv_mma`, `qmm` or `qmm_splitk` by shape
+    /// (K-LIN-4). Dequantization form: per weight (K-LIN-6, K-E2 read). It
+    /// rounds differently from [`KernelVariant::MlxQmv`]
+    /// (`native/rt/rt_qmv_rows.h`).
+    MlxQmm,
+    /// The executor's `linear_rows`: `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`,
+    /// packet S-7c), every row summed as MLX's vector kernel sums it alone,
+    /// the matrix read once for all rows.
+    RtQmvRows,
+    /// `mx::fast::rope`, not traditional: the half-split rotary layout.
+    MlxRope,
+    /// The gather read: the context pages gathered into one array, then
+    /// `mx::fast::scaled_dot_product_attention`.
+    MlxSdpa,
+    /// The paged read: `rt::paged_sdpa` (`native/rt/rt_paged_sdpa.cpp`),
+    /// MLX's vector attention kernel reading the page pool through the
+    /// block table.
+    RtPagedSdpa,
+    /// The executor's `gated_delta`: `mx::conv1d` and SiLU on the window,
+    /// `mx::fast::rms_norm` of q and k, then `mx::fast::gated_delta_update`.
+    MlxGatedDelta,
+    /// The executor's compiled `swiglu`: `silu(gate) * up`.
+    MlxSwiglu,
+    /// Greedy choice on the device: `mx::argmax` over a row's logits.
+    MlxArgmax,
 }
 
 impl KernelVariant {
     pub const ALL: &'static [KernelVariant] = &[
         KernelVariant::ReferenceAttention,
         KernelVariant::ReferencePosition,
+        KernelVariant::MlxEmbed,
+        KernelVariant::MlxRmsNorm,
+        KernelVariant::MlxQmv,
+        KernelVariant::MlxQmm,
+        KernelVariant::RtQmvRows,
+        KernelVariant::MlxRope,
+        KernelVariant::MlxSdpa,
+        KernelVariant::RtPagedSdpa,
+        KernelVariant::MlxGatedDelta,
+        KernelVariant::MlxSwiglu,
+        KernelVariant::MlxArgmax,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             KernelVariant::ReferenceAttention => "reference-attention",
             KernelVariant::ReferencePosition => "reference-position",
+            KernelVariant::MlxEmbed => "mlx-embed",
+            KernelVariant::MlxRmsNorm => "mlx-rms-norm",
+            KernelVariant::MlxQmv => "mlx-qmv",
+            KernelVariant::MlxQmm => "mlx-qmm",
+            KernelVariant::RtQmvRows => "rt-qmv-rows",
+            KernelVariant::MlxRope => "mlx-rope",
+            KernelVariant::MlxSdpa => "mlx-sdpa",
+            KernelVariant::RtPagedSdpa => "rt-paged-sdpa",
+            KernelVariant::MlxGatedDelta => "mlx-gated-delta",
+            KernelVariant::MlxSwiglu => "mlx-swiglu",
+            KernelVariant::MlxArgmax => "mlx-argmax",
         }
     }
 
-    /// The id a step receipt's launch carries. Never 0, never reused.
+    /// The id a step receipt carries. Never 0, never reused.
     pub const fn id(self) -> VariantId {
         VariantId(match self {
             KernelVariant::ReferenceAttention => 1,
             KernelVariant::ReferencePosition => 2,
+            KernelVariant::MlxEmbed => 3,
+            KernelVariant::MlxRmsNorm => 4,
+            KernelVariant::MlxQmv => 5,
+            KernelVariant::MlxQmm => 6,
+            KernelVariant::RtQmvRows => 7,
+            KernelVariant::MlxRope => 8,
+            KernelVariant::MlxSdpa => 9,
+            KernelVariant::RtPagedSdpa => 10,
+            KernelVariant::MlxGatedDelta => 11,
+            KernelVariant::MlxSwiglu => 12,
+            KernelVariant::MlxArgmax => 13,
         })
     }
 
@@ -477,6 +563,148 @@ impl ContextSpan {
     }
 }
 
+/// A set of layer kinds (K-R1 "layer kinds"): the layers an entry serves an
+/// operation in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KindSet(u8);
+
+impl KindSet {
+    pub const NONE: KindSet = KindSet(0);
+
+    const fn bit(kind: LayerKind) -> u8 {
+        match kind {
+            LayerKind::FullAttention => 1,
+            LayerKind::SlidingAttention => 2,
+            LayerKind::GatedDelta => 4,
+            LayerKind::Mamba2 => 8,
+            LayerKind::MlpOnly => 16,
+        }
+    }
+
+    /// Every kind.
+    pub const ALL: KindSet = KindSet(1 | 2 | 4 | 8 | 16);
+
+    /// The set of these kinds.
+    pub const fn of(kinds: &[LayerKind]) -> KindSet {
+        let mut bits = 0u8;
+        let mut i = 0;
+        while i < kinds.len() {
+            bits |= KindSet::bit(kinds[i]);
+            i += 1;
+        }
+        KindSet(bits)
+    }
+
+    pub const fn with(self, kind: LayerKind) -> KindSet {
+        KindSet(self.0 | KindSet::bit(kind))
+    }
+
+    pub const fn contains(self, kind: LayerKind) -> bool {
+        self.0 & KindSet::bit(kind) != 0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether every kind of `other` is in this set.
+    pub const fn holds(self, other: KindSet) -> bool {
+        other.0 & !self.0 == 0
+    }
+
+    /// The kinds of `other` this set lacks.
+    pub const fn missing(self, other: KindSet) -> KindSet {
+        KindSet(other.0 & !self.0)
+    }
+
+    /// The kinds in `LayerKind::ALL` order.
+    pub fn kinds(self) -> Vec<LayerKind> {
+        LayerKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| self.contains(*k))
+            .collect()
+    }
+}
+
+impl fmt::Display for KindSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_empty() {
+            return f.write_str("none");
+        }
+        for (i, k) in self.kinds().iter().enumerate() {
+            if i > 0 {
+                f.write_str("|")?;
+            }
+            f.write_str(k.name())?;
+        }
+        Ok(())
+    }
+}
+
+/// What an entry needs of its device beyond the device being there (K-R1
+/// "device capability").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    /// Nothing beyond the device.
+    None,
+    /// The device shares memory with the CPU: the host writes K/V rows into
+    /// the page pool the kernel reads (`rt_mlx_model_executor.cpp`).
+    UnifiedMemory,
+}
+
+impl Capability {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Capability::None => "none",
+            Capability::UnifiedMemory => "unified_memory",
+        }
+    }
+}
+
+/// Where an entry applies `w = scale * q + bias` of an affine-quantized
+/// weight (ONE_MIND §3.4.5.1 K-LIN-6). Forms change the bits a kernel
+/// computes, so the form is part of a variant's identity: one variant has
+/// one form, and a variant is stated bit-equal to another only when both
+/// have the same form (`om_intel::kernels::check`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DequantForm {
+    /// Integer codes times x summed per group; scale and bias applied once
+    /// per group: `scale * (x . q) + bias * sum(x)` (MLX `qdot`,
+    /// `rt_qmv_rows`).
+    Factored,
+    /// Each weight dequantized before its multiply (MLX `qmv_mma`, the `qmm`
+    /// tile loader, `affine_dequantize`).
+    PerWeight,
+    /// The weights expanded to bfloat16 once, before any kernel reads them.
+    ExpandedOnce,
+}
+
+impl DequantForm {
+    pub const fn name(self) -> &'static str {
+        match self {
+            DequantForm::Factored => "factored",
+            DequantForm::PerWeight => "per_weight",
+            DequantForm::ExpandedOnce => "expanded_once",
+        }
+    }
+}
+
+impl fmt::Display for DequantForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One affine-quantized format an entry reads exactly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AffineAccept {
+    pub bits: u8,
+    pub group_size: u32,
+    pub scale: Dtype,
+    pub bias: Dtype,
+}
+
 /// Which stored weights an entry can read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WeightAccept {
@@ -493,9 +721,40 @@ pub enum WeightAccept {
         scale: Dtype,
         bias: Dtype,
     },
+    /// Affine-quantized weights of exactly one of these formats, with no
+    /// per-module overrides.
+    AffineOneOf(&'static [AffineAccept]),
+    /// Unquantized weights in one of these element types, which the
+    /// executor itself checks when it loads them: a format the facts do not
+    /// state is accepted, because the load refuses any tensor outside
+    /// `types`, by the check `check` names. Used for the vectors of a
+    /// normalisation, whose format discovery does not state
+    /// (`H-DISCOVER-01`, `kernels::stored_as`).
+    DenseCheckedAtLoad {
+        types: &'static [Dtype],
+        check: &'static str,
+    },
 }
 
 impl WeightAccept {
+    /// Whether the entry reads affine-quantized weights, so that it must
+    /// state a dequantization form ([`DequantForm`]).
+    pub const fn reads_quantized(&self) -> bool {
+        matches!(
+            self,
+            WeightAccept::Affine { .. } | WeightAccept::AffineOneOf(_)
+        )
+    }
+
+    /// The executor check that stands for a format the facts do not state,
+    /// when the entry has one.
+    pub const fn checked_at_load(&self) -> Option<&'static str> {
+        match self {
+            WeightAccept::DenseCheckedAtLoad { check, .. } => Some(check),
+            _ => None,
+        }
+    }
+
     /// Whether the entry can read weights stored as `format`. An entry that
     /// reads none accepts every format: the format is not its input.
     pub fn accepts(&self, format: &WeightFormat) -> bool {
@@ -516,6 +775,23 @@ impl WeightAccept {
                     bias: z,
                 },
             ) => bits == b && group_size == g && scale == s && bias == z,
+            (
+                WeightAccept::AffineOneOf(list),
+                WeightFormat::Affine {
+                    bits,
+                    group_size,
+                    scale,
+                    bias,
+                },
+            ) => list.contains(&AffineAccept {
+                bits: *bits,
+                group_size: *group_size,
+                scale: *scale,
+                bias: *bias,
+            }),
+            (WeightAccept::DenseCheckedAtLoad { types, .. }, WeightFormat::Dense(t)) => {
+                types.contains(t)
+            }
             _ => false,
         }
     }
@@ -803,7 +1079,7 @@ mod tests {
             assert_eq!(Operation::from_id(o.id()), Some(*o));
         }
         assert_eq!(Operation::from_id(OperationId(0)), None);
-        assert_eq!(Operation::from_id(OperationId(12)), None);
+        assert_eq!(Operation::from_id(OperationId(14)), None);
         let mut ids = std::collections::BTreeSet::new();
         for v in KernelVariant::ALL {
             assert_ne!(v.id().0, 0);
@@ -811,6 +1087,91 @@ mod tests {
             assert_eq!(KernelVariant::from_id(v.id()), Some(*v));
         }
         assert_eq!(KernelVariant::from_id(VariantId(0)), None);
+        assert_eq!(
+            KernelVariant::from_id(VariantId(KernelVariant::ALL.len() as u16 + 1)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_kind_set_holds_exactly_its_kinds_and_names_what_it_lacks() {
+        let attn = KindSet::of(&[LayerKind::FullAttention, LayerKind::SlidingAttention]);
+        for k in LayerKind::ALL {
+            assert_eq!(attn.contains(*k), k.is_attention(), "{k:?}");
+            assert!(KindSet::ALL.contains(*k));
+            assert!(!KindSet::NONE.contains(*k));
+        }
+        let full = KindSet::NONE.with(LayerKind::FullAttention);
+        assert!(attn.holds(full));
+        assert!(!full.holds(attn));
+        assert_eq!(
+            full.missing(attn),
+            KindSet::of(&[LayerKind::SlidingAttention])
+        );
+        assert!(attn.missing(full).is_empty());
+        assert_eq!(attn.to_string(), "full_attention|sliding_attention");
+        assert_eq!(KindSet::NONE.to_string(), "none");
+        assert_eq!(KindSet::ALL.kinds(), LayerKind::ALL.to_vec());
+    }
+
+    #[test]
+    fn a_list_of_affine_formats_reads_each_exactly_and_nothing_else() {
+        const LIST: &[AffineAccept] = &[
+            AffineAccept {
+                bits: 4,
+                group_size: 64,
+                scale: Dtype::Bf16,
+                bias: Dtype::Bf16,
+            },
+            AffineAccept {
+                bits: 8,
+                group_size: 64,
+                scale: Dtype::Bf16,
+                bias: Dtype::Bf16,
+            },
+        ];
+        let accept = WeightAccept::AffineOneOf(LIST);
+        let affine = |bits, group_size, scale| WeightFormat::Affine {
+            bits,
+            group_size,
+            scale,
+            bias: Dtype::Bf16,
+        };
+        assert!(accept.accepts(&affine(4, 64, Dtype::Bf16)));
+        assert!(accept.accepts(&affine(8, 64, Dtype::Bf16)));
+        assert!(!accept.accepts(&affine(6, 64, Dtype::Bf16)));
+        assert!(!accept.accepts(&affine(4, 32, Dtype::Bf16)));
+        assert!(!accept.accepts(&affine(4, 64, Dtype::F16)));
+        assert!(!accept.accepts(&WeightFormat::Dense(Dtype::Bf16)));
+        assert_eq!(accept.checked_at_load(), None);
+        assert!(accept.reads_quantized());
+        assert!(!WeightAccept::Dense(&[Dtype::Bf16]).reads_quantized());
+        assert!(!WeightAccept::ReadsNone.reads_quantized());
+        assert_eq!(DequantForm::Factored.to_string(), "factored");
+        assert_eq!(DequantForm::PerWeight.name(), "per_weight");
+        assert_eq!(DequantForm::ExpandedOnce.name(), "expanded_once");
+    }
+
+    #[test]
+    fn a_format_checked_at_load_names_its_check_and_reads_only_its_types() {
+        let accept = WeightAccept::DenseCheckedAtLoad {
+            types: &[Dtype::Bf16],
+            check: "the load refuses another type",
+        };
+        assert_eq!(
+            accept.checked_at_load(),
+            Some("the load refuses another type")
+        );
+        assert!(accept.accepts(&WeightFormat::Dense(Dtype::Bf16)));
+        assert!(!accept.accepts(&WeightFormat::Dense(Dtype::F32)));
+        assert!(!accept.accepts(&WeightFormat::Affine {
+            bits: 4,
+            group_size: 64,
+            scale: Dtype::Bf16,
+            bias: Dtype::Bf16,
+        }));
+        assert_eq!(WeightAccept::ReadsNone.checked_at_load(), None);
+        assert_eq!(Capability::UnifiedMemory.name(), "unified_memory");
     }
 
     #[test]

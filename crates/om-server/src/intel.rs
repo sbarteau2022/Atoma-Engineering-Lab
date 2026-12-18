@@ -8,7 +8,7 @@
 //! resolved. `GET /v1/engine` carries the same machine record and kernel
 //! sets as JSON (this crate is outside the model boundary).
 
-use om_intel::kernels::{coverage, needs, Covered, Machine, Registry};
+use om_intel::kernels::{bands_within, coverage, needs, Covered, Machine, Need, Registry};
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
 use om_intel::{
     cert_key, resolve, thread_plan, Evidence, KernelClass, Operator, Purpose, RuleId,
@@ -16,7 +16,7 @@ use om_intel::{
 };
 use om_ir::core::Fact;
 use om_ir::core::Phase;
-use om_ir::kernel::Band;
+use om_ir::kernel::{Band, ContextSpan, KernelVariant, RowSpan};
 use om_ir::model::ModelFacts;
 use om_ir::model::{FamilyStatus, FfnKind, LayerKind, LogitSoftcap, Mixer, Origin, Position};
 use om_ir::regulator::MAX_DRAFTS;
@@ -77,10 +77,12 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
 
     let _ = writeln!(out, "accelerator");
     let _ = writeln!(out, "  {accelerator}");
-    if matches!(accelerator, AcceleratorAnswer::Device(_)) {
+    if let AcceleratorAnswer::Device(a) = accelerator {
         let _ = writeln!(
             out,
-            "  no rule reads this record yet: no registered kernel set runs on the device ({})",
+            "  the kernel network reads unified_memory={} from this record (K-R1 device \
+             capability); no kernel set above runs on the device ({})",
+            a.unified_memory,
             HoleId::Kernel01
         );
     }
@@ -303,7 +305,11 @@ fn write_numerics(out: &mut String, d: &om_ir::model::ModelDescription) {
 /// An error means the checkpoint could not be read at all. A checkpoint
 /// that is read and cannot be planned for is a report, not an error: the
 /// report carries the refusal.
-pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<String, OmError> {
+pub fn model_report(
+    substrate: &Substrate,
+    accelerator: &AcceleratorAnswer,
+    request: &ModelRequest,
+) -> Result<String, OmError> {
     let checkpoint = om_discover::discover(&request.dir)?;
     let description = &checkpoint.description;
     let facts = description.facts();
@@ -576,7 +582,15 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
             }
         }
     }
-    write_kernel_network(&mut out, substrate, &facts, purpose, context_tokens);
+    let device = match accelerator {
+        AcceleratorAnswer::Device(a) => Some(a),
+        AcceleratorAnswer::NoDevice | AcceleratorAnswer::Unread(_) => None,
+    };
+    let machine = Machine {
+        substrate,
+        accelerator: device,
+    };
+    write_kernel_network(&mut out, &machine, &facts, purpose, context_tokens);
     Ok(out)
 }
 
@@ -587,20 +601,16 @@ pub fn model_report(substrate: &Substrate, request: &ModelRequest) -> Result<Str
 /// lengths could be put before the regulator. The section says which bands
 /// it prints and that the others are not printed.
 ///
-/// No accelerator record is handed in: no registered variant runs on a
-/// device (a test below fails the day one does, so that this function is
-/// given the record before it can misreport such a variant as absent).
+/// `machine` carries the accelerator record the probe answered with: the
+/// served MLX variants need the device and its unified memory, and are set
+/// aside by name where the record is absent.
 fn write_kernel_network(
     out: &mut String,
-    substrate: &Substrate,
+    machine: &Machine<'_>,
     facts: &ModelFacts,
     purpose: Purpose,
     context_tokens: u32,
 ) {
-    let machine = Machine {
-        substrate,
-        accelerator: None,
-    };
     let _ = writeln!(
         out,
         "\nkernel network: what each operation of this model's forward pass is computed by here"
@@ -650,7 +660,7 @@ fn write_kernel_network(
             }
         };
         let _ = writeln!(out, "  band [{band}]");
-        let rows = coverage(&registry, &machine, &needs, purpose, band);
+        let rows = coverage(&registry, machine, &needs, purpose, band);
         for row in &rows {
             let _ = writeln!(out, "    {}", covered_line(row));
         }
@@ -679,8 +689,127 @@ fn write_kernel_network(
         other_rows: 0,
         other_context_tokens: 0,
     };
-    let answer = speculation_options(&registry, &machine, &needs, &pass, &candidates);
+    let answer = speculation_options(&registry, machine, &needs, &pass, &candidates);
     out.push_str(&speculation_lines(&answer, candidates.len()));
+    write_operation_coverage(out, &registry, machine, &needs, purpose, context_tokens);
+}
+
+/// Every band of `phase` a pass at a context of up to `context_tokens` can
+/// fall in: a prefill chunk of up to [`PREFILL_CHUNK`] rows, a decode or
+/// verify pass of any rows once a token is held (a context of two or more
+/// after the step).
+fn bands_of(phase: Phase, context_tokens: u32) -> Vec<Band> {
+    let (rows, min_context) = match phase {
+        Phase::PrefillChunk => (
+            RowSpan {
+                min: 1,
+                max: PREFILL_CHUNK,
+            },
+            1,
+        ),
+        Phase::Decode | Phase::Verify => (RowSpan::ANY, 2),
+    };
+    if context_tokens < min_context {
+        return Vec::new();
+    }
+    bands_within(
+        phase,
+        rows,
+        ContextSpan {
+            min: min_context,
+            max: context_tokens,
+        },
+    )
+}
+
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::PrefillChunk => "prefill",
+        Phase::Decode => "decode",
+        Phase::Verify => "verify",
+    }
+}
+
+/// The coverage section of the model report (K-R7): for each operation the
+/// model needs, with the weight format it reads, and for each phase, how
+/// many of the phase's bands at the stated context have a variant, which
+/// variants (with the dequantization form of each and the cost the
+/// registry holds for this substrate class, or `H-CALIB-01`), and the
+/// first band without one, with its hole.
+fn write_operation_coverage(
+    out: &mut String,
+    registry: &Registry<'_>,
+    machine: &Machine<'_>,
+    needs: &[Need],
+    purpose: Purpose,
+    context_tokens: u32,
+) {
+    let class = SubstrateClass::of(machine.substrate);
+    let _ = writeln!(
+        out,
+        "  coverage per operation over every band of a context up to {context_tokens} tokens \
+         [K-R7]"
+    );
+    let per_phase: Vec<(Phase, Vec<Band>, Vec<Vec<Covered<'_>>>)> = Phase::ALL
+        .iter()
+        .map(|&phase| {
+            let bands = bands_of(phase, context_tokens);
+            let rows = bands
+                .iter()
+                .map(|&band| coverage(registry, machine, needs, purpose, band))
+                .collect();
+            (phase, bands, rows)
+        })
+        .collect();
+    for (i, need) in needs.iter().enumerate() {
+        let weights = match &need.weights {
+            Fact::Known(w) => format!(" weights={w:?}"),
+            Fact::NotApplicable => String::new(),
+            Fact::Unknown => " weights=not stated".to_string(),
+        };
+        let _ = writeln!(out, "    {}{weights}", need.operation);
+        for (phase, bands, rows) in &per_phase {
+            let mut used: Vec<(KernelVariant, String)> = Vec::new();
+            let mut first_missing = None;
+            let mut covered = 0usize;
+            for (band, row) in bands.iter().zip(rows) {
+                match &row[i].answer {
+                    Ok(entry) => {
+                        covered += 1;
+                        if !used.iter().any(|(v, _)| *v == entry.variant) {
+                            let form = entry.form.map_or(String::new(), |f| format!("{f}, "));
+                            let cost = match entry.cost_or_hole(class, *band) {
+                                Ok(c) => format!(
+                                    "{} ns/row, {} B/row, ledger {}",
+                                    c.ns_per_row, c.bytes_per_row, c.ledger
+                                ),
+                                Err(hole) => format!("cost {}", hole.code()),
+                            };
+                            used.push((entry.variant, format!("{} [{form}{cost}]", entry.variant)));
+                        }
+                    }
+                    Err(none) if first_missing.is_none() => {
+                        first_missing = Some(format!("[{band}] ({})", none.hole().code()));
+                    }
+                    Err(_) => {}
+                }
+            }
+            let names: Vec<&str> = used.iter().map(|(_, s)| s.as_str()).collect();
+            let _ = write!(
+                out,
+                "      {}: {covered} of {} bands",
+                phase_name(*phase),
+                bands.len()
+            );
+            if !names.is_empty() {
+                let _ = write!(out, "; {}", names.join(", "));
+            }
+            if let Some(m) = first_missing {
+                let _ = write!(out, "; first without a variant: {m}");
+            }
+            let _ = writeln!(out);
+        }
+    }
 }
 
 /// The lines under the report's speculation heading: the draft lengths that
@@ -769,7 +898,10 @@ fn covered_line(row: &Covered<'_>) -> String {
         (n, false) => format!("{n} layers"),
     };
     match &row.answer {
-        Ok(entry) => format!("{} ({whom}) -> {}", need.operation, entry.variant),
+        Ok(entry) => match entry.form {
+            Some(form) => format!("{} ({whom}) -> {} [{form}]", need.operation, entry.variant),
+            None => format!("{} ({whom}) -> {}", need.operation, entry.variant),
+        },
         Err(none) => {
             let mut line = format!("{} ({whom}) -> none ({}", need.operation, none.hole());
             if !none.unranked.is_empty() {
@@ -1028,7 +1160,7 @@ mod tests {
     fn a_model_report_states_what_was_read_and_assumes_nothing_that_was_not_stated() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("read");
-        let text = model_report(&machine, &dir.request()).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         println!("{text}");
         for line in [
             "  model_type=\"qwen3_5_moe_text\" family=listed",
@@ -1068,7 +1200,9 @@ mod tests {
             ..dir.request()
         };
         // No weight file: the digest is refused, not reported as a value.
-        let refused = model_report(&machine, &asked).unwrap_err().to_string();
+        let refused = model_report(&machine, &AcceleratorAnswer::NoDevice, &asked)
+            .unwrap_err()
+            .to_string();
         assert!(
             refused.contains("discover.weights_digest: the checkpoint has no weight file"),
             "{refused}"
@@ -1082,9 +1216,9 @@ mod tests {
         file.extend_from_slice(&[1, 2, 3, 4]);
         std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
 
-        let silent = model_report(&machine, &dir.request()).unwrap();
+        let silent = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         assert!(!silent.contains("weights_digest="), "{silent}");
-        let text = model_report(&machine, &asked).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &asked).unwrap();
         let line = text
             .lines()
             .find(|l| l.trim_start().starts_with("weights_digest="))
@@ -1104,7 +1238,7 @@ mod tests {
             ..dir.request()
         };
         // No device budget: the hole that would have supplied it, and the flag.
-        let text = model_report(&machine, &verify).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &verify).unwrap();
         assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Accel01))));
         assert!(text.contains("state --device-budget BYTES."), "{text}");
         // A budget and no reserve: the next missing input.
@@ -1112,7 +1246,7 @@ mod tests {
             device_budget_bytes: Some(5 << 30),
             ..verify.clone()
         };
-        let text = model_report(&machine, &budgeted).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &budgeted).unwrap();
         assert!(text.contains(&format!("not resolved: {}", OmError::hole(HoleId::Calib01))));
         assert!(text.contains("state --working-reserve BYTES."), "{text}");
         // Everything stated: the plan, each value with its rule.
@@ -1122,7 +1256,7 @@ mod tests {
             checkpoint_stride: Some(256),
             ..budgeted.clone()
         };
-        let text = model_report(&machine, &stated).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &stated).unwrap();
         println!("{text}");
         // The plan is resolved. The one thing that is not is the tokenizer:
         // this test's checkpoint folder holds no tokenizer.json.
@@ -1144,7 +1278,7 @@ mod tests {
             purpose: Some(Purpose::Serve),
             ..stated
         };
-        let text = model_report(&machine, &serve).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap();
         assert!(text.contains("weights_bytes=not known (no weight file in the directory)"));
         assert!(text.contains(&format!(
             "not resolved: {}",
@@ -1161,7 +1295,7 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("network");
         // Without a purpose and a context there is no band, and no section.
-        let text = model_report(&machine, &dir.request()).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap();
         assert!(!text.contains("kernel network"), "{text}");
         let stated = ModelRequest {
             purpose: Some(Purpose::Verify),
@@ -1170,7 +1304,7 @@ mod tests {
             working_reserve_bytes: Some(512 << 20),
             ..dir.request()
         };
-        let text = model_report(&machine, &stated).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &stated).unwrap();
         assert!(
             text.contains(
                 "  bands shown: 2 of the bands this context has, the decode pass of one row and \
@@ -1179,19 +1313,39 @@ mod tests {
             ),
             "{text}"
         );
-        let decode = "  band [decode rows=1 context=4097..=8192 id=0x604d]
-    embed (model) -> none (H-KERNEL-01)
-    norm (40 layers and the model) -> none (H-KERNEL-01)
-    linear (40 layers) -> none (H-KERNEL-01)
+        // Verifying: the served MLX entries are throughput kernels, set
+        // aside by name for the oracle's purpose.
+        let not_oracle =
+            |v: &str| format!("{v}: it is of class throughput, and the purpose needs class oracle");
+        let weights = [
+            &not_oracle("mlx-qmv"),
+            &not_oracle("mlx-qmm"),
+            &not_oracle("rt-qmv-rows"),
+        ]
+        .map(|s| s.as_str())
+        .join("; ");
+        let decode = format!(
+            "  band [decode rows=1 context=4097..=8192 id=0x604d]
+    embed (model) -> none (H-KERNEL-01; {})
+    norm (40 layers and the model) -> none (H-KERNEL-01; {})
+    linear (40 layers) -> none (H-KERNEL-01; {weights})
     position (10 layers) -> reference-position
     attention_paged (10 layers) -> reference-attention
-    gated_delta_update (30 layers) -> none (H-KERNEL-01)
+    gated_delta_update (30 layers) -> none (H-KERNEL-01; {})
     moe_route (40 layers) -> none (H-KERNEL-01)
     moe_experts (40 layers) -> none (H-KERNEL-01)
-    head (model) -> none (H-KERNEL-01)
-    2 of 9 operations have a variant
-";
-        assert!(text.contains(decode), "{text}");
+    head (model) -> none (H-KERNEL-01; {weights})
+    activation (40 layers) -> none (H-KERNEL-01; {})
+    sample (model) -> none (H-KERNEL-01; {})
+    2 of 11 operations have a variant
+",
+            not_oracle("mlx-embed"),
+            not_oracle("mlx-rms-norm"),
+            not_oracle("mlx-gated-delta"),
+            not_oracle("mlx-swiglu"),
+            not_oracle("mlx-argmax"),
+        );
+        assert!(text.contains(&decode), "{text}");
         assert!(
             text.contains("  band [prefill rows=257..=512 context=4097..=8192 id=0x590d]\n"),
             "{text}"
@@ -1202,7 +1356,8 @@ mod tests {
             text.contains(&format!(
                 "    nothing to offer: the step with no draft cannot run. intel.kernel: no \
                  oracle variant for embed in band [decode rows=1 context=4097..=8192 id=0x604d] \
-                 (hole=H-KERNEL-01, registered for the operation: none)\n    {}. missing: a \
+                 (hole=H-KERNEL-01, mlx-embed: it is of class throughput, and the purpose needs \
+                 class oracle)\n    {}. missing: a \
                  registered variant that computes the operation named in the band named on this \
                  machine. A variant enters the registry with its kernel in native/ and a parity \
                  receipt for the substrate class.\n",
@@ -1217,7 +1372,7 @@ mod tests {
             context_tokens: Some(100),
             ..stated.clone()
         };
-        let text = model_report(&machine, &short).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &short).unwrap();
         assert!(
             text.contains("  band [prefill rows=65..=128 context=65..=128 id=0x5887]\n"),
             "{text}"
@@ -1228,29 +1383,89 @@ mod tests {
             purpose: Some(Purpose::Serve),
             ..stated
         };
-        let text = model_report(&machine, &serve).unwrap();
+        let text = model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap();
         assert!(
             text.contains(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
-                 is of class oracle, and the purpose needs class throughput)\n"
+                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: backend \
+                 mlx is not compiled into this build"
             ),
             "{text}"
         );
         assert!(
-            text.contains("    0 of 9 operations have a variant\n"),
+            text.contains("    0 of 11 operations have a variant\n"),
             "{text}"
         );
     }
 
+    /// The M1 of ledger row R-006 with the MLX backend compiled in, and its
+    /// accelerator record.
+    fn m1_mlx() -> (Substrate, Accelerator) {
+        use om_ir::substrate::{AcceleratorKind, Arch, Backends, Os};
+        (
+            Substrate {
+                os: Os::Macos,
+                arch: Arch::Arm64,
+                logical_cores: 8,
+                perf_cores: Some(4),
+                memory_bytes: 8_589_934_592,
+                page_bytes: 16_384,
+                backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+                cpu_name: Some("Apple M1".into()),
+            },
+            Accelerator {
+                kind: AcceleratorKind::Metal,
+                unified_memory: true,
+                working_set_bytes: Some(5_726_633_984),
+                max_buffer_bytes: Some(4_294_967_296),
+                name: Some("Apple M1".into()),
+            },
+        )
+    }
+
     #[test]
-    fn no_registered_variant_runs_on_a_device_so_the_report_is_handed_no_accelerator_record() {
-        // `write_kernel_network` passes no accelerator. The day a variant
-        // that runs on one is registered, hand `model_report` the record
-        // first: otherwise the report would call that variant absent on a
-        // machine that has the device.
-        assert!(om_intel::kernels::VARIANTS
-            .iter()
-            .all(|e| e.device == om_ir::kernel::Device::Cpu));
+    fn the_device_record_reaches_the_kernel_network_and_coverage_names_each_variant() {
+        let (m1, metal) = m1_mlx();
+        let dir = ConfigOnly::new("device");
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(8192),
+            device_budget_bytes: Some(5 << 30),
+            working_reserve_bytes: Some(512 << 20),
+            ..dir.request()
+        };
+        let text = model_report(&m1, &AcceleratorAnswer::Device(metal), &serve).unwrap();
+        println!("{text}");
+        assert!(
+            text.contains("    attention_paged (10 layers) -> rt-paged-sdpa\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "    attention_paged\n      prefill: 504 of 504 bands; mlx-sdpa [cost \
+                 H-CALIB-01], rt-paged-sdpa [cost H-CALIB-01]\n      decode: 767 of 767 bands; \
+                 rt-paged-sdpa [cost H-CALIB-01]\n      verify: 0 of 767 bands; first without a \
+                 variant: [verify rows=1 context=2..=2 id=0x7041] (H-KERNEL-01)\n"
+            ),
+            "{text}"
+        );
+        // The weight format of a directory with no weight file is not
+        // stated, and the weight kernels are set aside for it by name.
+        assert!(text.contains("    linear weights=not stated\n"), "{text}");
+        assert!(
+            text.contains("linear (40 layers) -> none (H-DISCOVER-01"),
+            "{text}"
+        );
+        // Without the record the same kernels are set aside, each by name.
+        let text = model_report(&m1, &AcceleratorAnswer::NoDevice, &serve).unwrap();
+        assert!(
+            text.contains(
+                "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
+                 is of class oracle, and the purpose needs class throughput; mlx-sdpa: it runs on \
+                 device metal and the hardware record holds none"
+            ),
+            "{text}"
+        );
     }
 
     // The two tests below hand the report's formatters answers the shipped
@@ -1284,6 +1499,7 @@ mod tests {
             need: Need {
                 operation: Operation::AttentionPaged,
                 layers: vec![3, 7],
+                kinds: om_ir::kernel::KindSet::of(&[LayerKind::FullAttention]),
                 model_level: false,
                 weights: Fact::NotApplicable,
             },
@@ -1394,7 +1610,7 @@ mod tests {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
         let dir = ConfigOnly::new("absent");
         std::fs::remove_file(dir.0.join("config.json")).unwrap();
-        let err = model_report(&machine, &dir.request()).unwrap_err();
+        let err = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap_err();
         let text = err.to_string();
         assert!(text.starts_with("discover.checkpoint: cannot read a file of the checkpoint"));
         assert!(text.contains("config.json"), "{text}");

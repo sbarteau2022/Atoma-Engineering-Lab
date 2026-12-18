@@ -50,10 +50,13 @@ use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, discover_weights, template, vocabulary};
 use om_drive::{EngineSpec, Executor, MlxSource};
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, TestArm};
+use om_intel::kernels::{bands_within, bind_bands, needs, BoundBands, Machine, Registry};
 use om_intel::{size_memory, Operator, Purpose};
 use om_ir::core::{
     AdapterDigest, ElementTypes, Fact, KernelFamily, KernelTypes, MathClass, NumericProfile,
 };
+use om_ir::core::{BandId, KernelChoice, NotReportedReason, Phase, Reported};
+use om_ir::kernel::{Band, ContextSpan, KernelVariant, Operation, RowSpan};
 use om_ir::model::{Dtype, ModelFacts};
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
@@ -228,6 +231,186 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
     }
 }
 
+// ------------------------------------------------------------- kernels
+
+/// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
+/// [`PAGE_TOKENS`] rows at any context, and a decode pass of any number of
+/// one-token rows once a prompt is held (a context of two or more after the
+/// step). The scheduler's `prefill_chunk` is [`PAGE_TOKENS`] ([`plan`]).
+pub fn served_bands() -> Vec<Band> {
+    let mut bands = bands_within(
+        Phase::PrefillChunk,
+        RowSpan {
+            min: 1,
+            max: PAGE_TOKENS,
+        },
+        ContextSpan {
+            min: 1,
+            max: u32::MAX,
+        },
+    );
+    bands.extend(bands_within(
+        Phase::Decode,
+        RowSpan::ANY,
+        ContextSpan {
+            min: 2,
+            max: u32::MAX,
+        },
+    ));
+    bands
+}
+
+/// What `rt_mlx_model_executor.cpp` runs for `operation` in `band` under
+/// `read`, read from its code; `None` for an operation it does not run.
+///
+/// - `linear` hands one row to `mx::quantized_matmul` (MLX `qmv`); several
+///   rows of a prefill chunk to it too (MLX `qmm` and kin); two or more
+///   decode rows to `linear_rows` (`rt_qmv_rows`), which the executor turns
+///   on only under the paged read (`rows_`).
+/// - `paged_step` is the paged read with one query row and a context before
+///   it: every decode row, and a one-token prefill chunk that follows
+///   another (a context of two or more after it). Every other pass gathers
+///   and runs MLX's attention.
+///
+/// [`served_kernels`] refuses a selection that is not this: the registry
+/// and the executor must name the same kernel for every band served.
+pub fn executor_runs(read: AttnRead, operation: Operation, band: Band) -> Option<KernelVariant> {
+    use KernelVariant::*;
+    let one_row = band.rows().range() == (1, 1);
+    let decode = band.phase() == Phase::Decode;
+    let held_before = band.context().range().0 >= 2;
+    let paged = read == AttnRead::PagedDecode && one_row_per_sequence(band) && held_before;
+    Some(match operation {
+        Operation::Embed => MlxEmbed,
+        Operation::Norm => MlxRmsNorm,
+        Operation::Linear | Operation::Head if one_row => MlxQmv,
+        Operation::Linear | Operation::Head if decode && read == AttnRead::PagedDecode => RtQmvRows,
+        Operation::Linear | Operation::Head if decode => MlxQmv,
+        Operation::Linear | Operation::Head => MlxQmm,
+        Operation::Position => MlxRope,
+        Operation::AttentionPaged if paged => RtPagedSdpa,
+        Operation::AttentionPaged => MlxSdpa,
+        Operation::GatedDeltaUpdate => MlxGatedDelta,
+        Operation::Activation => MlxSwiglu,
+        Operation::Sample => MlxArgmax,
+        Operation::AttentionSliding
+        | Operation::Mamba2Update
+        | Operation::MoeRoute
+        | Operation::MoeExperts => return None,
+    })
+}
+
+/// Whether each sequence of a pass in `band` brings one query row: every
+/// decode pass, and a prefill pass of one row.
+fn one_row_per_sequence(band: Band) -> bool {
+    band.phase() == Phase::Decode || band.rows().range() == (1, 1)
+}
+
+/// The served kernels of one checkpoint on one machine: for every served
+/// band, the variant `select` chose for each operation the model needs, and
+/// the attention read that makes the executor run exactly those.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServedKernels {
+    pub bands: Vec<(Band, Vec<(Operation, KernelVariant)>)>,
+    pub attn_read: AttnRead,
+}
+
+impl ServedKernels {
+    /// The variants as the step receipts name them (K-R3). The executor
+    /// counts no bytes per kernel, so each kernel's bytes read is the named
+    /// hole `no_per_kernel_counters` (K-R8).
+    pub fn binding(&self) -> Result<om_core::KernelBinding, OmError> {
+        om_core::KernelBinding::new(
+            self.bands
+                .iter()
+                .map(|(band, chosen)| {
+                    let mut list: Vec<KernelChoice> = chosen
+                        .iter()
+                        .map(|(o, v)| KernelChoice {
+                            operation: o.id(),
+                            variant: v.id(),
+                            bytes_read: Reported::NotReported(
+                                NotReportedReason::NoPerKernelCounters,
+                            ),
+                        })
+                        .collect();
+                    list.sort_by_key(|k| k.operation);
+                    (band.id(), list)
+                })
+                .collect::<Vec<(BandId, Vec<KernelChoice>)>>(),
+        )
+    }
+}
+
+/// Binds the served kernels through the registry (K-R3, K-R6): every
+/// operation `facts` needs, in every [`served_bands`] band, for serving on
+/// `machine`. Refuses by name, with the hole, the first band an operation
+/// has no single fit in; refuses a model whose decode passes would need two
+/// attention reads; and refuses a selection the executor would not run
+/// ([`executor_runs`]), naming the band, the operation and both variants.
+pub fn served_kernels(machine: &Machine<'_>, facts: &ModelFacts) -> Result<ServedKernels, OmError> {
+    let model_needs = needs(facts).map_err(|e| match e.hole() {
+        Some(hole) => OmError::Refused(format!("server.mlx: {}: {e}", hole.code())),
+        None => OmError::Refused(format!("server.mlx: {e}")),
+    })?;
+    let registry = Registry::shipped()?;
+    let bound = bind_bands(
+        &registry,
+        machine,
+        &model_needs,
+        Purpose::Serve,
+        &served_bands(),
+    )
+    .map_err(|e| {
+        OmError::Refused(format!(
+            "server.mlx: {}: a band the server steps in has no served kernel for an operation \
+             the model needs ({e})",
+            e.hole().code()
+        ))
+    })?;
+    // The read is one setting of the executor: the decode attention chosen
+    // decides it.
+    let attn_read = match bound
+        .iter()
+        .filter(|(b, _)| b.phase() == Phase::Decode)
+        .flat_map(|(_, chosen)| chosen.iter())
+        .find(|(o, _)| *o == Operation::AttentionPaged)
+    {
+        None => AttnRead::PagedDecode,
+        Some((_, e)) if e.variant == KernelVariant::RtPagedSdpa => AttnRead::PagedDecode,
+        Some(_) => AttnRead::GatherSdpa,
+    };
+    agree(&bound, attn_read)
+}
+
+/// The kernels `bound` names, once each is what the executor runs under
+/// `attn_read` ([`executor_runs`]); otherwise refused naming the band, the
+/// operation, both variants and the read.
+fn agree(bound: &BoundBands<'_>, attn_read: AttnRead) -> Result<ServedKernels, OmError> {
+    let mut out = Vec::with_capacity(bound.len());
+    for (band, chosen) in bound {
+        let mut list = Vec::with_capacity(chosen.len());
+        for (operation, entry) in chosen {
+            let runs = executor_runs(attn_read, *operation, *band);
+            if runs != Some(entry.variant) {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: the registry chose a kernel the executor does not run in this \
+                     band (band=[{band}], operation={operation}, chosen={}, executor={}, \
+                     attn_read={attn_read:?})",
+                    entry.variant,
+                    runs.map_or("none", KernelVariant::name)
+                )));
+            }
+            list.push((*operation, entry.variant));
+        }
+        out.push((*band, list));
+    }
+    Ok(ServedKernels {
+        bands: out,
+        attn_read,
+    })
+}
+
 /// A checkpoint that may be served, read and hashed.
 #[derive(Clone, Debug)]
 pub struct Attached {
@@ -236,6 +419,8 @@ pub struct Attached {
     pub proof: &'static Proven,
     /// Bytes of the tensors in the weight files.
     pub weights_bytes: u64,
+    /// The kernels bound for every served band ([`served_kernels`]).
+    pub kernels: ServedKernels,
 }
 
 /// Reads the folder, hashes its weight files and attaches the identity.
@@ -245,6 +430,17 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     let checkpoint = discover(dir)?;
     let weights_digest = checkpoint.weights_digest()?;
     let proof = proven(&weights_digest)?;
+    // The served kernels, chosen through the registry for this machine
+    // (K-R3); the executor's attention read follows from the choice.
+    let substrate = om_engine_sys::describe()?;
+    let accelerator = om_engine_sys::describe_accelerator()?;
+    let kernels = served_kernels(
+        &Machine {
+            substrate: &substrate,
+            accelerator: accelerator.as_ref(),
+        },
+        &checkpoint.description.facts(),
+    )?;
     let weights = discover_weights(dir)?;
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
@@ -281,7 +477,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 weights_digest,
                 kernel_answer: Some(proof.pinned_answer()?),
                 settings: MlxSettings {
-                    attn_read: AttnRead::PagedDecode,
+                    attn_read: kernels.attn_read,
+                    // Not read: a model with a sparse feed-forward has no
+                    // served kernel (`served_kernels` refuses it by name).
                     moe_path: MoePath::DecodeFast,
                     profile: false,
                     test_arm: TestArm::Off,
@@ -296,6 +494,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         },
         proof,
         weights_bytes,
+        kernels,
     })
 }
 
@@ -422,6 +621,7 @@ pub fn start(
         mut spec,
         proof,
         weights_bytes,
+        kernels: _,
     } = attached;
     if let Executor::Mlx(source) = &mut spec.executor {
         source.overlap = cfg.overlap;
@@ -627,5 +827,198 @@ mod tests {
         let s = plan(&facts, 1 << 30, budget(1024), &base).unwrap();
         assert!(!s.prefix_cache);
         assert_eq!(s.snapshot_count, 4);
+    }
+
+    // ------------------------------------------------------------ kernels
+
+    use om_ir::core::Fact;
+    use om_ir::model::{FfnKind, WeightFormat};
+    use om_ir::substrate::{Accelerator, AcceleratorKind, Arch, Backend, Backends, Os, Substrate};
+
+    /// The M1 of ledger row R-006 with the MLX backend compiled in.
+    fn m1_mlx() -> Substrate {
+        Substrate {
+            os: Os::Macos,
+            arch: Arch::Arm64,
+            logical_cores: 8,
+            perf_cores: Some(4),
+            memory_bytes: 8_589_934_592,
+            page_bytes: 16_384,
+            backends: Backends::of(&[Backend::Reference, Backend::Mlx]),
+            cpu_name: Some("Apple M1".into()),
+        }
+    }
+
+    /// The accelerator record of R-006.
+    fn m1_metal() -> Accelerator {
+        Accelerator {
+            kind: AcceleratorKind::Metal,
+            unified_memory: true,
+            working_set_bytes: Some(5_726_633_984),
+            max_buffer_bytes: Some(4_294_967_296),
+            name: Some("Apple M1".into()),
+        }
+    }
+
+    /// A test input, not a checkpoint's facts: the hybrid configuration with
+    /// each sparse feed-forward made dense, as both proven checkpoints are,
+    /// and the weights stated as the 4-bit affine format of
+    /// `evidence/m1/v1-audit/intel-4bit.txt` (group 64, bfloat16 scales and
+    /// biases).
+    fn dense_4bit() -> ModelFacts {
+        let mut facts = hybrid();
+        for l in &mut facts.layers {
+            l.ffn = FfnKind::Dense;
+        }
+        facts.numerics.weights = Fact::Known(WeightFormat::Affine {
+            bits: 4,
+            group_size: 64,
+            scale: Dtype::Bf16,
+            bias: Dtype::Bf16,
+        });
+        facts
+    }
+
+    fn band(phase: Phase, rows: u32, context: u32) -> Band {
+        Band::of(phase, rows, context).unwrap()
+    }
+
+    fn chosen(k: &ServedKernels, b: Band, op: Operation) -> KernelVariant {
+        let (_, list) = k.bands.iter().find(|(x, _)| *x == b).unwrap();
+        list.iter().find(|(o, _)| *o == op).unwrap().1
+    }
+
+    #[test]
+    fn every_served_band_binds_the_kernel_the_executor_runs_and_the_receipt_names_it() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let k = served_kernels(&machine, &dense_4bit()).unwrap();
+        assert_eq!(k.attn_read, AttnRead::PagedDecode);
+        assert_eq!(k.bands.len(), served_bands().len());
+        use KernelVariant::*;
+        let decode4 = band(Phase::Decode, 4, 300);
+        let prefill16 = band(Phase::PrefillChunk, 16, 300);
+        let prefill1 = band(Phase::PrefillChunk, 1, 300);
+        let first = band(Phase::PrefillChunk, 1, 1);
+        assert_eq!(chosen(&k, decode4, Operation::Linear), RtQmvRows);
+        assert_eq!(chosen(&k, decode4, Operation::AttentionPaged), RtPagedSdpa);
+        assert_eq!(chosen(&k, prefill16, Operation::Linear), MlxQmm);
+        assert_eq!(chosen(&k, prefill16, Operation::AttentionPaged), MlxSdpa);
+        assert_eq!(chosen(&k, prefill1, Operation::Head), MlxQmv);
+        assert_eq!(chosen(&k, prefill1, Operation::AttentionPaged), RtPagedSdpa);
+        assert_eq!(chosen(&k, first, Operation::AttentionPaged), MlxSdpa);
+        // The receipt binding names one variant per operation in every band,
+        // each with its bytes read as the named hole (K-R8).
+        let binding = k.binding().unwrap();
+        assert_eq!(binding.bands().count(), k.bands.len());
+        let list = binding.get(decode4.id()).unwrap();
+        assert!(list
+            .iter()
+            .any(|c| c.operation == Operation::Linear.id() && c.variant == RtQmvRows.id()));
+        assert!(
+            list.iter()
+                .all(|c| c.bytes_read
+                    == Reported::NotReported(NotReportedReason::NoPerKernelCounters))
+        );
+    }
+
+    #[test]
+    fn a_band_with_no_served_kernel_is_refused_by_name() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let on_m1 = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        // A sparse feed-forward: the executor runs no expert kernel.
+        let e = served_kernels(&on_m1, &{
+            let mut f = dense_4bit();
+            f.layers[0].ffn = hybrid().layers[0].ffn;
+            f
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("server.mlx: H-KERNEL-01") && e.contains("moe_route"),
+            "{e}"
+        );
+        // No device record: the shared-memory kernels do not fit.
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: None,
+            },
+            &dense_4bit(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("H-KERNEL-01")
+                && e.contains(
+                    "mlx-embed: it runs on device metal and the hardware record holds none"
+                ),
+            "{e}"
+        );
+        // A device without unified memory.
+        let discrete = Accelerator {
+            unified_memory: false,
+            ..m1_metal()
+        };
+        let e = served_kernels(
+            &Machine {
+                substrate: &substrate,
+                accelerator: Some(&discrete),
+            },
+            &dense_4bit(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("unified_memory"), "{e}");
+        // A host without the MLX backend.
+        let reference = Substrate {
+            backends: Backends::of(&[Backend::Reference]),
+            ..m1_mlx()
+        };
+        let e = served_kernels(
+            &Machine {
+                substrate: &reference,
+                accelerator: Some(&metal),
+            },
+            &dense_4bit(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("H-KERNEL-01"), "{e}");
+    }
+
+    /// The executor check is live: the same registry choice under the
+    /// gather read is refused, naming the band, both variants and the read.
+    #[test]
+    fn a_selection_the_executor_would_not_run_is_refused_naming_both() {
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let registry = Registry::shipped().unwrap();
+        let bound = bind_bands(
+            &registry,
+            &machine,
+            &needs(&dense_4bit()).unwrap(),
+            Purpose::Serve,
+            &served_bands(),
+        )
+        .unwrap();
+        assert!(agree(&bound, AttnRead::PagedDecode).is_ok());
+        let e = agree(&bound, AttnRead::GatherSdpa).unwrap_err().to_string();
+        assert!(
+            e.contains("executor does not run")
+                && e.contains("chosen=rt-paged-sdpa")
+                && e.contains("executor=mlx-sdpa")
+                && e.contains("attn_read=GatherSdpa"),
+            "{e}"
+        );
     }
 }
