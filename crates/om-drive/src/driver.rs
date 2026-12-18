@@ -518,6 +518,19 @@ impl Driver {
         &mut self.pipe.engine
     }
 
+    /// Context pages the receipt recorder read and digested, and digests it
+    /// reused because the page was not written since (packet B1-REC).
+    pub fn page_digest_counts(&self) -> (u64, u64) {
+        self.pipe.page_digest_counts()
+    }
+
+    /// Checks every page digest the receipt recorder reuses against the
+    /// page's bytes; a stale one fails the step with a refusal that names the
+    /// page. Costs the reads the cache saves; for tests and audits.
+    pub fn set_page_digest_check(&mut self, on: bool) {
+        self.pipe.set_page_digest_check(on);
+    }
+
     /// What became of the steps the engine enqueued ahead (packet S-7b).
     pub fn overlap(&self) -> Result<OverlapStats, OmError> {
         self.pipe.engine.overlap_stats()

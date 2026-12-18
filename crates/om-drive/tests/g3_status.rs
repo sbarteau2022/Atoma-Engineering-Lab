@@ -5,7 +5,8 @@
 //!
 //! Provenance: written in this repository (first added in commit e11889a,
 //! 2026-12-15, "ONE_MIND.md: state in the G-3 row that item (d) is open,
-//! blocked on H-KERNEL-01, carried by S-5").
+//! blocked on H-KERNEL-01, carried by S-5"; matched to the one-row form of
+//! closed packets on 2026-12-18 after the condensation in 925f453).
 
 use std::fs;
 use std::path::PathBuf;
@@ -21,17 +22,10 @@ fn the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5() {
     let rows: Vec<&str> = text.lines().filter(|l| l.starts_with("| G-3 |")).collect();
     assert_eq!(rows.len(), 1, "expected one G-3 row, found {}", rows.len());
     let row = rows[0];
-    let at = row
-        .find("Status: item (d)")
-        .expect("no status sentence for item (d)");
-    let sentence = &row[at..];
-    let sentence = &sentence[..sentence.find(". ").map_or(sentence.len(), |i| i + 1)];
-    assert!(sentence.contains("open"), "{sentence}");
-    assert!(sentence.contains("`H-KERNEL-01`"), "{sentence}");
-    assert!(sentence.contains("packet S-5"), "{sentence}");
-    assert!(sentence.contains("registry rows"), "{sentence}");
-    // The sentence belongs to item (d), before item (e).
-    assert!(at > row.find("(d) One test").unwrap() && at < row.find("(e) State").unwrap());
+    // Since the condensation of §8.3 to §8.4.13 (commit 925f453) a closed
+    // packet is one row; the statement is two short clauses of that row.
+    assert!(row.contains("item d moved to S-5"), "{row}");
+    assert!(row.contains("(d) blocked on `H-KERNEL-01`"), "{row}");
 }
 
 #[test]
