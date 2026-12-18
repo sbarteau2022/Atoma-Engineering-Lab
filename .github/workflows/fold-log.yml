@@ -1,0 +1,58 @@
+# Folds the §11 rows that merged pull requests left under adjustment-log/ into
+# ONE_MIND.md on main, then regenerates the contents index, and pushes the
+# result (scripts/docs/fold_log.py says why the rows travel as files). It runs
+# after any push to main that brings a row file, whoever merged it (the GitHub
+# button, the janitor or the certifier). A push made with GITHUB_TOKEN starts no
+# other workflow, so this job runs the document checks itself; the Rust gate
+# already ran on the same document, folded, in the pull request.
+name: fold-log
+
+on:
+  push:
+    branches: [main]
+    paths: ['adjustment-log/**']
+  workflow_dispatch:
+
+concurrency:
+  group: fold-log
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  fold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # SHA-256 repository: checkout v7 takes the object format from the remote.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fold, regenerate the index, check, push (retry on a moved main)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3 4 5; do
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+            python3 -I -B scripts/docs/fold_log.py --check
+            python3 -I -B scripts/docs/fold_log.py
+            python3 -I -B scripts/docs/gen_index.py
+            python3 -I -B scripts/docs/check_readme.py
+            git add -A
+            if git diff --cached --quiet; then
+              echo "nothing to fold"
+              exit 0
+            fi
+            git commit --quiet -m "ONE_MIND §11: fold the adjustment-log rows merged on main"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "main moved (attempt $attempt); folding again on the new main"
+            sleep $((attempt * 5))
+          done
+          echo "could not push the fold after 5 attempts: run scripts/docs/fold_log.py on main by hand"
+          exit 1

@@ -308,6 +308,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
     assert_eq!(info["engine"]["max_running"], 4);
     assert_eq!(info["engine"]["max_waiting"], 64);
     assert_eq!(info["engine"]["ingress"], 64);
+    // Packet F3-CAPTURE: a dense model under the page index is served the
+    // reference default, two steps in flight.
+    assert_eq!(info["engine"]["pipeline_depth"], 2);
+    assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
+    assert!(info["engine"]["no_step_ahead"].is_null());
     // The faults the backend could not pass on are reported, and a fresh
     // backend has none. A number, not an absent key: absence would hide them.
     for key in ["cancel_refusals", "pump_faults", "lost_faults"] {
@@ -979,6 +984,12 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
         info["engine"]["prefix"], "dag",
         "GET /v1/engine names the index"
     );
+    // Packet F3-CAPTURE: the typed index never plans a step ahead, so the
+    // reference default of two steps is served as one, and the report says
+    // why.
+    assert_eq!(info["engine"]["pipeline_depth"], 1);
+    assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
+    assert_eq!(info["engine"]["no_step_ahead"], "typed_index");
     let a = post_json(v, srv.addr, "/v1/chat/completions", &first).await;
     assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
     assert_eq!(a.json()["prefix_hit_tokens"], 0);
@@ -1010,7 +1021,8 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
     assert_eq!(typed[1], (prepared.request.prompt_tokens.clone(), spans));
     assert_eq!(typed[2].1.len(), 1, "a plain completion is one span");
     assert_eq!(typed[2].1[0].kind, SpanKind::Span);
-    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    let v_run = om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    assert_eq!(v_run.served.depth, 1);
 
     let alone = start("dag-chat-alone", dag()).await;
     let c = post_json(v, alone.addr, "/v1/chat/completions", &second).await;

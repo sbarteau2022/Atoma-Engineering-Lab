@@ -1,0 +1,564 @@
+VERDICT: REJECTED at 9c4d18e (one blocking finding, F1, about the evidence and not the code: three of the four per-ask cost claims are guarded by no test; the code itself was found correct and gives the same answers as main)
+
+R15 review: LANE-LINEAR (PR 123), branch submit/lane-linear
+Change: head 9c4d18e (merge of main 48b8daf into 98fd77c), base origin/main 48b8daf.
+        Reviewed first at 98fd77c against bef3d41, then again at 9c4d18e after the head moved.
+        `git diff 98fd77c 9c4d18e -- crates` is one file, main's new
+        crates/om-drive/tests/ragged_invariance.rs (+488). No file of the fix differs:
+        `git diff 98fd77c 9c4d18e -- crates/om-drive/src crates/om-sched evidence/review/lane-linear.txt`
+        is empty. `git diff --stat origin/main 9c4d18e`: ONE_MIND.md 2, lane.rs 512,
+        machine.rs 27, draft_tests.rs 83, policy.rs 5, lane-linear.txt 215.
+Reviewer: R15, independent and adversarial (author is not reviewer). Date: 2026-12-18.
+Method: read evidence/review/lane-linear.txt in full, the whole diff, main's lane.rs, and the
+parts of om-sched machine.rs that fill Seq.hashes and Seq.computed (admit, lookup,
+register_full_blocks, handle_step_result, build_step, build_ahead, ask_drafts). Worktree
+/home/claude/wt-r15-lane, CARGO_TARGET_DIR=/home/claude/target-r15-lane, toolchain 1.100.1.
+Scratch tests and 18 planted faults were applied to that worktree one at a time and removed
+with `git checkout --` after each; `git status --short` was empty before the review file was
+written. Nothing was posted to the PR.
+
+Line numbers are those of 9c4d18e (identical to 98fd77c for every file of the fix).
+
+----------------------------------------------------------------------
+SUMMARY
+----------------------------------------------------------------------
+The code is right as far as I could break it. The link-cut forest gives the same match as
+main's suffix-link walk at every one of 635,475 steps over 53 sequences of up to 12,000
+tokens. The chain the core hands the lane is the chain of the tokens in every configuration
+I could open, including the ones the PR's test does not run (recurrent without the cache,
+several running sequences, preemption on a small pool, the typed DAG index, persist,
+checkpoint stride 2). A view that does not extend the lane's tokens is not accepted. The
+policy digest, the receipts and the replay are unchanged. All gates pass at 9c4d18e and the
+H-2 table reproduces to the digit.
+
+What is not right is the evidence for the cost claim, which is the whole point of the PR.
+Design D-5 says counters carry the claim, "tokens hashed and tokens compared per ask, and
+link-cut steps per append". Only the third counter exists. A fault that makes the regulator's
+prefix hash the whole sequence again, one that makes the lane compare the whole sequence
+again, and one that makes the core rebuild its whole draft chain at every ask each pass every
+test in om-sched and om-drive (F1). Those are the S-1 and S-2 defects the card exists to
+remove, plus the new core-side cost, and nothing fails if they come back.
+
+----------------------------------------------------------------------
+FINDINGS
+----------------------------------------------------------------------
+
+F1  BLOCKING  The per-ask hashing and comparing bounds are asserted on arithmetic, not on
+    what the code does; three cost faults survive every test.
+    Where: crates/om-drive/src/lane.rs:1214-1252 (test
+    `with_the_cores_chain_the_prefix_and_the_compare_cost_a_page_at_any_length`),
+    lane.rs:419-432 (`extended_by`), lane.rs:448-461 (`prefix_digest_after`),
+    crates/om-sched/src/machine.rs:2225-2238 (`draft_chain` in `ask_drafts`),
+    evidence/review/lane-linear.txt part 2 D-5, part 3 H-3, part 5.7 "Shown".
+    Evidence: the test's two cost assertions are `n - chain.len() * pt <= pt` (a fact about
+    the helper `core_chain`, computed in the test) and `held - from < 2 * pt` where `from`
+    comes from a direct call to `agrees_from`. Neither observes how many tokens
+    `prefix_digest_after` hashes or `extended_by` compares. Planted faults, each run with
+    `cargo +1.100.1 test -p om-sched -p om-drive --no-fail-fast` (M14) or
+    `cargo +1.100.1 test -p om-drive --lib lane::` (M17, M18):
+      M17 lane.rs:455  `let k = chain.len().min(tokens.len() / pt).min(0);`
+          (the regulator's prefix hashes every token at every ask: S-2 as on main)
+          -> 15 passed, 0 failed.
+      M18 lane.rs:427  `Some(_) => self.tokens[..] == view.tokens[..self.tokens.len()],`
+          (the lane compares every token at every ask: S-1 as on main)
+          -> 15 passed, 0 failed.
+      M14 machine.rs:2228  `seq.draft_chain.clear();` in place of `truncate(full)`
+          (with the prefix cache off the core hashes the whole sequence at every ask)
+          -> om-sched and om-drive, rc=0, nothing failed.
+    All three give the same answers, so no equality test can see them; only a count can.
+    Why blocking: the card's claim is cost, the owner asked for the fix "before any long
+    context runs", D-5 was written before the fix and promises these two counters, and the
+    results section reports the bound as shown (5.7) without saying the counters were not
+    built. A test named "...cost a page at any length" that passes when the cost is the
+    whole sequence is the same kind of inert test this repository has treated as blocking
+    (g-batch-R15 F1; the capture finding behind PR 124).
+    Fix (small): count tokens hashed in `prefix_digest_after` and tokens compared in
+    `extended_by` the way `Recency::work` counts rotations (or return the counts from an
+    inner function the public one wraps), and assert per ask `hashed <= pt` and
+    `compared < 2 * pt` in the 5,000-token test through the real calls. At the core, count
+    pages hashed into `draft_chain` and assert in
+    `the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token` that the
+    total over a sequence's asks is its number of full pages, not the sum over asks. Or, if
+    the counters are not wanted, amend D-5 with a dated note and say in 5.7 that these two
+    bounds rest on reading the code.
+
+F2  SHOULD-FIX  The salt check of `extended_by` is untested where it is the only guard.
+    Where: lane.rs:421 (`|| self.salt != view.salt`), test at lane.rs:1254-1310.
+    Evidence: M9, the line removed, `cargo +1.100.1 test -p om-sched -p om-drive
+    --no-fail-fast` -> rc=0. The test's `!extends(&tokens, b"t", 4)` still holds because
+    with a common chain entry the salted entries differ. With no common entry (the lane
+    holds under one page, or the view's chain is empty) the tokens are compared from 0 and
+    only this line refuses another salt. Without it the lane would keep an automaton whose
+    chain is salted wrongly and every later proposal would be refused by the regulator, so
+    slower and silent, not a wrong admit. Add the case with fewer tokens than a page.
+
+F3  SHOULD-FIX  "Per ask, none of the lane's work grows with the sequence" is not what the
+    code or the evidence gives; say amortized, and say a single append can cost the
+    sequence length.
+    Where: lane.rs:40 (module comment, first sentence of "Cost"); ONE_MIND.md, the Draft
+    lane S row ("per ask the lane hashes at most one page and compares under two" is fine;
+    the O(log n) wording there is already "amortized by count").
+    Evidence: the recency update is amortized. Scratch test, release build, work = rotations
+    plus path hops in one `push`:
+      a^4000 b^4000 a^4000, n=12,000: total 65,613 (5.47 per token), ONE push costs 6,001
+      (i=8000, the first `a` after the run of `b`).
+      period 1 with 40 mutations: one push 1,054. Periodic then random: one push 735.
+    So one ask can do n/2 forest steps. This is what a splay tree is and it does not break
+    the total, but the sentence says per ask. The same module comment then says "amortized
+    O(log n)", which is the true statement; make the first sentence agree with it. The
+    evidence file's own wording (5.7: "O(log n) amortized by count", "O(n log n) for a
+    reply, not O(n)", the owner asked for O(n) or O(1) and did not get it) is honest.
+
+F4  SHOULD-FIX  The O(log n) amortized bound is observed on six patterns and cited, not
+    argued; and the six are not the worst I found.
+    Where: lane-linear.txt 1 N-4, 5.3, 5.7.
+    Evidence: H-2 is a growth test on six inputs. The bound does hold, by the standard
+    argument, and the file should say so in two lines: each append does at most five forest
+    operations (lane.rs:310-383: `read(q)`, `reparent(q, clone)`, `read(link)`,
+    `assign_to_root(link)`, each one splay or one access, plus at most two leaves added by
+    writing a path-parent pointer), and each is O(log n) amortized by Sleator and Tarjan's
+    analysis; adding a leaf without an access raises the potential by the sum of
+    log(1 + 1/size) over its ancestors in the virtual tree, whose sizes strictly increase,
+    so by O(log n). I checked the code against that: no operation walks a path outside a
+    splay or an access. Worst input found for work per token, same counter:
+      Thue-Morse word: 38.7 per token at 16,384, 45.2 at 65,536, 51.6 at 262,144
+      (growth per 4x: 4.68, 4.57).
+      random binary: 32.8, 37.8, 42.8.
+    5.3 says "Largest is 40 steps per token (Fibonacci word, 65,536)". At the same length
+    the Thue-Morse word costs 45. Both lines of H-2 still hold with room (6x; 64 n log2 n).
+    Nothing I tried grows faster than n log n.
+
+F5  SHOULD-FIX  The H-3 test does not run the configurations where the chain is most
+    likely to go wrong; they pass, so add them.
+    Where: crates/om-sched/src/machine/draft_tests.rs:443 (three cases, all `one_seq`:
+    max_running 1, no preemption, Pages index, no persist).
+    Evidence: scratch test with the PR's `WatchesTheChain` policy, nine requests (shared
+    and differing prompts, one salted, prompts shorter than a page), asserting at every ask
+    that the chain is the recomputed one and has floor((tokens - 1) / page) entries:
+      recurrent, cache off (one_seq(true, false))               asks=66  ok
+      3 running, 8 per step: dense/recurrent x cache off/on      asks=3..4 each, ok
+      pool of 12 pages, 3 running (9 to 48 Preempted decisions):
+        dense off 4 asks, dense on 18, recurrent on 10, recurrent off 9, all ok
+      PrefixIndex::Dag, one seq: dense 63 asks, recurrent 66, ok
+      PrefixIndex::Dag, pool of 12, 3 running: 15 asks (38 preemptions), 8 asks (32), ok
+      persist: 63, 66 ok.  checkpoint_stride 2: 63, 70 ok.
+    (max_seqs_per_step below max_running is refused at open, so interleaved single-sequence
+    steps of several running sequences cannot be configured.)
+    Why it holds, from the code: `ask_drafts` is reached only from `build_step`
+    (machine.rs:1879), which `handle_request_step` enters only with nothing in flight
+    (1670), and `build_ahead` returns None when the policy has a draft rule (2009), so at an
+    ask `computed == tokens.len() - 1` (pending() == 1, 2208). With the cache on,
+    `register_full_blocks` runs after every OK result (2654) and pushes a hash for every
+    full page up to `computed` whether or not the page was registered (2354); at admission
+    `computed = hit_pages * pt` with one hash per hit page (1457, 1560-1562), and under the DAG
+    index every hit hash is checked to be the token chain of the prompt (1143-1151).
+    Nothing pops or truncates `hashes`. With the cache off `draft_chain` is rebuilt from
+    `seq.tokens`, which is append-only within one `Seq`; a preempted request comes back as
+    a new `Seq` with an empty chain (1563). `truncate(full)` is never needed (computed does
+    not decrease within a `Seq`) and is harmless.
+
+F6  NOTE  Soundness of `extended_by`, `agrees_from` and `prefix_digest_after`: no wrong
+    admit found.
+    Where: lane.rs:408-432, 448-461, 688-698, 749-776.
+    Reasoning: `extended_by` refuses another page size, another salt and a shorter view,
+    then requires the last chain entry both sides hold to be equal and the tokens after it
+    to be equal. The lane's entries are computed by the lane from its own tokens
+    (lane.rs:314-318); the view's are the core's. Equal entries with the same salt and page
+    size commit to equal tokens before them (SHA-256 chain), so acceptance implies the view
+    extends the lane's tokens. `from <= self.tokens.len() <= view.tokens.len()`, so the
+    slices cannot go out of range, also when the view's chain is longer than its tokens.
+    If the core's chain were wrong (a core defect, not seen in any run): where the lane's
+    own entry is right the two differ, the lane rebuilds from the view at every ask
+    (O(n log n) each, so slow) and the regulator's prefix, folded from the wrong entry,
+    differs from the lane's, so the proposal is refused: slower, not a wrong admit. A wrong
+    admit would need the lane and the core to hold the same wrong entry. And an admitted
+    draft is still only a draft: the engine's exact verify decides the tokens.
+    What did change: before, the regulator's prefix was a function of the view's tokens
+    only. Now it is a function of the view's tokens after the last full page and of the
+    core's chain entry. It is still not taken from the lane's cache, which is what the
+    module comment promises (lane.rs:32-34), but it is no longer independent of the core's
+    page bookkeeping. I think that is acceptable and it should be said in D-2.
+    Tests: M5 (entry compare removed) fails two tests; M13 (token compare removed) fails
+    one; M6 (no `min` in `prefix_digest_after`) panics in one test.
+
+F7  NOTE  The link-cut forest equals main's walk.
+    Where: lane.rs:127-266 (`Recency`), 310-383 (`Automaton::push`).
+    Reading: a tag is pushed down along the whole splay path before any rotation
+    (203-215), so `rotate` never moves a node under a pending tag; `access` splays `y`
+    (which pushes its tag down) before it replaces `y`'s deeper child, so a detached path keeps
+    the value it was owed and an attached one does not inherit a stale one; `reparent`
+    cuts after an access, when `x` is the splay root with the path above it as its left
+    subtree. In the clone case the order is read q, add the clone with q's value under q's
+    old link, move q under the clone, then read the link (the clone) and only then assign
+    `i` from the link to the root. That is main's `clone = q.clone()` followed by
+    `prev = latest; latest = i` on the walk. The root's value is never read
+    (`link != 0`), as on main where the walk stopped before the root.
+    Differential test (scratch, release, main's automaton copied into the test module,
+    `longest_match` compared after every push, and the state counts at the end):
+      R15 DIFF: 635,475 steps compared, 596,493 with a match, all equal
+    over 53 sequences of 12,000 tokens (11,475 for one): random over 1, 2, 3, 4, 7 and 50
+    symbols (three each); periods 1, 2, 3, 5, 7, 16, 17, 64, 1000 plain, with 40 random
+    mutations, and as a random block repeated; Fibonacci; Thue-Morse; growing runs
+    a^k b; shrinking runs; a^n b^n a^n; a 300-token text copied with changing separators;
+    a binary counter; periodic stretches alternating with random ones.
+    The committed brute-force tests go to 60 and 96 tokens; a differential or brute-force
+    run of a few thousand tokens on a small alphabet would be worth keeping, since the
+    clone and reparent paths are where a fault hides (M4, skip the reparent, and M1, drop
+    the push-down, are each caught by exactly one test, the random sweep).
+
+F8  NOTE  Nothing observable changes.
+    `DraftLane::rules()` (lane.rs:109-121) is outside the diff, so the policy digest is the
+    one on main. The proposal's prefix is `a.prefix()` as before; the regulator's is the
+    same 32 bytes as `prefix_digest` whenever the chain is the tokens' chain (checked by
+    the PR's test at every length 1 to 5,000, and by my runs through the core). The
+    integration tests in crates/om-drive/tests/lane.rs are not in the diff and pass,
+    including `the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays`.
+    `DraftView {` is built in one place outside tests (machine.rs:2245). `draft_chain` is
+    in no digest, record, log or decision; it is derived from `tokens` and rebuilt on
+    demand. The new invariant code (BlockBookkeeping, 5) at machine.rs:2233 is not used
+    elsewhere at that site (1 to 4 are). `prefix_digest` is now called only from tests; it
+    stays the definition `prefix_digest_after` is tested against.
+
+F9  NOTE  The edited test (lane.rs:1081-1108, 15 tokens to 16): the stated reason is true
+    and no coverage is lost.
+    With 15 tokens and pages of 4 the lane holds 3 chain entries and the core's chain has
+    floor(14/4) = 3, so the planted entry is one the lane now compares; it rebuilds and the
+    proposal is admitted, which the old assertions would call a failure. With 16 tokens the
+    lane holds 4 and the core 3; the planted fourth entry is out of the core's reach, the
+    lane's prefix is that entry (no tail) and the regulator's is folded from the core's
+    third entry over the last page, so the proposal is refused and receipted, as the test's
+    name says. The case the old test covered by accident (a stale entry the core does
+    reach) has its own new test at 1113-1132. One thing to know: after this change the
+    regulator's refusal of a stale lane prefix can only happen when the lane's length is a
+    whole number of pages; at any other length the lane's partial-page hash starts from an
+    entry the core also holds, and a stale one makes the lane rebuild instead.
+
+F10 NOTE  Remaining per-ask cost that grows with the sequence: none found in the lane path.
+    lane.rs `ask`/`propose`: a map lookup by sequence, the compare and pushes above, a
+    stop-token scan of at most 16 drafts, one proposal digest over at most 16 tokens, one
+    regulator event. om-regulator `propose`: a state lookup and one receipt.
+    om-sched `ask_drafts`: a scan of the running list, the chain extension above, checks
+    over the drafts. What remains and the file already says: memory is O(n) states per
+    sequence, each with a BTreeMap of transitions plus five words in the forest; the first
+    ask and the first after a preemption (pipeline.rs:567, `forget`) rebuild the automaton
+    over the whole sequence, O(n log n) once each time, so a request preempted k times pays
+    it k times. The core's own per-step work outside `ask_drafts` (for instance
+    `typed.progress` being handed the whole token slice at machine.rs:2658) was not
+    reviewed; the card excludes it.
+
+F11 NOTE  Timings reproduce in order of magnitude (they are not the claim).
+    Scratch, `cargo +1.100.1 test --release -p om-drive --lib r15_timing`, main's automaton
+    (without page hashing) against the new one (with it), one run, shared host:
+      period 2:        8,192  66.5 ms -> 1.5 ms;  16,384  263 ms -> 2.3 ms;
+                       32,768 1,162 ms -> 6.4 ms; 65,536  5,546 ms -> 16.6 ms
+      generator/1000:  65,536 20.0 ms -> 29.8 ms
+    5.1 reports 68, 271, 1,208, 5,405 ms for main and 5.5 reports 8.7 ms after; my "after"
+    is 16.6 ms on the same pattern, same order. H-1 holds (4.0x, 4.4x, 4.8x per doubling).
+    The slowdown on text without repeats (about 1.5x) is as 5.5 says.
+
+F12 NOTE  Live page reads and the page digest check (asked by the engine thread, PR 124).
+    No test this PR adds or edits relies on live page reads or on the page digest check.
+    The tests in lane.rs build `Automaton`, `LaneState` and `DraftingPolicy` by hand with
+    hand-built views (`live_lane`, lane.rs:1045-1067: a `Shared` with a live regulator, no
+    `Driver`, no engine); the only `pipeline_depth` in that file is an existing test that
+    sets 1 (lane.rs:1521). The om-sched test drives the core with the scripted engine of
+    `support.rs` and reads no page. So nothing here needs pinning to depth 1.
+    The unedited integration tests in crates/om-drive/tests/lane.rs, which 5.4(c) leans on
+    for "every existing lane test passes", do call `set_page_digest_check(true)` at depth 2
+    on this branch, so that one check is inert there until PR 124 lands. This PR does not
+    touch page writes, and those tests are not inert for this PR's code: M2 and M3 each
+    failed seven of them on token, plan and replay assertions.
+
+F13 NOTE  Trial merge with PR 124 (origin/submit/async-capture-guard, b0bf240), scratch
+    worktree, nothing pushed, worktree and its target directory removed afterwards.
+    `git merge --no-commit --no-ff origin/submit/async-capture-guard` onto 9c4d18e:
+    crates/om-sched/src/machine.rs merges automatically (PR 124 replaces the condition list
+    at the top of `build_ahead` with `self.never_ahead().is_some()` and adds
+    `never_ahead`; this PR touches `Seq`, `admit` and `ask_drafts`; no shared hunk).
+    The one conflict is ONE_MIND.md, three hunks, all in the generated index table (section
+    sizes), to be regenerated with scripts/docs/gen_index.py. On the merged tree:
+    om-sched --lib 152 passed; om-drive --lib lane:: 15 passed; om-drive --test lane and
+    --test async_depth2: 11 and 9 passed, including PR 124's new
+    `assert!(!d.step_capture())` in tests/lane.rs. No semantic conflict: `never_ahead`
+    keeps the rule that a drafting policy never plans ahead, which is what F5's argument
+    (`computed == tokens.len() - 1` at every ask) depends on. If that rule were ever
+    relaxed, `draft_chain` and `hashes` would lag the view by a step in flight; the lane
+    would still be correct (a lagging chain only costs more, lane.rs:1293-1299) but the
+    H-3 entry count would fail.
+
+----------------------------------------------------------------------
+GATES AND COUNTS RE-RUN
+----------------------------------------------------------------------
+At 98fd77c (the fix commit):
+  cargo +1.100.1 fmt --all -- --check                                  rc=0
+  cargo +1.100.1 clippy --workspace --all-targets -- -D warnings       rc=0
+  cargo +1.100.1 test --workspace --no-fail-fast                       rc=0,
+     1,987 passed, 0 failed, 23 ignored (137 result lines). Matches 5.6.
+At 9c4d18e (the head):
+  fmt rc=0; clippy rc=0; workspace tests rc=0, 1,991 passed, 0 failed, 23 ignored
+  (the four more are main's ragged_invariance tests).
+  cargo +1.100.1 run --quiet --package om-freeze -- check doc | claims | holes | wiring |
+     boundary | prov syn | intake parity: each "ok", rc=0.
+  python3 -I -B scripts/docs/check_readme.py: README OK, rc=0.
+  cargo +1.100.1 test -p om-drive --lib the_recency_work -- --nocapture:
+     one repeated token 12,286 / 49,150 / 196,606; period 2 32,742 / 131,046 / 524,262;
+     period 7 32,682 / 130,986 / 524,202; Fibonacci 113,462 / 550,090 / 2,593,235;
+     generator over 4 70,106 / 331,888 / 1,526,472; generator over 1000 16,233 / 66,372 /
+     274,638. Every number equals the table in 5.3; the growth ratios follow.
+MLX suites: not run here either (cloud host). The file's MLX-UNVERIFIED stands.
+
+----------------------------------------------------------------------
+PLANTED FAULTS
+----------------------------------------------------------------------
+Each applied alone to the worktree, run with
+`cargo +1.100.1 test -p om-sched -p om-drive --no-fail-fast` (M17, M18:
+`cargo +1.100.1 test -p om-drive --lib lane::`), then `git checkout --` and `touch`.
+"sweep" = the_match_is_the_longest_and_most_recent_on_every_prefix; "periodic" =
+..._on_the_periodic_sequences; "H-3" = the_draft_view_carries_the_chain_of_every_full_page_
+before_the_query_token; "extends" = a_view_that_does_not_extend_what_the_lane_holds_is_seen_
+through_the_chain; "rebuilt" = a_lane_chain_that_differs_from_the_cores_is_rebuilt_from_the_view.
+
+  M1  splay: no push_down on the path (lane.rs:213)          CAUGHT  sweep (1 test)
+  M2  assign_to_root before the match is read (375-381)      CAUGHT  6 lib tests, 7 of
+                                                                     tests/lane.rs, 1 kernels
+  M3  the clone gets `i`, not q's value (352)                CAUGHT  4 lib (sweep, periodic,
+                                                                     stale-prefix, rebuilt),
+                                                                     7 tests/lane.rs, 1 kernels
+  M4  no reparent of q under the clone (353)                 CAUGHT  sweep (1 test)
+  M5  agrees_from: no chain entry compare (410-412)          CAUGHT  extends, rebuilt
+  M6  prefix_digest_after: k = chain.len(), no min (455)     CAUGHT  extends (panic, 457)
+  M7  draft_chain never extended (machine.rs:2236)           CAUGHT  H-3
+  M8  access keeps the deeper child at the first hop (234)   CAUGHT  sweep, periodic, 2 more
+  M9  extended_by: no salt check (421)                       SURVIVED  (F2)
+  M10 draft_chain to (computed + 1) / pt (machine.rs:2227)   CAUGHT  H-3
+  M11 match read from val[] without a splay (376)            CAUGHT  sweep (1 test)
+  M12 clone's value read from val[] without a splay (351)    CAUGHT  sweep (1 test)
+  M13 extended_by: no token compare after the entry (427)    CAUGHT  extends
+  M14 draft_chain cleared at every ask (machine.rs:2228)     SURVIVED  (F1; cost only)
+  M15 draft_chain hashed without the salt (machine.rs:2235)  CAUGHT  H-3
+  M16 reparent: the cut path keeps its parent pointer (257)  CAUGHT  3 targets fail; one test
+                                                                     hangs (killed by timeout)
+  M17 prefix_digest_after hashes from token 0 (455)          SURVIVED  (F1; cost only)
+  M18 extended_by compares from token 0 (427)                SURVIVED  (F1; cost only)
+
+14 of 18 caught. The four survivors: three change cost and no answer (F1), one is a guard
+that is only reachable below one page (F2). Every fault that changes an answer of the
+automaton was caught, four of them by the random sweep alone.
+
+----------------------------------------------------------------------
+WHAT WOULD MAKE THIS CERTIFIABLE
+----------------------------------------------------------------------
+F1: the two missing counters (or an equivalent observation through the real calls) with
+assertions that fail under M14, M17 and M18; or a dated amendment of D-5 and of 5.7 that says
+the hashing and comparing bounds are by inspection. F2 to F5 are small and can ride with it.
+No change to the fix itself is asked for.
+
+
+======================================================================
+PART 2: re-check of the answer to F1 to F5 (PR 127, branch submit/lane-linear-2)
+======================================================================
+VERDICT: CERTIFIABLE at 57a157e (F1 is answered: the three cost faults and the salt fault now fail tests; three smaller gaps remain as SHOULD-FIX, P2-1 to P2-3, none blocking)
+
+Change: head 57a157e, base origin/main 87cc849 (which holds PR 123, merged by the owner at
+5f9e72d before Part 1 returned). `git diff --stat origin/main...57a157e`: lane.rs 153,
+machine.rs 12, draft_tests.rs 93, lane-linear.txt 59 (part 6). Line 1 of this file is the
+verdict of Part 1 at 9c4d18e and is left as written; the line above is the verdict now.
+Reviewer and method as in Part 1. Same worktree and build directory; 13 faults planted one at
+a time and removed with `git checkout --`; `git status --short` empty before this was written.
+
+----------------------------------------------------------------------
+THE FOUR QUESTIONS ASKED
+----------------------------------------------------------------------
+(a) Do the counts come from the slices actually hashed and compared?
+    Mostly yes, and enough for F1; not strictly (P2-1).
+    `fold_prefix` (lane.rs:465-479) binds `rest = &tokens[k * pt..]`, hashes
+    `rest.chunks(pt)` and returns `rest.len()`. `extended_by` (425-435) binds
+    `mine = &self.tokens[from..]`, compares `mine` and returns `mine.len()`. The core adds
+    one to `draft_chain_hashed` on the line after the hash is pushed (machine.rs:2248). So
+    the natural regressions move the counts: M14, M17, M18 as planted in Part 1, a prefix
+    folded with no chain at the call site (N7), a chain truncated one page short (N3), a
+    lagging chain handed to the rule (N9) all fail. The control in the new test (the same
+    ask with an empty chain gives (Some(n), Some(n)) at n = 6,000) shows the counts are not
+    constants: clamping either count to a page fails it (N5, N6).
+    Not strictly: each count is the length of a slice named next to the work, not a tally
+    of the work. Two faults keep the answer and the count and restore the whole-sequence
+    cost (N1, N2 below). And the work of appending to the automaton is not counted through
+    the policy at all (N8, P2-2).
+(b) Is the cfg(test)-only field a real observation of the shipped path?
+    Yes. `LaneState::last_ask` (lane.rs:683-687) exists only in the crate's unit-test
+    build, but what it records is produced by the shipped statements: `propose` calls
+    `a.extended_by(view)` and branches on the result (718-721) and `ask` takes the
+    regulator's prefix from `fold_prefix` (799), in every build; the cfg(test) blocks only
+    store the two numbers (722-725, 800-803). `_hashed` is unused outside tests and clippy
+    with `--all-targets -D warnings` is clean, so the non-test build is the same code less
+    two assignments. The new test drives `DraftingPolicy::draft` with a live regulator
+    (`live_lane`), which is the path the core calls. Limit: integration tests
+    (crates/om-drive/tests) cannot see the field, so the counts are observed with
+    hand-built views only, never in a run through the core and engine.
+(c) Is "at most five forest operations per append" (6.4, and the module comment) right?
+    The bound is right; the sentence is loose, and part of that is mine (Part 1 F4 said
+    "five" and listed four). Counting from `Automaton::push` at this head: without a clone,
+    one splay (`read(link)`) and one access (`assign_to_root`); with a clone, two splays
+    (`read(q)`, `read(clone)`) and two accesses (`reparent(q, clone)`, `assign_to_root`).
+    So at most FOUR splay-or-access operations, each O(log n) amortized by Sleator and
+    Tarjan; "at most five" is a true upper bound. What 6.4 leaves out is the part that is
+    not one of those operations: up to two leaves are attached by writing a path-parent
+    pointer with no access (the new state under its link, the clone under q's old link).
+    That raises the potential of every ancestor in the virtual tree, by the sum of
+    log(1 + 1/size) over ancestors whose sizes strictly increase, so by O(log n). With that
+    sentence the argument is complete. "n" is the number of states, at most 2n tokens.
+    See P2-3.
+(d) Does anything observable change?
+    No. `prefix_digest_after` is `fold_prefix(..).0`, the same bytes; `ask` binds the same
+    prefix; `DraftLane::rules()`, the proposal, the tables and `DraftView` are untouched;
+    the core gains one `u64` that is in no digest, record, log or decision, and one public
+    reader. tests/lane.rs is not in the diff and passes, replay included. The freeze checks
+    (wiring, boundary) accept the new public method.
+
+----------------------------------------------------------------------
+FINDINGS (Part 2)
+----------------------------------------------------------------------
+P2-0 NOTE  F1 to F5 of Part 1 are answered.
+    F1: M14, M17, M18 re-planted by me: all three fail (table below), as 6.1 says, by the
+    tests 6.1 names. F2: M9 fails `below_one_page_another_salt_is_not_an_extension`.
+    F3: the module comment (lane.rs:40-50) now says amortized, O(n log n) for a reply, and
+    that one append can cost the sequence length. F4: argued (see (c)), and the Thue-Morse
+    word is in the test; its counts reproduce: 132,390 / 633,696 / 2,963,246. F5: the H-3
+    test runs 19 configurations (but see P2-4).
+
+P2-1 SHOULD-FIX  A count that is the length of a slice can stay right while the work grows.
+    Where: lane.rs:434 and 474-478.
+    Evidence, each with `cargo +1.100.1 test -p om-sched -p om-drive --no-fail-fast`:
+      N1 lane.rs:434
+         `(self.tokens[..] == view.tokens[..self.tokens.len()]).then_some(mine.len())`
+         (compares every token, reports the tail) -> rc=0, nothing fails.
+      N2 lane.rs:474-476  `parent = None` and `for block in tokens.chunks(pt)` with
+         `rest.len()` still returned (hashes every token, same digest, reports the tail)
+         -> rc=0, nothing fails.
+    These need a deliberate edit (N2 two lines), unlike M17 and M18, which is why this is
+    not blocking. The fold is cheap to close: add `block.len()` to a tally inside the loop
+    and return the tally, so the count is of the blocks hashed. For the compare, take both
+    slices into bindings and return the length of the one compared.
+
+P2-2 SHOULD-FIX  The automaton work of an ask is not counted through the policy; a lane
+    that rebuilds at every ask passes every test.
+    Where: lane.rs:718-728 (`propose`), the new test at 1304-1333.
+    Evidence: N8, `if compared.is_none() || a.tokens.len() > 64 {` (the automaton is thrown
+    away and rebuilt over the whole sequence at every ask past 64 tokens: O(n log n) per
+    ask, worse than main) -> rc=0, nothing fails. `last_ask.0` is the count of the compare
+    that succeeded, so it stays under two pages. The natural form of this fault, an
+    `extended_by` that wrongly answers None, IS caught: the new test unwraps `compared` at
+    each of its 1,991 asks. What is missing is one more number in `last_ask`: tokens
+    appended in this ask, asserted to be the tokens new since the last ask (3 in that
+    test). H-2 counts forest steps for n appends on a bare automaton; nothing ties the
+    number of appends per ask to the policy path.
+
+P2-3 SHOULD-FIX  Wording of the amortized argument (lane-linear.txt 6.4; lane.rs:46-48).
+    6.4 says "at most five forest operations (read of q, reparent of q, read of the link,
+    assign to root, and the splay inside each)": four are named, and the leaf attachments
+    that need their own line of argument are not. Say: at most four splay or access
+    operations, plus at most two leaves attached without an access, each O(log n)
+    amortized (the second by the size argument in (c)). The conclusion does not change.
+
+P2-4 SHOULD-FIX  Several of the 19 configurations ask the rule once or never.
+    Where: crates/om-sched/src/machine/draft_tests.rs:446-535; lane-linear.txt 6.5.
+    Evidence: a `println!` added to the test for one run (asks, Preempted decisions, pages
+    hashed), then removed:
+      one sequence (4 cases): 13, 13, 16, 15 asks; hashed 14 and 15 with the cache off
+      four running (4 cases): 4, 4, 3, 3 asks
+      pool of 12 pages: dense off 1 ask (4 preemptions, 7 pages hashed in that one ask);
+        dense on 3 (2); recurrent off 1 (5); recurrent on 0 asks (7 preemptions)
+      typed DAG: 13 and 15 asks; with the pool of 12: 3 asks (4), 1 ask (8)
+      persist: 13, 15. stride 2: 16.
+    One case observes nothing and three observe a single ask. The test allows it
+    (`assert!(!alone || !seen.is_empty())`, line 511) and says why, but 6.5 reads as if 19
+    configurations were checked. The three-request workload ends too soon after the
+    preemptions. In Part 1 the same configurations with nine requests of mixed lengths gave
+    4 to 18 asks each (F5). Use a longer workload for the pool cases and assert at least
+    one ask with a non-empty chain in every case. The cost bound (`hashed <= pages`) is
+    asserted only for the two single-sequence cache-off cases, which is where it is
+    exact; that is enough to catch M14 and N3.
+
+P2-5 NOTE  A doc comment was split (machine.rs:638-646). `draft_chain_pages_hashed` was
+    inserted under "/// Ids of running sequences, in admission order.", so that line now
+    heads the new method's comment and `running_ids` has none. Move the line back.
+
+P2-6 NOTE  The new count in `an_ask_through_the_policy...` uses `pattern(2, 6000)` (period
+    7) and the assertion message says so; the variable comment "period 7 always has a
+    match" is right. `asked > 1900` holds with 1,991, as 6.1 says.
+
+----------------------------------------------------------------------
+GATES RE-RUN AT 57a157e
+----------------------------------------------------------------------
+  cargo +1.100.1 fmt --all -- --check                                  rc=0
+  cargo +1.100.1 clippy --workspace --all-targets -- -D warnings       rc=0
+  cargo +1.100.1 test --workspace --no-fail-fast                       rc=0,
+     2,038 passed, 0 failed, 24 ignored
+  om-freeze check doc | claims | holes | wiring | boundary | prov syn | intake parity:
+     each "ok", rc=0.   python3 -I -B scripts/docs/check_readme.py: README OK, rc=0.
+  cargo +1.100.1 test -p om-drive --lib the_recency_work -- --nocapture: Thue-Morse word
+     132,390 / 633,696 / 2,963,246, equal to 6.4.
+MLX suites: not run (cloud host).
+
+----------------------------------------------------------------------
+PLANTED FAULTS (Part 2)
+----------------------------------------------------------------------
+Each alone, `cargo +1.100.1 test -p om-sched -p om-drive --no-fail-fast`, then restored.
+"policy" = an_ask_through_the_policy_compares_and_hashes_a_page_at_any_length; "cost" =
+with_the_cores_chain_the_prefix_and_the_compare_cost_a_page_at_any_length; "H-3" =
+the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token.
+
+  Re-planted from Part 1 (all four survived there)
+  M9   extended_by: no salt check (lane.rs:427)                 CAUGHT  below_one_page...
+  M14  draft_chain cleared at every ask (machine.rs:2239)       CAUGHT  H-3
+  M17  fold_prefix: k forced to 0 (lane.rs:472)                 CAUGHT  policy, cost
+  M18  extended_by: compare from token 0 (lane.rs:432)          CAUGHT  policy, cost
+  New, against the new code
+  N1   compare every token, report the tail's length (434)      SURVIVED  (P2-1)
+  N2   hash every token from no parent, report the tail (474)   SURVIVED  (P2-1)
+  N3   draft_chain truncated to full - 1 (machine.rs:2239)      CAUGHT  H-3
+  N4   draft_chain_hashed never incremented (machine.rs:2248)   CAUGHT  H-3
+  N5   fold_prefix's count clamped to a page (478)              CAUGHT  policy, cost
+  N6   extended_by's count clamped to a page (434)              CAUGHT  policy
+  N7   ask folds the prefix with an empty chain (799)           CAUGHT  policy
+  N8   propose rebuilds the automaton past 64 tokens (719)      SURVIVED  (P2-2)
+  N9   the core hands at most two chain entries (cache off)     CAUGHT  H-3
+
+10 of 13 caught. The three survivors keep every answer and need a deliberate edit that
+either decouples a count from its work (N1, N2) or adds work no count covers (N8).
+
+----------------------------------------------------------------------
+WHY CERTIFIABLE
+----------------------------------------------------------------------
+Part 1 was rejected because the faults that bring back the card's own defects (S-1, S-2
+and the core's chain cost) passed every test and design D-5's counters were missing without
+a word. Both are fixed: the counters exist, they are read through the shipped ask, they have
+a control that shows they move, and M14, M17 and M18 fail. The code change is a refactor
+that returns two lengths and adds one integer to the core; the answers, digests and replay
+are unchanged and all gates pass. P2-1, P2-2 and P2-4 are real but need a contrived edit or
+only thin a check that still holds; they can ride with the next change to this file.
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 127 head 57a157e into main c6c9da9 with --no-ff; it merged with no conflict. The
+review file comes from submit/lane-linear-review (f72ff25). Gates, toolchain 1.100.1, own
+CARGO_TARGET_DIR, run on the same merge one commit earlier (on b0211eb; the only difference to
+this merge is the §11 fold commit c6c9da9, which touches ONE_MIND.md and adjustment-log/ only):
+  fold_log.py --check-pr HEAD^1                           ok
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2049 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+Re-run on this merge: fold --check-pr, gen_index --check, check_readme, verify, check doc,
+claims, wiring: all ok.
+Scope note for the owner's 17:46Z hold ("needs to be O(n) or O(1)"): this change makes the
+lane's CPU cost O(n log n) per reply, not O(n) or O(1). O(1) needs a first-occurrence rule,
+which changes the drafting rule and is the owner's call. The hold on long-context runs is
+not lifted by this certificate alone; the owner decides whether O(n log n) is enough.
+Owed (non-blocking): P2-1, P2-2 (N8: a rebuild of the automaton past 64 tokens survives),
+P2-4, with the next change to lane.rs. No engine shell, executor or attach code changes, so
+no M1 suite is owed for this certificate.
+
+CERTIFIED: PR 127 at 57a157e67b60d584a9bfb0f1d3cd338f69f5cbba4dee83c5943488d2da0c35f5

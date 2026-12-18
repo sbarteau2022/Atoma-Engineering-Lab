@@ -474,3 +474,80 @@ fn with_relay_refuses_what_the_engine_refuses() {
     let a = decode.clone();
     assert!(!a.is_relay(0));
 }
+
+/// FCFS with lazy LRU that states a draft rule and drafts nothing: a policy
+/// that drafts, by [`crate::policy::Policy::draft_rules`], with no draft in
+/// any plan.
+struct StatesDrafts;
+
+impl crate::policy::Policy for StatesDrafts {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLazyLru.id()
+    }
+    fn rules(&self) -> &'static str {
+        crate::policy::FcfsLazyLru.rules()
+    }
+    fn admission(&self, v: &AdmissionView) -> Admission {
+        crate::policy::FcfsLazyLru.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLazyLru.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLazyLru.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLazyLru.preempt(v)
+    }
+    fn draft_rules(&self) -> Option<String> {
+        Some("states a rule, drafts nothing".to_string())
+    }
+    fn draft(&self, _v: &DraftView<'_>) -> Vec<u32> {
+        Vec::new()
+    }
+}
+
+// Packet F3-CAPTURE. Each run-long reason alone: `never_ahead` names it, the
+// core opened under it names the same, and in the state where the control
+// plans ahead the core declines. The driver reads `never_ahead` to keep a
+// run at one step in flight (om-drive `served_depth`).
+#[test]
+fn each_run_long_reason_alone_is_named_and_declines_the_step_ahead() {
+    let control = cfg(false, true);
+    let mut dag = control.clone();
+    dag.prefix_index = PrefixIndex::Dag;
+    let cases: [(SchedulerConfig, bool, Option<NoAhead>); 4] = [
+        (control.clone(), false, None),
+        (cfg(true, true), false, Some(NoAhead::RecurrentLayers)),
+        (dag, false, Some(NoAhead::TypedIndex)),
+        (control, true, Some(NoAhead::DraftLane)),
+    ];
+    let reqs = workload(|_, _| vec![]);
+    for (c, drafts, want) in cases {
+        assert_eq!(never_ahead(&c, drafts), want);
+        let mut s = if drafts {
+            session_with(c, Box::new(StatesDrafts))
+        } else {
+            session(c)
+        };
+        assert_eq!(s.core().never_ahead(), want);
+        for r in &reqs {
+            s.submit(r.clone()).unwrap();
+        }
+        while s.core().running_ids().len() < 4 || s.core().running.iter().any(|q| q.pending() != 1)
+        {
+            step(&mut s);
+        }
+        s.next_step().unwrap().unwrap();
+        let got = match s.apply(InputEvent::RequestStepAhead) {
+            Output::NoPlan { reason, .. } => Some(reason),
+            Output::Plan { .. } => None,
+            o => panic!("{o:?}"),
+        };
+        let expected = want.map(|_| NoPlanReason::AheadUnsafe);
+        assert_eq!(got, expected, "{want:?}");
+    }
+    assert_eq!(NoAhead::RecurrentLayers.name(), "recurrent_layers");
+    assert_eq!(NoAhead::TypedIndex.name(), "typed_index");
+    assert_eq!(NoAhead::DraftLane.name(), "draft_lane");
+}
