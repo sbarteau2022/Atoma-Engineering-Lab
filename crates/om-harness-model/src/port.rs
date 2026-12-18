@@ -41,6 +41,11 @@ use std::time::Duration;
 /// Hashed first in a port's identity.
 pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
 
+/// The response header om-server sets on every answer (`with_request_id`,
+/// crates/om-server/src/http.rs): a decimal `u64`. A value that does not read
+/// as one is treated as absent; the exchange still keeps the bytes.
+pub const REQUEST_ID_HEADER: &str = "x-om-request-id";
+
 /// The most bytes of reply body the port reads.
 pub const MAX_REPLY_BODY: usize = 48 << 20;
 
@@ -108,6 +113,9 @@ pub struct HttpModelPort {
     window_source: Option<WindowSource>,
     identity: Digest32,
     exchanges: Vec<Exchange>,
+    /// The `x-om-request-id` of the last response, when it carried one that
+    /// reads as a decimal `u64`.
+    served: Option<u64>,
 }
 
 fn map_http(e: HttpError) -> ModelError {
@@ -314,6 +322,7 @@ impl HttpModelPort {
             window_source,
             identity: sha256(&bytes),
             exchanges: Vec::new(),
+            served: None,
         };
         Ok((port, note))
     }
@@ -344,11 +353,16 @@ impl ModelPort for HttpModelPort {
         self.window
     }
 
+    fn served_id(&self) -> Option<u64> {
+        self.served
+    }
+
     fn complete(
         &mut self,
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
+        self.served = None;
         let body = wire::render_request(&self.model, request)?;
         let headers = bearer_headers(&self.bearer);
         let answer = http::post(
@@ -369,6 +383,9 @@ impl ModelPort for HttpModelPort {
             }
         };
         let content_type = response.header("content-type").map(str::to_string);
+        self.served = response
+            .header(REQUEST_ID_HEADER)
+            .and_then(|v| v.trim().parse::<u64>().ok());
         self.exchanges.push(Exchange {
             request: body,
             outcome: ExchangeOutcome::Response {
