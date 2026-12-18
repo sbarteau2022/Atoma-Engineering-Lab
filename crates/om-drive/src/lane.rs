@@ -1099,6 +1099,7 @@ mod record_faults {
             regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
+            length_history: crate::LengthHistory::Withheld,
         };
         let spec = crate::EngineSpec {
             model: f.spec.model.clone(),

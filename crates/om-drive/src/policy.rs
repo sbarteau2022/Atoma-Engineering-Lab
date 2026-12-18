@@ -120,7 +120,7 @@ use om_sched::policy::{
 use om_sched::{FcfsLazyLru, Policy};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -132,7 +132,9 @@ pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
 /// The version an acting regulated policy reports.
 pub const ACTING_POLICY_VERSION: u32 = 4;
 
-const ACTING_RULES: &str = "\
+macro_rules! acting_rules {
+    () => {
+        "\
 the default policy fcfs-lazy-lru asks first and its answer is the default option of every decision; \
 once the engine has produced one timeline, a decision with two or more options is handed to the regulator and the regulator's choice is the answer, \
 only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
@@ -141,7 +143,31 @@ admission: admit or hold the front request (asked only while a sequence is runni
 take: q, q/2 or 1 query tokens for a prefill of a non-recurrent, unaligned sequence, each owing the prefill's pending tokens and their pages, so they tie and the default stands; \
 evict: all, half or one of the victims the default chose, in its order, each owing the pages wanted, so they tie and the default stands; \
 preempt: acting is not asked and the default's victim stands; in shadow, any other running sequence, one option per distinct page count, priced at the tokens the victim has computed and would recompute, pages freed not counted (acted on, that price lost tokens to the default on one case); \
-predicted error 0; ties go to the default";
+predicted error 0; ties go to the default"
+    };
+}
+
+const ACTING_RULES: &str = acting_rules!();
+
+/// The name an acting regulated policy reports when it reads the run's
+/// measured reply lengths (packet LENGTH-HISTORY).
+pub const HISTORY_POLICY_NAME: &str = "fcfs-lazy-lru+regulated+length-history";
+/// The version of that policy.
+pub const HISTORY_POLICY_VERSION: u32 = 1;
+/// Finished requests whose generated length is kept.
+pub const HISTORY_WINDOW: usize = 64;
+/// Kept lengths above what a request has generated that a prediction needs;
+/// with fewer the request is counted at its bound.
+pub const HISTORY_MIN: usize = 4;
+
+/// [`ACTING_RULES`], then the one clause that differs.
+pub(crate) const HISTORY_RULES: &str = concat!(
+    acting_rules!(),
+    "; length history (in run): in the admission clause a request is not counted at prompt + max_new_tokens but at its predicted length; \
+the run keeps the generated token counts of its last 64 requests that finished by a stop token or by length, one that finished by length kept as longer than any count; \
+for a request of prompt p and max_new_tokens m that has generated g tokens, take the kept counts above g; with fewer than 4 the prediction is p + m; \
+otherwise, the k counts sorted ascending, L is the one at index ceil(3k/4) - 1 and the prediction is p + min(m, L); integers only; nothing else differs"
+);
 
 /// What the driver knows and the policy reads. Updated only by the pipeline,
 /// from inputs it has applied and from the engine's reports.
@@ -161,6 +187,13 @@ pub(crate) struct Knowledge {
     /// `(page_count, page_tokens)` of the engine's pool, once the driver
     /// has stated it.
     pool: Option<(u32, u32)>,
+    /// Packet LENGTH-HISTORY. `None`: withheld, nothing measured is read.
+    /// `Some`: the generated token counts of the last [`HISTORY_WINDOW`]
+    /// requests that finished by stop or by length, oldest first; one that
+    /// finished by length is kept as `u32::MAX`, longer than any count.
+    history: Option<VecDeque<u32>>,
+    /// `(prompt tokens, max_new_tokens)` per live request.
+    asked: BTreeMap<u64, (u32, u32)>,
 }
 
 impl Knowledge {
@@ -173,7 +206,60 @@ impl Knowledge {
             final_len: BTreeMap::new(),
             running: BTreeSet::new(),
             pool: None,
+            history: None,
+            asked: BTreeMap::new(),
         }
+    }
+
+    /// Lets the policy read the run's measured reply lengths.
+    pub fn with_history(mut self) -> Knowledge {
+        self.history = Some(VecDeque::new());
+        self
+    }
+
+    /// Whether the policy reads the run's measured reply lengths.
+    pub fn reads_history(&self) -> bool {
+        self.history.is_some()
+    }
+
+    /// A request finished by a stop token (`capped` false) or by length
+    /// (`capped` true) having generated `generated` tokens. Kept only when
+    /// the history is read: the withheld arm holds nothing measured.
+    pub fn finished(&mut self, generated: u32, capped: bool) {
+        if let Some(h) = self.history.as_mut() {
+            h.push_back(if capped { u32::MAX } else { generated });
+            while h.len() > HISTORY_WINDOW {
+                h.pop_front();
+            }
+        }
+    }
+
+    /// The length `request` is counted at when an admission is priced: its
+    /// bound, or with history its predicted length (`HISTORY_RULES`).
+    fn counted_len(&self, request: u64) -> Result<u32, OmError> {
+        let missing =
+            |what: &'static str| refuse("drive.policy", what, format!("request={request}"));
+        let bound = *self
+            .final_len
+            .get(&request)
+            .ok_or_else(|| missing("the policy has no length bound for a request it must count"))?;
+        let Some(history) = self.history.as_ref() else {
+            return Ok(bound);
+        };
+        let (prompt, max_new) = *self.asked.get(&request).ok_or_else(|| {
+            missing("the policy has no prompt and cap for a request it must count")
+        })?;
+        let held = self.len_of(request)?;
+        let generated = held.saturating_sub(prompt);
+        let mut longer: Vec<u32> = history.iter().copied().filter(|n| *n > generated).collect();
+        if longer.len() < HISTORY_MIN {
+            return Ok(bound);
+        }
+        longer.sort_unstable();
+        let at = (3 * longer.len()).div_ceil(4) - 1;
+        let predicted = prompt.saturating_add(longer[at].min(max_new));
+        // Never above the bound, never below one more token than it holds.
+        Ok(predicted.max(held.saturating_add(1)).min(bound))
     }
 
     /// States the engine's pool: `page_count` pages of `page_tokens` tokens.
@@ -185,6 +271,7 @@ impl Knowledge {
     /// A request entered the queue with this prompt and this bound.
     pub fn queued(&mut self, request: u64, prompt_len: u32, max_new_tokens: u32) {
         self.known_len.insert(request, prompt_len);
+        self.asked.insert(request, (prompt_len, max_new_tokens));
         self.final_len
             .insert(request, prompt_len.saturating_add(max_new_tokens));
     }
@@ -193,12 +280,14 @@ impl Knowledge {
     pub fn ended(&mut self, request: u64) {
         self.known_len.remove(&request);
         self.final_len.remove(&request);
+        self.asked.remove(&request);
         self.running.remove(&request);
     }
 
     /// Tokens of recompute that admitting `request` is expected to force:
     /// `page_tokens` times the pages by which the running requests and this
-    /// one, each at its bound, exceed the pool. Zero when they fit.
+    /// one, each at its bound (or, with history, its predicted length),
+    /// exceed the pool. Zero when they fit.
     pub fn admission_pressure(&self, request: u64) -> Result<u64, OmError> {
         let Some((pool, page_tokens)) = self.pool else {
             return Err(refuse(
@@ -209,14 +298,7 @@ impl Knowledge {
         };
         let mut demand = 0u64;
         for r in self.running.iter().chain(std::iter::once(&request)) {
-            let Some(len) = self.final_len.get(r) else {
-                return Err(refuse(
-                    "drive.policy",
-                    "the policy has no length bound for a request it must count",
-                    format!("request={r}"),
-                ));
-            };
-            demand += u64::from(pages_needed(*len, 0, page_tokens));
+            demand += u64::from(pages_needed(self.counted_len(*r)?, 0, page_tokens));
         }
         Ok(demand.saturating_sub(u64::from(pool)) * u64::from(page_tokens))
     }
@@ -506,14 +588,19 @@ impl Shared {
 pub(crate) struct RegulatedPolicy {
     shared: Rc<RefCell<Shared>>,
     mode: Mode,
+    /// Whether the knowledge it reads holds the run's measured lengths
+    /// (packet LENGTH-HISTORY): that is another policy, named as one.
+    history: bool,
     inner: FcfsLazyLru,
 }
 
 impl RegulatedPolicy {
     pub fn new(shared: Rc<RefCell<Shared>>, mode: Mode) -> RegulatedPolicy {
+        let history = shared.borrow().know.reads_history();
         RegulatedPolicy {
             shared,
             mode,
+            history,
             inner: FcfsLazyLru,
         }
     }
@@ -819,7 +906,12 @@ pub(crate) fn speculation_choice(
 
 impl Policy for RegulatedPolicy {
     fn id(&self) -> PolicyId {
-        if self.mode == Mode::Acting {
+        if self.mode == Mode::Acting && self.history {
+            PolicyId {
+                name: HISTORY_POLICY_NAME,
+                version: HISTORY_POLICY_VERSION,
+            }
+        } else if self.mode == Mode::Acting {
             PolicyId {
                 name: ACTING_POLICY_NAME,
                 version: ACTING_POLICY_VERSION,
@@ -830,7 +922,9 @@ impl Policy for RegulatedPolicy {
     }
 
     fn rules(&self) -> &'static str {
-        if self.mode == Mode::Acting {
+        if self.mode == Mode::Acting && self.history {
+            HISTORY_RULES
+        } else if self.mode == Mode::Acting {
             ACTING_RULES
         } else {
             self.inner.rules()
@@ -1299,5 +1393,139 @@ mod tests {
             RegSide::Replay { .. } => 0,
         };
         assert_eq!(receipts, 1, "only admit, no speculation Decision");
+    }
+
+    // ---------------------------------------------- packet LENGTH-HISTORY
+
+    /// A pool of 8 pages of 4 tokens, one running request (id 1, prompt 8,
+    /// cap 24, so 8 pages at its bound) and one asking (id 2, prompt 4,
+    /// cap 4, 2 pages).
+    fn two(history: bool) -> Knowledge {
+        let mut k = Knowledge::new().with_pool(8, 4);
+        if history {
+            k = k.with_history();
+        }
+        k.queued(1, 8, 24);
+        k.queued(2, 4, 4);
+        k.running.insert(1);
+        k
+    }
+
+    #[test]
+    fn withheld_counts_every_request_at_its_bound_whatever_finished() {
+        let mut k = two(false);
+        for _ in 0..10 {
+            k.finished(2, false);
+        }
+        assert!(!k.reads_history());
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+        // 8 + 2 pages against 8: 2 pages over, 4 tokens each.
+        assert_eq!(k.admission_pressure(2).unwrap(), 8);
+    }
+
+    #[test]
+    fn fewer_than_four_longer_lengths_is_the_bound() {
+        let mut k = two(true);
+        for n in [5, 6, 7] {
+            k.finished(n, false);
+        }
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+        k.finished(8, false);
+        // Four kept: sorted 5 6 7 8, index ceil(12/4) - 1 = 2, so 7.
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 7);
+        // 4 pages + 2 pages fit in 8: nothing owed.
+        assert_eq!(k.admission_pressure(2).unwrap(), 0);
+    }
+
+    #[test]
+    fn only_lengths_above_what_the_request_has_generated_are_read() {
+        let mut k = two(true);
+        for n in [2, 3, 4, 9, 10, 11, 12] {
+            k.finished(n, false);
+        }
+        // Nothing generated: 7 kept, index ceil(21/4) - 1 = 5, so 11.
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 11);
+        // Request 1 has generated 4: 9 10 11 12 are above, index 2, so 11.
+        *k.known_len.get_mut(&1).unwrap() += 4;
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 11);
+        // At 10 generated only 11 and 12 are above: fewer than four.
+        *k.known_len.get_mut(&1).unwrap() += 6;
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+    }
+
+    #[test]
+    fn a_capped_length_is_longer_than_any_count_and_predicts_the_bound() {
+        let mut k = two(true);
+        for _ in 0..3 {
+            k.finished(3, false);
+        }
+        k.finished(24, true);
+        // 3 3 3 MAX, index 2: 3.
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 3);
+        k.finished(16, true);
+        // 3 3 3 MAX MAX, index ceil(15/4) - 1 = 3: MAX, cut to the cap.
+        assert_eq!(k.counted_len(1).unwrap(), 32);
+        // A prediction is cut to the request's own cap.
+        for _ in 0..3 {
+            k.finished(20, false);
+        }
+        assert_eq!(k.counted_len(2).unwrap(), 4 + 4);
+    }
+
+    #[test]
+    fn the_history_keeps_the_last_sixty_four() {
+        let mut k = two(true);
+        for _ in 0..HISTORY_WINDOW {
+            k.finished(2, false);
+        }
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 2);
+        // 64 longer ones push every short one out.
+        for _ in 0..HISTORY_WINDOW {
+            k.finished(20, false);
+        }
+        assert_eq!(k.history.as_ref().unwrap().len(), HISTORY_WINDOW);
+        assert_eq!(k.counted_len(1).unwrap(), 8 + 20);
+    }
+
+    #[test]
+    fn the_history_policy_is_named_apart_and_extends_the_acting_rules() {
+        assert!(HISTORY_RULES.starts_with(ACTING_RULES));
+        assert_ne!(HISTORY_POLICY_NAME, ACTING_POLICY_NAME);
+        let shared = |know| {
+            Rc::new(RefCell::new(Shared {
+                reg: RegSide::live(
+                    crate::config::regulator_policy(
+                        Mode::Acting,
+                        3,
+                        crate::config::unit_weights().unwrap(),
+                    )
+                    .unwrap(),
+                ),
+                know,
+                fault: None,
+                backend: Backend::Reference,
+                lane: None,
+            }))
+        };
+        let withheld = RegulatedPolicy::new(shared(Knowledge::new()), Mode::Acting);
+        let in_run = RegulatedPolicy::new(shared(Knowledge::new().with_history()), Mode::Acting);
+        assert_eq!(withheld.id().name, ACTING_POLICY_NAME);
+        assert_eq!(withheld.id().version, ACTING_POLICY_VERSION);
+        assert_eq!(withheld.rules(), ACTING_RULES);
+        assert_eq!(in_run.id().name, HISTORY_POLICY_NAME);
+        assert_eq!(in_run.rules(), HISTORY_RULES);
+        assert_ne!(
+            om_sched::policy::policy_digest(&withheld),
+            om_sched::policy::policy_digest(&in_run)
+        );
+        assert_eq!(
+            om_sched::policy::policy_digest(&in_run),
+            om_sched::policy::policy_digest_of(
+                HISTORY_POLICY_NAME,
+                HISTORY_POLICY_VERSION,
+                HISTORY_RULES,
+                None
+            )
+        );
     }
 }

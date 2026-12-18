@@ -13,7 +13,7 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
-use crate::config::{DriveConfig, EngineSpec, Executor, MlxSource};
+use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource};
 use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
@@ -42,7 +42,7 @@ use om_regulator::RegulatorLog;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, StepResult, RT_OK, RT_UNSUPPORTED};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::record::InputEvent;
-use om_sched::types::Request;
+use om_sched::types::{FinishReason, Request};
 use om_sched::{Completion, Decision, DecisionLog, InputLog, Output, SchedulerCore};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -272,6 +272,13 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
             format!("pipeline_depth={}", cfg.pipeline_depth),
         ));
     }
+    if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
+        return Err(refuse(
+            "drive.open",
+            "length_history in-run is a rule of the acting regulator; off and shadow run the default policy, which reads no history",
+            format!("regulator_mode={:?}", cfg.regulator.mode()),
+        ));
+    }
     Ok(())
 }
 
@@ -397,7 +404,11 @@ impl Pipeline {
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
-            know: Knowledge::new().with_pool(cfg.sched.page_count, cfg.sched.page_tokens),
+            know: match cfg.length_history {
+                LengthHistory::Withheld => Knowledge::new(),
+                LengthHistory::InRun => Knowledge::new().with_history(),
+            }
+            .with_pool(cfg.sched.page_count, cfg.sched.page_tokens),
             fault: None,
             backend,
             lane: lane_state,
@@ -556,7 +567,16 @@ impl Pipeline {
         };
         for c in finished {
             self.rec.finished(&c)?;
-            self.shared.borrow_mut().know.ended(c.id);
+            {
+                let mut sh = self.shared.borrow_mut();
+                match c.reason {
+                    FinishReason::Stop => sh.know.finished(c.tokens.len() as u32, false),
+                    FinishReason::Length => sh.know.finished(c.tokens.len() as u32, true),
+                    // Any other end says nothing of how long a reply runs.
+                    _ => {}
+                }
+                sh.know.ended(c.id);
+            }
             self.completions.push(c);
         }
         Ok(applied.output)
