@@ -209,9 +209,10 @@ after the first run except by a dated amendment that says what and why.
     The rule gains only where fewer than a quarter of recent replies hit
     their cap. That threshold is the design's, set before the run, and was
     not tuned.
-  - Arrival every 1 step and every 3 steps gave the same counts in 46 of 48
-    pairs (the queue is never empty either way), so the grid is close to 24
-    independent cases, not 48.
+  - Arrival every 1 step and every 3 steps gave the same withheld and in-run
+    counts in 23 of the 24 hold-out pairs (one pair differs by one step; the
+    queue is never empty either way), so the grid is close to 24 independent
+    cases, not 48.
   - Both acting arms still finish requests later than Off. History recovered
     1845 of the 10238 end-steps that withheld loses to Off (18 %), no more.
     The acting regulator saves engine tokens (5 %) and preemptions (220 to
