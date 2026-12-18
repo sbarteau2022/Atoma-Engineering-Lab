@@ -355,6 +355,13 @@ impl Recorder {
     /// Records the step receipts of a report, one per sequence the engine
     /// answered OK, in plan order. Returns the tokens the step produced as
     /// `(request, token)`.
+    ///
+    /// A verify step (packet B1-LANE: one query token and drafts) records the
+    /// rows the engine kept: the query token, then the drafts it accepted, as
+    /// input tokens; each row's sampled token as an output; the pages those
+    /// rows were written to. The rejected drafts' rows were rolled back by
+    /// the engine and are not in the receipt. A step without drafts records
+    /// exactly what it recorded before.
     pub fn record(
         &mut self,
         engine: &mut Engine,
@@ -379,11 +386,17 @@ impl Recorder {
                 })?;
                 (o.core_id, o.prompt_len, o.known)
             };
-            let rows = s.query_len;
-            let tokens = plan.query_tokens(i).ok_or_else(|| {
+            let query = plan.query_tokens(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
                     "the plan's tokens do not cover a sequence",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let drafts = plan.drafts_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's draft tokens do not cover a sequence",
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
@@ -394,20 +407,32 @@ impl Recorder {
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
-            let token = match got.tokens.as_slice() {
-                [t] => *t,
-                other => {
-                    return Err(refuse(
-                        "drive.record",
-                        "the engine returned other than one token for a sequence",
-                        format!(
-                            "plan_id={}, request={id}, tokens={}",
-                            plan.plan_id(),
-                            other.len()
-                        ),
-                    ))
-                }
-            };
+            let accepted = got.accepted_drafts as usize;
+            if got.tokens.len() != accepted + 1 {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine returned other than one token for a sequence",
+                    format!(
+                        "plan_id={}, request={id}, tokens={}, accepted_drafts={accepted}",
+                        plan.plan_id(),
+                        got.tokens.len()
+                    ),
+                ));
+            }
+            if drafts.get(..accepted) != Some(&got.tokens[..accepted]) {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine's accepted drafts are not the plan's drafts",
+                    format!(
+                        "plan_id={}, request={id}, accepted_drafts={accepted}, drafts={}",
+                        plan.plan_id(),
+                        drafts.len()
+                    ),
+                ));
+            }
+            let rows = s.query_len + accepted as u32;
+            let mut tokens = query.to_vec();
+            tokens.extend_from_slice(&got.tokens[..accepted]);
             let table = plan.pages_of(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
@@ -456,11 +481,13 @@ impl Recorder {
             } else {
                 None
             };
-            let produces = end == u64::from(known);
+            let produces = u64::from(s.context_len) + u64::from(s.query_len) == u64::from(known);
             let mut outputs = vec![RowOutput::Unused; rows as usize];
             if produces {
-                if let Some(last) = outputs.last_mut() {
-                    *last = RowOutput::Token(token);
+                // The query's last row, then one row per accepted draft.
+                let first = s.query_len as usize - 1;
+                for (row, &t) in outputs[first..].iter_mut().zip(&got.tokens) {
+                    *row = RowOutput::Token(t);
                 }
             }
             let draft = StepDraft {
@@ -470,7 +497,7 @@ impl Recorder {
                     Phase::PrefillChunk
                 },
                 position_start: s.context_len,
-                input_tokens: tokens.to_vec(),
+                input_tokens: tokens,
                 outputs,
                 plan_id: plan.plan_id(),
                 engine_receipt: Digest32(report.receipt_sha256),
@@ -504,11 +531,11 @@ impl Recorder {
                         format!("request={id}"),
                     )
                 })?;
-                l.generated.push(token);
+                l.generated.extend_from_slice(&got.tokens);
                 if let Some(o) = l.open.as_mut() {
-                    o.known += 1;
+                    o.known += got.tokens.len() as u32;
                 }
-                produced.push((id, token));
+                produced.extend(got.tokens.iter().map(|&t| (id, t)));
             }
         }
         Ok(produced)
