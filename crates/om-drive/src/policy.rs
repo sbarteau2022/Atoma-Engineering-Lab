@@ -120,7 +120,7 @@ use om_sched::policy::{
 use om_sched::{FcfsLazyLru, Policy};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -130,17 +130,17 @@ pub(crate) fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> 
 /// The name an acting regulated policy reports.
 pub const ACTING_POLICY_NAME: &str = "fcfs-lazy-lru+regulated";
 /// The version an acting regulated policy reports.
-pub const ACTING_POLICY_VERSION: u32 = 2;
+pub const ACTING_POLICY_VERSION: u32 = 3;
 
 const ACTING_RULES: &str = "\
 the default policy fcfs-lazy-lru asks first and its answer is the default option of every decision; \
 once the engine has produced one timeline, a decision with two or more options is handed to the regulator and the regulator's choice is the answer, \
 only if every option is in its point's lossless set on the run's executor (om_ir::regulator::acting_lossless), and otherwise the decision is refused by name and the driver stops; \
-admission: admit or hold the front request (hold only while a sequence is running); \
-take: q, q/2 or 1 query tokens for a prefill of a non-recurrent, unaligned sequence; \
-evict: all, half or one of the victims the default chose, in its order; \
-preempt: any other running sequence, one option per distinct page count; \
-costs: tokens, pages and measured microseconds only, predicted error 0; ties go to the default";
+every option is priced at the engine tokens still owed to finish what the decision is about, with the recompute the option is expected to force, and at the measured microseconds of those tokens; no option is priced at the present step alone; \
+admission: admit or hold the front request (asked only while a sequence is running); both owe the request's uncached prompt tokens and its first pages; admit also owes page_tokens times the pages by which the running requests and this one, each at ceil((prompt + max_new_tokens) / page_tokens), exceed the pool; \
+preempt: any other running sequence, one option per distinct page count, priced at the tokens the victim has computed and would recompute, pages freed not counted; \
+take and evict: every lossless option owes the same tokens to finish, so the default stands and the regulator is not asked; \
+predicted error 0; ties go to the default";
 
 /// What the driver knows and the policy reads. Updated only by the pipeline,
 /// from inputs it has applied and from the engine's reports.
@@ -151,6 +151,15 @@ pub(crate) struct Knowledge {
     tokens: u128,
     /// Prompt tokens plus tokens generated so far, per live request.
     pub known_len: BTreeMap<u64, u32>,
+    /// Prompt tokens plus `max_new_tokens`, per live request: the most
+    /// tokens the request can come to hold. A bound, not a prediction.
+    pub final_len: BTreeMap<u64, u32>,
+    /// The requests that hold pages now: admitted and neither finished nor
+    /// preempted.
+    pub running: BTreeSet<u64>,
+    /// `(page_count, page_tokens)` of the engine's pool, once the driver
+    /// has stated it.
+    pool: Option<(u32, u32)>,
 }
 
 impl Knowledge {
@@ -160,7 +169,55 @@ impl Knowledge {
             wall_ns: 0,
             tokens: 0,
             known_len: BTreeMap::new(),
+            final_len: BTreeMap::new(),
+            running: BTreeSet::new(),
+            pool: None,
         }
+    }
+
+    /// States the engine's pool: `page_count` pages of `page_tokens` tokens.
+    pub fn with_pool(mut self, page_count: u32, page_tokens: u32) -> Knowledge {
+        self.pool = Some((page_count, page_tokens));
+        self
+    }
+
+    /// A request entered the queue with this prompt and this bound.
+    pub fn queued(&mut self, request: u64, prompt_len: u32, max_new_tokens: u32) {
+        self.known_len.insert(request, prompt_len);
+        self.final_len
+            .insert(request, prompt_len.saturating_add(max_new_tokens));
+    }
+
+    /// A request ended: nothing about it is kept.
+    pub fn ended(&mut self, request: u64) {
+        self.known_len.remove(&request);
+        self.final_len.remove(&request);
+        self.running.remove(&request);
+    }
+
+    /// Tokens of recompute that admitting `request` is expected to force:
+    /// `page_tokens` times the pages by which the running requests and this
+    /// one, each at its bound, exceed the pool. Zero when they fit.
+    pub fn admission_pressure(&self, request: u64) -> Result<u64, OmError> {
+        let Some((pool, page_tokens)) = self.pool else {
+            return Err(refuse(
+                "drive.policy",
+                "the policy was asked to price an admission and does not know the pool",
+                format!("request={request}"),
+            ));
+        };
+        let mut demand = 0u64;
+        for r in self.running.iter().chain(std::iter::once(&request)) {
+            let Some(len) = self.final_len.get(r) else {
+                return Err(refuse(
+                    "drive.policy",
+                    "the policy has no length bound for a request it must count",
+                    format!("request={r}"),
+                ));
+            };
+            demand += u64::from(pages_needed(*len, 0, page_tokens));
+        }
+        Ok(demand.saturating_sub(u64::from(pool)) * u64::from(page_tokens))
     }
 
     /// Records one engine timeline of `tokens` query tokens.
@@ -791,11 +848,17 @@ impl Policy for RegulatedPolicy {
                     .len_of(view.request)?
                     .saturating_sub(view.hit_tokens),
             );
+            // Both options owe the request's tokens and pages; admitting
+            // now also owes the recompute it is expected to force.
+            let owed = tokens.saturating_add(sh.know.admission_pressure(view.request)?);
             let admit = (
                 PlanAction::Admit { requests: 1 },
+                cost(owed, sh.know.micros(owed), view.pages_needed),
+            );
+            let hold = (
+                PlanAction::Admit { requests: 0 },
                 cost(tokens, sh.know.micros(tokens), view.pages_needed),
             );
-            let hold = (PlanAction::Admit { requests: 0 }, cost(0, 0, 0));
             let chosen = sh
                 .ask(
                     pooled(view.request),
@@ -812,82 +875,19 @@ impl Policy for RegulatedPolicy {
         self.settle(default, asked)
     }
 
+    /// Every count of the default's victims owes the same pages to finish
+    /// (`need` of them are wanted; a smaller eviction is followed by
+    /// another), so the default stands and the regulator is not asked
+    /// (ACTING_RULES).
     fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
-        let default = self.inner.evict(view);
-        let asked = (|| {
-            let mut sh = self.shared.borrow_mut();
-            let k = default.len();
-            if !sh.know.measured() || k < 2 {
-                return Ok(default.clone());
-            }
-            let mut counts = vec![k];
-            for c in [k / 2, 1] {
-                if c >= 1 && !counts.contains(&c) {
-                    counts.push(c);
-                }
-            }
-            let options: Vec<(PlanAction, PlanCost)> = counts
-                .iter()
-                .map(|&c| {
-                    (
-                        PlanAction::Pages {
-                            keep: (view.candidates.len() - c) as u32,
-                            spill: c as u32,
-                        },
-                        cost(0, 0, c as u32),
-                    )
-                })
-                .collect();
-            let chosen = sh
-                .ask(Subject::Engine, DecisionPoint::PageResidency, &options)?
-                .chosen();
-            Ok(default[..counts[chosen]].to_vec())
-        })();
-        self.settle(default.clone(), asked)
+        self.inner.evict(view)
     }
 
+    /// Every chunk of a prefill owes the same tokens to finish (a smaller
+    /// chunk defers tokens and removes none), so the default stands and the
+    /// regulator is not asked (ACTING_RULES).
     fn take(&self, view: &SeqView) -> Take {
-        let default = self.inner.take(view);
-        let asked = (|| {
-            let mut sh = self.shared.borrow_mut();
-            let Take::Query(q) = default else {
-                return Ok(default);
-            };
-            if !sh.know.measured()
-                || view.phase != om_sched::policy::Phase::Prefill
-                || view.recurrent
-                || view.align
-                || view.cut.is_some()
-            {
-                return Ok(default);
-            }
-            let mut qs = vec![q];
-            for c in [q / 2, 1] {
-                if c >= 1 && !qs.contains(&c) {
-                    qs.push(c);
-                }
-            }
-            if qs.len() < 2 {
-                return Ok(default);
-            }
-            let held = pages_needed(view.computed, 0, view.page_tokens);
-            let options: Vec<(PlanAction, PlanCost)> = qs
-                .iter()
-                .map(|&c| {
-                    let pages =
-                        pages_needed(view.computed, c, view.page_tokens).saturating_sub(held);
-                    (
-                        PlanAction::StepBudget { tokens: c },
-                        cost(u64::from(c), sh.know.micros(u64::from(c)), pages),
-                    )
-                })
-                .collect();
-            let chosen = sh
-                .ask(pooled(view.seq_id), DecisionPoint::StepBudget, &options)?
-                .chosen();
-            Ok(Take::Query(qs[chosen]))
-        })();
-        self.settle(default, asked)
+        self.inner.take(view)
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
@@ -925,10 +925,9 @@ impl Policy for RegulatedPolicy {
             for &i in &reps {
                 let c = &view.candidates[i];
                 let tokens = u64::from(sh.know.len_of(c.seq_id)?);
-                options.push((
-                    action_of(i),
-                    cost(tokens, sh.know.micros(tokens), c.pages_held),
-                ));
+                // The victim recomputes what it has computed. The pages it
+                // frees are what the growing sequence asked for, not a cost.
+                options.push((action_of(i), cost(tokens, sh.know.micros(tokens), 0)));
             }
             let chosen = sh
                 .ask(pooled(view.growing), DecisionPoint::PageResidency, &options)?

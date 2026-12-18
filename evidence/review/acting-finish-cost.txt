@@ -59,3 +59,75 @@ crates/om-drive/src)
     it is not evidence that the system learns (owner's ship gate,
     2026-12-18 15:49Z). A prefix shared by two requests is counted once per
     request in `demand`, which over-states pressure.
+
+
+PART 2. RESULT OF THE PREREGISTERED RULE (policy version 3, as 1.2)
+
+Command: cargo +1.100.1 test -p om-drive --test acting_cost -- --nocapture
+Counts, reference executor, not times.
+
+  case                       mode    steps tokens_in preempt evicted mean_end
+  dense, tight (20 pages)    off        65       406       7      72     37.8
+                             acting     75       414       8      76     44.1
+  dense, roomy, every 2      off        48       342       0       0     27.4
+                             acting     48       342       0       0     27.4
+  dense, roomy, at start     off        48       342       0       0     27.4
+                             acting     48       342       0       0     27.4
+  recurrent, tight           off        77       507      16      92     44.4
+                             acting     84       398       2      68     46.2
+  recurrent, roomy, every 2  off        57       342       0       0     33.1
+                             acting     57       342       0       0     33.1
+  recurrent, roomy, at start off        57       342       0       0     33.1
+                             acting     57       342       0       0     33.1
+
+  Decisions acting made: dense tight, admission 24 (8 held), pages 5 (1 not
+  the default: a 3-page victim in place of the default's 6-page one);
+  recurrent tight, admission 55 (44 held), pages 1 (default); every roomy
+  case, admission 11, all the default.
+
+  H-A  HOLDS. All four roomy cases equal Off in steps, tokens and end steps
+       (PR 114: 2.7x to 6.1x the steps; recurrent roomy also +14 % tokens).
+       Now asserted in the test.
+  H-B  KILLED in the dense tight case: 414 tokens against Off's 406 (+2 %),
+       8 preemptions against 7. It holds in the recurrent tight case: 398
+       against 507 (-21 %), 2 preemptions against 16.
+  H-C  HOLDS. 75/65 = 1.15 and 84/77 = 1.09 (PR 114: 4.8 and 2.0).
+  H-D  HOLDS (asserted).
+
+  So the rule as preregistered is not better than the default everywhere:
+  it removes the step blow-up, keeps most of the recurrent saving, and
+  loses 2 % of tokens in the dense tight case.
+
+
+PART 3. WHAT WAS LOOKED AT AFTER THE RESULT, AND A SECOND PREREGISTRATION
+
+3.1 Post hoc (seen after part 2; not a test of anything). With the preempt
+    point left to the default and everything else as version 3, the two
+    tight cases read: dense 78 steps, 387 tokens, 5 preemptions; recurrent
+    84, 398, 2 (unchanged: its one page decision was the default anyway).
+    So the dense loss came from the victim price. "The tokens the victim
+    has computed" picked the victim holding the fewest pages; the price
+    leaves out what the growing sequence needs next and what the prefix
+    cache keeps of the victim. I do not have a price for either that I can
+    defend, so I am not replacing it with another guess.
+
+3.2 Amended rule (policy version 4): as version 3, and preempt is not
+    asked: the default's victim stands. Acting then acts at admission
+    alone. This amendment was chosen on the two tight cases above, so
+    those two cases cannot confirm it.
+
+3.3 Confirmation, on cases never run under any version of the rule at the
+    time of this commit (the test `the_tight_pool_cases_the_rule_was_not_
+    chosen_on` is committed here unrun; only its compilation was checked):
+      16 pages, arrivals every step
+      24 pages, arrivals every 3 steps
+      20 pages, all 14 at the start
+      30 pages, arrivals every 2 steps
+    each on the dense and the recurrent model: 8 cases.
+    H-B'  In every one of the 8: tokens_in <= Off's and preemptions <=
+          Off's. KILL: either is above Off's in any case.
+    H-C'  In every one of the 8: steps <= 1.25 x Off's. KILL: above in any.
+    H-D'  Replies equal (asserted).
+    If H-B' or H-C' is killed, version 4 ships labelled as it measured,
+    and the admission price is the next thing to look at, not the kill
+    line.

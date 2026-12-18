@@ -146,10 +146,80 @@ fn mean_end(c: &Counted) -> f64 {
     c.ended_at.values().sum::<u64>() as f64 / c.ended_at.len() as f64
 }
 
+/// (name, pages, requests at the start, steps between arrivals)
+type Case = (&'static str, u32, usize, u64);
+
+/// Drives one case in `Off` and in `Acting`, prints both, and asserts what
+/// must hold whatever the counts are.
+fn compare(f: &Fixture, model: &str, (case, pages, at_start, between): Case) -> (Counted, Counted) {
+    let shape = || {
+        let mut s = Shape::small();
+        s.pages = pages;
+        s
+    };
+    let tag = format!("{model}-{pages}-{between}");
+    let off = drive(
+        f,
+        shape(),
+        Mode::Off,
+        at_start,
+        between,
+        &format!("ac-off-{tag}"),
+    );
+    let act = drive(
+        f,
+        shape(),
+        Mode::Acting,
+        at_start,
+        between,
+        &format!("ac-act-{tag}"),
+    );
+
+    // Whatever acting chose, every reply is the default's (G-REG-5), so the
+    // two runs are the same output for different work.
+    assert_eq!(off.replies.len(), 14, "{model}, {case}");
+    assert_eq!(off.replies, act.replies, "{model}, {case}");
+    // Off asks the regulator nothing.
+    assert!(off.decisions.is_empty(), "{model}, {case}");
+
+    println!("ACTING-COST {model} | {case}");
+    println!(
+        "  {:<8} {:>6} {:>10} {:>8} {:>7} {:>8} {:>9} {:>8} {:>8}",
+        "mode",
+        "steps",
+        "tokens_in",
+        "prefill",
+        "decode",
+        "preempt",
+        "evicted",
+        "mean_end",
+        "last_end"
+    );
+    for (mode, c) in [("off", &off), ("acting", &act)] {
+        println!(
+            "  {:<8} {:>6} {:>10} {:>8} {:>7} {:>8} {:>9} {:>8.1} {:>8}",
+            mode,
+            c.steps,
+            c.tokens_in,
+            c.prefill_tokens,
+            c.decode_tokens,
+            c.preemptions,
+            c.evicted_pages,
+            mean_end(c),
+            c.ended_at.values().max().unwrap()
+        );
+    }
+    for (point, (n, not_default, chosen)) in &act.decisions {
+        println!(
+            "  acting at {point}: {n} decisions, {not_default} not the default, chose {chosen:?}"
+        );
+    }
+    (off, act)
+}
+
 #[test]
 fn what_acting_changes_against_off_counted_on_the_reference_executor() {
-    // (name, pages, requests at the start, steps between arrivals)
-    let cases: [(&str, u32, usize, u64); 3] = [
+    let cases: [Case; 3] = [
         ("tight pool, arrivals every 2 steps", 20, 3, 2),
         ("roomy pool, arrivals every 2 steps", 400, 3, 2),
         ("roomy pool, all at the start", 400, 14, 0),
@@ -157,67 +227,36 @@ fn what_acting_changes_against_off_counted_on_the_reference_executor() {
     for recurrent in [false, true] {
         let f = Fixture::new(recurrent);
         let model = if recurrent { "recurrent" } else { "dense" };
-        for (case, pages, at_start, between) in cases {
-            let shape = || {
-                let mut s = Shape::small();
-                s.pages = pages;
-                s
-            };
-            let tag = format!("{model}-{pages}-{between}");
-            let off = drive(
-                &f,
-                shape(),
-                Mode::Off,
-                at_start,
-                between,
-                &format!("ac-off-{tag}"),
-            );
-            let act = drive(
-                &f,
-                shape(),
-                Mode::Acting,
-                at_start,
-                between,
-                &format!("ac-act-{tag}"),
-            );
-
-            // Whatever acting chose, every reply is the default's (G-REG-5),
-            // so the two runs are the same output for different work.
-            assert_eq!(off.replies.len(), 14, "{model}, {case}");
-            assert_eq!(off.replies, act.replies, "{model}, {case}");
-            // Off asks the regulator nothing.
-            assert!(off.decisions.is_empty(), "{model}, {case}");
-
-            println!("ACTING-COST {model} | {case}");
-            println!(
-                "  {:<8} {:>6} {:>10} {:>8} {:>7} {:>8} {:>9} {:>8} {:>8}",
-                "mode",
-                "steps",
-                "tokens_in",
-                "prefill",
-                "decode",
-                "preempt",
-                "evicted",
-                "mean_end",
-                "last_end"
-            );
-            for (mode, c) in [("off", &off), ("acting", &act)] {
-                println!(
-                    "  {:<8} {:>6} {:>10} {:>8} {:>7} {:>8} {:>9} {:>8.1} {:>8}",
-                    mode,
-                    c.steps,
-                    c.tokens_in,
-                    c.prefill_tokens,
-                    c.decode_tokens,
-                    c.preemptions,
-                    c.evicted_pages,
-                    mean_end(c),
-                    c.ended_at.values().max().unwrap()
-                );
+        for case in cases {
+            let (off, act) = compare(&f, model, case);
+            if case.1 == 400 {
+                // H-A of evidence/review/acting-finish-cost.txt: with room
+                // for every request at its bound, no option differs in cost
+                // to finish and acting is the default.
+                assert_eq!(act.steps, off.steps, "{model}, {}", case.0);
+                assert_eq!(act.tokens_in, off.tokens_in, "{model}, {}", case.0);
+                assert_eq!(act.ended_at, off.ended_at, "{model}, {}", case.0);
             }
-            for (point, (n, not_default, chosen)) in &act.decisions {
-                println!("  acting at {point}: {n} decisions, {not_default} not the default, chose {chosen:?}");
-            }
+        }
+    }
+}
+
+/// The cases the amended rule was not chosen on
+/// (evidence/review/acting-finish-cost.txt part 3): four other tight pools
+/// and arrival patterns. Prints; the kill lines are read from the print.
+#[test]
+fn the_tight_pool_cases_the_rule_was_not_chosen_on() {
+    let cases: [Case; 4] = [
+        ("16 pages, arrivals every step", 16, 3, 1),
+        ("24 pages, arrivals every 3 steps", 24, 3, 3),
+        ("20 pages, all at the start", 20, 14, 0),
+        ("30 pages, arrivals every 2 steps", 30, 3, 2),
+    ];
+    for recurrent in [false, true] {
+        let f = Fixture::new(recurrent);
+        let model = if recurrent { "recurrent" } else { "dense" };
+        for case in cases {
+            compare(&f, model, case);
         }
     }
 }

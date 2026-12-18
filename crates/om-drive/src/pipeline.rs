@@ -397,7 +397,7 @@ impl Pipeline {
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
-            know: Knowledge::new(),
+            know: Knowledge::new().with_pool(cfg.sched.page_count, cfg.sched.page_tokens),
             fault: None,
             backend,
             lane: lane_state,
@@ -516,11 +516,11 @@ impl Pipeline {
         let now = self.core.now();
         if let (Some(req), Output::Queued) = (&submitted, &applied.output) {
             self.rec.submitted(req);
-            self.shared
-                .borrow_mut()
-                .know
-                .known_len
-                .insert(req.id, req.prompt.len() as u32);
+            self.shared.borrow_mut().know.queued(
+                req.id,
+                req.prompt.len() as u32,
+                req.max_new_tokens,
+            );
         }
         for d in &applied.decisions {
             match &d.body().decision {
@@ -534,8 +534,10 @@ impl Pipeline {
                         .reg
                         .event(|r| r.admit(SeqId(*request), &keys))?;
                     self.regulated.insert(*request);
+                    self.shared.borrow_mut().know.running.insert(*request);
                 }
                 Decision::Preempted { victim, .. } => {
+                    self.shared.borrow_mut().know.running.remove(victim);
                     self.rec.preempted(*victim)?;
                     self.release(*victim)?;
                 }
@@ -554,7 +556,7 @@ impl Pipeline {
         };
         for c in finished {
             self.rec.finished(&c)?;
-            self.shared.borrow_mut().know.known_len.remove(&c.id);
+            self.shared.borrow_mut().know.ended(c.id);
             self.completions.push(c);
         }
         Ok(applied.output)
