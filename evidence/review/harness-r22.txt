@@ -1028,3 +1028,44 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
       its returned slice; it does not write to the library itself.
   Built in LIB-H (the hosted client), which now needs a write path as
   well as a read path, and still waits on the endpoint.
+
+  13b. CORRECTION TO 13a (2026-12-18 23:08Z, from the engine thread, which
+       owns om-dag; reading at main 89cbbe0)
+
+  13a said that a file read again after a reset "reuses its cached state
+  on our server" because the work graph's node and the om-dag node share
+  an identity. That is wrong as written. Three reasons, each from the code:
+    - The span identity chains the whole prefix (om-transduce span.rs).
+      After a reset the prefix before the file is different, so the node
+      may be found but its state is not reusable. On Qwen3.5 this is
+      forced: 18 of 24 layers are gated-delta (recurrent).
+    - A file's span ids are not the file's bytes. The span kind is
+      ToolResult, it carries template wrapping that depends on its
+      neighbours (a run's first result and later ones are wrapped
+      differently, om-server chat.rs), and the salt is the model identity
+      digest. The harness cannot compute the identity; only the server's
+      transducer path can.
+    - Reuse reaches only chunk-cut page edges and prefill-written state.
+  The sentence "this removes most of the re-reading cost" is withdrawn.
+
+  What replaces it
+    - The work graph lives on the harness side and borrows nothing from
+      om-dag's store. (om-dag evicts leaf-first under a token ceiling and
+      would drop the graph exactly when memory is tight; the graph must
+      outlive a reset.)
+    - A file span in the graph is named by a key with no parent in it:
+      SHA-256 of path, commit and bytes.
+    - The om-dag identity is recorded only as an observed link, "cached
+      at", taken from the server, never computed by the harness.
+    - To make reuse after a reset possible at all, the harness pins the
+      file spans it re-injects directly after the system and tool-schema
+      spans, in one canonical order (path, then commit). Their prefix is
+      then the same across resets, and those spans, up to the last chunk
+      cut, can be reused. How much that saves is a measurement (the
+      re-read measure of arm D), not a claim.
+    - A session with the typed-link walk on logs which nodes the walk
+      handed in and which the agent asked for itself. Without that the
+      session cannot serve as ground truth for PR-MEM-2, since the walk
+      itself causes re-reads. The harness walk uses exact, unweighted,
+      proven links and claims nothing about retrieval quality; PR-MEM-2's
+      arm T stays the judge of that.
