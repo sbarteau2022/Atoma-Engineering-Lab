@@ -25,9 +25,9 @@
 //!   a measured field, and refuses (naming the component) logs made under
 //!   different identities or numeric profiles.
 //! - [`metric`] derives bytes read per output token from request receipts.
-//! - [`reference::ReferenceCore`] runs the reference engine
-//!   ([`om_engine_sys::engine`]) and records a step receipt for each sequence
-//!   of each plan it returns.
+//! - Receipts of real engine steps are recorded by `om-drive`'s `Recorder`
+//!   (the adapter `reference::ReferenceCore` that did this here was removed,
+//!   DEL-3).
 //!
 //! Provenance: ours. The CoreLM source persisted nothing, minted no receipt
 //! and tagged no page with an identity (`evidence/intake/hypercore/AUDIT.txt`,
@@ -54,7 +54,7 @@
 //! of its pages and snapshots on request. It reports no kernel registry, no
 //! launch, no per-kernel byte count, no compile or graph-build counter and no
 //! store counter. The table is for the step receipt (22 deterministic fields,
-//! 4 measured); `reference` is [`reference::ReferenceCore`].
+//! 4 measured); `reference` is the reference engine as `om-drive` records it.
 //!
 //! | Field | Status with the reference engine |
 //! |---|---|
@@ -136,7 +136,6 @@ pub mod metric;
 #[cfg(feature = "mlx")]
 pub mod mlx;
 pub mod receipt;
-pub mod reference;
 pub mod replay;
 
 pub use digest::{request_open_digest, RequestOpen};
