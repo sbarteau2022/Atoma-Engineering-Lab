@@ -65,7 +65,7 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
   byte-identical and the default, until the owner chooses.
 
 4. HYPOTHESES, fixed now, with kill lines
-  Tool: sandbox/lane-rules (own workspace), real Qwen3.5-0.8B tokenizer from branch
+  Tool: scripts/bench/lane_rules (own workspace crate), real Qwen3.5-0.8B tokenizer from branch
   fixtures/qwen35-tokenizer through om-transduce. Three rules run side by side on the
   same automaton: E exact most recent (reference, by walking the links), B carry, C first.
   Corpora, token ids of the whole file unless said:
@@ -102,5 +102,79 @@ Parts 1 to 4 are written and committed BEFORE any measurement of part 5 is run.
   text itself, as a stand-in for a greedy model that copies. The M1 acceptance of any
   new rule is owed before it becomes a default.
 
-5. RESULTS
-  (not run yet)
+5. RESULTS (run 2026-12-18 after commit 896e23a froze parts 1 to 4)
+  Raw output: evidence/review/lane-recency-rule.out.txt. Rerun: scripts/bench/lane_rules.sh
+  (it pins the corpora to the commits named in part 4; a second run gave the same bytes).
+  Tool: scripts/bench/lane_rules, own workspace crate. Its self test checks E and C
+  against a quadratic reference at 35,644 positions of 400 small streams over seven
+  alphabet sizes, and that B's end is always a true occurrence of the same length;
+  on the corpora every 97th position is checked the same way for all three.
+  Tokenizer files sha256 87a7830d... and e98f1901... (as in the parity criterion).
+
+  5.1 H-1 HOLDS: the root-path family of exact methods is not O(n).
+      Changes of preferred child per append, by stream length:
+                   4,096   16,384   65,536   262,144    last two doublings
+      Thue-Morse   8.70    10.36    12.03    13.69      1.069x, 1.065x
+      Fibonacci    8.25     9.78    11.36    12.93      1.076x, 1.058x
+      Both grow by about 0.83 a doubling, which is c * log2(n). Any structure that
+      keeps the most recent end per state up to date on every append pays this, so
+      on these streams it is n log n whatever the constant. D-A is closed for that
+      family. Whether a lazier exact method exists for our narrow query is open
+      (part 2); nothing here settles it.
+
+  5.2 H-2 HOLDS: the carry rule costs at most 0.29 points of hit rate.
+      corpus  tokens  scored   hit E   hit B   hit C    run E   run B   run C
+      P3       8,064   1,024   46.29   46.00   42.68    1.184   1.176   1.117
+      P5      35,020   9,934   54.87   54.76   51.23    1.945   1.937   1.727
+      CODE    31,396  17,354   63.29   63.06   60.48    3.283   3.232   3.021
+      PROSE   57,388  17,278   53.62   53.34   50.81    2.495   2.465   2.319
+      JSONL    7,277   6,174   94.33   94.27   93.70   11.408  11.291  10.784
+      EDIT    55,228  28,345   93.44   93.25   93.29   13.383  13.370  13.392
+      hit(E) - hit(B): 0.29, 0.11, 0.23, 0.28, 0.06, 0.19 points (bound 0.5).
+      run(B) below run(E) by 0.7, 0.4, 1.6, 1.2, 1.0, 0.1 percent (bound 2).
+      B is never better than E on hit; on no corpus is it free.
+
+  5.3 H-3 KILLED on its EDIT clause. hit(C) is below hit(B) on 5 of 6 corpora (by 3.3,
+      3.5, 2.6, 2.5 and 0.6 points), so the first clause holds; on EDIT C is 0.04
+      points ABOVE B and its run is the longest of the three (13.392), where the
+      prediction was more than a point below. The kill line says C is then the one
+      to propose. Read with the table that consequence was drafted too coarsely: it
+      tied two clauses to one outcome. As measured, C equals the others when the text
+      is a rewrite of something given once, and loses 2.5 to 3.6 points to E on the
+      four general corpora. Both facts go to the owner; the author's recommendation
+      does not follow the kill line's consequence and says so here.
+
+  5.4 H-4 MISSED on four corpora. B gives E's exact position at 93.55, 89.91, 84.65,
+      89.73, 85.44 and 94.00 percent of scored positions (bound 90). So B drafts from
+      another occurrence at up to 15 in 100 positions and still hits within 0.3
+      points: most of those occurrences continue the same way. C agrees with E at
+      39.8 to 87.5 percent. Share of scored positions answered by carrying alone:
+      72 to 97 percent.
+
+  5.5 H-5 not run: no variant was built in lane.rs (part 6).
+
+6. WHAT IT TAKES, AND WHAT IT IS WORTH
+  6.1 O(n) with the present rule: not available. The published state of the art for
+      the general problem is above linear and calls linear time unknown (F-1, F-2),
+      and the family the lane's forest belongs to is measured at n log n (5.1).
+  6.2 O(n) with a changed rule: available now as the carry rule, one u32 per state
+      and no forest. It is a rule change (new rules text, new policy digest).
+  6.3 Worth, on the goal the lane serves (tokens per second of the served path).
+      The forest costs 0.13 to 0.44 microseconds per token at 65,536 tokens
+      (lane-linear 5). One M1 step is 10 ms or more (R-035). A draft that is not
+      accepted costs a share of a step. Losing 0.06 to 0.29 points of hit rate costs,
+      at 10 ms a step, 6 to 29 microseconds per matched position; the carry rule
+      saves under half a microsecond. On these corpora the exact rule at O(n log n)
+      is the faster SYSTEM by one to two orders of what is at stake, small as both
+      numbers are. This is arithmetic on a stand-in (the text as its own model), not
+      a measurement of acceptance by Qwen3.5.
+  6.4 Author's recommendation: keep the exact rule and its O(n log n); do not trade
+      acceptance for a bound the served path cannot see; lift the long-context hold.
+      Where the lane can still be pushed is the hit rate itself: 46 to 63 percent with
+      runs of 1.2 to 3.3 tokens on general text against 93 to 94 percent with runs of
+      11 to 13 on rewrites and structured text. A rule that knows which of the two it
+      is in (draft long only where the held match has been carrying) is the next
+      thing to preregister, on the M1 with the model's own acceptance.
+  6.5 If the owner wants the O(n) rule regardless: build it as a second lane variant
+      beside the present one, default unchanged, H-5 as its cost gate, and an M1
+      acceptance comparison of the two before any default moves.

@@ -1,0 +1,27 @@
+self test: 35644 positions, E and C equal the quadratic reference, B always a true occurrence
+
+H-1  preferred-child changes under E (per append), and root-path nodes walked
+stream          tokens      changes  per token    x prev walk/token
+thue-morse        4096        35615      8.695         -      10.67
+thue-morse        8192        78054      9.528     1.096      11.67
+thue-morse       16384       169759     10.361     1.087      12.67
+thue-morse       32768       366822     11.195     1.080      13.67
+thue-morse       65536       788255     12.028     1.074      14.67
+thue-morse      131072      1685734     12.861     1.069      15.67
+thue-morse      262144      3589919     13.694     1.065      16.67
+fibonacci         4096        33796      8.251         -      10.48
+fibonacci         8192        73440      8.965     1.087      11.48
+fibonacci        16384       160294      9.784     1.091      12.53
+fibonacci        32768       346656     10.579     1.081      13.56
+fibonacci        65536       744267     11.357     1.073      14.60
+fibonacci       131072      1601696     12.220     1.076      15.66
+fibonacci       262144      3390632     12.934     1.058      16.68
+
+H-2 to H-4  rules on real token streams (E exact, B carry, C first); positions with a match of 3 or more
+corpus  tokens  scored |  hit E  hit B  hit C |  run E  run B  run C | same B same C | carried |  chg/tok
+P3        8064    1024 |  46.29  46.00  42.68 |  1.184  1.176  1.117 |  93.55  59.28 |   80.76 |    1.974
+P5       35020    9934 |  54.87  54.76  51.23 |  1.945  1.937  1.727 |  89.91  50.60 |   74.61 |    2.353
+CODE     31396   17354 |  63.29  63.06  60.48 |  3.283  3.232  3.021 |  84.65  54.60 |   75.94 |    2.652
+PROSE    57388   17278 |  53.62  53.34  50.81 |  2.495  2.465  2.319 |  89.73  53.87 |   71.99 |    2.464
+JSONL     7277    6174 |  94.33  94.27  93.70 | 11.408 11.291 10.784 |  85.44  39.81 |   96.57 |    3.444
+EDIT     55228   28345 |  93.44  93.25  93.29 | 13.383 13.370 13.392 |  94.00  87.46 |   94.93 |    3.225
