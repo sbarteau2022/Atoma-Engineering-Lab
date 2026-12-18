@@ -1,0 +1,406 @@
+R15 review: G-BATCH (PR 113), packet G-BATCH-C1 test + ONE_MIND §3.4.1.2, §8.4.18, §8.8 row, §11 row
+Change: branch claude/project-thread-2xg1u3, head commit cd786a6, base origin/main bef3d41
+        (git diff bef3d41..cd786a6: crates/om-drive/tests/ragged_invariance.rs new, ONE_MIND.md +63/-3)
+Reviewer: R15, independent and adversarial (author is not reviewer). Date: 2026-12-18.
+Method: read the test, its common module, the reference executor, om-sched policy.rs/machine.rs,
+rt_mlx_model_executor.cpp, rt_qmv_rows.h and FRONTIER A-DET / LIT-A-SCHED-36; ran the test with
+diagnostics; planted 11 faults in a separate copy (/tmp/gbatch-scratch, git archive of cd786a6,
+CARGO_TARGET_DIR=/tmp/gbatch-scratch-target). Nothing in the reviewed worktree was edited;
+`git -C /home/claude/wt-gbatch-review status` is clean at the end.
+
+VERDICT summary: one blocking finding (F1). The gated-delta arrangement test does not vary what
+it claims to vary: on the recurrent fixture three of its four comparisons run identical plans, and a
+fault that triples the recurrent update of every token computed in a piece longer than one token
+passes all four tests. The fix is one line per arm and was checked here (see F1). The dense test is
+sound, the author's planted fault reproduces exactly, and the design text is mostly accurate; the
+rest are should-fix text corrections and packet dependencies.
+
+----------------------------------------------------------------------
+COMMANDS RUN AND RESULTS
+----------------------------------------------------------------------
+1. cd /home/claude/wt-gbatch-review && CARGO_TARGET_DIR=/tmp/gbatch-review-target \
+   cargo test -q -p om-drive --test ragged_invariance -- --nocapture --test-threads 1
+   -> 4 passed, 1.26 s. Printed:
+   recurrent=false prefix: hit_tokens=16
+   recurrent=false alone-whole: plans=52 mixed=0 longest_piece=35
+   recurrent=false alone-token-by-token: plans=124 mixed=0 longest_piece=1
+   recurrent=false alone-pieces-of-3: plans=75 mixed=0 longest_piece=3
+   recurrent=false four-wide-pieces-of-3: plans=23 mixed=10 longest_piece=3
+   recurrent=false four-wide-pieces-of-8: plans=19 mixed=6 longest_piece=8
+   recurrent=true prefix: hit_tokens=16
+   recurrent=true alone-whole: plans=69 mixed=0 longest_piece=4
+   recurrent=true alone-token-by-token: plans=69 mixed=0 longest_piece=4
+   recurrent=true alone-pieces-of-3: plans=69 mixed=0 longest_piece=4
+   recurrent=true four-wide-pieces-of-3: plans=21 mixed=9 longest_piece=4
+   recurrent=true four-wide-pieces-of-8: plans=21 mixed=7 longest_piece=4
+2. Diagnostic (scratch copy only): histogram of query lengths per arm.
+   dense  alone-whole            {1:48, 6:1, 13:1, 22:1, 35:1}
+   dense  alone-token-by-token   {1:124}
+   dense  alone-pieces-of-3      {1:50, 2:1, 3:24}
+   dense  four-wide-pieces-of-3  {1:50, 2:1, 3:24}
+   dense  four-wide-pieces-of-8  {1:48, 2:2, 3:1, 4:1, 5:1, 6:2, 8:6}
+   gdelta alone-whole            {1:49, 2:2, 3:1, 4:17}
+   gdelta alone-token-by-token   {1:49, 2:2, 3:1, 4:17}   <- identical to alone-whole
+   gdelta alone-pieces-of-3      {1:49, 2:2, 3:1, 4:17}   <- identical to alone-whole
+   gdelta four-wide-pieces-of-3  {1:49, 2:4, 3:1, 4:16}   <- one 4-token piece cut 2+2 (by budget)
+   gdelta four-wide-pieces-of-8  {1:49, 2:2, 3:1, 4:17}   <- same pieces as alone-whole
+3. CARGO_TARGET_DIR=/tmp/gbatch-review-target cargo clippy -q -p om-drive --tests -- -D warnings
+   -> exit 0, no output.
+4. cargo fmt -p om-drive -- --check -> exit 0.
+5. python3 scripts/docs/check_readme.py -> "README OK", exit 0.
+6. python3 scripts/docs/gen_index.py; git diff --stat -> empty (index current). Nothing to restore.
+
+----------------------------------------------------------------------
+PLANTED FAULTS (scratch copy; each reverted, C++ file touched after)
+----------------------------------------------------------------------
+All in native/rt/rt_reference_executor.cpp unless named.
+A  K x 1.0000001 when query_len > 1 (the author's fault, §8.4.18)
+   -> dense arrangements FAILED "alone-token-by-token: request 1 prompt page 0 bytes differ"
+      (reproduces the author's claim exactly; tokens equal, the page check is what catches it).
+      gated-delta arrangements PASSED. Both prefix tests PASSED.        caught (dense only)
+A2 K x (1 + 0.05 * query_len)  (gross, cut-dependent)
+   -> both arrangement tests FAILED; dense_prefix_reuse and gated_delta_prefix_reuse PASSED. caught,
+      but the prefix tests are blind to it (F2)
+B  K x 1.0000001 when the sequence is not first in the plan (i > 0): batch composition
+   -> dense and gated-delta FAILED at four-wide-pieces-of-3, request 2 page 0.        caught
+C  gated-delta update x 1.001 when query_len > 1
+   -> all 4 PASSED.                                                                   SURVIVED (F1, F3)
+C2 gated-delta update x 3.0 when query_len > 1 (gross prefill-vs-decode fault in the recurrence)
+   -> all 4 PASSED.                                                                   SURVIVED (F1)
+D  gated-delta update x (1 + 0.5 * query_len)
+   -> gated-delta FAILED at four-wide-pieces-of-3, request 4's tokens (the one 2+2 split). caught
+E  all logits + 1e-3 when the plan has > 1 sequence                                    SURVIVED,
+   equivalent (a uniform shift changes neither argmax nor the softmax)
+E2 logits[0] + 1e-3 when the plan has > 1 sequence                                     SURVIVED
+   (tokens are a coarse oracle; logits are not compared; same as b1-batch-R15 F1)
+E3 logits[v] + 1e-4 * v when the plan has > 1 sequence
+   -> dense FAILED (four-wide-pieces-of-3, request 1's tokens); gated-delta PASSED.     caught (dense)
+F  K x 1.0000001 on the last row of a multi-token piece unless it ends a page
+   -> dense and gated-delta FAILED (page bytes).                                       caught
+G  crates/om-sched/src/machine.rs admit path: a prefix hit hands no cached snapshot (None)
+   -> gated_delta_prefix_reuse FAILED, but by the scheduler's own invariant
+      (sched.invariant site=plan-invalid), not by the token comparison.               caught (indirectly)
+
+Fix checks (scratch only, reverted):
+- Width-1 arms with token_budget equal to the piece (("alone-token-by-token", 1, 1, 1),
+  ("alone-pieces-of-3", 1, 3, 3)): unmodified code still passes 4/4; the gated-delta width-1 arms
+  then really vary ({1:124} and {1:50, 2:1, 3:24}); C2 is then caught ("recurrent=true
+  alone-token-by-token: request 1's tokens"). C (x1.001) still survives: tokens only (F3).
+- Prefix cold run with shape(1, 3, 3, false) instead of shape(1, 64, 8, false): unmodified code
+  passes 4/4; A2 is then caught by dense_prefix_reuse_gives_cold_tokens.
+
+----------------------------------------------------------------------
+FINDINGS
+----------------------------------------------------------------------
+F1 [blocking] The gated-delta arrangement test does not vary pieces, so it cannot see a
+   chunked-prefill or prefill-vs-decode fault in the recurrence.
+   Evidence: run output above: alone-whole, alone-token-by-token and alone-pieces-of-3 on the
+   recurrent fixture have the same plan count (69), longest piece (4) and query-length histogram;
+   four-wide-pieces-of-8 has the same pieces as alone-whole; the only differing piece in the whole
+   test is one 4 cut 2+2 by the token budget in four-wide-pieces-of-3. Planted C2 (recurrent update
+   x3 for every token of a piece longer than one) passes all four tests.
+   Cause: crates/om-sched/src/policy.rs:353-357 (and machine.rs:363 eff_chunk) use page_tokens, not
+   prefill_chunk, as a recurrent model's piece, whatever prefill_chunk says. With token_budget 64 at
+   width 1 nothing else shortens a piece.
+   Claims this contradicts: the file's module comment ("one token a step (piece 1, so every prompt
+   token is computed as a decode step is) ... must be the same in every arrangement"), the test
+   name gated_delta_tokens_and_prompt_kv_do_not_depend_on_pieces_or_neighbours, the arm names, and
+   §8.4.18's delivered row ("prompts whole, one token a step and in pieces of 3 and 8 ... Dense and
+   gated-delta fixtures"). §3.4.1.2's Limits paragraph does disclose it, so the PR disagrees with
+   itself.
+   Required fix: set the width-1 arms' token_budget to the piece (1 and 3), which makes the
+   recurrent arms vary (verified above, real code passes, C2 caught); add an assertion that every
+   arm's multiset of query lengths differs from the reference arm's on each fixture, so a future
+   policy change cannot make an arm silently identical; correct the in-code comment's cause
+   (eff_chunk / policy.rs, not checkpoint_stride 1); then update §3.4.1.2's Limits sentence and the
+   §8.4.18 row to what is exercised.
+
+F2 [should-fix] The prefix-reuse test computes warm and cold with the same cut, so it cannot see the
+   failure the design names for (4) ("holds only when the reused prefix was cut the same way").
+   Evidence: ragged_invariance.rs:288-293 cold run at prefill_chunk 8; warm donor request 5 (21
+   tokens) also cuts the shared 16 at 8, 8, and request 6's tail is cut 8, 1 in both runs, so warm
+   and cold run identical pieces. Planted A2 (5% per token of query_len in K) passes both prefix
+   tests. Also: the hit check is `hit >= PAGE_TOKENS` (one page) while the doc comment and the
+   §8.4.18 row say 16 tokens are reused; it printed 16 on both fixtures; and warm pages are not
+   compared, only tokens.
+   Required fix: cut the cold run differently from the donor (e.g. shape(1, 3, 3, false); verified
+   above, catches A2), assert hit == 16, and compare request 6's prompt pages warm against cold as
+   the arrangements do.
+
+F3 [should-fix] Recurrent state is never compared, so a small state fault survives even after F1.
+   Evidence: planted C (x1.001) passes with the F1 fix in place. The module comment states it
+   ("Recurrent snapshots are not compared byte for byte here"), but Engine::read_snapshot exists
+   (crates/om-engine-sys/src/engine.rs:1573) and the design's property includes "the recurrent
+   state after it".
+   Required fix: read the sequence's snapshot at prompt end (the same moment the prompt pages are
+   read) and compare its bytes across arrangements; or keep it out and say in §8.4.18 that
+   gated-delta is checked by tokens only.
+
+F4 [note] Only full prompt pages are compared (`full = len / PAGE_TOKENS`). The partial last page
+   (2, 1, 2 and 3 tokens for the four prompts) is the part written by the last, most variable
+   piece, and is checked only through tokens. Acceptable on the reference executor (K/V there are a
+   function of token and position); the M1 version (G-BATCH-M5 / PR-BATCH-2) should compare every
+   page byte at the end, which its parity paragraph already says.
+
+F5 [should-fix] §3.4.1.2 "What the code does today" has inaccuracies against bef3d41/cd786a6.
+   (a) Width: execute() itself cuts rows into separate passes of kQmvRowsMax
+       (rt_mlx_model_executor.cpp:2013, `at += kQmvRowsMax`, one run_rows, eval and synchronize per
+       group), and a group of fewer than 2 rows is sent to `alone` (:2019-2022). build_rows never
+       receives more than 8 rows from execute; linear_rows' >8 branch (:839-842) is reachable only
+       from build_verify (M up to 16). The text says "above 8 rows linear_rows() cuts the rows into
+       groups of 8 and reads each matrix once per group".
+   (b) rows_ (:494) also requires attn_read PAGED_DECODE and test_arm NONE (or the verify arm), not
+       only rows_take_every_matrix().
+   (c) A model with MoE feed-forward layers is refused at attach (validate_weights, :333-336: "no
+       parity run of this executor covers the MoE path"), so the MLP condition in
+       rows_take_every_matrix (:851) is unreachable today; "the dense feed-forward path is
+       required" understates it: MoE is not served at all.
+   (d) "linear(), which is MLX quantized_matmul (qmv at one row, qmm above one)": the repository's
+       own MLX intake note (evidence/intake/server-frontier/notes/mlx.md:32) reads quantized.cpp as
+       qmv/qmv_fast below a per-(gen, size) vector_limit (14 on gen 13 for D, O <= 2048), qmv_mma
+       for M <= 16 where enabled, qmv_wide for M >= 2 on gen >= 15, qmm/qmm_splitk above. The kernel
+       is chosen by row count, which is itself the Detent selection hazard the design cites; say so.
+       The sentence "It does not hold (2) or (3)" is not measured on the M1; label it INFERENCE or
+       cite a run.
+   (e) Scheduler: "prefill pieces of up to prefill_chunk tokens" is true only for dense models (see
+       F1 cause). §3.4.1.2's Limits sentence "every prefill piece is cut at a page end
+       (checkpoint_stride 1), whatever prefill_chunk says" names the wrong cause (eff_chunk; align
+       is off with prefix_cache false) and is not quite true: the token budget cut one piece 2+2
+       mid-page in four-wide-pieces-of-3.
+   (f) Line refs: :2008 is the split statement inside execute() (which starts at :1947); :2031 is
+       run_seq's call site (defined at :1556). The other refs (:494, :847, :1324, :1421, :1501,
+       :1594, rt_qmv_rows.h:17) are exact. "6 to 10 plans per run" matches the measured 6, 7, 9, 10.
+   Required fix: correct (a)-(e); (f) optional.
+
+F6 [should-fix] Holes in the central claim (one reduction order per matrix + per-row attention +
+   serial gated-delta => the four invariances). The argument is right in shape; these parts are not
+   covered by any row of the table or any packet's done-when.
+   (a) Write-first inside one launch. The attention row says rows of one prefill piece "read their
+       earlier rows through the pages" after each row writes its own K/V first. Within one Metal
+       dispatch, writes by one threadgroup are not visible to another without a separate pass;
+       build_verify (the cited template, :1466-1475) does not read earlier rows from pages, it
+       passes them in (`upto(ks)`, `upto(vs)`). State that the K/V write for all T rows is a
+       separate dispatch before the read (or the piece's own keys are passed in, as verify does), and
+       put it in G-BATCH-M3's done-when (a row reading a key of its own piece before it is written
+       is a planted fault).
+   (b) Rotation. One launch per layer needs a per-row position for rope; build_rows calls
+       mx::fast::rope once per row (:1369-1372). B1-BATCH-M1 already asks whether fast::rope takes
+       per-row offsets with solo bits; neither §3.4.1.2 nor G-BATCH-M5 cites that answer.
+   (c) MoE routing. "routing (router logits, top-k) is per row and already row-invariant" is not
+       true today: the router `gate` is a QLinear (:562) and would go through linear() (qmm for a
+       multi-row piece), so its logits, and at near-ties the expert choice, depend on the piece.
+       The router matrix must be under the same per-matrix routing as the rest, and the top-k tie
+       rule stated.
+   (d) gated_delta_update "already serial over L": the same document's §8.4.15/R22 text says the
+       kernel MLX picks may change with the row count (H-KERNEL-PIN-01) and B1-BATCH-M3 requires a
+       pin per width. G-BATCH-M4 drops the pin; a pin per segment length (or the slot-indexed
+       kernel) belongs in its done-when.
+   (e) rms_norm, the custom elementwise kernels (silu, swiglu, sig_mul, gd gates, scale), conv1d
+       over per-row windows, the embedding (take + dequantize) and the head gather are per-row by
+       construction (rms_norm's kernel is chosen by axis size, not row count), but no packet tests
+       them across T. One line in G-BATCH-M5's done-when (each row of a T-row ragged pass equals its
+       solo step after every op, T swept) closes it.
+   (f) Cost figure misattributed: "batch-invariant GEMMs cost 1.6 to 10 times stock throughput
+       (LIT-A-DET-05, -06, -08, -09)". FRONTIER gives end-to-end deterministic modes at 1.67-10.3x
+       stock latency per output token (LIT-A-DET-09 abstract; vLLM 2.83-10.3x via -08/-09), SGLang
+       deterministic up to 56% overhead (-06), and batch-invariant matmul kernels up to 36.2x at
+       batch 32 (-08). Restate as latency of deterministic modes, with the kernel figure separate.
+   Checked and correct: Vosti (LIT-A-DET-10) is the source of the four variations and excludes
+   linear-attention and MoE; Detent (-09) selection invariance; A-DET.1's Apple row ("No paper
+   reports batch-invariant float kernels on Metal"); LIT-A-SCHED-36 FrontierReplay is the exact,
+   cut-free hybrid checkpointing entry.
+
+F7 [should-fix] Packet dependencies (§8.4.18).
+   - G-BATCH-M3 "Needs PR-PAGED-5" and G-BATCH-M4 "Needs K-REC.1", but §3.4.1.2 says both widen
+     B1-BATCH-M2 and M3, which "stay as written", and PR-BATCH-2 compares A5 against A4 (= the build
+     of B1-BATCH-M2 and M3). Add B1-BATCH-M2 to M3's Needs and B1-BATCH-M3 to M4's (or say M3/M4
+     replace them and amend §8.4.15), otherwise two launches of the same kernel get built.
+   - G-BATCH-M1 needs MoE served solo first (the attach refusal, F5c); no packet lifts it. Add a
+     prerequisite (an MoE solo parity run) or drop "on an MoE checkpoint" from M1's done-when.
+   - G-BATCH-M4 done-when lacks the kernel pin B1-BATCH-M3 has (F6d).
+   - G-BATCH-M5 should cite B1-BATCH-M1's rope answer (F6b).
+   No duplication otherwise: C1 complements batch_solo.rs (decode rows) and does not repeat it;
+   M2 (K-LIN-7) is new; nothing contradicts PR-BATCH-1 beyond the missing dependency. Every packet
+   has a concrete done-when with a byte-equality test and a planted fault where it applies.
+
+F8 [note] PR-BATCH-2 draft: the question requires "no loss of decode tok/s against A4" but no kill
+   line or rule decides that half; "K-LIN-7 below 0.5 times qmm ... at both widths" reads either as
+   "at either width" or "at both"; list both under "Freezer's to settle". The draft is not frozen and
+   says its author does not freeze it, which is right.
+
+F9 [note] Test hygiene. `alone-pieces-of-3` and `four-wide-pieces-of-3` on the dense fixture have
+   identical piece lengths, so the latter varies batch composition only; fine, but the comment
+   could say so. The width-1 arms build one driver per request, so they are true solo runs; seeds
+   key on request id and position, which are equal across arms. Page order is taken from Granted
+   receipts in log order, which is context order here (no prefix cache, preemption panics); pages
+   are read at depth 1 after the step that completes the prompt and before the request can end
+   (max_new >= 10, no stop tokens). No vacuous assertion found beyond F1.
+
+----------------------------------------------------------------------
+CLAIMS CHECKED (B)
+----------------------------------------------------------------------
+- execute() splits each plan into rows and alone by is_row (query 1, context > 0, no draft, no
+  embed): CONFIRMED (:2008, :1501). Rows in groups of <= 8 as separate passes, a lone row runs
+  alone: NOT STATED (F5a).
+- rows_take_every_matrix() all-or-nothing per model, set once at attach: CONFIRMED (:847, :494),
+  with extra conditions (F5b) and MoE refused earlier (F5c).
+- Prefill pieces through linear() -> quantized_matmul and MLX causal SDPA: CONFIRMED (build_step,
+  :1008-1062: paged read refuses L != 1, :1017; L > 1 uses scaled_dot_product_attention "causal").
+  The qmv/qmm split is stated too simply (F5d).
+- build_verify runs M rows, matrices through linear_rows, attention one row at a time at its
+  position, recurrence row by row keeping every state: CONFIRMED (:1421-1497).
+- Per-sequence attention and gated-delta calls inside build_rows: CONFIRMED (:1361-1383,
+  gated_delta_windows :1139-1144).
+- Overlapped step only for a plan of one sequence: CONFIRMED (:1594, plan.seqs.size() == 1, also
+  greedy on GPU and L == 1).
+- kQmvRowsMax = 8: CONFIRMED (rt_qmv_rows.h:17); rt_qmv_rows_takes: group 64, 4 or 8 bit, shapes
+  divisible by 8 (rt_qmv_rows.h:102-105).
+- FRONTIER entries: CONFIRMED except the cost figure (F6f).
+
+VERDICT: REJECTED at cd786a6 (blocking: F1)
+
+======================================================================
+Part 2: re-check of the fixes at b58f826 (one commit on cd786a6, no new main commits)
+Reviewer: the same R15 reviewer. Date: 2026-12-18.
+Method: as Part 1. Worktree detached at FETCH_HEAD b58f826; mutants in a fresh git archive of b58f826
+(/tmp/gbatch-scratch, CARGO_TARGET_DIR=/tmp/gbatch-scratch-target), every file restored after each.
+The reviewed worktree is clean.
+======================================================================
+
+COMMANDS
+- cargo test -q -p om-drive --test ragged_invariance -- --nocapture --test-threads 1: 4 passed.
+  Recurrent width-1 arms now really vary: alone-token-by-token cuts every prompt in pieces of 1
+  (124 plans, 124 states); alone-pieces-of-3 cuts in 3s (75 plans). The wide arms cut differently from
+  the reference (four-wide-pieces-of-3: request 4 [2,3,4,...]; four-wide-pieces-of-8 at budget 10:
+  requests 3 and 4). The dense four-wide-pieces-of-8 arm now cuts [4,8], [1,8,8,5], [3,7,7,7,7,4].
+  Prefix: hit_tokens=16 on both fixtures.
+- cargo clippy -q -p om-drive --tests -- -D warnings: exit 0. cargo fmt -p om-drive -- --check: exit 0.
+- check_readme.py: README OK. gen_index.py then git status: no change.
+- evidence/review/g-batch-R15.txt at b58f826 is byte-identical to the Part 1 file.
+
+MUTANTS AT b58f826 (Part 1's set plus three aimed at the new checks)
+A   K x1.0000001 when the piece is longer than one token ....... caught, dense and gated-delta
+                                                                  (alone-token-by-token, request 1 page 0)
+A2  K x(1 + 0.05 L) ............................................. caught, all 4 tests
+                                                                  (gated-delta prefix: request 6 page 4)
+B   K x1.0000001 for rows after the first in the plan ........... caught, both arrangement tests
+C   recurrent update x1.001 in pieces (survived in Part 1) ...... caught: "request 1's recurrent
+                                                                  state after 4 tokens differs"
+C2  recurrent update x3 in pieces (survived in Part 1) .......... caught (request 1's tokens)
+C3  recurrent update x1.0000001 for rows after the first ........ caught (state of request 2 after 4)
+E2  logits[0] + 1e-3 when the plan has >1 sequence .............. survives (logits are not compared;
+                                                                  the same as b1-batch-R15 F1, stated)
+H   K x1.0000001 for request 5 only (the prefix donor) .......... caught by the new reused-page check,
+                                                                  both fixtures ("reused page 0")
+I   the restored state of request 6 at 16 tokens, element 0
+    x1.0000001 .................................................. survives; the reference recurrence
+                                                                  halves the state each token, so the
+                                                                  change is below one ulp before the
+                                                                  first compared count (20). Equivalent
+                                                                  on this oracle. With cold cut in 1s it
+                                                                  still survives.
+I2  the restored state x1.01 (every element) .................... caught ("state after 24 tokens")
+G   scheduler hands no cached snapshot on a prefix hit .......... caught (scheduler invariant)
+
+PART 1 FINDINGS
+F1 RESOLVED. The width-1 arms are (1,1,1) and (1,3,3); each alone arm must cut unlike the reference,
+   and at least one wide arm must too (ragged_invariance.rs, `differs || width > 1` and
+   `cut_differs > 0`). The comment names eff_chunk. C and C2 are now caught.
+F2 RESOLVED, with one residue (N1). The cold run is cut in 3s, `hit == 16` is asserted, request 6's
+   own pages and the four reused pages are compared, and A2 and H are caught.
+F3 RESOLVED. Every snapshot_out of every step is read at once from the input log's StepResult and
+   compared at equal token counts; the recurrent arms must compare at least one state per request.
+F4 RESOLVED (stated in the module comment).
+F5 RESOLVED. §3.4.1.2 now has the right scheduler cause, the execute() split and group-of-one, the
+   rows_ conditions, the MoE refusal, MLX's qmv/qmm selection tree, and INFERENCE on (2)/(3). Line
+   refs checked: :1947, :2008, :1556, :2031, :2013, :2019-2022, :839-842, :333-336, :562, :1466-1475.
+F6 RESOLVED: write-first as a separate dispatch (or build_verify's passed-in keys), rope per
+   B1-BATCH-M1, router under per-matrix routing with a stated tie rule, the gated-delta pin, an
+   element-wise/per-row row added to the table with a test in M5, and the cost figures restated
+   (checked against FRONTIER -06, -08, -09).
+F7 RESOLVED. M0 (MoE solo; needs PR-MLX-2, which exists) was added. M3 needs B1-BATCH-M2 and M4 needs
+   B1-BATCH-M3 ("this widens it"). M4 has the pin and an unpinned length is refused. M5 cites
+   B1-BATCH-M1.
+F8 RESOLVED. PR-BATCH-2 has a decode-loss rule, and "either or both widths" is listed for the freezer.
+
+NEW FRONTIER ENTRIES (checked against the arXiv abstract pages, read 2026-12-18)
+- LIT-A-DET-28 SamePath, arXiv:2612.11575. Title, eight authors, submitted 7 Dec 2026, cs.DC
+  (also cs.OS), "will be released" code link, and the three tiers and figures (60-81% within a family,
+  up to 55% across vendors, up to 2.6x Family and 2.0x XV over SGLang's deterministic mode) all match
+  the abstract. "Same Vosti group (Qin, Zhuo)" is right: both are authors of both papers. The page
+  lists "Hai 'Helen' Li"; the entry's "Hai Li" is fine.
+- LIT-A-DET-29 Unimatch, arXiv:2611.37869. Title, nine authors, submitted 27 Nov 2026, cs.DC, the two
+  techniques, 0.98-1.04x step time, "up to 91%" for one agreed order, and Qwen3-30B-A3B over 300 RL
+  steps all match. The abstract also gives "adds up to 47% to the step time" for algorithmic
+  mitigation, which the entry omits (not required). The value_to_us reading of K-LIN-3 as structural
+  elimination along rows is the author's inference, labelled as ours.
+
+NEW FINDINGS (none blocking)
+N1 [note] The prefix test's assert_ne!(cuts(&cold.plans)[&6], cuts(&warm.plans)[&6]) cannot fail:
+   warm request 6 computes only the 9 tokens after the hit, so its cut list always differs from the
+   cold one's. The property the comment and §8.4.18 state (the donor cut the shared 16 tokens unlike
+   the cold run) holds at this commit: the donor is cut [8,8,5] dense and [4,4,4,4,...] gated-delta,
+   while cold is cut in 3s. But nothing asserts it. Fix: compare request 5's cut of tokens 0-16 with
+   request 6's cold cut of the same range.
+N2 [note] The reused-page check compares Option values, `warm.pages[&5].get(&k) ==
+   cold.pages[&6].get(&k)`, so two missing pages would compare equal. Both maps hold pages 0-3 at
+   this commit (request 5 has 5 full pages and cold request 6 has 6), so the check is not vacuous
+   today. An is_some() assertion would keep it so.
+N3 [note] §3.4.1.2's gated-delta row says MLX's gated_delta_update "picks a time chunk by L", citing
+   notes/mlx.md:34. The engine's own comment at rt_mlx_model_executor.cpp:1840-1843 says MLX 0.32.5
+   picks the chunk at the first call in the process and keeps it, and fix_gated_delta_chunk pins 8.
+   If so, the "pin per segment length" in G-BATCH-M4 cannot be set per length through MLX: there is
+   one chunk per process. The open question is whether chunk 8 run on a 1-token piece gives the bits
+   of a 64-token piece, and M4's done-when (1-, 4- and 64-token pieces byte-equal) tests exactly that.
+   The text should reconcile the two sources.
+N4 [note] Mutant E2 (logit-only) and mutant I (sub-ulp restored state) survive. Both are limits of a
+   token-and-state oracle on the CPU stand-in, already stated. Mutant I is equivalent on this
+   recurrence.
+
+VERDICT: CERTIFIABLE at b58f826
+
+======================================================================
+Part 3: re-check of the N1-N3 fixes at d8a7429 (one commit on b58f826)
+Reviewer: the same R15 reviewer. Date: 2026-12-18.
+Scope: only `git diff b58f826 d8a7429 -- crates ONE_MIND.md`, which changes ragged_invariance.rs
+(+17/-2) and three ONE_MIND lines. The worktree is detached at d8a7429 and clean. The mutant ran in
+a fresh git archive of d8a7429 (/tmp/gbatch-scratch, CARGO_TARGET_DIR=/tmp/gbatch-scratch-target).
+======================================================================
+
+COMMANDS
+- cargo test -q -p om-drive --test ragged_invariance -- --test-threads 1: 4 passed.
+- cargo clippy -q -p om-drive --tests -- -D warnings: exit 0. The toolchain here is cargo 1.97.0 with
+  clippy 0.1.97, not 1.100.1, so a lint new in 1.100.1 would not show here.
+- cargo fmt -p om-drive -- --check: exit 0.
+- check_readme.py: README OK. gen_index.py then git status: no change.
+
+N1 RESOLVED. The prefix test now asserts that the donor's (request 5) pieces covering the first 16
+   tokens differ from the cold run's (request 6). `first16` keeps every piece that starts before
+   token 16, so the piece that crosses 16 counts. Tokens 16-24 still run as 8,8 against 3s, which is
+   what the assertion is meant to show.
+   Mutant: donor at shape(2, 3, 3, true). The dense prefix test fails on the new assertion ("the
+   donor cut the shared prefix as the cold run did"), which reproduces the author's check. The
+   gated-delta prefix test still passes under this mutant. That is correct: with the prefix cache on,
+   the donor's pieces are trimmed to page ends ([3,1,3,1,...]), so it does not cut the way the cold
+   run does ([3,3,3,...]).
+N2 RESOLVED. The reused-page check first requires `warm.pages[&5].contains_key(&k)`, so two missing
+   pages can no longer compare equal. The cold page has to be present for the equality to hold.
+N3 RESOLVED. The gated-delta row and G-BATCH-M4 now agree with rt_mlx_model_executor.cpp:1840-1843:
+   MLX 0.32.5 chooses the chunk once per process, the engine fixes it at 8, and the chunk cannot be
+   pinned per length through MLX. The pin is process-wide and checked at every segment length, and
+   M4's 1-, 4- and 64-token byte test decides whether piece length matters. The planted fault is now
+   a process started with chunk 1. The §11 row was reworded to match.
+
+No new findings.
+
+VERDICT: CERTIFIABLE at d8a7429
+
+----------------------------------------------------------------------
+ORCHESTRATOR (author thread), 2026-12-18
+----------------------------------------------------------------------
+Independent R15 verdicts: Part 1 REJECTED cd786a6; Part 2 CERTIFIABLE b58f826; Part 3 CERTIFIABLE
+d8a7429 (notes N1-N3 fixed). Author re-ran at d8a7429: ragged_invariance 4/4, om-drive suite 0
+failures, clippy +1.100.1 -D warnings clean, fmt clean, gen_index unchanged, README OK. CI
+"fmt / clippy / test / freeze" success at d8a7429; PR mergeable_state clean. Scope: a test, docs
+and two FRONTIER entries; no runtime code changed. Commits after d8a7429 touch only this file.
+CERTIFIED: PR 113 at d8a7429fb4e2e8355350511cace17159d9ebf66ffe7842a1cd1da801b5008f2c
