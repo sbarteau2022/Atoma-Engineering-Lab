@@ -32,12 +32,34 @@
 //! # Streams
 //!
 //! The driver thread never waits for a client. Each request has a queue of
-//! its tokens, at most `max_new_tokens`, and its outcome, behind a mutex and
-//! a condition variable; the client blocks on the condition variable, the
-//! driver thread pushes. If the driver thread ends for any reason, every
-//! stream it holds that has not ended is ended with
-//! [`Outcome::DriverStopped`] by the stream's sink being dropped, so no
-//! client waits forever.
+//! its tokens, at most `max_new_tokens`, and its outcome, behind a mutex.
+//! A client takes them one of two ways, and may mix them:
+//!
+//! - **Blocking:** [`TokenStream::next_token`] and [`TokenStream::outcome`]
+//!   wait on the stream's condition variable. One thread per waiting client.
+//! - **Async (packet PUMP-1):** [`TokenStream::recv`] and
+//!   [`TokenStream::ended`] are futures. The stream keeps the waker of the
+//!   last poll that found nothing; the driver thread wakes it when it pushes
+//!   a token or ends the request. A waiting client holds no thread, so an
+//!   async edge carries any number of live requests on its own workers. No
+//!   runtime is named: the futures are `std::future`, polled by whatever
+//!   executor the caller has.
+//!
+//! The driver thread pushes every token a step produced before it wakes
+//! anyone, and wakes each stream once per step, not once per token.
+//!
+//! If the driver thread ends for any reason, every stream it holds that has
+//! not ended is ended with [`Outcome::DriverStopped`] by the stream's sink
+//! being dropped, so no client waits forever, blocking or async.
+//!
+//! # Acks
+//!
+//! A submit, cancel or tick is answered on a one-shot reply slot that the
+//! caller may wait on blocking ([`ServiceHandle::submit`],
+//! [`ServiceHandle::cancel`]) or as a future
+//! ([`ServiceHandle::submit_async`], [`ServiceHandle::cancel_async`]). A slot
+//! the driver thread drops unanswered (it ended) answers
+//! [`SubmitError::Closed`], as a dropped channel did.
 
 use crate::config::{DriveConfig, EngineSpec};
 use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
@@ -50,10 +72,12 @@ use om_ir::OmError;
 use om_sched::types::{Request, RequestSampling};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
 
 /// What a client asks for; the handle assigns the request id (the ticket).
@@ -95,7 +119,130 @@ impl fmt::Display for SubmitError {
 
 impl std::error::Error for SubmitError {}
 
-type Ack = SyncSender<Result<(), DriveError>>;
+/// The state of one reply: its value, or that its sender is gone.
+struct ReplyState {
+    value: Option<Result<(), DriveError>>,
+    /// The driver side dropped the slot without answering.
+    dropped: bool,
+    waker: Option<Waker>,
+}
+
+struct ReplySlot {
+    mu: Mutex<ReplyState>,
+    cv: Condvar,
+}
+
+impl ReplySlot {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ReplyState> {
+        match self.mu.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Sets the answer once (the first writer wins) and wakes the waiter.
+    fn settle(&self, value: Option<Result<(), DriveError>>) {
+        let mut g = self.lock();
+        if g.value.is_some() || g.dropped {
+            return;
+        }
+        match value {
+            Some(v) => g.value = Some(v),
+            None => g.dropped = true,
+        }
+        let waker = g.waker.take();
+        drop(g);
+        self.cv.notify_all();
+        if let Some(w) = waker {
+            w.wake();
+        }
+    }
+}
+
+/// The driver thread's end of a reply. Dropping it unanswered answers
+/// "the service has stopped" ([`SubmitError::Closed`]).
+struct Ack(Arc<ReplySlot>);
+
+impl Ack {
+    fn send(self, r: Result<(), DriveError>) {
+        self.0.settle(Some(r));
+    }
+}
+
+impl Drop for Ack {
+    fn drop(&mut self) {
+        // No-op after `send`: the slot already has its value.
+        self.0.settle(None);
+    }
+}
+
+/// The caller's end of a reply.
+struct AckWait(Arc<ReplySlot>);
+
+fn reply() -> (Ack, AckWait) {
+    let slot = Arc::new(ReplySlot {
+        mu: Mutex::new(ReplyState {
+            value: None,
+            dropped: false,
+            waker: None,
+        }),
+        cv: Condvar::new(),
+    });
+    (Ack(Arc::clone(&slot)), AckWait(slot))
+}
+
+/// What a reply came to: the driver's answer, or `Closed` if it ended first.
+fn reply_result(value: Option<Result<(), DriveError>>) -> Result<(), SubmitError> {
+    match value {
+        Some(Ok(())) => Ok(()),
+        Some(Err(e)) => Err(SubmitError::Rejected(e)),
+        None => Err(SubmitError::Closed),
+    }
+}
+
+impl AckWait {
+    /// Blocks for the answer.
+    fn wait(self) -> Result<(), SubmitError> {
+        let mut g = self.0.lock();
+        loop {
+            if let Some(v) = g.value.take() {
+                return reply_result(Some(v));
+            }
+            if g.dropped {
+                return reply_result(None);
+            }
+            g = match self.0.cv.wait(g) {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+        }
+    }
+
+    fn poll(&self, cx: &mut Context<'_>) -> Poll<Result<(), SubmitError>> {
+        let mut g = self.0.lock();
+        if let Some(v) = g.value.take() {
+            return Poll::Ready(reply_result(Some(v)));
+        }
+        if g.dropped {
+            return Poll::Ready(reply_result(None));
+        }
+        store_waker(&mut g.waker, cx);
+        Poll::Pending
+    }
+
+    /// Waits for the answer without holding a thread.
+    async fn answered(self) -> Result<(), SubmitError> {
+        poll_fn(|cx| self.poll(cx)).await
+    }
+}
+
+/// Keeps the waker of the latest poll, cloning only when it changed.
+fn store_waker(slot: &mut Option<Waker>, cx: &mut Context<'_>) {
+    match slot {
+        Some(w) if w.will_wake(cx.waker()) => {}
+        _ => *slot = Some(cx.waker().clone()),
+    }
+}
 
 enum Msg {
     Submit {
@@ -123,6 +270,8 @@ enum Msg {
 struct Inner {
     tokens: VecDeque<u32>,
     end: Option<Outcome>,
+    /// The waker of the last async poll that found nothing to take.
+    waker: Option<Waker>,
 }
 
 struct Shared {
@@ -148,9 +297,16 @@ struct Sink {
 }
 
 impl Sink {
-    fn push(&self, token: u32) {
-        self.shared.lock().tokens.push_back(token);
-        self.shared.cv.notify_all();
+    /// Queues a step's tokens for this request, then wakes its client once.
+    fn push_all(&self, tokens: &[u32]) {
+        if tokens.is_empty() {
+            return;
+        }
+        let mut g = self.shared.lock();
+        g.tokens.extend(tokens.iter().copied());
+        let waker = g.waker.take();
+        drop(g);
+        self.wake(waker);
     }
 
     fn end(&self, outcome: Outcome) {
@@ -158,8 +314,17 @@ impl Sink {
         if g.end.is_none() {
             g.end = Some(outcome);
         }
+        let waker = g.waker.take();
         drop(g);
+        self.wake(waker);
+    }
+
+    /// Wakes a blocking waiter and an async one, outside the lock.
+    fn wake(&self, waker: Option<Waker>) {
         self.shared.cv.notify_all();
+        if let Some(w) = waker {
+            w.wake();
+        }
     }
 }
 
@@ -216,6 +381,49 @@ impl TokenStream {
                 Err(p) => p.into_inner(),
             };
         }
+    }
+
+    /// Whether the request has ended. Tokens may still be waiting to be
+    /// taken. Never waits.
+    pub fn has_ended(&self) -> bool {
+        self.shared.lock().end.is_some()
+    }
+
+    /// Polls for the next token: `Ready(Some)` a token, `Ready(None)` once
+    /// the request has ended and every token has been taken, `Pending` with
+    /// the waker kept until the driver thread pushes or ends.
+    pub fn poll_token(&mut self, cx: &mut Context<'_>) -> Poll<Option<u32>> {
+        let mut g = self.shared.lock();
+        if let Some(t) = g.tokens.pop_front() {
+            return Poll::Ready(Some(t));
+        }
+        if g.end.is_some() {
+            return Poll::Ready(None);
+        }
+        store_waker(&mut g.waker, cx);
+        Poll::Pending
+    }
+
+    /// Polls for the outcome. Tokens not yet taken stay in the stream.
+    pub fn poll_outcome(&self, cx: &mut Context<'_>) -> Poll<Outcome> {
+        let mut g = self.shared.lock();
+        if let Some(o) = &g.end {
+            return Poll::Ready(o.clone());
+        }
+        store_waker(&mut g.waker, cx);
+        Poll::Pending
+    }
+
+    /// The next token, as a future that holds no thread while it waits;
+    /// `None` once the request has ended and every token has been taken.
+    /// Cancel-safe: a dropped future takes nothing.
+    pub async fn recv(&mut self) -> Option<u32> {
+        poll_fn(|cx| self.poll_token(cx)).await
+    }
+
+    /// The outcome, as a future that holds no thread while it waits.
+    pub async fn ended(&self) -> Outcome {
+        poll_fn(|cx| self.poll_outcome(cx)).await
     }
 
     /// Takes every token and the outcome, waiting for both.
@@ -275,20 +483,28 @@ impl ServiceHandle {
         (req, spec.spans)
     }
 
-    fn after_ack(
-        &self,
-        id: u64,
-        shared: Arc<Shared>,
-        ack: Receiver<Result<(), DriveError>>,
-    ) -> Result<TokenStream, SubmitError> {
-        match ack.recv() {
-            Ok(Ok(())) => Ok(TokenStream {
-                ticket: id,
-                shared,
-                tx: self.tx.clone(),
-            }),
-            Ok(Err(e)) => Err(SubmitError::Rejected(e)),
-            Err(_) => Err(SubmitError::Closed),
+    fn stream(&self, id: u64, shared: Arc<Shared>) -> TokenStream {
+        TokenStream {
+            ticket: id,
+            shared,
+            tx: self.tx.clone(),
+        }
+    }
+
+    /// Puts a submit on the ingress without waiting for room.
+    fn send_submit(&self, spec: SubmitSpec) -> Result<(u64, Arc<Shared>, AckWait), SubmitError> {
+        let (req, spans, shared, sink) = self.parts(spec);
+        let id = req.id;
+        let (ack, wait) = reply();
+        match self.tx.try_send(Msg::Submit {
+            req,
+            spans,
+            sink,
+            ack,
+        }) {
+            Ok(()) => Ok((id, shared, wait)),
+            Err(TrySendError::Full(_)) => Err(SubmitError::IngressFull),
+            Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
         }
     }
 
@@ -298,6 +514,7 @@ impl ServiceHandle {
             mu: Mutex::new(Inner {
                 tokens: VecDeque::new(),
                 end: None,
+                waker: None,
             }),
             cv: Condvar::new(),
         });
@@ -311,19 +528,22 @@ impl ServiceHandle {
     /// driver thread has applied the submit to the scheduler: a stream if it
     /// accepted, the refusal if not.
     pub fn submit(&self, spec: SubmitSpec) -> Result<TokenStream, SubmitError> {
-        let (req, spans, shared, sink) = self.parts(spec);
-        let id = req.id;
-        let (ack_tx, ack_rx) = sync_channel(1);
-        match self.tx.try_send(Msg::Submit {
-            req,
-            spans,
-            sink,
-            ack: ack_tx,
-        }) {
-            Ok(()) => self.after_ack(id, shared, ack_rx),
-            Err(TrySendError::Full(_)) => Err(SubmitError::IngressFull),
-            Err(TrySendError::Disconnected(_)) => Err(SubmitError::Closed),
-        }
+        let (id, shared, wait) = self.send_submit(spec)?;
+        wait.wait()?;
+        Ok(self.stream(id, shared))
+    }
+
+    /// [`ServiceHandle::submit`] as a future: the same ingress, the same
+    /// answers, and no thread held while the driver thread answers. A full
+    /// ingress is refused at once, as there.
+    ///
+    /// Dropping the future after the submit went out does not withdraw it:
+    /// the driver still applies it, and with no stream to follow it the
+    /// request runs to its end unread. Await it to its answer.
+    pub async fn submit_async(&self, spec: SubmitSpec) -> Result<TokenStream, SubmitError> {
+        let (id, shared, wait) = self.send_submit(spec)?;
+        wait.answered().await?;
+        Ok(self.stream(id, shared))
     }
 
     /// Cancels a request by ticket, on the ordered ingress, and waits for the
@@ -332,32 +552,41 @@ impl ServiceHandle {
     /// already being finished is the scheduler's typed refusal, as
     /// `SubmitError::Rejected(DriveError::Refused(..))`.
     pub fn cancel(&self, ticket: u64) -> Result<(), SubmitError> {
-        let (ack_tx, ack_rx) = sync_channel(1);
+        let (ack, wait) = reply();
         self.tx
             .send(Msg::Cancel {
                 request: ticket,
-                ack: Some(ack_tx),
+                ack: Some(ack),
             })
             .map_err(|_| SubmitError::Closed)?;
-        match ack_rx.recv() {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(SubmitError::Rejected(e)),
-            Err(_) => Err(SubmitError::Closed),
+        wait.wait()
+    }
+
+    /// [`ServiceHandle::cancel`] as a future. Unlike `cancel`, it does not
+    /// wait for room in a full ingress: it answers
+    /// [`SubmitError::IngressFull`] with nothing sent, and the caller
+    /// decides (retry, or fall back to the blocking `cancel`).
+    pub async fn cancel_async(&self, ticket: u64) -> Result<(), SubmitError> {
+        let (ack, wait) = reply();
+        match self.tx.try_send(Msg::Cancel {
+            request: ticket,
+            ack: Some(ack),
+        }) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(SubmitError::IngressFull),
+            Err(TrySendError::Disconnected(_)) => return Err(SubmitError::Closed),
         }
+        wait.answered().await
     }
 
     /// Advances the scheduler's logical clock, on the ordered ingress, and
     /// waits for it to be applied.
     pub fn tick(&self, now: u64) -> Result<(), SubmitError> {
-        let (ack_tx, ack_rx) = sync_channel(1);
+        let (ack, wait) = reply();
         self.tx
-            .send(Msg::Tick { now, ack: ack_tx })
+            .send(Msg::Tick { now, ack })
             .map_err(|_| SubmitError::Closed)?;
-        match ack_rx.recv() {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(SubmitError::Rejected(e)),
-            Err(_) => Err(SubmitError::Closed),
-        }
+        wait.wait()
     }
 }
 
@@ -408,9 +637,16 @@ pub struct Service {
 const BATCH: usize = 64;
 
 fn deliver(driver: &mut Driver, sinks: &mut BTreeMap<u64, Sink>) {
+    // Group a step's tokens by request, keeping each request's order, so a
+    // stream is locked and woken once per step however many tokens it got
+    // (a draft lane can give several).
+    let mut by_request: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
     for (request, token) in driver.take_produced() {
-        if let Some(s) = sinks.get(&request) {
-            s.push(token);
+        by_request.entry(request).or_default().push(token);
+    }
+    for (request, tokens) in &by_request {
+        if let Some(s) = sinks.get(request) {
+            s.push_all(tokens);
         }
     }
     for e in driver.take_ended() {
@@ -421,8 +657,9 @@ fn deliver(driver: &mut Driver, sinks: &mut BTreeMap<u64, Sink>) {
 }
 
 fn answer(ack: Ack, r: Result<(), DriveError>) {
-    // A client that has given up on its ack is not an error of the driver.
-    let _ = ack.send(r);
+    // A client that has given up on its ack is not an error of the driver:
+    // the slot holds the answer and nobody reads it.
+    ack.send(r);
 }
 
 fn run(mut driver: Driver, rx: Receiver<Msg>) -> Result<ShutdownEnd, OmError> {
@@ -678,6 +915,7 @@ impl Drop for Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::Future;
     use std::sync::mpsc::TryRecvError;
 
     fn spec() -> SubmitSpec {
@@ -777,5 +1015,213 @@ mod tests {
             thread_end(std::thread::spawn(|| -> Result<u8, OmError> { Ok(3) }).join()).unwrap(),
             3
         );
+    }
+
+    /// A waker that counts its wakes; no runtime.
+    struct Count(AtomicU64);
+
+    impl std::task::Wake for Count {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn counting() -> (Arc<Count>, Waker) {
+        let c = Arc::new(Count(AtomicU64::new(0)));
+        (Arc::clone(&c), Waker::from(Arc::clone(&c)))
+    }
+
+    fn stream_and_sink(h: &ServiceHandle) -> (TokenStream, Sink) {
+        let (req, _, shared, sink) = h.parts(spec());
+        (h.stream(req.id, shared), sink)
+    }
+
+    fn done() -> Outcome {
+        Outcome::DriverStopped {
+            why: "test end".to_string(),
+        }
+    }
+
+    // Packet PUMP-1: an async client waits without a thread and is woken by
+    // the driver's push, once per step however many tokens the step gave.
+    #[test]
+    fn an_async_stream_is_woken_once_per_step_and_then_by_its_end() {
+        let (h, _rx) = handle(4);
+        let (mut stream, sink) = stream_and_sink(&h);
+        let (count, waker) = counting();
+        let mut cx = Context::from_waker(&waker);
+        assert_eq!(stream.poll_token(&mut cx), Poll::Pending);
+        assert!(!stream.has_ended());
+        sink.push_all(&[7, 8, 9]);
+        assert_eq!(
+            count.0.load(Ordering::SeqCst),
+            1,
+            "one wake for three tokens"
+        );
+        for t in [7, 8, 9] {
+            assert_eq!(stream.poll_token(&mut cx), Poll::Ready(Some(t)), "in order");
+        }
+        assert_eq!(stream.poll_token(&mut cx), Poll::Pending);
+        // An empty step wakes nobody.
+        sink.push_all(&[]);
+        assert_eq!(count.0.load(Ordering::SeqCst), 1);
+        assert_eq!(stream.poll_outcome(&mut cx), Poll::Pending);
+        sink.end(done());
+        assert_eq!(count.0.load(Ordering::SeqCst), 2, "the end wakes");
+        assert!(stream.has_ended());
+        assert_eq!(stream.poll_token(&mut cx), Poll::Ready(None));
+        assert_eq!(stream.poll_outcome(&mut cx), Poll::Ready(done()));
+        // The end is set once: a second end (the sink's drop) changes nothing.
+        drop(sink);
+        assert_eq!(stream.poll_outcome(&mut cx), Poll::Ready(done()));
+        // An ended stream sends no cancel when dropped.
+        drop(stream);
+        assert!(matches!(_rx.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    // A driver thread that ends drops the sink: the async client is woken and
+    // told DriverStopped, never left pending.
+    #[test]
+    fn a_dropped_sink_wakes_the_async_client_with_driver_stopped() {
+        let (h, _rx) = handle(4);
+        let (mut stream, sink) = stream_and_sink(&h);
+        let (count, waker) = counting();
+        let mut cx = Context::from_waker(&waker);
+        sink.push_all(&[5]);
+        assert_eq!(stream.poll_token(&mut cx), Poll::Ready(Some(5)));
+        assert_eq!(stream.poll_token(&mut cx), Poll::Pending);
+        drop(sink);
+        assert_eq!(count.0.load(Ordering::SeqCst), 1);
+        assert_eq!(stream.poll_token(&mut cx), Poll::Ready(None));
+        let Poll::Ready(Outcome::DriverStopped { why }) = stream.poll_outcome(&mut cx) else {
+            panic!("the end is DriverStopped");
+        };
+        assert!(why.contains("driver thread ended"), "{why}");
+    }
+
+    // The latest poll's waker is the one woken (a task that moved between
+    // workers polls with a new waker).
+    #[test]
+    fn the_latest_waker_is_the_one_woken() {
+        let (h, _rx) = handle(4);
+        let (mut stream, sink) = stream_and_sink(&h);
+        let (first, w1) = counting();
+        let (second, w2) = counting();
+        assert_eq!(
+            stream.poll_token(&mut Context::from_waker(&w1)),
+            Poll::Pending
+        );
+        assert_eq!(
+            stream.poll_token(&mut Context::from_waker(&w2)),
+            Poll::Pending
+        );
+        sink.push_all(&[1]);
+        assert_eq!(first.0.load(Ordering::SeqCst), 0);
+        assert_eq!(second.0.load(Ordering::SeqCst), 1);
+    }
+
+    // A reply slot answers once, wakes its waiter, and a slot dropped
+    // unanswered is Closed, blocking or async, as a dropped channel was.
+    #[test]
+    fn a_reply_answers_once_and_an_unanswered_one_is_closed() {
+        let (count, waker) = counting();
+        let mut cx = Context::from_waker(&waker);
+
+        let (ack, wait) = reply();
+        assert_eq!(wait.poll(&mut cx), Poll::Pending);
+        ack.send(Ok(()));
+        assert_eq!(count.0.load(Ordering::SeqCst), 1);
+        assert_eq!(wait.poll(&mut cx), Poll::Ready(Ok(())));
+
+        let (ack, wait) = reply();
+        assert_eq!(wait.poll(&mut cx), Poll::Pending);
+        drop(ack);
+        assert_eq!(count.0.load(Ordering::SeqCst), 2);
+        assert_eq!(wait.poll(&mut cx), Poll::Ready(Err(SubmitError::Closed)));
+
+        let (ack, wait) = reply();
+        let e = DriveError::Stopped {
+            why: "x".to_string(),
+        };
+        ack.send(Err(e.clone()));
+        assert_eq!(wait.wait(), Err(SubmitError::Rejected(e)));
+
+        let (ack, wait) = reply();
+        drop(ack);
+        assert_eq!(wait.wait(), Err(SubmitError::Closed));
+    }
+
+    // The async submit and cancel take the same ingress and answer the same
+    // way; neither waits for room.
+    #[test]
+    fn async_submit_and_cancel_refuse_a_full_ingress_and_send_nothing() {
+        let (h, rx) = handle(1);
+        assert!(h
+            .tx
+            .try_send(Msg::Cancel {
+                request: 99,
+                ack: None
+            })
+            .is_ok());
+        let (_c, waker) = counting();
+        let mut cx = Context::from_waker(&waker);
+        let mut sub = std::pin::pin!(h.submit_async(spec()));
+        assert!(matches!(
+            sub.as_mut().poll(&mut cx),
+            Poll::Ready(Err(SubmitError::IngressFull))
+        ));
+        let mut can = std::pin::pin!(h.cancel_async(3));
+        assert_eq!(
+            can.as_mut().poll(&mut cx),
+            Poll::Ready(Err(SubmitError::IngressFull))
+        );
+        assert!(matches!(rx.try_recv(), Ok(Msg::Cancel { request: 99, .. })));
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+
+        // With room, the submit goes in and waits; the driver's answer wakes
+        // it and gives the stream.
+        let (count, waker) = counting();
+        let mut cx = Context::from_waker(&waker);
+        let mut sub = std::pin::pin!(h.submit_async(spec()));
+        assert!(sub.as_mut().poll(&mut cx).is_pending());
+        // The sink is held, as the driver thread holds it: dropping it would
+        // end the stream.
+        let Ok(Msg::Submit { ack, req, sink, .. }) = rx.try_recv() else {
+            panic!("the submit did not arrive")
+        };
+        answer(ack, Ok(()));
+        assert_eq!(count.0.load(Ordering::SeqCst), 1);
+        let Poll::Ready(Ok(stream)) = sub.as_mut().poll(&mut cx) else {
+            panic!("the stream is given")
+        };
+        assert_eq!(stream.ticket(), req.id);
+
+        // A cancel's refusal is the scheduler's answer, passed through.
+        let mut can = std::pin::pin!(h.cancel_async(req.id));
+        assert!(can.as_mut().poll(&mut cx).is_pending());
+        let Ok(Msg::Cancel {
+            ack: Some(ack),
+            request,
+        }) = rx.try_recv()
+        else {
+            panic!("the cancel did not arrive")
+        };
+        assert_eq!(request, req.id);
+        drop(ack);
+        assert_eq!(
+            can.as_mut().poll(&mut cx),
+            Poll::Ready(Err(SubmitError::Closed))
+        );
+        // The stream is live: dropping it sends its own cancel.
+        drop(stream);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Cancel { ack: None, .. })));
+        drop(sink);
+        // A driver that is gone is Closed.
+        drop(rx);
+        let mut sub = std::pin::pin!(h.submit_async(spec()));
+        assert!(matches!(
+            sub.as_mut().poll(&mut cx),
+            Poll::Ready(Err(SubmitError::Closed))
+        ));
     }
 }
