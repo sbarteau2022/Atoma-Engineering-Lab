@@ -408,8 +408,8 @@ run_fault M60 crates/om-drive/src/writer.rs om-drive \
     "Drop the bind_kernels call: steps name no kernels" "--test kernels"
 
 run_fault M61 crates/om-drive/src/record.rs om-drive \
-    "Reported::Value(Band::of(phase, rows, after)?.id())" \
-    "Reported::Value(Band::of(Phase::Decode, rows, after)?.id())" \
+    "Reported::Value(Band::of(pass_phase, pass_rows, after)?.id())" \
+    "Reported::Value(Band::of(Phase::Decode, pass_rows, after)?.id())" \
     "Record a sequence's own pass in the wrong phase's band" "--test kernels"
 
 run_fault M62 crates/om-drive/src/record.rs om-drive \
