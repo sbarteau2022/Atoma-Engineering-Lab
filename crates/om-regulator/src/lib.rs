@@ -87,7 +87,7 @@ pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, 
 pub use regulator::{replay, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
-    LosslessReceipt, Reason, SelectionLedger, SelectionReceipt, SelectionReceiptBody,
-    SelectionTable, Site, Tuning, CONFIRMING_RUNS, RECOVERY_RESPONSE_BOUND, SELECTION_MAGIC,
-    SELECTION_VERSION, SLOWDOWN_RESPONSE_BOUND,
+    InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,
+    SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, MAX_COST, SELECTION_MAGIC,
+    SELECTION_VERSION,
 };

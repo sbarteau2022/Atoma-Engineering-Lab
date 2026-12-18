@@ -1535,13 +1535,14 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
 /// (`evidence/review/kernel-policy-R15.txt`).
 mod in_motion {
     use super::*;
-    use om_intel::{CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineVersion};
+    use om_intel::{
+        in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
+        EngineVersion, WeightsDigest, REGISTRY_MISMATCH,
+    };
     use om_ir::regulator::{
         Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
     };
-    use om_regulator::selection::{
-        Candidate as Choice, Controller, ExplorationShare, LosslessReceipt, Reason, Site, Tuning,
-    };
+    use om_regulator::selection::{ExplorationShare, InitialRule, LosslessReceipt, Reason, Tuning};
 
     fn policy() -> Policy {
         let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
@@ -1667,9 +1668,26 @@ mod in_motion {
             vec![KernelVariant::MlxQmv, KernelVariant::RtQmvRows]
         );
 
+        // With no store there is no seed, and the header says how the first
+        // choice was made: by the lower id, named.
+        let bare = in_motion(&got, None).unwrap();
+        assert_eq!(bare.seeds_from, None);
+        assert!(bare.candidates.iter().all(|c| c.seed_cost.is_none()));
+        let tuning = Tuning::new(ExplorationShare::new(20).unwrap(), 50, 8, 64, 8).unwrap();
+        let unseeded = bare.controller(&policy(), tuning, 1).unwrap();
+        assert_eq!(unseeded.chosen(), KernelVariant::MlxQmv.id());
+        assert_eq!(
+            unseeded.ledger().header().initial_rule,
+            InitialRule::NoSeedByLowerId
+        );
+
         // One of the two has a record in the store (a planted cost).
-        let mut store =
-            CalibrationStore::new(DeviceFingerprint([1; 32]), EngineVersion(1), &registry);
+        let mut store = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &registry,
+        );
         store
             .insert(
                 &registry,
@@ -1683,24 +1701,56 @@ mod in_motion {
                 },
             )
             .unwrap();
-        let candidates: Vec<Choice> = got
-            .entries
+        let joined = in_motion(&got, Some(&store)).unwrap();
+        // The site and the candidates are the registry's own ids, in id
+        // order, each with the marker its entry gives it and the store's
+        // cost for it at this site.
+        assert_eq!(joined.site.operation, Operation::Linear.id());
+        assert_eq!(joined.site.band, band.id());
+        let seen: Vec<_> = joined
+            .candidates
             .iter()
-            .map(|e| Choice {
-                variant: e.variant.id(),
-                receipt: match e.family {
-                    Family::Own => LosslessReceipt::Bitwise,
-                    Family::EqualTo { .. } => LosslessReceipt::RowInvariant,
-                },
-                seed_cost: store.seed(got.operation, got.band, e.variant),
-            })
+            .map(|c| (c.variant, c.receipt, c.seed_cost))
             .collect();
-        let site = Site {
-            operation: got.operation.id(),
-            band: got.band.id(),
-        };
-        let tuning = Tuning::new(ExplorationShare::new(20).unwrap(), 50, 8, 64).unwrap();
-        let mut controller = Controller::new(&policy(), site, candidates, tuning, 1).unwrap();
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    KernelVariant::MlxQmv.id(),
+                    LosslessReceipt::FamilyDefinition,
+                    None
+                ),
+                (
+                    KernelVariant::RtQmvRows.id(),
+                    LosslessReceipt::FamilyEqualRows,
+                    Some(700)
+                ),
+            ]
+        );
+        for e in &got.entries {
+            let c = joined
+                .candidates
+                .iter()
+                .find(|c| c.variant == e.variant.id())
+                .unwrap();
+            assert_eq!(c.receipt, lossless_receipt(e.family));
+        }
+        // Whatever order the alternatives come in.
+        let mut reversed = got.clone();
+        reversed.entries.reverse();
+        assert_eq!(in_motion(&reversed, Some(&store)).unwrap(), joined);
+        // The seeds are tied to the store they came from.
+        assert_eq!(joined.seeds_from, Some(store.key().digest()));
+
+        let mut controller = joined.controller(&policy(), tuning, 1).unwrap();
+        assert_eq!(
+            controller.ledger().header().seeds_from,
+            Some(store.key().digest())
+        );
+        assert_eq!(
+            controller.ledger().header().initial_rule,
+            InitialRule::LowestSeed
+        );
         // The seeded variant is chosen; the one with no record is run first.
         assert_eq!(controller.chosen(), KernelVariant::RtQmvRows.id());
         let first = controller.decide(0).unwrap();
@@ -1720,6 +1770,70 @@ mod in_motion {
             KernelVariant::from_id(body.ran),
             Some(KernelVariant::MlxQmv)
         );
+
+        // A store with a record for neither candidate at this site seeds
+        // nothing, so nothing is said to come from it.
+        let empty = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &registry,
+        );
+        assert_eq!(in_motion(&got, Some(&empty)).unwrap().seeds_from, None);
+    }
+
+    #[test]
+    fn the_join_refuses_what_it_states() {
+        let entries = with_rows_alone();
+        let registry = Registry::new(&entries).unwrap();
+        let (substrate, metal) = (m1_mlx(), m1_metal());
+        let machine = Machine {
+            substrate: &substrate,
+            accelerator: Some(&metal),
+        };
+        let band = Band::of(Phase::Decode, 4, 1024).unwrap();
+        let ask = linear_ask(&dense_hybrid(), band);
+        let got = choices(&registry, &machine, &ask).unwrap();
+        let refused = |c: &om_intel::kernels::Choices<'_>, s: Option<&CalibrationStore>| {
+            in_motion(c, s).unwrap_err().to_string()
+        };
+
+        // A store filed under the shipped registry, not the one read.
+        let other = CalibrationStore::new(
+            DeviceFingerprint([1; 32]),
+            EngineVersion(1),
+            WeightsDigest([2; 32]),
+            &shipped(),
+        );
+        let e = refused(&got, Some(&other));
+        assert!(e.contains(REGISTRY_MISMATCH), "{e}");
+        assert!(e.contains("operation=linear"), "{e}");
+
+        // No alternative.
+        let mut none = got.clone();
+        none.entries.clear();
+        assert!(refused(&none, None).contains("no alternative"));
+
+        // An alternative of another family than the one stated.
+        let rope = shipped()
+            .entries()
+            .iter()
+            .find(|e| e.variant == KernelVariant::MlxRope)
+            .unwrap();
+        let mut mixed = got.clone();
+        mixed.entries.push(rope);
+        let e = refused(&mixed, None);
+        assert!(e.contains("an alternative of another family"), "{e}");
+        assert!(e.contains("variant=mlx-rope"), "{e}");
+
+        // An alternative not shown row invariant, in a band that needs it.
+        assert!(band.needs_row_invariance());
+        let mut not_shown = *got.entries[1];
+        not_shown.row_invariance = RowInvariance::NotShown;
+        let mut weak = got.clone();
+        weak.entries[1] = &not_shown;
+        let e = refused(&weak, None);
+        assert!(e.contains("not shown row invariant"), "{e}");
     }
 
     #[test]
@@ -1781,6 +1895,26 @@ mod in_motion {
             .position(|e| e.variant == KernelVariant::MlxQmm)
             .unwrap();
         entries[at].costs = planted(900);
+        // An exact tie between the two families is as unranked as no cost
+        // at all: it stays the refusal, in either order of the entries, and
+        // no id breaks it.
+        entries[last].costs = planted(900);
+        entries[at].costs = planted(900);
+        for reversed in [false, true] {
+            let mut tied = entries.clone();
+            if reversed {
+                tied.reverse();
+            }
+            let registry = Registry::new(&tied).unwrap();
+            let refusal = choices(&registry, &machine, &ask).unwrap_err();
+            assert_eq!(refusal.hole(), HoleId::Calib01);
+            assert!(refusal.unranked.is_empty(), "{refusal}");
+            assert_eq!(
+                refusal.tied,
+                vec![KernelVariant::MlxQmm, KernelVariant::MlxQmatmulDispatch]
+            );
+        }
+        entries[last].costs = planted(800);
         let registry = Registry::new(&entries).unwrap();
         let got = choices(&registry, &machine, &ask).unwrap();
         assert_eq!(got.family, KernelVariant::MlxQmatmulDispatch);

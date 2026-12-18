@@ -4,7 +4,9 @@
 //! record as a candidate's seed cost.
 //!
 //! Provenance: written in this repository (2026-12-15), rewritten 2026-12-18
-//! after `evidence/review/kernel-policy-R15.txt`. No source file is carried.
+//! after `evidence/review/kernel-policy-R15.txt`, and keyed by the model and
+//! joined to the controller in library code the same day after
+//! `evidence/review/sv8-join-R15.txt`. No source file is carried.
 //!
 //! Vocabulary: a record is keyed by the kernel registry's own operation, band
 //! and variant (`om_ir::kernel`) and holds nanoseconds per row of the pass,
@@ -13,40 +15,63 @@
 //! measurement is measured by the controller before it is ranked.
 //!
 //! A store is filed under the device it was measured on, the engine version
-//! that measured it and the registry it describes. A store read under another
-//! device, engine version or registry is refused by name, so a changed engine
-//! or a changed kernel never serves a stale number.
+//! that measured it, the model whose shapes it was measured on (the cost of a
+//! row of `Linear` or `Head` depends on the matrices) and the registry it
+//! describes. A store read under another device, engine version, model or
+//! registry is refused by name. What that covers: a registry entry changed
+//! in any field selection reads voids the store through the registry's
+//! digest. What it does not: a kernel whose code changed under an unchanged
+//! entry is caught only by the engine version, a number the caller states.
+//! Nothing in this repository assigns it yet; the build that wires the store
+//! (packet SV-8-M1) owes the rule for it.
+//!
+//! [`in_motion`] is the join: the registry's lossless alternatives for one
+//! ask (`kernels::choices`) and this store's records become the candidates
+//! and seed costs of one `om_regulator::selection::Controller`.
 //!
 //! The encoding is canonical: one set of records has one byte string, and
 //! `decode_for` refuses any other byte string (unknown id, a record out of
 //! order or filed twice, a trailing byte). Durable replacement of the file
 //! (checksum, atomic swap) is packet SV-9's.
 
-use crate::kernels::Registry;
+use crate::kernels::{Choices, Registry};
 use om_ir::core::{BandId, OperationId, VariantId};
-use om_ir::kernel::{Band, KernelVariant, Operation};
+use om_ir::harness::Digest32;
+use om_ir::kernel::{Band, Family, KernelVariant, Operation};
+use om_ir::regulator::Policy;
 use om_ir::OmError;
+use om_regulator::selection::{Candidate, Controller, LosslessReceipt, Site, Tuning, MAX_COST};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
 
 /// First bytes of a calibration store file.
 pub const STORE_MAGIC: &[u8] = b"om-intel-calibration";
 /// The store file version this build reads and writes.
-pub const STORE_VERSION: u16 = 2;
+pub const STORE_VERSION: u16 = 3;
 
 /// Refusal name a changed engine version answers with.
 pub const ENGINE_VERSION_MISMATCH: &str = "ENGINE_VERSION_MISMATCH";
 /// Refusal name a changed kernel registry answers with.
 pub const REGISTRY_MISMATCH: &str = "REGISTRY_MISMATCH";
+/// Refusal name another model answers with.
+pub const MODEL_MISMATCH: &str = "MODEL_MISMATCH";
 
 /// The machine the records were measured on: a digest of the probe's hardware
 /// record. Selection never matches on a model number string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceFingerprint(pub [u8; 32]);
 
-/// The engine version stamp.
+/// The engine version stamp. The caller states it; see the module text for
+/// what rests on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EngineVersion(pub u32);
+
+/// The model the records were measured on: the digest of its weight files
+/// (`om-weights-digest-v1`, `om_discover::Checkpoint::weights_digest`), which
+/// fixes every shape and the quantization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WeightsDigest(pub [u8; 32]);
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -57,6 +82,7 @@ fn hex(bytes: &[u8]) -> String {
 pub struct StoreKey {
     pub fingerprint: DeviceFingerprint,
     pub engine_version: EngineVersion,
+    pub model: WeightsDigest,
     /// [`Registry::digest`] of the registry the records describe.
     pub registry: [u8; 32],
 }
@@ -65,13 +91,27 @@ impl StoreKey {
     pub fn of(
         fingerprint: DeviceFingerprint,
         engine_version: EngineVersion,
+        model: WeightsDigest,
         registry: &Registry<'_>,
     ) -> StoreKey {
         StoreKey {
             fingerprint,
             engine_version,
+            model,
             registry: registry.digest(),
         }
+    }
+
+    /// SHA-256 over the key's four parts. A selection ledger's header names
+    /// the store its seed costs came from by this digest.
+    pub fn digest(&self) -> Digest32 {
+        let mut h = Sha256::new();
+        h.update(b"om-intel-calibration-key-v1");
+        h.update(self.fingerprint.0);
+        h.update(self.engine_version.0.to_le_bytes());
+        h.update(self.model.0);
+        h.update(self.registry);
+        Digest32(h.finalize().into())
     }
 }
 
@@ -107,7 +147,7 @@ impl fmt::Display for CalibrationRecord {
     }
 }
 
-/// The calibration store of one device, engine version and registry.
+/// The calibration store of one device, engine version, model and registry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalibrationStore {
     key: StoreKey,
@@ -118,18 +158,20 @@ fn refuse(what: &str, detail: impl fmt::Display) -> OmError {
     OmError::Refused(format!("calibration.store: {what} ({detail})"))
 }
 
-const HEADER: usize = STORE_MAGIC.len() + 2 + 32 + 4 + 32 + 4;
+const HEADER: usize = STORE_MAGIC.len() + 2 + 32 + 4 + 32 + 32 + 4;
 const RECORD: usize = 2 + 2 + 2 + 8 + 4 + 8;
 
 impl CalibrationStore {
-    /// An empty store for `registry` on this device and engine version.
+    /// An empty store for `registry` and this model on this device and
+    /// engine version.
     pub fn new(
         fingerprint: DeviceFingerprint,
         engine_version: EngineVersion,
+        model: WeightsDigest,
         registry: &Registry<'_>,
     ) -> CalibrationStore {
         CalibrationStore {
-            key: StoreKey::of(fingerprint, engine_version, registry),
+            key: StoreKey::of(fingerprint, engine_version, model, registry),
             records: BTreeMap::new(),
         }
     }
@@ -140,10 +182,21 @@ impl CalibrationStore {
 
     /// What `insert` and `decode_for` hold of every record.
     fn admit(&self, registry: &Registry<'_>, record: &CalibrationRecord) -> Result<(), OmError> {
-        if registry.digest() != self.key.registry {
+        let digest = registry.digest();
+        if digest != self.key.registry {
             return Err(refuse(
-                "the registry is not the one the store is filed under",
                 REGISTRY_MISMATCH,
+                format!(
+                    "store={}, registry={}",
+                    hex(&self.key.registry),
+                    hex(&digest)
+                ),
+            ));
+        }
+        if record.ns_per_row > MAX_COST {
+            return Err(refuse(
+                "a cost above the largest cost a selection ledger holds",
+                format!("{record}, ns_per_row={}, max={MAX_COST}", record.ns_per_row),
             ));
         }
         if record.ns_per_row == 0 || record.samples == 0 {
@@ -173,9 +226,10 @@ impl CalibrationStore {
     }
 
     /// File a measurement, replacing the one filed for the same operation,
-    /// band and variant. Refused by name: a registry that is not the store's,
-    /// a cost or sample count of zero, a variant the registry does not hold
-    /// for the operation in the band.
+    /// band and variant. Refused by name: a registry that is not the store's
+    /// (`REGISTRY_MISMATCH`), a cost or sample count of zero, a cost above
+    /// `om_regulator::selection::MAX_COST`, a variant the registry does not
+    /// hold for the operation in the band.
     pub fn insert(
         &mut self,
         registry: &Registry<'_>,
@@ -217,8 +271,8 @@ impl CalibrationStore {
     /// The canonical bytes, little-endian.
     ///
     /// ```text
-    /// store   = "om-intel-calibration" (20 bytes)  version:u16 (=2)
-    ///           fingerprint:32  engine_version:u32  registry:32
+    /// store   = "om-intel-calibration" (20 bytes)  version:u16 (=3)
+    ///           fingerprint:32  engine_version:u32  model:32  registry:32
     ///           record_count:u32  record*
     /// record  = operation:u16  band:u16  variant:u16
     ///           ns_per_row:u64  samples:u32  at_step:u64
@@ -229,6 +283,7 @@ impl CalibrationStore {
         out.extend_from_slice(&STORE_VERSION.to_le_bytes());
         out.extend_from_slice(&self.key.fingerprint.0);
         out.extend_from_slice(&self.key.engine_version.0.to_le_bytes());
+        out.extend_from_slice(&self.key.model.0);
         out.extend_from_slice(&self.key.registry);
         out.extend_from_slice(&(self.records.len() as u32).to_le_bytes());
         for r in self.records.values() {
@@ -242,16 +297,18 @@ impl CalibrationStore {
         out
     }
 
-    /// Read a store for this device, engine version and registry. Refused by
-    /// name: bytes that are not a store of this version; another device;
-    /// another engine version (`ENGINE_VERSION_MISMATCH`); another registry
-    /// (`REGISTRY_MISMATCH`); a length that is not the header and the stated
+    /// Read a store for this device, engine version, model and registry.
+    /// Refused by name: bytes that are not a store of this version; another
+    /// device; another engine version (`ENGINE_VERSION_MISMATCH`); another
+    /// model (`MODEL_MISMATCH`); another registry (`REGISTRY_MISMATCH`); a
+    /// length that is not the header and the stated
     /// records exactly; an unknown id; records not in strictly ascending
     /// order; a record `insert` would refuse.
     pub fn decode_for(
         bytes: &[u8],
         fingerprint: DeviceFingerprint,
         engine_version: EngineVersion,
+        model: WeightsDigest,
         registry: &Registry<'_>,
     ) -> Result<CalibrationStore, OmError> {
         if bytes.len() < HEADER {
@@ -262,7 +319,10 @@ impl CalibrationStore {
         }
         let (magic, rest) = bytes.split_at(STORE_MAGIC.len());
         if magic != STORE_MAGIC {
-            return Err(refuse("not a calibration store", "magic"));
+            return Err(refuse(
+                "not a calibration store",
+                format!("first bytes={}, magic={}", hex(magic), hex(STORE_MAGIC)),
+            ));
         }
         let u16_at = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
         let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
@@ -287,30 +347,36 @@ impl CalibrationStore {
                 format!("file={file_engine}, engine={}", engine_version.0),
             ));
         }
-        let digest = registry.digest();
-        if rest[38..70] != digest {
+        if rest[38..70] != model.0 {
             return Err(refuse(
-                REGISTRY_MISMATCH,
-                format!("file={}, registry={}", hex(&rest[38..70]), hex(&digest)),
+                MODEL_MISMATCH,
+                format!("file={}, model={}", hex(&rest[38..70]), hex(&model.0)),
             ));
         }
-        let count = u32_at(rest, 70) as usize;
-        let body = &rest[74..];
+        let digest = registry.digest();
+        if rest[70..102] != digest {
+            return Err(refuse(
+                REGISTRY_MISMATCH,
+                format!("file={}, registry={}", hex(&rest[70..102]), hex(&digest)),
+            ));
+        }
+        let count = u32_at(rest, 102) as usize;
+        let body = &rest[106..];
         if count.checked_mul(RECORD) != Some(body.len()) {
             return Err(refuse(
                 "the length is not the header and the stated records",
                 format!("records={count}, body_len={}", body.len()),
             ));
         }
-        let mut store = CalibrationStore::new(fingerprint, engine_version, registry);
+        let mut store = CalibrationStore::new(fingerprint, engine_version, model, registry);
         let mut last: Option<Key> = None;
         for (i, r) in body.as_chunks::<RECORD>().0.iter().enumerate() {
             let ids = (u16_at(r, 0), u16_at(r, 2), u16_at(r, 4));
             let unknown = |what: &str, id: u16| refuse(what, format!("record={i}, id={id}"));
             let operation = Operation::from_id(OperationId(ids.0))
                 .ok_or_else(|| unknown("unknown operation id", ids.0))?;
-            let band =
-                Band::from_id(BandId(ids.1)).map_err(|_| unknown("unknown band id", ids.1))?;
+            let band = Band::from_id(BandId(ids.1))
+                .map_err(|e| refuse("unknown band id", format!("record={i}, id={}: {e}", ids.1)))?;
             let variant = KernelVariant::from_id(VariantId(ids.2))
                 .ok_or_else(|| unknown("unknown variant id", ids.2))?;
             let record = CalibrationRecord {
@@ -333,4 +399,117 @@ impl CalibrationStore {
         }
         Ok(store)
     }
+}
+
+/// What one site's controller is built from: the join of the registry's
+/// alternatives and the store's records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InMotion {
+    pub site: Site,
+    /// By variant id, one per alternative.
+    pub candidates: Vec<Candidate>,
+    /// The digest of the store's key ([`StoreKey::digest`]) when a candidate
+    /// has a seed cost from it; `None` when none has.
+    pub seeds_from: Option<Digest32>,
+}
+
+impl InMotion {
+    /// The site's controller.
+    pub fn controller(
+        &self,
+        policy: &Policy,
+        tuning: Tuning,
+        rng_seed: u64,
+    ) -> Result<Controller, OmError> {
+        Controller::new(
+            policy,
+            self.site,
+            self.candidates.clone(),
+            tuning,
+            rng_seed,
+            self.seeds_from,
+        )
+    }
+}
+
+/// How an entry's rows relate to its family's (K-R2), read from the entry.
+pub fn lossless_receipt(family: Family) -> LosslessReceipt {
+    match family {
+        Family::Own => LosslessReceipt::FamilyDefinition,
+        Family::EqualTo { .. } => LosslessReceipt::FamilyEqualRows,
+    }
+}
+
+/// The candidates of one site's controller: every alternative `choices`
+/// answered, with the marker its registry entry gives it
+/// ([`lossless_receipt`]) and the seed cost `store` holds for it at the
+/// site, if any.
+///
+/// Refused by name: alternatives of more than one family, or none; an
+/// alternative that is not shown row invariant in a band that needs it; a
+/// store filed under another registry than the one `choices` read
+/// (`REGISTRY_MISMATCH`).
+pub fn in_motion(
+    choices: &Choices<'_>,
+    store: Option<&CalibrationStore>,
+) -> Result<InMotion, OmError> {
+    let refuse = |what: &str, detail: String| {
+        OmError::Refused(format!(
+            "calibration.in_motion: {what} (operation={}, band={}{detail})",
+            choices.operation, choices.band
+        ))
+    };
+    if choices.entries.is_empty() {
+        return Err(refuse("no alternative", String::new()));
+    }
+    for e in &choices.entries {
+        if e.family_name() != choices.family {
+            return Err(refuse(
+                "an alternative of another family",
+                format!(
+                    ", variant={}, family={}, stated={}",
+                    e.variant,
+                    e.family_name(),
+                    choices.family
+                ),
+            ));
+        }
+        if choices.band.needs_row_invariance() && !e.row_invariance.is_proven() {
+            return Err(refuse(
+                "an alternative not shown row invariant in a band that needs it",
+                format!(", variant={}", e.variant),
+            ));
+        }
+    }
+    if let Some(store) = store {
+        if store.key.registry != choices.registry {
+            return Err(refuse(
+                REGISTRY_MISMATCH,
+                format!(
+                    ", store={}, registry={}",
+                    hex(&store.key.registry),
+                    hex(&choices.registry)
+                ),
+            ));
+        }
+    }
+    let mut candidates: Vec<Candidate> = choices
+        .entries
+        .iter()
+        .map(|e| Candidate {
+            variant: e.variant.id(),
+            receipt: lossless_receipt(e.family),
+            seed_cost: store.and_then(|s| s.seed(choices.operation, choices.band, e.variant)),
+        })
+        .collect();
+    candidates.sort_by_key(|c| c.variant);
+    let seeded = candidates.iter().any(|c| c.seed_cost.is_some());
+    Ok(InMotion {
+        site: Site {
+            operation: choices.operation.id(),
+            band: choices.band.id(),
+        },
+        candidates,
+        seeds_from: store.filter(|_| seeded).map(|s| s.key.digest()),
+    })
 }

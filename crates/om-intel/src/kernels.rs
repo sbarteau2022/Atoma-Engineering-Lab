@@ -899,20 +899,32 @@ impl<'r> Registry<'r> {
         self.entries
     }
 
-    /// SHA-256 over what an entry is to selection and to a measured cost:
-    /// its variant, family, class, backend, device, operations, phases and
-    /// spans, in registry order. A calibration store is filed under it, so a
-    /// registry that gains, loses or re-spans an entry voids the store.
+    /// SHA-256 over every field of every entry that [`Entry::fit`] or the
+    /// family rule reads, in registry order: variant, family, class,
+    /// backend, device, capability, operations, layer kinds, phases, spans,
+    /// accepted weights, dequantization form, element types, row invariance
+    /// and certified substrate classes. A calibration store is filed under
+    /// it, so a registry that gains or loses an entry, or changes one in any
+    /// of those fields, voids the store. Measured costs (`costs`) and the
+    /// evidence and ledger strings are left out: they do not change what an
+    /// entry is.
     pub fn digest(&self) -> [u8; 32] {
+        digest_of(self.entries)
+    }
+}
+
+/// [`Registry::digest`] of entries as they stand, checked or not.
+pub fn digest_of(entries: &[Entry]) -> [u8; 32] {
+    {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        h.update(b"om-intel-registry-v1");
-        h.update((self.entries.len() as u32).to_le_bytes());
+        h.update(b"om-intel-registry-v2");
+        h.update((entries.len() as u32).to_le_bytes());
         let name = |h: &mut Sha256, text: &str| {
             h.update((text.len() as u32).to_le_bytes());
             h.update(text.as_bytes());
         };
-        for e in self.entries {
+        for e in entries {
             h.update(e.variant.id().0.to_le_bytes());
             h.update(e.family_name().id().0.to_le_bytes());
             name(&mut h, e.class.name());
@@ -929,6 +941,66 @@ impl<'r> Registry<'r> {
             }
             for v in [e.rows.min, e.rows.max, e.context.min, e.context.max] {
                 h.update(v.to_le_bytes());
+            }
+            name(&mut h, e.capability.name());
+            let kinds = e.layer_kinds.kinds();
+            h.update((kinds.len() as u32).to_le_bytes());
+            for k in kinds {
+                name(&mut h, k.name());
+            }
+            let types = |h: &mut Sha256, types: &[Dtype]| {
+                h.update((types.len() as u32).to_le_bytes());
+                for t in types {
+                    name(h, t.name());
+                }
+            };
+            let affine = |h: &mut Sha256, bits: u8, group: u32, scale: Dtype, bias: Dtype| {
+                h.update([bits]);
+                h.update(group.to_le_bytes());
+                name(h, scale.name());
+                name(h, bias.name());
+            };
+            match e.weights {
+                WeightAccept::ReadsNone => h.update([0]),
+                WeightAccept::Dense(list) => {
+                    h.update([1]);
+                    types(&mut h, list);
+                }
+                WeightAccept::Affine {
+                    bits,
+                    group_size,
+                    scale,
+                    bias,
+                } => {
+                    h.update([2]);
+                    affine(&mut h, bits, group_size, scale, bias);
+                }
+                WeightAccept::AffineOneOf(list) => {
+                    h.update([3]);
+                    h.update((list.len() as u32).to_le_bytes());
+                    for a in list {
+                        affine(&mut h, a.bits, a.group_size, a.scale, a.bias);
+                    }
+                }
+                WeightAccept::DenseCheckedAtLoad { types: list, check } => {
+                    h.update([4]);
+                    types(&mut h, list);
+                    name(&mut h, check);
+                }
+            }
+            match e.form {
+                None => h.update([0]),
+                Some(form) => {
+                    h.update([1]);
+                    name(&mut h, form.name());
+                }
+            }
+            types(&mut h, e.elements);
+            h.update([u8::from(e.row_invariance.is_proven())]);
+            h.update((e.certified.len() as u32).to_le_bytes());
+            for (class, _) in e.certified {
+                name(&mut h, class.os.name());
+                name(&mut h, class.arch.name());
             }
         }
         h.finalize().into()
@@ -947,6 +1019,8 @@ pub struct Choices<'r> {
     pub family: KernelVariant,
     /// By variant id. Never empty.
     pub entries: Vec<&'r Entry>,
+    /// [`Registry::digest`] of the registry the alternatives were read from.
+    pub registry: [u8; 32],
 }
 
 /// Every lossless alternative for `ask`.
@@ -958,6 +1032,11 @@ pub struct Choices<'r> {
 /// controller measures. Fits of several families without a ranking stay
 /// refused, since their bits differ and no measurement here may choose
 /// between different bits.
+///
+/// Ties: `choices` breaks none. Where [`select`] refuses an exact tie of
+/// cost, fits of several families stay refused, and fits of one family are
+/// all returned. The controller that takes them names in its ledger any tie
+/// it meets and the rule it applied (`om_regulator::selection`).
 pub fn choices<'r>(
     registry: &Registry<'r>,
     machine: &Machine<'_>,
@@ -984,6 +1063,7 @@ pub fn choices<'r>(
         band: ask.band,
         family,
         entries: fits,
+        registry: registry.digest(),
     })
 }
 
