@@ -258,3 +258,103 @@ CLAIMS CHECKED (B)
 - FRONTIER entries: CONFIRMED except the cost figure (F6f).
 
 VERDICT: REJECTED at cd786a6 (blocking: F1)
+
+======================================================================
+Part 2: re-check of the fixes at b58f826 (one commit on cd786a6, no new main commits)
+Reviewer: the same R15 reviewer. Date: 2026-12-18.
+Method: as Part 1. Worktree detached at FETCH_HEAD b58f826; mutants in a fresh git archive of b58f826
+(/tmp/gbatch-scratch, CARGO_TARGET_DIR=/tmp/gbatch-scratch-target), every file restored after each.
+The reviewed worktree is clean.
+======================================================================
+
+COMMANDS
+- cargo test -q -p om-drive --test ragged_invariance -- --nocapture --test-threads 1: 4 passed.
+  Recurrent width-1 arms now really vary: alone-token-by-token cuts every prompt in pieces of 1
+  (124 plans, 124 states); alone-pieces-of-3 cuts in 3s (75 plans). The wide arms cut differently from
+  the reference (four-wide-pieces-of-3: request 4 [2,3,4,...]; four-wide-pieces-of-8 at budget 10:
+  requests 3 and 4). The dense four-wide-pieces-of-8 arm now cuts [4,8], [1,8,8,5], [3,7,7,7,7,4].
+  Prefix: hit_tokens=16 on both fixtures.
+- cargo clippy -q -p om-drive --tests -- -D warnings: exit 0. cargo fmt -p om-drive -- --check: exit 0.
+- check_readme.py: README OK. gen_index.py then git status: no change.
+- evidence/review/g-batch-R15.txt at b58f826 is byte-identical to the Part 1 file.
+
+MUTANTS AT b58f826 (Part 1's set plus three aimed at the new checks)
+A   K x1.0000001 when the piece is longer than one token ....... caught, dense and gated-delta
+                                                                  (alone-token-by-token, request 1 page 0)
+A2  K x(1 + 0.05 L) ............................................. caught, all 4 tests
+                                                                  (gated-delta prefix: request 6 page 4)
+B   K x1.0000001 for rows after the first in the plan ........... caught, both arrangement tests
+C   recurrent update x1.001 in pieces (survived in Part 1) ...... caught: "request 1's recurrent
+                                                                  state after 4 tokens differs"
+C2  recurrent update x3 in pieces (survived in Part 1) .......... caught (request 1's tokens)
+C3  recurrent update x1.0000001 for rows after the first ........ caught (state of request 2 after 4)
+E2  logits[0] + 1e-3 when the plan has >1 sequence .............. survives (logits are not compared;
+                                                                  the same as b1-batch-R15 F1, stated)
+H   K x1.0000001 for request 5 only (the prefix donor) .......... caught by the new reused-page check,
+                                                                  both fixtures ("reused page 0")
+I   the restored state of request 6 at 16 tokens, element 0
+    x1.0000001 .................................................. survives; the reference recurrence
+                                                                  halves the state each token, so the
+                                                                  change is below one ulp before the
+                                                                  first compared count (20). Equivalent
+                                                                  on this oracle. With cold cut in 1s it
+                                                                  still survives.
+I2  the restored state x1.01 (every element) .................... caught ("state after 24 tokens")
+G   scheduler hands no cached snapshot on a prefix hit .......... caught (scheduler invariant)
+
+PART 1 FINDINGS
+F1 RESOLVED. The width-1 arms are (1,1,1) and (1,3,3); each alone arm must cut unlike the reference,
+   and at least one wide arm must too (ragged_invariance.rs, `differs || width > 1` and
+   `cut_differs > 0`). The comment names eff_chunk. C and C2 are now caught.
+F2 RESOLVED, with one residue (N1). The cold run is cut in 3s, `hit == 16` is asserted, request 6's
+   own pages and the four reused pages are compared, and A2 and H are caught.
+F3 RESOLVED. Every snapshot_out of every step is read at once from the input log's StepResult and
+   compared at equal token counts; the recurrent arms must compare at least one state per request.
+F4 RESOLVED (stated in the module comment).
+F5 RESOLVED. §3.4.1.2 now has the right scheduler cause, the execute() split and group-of-one, the
+   rows_ conditions, the MoE refusal, MLX's qmv/qmm selection tree, and INFERENCE on (2)/(3). Line
+   refs checked: :1947, :2008, :1556, :2031, :2013, :2019-2022, :839-842, :333-336, :562, :1466-1475.
+F6 RESOLVED: write-first as a separate dispatch (or build_verify's passed-in keys), rope per
+   B1-BATCH-M1, router under per-matrix routing with a stated tie rule, the gated-delta pin, an
+   element-wise/per-row row added to the table with a test in M5, and the cost figures restated
+   (checked against FRONTIER -06, -08, -09).
+F7 RESOLVED. M0 (MoE solo; needs PR-MLX-2, which exists) was added. M3 needs B1-BATCH-M2 and M4 needs
+   B1-BATCH-M3 ("this widens it"). M4 has the pin and an unpinned length is refused. M5 cites
+   B1-BATCH-M1.
+F8 RESOLVED. PR-BATCH-2 has a decode-loss rule, and "either or both widths" is listed for the freezer.
+
+NEW FRONTIER ENTRIES (checked against the arXiv abstract pages, read 2026-12-18)
+- LIT-A-DET-28 SamePath, arXiv:2612.11575. Title, eight authors, submitted 7 Dec 2026, cs.DC
+  (also cs.OS), "will be released" code link, and the three tiers and figures (60-81% within a family,
+  up to 55% across vendors, up to 2.6x Family and 2.0x XV over SGLang's deterministic mode) all match
+  the abstract. "Same Vosti group (Qin, Zhuo)" is right: both are authors of both papers. The page
+  lists "Hai 'Helen' Li"; the entry's "Hai Li" is fine.
+- LIT-A-DET-29 Unimatch, arXiv:2611.37869. Title, nine authors, submitted 27 Nov 2026, cs.DC, the two
+  techniques, 0.98-1.04x step time, "up to 91%" for one agreed order, and Qwen3-30B-A3B over 300 RL
+  steps all match. The abstract also gives "adds up to 47% to the step time" for algorithmic
+  mitigation, which the entry omits (not required). The value_to_us reading of K-LIN-3 as structural
+  elimination along rows is the author's inference, labelled as ours.
+
+NEW FINDINGS (none blocking)
+N1 [note] The prefix test's assert_ne!(cuts(&cold.plans)[&6], cuts(&warm.plans)[&6]) cannot fail:
+   warm request 6 computes only the 9 tokens after the hit, so its cut list always differs from the
+   cold one's. The property the comment and §8.4.18 state (the donor cut the shared 16 tokens unlike
+   the cold run) holds at this commit: the donor is cut [8,8,5] dense and [4,4,4,4,...] gated-delta,
+   while cold is cut in 3s. But nothing asserts it. Fix: compare request 5's cut of tokens 0-16 with
+   request 6's cold cut of the same range.
+N2 [note] The reused-page check compares Option values, `warm.pages[&5].get(&k) ==
+   cold.pages[&6].get(&k)`, so two missing pages would compare equal. Both maps hold pages 0-3 at
+   this commit (request 5 has 5 full pages and cold request 6 has 6), so the check is not vacuous
+   today. An is_some() assertion would keep it so.
+N3 [note] §3.4.1.2's gated-delta row says MLX's gated_delta_update "picks a time chunk by L", citing
+   notes/mlx.md:34. The engine's own comment at rt_mlx_model_executor.cpp:1840-1843 says MLX 0.32.5
+   picks the chunk at the first call in the process and keeps it, and fix_gated_delta_chunk pins 8.
+   If so, the "pin per segment length" in G-BATCH-M4 cannot be set per length through MLX: there is
+   one chunk per process. The open question is whether chunk 8 run on a 1-token piece gives the bits
+   of a 64-token piece, and M4's done-when (1-, 4- and 64-token pieces byte-equal) tests exactly that.
+   The text should reconcile the two sources.
+N4 [note] Mutant E2 (logit-only) and mutant I (sub-ulp restored state) survive. Both are limits of a
+   token-and-state oracle on the CPU stand-in, already stated. Mutant I is equivalent on this
+   recurrence.
+
+VERDICT: CERTIFIABLE at b58f826

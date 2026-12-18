@@ -447,14 +447,31 @@ fn prefix(recurrent: bool) {
         hit, 16,
         "recurrent={recurrent}: request 6 reused {hit} tokens"
     );
-    assert_ne!(cuts(&cold.plans)[&6], cuts(&warm.plans)[&6]);
+    // The shared 16 tokens were cut one way by the donor and another by the
+    // cold run; otherwise the reused-page check below proves nothing about cuts.
+    let first16 = |c: &[u32]| {
+        let mut n = 0;
+        c.iter()
+            .take_while(|&&q| {
+                let more = n < 16;
+                n += q;
+                more
+            })
+            .copied()
+            .collect::<Vec<u32>>()
+    };
+    assert_ne!(
+        first16(&cuts(&warm.plans)[&5]),
+        first16(&cuts(&cold.plans)[&6]),
+        "recurrent={recurrent}: the donor cut the shared prefix as the cold run did"
+    );
     let what = format!("recurrent={recurrent} prefix");
     same(&what, recurrent, &cold, &warm, &[6]);
     // The four reused pages were computed by request 5, cut in pieces of 8:
     // they must hold the bytes request 6's cold run, cut in pieces of 3, wrote.
     for k in 0..(hit / PAGE_TOKENS) as usize {
         assert!(
-            warm.pages[&5].get(&k) == cold.pages[&6].get(&k),
+            warm.pages[&5].contains_key(&k) && warm.pages[&5].get(&k) == cold.pages[&6].get(&k),
             "{what}: reused page {k} differs from the cold page"
         );
     }
