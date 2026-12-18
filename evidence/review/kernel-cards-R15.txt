@@ -1,0 +1,52 @@
+Kernel design cards (brigade B2, ONE_MIND 3.4.5.1, packets B2-ATT, B2-REC, B2-LIN)
+Reviewer: the orchestrator (engine thread). Authors: one B2 subagent per family.
+Text only; no code. Gate G-B1 (ONE_MIND 8.4.15) checked per point.
+
+PART 1. B2-ATT (PR 100) and B2-REC (PR 101), 2026-12-18
+
+What was checked
+- Scope: each diff changes only the line "(B2-xxx fills this.)" under its own
+  heading plus the generated index size line (git diff origin/main...branch).
+- Doc gates on the merged result: om-freeze verify (13 entries), check holes,
+  boundary, doc, prov syn, claims, wiring; gen_index.py; check_readme.py.
+- Spot checks of citations against the ledger and evidence:
+  R-021 1.063 to 1.590, R-039 C over B 0.96 to 1.06, R-040 G1 0.84 / 1.01 and
+  G2 1.51 / 1.28, R-031 12.86 ms 4-bit step: match section 9.
+  State 20,201,472 bytes per sequence and 422,940,672 weight bytes per 4-bit
+  pass (K-REC.1): found in evidence/m1/bytes/4bit-budget.txt (R-025's
+  evidence), not in the R-025 row text; the card's citation "R-025" is read as
+  "R-025's evidence folder".
+  rt_paged_sdpa.cpp:104 (one pass below 4,096 keys on applegpu_g13g) and the
+  shipped kernel's split read of new_k: match the code at main.
+- Every unmeasured design figure is labelled DESIGN or DERIVED; thresholds the
+  authors drafted (K-ATT-3 0.90 bound and 15 percent precondition, K-ATT-6
+  1.10 per page) are drafts and freeze nothing.
+
+Findings the cards raise, owed elsewhere (not defects of the cards)
+F1 PR-PAGED-4 (draft, not frozen) has arms S_8 and S_16 that cannot launch:
+   paged_sdpa_select_with_blocks requires blocks to be a positive multiple of
+   32 and pass 2 loops blocks / 32 (rt_paged_sdpa.cpp:625, :650). Whoever
+   freezes PR-PAGED-4 drops those arms or changes pass 2 first.
+F2 PR-PAGED-4's base read still names PR-PAGED-3's addressing, which is
+   closed (R-038, R-039). Its base read becomes W if PR-PAGED-5 passes.
+F3 A verify band cannot cross 4,096 keys on the M1: the one-pass / two-pass
+   choice flips there, so paged_sdpa_rows refuses such a band (SPEC-D7 owes it).
+F4 PR-MEM-2's SW arm needs unrotated keys; pages hold keys after RoPE
+   (rt_mlx_model_executor.cpp:1069-1072). PR-MEM-2 owes the answer.
+F5 R-021's verify win was measured with the new_k split read on both sides,
+   the read R-040 priced at 28 to 51 percent; any reuse of R-021 says so.
+F6 (B2-REC) Batching the gated-delta recurrence saves launches, not state
+   bytes (DERIVED in K-REC.1); the 8.8 "Gated-delta layers" row's next push
+   should say so. Seeded sampling cannot be bit-exact on the GPU (no double in
+   Metal); a GPU-only sampler redefines the replay oracle in integers, which is
+   the owner's call (K-REC.5).
+F7 Activations and sampling have no om_ir::kernel::Operation; proposed to
+   B2-NET in the cards.
+F8 The kShifted norm list cites no source in the code (K-REC.2): the fact must
+   be read at attach with its source named (B1-FACTS handover).
+
+Verdict: both CERTIFIED as design text. Merged by the orchestrator (the two
+branches conflict on the generated index line, so the janitor cannot merge
+them cleanly).
+CERTIFIED: PR 100 at b5bfa297b530736cde10ff46b4f9e4ce12ba909d03ea5e498fa942f5803e1359
+CERTIFIED: PR 101 at 2084d55ba3bed94a88f45ccd9cc126f2159f7b396ce211d6db356da9959d17c6
