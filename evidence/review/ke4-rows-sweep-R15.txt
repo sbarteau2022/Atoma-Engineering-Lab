@@ -1,0 +1,164 @@
+Review R15: packet K-E4 rows sweep (ONE_MIND 3.4.5.1, K-LIN-3 items 5 to 9), PR 121, branch submit/ke4-rows-sweep,
+head 488ae8870992989c47fe023e00df766aae559a05749b33e64dc96f1ab5e0bd95 (code e44b239 by a builder subagent; draft
+PR-LIN-3 by the orchestrator). Reviewer: an R15 subagent that wrote none of it, the freezer candidate for PR-LIN-3.
+Date 2026-12-18. Nothing here ran on Metal.
+
+Severity: S1 a wrong result or a fault that blocks merging; S2 blocks this certificate and the freeze until the author
+settles it; S3 minor, fix when convenient.
+
+VERDICT: REJECT. Not certified, and PR-LIN-3 is NOT frozen (no Status edit, no preregistrations.freeze line;
+om-freeze verify stays at 13 entries). Cause: F1 and F2 (S2), which are the author's to settle and are not
+clarifying edits a freezer may make. The code's cloud-checkable parts pass (below). MLX/Metal correctness and every
+timing property are unverified until the M1 gates (native/rt/tests/run_tests.sh test_qmv_rows with OM_MLX_ROOT, and
+scripts/bench/qmv_rows_sweep.sh --gates-only) pass.
+
+Method
+- Worktree at the head; diff against origin/main bef3d41 (the merge base). Read every changed file, item 8's "What
+  exists" paragraph, the 8.8 row and the PR-LIN-3 block, and checked each claim of the builder against the code.
+- RU's Metal body read line by line against the shipped rt_qmv_rows.h body (unchanged by this PR) and S-7c's R15
+  reading of MLX 0.32.5 qmv_fast.
+- Harness: compiled qmv_rows_sweep.mm as C++ against MLX 0.32.5's headers and libmlx (mlx-cpu 0.32.5 wheel), with
+  -Wall -Wextra -Werror, the Metal hook removed and R/RU's kernel launch replaced by one-row calls (their refusal
+  code kept as shipped). Ran it on MLX's CPU back end on checkpoints written for the purpose (hidden 512, vocab 256,
+  4 and 8 bit, tied): discovery, feeder inputs, parity bookkeeping, PARITY-FAIL stop, the six planted faults,
+  CSVs, and the reader on its output. Scratch only, not committed.
+- RU arithmetic: a C++ lane emulator of both Metal bodies (taken from the headers as text; simd_sum replaced by a
+  recorder and a fixed sum), comparing RU with M rows against the shipped body with one row on that row alone,
+  lane partials and bf16 outputs, at clang -ffp-contract=off, on and fast with FMA; then eleven RU-body mutants.
+- Planted my own mutants in the reader, the script and the check header and ran the cloud tests on each.
+- Gates at the head (below); CI by gh api.
+
+Checked and found as claimed
+1. RU's body, per row, is the shipped body's arithmetic in the shipped order. Same lane-to-input mapping
+   (ws = w + out_row*row_bytes + simd_lid*8; group = out_row*row_groups + simd_lid/lanes_per_group; xp = x +
+   simd_lid*vpt; per block ws += block_size*BITS/8, group += block_size/64, xp += block_size). Same x load: 8-bit
+   sum += x, x_thread = x; 4-bit sum += (x0+x1+x2+x3) left to right, x scaled by 1, 1/16, 1/256, 1/4096. Same
+   products: 8-bit x*float(byte); 4-bit x*float(word & mask) for the four masks, summed in the same parenthesis,
+   then accum +=. RU converts the masked word to float once (float(wt & m)); the shipped body converts the same
+   integer in the product, an exact conversion (values at most 61,440). Same block step result[m][row] +=
+   s*accum + sum*b with the operands in the same textual order. Same simd_sum and lane-0 store, m-major then row.
+   Rows never share an accumulator (result[m][row]; sum and x_thread rebuilt per m). Bounds: cols a multiple of 512
+   keeps every x and w read inside the block loop at both widths; out a multiple of 8 gives whole threadgroups;
+   grid {32, out/4}, threadgroup {32, 2} as shipped and as MLX; largest index 32 x 248,320 outputs, under 2^31.
+   M up to 32 is a compile-time ROWS. Emulator: equal lane partials and outputs at 1, 2, 3, 8, 17, 32 rows (4-bit)
+   and 1, 3, 8, 16, 32 (8-bit) at -ffp-contract=off and on, on inputs over 24 powers of two and on model-like
+   inputs; at -ffp-contract=fast tens of thousands of partials differ and a few outputs. That reproduces the
+   builder's statement; whether the Metal compiler contracts the two bodies alike is exactly what test_qmv_rows
+   decides on the M1. No other way for a row to differ was found.
+2. The harness compares every row of R and RU against Q1's row computed alone (the same mx::quantized_matmul call
+   Q1 times), bf16 bits, for every shape and every M within each arm's cap, before any planted fault and any timing;
+   one difference prints PARITY-FAIL, the process returns 1 before timing (shown on the CPU run with a one-bit
+   change planted in RU's output: four PARITY-FAIL lines, no raw_samples file). --gates-only does the same and
+   exits 1.
+3. Timing (qmv_rows_sweep.mm:99-122, :482-509): GPU time a call as the sum of the GPU intervals of the command
+   buffers the call committed (hook identical to paged_r2.mm's but for two error strings); 5 unmeasured passes over
+   all items; 30 rounds, each round one pass over the 22 (arm, M) items of a shape, start rotated, odd rounds
+   reversed, so round k of t(M) and of t(1) of an arm are in one pass: the pairing PR-LIN-3 states. Q1 is its M
+   one-row calls built and evaluated together, as PR-LIN-3 says. x is built and evaluated once and shared by every
+   arm; outputs are new arrays each call; no MLX op is repeated within an evaluation, so nothing is elided; the
+   allocation is CPU time, outside GPU time; ensure_row_contiguous copies nothing (inputs contiguous). No bias of one
+   arm over another found. The regime all arms share is F1.
+4. Shape discovery has no model constant: names under the prefix ending .weight with u32 codes, 2-D, beside
+   .scales/.biases; the head and table by the executor's names (rt_mlx_model_executor.cpp:717, :721); vocab and
+   hidden checked against them. Feeding a non-hidden width through the first matrix [width x hidden] by name is a
+   general rule, not a model fact; on R-008 it picks layer 0's in_proj_z (2,048) and gate_proj (3,584), as item 8
+   says (DERIVED from evidence/m1/bytes/4bit-per-tensor.tsv: 187 u32 matrices in 9 shapes). Refusals seen on the CPU
+   run, each by name and exit 1: a width no matrix produces, vocab not matching the head, untied without lm_head,
+   bits not the checkpoint's, a prefix with no table. The facts mode refuses as its tests say.
+5. Reader: ratio of medians, paired percentile bootstrap (one draw list used for numerator and denominator), 10,000
+   resamples, seed 20261218, order statistics 251 and 9,750 of 10,000 (250 excluded at each end). One cell
+   recomputed independently from the CPU run's CSV: equal to the printed 0.978 [0.960, 1.003]. Refuses missing or
+   repeated rounds, zero GPU time, cells beyond a cap, missing widths. "VERDICT: none" is printed on every read.
+6. Planted faults: rows 0, rows above the cap, cols 256, for R (harness guard through rt_qmv_rows_check.h, since
+   rt_qmv_rows has no check) and RU (its launcher), refused by name before anything is launched, 6 of 6 at both
+   widths on the CPU run. Swap rule: above 1 GB refused unless OM_SWAP_OVERRIDE is set, whose words go into env.txt
+   (qmv_rows_sweep.sh:57-66, :112-113). Provenance headers on every new file. No copy from sandbox/qmv-rows (4 lines
+   in common with its rt_qmv_rows.cpp, all generic MLX idioms also in the repo's own rt_qmv_rows.h). The shipped
+   rt_qmv_rows.h is unchanged. Item 8's counts (41 checks, 6 tests) and its descriptions match the code.
+
+Findings
+F1 (S2) The sweep times warm weights; PR-LIN-3's thresholds and its kill consequence are of streamed weights.
+   qmv_rows_sweep.mm:486-505 times one shape at a time, 35 passes of 22 items back to back, each call re-reading the
+   matrix the call before read. Every layer shape is at most 6.68 MB with scales and biases (8-bit in_proj_qkv
+   6,144 x 1,024 x 1.0625 B; the feed-forward shapes 2.06 MB at 4-bit, 3.90 MB at 8-bit), small enough to stay in
+   the M1's system-level cache between calls; in a served step each matrix comes from DRAM, the step reading
+   422.9 MB (4-bit) of matrices. Only the head (143.0 and 270.2 MB) is read from DRAM each call, and it is reported,
+   not judged. Item 5 derives the crossover rows and PR-LIN-3 states its Expected from 68.25 GB/s. Under item 5's
+   own model, t(M) = max(bytes/bandwidth, compute(M)), a shorter t(1) can only raise t(M)/t(1): a pass on warm
+   weights is conservative, but a kill on warm weights does not show what the Kill line concludes ("bitwise rows
+   on the M1 buy at most a factor of 2", and the row path moves to K-9). Not measured here: the cache's size and
+   bandwidth as the M1 GPU sees them; the direction follows from the model, the size is unknown either way. For the
+   author to choose: (a) a cold mode in the harness, e.g. in time_step, before g_done is cleared, evaluate a read
+   of a buffer several times the cache and synchronize, so that command buffer falls outside the timed window, and
+   PR-LIN-3 says weights are cold; or (b) PR-LIN-3 states the warm regime and makes the kill line's consequence
+   wait for a streamed-weights confirmation. Either changes the decision rule or the runner, so it is not a
+   freezer's clarifying edit.
+F2 (S2) Parity granularity: text and code disagree. PR-LIN-3 "Correctness first": "one differing byte is
+   PARITY-FAIL for that arm and width and the sitting has no timing result for it"; Kill line: "RU failing parity
+   at a width is its own result for that width". Code: any R or RU difference at a width stops all timing of that
+   width (qmv_rows_sweep.mm:386-429, parity_fail counts both arms), and the runner does not start the 4-bit
+   checkpoint after an 8-bit failure (qmv_rows_sweep.sh:120). So a failure of the shipped R removes RU's timing,
+   and an 8-bit RU failure leaves 4-bit parity, the pass and the kill line unread; with "one sitting, not repeated"
+   H-LIN-3 then cannot be decided. Fix the text to the code (any R or RU failure at a width: no timing, the 4-bit
+   run not started after an 8-bit failure; H-LIN-3 inconclusive except for RU's own parity result) or the code to
+   the text (time only the arms that passed; go on to the next width).
+F3 (S3) What the freeze pins. PR-LIN-3 "Arms" freezes the runner .sh and reader .py; not the harness .mm or the
+   three headers, all six of which the runner hashes into env.txt (qmv_rows_sweep.sh:31-32). Name all six. Say what
+   a failing M1 gate after the freeze means: RU's parity result under this text, or a fix to RU before any timing.
+F4 (S3) qmv_rows_sweep.py:36-39: NO_VERDICT says no preregistration freezes a bound for this sweep. Once PR-LIN-3 is
+   frozen the reader cannot change, so the sitting's summary.txt would say something false. The PR-LIN-3 Status
+   line ("until then ... the reader prints VERDICT: none") implies the reader changes after the freeze. Reword the
+   message before a freeze (the reader judges no time; the verdict is read against PR-LIN-3).
+F5 (S3) PR-LIN-3: "A ratio whose upper bound is below 1 is a measurement fault ... voiding nothing else" does not say
+   whether such a cell can satisfy Pass ("every layer shape"). Say it neither passes nor kills, so Pass cannot hold.
+F6 (S3) Power of the parity gates. A reduction-order change shows in a bf16 output rarely: in the emulator, RU
+   order mutants changed 65,000 to 488,000 lane partials but 0 to 5 of about 31,000 outputs (about 1e-4 an output on
+   inputs over 24 powers of two; 0 to 4 on model-like inputs). The gates get their power from output counts:
+   test_qmv_rows's RU cases compare 4,096 x 124 = 507,904 outputs a width (some 50 expected per such change); the
+   sweep compares out x 63 rows a shape (15.6 M for the head) on embedding rows, 28 distinct of 32 (id 11 at 13, 23,
+   27, 31; id 279 at 5 and 20). PR-LIN-3 "Correctness first" should name test_qmv_rows (spread inputs) beside the
+   sweep's own check.
+F7 (S3) qmv_rows_sweep.sh:118-119 tees only stdout into harness.log; the harness's refusals and "planted fault was
+   not refused" go to stderr and are not kept in the out dir.
+F8 (S3) qmv_rows_sweep.mm:205-207 accepts --gates-only with a stray --csv or --parity and ignores it. Harmless; the
+   runner never passes it.
+F9 (S3) The reader's tests do not pin its statistic: mutants R1, R3, R4, R5, R9, R12 below survive. The code is
+   right as read and one cell was recomputed; a test with a non-degenerate interval of known value would pin it.
+F10 (S3) The sitting path is not exercised in the cloud (needs Metal): mutants S2, S3, S5, S7 survive. Read by eye
+   and correct at the head.
+F11 (info) A thread of RU holds result[ROWS][4], the unpacked block wf[4][vpt], s[4], b[4] and one row of x: 216
+   floats at 32 rows, 4-bit. Item 6 lists only result and x; RU's header states the block. Performance only.
+
+Mutants (cloud tests: scripts/bench/tests/test_qmv_rows_sweep.sh for .py/.sh, run_tests.sh test_qmv_rows_check for
+the check header; every file restored after each)
+  Reader: R2 unpaired bootstrap CAUGHT; R6 X judged CAUGHT; R7 no stop on PARITY-FAIL CAUGHT; R8 repeated round
+    accepted CAUGHT; R10 two shards accepted CAUGHT; R11 prints a verdict CAUGHT; R13 ratio inverted CAUGHT.
+    Survived: R1 upper percentile index +1; R3 mean for median; R4 seed 1; R5 1,000 resamples; R9 median as the
+    upper middle; R12 lower percentile at 5%. (F9)
+  Script: S1 swap limit 2 GB CAUGHT; S4 held out dir accepted CAUGHT; S6 override ignored CAUGHT. Survived: S2
+    override not written to env.txt in the sitting; S3 no stop after a harness failure; S5 therm gate skipped; S7
+    swap rule skipped in the sitting. (F10)
+  Check header: C1 cols multiple of 256, C2 cap exclusive, C3 out unchecked, C4 scale rows unchecked, C5 cols checked
+    before rows, C6 packed width unchecked, C7 rows 0 allowed: all 7 CAUGHT.
+  RU body (C++ scratch; no cloud test reads RU's body, so all 11 survive the cloud tests by construction). Emulator,
+    bf16 outputs differing from the one-row shipped body, -ffp-contract=on, spread inputs (4-bit / 8-bit cells of
+    about 32,000 and 31,000 outputs): M1 4-bit products paired 3/0; M2 4-bit x sum sequential 5/0; M3 8-bit
+    accumulation reversed 0/3; M4 block add reordered 3/1; M5 bias of row 0, M6 x sum not reset per row, M7 wrong
+    nibble mask, M10 row stride halved, M11 scale read from biases: 2,071 to 3,024 of about 3,000 outputs each in a
+    16-output run, CAUGHT. M8 x/16 as x*0.0625 and
+    M9 the two block terms swapped are equivalent at -ffp-contract=off (0 partials differ); M9 differs at =on
+    (32,555 partials, 1 output), which shows contraction follows textual operand order and RU keeps the shipped
+    order. Order mutants are caught by output count (F6), at the M1 gate only.
+
+Gates at the head
+- Rust: no .rs or Cargo file changed in this PR; fmt, clippy and cargo test not re-run (CI ran them).
+- native/rt/tests/run_tests.sh: 14 portable suites passed, 0 failed (test_qmv_rows_check 6 tests); MLX suites not
+  run (no OM_MLX_ROOT). test_qmv_rows.cpp compiled -fsyntax-only -Wall -Wextra -Werror against MLX 0.32.5 headers.
+- scripts/bench/tests/test_qmv_rows_sweep.sh: 41 passed, 0 failed.
+- om-freeze verify: 13 entries ok. check holes, boundary, doc, prov syn, claims, wiring: all ok.
+- scripts/docs/gen_index.py --check ok; scripts/docs/check_readme.py README OK.
+- CI check-run on the head: "fmt / clippy / test / freeze" completed, success.
+
+What would let a re-review certify and freeze: F1 settled by the author (a cold mode, or the warm regime stated with
+the kill consequence conditioned), F2 settled (text or code), F3 to F5 edited in the draft; the rest at will. The
+review commit on submit/ke4-rows-sweep-review adds this file only.
