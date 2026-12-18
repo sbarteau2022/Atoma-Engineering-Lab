@@ -465,6 +465,7 @@ dependencies = [
  "om-engine-sys",
  "om-intel",
  "om-ir",
+ "om-regulator",
  "om-sched",
  "om-torus",
  "om-transduce",

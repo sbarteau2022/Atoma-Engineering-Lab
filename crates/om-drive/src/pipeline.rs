@@ -14,6 +14,7 @@
 //! implementation that could agree with the first by accident.
 
 use crate::config::{DriveConfig, EngineSpec, Executor, MlxSource};
+use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
 use crate::map;
 use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
@@ -94,6 +95,8 @@ pub(crate) struct Pipeline {
     /// Completions the core produced and the caller has not taken.
     pub completions: Vec<Completion>,
     key: ProposerKey,
+    /// The draft lane's proposer key, when the lane is on (packet B1-LANE).
+    lane_key: Option<ProposerKey>,
     regulated: BTreeSet<u64>,
     forward: ForwardLog,
     /// Built in [`Pipeline::execute`] and written in [`Pipeline::conclude`].
@@ -274,14 +277,21 @@ impl Pipeline {
         reg: RegSide,
         backend: Backend,
         kernels: Option<StepKernels>,
+        lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         let env = ForwardEnv::shipped()?;
-        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, kernels)
+        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, kernels, lane)
     }
 
     /// `backend` is the executor `engine` was built with; an acting
     /// regulator is held to its lossless sets. `kernels` are the kernels the
-    /// run binds, written into every step receipt (K-R3).
+    /// run binds, written into every step receipt (K-R3). `lane` turns the
+    /// draft lane on (packet B1-LANE); it is refused on any executor but the
+    /// reference one, and with a regulator too small for two keys per
+    /// sequence.
+    // Each argument is one independent input of the run (the merge of K-R3's
+    // kernels and B1-LANE's lane made it eight).
+    #[allow(clippy::too_many_arguments)]
     pub fn open_with(
         cfg: &DriveConfig,
         engine: Engine,
@@ -290,8 +300,31 @@ impl Pipeline {
         backend: Backend,
         env: &ForwardEnv,
         kernels: Option<StepKernels>,
+        lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
+        if let Some(l) = &lane {
+            l.check()?;
+            if backend != Backend::Reference {
+                return Err(refuse(
+                    "drive.lane",
+                    "the draft lane verifies on the reference executor only; the MLX engine verifies drafts in its test arm alone",
+                    format!("executor={}", backend.name()),
+                ));
+            }
+            let need = cfg.sched.max_running.saturating_mul(2);
+            if cfg.regulator.max_entries() < need {
+                return Err(refuse(
+                    "drive.lane",
+                    "the regulator's max_entries cannot hold the pooled key and the lane key of every running sequence",
+                    format!(
+                        "max_entries={}, max_running={}, need={need}",
+                        cfg.regulator.max_entries(),
+                        cfg.sched.max_running
+                    ),
+                ));
+            }
+        }
         let mut engine = engine;
         let pages: Vec<PageRef> = engine
             .alloc_pages(cfg.sched.page_count)?
@@ -311,15 +344,21 @@ impl Pipeline {
             .collect();
         let mode = reg.mode();
         let prep = forward_prep(&identity, env);
+        let lane_state = lane.map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
+        let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
             know: Knowledge::new(),
             fault: None,
             backend,
+            lane: lane_state,
         }));
-        let policy = RegulatedPolicy::new(Rc::clone(&shared), mode);
-        let (core, applied) =
-            SchedulerCore::open(cfg.sched.clone(), pages, snaps, Box::new(policy))?;
+        let regulated = RegulatedPolicy::new(Rc::clone(&shared), mode);
+        let policy: Box<dyn om_sched::Policy> = match lane {
+            Some(l) => Box::new(DraftingPolicy::new(regulated, Rc::clone(&shared), l)),
+            None => Box::new(regulated),
+        };
+        let (core, applied) = SchedulerCore::open(cfg.sched.clone(), pages, snaps, policy)?;
         let mut p = Pipeline {
             core,
             shared,
@@ -329,6 +368,7 @@ impl Pipeline {
             decisions: DecisionLog::new(),
             completions: Vec::new(),
             key: pooled_key(),
+            lane_key,
             regulated: BTreeSet::new(),
             forward: ForwardLog::new(mode),
             pending_forward: None,
@@ -428,11 +468,13 @@ impl Pipeline {
             match &d.body().decision {
                 Decision::Admitted { request, .. } => {
                     self.rec.admitted(*request, now)?;
-                    let key = self.key;
+                    let mut keys = vec![self.key];
+                    keys.extend(self.lane_key);
+                    keys.sort();
                     self.shared
                         .borrow_mut()
                         .reg
-                        .event(|r| r.admit(SeqId(*request), &[key]))?;
+                        .event(|r| r.admit(SeqId(*request), &keys))?;
                     self.regulated.insert(*request);
                 }
                 Decision::Preempted { victim, .. } => {
@@ -464,6 +506,9 @@ impl Pipeline {
     /// preempted. The engine is told before the next plan can reuse them.
     fn release(&mut self, request: u64) -> Result<(), OmError> {
         self.engine.end_sequence(request)?;
+        if let Some(lane) = self.shared.borrow_mut().lane.as_mut() {
+            lane.forget(request);
+        }
         if self.regulated.remove(&request) {
             self.shared
                 .borrow_mut()
@@ -618,7 +663,17 @@ impl Pipeline {
         // here, before the engine runs. The records themselves are written
         // in `conclude`.
         self.prepare_forward(plan)?;
-        let eplan = match map::engine_plan(plan) {
+        let planned = self
+            .shared
+            .borrow()
+            .lane
+            .as_ref()
+            .and_then(|l| l.planned.clone());
+        let admitted = planned.as_ref().map(|p| map::AdmittedDrafts {
+            seq_id: p.seq,
+            tokens: &p.tokens,
+        });
+        let (eplan, drafts) = match map::engine_plan_with_drafts(plan, admitted) {
             Ok(p) => p,
             Err(e) => {
                 return Ok(Executed::Failed {
@@ -633,7 +688,7 @@ impl Pipeline {
         // not a guess. If it accepts a plan whose pages could not be read,
         // the recorder cannot write the step and the contract is broken.
         let pre = self.rec.before(&mut self.engine, plan);
-        match self.engine.run_detailed(&eplan) {
+        match self.engine.run_drafted(&eplan, &drafts) {
             Ok(report) => {
                 let pre = pre.map_err(|e| {
                     refuse(
@@ -680,6 +735,12 @@ impl Pipeline {
     fn conclude_inner(&mut self, plan: &StepPlan, executed: Executed) -> Result<Ran, OmError> {
         self.commit_forward(plan)?;
         let key = self.key;
+        let planned = self
+            .shared
+            .borrow_mut()
+            .lane
+            .as_mut()
+            .and_then(|l| l.planned.take());
         match executed {
             Executed::Failed { status, text } => {
                 self.keep_failure(plan.plan_id(), status, text);
@@ -688,6 +749,13 @@ impl Pipeline {
                         .borrow_mut()
                         .reg
                         .event(|r| r.skip(SeqId(s.seq_id), key, SkipReason::EngineError))?;
+                }
+                if let (Some(p), Some(lane)) = (&planned, self.lane_key) {
+                    // The admitted drafts were not verified: a failed pass.
+                    self.shared
+                        .borrow_mut()
+                        .reg
+                        .event(|r| r.skip(SeqId(p.seq), lane, SkipReason::EngineError))?;
                 }
                 Ok(Ran::Failed { status })
             }
@@ -713,14 +781,18 @@ impl Pipeline {
                     let seq = SeqId(s.seq_id);
                     self.shared.borrow_mut().reg.event(|r| {
                         if got.status == RT_OK {
-                            // The reference engine plans no drafts, so it reports
-                            // none: drafted is 0 and the regulator writes a Skip
+                            // The pooled key drafts nothing (the lane's
+                            // drafts are observed on the lane key, below):
+                            // drafted is 0 and the regulator writes a Skip
                             // with the typed reason NoDrafts.
                             r.observe_engine(seq, key, 0, 0, receipt)
                         } else {
                             r.skip(seq, key, SkipReason::EngineError)
                         }
                     })?;
+                }
+                if let (Some(p), Some(lane)) = (&planned, self.lane_key) {
+                    self.conclude_lane(plan, &report, p, lane)?;
                 }
                 let mut sh = self.shared.borrow_mut();
                 if report.status == RT_OK {
@@ -742,6 +814,63 @@ impl Pipeline {
                 Ok(Ran::Result { result, produced })
             }
         }
+    }
+
+    /// The draft lane's verify pass: the regulator observes the engine's
+    /// counts under the lane's key, and the live tables take the pass.
+    fn conclude_lane(
+        &mut self,
+        plan: &StepPlan,
+        report: &StepReport,
+        p: &crate::lane::Planned,
+        lane: ProposerKey,
+    ) -> Result<(), OmError> {
+        let at = plan.seqs().iter().position(|s| s.seq_id == p.seq);
+        let (Some(i), true) = (at, plan.seqs().len() == 1) else {
+            return Err(refuse(
+                "drive.lane",
+                "the step with the lane's admitted drafts is not a plan of that one sequence",
+                format!(
+                    "plan_id={}, seq={}, seqs={}",
+                    plan.plan_id(),
+                    p.seq,
+                    plan.seqs().len()
+                ),
+            ));
+        };
+        if plan.drafts_of(i) != Some(p.tokens.as_slice()) {
+            return Err(refuse(
+                "drive.lane",
+                "the plan's drafts are not the lane's admitted drafts",
+                format!("plan_id={}, seq={}", plan.plan_id(), p.seq),
+            ));
+        }
+        let got = &report.seqs[i];
+        let receipt = om_ir::harness::Digest32(report.receipt_sha256);
+        let drafted = p.tokens.len() as u32;
+        let seq = SeqId(p.seq);
+        let mut sh = self.shared.borrow_mut();
+        if got.status != RT_OK {
+            return sh.reg.event(|r| r.skip(seq, lane, SkipReason::EngineError));
+        }
+        sh.reg
+            .event(|r| r.observe_engine(seq, lane, drafted, got.accepted_drafts, receipt))?;
+        if let Some(l) = sh.lane.as_mut() {
+            l.tables.record(
+                lane,
+                p.prefix_len,
+                drafted as u8,
+                got.accepted_drafts as u8,
+                report.encode_ns,
+            );
+        }
+        Ok(())
+    }
+
+    /// The draft lane's survival and cost tables as the run built them, when
+    /// the lane is on.
+    pub fn lane_tables(&self) -> Option<LaneTables> {
+        self.shared.borrow().lane.as_ref().map(|l| l.tables.clone())
     }
 
     /// Keeps a failure's text, dropping the oldest past [`MAX_FAILURES_KEPT`]

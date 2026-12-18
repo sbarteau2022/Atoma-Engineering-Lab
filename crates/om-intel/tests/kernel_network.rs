@@ -1205,11 +1205,12 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
             KernelVariant::ReferenceAttention | KernelVariant::ReferencePosition => {
                 &["R-001", "R-003"]
             }
-            // Kernels only a step of several sequences reaches, or the
-            // replies under load show: R-033 too.
-            KernelVariant::RtQmvRows | KernelVariant::RtPagedSdpa | KernelVariant::MlxArgmax => {
-                &["R-030", "R-033", "R-034"]
-            }
+            // The joint pass of several rows exists from R-036's pin
+            // (`d2c3cec`) on: R-030, R-033 and R-034 never ran it (card
+            // K-LIN-3 §9).
+            KernelVariant::RtQmvRows => &["R-036"],
+            // A one-sequence served step under load ran them too: R-033.
+            KernelVariant::RtPagedSdpa | KernelVariant::MlxArgmax => &["R-030", "R-033", "R-034"],
             _ => &["R-030", "R-034"],
         };
         assert_eq!(rows, expected, "{}", e.variant);
@@ -1265,11 +1266,20 @@ fn dense_hybrid() -> ModelFacts {
 }
 
 /// What `rt_mlx_model_executor.cpp` runs under the served settings, stated
-/// from its code and independently of the registry: `linear` gives one row
-/// to `mx::quantized_matmul` and two or more decode rows to `linear_rows`;
-/// `paged_step` is one query row with a context before it (a context of at
-/// least two after the step), on every decode row and on a one-token
-/// prefill chunk that follows another.
+/// from its code and independently of the registry:
+///
+/// - `linear` gives a prefill chunk's L rows to `mx::quantized_matmul`
+///   (`:878`), which MLX 0.32.5 dispatches per matrix by L
+///   (`evidence/intake/qmv-rows/AUDIT.txt` §3): L = 1 is `qmv_fast`; from 2
+///   to 16 rows a matrix may go to `qmv_fast`, `qmv_mma` or `qmm` by its
+///   shape (`qmv_mma` takes up to 16 rows, `quantized.cpp` 2226-2229); from
+///   17 every matrix goes to `qmm` or `qmm_splitk`.
+/// - Two or more decode rows go to `linear_rows` (`rt_qmv_rows`).
+/// - The head reads only the last row of a single-sequence pass
+///   (`:1378`, `:1384`), so one row; in a joint decode pass, `linear_rows`.
+/// - `paged_step` is one query row with a context before it (a context of
+///   at least two after the step), on every decode row and on a one-token
+///   prefill chunk that follows another.
 fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> KernelVariant {
     use KernelVariant::*;
     match op {
@@ -1277,7 +1287,9 @@ fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> 
         Operation::Norm => MlxRmsNorm,
         Operation::Linear | Operation::Head if rows == 1 => MlxQmv,
         Operation::Linear | Operation::Head if phase == Phase::Decode => RtQmvRows,
-        Operation::Linear | Operation::Head => MlxQmm,
+        Operation::Head => MlxQmv,
+        Operation::Linear if rows <= 16 => MlxQmatmulDispatch,
+        Operation::Linear => MlxQmm,
         Operation::Position => MlxRope,
         Operation::AttentionPaged if phase == Phase::Decode => RtPagedSdpa,
         Operation::AttentionPaged if rows == 1 && context_after >= 2 => RtPagedSdpa,
@@ -1302,7 +1314,7 @@ fn every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost() {
     let grid = [
         (
             Phase::PrefillChunk,
-            &[1u32, 2, 3, 8, 31, 32, 33, 63, 64][..],
+            &[1u32, 2, 3, 8, 13, 16, 17, 31, 32, 33, 63, 64][..],
         ),
         (Phase::Decode, &[1u32, 2, 3, 4, 8, 9, 16, 32, 33, 100][..]),
     ];
@@ -1346,7 +1358,7 @@ fn every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost() {
             }
         }
     }
-    assert_eq!(probed, 936);
+    assert_eq!(probed, 1071);
 }
 
 #[test]

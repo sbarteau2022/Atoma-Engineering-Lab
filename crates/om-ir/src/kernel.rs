@@ -213,11 +213,10 @@ pub enum KernelVariant {
     /// §3.4.5.1 K-LIN-2). Dequantization form: factored (MLX `qdot`,
     /// K-LIN-6).
     MlxQmv,
-    /// The executor's `linear` on several rows: `mx::quantized_matmul`,
-    /// affine, which MLX gives to `qmv_mma`, `qmm` or `qmm_splitk` by shape
-    /// (K-LIN-4). Dequantization form: per weight (K-LIN-6, K-E2 read). It
-    /// rounds differently from [`KernelVariant::MlxQmv`]
-    /// (`native/rt/rt_qmv_rows.h`).
+    /// The executor's `linear` on enough rows that MLX gives every matrix to
+    /// its matrix kernels, `qmm` or `qmm_splitk` (K-LIN-4).
+    /// Dequantization form: per weight (K-LIN-6, K-E2 read). It rounds
+    /// differently from [`KernelVariant::MlxQmv`] (`native/rt/rt_qmv_rows.h`).
     MlxQmm,
     /// The executor's `linear_rows`: `rt_qmv_rows` (`native/rt/rt_qmv_rows.h`,
     /// packet S-7c), every row summed as MLX's vector kernel sums it alone,
@@ -239,6 +238,17 @@ pub enum KernelVariant {
     MlxSwiglu,
     /// Greedy choice on the device: `mx::argmax` over a row's logits.
     MlxArgmax,
+    /// The executor's `linear` on a prefill piece of a few rows:
+    /// `mx::quantized_matmul`, affine, which MLX gives to a kernel per
+    /// matrix by its dispatch rule (MLX 0.32.5 `quantized.cpp`, read in
+    /// `evidence/intake/qmv-rows/AUDIT.txt` §3): one or two rows go to the
+    /// vector kernel (`qmv_fast`, factored); three or more go to `qmv_mma`
+    /// (per weight) for a matrix that passes its gate (K a multiple of 128,
+    /// N and K at least 512, N a multiple of 16, N x K at least 2^21) and
+    /// stay on `qmv_fast` for one that does not, until the rows reach the
+    /// matrix's vector limit, where `qmm` takes it. The variant is that
+    /// rule, not one kernel: its form is [`DequantForm::ByMatrix`].
+    MlxQmatmulDispatch,
 }
 
 impl KernelVariant {
@@ -256,6 +266,7 @@ impl KernelVariant {
         KernelVariant::MlxGatedDelta,
         KernelVariant::MlxSwiglu,
         KernelVariant::MlxArgmax,
+        KernelVariant::MlxQmatmulDispatch,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -273,6 +284,7 @@ impl KernelVariant {
             KernelVariant::MlxGatedDelta => "mlx-gated-delta",
             KernelVariant::MlxSwiglu => "mlx-swiglu",
             KernelVariant::MlxArgmax => "mlx-argmax",
+            KernelVariant::MlxQmatmulDispatch => "mlx-qmatmul-dispatch",
         }
     }
 
@@ -292,6 +304,7 @@ impl KernelVariant {
             KernelVariant::MlxGatedDelta => 11,
             KernelVariant::MlxSwiglu => 12,
             KernelVariant::MlxArgmax => 13,
+            KernelVariant::MlxQmatmulDispatch => 14,
         })
     }
 
@@ -678,6 +691,12 @@ pub enum DequantForm {
     PerWeight,
     /// The weights expanded to bfloat16 once, before any kernel reads them.
     ExpandedOnce,
+    /// The form depends on the matrix: a dispatch rule that gives each
+    /// matrix of the pass to a kernel of its own form by the matrix's shape
+    /// and the pass's rows ([`KernelVariant::MlxQmatmulDispatch`]). The rule
+    /// is the identity; two variants of this form are bit-equal only if
+    /// their rules are.
+    ByMatrix,
 }
 
 impl DequantForm {
@@ -686,6 +705,7 @@ impl DequantForm {
             DequantForm::Factored => "factored",
             DequantForm::PerWeight => "per_weight",
             DequantForm::ExpandedOnce => "expanded_once",
+            DequantForm::ByMatrix => "by_matrix",
         }
     }
 }

@@ -324,6 +324,7 @@ impl Fixture {
                 kv_dtype: Dtype::F32,
                 executor: om_drive::Executor::Reference,
                 kernels: None,
+                draft: None,
             },
             recurrent,
             _dir: dir,
