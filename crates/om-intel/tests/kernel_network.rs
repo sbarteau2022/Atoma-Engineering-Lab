@@ -412,11 +412,18 @@ fn a_substrate_class_with_no_parity_receipt_holds_nothing() {
         "intel.kernel: no oracle variant for attention_paged in band [decode rows=1 \
          context=4097..=8192 id=0x604d] (hole=H-KERNEL-01, reference-attention: it holds no \
          parity receipt for substrate class linux/arm64; mlx-sdpa: it is of class throughput, \
-         and the purpose needs class oracle; mlx-sdpa: it is of class throughput, and the \
-         purpose needs class oracle; rt-paged-sdpa: it is of class throughput, and the purpose \
-         needs class oracle; rt-paged-sdpa: it is of class throughput, and the purpose needs \
-         class oracle)"
+         and the purpose needs class oracle; rt-paged-sdpa: it is of class throughput, and the \
+         purpose needs class oracle)"
     );
+    // mlx-sdpa and rt-paged-sdpa are two entries each; set aside for one
+    // reason, each is named once.
+    let none = attention.answer.as_ref().unwrap_err();
+    for (i, pair) in none.set_aside.iter().enumerate() {
+        assert!(
+            !none.set_aside[i + 1..].contains(pair),
+            "named twice: {pair:?}"
+        );
+    }
 }
 
 // ------------------------------------------------------------ speculation

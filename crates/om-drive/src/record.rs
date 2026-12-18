@@ -41,7 +41,9 @@
 //! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read) |
 //! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
-//! | `band`, `launches`, `weight_bytes_read` | `NotReported(NoKernelRegistry)`, `NotReported(NoPerKernelCounters)` (the reference executor has neither) |
+//! | `band` | for a run that binds kernels ([`StepKernels`]), the band of the executor pass the sequence ran in ([`PassRule`]); else `NotReported(NoKernelRegistry)` |
+//! | `kernels` | the bound variants of that band, filled by the log (K-R3); a run that binds none writes version 1 steps, as before |
+//! | `launches`, `weight_bytes_read` | `NotReported(NoPerKernelCounters)` (no executor counts them) |
 //! | `store_calls`, `compiles`, `graph_builds` | `NotReported(NoStoreCounter)`, `NotReported(NoBuildCounters)` |
 //! | measured `wall_ns`, `encode_ns` | the engine's timeline (`done_ns - submit_ns`) and the report's `encode_ns` |
 //! | measured `gpu_ns`, `launch_times` | `NotReported(NoGpuTimer)`, `NotReported(NoPerKernelCounters)` |
@@ -54,15 +56,17 @@
 //! closes with `StopReason::Refusal`, and the failure is in the scheduler's
 //! logs (`StepFailed`) and the regulator's (a `Skip` with `EngineError`).
 
+use crate::config::{EngineSpec, Executor};
 use crate::policy::refuse;
 use crate::writer::LogWriter;
-use om_core::{CoreLog, Identity, RequestClose, StepDraft};
-use om_engine_sys::engine::{Engine, PageId, SnapshotId, StepReport};
+use om_core::{CoreLog, Identity, KernelBinding, RequestClose, StepDraft};
+use om_engine_sys::engine::{AttnRead, Engine, PageId, SnapshotId, StepReport, TestArm};
 use om_ir::core::{
     NotReportedReason, PageRef, Phase, Reported, RequestMeasured, RowOutput, SamplingRule,
     StepMeasured, StopReason,
 };
 use om_ir::harness::Digest32;
+use om_ir::kernel::Band;
 use om_ir::regulator::Mode;
 use om_ir::HoleId;
 use om_ir::OmError;
@@ -80,6 +84,132 @@ pub fn core_request_id(attempt: u32, request: u64) -> u64 {
 
 /// The largest request id the driver accepts.
 pub const MAX_REQUEST_ID: u64 = (1 << 48) - 1;
+
+/// How the executor groups a plan's sequences into passes: what a step's
+/// band is the band of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PassRule {
+    /// Every sequence is its own pass. The reference executor computes each
+    /// row on its own (`rt_reference_executor.cpp`: per-row loops over the
+    /// sub-plan), so a sequence's rows are its pass.
+    Alone,
+    /// The MLX executor under the served settings
+    /// (`rt_mlx_model_executor.cpp`, `execute`): a sequence of one query
+    /// token with a context, no drafts and no embeddings (`is_row`) is a row;
+    /// the rows, in plan order, go through the model together `max` at a
+    /// time (`kQmvRowsMax`); a group of two or more is one decode pass of
+    /// that many rows, and a group of one, like every other sequence, runs
+    /// alone.
+    Rows { max: u32 },
+}
+
+/// `kQmvRowsMax`, read from the executor's header, the file it compiles.
+fn qmv_rows_max() -> Result<u32, OmError> {
+    const HEADER: &str = include_str!("../../../native/rt/rt_qmv_rows.h");
+    const KEY: &str = "constexpr int kQmvRowsMax = ";
+    HEADER
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(KEY))
+        .and_then(|rest| rest.strip_suffix(';'))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+        .filter(|n| *n >= 2)
+        .ok_or_else(|| {
+            refuse(
+                "drive.kernels",
+                "the row kernel's header states no row cap of two or more",
+                "file=native/rt/rt_qmv_rows.h, key=kQmvRowsMax",
+            )
+        })
+}
+
+/// The kernels a run binds and how its steps fall into passes.
+pub(crate) struct StepKernels {
+    pub binding: KernelBinding,
+    pub rule: PassRule,
+}
+
+impl StepKernels {
+    /// The kernels `spec` binds, if any. The pass rule is the executor's: the
+    /// reference executor's, or the MLX executor's under the served settings
+    /// (the paged read, no test arm). Kernels bound under any other MLX
+    /// setting are refused by name: what that executor groups is not stated
+    /// here.
+    pub fn of(spec: &EngineSpec) -> Result<Option<StepKernels>, OmError> {
+        let Some(binding) = &spec.kernels else {
+            return Ok(None);
+        };
+        let rule = match &spec.executor {
+            Executor::Reference => PassRule::Alone,
+            Executor::Mlx(src)
+                if src.settings.attn_read == AttnRead::PagedDecode
+                    && src.settings.test_arm == TestArm::Off =>
+            {
+                PassRule::Rows {
+                    max: qmv_rows_max()?,
+                }
+            }
+            Executor::Mlx(src) => {
+                return Err(refuse(
+                    "drive.kernels",
+                    "kernels are bound for the MLX executor only under the served settings",
+                    format!(
+                        "attn_read={:?}, test_arm={:?}",
+                        src.settings.attn_read, src.settings.test_arm
+                    ),
+                ))
+            }
+        };
+        Ok(Some(StepKernels {
+            binding: binding.clone(),
+            rule,
+        }))
+    }
+}
+
+impl PassRule {
+    /// For each sequence of `plan`, the band of the joint pass it ran in, or
+    /// `None` when it ran alone. A joint pass's band is a decode band of the
+    /// group's rows at the longest context any of them reaches: the executor
+    /// runs the group with the decode row kernels (`linear_rows`, the paged
+    /// read), a one-token prefill chunk with a context in it included, and
+    /// the binding names what runs. Only the sequences the engine answered OK
+    /// are grouped: a sequence the executor refused inside a group is not
+    /// told apart from one it refused before grouping, so after such a
+    /// refusal a group's band may differ from the executor's (the step is
+    /// then still recorded, under the band stated here).
+    fn joint(self, plan: &StepPlan, report: &StepReport) -> Result<Vec<Option<Band>>, OmError> {
+        let mut out = vec![None; plan.seqs().len()];
+        let PassRule::Rows { max } = self else {
+            return Ok(out);
+        };
+        let rows: Vec<usize> = plan
+            .seqs()
+            .iter()
+            .zip(&report.seqs)
+            .enumerate()
+            .filter(|(_, (s, got))| {
+                got.status == RT_OK
+                    && s.query_len == 1
+                    && s.context_len > 0
+                    && s.draft_count == 0
+                    && s.embed_count == 0
+            })
+            .map(|(i, _)| i)
+            .collect();
+        for group in rows.chunks(max as usize).filter(|g| g.len() >= 2) {
+            let context = group
+                .iter()
+                .map(|&i| plan.seqs()[i].context_len.saturating_add(1))
+                .max()
+                .unwrap_or(0);
+            let band = Band::of(Phase::Decode, group.len() as u32, context)?;
+            for &i in group {
+                out[i] = Some(band);
+            }
+        }
+        Ok(out)
+    }
+}
 
 struct Open {
     core_id: u64,
@@ -109,6 +239,8 @@ pub(crate) struct PreRead {
 
 pub(crate) struct Recorder {
     log: LogWriter,
+    /// How steps fall into passes, for a run that binds kernels.
+    rule: Option<PassRule>,
     identity: Identity,
     page_tokens: u32,
     ms_per_tick: u32,
@@ -143,9 +275,15 @@ impl Recorder {
         identity: Identity,
         page_tokens: u32,
         ms_per_tick: u32,
+        kernels: Option<StepKernels>,
     ) -> Result<Recorder, OmError> {
+        let (binding, rule) = match kernels {
+            Some(k) => (Some(k.binding), Some(k.rule)),
+            None => (None, None),
+        };
         Ok(Recorder {
-            log: LogWriter::open(identity.clone())?,
+            log: LogWriter::open(identity.clone(), binding)?,
+            rule,
             identity,
             page_tokens,
             ms_per_tick,
@@ -364,6 +502,10 @@ impl Recorder {
     ) -> Result<Vec<(u64, u32)>, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut produced = Vec::new();
+        let joint = match self.rule {
+            Some(rule) => rule.joint(plan, report)?,
+            None => Vec::new(),
+        };
         for (i, (s, got)) in plan.seqs().iter().zip(&report.seqs).enumerate() {
             if got.status != RT_OK {
                 continue;
@@ -463,18 +605,36 @@ impl Recorder {
                     *last = RowOutput::Token(token);
                 }
             }
+            let phase = if s.context_len >= prompt_len {
+                Phase::Decode
+            } else {
+                Phase::PrefillChunk
+            };
+            // The band of the pass the rows ran in (K-R3), for a run that
+            // binds kernels: the joint decode pass, else the sequence alone,
+            // at the longest context reached after the step.
+            let band = match (self.rule, joint.get(i).copied().flatten()) {
+                (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
+                (Some(_), Some(joint)) => Reported::Value(joint.id()),
+                (Some(_), None) => {
+                    let after = u32::try_from(end).map_err(|_| {
+                        refuse(
+                            "drive.record",
+                            "a step's context does not fit a band",
+                            format!("plan_id={}, request={id}, context={end}", plan.plan_id()),
+                        )
+                    })?;
+                    Reported::Value(Band::of(phase, rows, after)?.id())
+                }
+            };
             let draft = StepDraft {
-                phase: if s.context_len >= prompt_len {
-                    Phase::Decode
-                } else {
-                    Phase::PrefillChunk
-                },
+                phase,
                 position_start: s.context_len,
                 input_tokens: tokens.to_vec(),
                 outputs,
                 plan_id: plan.plan_id(),
                 engine_receipt: Digest32(report.receipt_sha256),
-                band: Reported::NotReported(NotReportedReason::NoKernelRegistry),
+                band,
                 launches: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
                 weight_bytes_read: Reported::NotReported(NotReportedReason::NoPerKernelCounters),
                 pages_read: read,
@@ -1174,7 +1334,7 @@ mod tests {
             },
         )
         .unwrap();
-        (engine, Recorder::new(f.identity, 4, 1).unwrap())
+        (engine, Recorder::new(f.identity, 4, 1, None).unwrap())
     }
 
     fn first_page(engine: &mut Engine) -> PageId {
@@ -1217,6 +1377,94 @@ mod tests {
         let b = rec.page_ref(&mut engine, page).unwrap();
         assert_eq!(a, b);
         assert_eq!(rec.page_digest_counts(), (1, 1));
+    }
+
+    /// The MLX executor's grouping (`rt_mlx_model_executor.cpp`, `execute`):
+    /// the rows the engine answered, in plan order, `max` at a time; a group
+    /// of two or more is one decode pass at the longest context reached, a
+    /// group of one and every other sequence run alone.
+    #[test]
+    fn rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone() {
+        use om_sched::abi::{PageRef as Slot, PlanLimits, Sampling, SeqStep, RT_INVALID_ARGUMENT};
+        use om_sched::determinism::Mode as DetMode;
+        let limits = PlanLimits {
+            page_tokens: 16,
+            page_count: 8,
+            snapshot_count: 0,
+            vocab_size: 260,
+            has_recurrent: false,
+        };
+        // (context, query tokens, answered): a row; a prefill chunk; a row;
+        // a row; a row the engine refused.
+        let shape = [
+            (4, 1, true),
+            (0, 3, true),
+            (9, 1, true),
+            (2, 1, true),
+            (5, 1, false),
+        ];
+        let seqs = shape
+            .iter()
+            .enumerate()
+            .map(|(i, &(context_len, n, _))| SeqStep {
+                seq_id: i as u64 + 1,
+                tokens: vec![7; n],
+                context_len,
+                pages: vec![Slot {
+                    index: i as u32,
+                    generation: 1,
+                }],
+                snapshot_in: None,
+                snapshot_out: None,
+                sample: Sampling::Greedy,
+                drafts: vec![],
+                emit_logits: false,
+                embed_spans: vec![],
+            })
+            .collect();
+        let plan = StepPlan::build(1, DetMode::Deterministic, seqs, &limits).unwrap();
+        let report = StepReport {
+            plan_id: 1,
+            status: RT_INVALID_ARGUMENT,
+            failure: String::new(),
+            seqs: shape
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, _, ok))| om_engine_sys::engine::SeqReport {
+                    seq_id: i as u64 + 1,
+                    status: if ok { RT_OK } else { RT_INVALID_ARGUMENT },
+                    tokens: if ok { vec![7] } else { vec![] },
+                    accepted_drafts: 0,
+                    snapshot_out: None,
+                })
+                .collect(),
+            logits: vec![],
+            receipt_sha256: [0; 32],
+            encode_ns: 0,
+            gpu_ns: 0,
+            timeline: om_engine_sys::engine::Timeline {
+                submit_ns: 0,
+                start_ns: 0,
+                exec_end_ns: 0,
+                done_ns: 0,
+            },
+        };
+        let pair = Some(Band::of(Phase::Decode, 2, 10).unwrap());
+        assert_eq!(
+            PassRule::Rows { max: 2 }.joint(&plan, &report).unwrap(),
+            vec![pair, None, pair, None, None]
+        );
+        let three = Some(Band::of(Phase::Decode, 3, 10).unwrap());
+        assert_eq!(
+            PassRule::Rows { max: 8 }.joint(&plan, &report).unwrap(),
+            vec![three, None, three, three, None]
+        );
+        assert_eq!(
+            PassRule::Alone.joint(&plan, &report).unwrap(),
+            vec![None; 5]
+        );
+        // The cap the served rule uses is the executor header's.
+        assert!(qmv_rows_max().unwrap() >= 2);
     }
 
     #[test]

@@ -1388,7 +1388,8 @@ mod tests {
             text.contains(
                 "    attention_paged (10 layers) -> none (H-KERNEL-01; reference-attention: it \
                  is of class oracle, and the purpose needs class throughput; mlx-sdpa: backend \
-                 mlx is not compiled into this build"
+                 mlx is not compiled into this build; rt-paged-sdpa: backend mlx is not \
+                 compiled into this build)\n"
             ),
             "{text}"
         );

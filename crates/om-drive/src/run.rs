@@ -80,12 +80,13 @@ use crate::pipeline::Ran;
 use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
 use crate::policy::{refuse, RegSide};
 use crate::record::ForwardLog;
+use crate::record::StepKernels;
 #[cfg(feature = "test-seam")]
 use crate::record::MAX_REQUEST_ID;
 use om_core::replay::compare;
-use om_core::CoreLog;
 #[cfg(feature = "test-seam")]
 use om_core::Identity;
+use om_core::{CoreLog, Entry};
 use om_ir::harness::Digest32;
 use om_ir::regulator::Mode;
 use om_ir::OmError;
@@ -489,6 +490,7 @@ pub fn run_with_env(
     dir: &Path,
 ) -> Result<EnvRun, OmError> {
     let ms = cfg.ms_per_tick;
+    let kernels = StepKernels::of(spec)?;
     let engine = build_engine(&cfg, spec, &identity)?;
     let mut pipe = Pipeline::open_with(
         &cfg,
@@ -497,6 +499,7 @@ pub fn run_with_env(
         RegSide::live(cfg.regulator),
         spec.executor.backend(),
         env,
+        kernels,
     )?;
     let mut completions = Vec::new();
     for req in requests {
@@ -743,6 +746,28 @@ fn verify_run_inner(
         ms_per_tick: manifest.ms_per_tick,
     };
     let identity = recorded.identity().clone();
+    // The record states whether the run bound kernels (K-R3): a run whose
+    // steps name them is replayed with the kernels the spec binds, and the
+    // replay's steps must name the same; a run whose steps do not (every
+    // run recorded before kernels were bound) is replayed binding none.
+    let names_kernels = recorded
+        .entries()
+        .iter()
+        .any(|e| matches!(e, Entry::Step(s) if !s.body().is_version_1()));
+    let kernels = if names_kernels {
+        match StepKernels::of(spec).map_err(|e| named("engine", e))? {
+            Some(k) => Some(k),
+            None => {
+                return Err(refuse(
+                    "drive.verify",
+                    "the run's steps name their kernels and the engine spec binds none",
+                    format!("file={FILE_CORE}"),
+                ))
+            }
+        }
+    } else {
+        None
+    };
     let engine = build_engine(&cfg, spec, &identity).map_err(|e| named("engine", e))?;
     let owned_env;
     let forward_env = match env {
@@ -759,6 +784,7 @@ fn verify_run_inner(
         RegSide::replaying(&reg_log),
         spec.executor.backend(),
         forward_env,
+        kernels,
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
     if pipe.inputs.receipts()[0].digest() != first.digest() {

@@ -5,7 +5,8 @@
 # (crates/om-ir/src/kernel.rs, crates/om-ir/src/core.rs (the step receipt's
 # kernels), crates/om-core/src/log.rs (the kernel binding),
 # crates/om-intel/src/kernels.rs, crates/om-intel/src/speculation.rs,
-# crates/om-server/src/intel.rs, crates/om-server/src/mlx.rs).
+# crates/om-server/src/intel.rs, crates/om-server/src/mlx.rs, and the step
+# receipts' handover in crates/om-drive/src/{writer,record,run}.rs).
 #
 # Usage: scripts/verify/kernel_network_faults.sh
 #
@@ -398,6 +399,38 @@ run_fault M59 crates/om-server/src/intel.rs om-server \
     "AcceleratorAnswer::Device(a) => Some(a)," \
     "AcceleratorAnswer::Device(_) => None," \
     "Hand the kernel network no device record"
+
+# ---- K-R3 live: a run that binds kernels names them in every step.
+
+run_fault M60 crates/om-drive/src/writer.rs om-drive \
+    "if let Err(e) = log.bind_kernels(binding) {" \
+    "if let Err(e) = Ok::<(), OmError>(drop(binding)) {" \
+    "Drop the bind_kernels call: steps name no kernels" "--test kernels"
+
+run_fault M61 crates/om-drive/src/record.rs om-drive \
+    "Reported::Value(Band::of(phase, rows, after)?.id())" \
+    "Reported::Value(Band::of(Phase::Decode, rows, after)?.id())" \
+    "Record a sequence's own pass in the wrong phase's band" "--test kernels"
+
+run_fault M62 crates/om-drive/src/record.rs om-drive \
+    ".filter(|g| g.len() >= 2)" \
+    ".filter(|g| !g.is_empty())" \
+    "Record a group of one row as a joint pass"
+
+run_fault M63 crates/om-drive/src/record.rs om-drive \
+    "rows.chunks(max as usize)" \
+    "rows.chunks(usize::MAX)" \
+    "Group rows past the executor's row cap"
+
+run_fault M64 crates/om-drive/src/run.rs om-drive \
+    "Some(k) => Some(k)," \
+    "Some(_) => None," \
+    "Replay a run that named its kernels binding none" "--test kernels"
+
+run_fault M65 crates/om-intel/src/kernels.rs om-intel \
+    "    set_aside.dedup();" \
+    "" \
+    "State a variant's set-aside reason once per entry"
 
 echo "----"
 echo "Summary: $KILLED/$TOTAL killed, $SURVIVED survived"

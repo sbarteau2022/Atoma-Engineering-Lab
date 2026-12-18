@@ -725,6 +725,8 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,
+            // Every step receipt names the variants of its band (K-R3).
+            kernels: Some(kernels.binding()?),
         },
         proof,
         weights_bytes,

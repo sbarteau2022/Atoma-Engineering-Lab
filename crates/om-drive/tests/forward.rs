@@ -343,6 +343,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
         model: inputs_no_dtype.model.clone(),
         kv_dtype: Dtype::F32,
         executor: om_drive::Executor::Reference,
+        kernels: None,
     };
     let env_derive_needs = shipped_env_no_accel();
     let run_dir = Dir::new("forward-no-dtype-run");

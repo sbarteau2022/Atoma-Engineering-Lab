@@ -328,9 +328,14 @@ pub const VARIANTS: &[Entry] = &[
         layer_kinds: ATTN_AND_GD,
         weights: WeightAccept::DenseCheckedAtLoad {
             types: &[Dtype::F32, Dtype::F16, Dtype::Bf16],
-            check: "rt_mlx_model_executor.cpp: the load converts float32 and float16 tensors to \
-                    bfloat16, and expect() refuses at attach a tensor the forward reads in \
-                    another type or shape",
+            check: "native/rt/rt_mlx_model_executor.cpp at 333d0de: the constructor runs \
+                    load() then check_tensors() (lines 481-482); load() converts every float32 \
+                    or float16 tensor but A_log and dt_bias to bfloat16 (line 634); \
+                    check_tensors() calls expect(name, bfloat16, shape) on model.norm.weight \
+                    (728), input_layernorm and post_attention_layernorm (736-737), q_norm and \
+                    k_norm (745-746) and linear_attn.norm (758); expect() fails \
+                    RT_INVALID_ARGUMENT on a missing tensor or another element type or shape \
+                    (663-672)",
         },
         ..MLX
     },
@@ -687,7 +692,9 @@ pub struct NoVariant {
     pub band: Band,
     pub purpose: Purpose,
     /// Every registered entry for the operation and why it was set aside,
-    /// by variant id. Empty when none is registered for the operation.
+    /// by variant id, each (variant, reason) pair once: entries of one
+    /// variant set aside for the same reason are one line. Empty when none
+    /// is registered for the operation.
     pub set_aside: Vec<(KernelVariant, Unfit)>,
     /// Entries that fit and could not be ranked, by variant id: at least
     /// two fit, and these have no cost measured on this substrate class in
@@ -842,6 +849,9 @@ pub fn select<'r>(
         }
     }
     set_aside.sort_by_key(|(v, why)| (v.id(), *why));
+    // A variant registered as several entries (one per phase or row span)
+    // set aside for the same reason by each is one reason, stated once.
+    set_aside.dedup();
     let none = |set_aside, unranked, tied| NoVariant {
         operation: ask.operation,
         band: ask.band,
@@ -1637,9 +1647,8 @@ mod tests {
             "intel.kernel: no throughput variant for attention_paged in band [decode rows=1 \
              context=65..=128 id=0x6047] (hole=H-KERNEL-01, reference-attention: it is of class \
              oracle, and the purpose needs class throughput; mlx-sdpa: backend mlx is not \
-             compiled into this build; mlx-sdpa: backend mlx is not compiled into this build; \
-             rt-paged-sdpa: backend mlx is not compiled into this build; rt-paged-sdpa: backend \
-             mlx is not compiled into this build)"
+             compiled into this build; rt-paged-sdpa: backend mlx is not compiled into this \
+             build)"
         );
     }
 

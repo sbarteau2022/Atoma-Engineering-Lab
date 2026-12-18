@@ -19,7 +19,7 @@ use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
-use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder};
+use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
 use om_intel::kernels::{needs, Machine, Need, Registry};
@@ -273,13 +273,15 @@ impl Pipeline {
         identity: Identity,
         reg: RegSide,
         backend: Backend,
+        kernels: Option<StepKernels>,
     ) -> Result<Pipeline, OmError> {
         let env = ForwardEnv::shipped()?;
-        Pipeline::open_with(cfg, engine, identity, reg, backend, &env)
+        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, kernels)
     }
 
     /// `backend` is the executor `engine` was built with; an acting
-    /// regulator is held to its lossless sets.
+    /// regulator is held to its lossless sets. `kernels` are the kernels the
+    /// run binds, written into every step receipt (K-R3).
     pub fn open_with(
         cfg: &DriveConfig,
         engine: Engine,
@@ -287,6 +289,7 @@ impl Pipeline {
         reg: RegSide,
         backend: Backend,
         env: &ForwardEnv,
+        kernels: Option<StepKernels>,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
         let mut engine = engine;
@@ -321,7 +324,7 @@ impl Pipeline {
             core,
             shared,
             engine,
-            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick)?,
+            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
             completions: Vec::new(),

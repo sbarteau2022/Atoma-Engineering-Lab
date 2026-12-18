@@ -141,6 +141,7 @@ pub fn attach(
             model: checkpoint.description,
             kv_dtype: REFERENCE_DTYPE,
             executor: Executor::Reference,
+            kernels: None,
         },
     ))
 }
@@ -153,6 +154,7 @@ pub fn engine_spec(dir: &Path) -> Result<EngineSpec, OmError> {
         model: discover(dir)?.description,
         kv_dtype: REFERENCE_DTYPE,
         executor: Executor::Reference,
+        kernels: None,
     })
 }
 
