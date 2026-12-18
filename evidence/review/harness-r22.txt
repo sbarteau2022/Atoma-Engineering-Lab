@@ -767,3 +767,57 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
     preregistration cannot be frozen before it is.
     Packet: CTX-1, second wave, after PORT-1 and OBS-2 (it needs the phase
     records, the attempt records and the after-reply hook).
+
+  13a. THE WORK GRAPH BESIDE THE REPORT (owner, 2026-12-18 20:46Z)
+
+  The owner: a reset needs the recurrent, context-relational typed IR DAG
+  as a code graph, as well as the report.
+
+  Why it is right. The report is a list. What section 13 names as lost,
+  understanding never written down, is mostly relations: this function is
+  called from there, this file was read because of that failure, this edit
+  answers that gate. A list does not carry relations; a typed graph does.
+
+  What exists, stated exactly. om-dag version 1 (ONE_MIND 3.5.2) is a DAG
+  of typed prompt spans keyed by span identity, built to reuse cached
+  state. It has a Code span kind. It is not yet a graph of files and
+  symbols with typed links between them, and the typed-link walk with
+  use-learned strengths (DAG-4, 3.5.3) is designed and not built; it
+  waits on PR-MEM-2. So this is a build on om-dag, not a switch to turn on.
+
+  Design
+    nodes      What the receipts prove the run touched: a file, a span of
+               it that was read, an edit, a command, a gate result, an
+               attempt (section 12), a hypothesis, a report. Each node
+               holds the digest of the receipt that proves it.
+    links,     Written by the harness from receipts, no model call: read,
+    proven     edited, ran, failed-at, passed-at, answers (attempt to
+               attempt), produced-by. Order in time gives the recurrence.
+    links,     Written by the model: calls, defines, depends-on, because.
+    claimed    Kept under their own type and never mixed with proven
+               links. A claimed link is checked when a later read can
+               prove or deny it.
+    one graph  The span identity of a read file is the om-dag node
+               identity. So the work graph and the cache index name the
+               same thing, and a file fetched again after a reset reuses
+               its cached state on our server instead of being computed
+               again. This removes most of the re-reading cost listed in
+               section 13, and no other harness can do it, because none
+               shares an identity with its server's cache.
+    injected   Not the whole graph. The nodes within a set number of typed
+               links of the open items in the report, proven links first,
+               inside the one-tenth budget shared with the report. The
+               rest is recalled on demand by a typed-link walk from a
+               named node (relational neighbourhood), never by wording.
+    stored     In the run folder as receipts; projected to SQLite for
+               cross-run queries. The short-term memory holds summaries,
+               not the graph.
+
+  PR-CTX-1 gains a fourth arm:
+      D  report and work graph, then reset
+  B is kept so the graph's own contribution is measured (D against B),
+  and the added measure is re-read cost after a reset: prompt ids computed
+  again against ids reused from cache.
+  Packets: CTX-1 (report, reset, readback) then CTX-2 (work graph on
+  om-dag). CTX-2 is coordinated with the engine thread, which owns om-dag
+  and DAG-4.
