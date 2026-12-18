@@ -42,7 +42,7 @@ use om_regulator::RegulatorLog;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, StepResult, RT_OK, RT_UNSUPPORTED};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::record::InputEvent;
-use om_sched::types::{FinishReason, Request};
+use om_sched::types::Request;
 use om_sched::{Completion, Decision, DecisionLog, InputLog, Output, SchedulerCore};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -569,12 +569,7 @@ impl Pipeline {
             self.rec.finished(&c)?;
             {
                 let mut sh = self.shared.borrow_mut();
-                match c.reason {
-                    FinishReason::Stop => sh.know.finished(c.tokens.len() as u32, false),
-                    FinishReason::Length => sh.know.finished(c.tokens.len() as u32, true),
-                    // Any other end says nothing of how long a reply runs.
-                    _ => {}
-                }
+                sh.know.finished(&c.reason, c.tokens.len() as u32);
                 sh.know.ended(c.id);
             }
             self.completions.push(c);

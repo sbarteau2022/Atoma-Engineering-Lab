@@ -237,3 +237,41 @@ after the first run except by a dated amendment that says what and why.
   - The dense-fixture null says the next rule to test is one that uses the
     cap-censored lengths properly (a survival estimate rather than treating
     capped as infinite). To be preregistered before it is tried.
+
+ 5.7 After the independent review (2026-12-18; review file
+  evidence/review/length-history-R15.txt on submit/length-history-review,
+  4e2002b: CERTIFIABLE at 2cd03c1, no blocker, seven should-fix). Nothing
+  above is rewritten; these correct or bound it.
+  Wording of 5.5, corrected:
+  - "the prediction is the bound" on the dense fixture is too strong. In 6
+    of the 24 dense cases some predictions are below the bound (36 in all);
+    they change no decision, so the counts still equal withheld's.
+  - "gains only where fewer than a quarter of recent replies hit their cap"
+    is not a property of a whole run. It holds per prediction, over the kept
+    lengths above what that request has generated. Recurrent seed 8 gains 40
+    steps with 9 of 24 replies capped; dense seeds 6 and 8 have the same 15
+    of 24 early stops as it and gain nothing.
+  - The window never binds: a run has 24 requests, the longest history seen
+    is 22, W is 64. These results say nothing about windowing.
+  - Part 3 promised the effect of W, N and the three-quarter point on the
+    development seeds. The author did not run it. The reviewer did, on the
+    hold-out: moving the index by one either way, N to 5, or W to 8 each
+    still pass H-2 and H-3. That is the reviewer's run, reported here as
+    theirs; it also means the result is not a knife-edge of those settings.
+  Test gaps closed (each was a surviving mutant of the review):
+  - strict "above g": policy test a_length_equal_to_what_the_request_has_
+    generated_is_not_above_it.
+  - only Stop and Length feed the history: the choice moved into
+    Knowledge::finished(reason, n) and is pinned by only_a_stop_or_a_length_
+    end_is_kept (cancel, deadline, engine and step failures are not kept).
+  - the asking request is counted at its prediction:
+    the_asking_request_is_counted_at_its_prediction_too.
+  - the rules text hard-codes 64 and 4: the_rules_text_states_the_constants_
+    the_code_uses pins both constants and the two phrases; the hold-out test
+    now asserts the six totals of 5.4 exactly; every grid case asserts the
+    three arms record three different scheduler policy digests.
+  Left as is: the final clamp in counted_len (max held+1, min bound) cannot
+  fire with the current rule; it is kept as the stated invariant of part 3.
+  Still owed: a committed in-run test with a cancelled request (the reviewer
+  ran one by hand: it works and replays), and a workload long enough for the
+  window to bind.

@@ -36,6 +36,8 @@ struct Counted {
     replies: BTreeMap<u64, Vec<u32>>,
     /// Requests that ended on a stop token, before their cap.
     stopped: u64,
+    /// The scheduler policy digest the run's manifest records.
+    sched_policy: String,
     /// Per decision point: decisions, those not the default, and each
     /// chosen action with its count.
     decisions: BTreeMap<String, (u64, u64, BTreeMap<String, u64>)>,
@@ -187,6 +189,7 @@ fn drive_with(
         ended_at,
         replies,
         stopped,
+        sched_policy: record.manifest.sched_policy.to_string(),
         decisions,
     }
 }
@@ -408,6 +411,12 @@ fn three_arms(
     assert_eq!(off.replies.len() as u64, HISTORY_REQUESTS, "{tag}");
     assert_eq!(off.replies, withheld.replies, "{tag}");
     assert_eq!(off.replies, in_run.replies, "{tag}");
+    // Three policies, three digests in the records: the default's, the
+    // acting policy's (version 4, unchanged by this packet) and the history
+    // policy's. A replay reads the arm from this digest.
+    assert_ne!(off.sched_policy, withheld.sched_policy, "{tag}");
+    assert_ne!(withheld.sched_policy, in_run.sched_policy, "{tag}");
+    assert_ne!(off.sched_policy, in_run.sched_policy, "{tag}");
     println!(
         "LENGTH-HISTORY {model} seed {seed} pages {pages} every {between} | stopped early {}/{}",
         off.stopped, HISTORY_REQUESTS
@@ -589,4 +598,8 @@ fn length_history_on_the_hold_out_seeds() {
     // the result and must be written there as one.
     assert!(h2, "H-2 no longer holds");
     assert!(h3, "H-3 no longer holds");
+    // The totals quoted in part 5.4, exactly.
+    assert_eq!((off.steps, off.tokens_in), (7662, 44168));
+    assert_eq!((wh.steps, wh.tokens_in), (8667, 41916));
+    assert_eq!((inr.steps, inr.tokens_in), (8497, 41874));
 }
