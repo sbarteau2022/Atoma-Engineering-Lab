@@ -674,3 +674,96 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   or fail gives no distance. For such gates the only evidence of progress
   is a new finding, and the stall bound does the work. Preregistered in
   PORT-1 before it is built.
+
+
+13. CONTEXT CONTINUITY: SITREP AND RESET (owner, 2026-12-18 20:40Z)
+
+  Idea (owner). The embedded short-term memory and the model's access to
+  its own telemetry carry a long run across the context limit. At each
+  compaction the harness writes a situation report (goal, objective state,
+  telemetry summary, short-term-memory summary), saves it to the short-term
+  memory, and injects it again every time. His question: once the report is
+  written and everything is tracked, what are the consequences of deleting
+  the context window instead of compacting it?
+
+  What already exists. PH-1 (on main, not wired until HW-1) archives every
+  context the model was shown, by digest, and recalls any of it exactly by
+  reference. So nothing a reset drops is lost from the record. What a reset
+  drops is only what is in the window and in no record.
+
+  Frontier, first read (secondary sources, 2026-12-18; primaries are owed
+  before the preregistration is frozen, so no number is cited here):
+    - Recall from a window degrades as the window fills, well below the
+      limit ("context rot"; Chroma's report; Liu et al. 2023, "Lost in the
+      Middle"). A larger window delays this and does not remove it.
+    - The published practice for long runs is three moves: compaction,
+      structured notes kept outside the window, and sub-agents with clean
+      windows that return a short summary (Anthropic's context engineering
+      post; Sourcegraph's 2026 guide repeats it).
+    - A stated known failure of compaction: what the summary leaves out is
+      retried by the fresh window.
+    - IR-C-HARF-01 (this repo): none of the 14 harnesses audited rebuilds
+      its context from a verifiable record. Their summaries are model text.
+  Not found yet: a controlled comparison of reset-from-report against
+  compaction on one task set. If none exists, this measurement is new.
+
+  Consequences of deleting the window (the answer, before measurement)
+    gained   The window stays small, so each turn is faster and holds less
+             memory on the 8 GB M1; no degradation from a full window; the
+             next context is built by the harness from records, so it is
+             replayable and auditable in a way a compacted window is not.
+    lost     (1) Understanding that was never written down: what the model
+             inferred from code it read, a constraint stated once, why an
+             in-flight choice was made. (2) The report's omissions are
+             invisible: the model cannot miss what it does not know it
+             dropped. (3) Re-reading cost: files and results are fetched
+             again. (4) The server's cached prefix is gone at every reset
+             (compaction also discards most of it).
+    so       The report cannot be only the model's own summary. It has two
+             parts, and the first is not written by the model.
+
+  Design
+    harness part   Written by the harness from the receipt chain and the
+    (facts)        SQLite projection, no model call: the goal verbatim, the
+                   phase, the gate table with measured results, the last
+                   attempts with their failure causes (section 12), files
+                   changed, pending tool state, open items, and exact
+                   references to archived contexts.
+    model part     Written by the model before the reset: what it now
+    (understanding) understands, the hypothesis in play, the next step and
+                   why. Checked by the harness for the required fields;
+                   a report missing one is refused and asked again.
+    saved          The whole report is a receipt in the chain and an entry
+                   in the short-term memory, so later runs recall it.
+    injected       After a reset or a compaction the harness injects the
+                   report itself; the model is not trusted to go and read
+                   it. Budget fixed at one tenth of the window to start,
+                   facts first; the bound is a preregistered parameter,
+                   not a guess left in code. Everything else is on demand:
+                   exact recall by reference, and a typed query on its own
+                   telemetry.
+    readback       First step after a reset: the model restates goal, gate
+                   state and next step; the harness compares the first two
+                   with its own records and refuses to continue on a
+                   mismatch. This catches a bad reset at once instead of
+                   thirty turns later.
+
+  PR-CTX-1 (DRAFT, not frozen)
+    Arms, same model, same task set, same token ceiling per task:
+      A  compaction as the frontier does it (model summary replaces the
+         history, recent turns kept)
+      B  report, then reset (this section)
+      C  compaction with the report injected (the owner's first form)
+    Measured per task: gate pass; attempts to pass; repeated mistakes
+    (a failure cause recorded twice at one gate, plus refused identical
+    retries); tokens in and out; wall time; exact-recall calls after a
+    reset (how much the report missed).
+    Order: A is run first, twice, to measure its own run-to-run spread;
+    the bound B and C must beat or stay inside is set from that spread
+    before either is run (the rule used for PR-MLX-3).
+    Kill line: if B passes fewer gates than A beyond that spread, reset is
+    not the default and C is judged alone.
+    Needs: the task set. PR-HAR-1 Amendment 1 is still DRAFT (R-4); this
+    preregistration cannot be frozen before it is.
+    Packet: CTX-1, second wave, after PORT-1 and OBS-2 (it needs the phase
+    records, the attempt records and the after-reply hook).
