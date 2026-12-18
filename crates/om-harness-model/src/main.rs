@@ -15,12 +15,17 @@
 //!                [--max-turns N] [--max-tool-calls N] [--wall-seconds N]
 //!                [--model-call-seconds N] [--max-output-tokens N]
 //!                [--temperature-milli N] [--seed N] [--cancel-file PATH]
-//!                [--no-executor] TASKFILE
+//!                [--no-executor]
+//!                [--archive-trigger-permille N --archive-keep-turns N]
+//!                [--verifier engineering_verify]
+//!                [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...]
+//!                [--judge NAME...] [--campaign NAME]
+//!                TASKFILE
 //! ```
 //!
-//! `TASKFILE` is the task text (UTF-8), message 1 of the run. The plan this
-//! recorder builds is fixed and small: the tool `finish` and one tool,
-//! `shell`, which runs `/bin/sh -c <script>` with an empty environment but
+//! `TASKFILE` is the task text (UTF-8), message 1 of the run. With no plan
+//! option the plan this recorder builds is fixed and small: the tool
+//! `finish` and one tool, `shell`, which runs `/bin/sh -c <script>` with an empty environment but
 //! `PATH` in a scratch directory (`DIR/work`). `shell` is declared
 //! **unconfined** (contract C102 a): it is a real shell, not a sandbox, so run
 //! the recorder only where a model with a shell is acceptable. The token
@@ -36,6 +41,42 @@
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
+//!
+//! # Plan options (packet HW-1)
+//!
+//! With none of them the plan, the run and every file are what they were
+//! before these options existed (`tests/suite/hw1_options.rs` holds a run
+//! of the build before them, `evidence/harness/hw1/defaults-2b606f5/`, and
+//! compares).
+//!
+//! - `--archive-trigger-permille N --archive-keep-turns K` (both, or
+//!   neither): the context archive of packet PH-1. The plan carries an
+//!   archive policy that triggers at N thousandths of the window (1 ..= 900,
+//!   the window stop) and always keeps the last K assistant turns whole, and
+//!   it offers the tool `recall` (integers `archive` and `message`), which
+//!   reads an archived message back exactly from the store.
+//! - `--verifier engineering_verify`: the checker after `finish` of packet
+//!   PH-2. `finish` is then a request: its summary is the engineering
+//!   manifest (JSON), the checker (`om_harness_mcp::EngineeringVerifier`)
+//!   must pass it before the run ends, and its findings are shown to the
+//!   model otherwise. The loop is `run_loop_verified`. It is the one checker
+//!   built; any other name is refused.
+//! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
+//!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned
+//!   by the SHA-256 of its file, runs in `DIR/work` with only `PATH` in its
+//!   environment, and each named tool must be in its `tools/list`. A tool is
+//!   offered under its listed name, with parameters read from its
+//!   `inputSchema` (`om_harness_mcp::tool_offer`; what that cannot state
+//!   exactly is refused), and granted `--max-tool-calls` calls, 30 seconds
+//!   (or the wall budget, if less) and 1 MiB of output a call. With
+//!   `--no-executor` the server is still asked for its listing, so the plan
+//!   is the same, and nothing is attached.
+//! - `--judge NAME` (repeatable) and `--campaign NAME`: after the run, the
+//!   campaign judges of packet PH-2 are asked of the run's campaign receipt,
+//!   built from its record ([`om_harness_model::campaign`] says which field
+//!   comes from where, and which are missing). Each verdict is a line of
+//!   `run.txt`; a refusal is a recorded result, not a failure of the
+//!   command. Judges that compare two runs are refused.
 //!
 //! `--api-key-env VAR` names an environment variable holding a bearer token
 //! (the token itself never appears on a command line or in the output).
@@ -54,9 +95,9 @@
 //!   hex, which a later reader must hold to verify the log;
 //! - `run.txt`: the outcome and counts, the result of the replay check,
 //!   whether the run may open a goal of the frontier loop
-//!   (`om_frontier::entry_reason`; this command does not open one), and
-//!   the words of each failed model call or tool dispatch (the log records
-//!   those by kind only).
+//!   (`om_frontier::entry_reason`; this command does not open one), the
+//!   verdict of each `--judge`, and the words of each failed model call or
+//!   tool dispatch (the log records those by kind only).
 //!
 //! After the run it reads the log back against its head and replays it; both
 //! must succeed or the recorder exits non-zero. The loop's outcome (even a
@@ -84,18 +125,23 @@
 
 use om_frontier::{entry_reason, EntryReason};
 use om_harness::{
-    replay_loop, run_loop, sha256, DirStore, Engine, EnginePort, LoopFault, LoopLog, ModelPort,
-    ProcessConfig, ProcessExecutor,
+    replay_loop, run_loop, run_loop_verified, sha256, DirStore, Engine, EnginePort, Executor,
+    LoopFault, LoopLog, ModelPort, ProcessConfig, ProcessExecutor, ToolExecutor,
 };
+use om_harness_mcp::{file_sha256, tool_offer, EngineeringVerifier, McpConfig, McpStdio};
+use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
+use om_harness_model::http::Url;
 use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WallClock};
-use om_ir::harness::CapabilitySet;
+use om_ir::harness::{Capability, CapabilitySet, Digest32};
 use om_ir::harness_loop::{
-    Confinement, EntryKind, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
-    ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    ArchivePolicy, Confinement, EntryKind, FinishVerifier, LoopBudget, LoopPlan, LoopPlanParts,
+    LoopTexts, ParamDecl, ParamType, ProcessTool, RetryPolicy, Sampling, TokenCeiling, ToolDecl,
+    ToolOffer, ToolTarget,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 struct Args {
     endpoint: String,
@@ -114,6 +160,36 @@ struct Args {
     seed: Option<u64>,
     cancel_file: Option<PathBuf>,
     no_executor: bool,
+    archive: Option<(u16, u32)>,
+    verifier: Option<Vec<u8>>,
+    mcp: Option<McpArgs>,
+    judges: Vec<Judge>,
+    campaign: Option<String>,
+}
+
+/// `--mcp-server`, its digest and the tools asked of it.
+struct McpArgs {
+    program: PathBuf,
+    sha256: Digest32,
+    tools: Vec<String>,
+}
+
+/// The one checker built (packet PH-2).
+const VERIFIERS: [&str; 1] = ["engineering_verify"];
+
+fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 64 || !bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(format!(
+            "{name} needs 64 lowercase hex digits, got {text:?}"
+        ));
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
+            .map_err(|_| format!("{name} needs hex digits, got {text:?}"))?;
+    }
+    Ok(Digest32(out))
 }
 
 fn usage(why: &str) -> ExitCode {
@@ -122,7 +198,9 @@ fn usage(why: &str) -> ExitCode {
         "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
-         [--cancel-file PATH] [--no-executor] TASKFILE"
+         [--cancel-file PATH] [--no-executor] [--archive-trigger-permille N --archive-keep-turns N] \
+         [--verifier engineering_verify] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...] \
+         [--judge NAME...] [--campaign NAME] TASKFILE"
     );
     ExitCode::from(2)
 }
@@ -144,6 +222,14 @@ fn parse_args() -> Result<Args, String> {
     let mut seed = None;
     let mut cancel_file = None;
     let mut no_executor = false;
+    let mut archive_trigger: Option<u16> = None;
+    let mut archive_keep: Option<u32> = None;
+    let mut verifier = None;
+    let mut mcp_server: Option<PathBuf> = None;
+    let mut mcp_sha256 = None;
+    let mut mcp_tools: Vec<String> = Vec::new();
+    let mut judges: Vec<Judge> = Vec::new();
+    let mut campaign = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
@@ -181,6 +267,46 @@ fn parse_args() -> Result<Args, String> {
             "--seed" => seed = Some(num("--seed", value("--seed")?)?),
             "--no-executor" => no_executor = true,
             "--cancel-file" => cancel_file = Some(PathBuf::from(value("--cancel-file")?)),
+            "--archive-trigger-permille" => {
+                archive_trigger = Some(num(
+                    "--archive-trigger-permille",
+                    value("--archive-trigger-permille")?,
+                )?)
+            }
+            "--archive-keep-turns" => {
+                archive_keep = Some(num("--archive-keep-turns", value("--archive-keep-turns")?)?)
+            }
+            "--verifier" => {
+                let name = value("--verifier")?;
+                if !VERIFIERS.contains(&name.as_str()) {
+                    return Err(format!(
+                        "no finish checker is called {name:?}; the one built is engineering_verify"
+                    ));
+                }
+                verifier = Some(name.into_bytes());
+            }
+            "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
+            "--mcp-server-sha256" => {
+                mcp_sha256 = Some(digest_hex(
+                    "--mcp-server-sha256",
+                    &value("--mcp-server-sha256")?,
+                )?)
+            }
+            "--mcp-tool" => {
+                let name = value("--mcp-tool")?;
+                if mcp_tools.contains(&name) {
+                    return Err(format!("--mcp-tool {name} is named twice"));
+                }
+                mcp_tools.push(name);
+            }
+            "--judge" => {
+                let judge = Judge::parse(&value("--judge")?)?;
+                if judges.contains(&judge) {
+                    return Err(format!("--judge {} is named twice", judge.name()));
+                }
+                judges.push(judge);
+            }
+            "--campaign" => campaign = Some(value("--campaign")?),
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => {
                 if task.replace(PathBuf::from(other)).is_some() {
@@ -188,6 +314,37 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
         }
+    }
+    let archive = match (archive_trigger, archive_keep) {
+        (None, None) => None,
+        (Some(trigger), Some(keep)) => Some((trigger, keep)),
+        (Some(_), None) => {
+            return Err("--archive-trigger-permille needs --archive-keep-turns".to_string())
+        }
+        (None, Some(_)) => {
+            return Err("--archive-keep-turns needs --archive-trigger-permille".to_string())
+        }
+    };
+    let mcp = match (mcp_server, mcp_sha256) {
+        (None, None) if mcp_tools.is_empty() => None,
+        (Some(program), Some(sha256)) if !mcp_tools.is_empty() => Some(McpArgs {
+            program,
+            sha256,
+            tools: mcp_tools,
+        }),
+        (Some(_), Some(_)) => return Err("--mcp-server needs at least one --mcp-tool".to_string()),
+        (Some(_), None) => {
+            return Err(
+                "--mcp-server needs --mcp-server-sha256, the digest of the program file"
+                    .to_string(),
+            )
+        }
+        (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+    };
+    if campaign.is_some() && judges.is_empty() {
+        return Err(
+            "--campaign names the campaign of the judged receipt; give a --judge".to_string(),
+        );
     }
     Ok(Args {
         endpoint: endpoint.ok_or("--endpoint is required")?,
@@ -208,6 +365,11 @@ fn parse_args() -> Result<Args, String> {
         seed,
         cancel_file,
         no_executor,
+        archive,
+        verifier,
+        mcp,
+        judges,
+        campaign,
     })
 }
 
@@ -217,16 +379,40 @@ fn default_max_output(window: Option<u32>) -> u32 {
     window.map_or(2048, |w| (w / 4).clamp(1, 2048))
 }
 
-fn plan_for(args: &Args, task: Vec<u8>, max_output_tokens: u32) -> Result<LoopPlan, String> {
+/// What a plan option adds beyond `finish` and `shell`: MCP tools and their
+/// grants. Empty with no `--mcp-server`.
+struct McpTools {
+    decls: Vec<ToolDecl>,
+    capabilities: CapabilitySet,
+}
+
+fn plan_for(
+    args: &Args,
+    task: Vec<u8>,
+    max_output_tokens: u32,
+    mcp: McpTools,
+) -> Result<LoopPlan, String> {
     let wall = args.wall_seconds * 1000;
+    // With a checker the finish wording says what the summary is and that it
+    // is checked; without one the bytes are the ones the plan always had.
+    let (finish_description, summary_description): (&[u8], &[u8]) = match &args.verifier {
+        None => (
+            b"End the task. Call it alone, after you have seen the results you need. Its summary is your claim about what you did; it is not checked here.",
+            b"What you did and what you found.",
+        ),
+        Some(_) => (
+            b"End the task. Call it alone, after you have seen the results you need. Its summary is checked before the run ends; if the check finds faults you are shown them and the task goes on.",
+            b"The engineering manifest you built, as one JSON object.",
+        ),
+    };
     let finish = ToolDecl {
         offer: ToolOffer {
             name: b"finish".to_vec(),
-            description: b"End the task. Call it alone, after you have seen the results you need. Its summary is your claim about what you did; it is not checked here.".to_vec(),
+            description: finish_description.to_vec(),
             params: vec![ParamDecl {
                 name: b"summary".to_vec(),
                 ty: ParamType::Str { max_bytes: 8192 },
-                description: b"What you did and what you found.".to_vec(),
+                description: summary_description.to_vec(),
                 required: false,
             }],
         },
@@ -252,10 +438,40 @@ fn plan_for(args: &Args, task: Vec<u8>, max_output_tokens: u32) -> Result<LoopPl
             max_output_bytes: 1 << 20,
         }),
     };
+    let mut tools = vec![finish, shell];
+    let archive = args.archive.map(|(trigger_permille, keep_recent_turns)| {
+        tools.push(ToolDecl {
+            offer: ToolOffer {
+                name: b"recall".to_vec(),
+                description: b"Read back one archived message exactly as it was. The archive notices say which archives exist and how many messages each holds.".to_vec(),
+                params: vec![
+                    ParamDecl {
+                        name: b"archive".to_vec(),
+                        ty: ParamType::Int { lo: 1, hi: 1_000_000 },
+                        description: b"The archive number, from 1.".to_vec(),
+                        required: true,
+                    },
+                    ParamDecl {
+                        name: b"message".to_vec(),
+                        ty: ParamType::Int { lo: 0, hi: 1_000_000 },
+                        description: b"The message in that archive, from 0.".to_vec(),
+                        required: true,
+                    },
+                ],
+            },
+            target: ToolTarget::Recall,
+        });
+        ArchivePolicy {
+            trigger_permille,
+            keep_recent_turns,
+            pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
+        }
+    });
+    tools.extend(mcp.decls);
     LoopPlan::new(LoopPlanParts {
         system: b"You are a careful assistant working in a scratch directory. Use the tools by making tool calls. When you are done, call finish on its own.".to_vec(),
         task,
-        tools: vec![finish, shell],
+        tools,
         sampling: Sampling {
             temperature_milli: args.temperature_milli,
             top_p_milli: 950,
@@ -288,11 +504,85 @@ fn plan_for(args: &Args, task: Vec<u8>, max_output_tokens: u32) -> Result<LoopPl
         },
         notices: Vec::new(),
         result_clip_bytes: 16384,
-        capabilities: CapabilitySet::empty(),
-        archive: None,
-        verifier: None,
+        capabilities: mcp.capabilities,
+        archive,
+        verifier: args
+            .verifier
+            .as_ref()
+            .map(|name| FinishVerifier { name: name.clone() }),
     })
     .map_err(|e| e.to_string())
+}
+
+/// Starts the MCP server `--mcp-server` names, checks that it lists every
+/// `--mcp-tool`, and gives their declarations, their grants and the executor.
+fn mcp_tools(
+    mcp: &McpArgs,
+    work: &Path,
+    args: &Args,
+) -> Result<(McpTools, ToolExecutor<McpStdio>), String> {
+    let program = fs::canonicalize(&mcp.program)
+        .map_err(|e| format!("cannot find the MCP server {}: {e}", mcp.program.display()))?;
+    let found = file_sha256(&program).map_err(|e| e.to_string())?;
+    if found != mcp.sha256 {
+        return Err(format!(
+            "the MCP server {} has SHA-256 {found}, not the {} --mcp-server-sha256 names",
+            program.display(),
+            mcp.sha256
+        ));
+    }
+    let mut config = McpConfig::new(program, mcp.sha256, work.to_path_buf());
+    config.env = vec![(
+        "PATH".to_string(),
+        "/usr/bin:/bin:/usr/local/bin".to_string(),
+    )];
+    let server = McpStdio::start(config).map_err(|e| e.to_string())?;
+    let mut decls = Vec::new();
+    let mut picked = Vec::new();
+    for name in &mcp.tools {
+        let Some(listed) = server.listed_tools().iter().find(|t| &t.name == name) else {
+            let listed: Vec<&str> = server
+                .listed_tools()
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect();
+            return Err(format!(
+                "the MCP server does not list the tool {name:?} (it lists {listed:?})"
+            ));
+        };
+        decls.push(ToolDecl {
+            offer: tool_offer(listed, 16384).map_err(|e| e.to_string())?,
+            target: ToolTarget::Tool(listed.id),
+        });
+        picked.push(listed.id);
+    }
+    println!(
+        "mcp: server {:?} version {:?}, protocol {}, tools {:?}",
+        server.server_name(),
+        server.server_version(),
+        server.protocol_version(),
+        mcp.tools
+    );
+    let executor = ToolExecutor::new(server).map_err(|e| e.to_string())?;
+    let wall = args.wall_seconds * 1000;
+    let grants = picked
+        .into_iter()
+        .map(|tool| Capability {
+            executor: executor.identity(),
+            tool,
+            max_calls: args.max_tool_calls,
+            max_wall_millis: 30_000.min(wall),
+            max_output_bytes: 1 << 20,
+        })
+        .collect();
+    let capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+    Ok((
+        McpTools {
+            decls,
+            capabilities,
+        },
+        executor,
+    ))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -377,7 +667,20 @@ fn run(args: Args) -> Result<(), String> {
     let max_output_tokens = args
         .max_output_tokens
         .unwrap_or_else(|| default_max_output(port.context_window()));
-    let plan = plan_for(&args, task, max_output_tokens)?;
+    let (mcp_tools, mcp_executor) = match &args.mcp {
+        None => (
+            McpTools {
+                decls: Vec::new(),
+                capabilities: CapabilitySet::empty(),
+            },
+            None,
+        ),
+        Some(mcp) => {
+            let (tools, executor) = mcp_tools(mcp, &work, &args)?;
+            (tools, Some(executor))
+        }
+    };
+    let plan = plan_for(&args, task.clone(), max_output_tokens, mcp_tools)?;
     write(&out.join("plan.bin"), &plan.encode())?;
 
     let engine = if args.no_executor {
@@ -389,13 +692,32 @@ fn run(args: Args) -> Result<(), String> {
             max_output_bytes: 1 << 20,
         })
         .map_err(|e| e.to_string())?;
-        Engine::with_executor(executor)
+        let engine = Engine::with_executor(executor);
+        match mcp_executor {
+            Some(tools) => engine.attach(tools).map_err(|e| e.to_string())?,
+            None => engine,
+        }
     };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
     let mut clock = WallClock::new(args.cancel_file.clone());
     let mut tools = EnginePort::new(&engine);
 
-    let ran = run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store);
+    let started = SystemTime::now();
+    let ran = if plan.parts().verifier.is_some() {
+        // The one checker `--verifier` accepts.
+        let mut checker = EngineeringVerifier;
+        run_loop_verified(
+            &plan,
+            &mut port,
+            &mut tools,
+            &mut clock,
+            &mut store,
+            &mut checker,
+        )
+    } else {
+        run_loop(&plan, &mut port, &mut tools, &mut clock, &mut store)
+    };
+    let ended = SystemTime::now();
 
     // The transcript: one pair per HTTP exchange, in order. It is written
     // before the loop's own result is looked at, so a loop that could not
@@ -450,6 +772,9 @@ fn run(args: Args) -> Result<(), String> {
                     "partial_log_head: {head} (no closing entry; replay refuses it)\n"
                 ));
             }
+            if !args.judges.is_empty() {
+                text.push_str("judges: not asked (the run has no outcome to judge)\n");
+            }
             text.push_str(&fault_lines(&abort.faults));
             write(&out.join("run.txt"), text.as_bytes())?;
             print!("{text}");
@@ -484,6 +809,46 @@ fn run(args: Args) -> Result<(), String> {
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     text.push_str(&format!("{replay_text}\n"));
     text.push_str(&format!("frontier: {}\n", frontier_line(&run.log)));
+    if !args.judges.is_empty() {
+        let host = Url::parse(&args.endpoint)
+            .map(|u| u.host)
+            .map_err(|e| e.to_string())?;
+        let harness_digest = std::env::current_exe()
+            .ok()
+            .and_then(|p| fs::read(p).ok())
+            .map(|bytes| sha256(&bytes));
+        let ok_bodies = exchanges
+            .iter()
+            .filter_map(|ex| match &ex.outcome {
+                ExchangeOutcome::Response {
+                    status: 200, body, ..
+                } => Some(body.as_slice()),
+                _ => None,
+            })
+            .collect();
+        let receipt = campaign_receipt(&RunFacts {
+            plan: &plan,
+            log: &run.log,
+            outcome: run.outcome,
+            tool_calls: run.tool_calls,
+            campaign: args.campaign.as_deref(),
+            model: &args.model,
+            endpoint_host: &host,
+            window: port.context_window(),
+            task: &task,
+            seed: args.seed,
+            harness_digest,
+            ok_bodies,
+            started,
+            ended,
+        });
+        for judge in &args.judges {
+            match judge.ask(&receipt) {
+                Ok(()) => text.push_str(&format!("judge {}: admitted\n", judge.name())),
+                Err(why) => text.push_str(&format!("judge {}: refused: {why}\n", judge.name())),
+            }
+        }
+    }
     if let Some((label, bytes)) = &run.summary {
         text.push_str(&format!(
             "summary ({label:?}): {}\n",

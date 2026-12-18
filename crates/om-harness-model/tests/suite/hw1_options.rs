@@ -1,0 +1,655 @@
+//! The plan options of `om-loop` (packet HW-1): the context archive, the
+//! checker after `finish`, an MCP tool and the campaign judges, each driven
+//! through the command as the program it is, against the protocol peer (a
+//! conformance fixture, not a model: each test chooses the replies), the
+//! real MCP test server, the real process executor and the real checker.
+//! And the parity case: with no new option the command writes what the
+//! build before these options wrote.
+//!
+//! Provenance: written in this repository (packet HW-1, 2026-12-18).
+
+use super::common::*;
+use om_harness::{
+    replay_loop, DirStore, Executor, LoopLog, ModelPort, ProcessConfig, ProcessExecutor,
+};
+use om_harness_mcp::{file_sha256, verify_manifest_json};
+use om_harness_model::{HttpConfig, HttpModelPort};
+use om_ir::harness::{Digest32, Dispatch, Ended};
+use om_ir::harness_loop::{Disposition, EntryKind, LoopPlan, ToolTarget, TurnBody};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn om_loop(peer: &Peer, out: &Path, task: &Path, extra: &[&str]) -> Output {
+    Command::new(recorder_path())
+        .args(["--endpoint", &peer.base(), "--model", "peer-model", "--out"])
+        .arg(out)
+        .args(extra)
+        .arg(task)
+        .output()
+        .expect("om-loop did not start")
+}
+
+fn ok(result: &Output) {
+    assert!(
+        result.status.success(),
+        "status={} stdout={} stderr={}",
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn task_file(dir: &TempDir, text: &str) -> PathBuf {
+    let path = dir.path().join("task.txt");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn hex(text: &str) -> Digest32 {
+    let text = text.trim();
+    assert_eq!(text.len(), 64, "{text}");
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap();
+    }
+    Digest32(out)
+}
+
+/// The plan and the verified log of a run directory, and the replay of the
+/// one from the other with the store the run left.
+fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
+    let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
+    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    assert_eq!(again.log.head(), head, "replay gave another chain");
+    (plan, log)
+}
+
+fn turns(log: &LoopLog) -> Vec<TurnBody> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Turn(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn run_txt(out: &Path) -> String {
+    std::fs::read_to_string(out.join("run.txt")).unwrap()
+}
+
+/// `{"summary": <text>}` as the arguments string of a finish call.
+fn finish_args(summary: &[u8]) -> String {
+    serde_json::json!({ "summary": std::str::from_utf8(summary).unwrap() }).to_string()
+}
+
+fn ph2_case(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../evidence/harness/ph2/cases")
+            .join(format!("{name}.json")),
+    )
+    .unwrap()
+}
+
+// ------------------------------------------------------------------ parity
+
+/// The run of the build before HW-1 (`om-loop` built at `2b606f5`), made
+/// with the peer script and task kept beside it and the options of the test
+/// below (`--context-window 8192 --token-ceiling 100000`), in a scratch
+/// directory on the cloud host, 2026-12-18. Its files are copied unchanged.
+fn before() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evidence/harness/hw1/defaults-2b606f5")
+}
+
+/// The fields of a log that differ between any two runs of one build: the
+/// clock readings, and the two identities that name this machine's paths
+/// and the endpoint's port. Each is checked on its own below.
+fn without_clock_and_identities(log: &LoopLog) -> Vec<EntryKind> {
+    log.entries()
+        .iter()
+        .map(|e| {
+            let mut kind = e.body().kind.clone();
+            match &mut kind {
+                EntryKind::Open { model, .. } => *model = Digest32::ZERO,
+                EntryKind::Input { elapsed_millis, .. } => *elapsed_millis = 0,
+                EntryKind::Intent { executor, .. } => *executor = Digest32::ZERO,
+                EntryKind::Turn(t) => {
+                    for call in &mut t.calls {
+                        if let Disposition::Ran { executor, .. }
+                        | Disposition::ExecutorFailed { executor, .. } = &mut call.disposition
+                        {
+                            *executor = Digest32::ZERO;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            kind
+        })
+        .collect()
+}
+
+#[test]
+fn with_no_new_option_the_plan_the_transcript_and_the_log_are_the_build_befores() {
+    let before = before();
+    let script = std::fs::read_to_string(before.join("peer-script.txt")).unwrap();
+    let lines: Vec<&str> = script.lines().collect();
+    let peer = Peer::start(&lines);
+    let dir = TempDir::new("hw1-parity");
+    let task = dir.path().join("task.txt");
+    std::fs::copy(before.join("task.txt"), &task).unwrap();
+    let out = dir.path().join("run");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task,
+        &["--context-window", "8192", "--token-ceiling", "100000"],
+    );
+    ok(&result);
+
+    // The plan: the same bytes.
+    assert_eq!(
+        std::fs::read(out.join("plan.bin")).unwrap(),
+        std::fs::read(before.join("plan.bin")).unwrap(),
+        "the default plan changed"
+    );
+    // The transcript: the same files, byte for byte, and the same list.
+    let sums = std::fs::read_to_string(out.join("transcript.sha256")).unwrap();
+    assert_eq!(
+        sums,
+        std::fs::read_to_string(before.join("transcript.sha256")).unwrap()
+    );
+    for line in sums.lines() {
+        let (_, name) = line.split_once("  ").unwrap();
+        assert_eq!(
+            std::fs::read(out.join("transcript").join(name)).unwrap(),
+            std::fs::read(before.join("transcript").join(name)).unwrap(),
+            "{name}"
+        );
+    }
+    // The store: the same objects.
+    let names = |d: &Path| {
+        let mut v: Vec<_> = std::fs::read_dir(d.join("store"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(&out), names(&before));
+    // run.txt: the same lines but the log head.
+    let strip = |t: String| -> Vec<String> {
+        t.lines()
+            .filter(|l| !l.starts_with("log_head: "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(strip(run_txt(&out)), strip(run_txt(&before)));
+
+    // The log of the build before replays to its own head with this build's
+    // loop, so its chain is still what this code mints for those inputs.
+    let (plan_before, log_before) = read_run(&before);
+    let (plan_now, log_now) = read_run(&out);
+    assert_eq!(plan_before, plan_now);
+    // And this run's log is that log's entries, but for the clock readings
+    // and the two identities, which are those of this machine's paths and
+    // port, computed by the code that always computed them.
+    assert_eq!(
+        without_clock_and_identities(&log_now),
+        without_clock_and_identities(&log_before)
+    );
+    let mut config = HttpConfig::new(&peer.base(), "peer-model");
+    config.context_window = Some(8192);
+    let model = HttpModelPort::connect(config).unwrap().0.identity();
+    let process = ProcessExecutor::new(ProcessConfig {
+        working_dir: std::fs::canonicalize(&out).unwrap().join("work"),
+        env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin:/usr/local/bin".to_vec())],
+        max_output_bytes: 1 << 20,
+    })
+    .unwrap()
+    .identity();
+    for e in log_now.entries() {
+        match &e.body().kind {
+            EntryKind::Open { model: m, .. } => assert_eq!(*m, model),
+            EntryKind::Intent { executor, .. } => assert_eq!(*executor, process),
+            _ => {}
+        }
+    }
+    // The default plan has no archive, no checker, no tool beyond the two.
+    let parts = plan_now.parts();
+    assert!(parts.archive.is_none() && parts.verifier.is_none());
+    assert_eq!(parts.tools.len(), 2);
+    assert!(parts.capabilities.grants().is_empty());
+}
+
+// ----------------------------------------------------------------- archive
+
+#[test]
+fn the_archive_option_archives_past_the_trigger_and_recall_reads_the_message_back() {
+    let peer = Peer::start(&[
+        "call\tc1\tshell\t{\"script\":\"echo alpha\"}",
+        "call\tc2\tshell\t{\"script\":\"echo beta\"}",
+        "call\tc3\trecall\t{\"archive\":1,\"message\":1}",
+        "finish-call",
+    ]);
+    let dir = TempDir::new("hw1-archive");
+    let out = dir.path().join("run");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "Echo two words."),
+        &[
+            "--context-window",
+            "256",
+            "--max-output-tokens",
+            "32",
+            "--tokens-unlimited",
+            "--archive-trigger-permille",
+            "200",
+            "--archive-keep-turns",
+            "1",
+        ],
+    );
+    ok(&result);
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+
+    let (plan, log) = read_run(&out);
+    let policy = plan.parts().archive.as_ref().expect("an archive policy");
+    assert_eq!(
+        (policy.trigger_permille, policy.keep_recent_turns),
+        (200, 1)
+    );
+    assert!(plan
+        .parts()
+        .tools
+        .iter()
+        .any(|t| t.offer.name == b"recall" && t.target == ToolTarget::Recall));
+
+    // The peer reports the same usage for every reply (29 tokens, plus 32
+    // asked, past 200 of 256 thousandths), so every turn from the second is
+    // past the trigger. At the second nothing is above the floor of one
+    // turn; before the third and the fourth request an archive is made.
+    let archives: Vec<_> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            EntryKind::Archive { turn, index, .. } => Some((*turn, *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(archives, vec![(3, 1), (4, 2)]);
+    let third = String::from_utf8(peer.request_body(3)).unwrap();
+    assert!(!third.contains("echo alpha"), "{third}");
+    assert!(third.contains("were archived unchanged"), "{third}");
+
+    // The recall answered from the store: the first shell result, exact.
+    let t = turns(&log);
+    assert!(
+        matches!(
+            t[2].calls[0].disposition,
+            Disposition::Recalled { message: 1, .. }
+        ),
+        "{:?}",
+        t[2].calls[0].disposition
+    );
+    let fourth = String::from_utf8(peer.request_body(4)).unwrap();
+    assert!(
+        fourth.contains("[tool_result id=c1] exit_code=0\\nalpha\\n"),
+        "{fourth}"
+    );
+}
+
+#[test]
+fn half_an_archive_option_is_refused_by_name() {
+    let peer = Peer::start(&[]);
+    let dir = TempDir::new("hw1-archive-half");
+    let task = task_file(&dir, "x");
+    for (extra, want) in [
+        (
+            &["--archive-trigger-permille", "200"][..],
+            "--archive-trigger-permille needs --archive-keep-turns",
+        ),
+        (
+            &["--archive-keep-turns", "2"][..],
+            "--archive-keep-turns needs --archive-trigger-permille",
+        ),
+    ] {
+        let mut args = vec!["--context-window", "8192", "--tokens-unlimited"];
+        args.extend_from_slice(extra);
+        let result = om_loop(&peer, &dir.path().join("run"), &task, &args);
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr).contains(want));
+    }
+    // A trigger past the window stop is the plan's refusal, before any call.
+    let result = om_loop(
+        &peer,
+        &dir.path().join("run2"),
+        &task,
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--archive-trigger-permille",
+            "950",
+            "--archive-keep-turns",
+            "2",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("archive trigger is outside"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+// ----------------------------------------------------------------- checker
+
+#[test]
+fn the_verifier_option_refuses_a_bad_manifest_shows_the_findings_and_passes_a_clean_one() {
+    let bad = ph2_case("geometry");
+    let clean = ph2_case("clean");
+    let peer = Peer::start(&[
+        &format!("call\tf1\tfinish\t{}", finish_args(&bad)),
+        &format!("call\tf2\tfinish\t{}", finish_args(&clean)),
+    ]);
+    let dir = TempDir::new("hw1-verifier");
+    let out = dir.path().join("run");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "Write the pump manifest."),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--verifier",
+            "engineering_verify",
+        ],
+    );
+    ok(&result);
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("turns: 2"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+
+    let (plan, log) = read_run(&out);
+    assert_eq!(
+        plan.parts().verifier.as_ref().unwrap().name,
+        b"engineering_verify"
+    );
+    let t = turns(&log);
+    assert!(
+        matches!(t[0].calls[0].disposition, Disposition::FinishRefused { .. }),
+        "{:?}",
+        t[0].calls[0].disposition
+    );
+    // The pass is the checker's report on the clean manifest.
+    let report = verify_manifest_json(&clean).unwrap();
+    assert_eq!(
+        t[1].calls[0].disposition,
+        Disposition::Finished {
+            summary: sha(&clean),
+            pass: Some(sha(&report)),
+        }
+    );
+    // The model was shown the findings of the first finish.
+    let second = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(second.contains("box_overlap"), "{second}");
+
+    // Only the one checker is built.
+    let result = om_loop(
+        &peer,
+        &dir.path().join("other"),
+        &task_file(&dir, "x"),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--verifier",
+            "lint",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("no finish checker is called"));
+}
+
+// --------------------------------------------------------------------- MCP
+
+#[test]
+fn the_mcp_options_offer_a_listed_tool_and_the_call_goes_to_the_server() {
+    let server = mcp_server_path();
+    let digest = file_sha256(&server).unwrap().to_string();
+    let peer = Peer::start(&[
+        "call\tm1\techo\t{\"text\":\"hello from the mcp server\"}",
+        "finish-call",
+    ]);
+    let dir = TempDir::new("hw1-mcp");
+    let out = dir.path().join("run");
+    let server_arg = server.to_str().unwrap();
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "Echo a greeting."),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--mcp-server",
+            server_arg,
+            "--mcp-server-sha256",
+            &digest,
+            "--mcp-tool",
+            "echo",
+            "--mcp-tool",
+            "sleep",
+        ],
+    );
+    ok(&result);
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("mcp: server"), "{stdout}");
+    let text = run_txt(&out);
+    assert!(text.contains("outcome: Finished"), "{text}");
+    assert!(text.contains("tool_calls: 1"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
+
+    let (plan, log) = read_run(&out);
+    let echo = plan
+        .parts()
+        .tools
+        .iter()
+        .find(|t| t.offer.name == b"echo")
+        .expect("echo is offered");
+    let ToolTarget::Tool(echo_id) = echo.target else {
+        panic!("{:?}", echo.target);
+    };
+    assert_eq!(
+        echo_id,
+        om_harness_mcp::mcp_tool_id(
+            "echo",
+            br#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#
+        )
+        .unwrap()
+    );
+    assert_eq!(plan.parts().capabilities.grants().len(), 2);
+    let t = turns(&log);
+    let Disposition::Ran {
+        dispatch: Dispatch::Tool { tool, .. },
+        ended,
+        output,
+        ..
+    } = &t[0].calls[0].disposition
+    else {
+        panic!("{:?}", t[0].calls[0].disposition);
+    };
+    assert_eq!(*tool, echo_id);
+    assert_eq!(*ended, Ended::ToolReturned);
+    let stored = std::fs::read(out.join("store").join(output.to_string())).unwrap();
+    assert!(
+        String::from_utf8_lossy(&stored).contains("hello from the mcp server"),
+        "{}",
+        String::from_utf8_lossy(&stored)
+    );
+    let second = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(second.contains("hello from the mcp server"), "{second}");
+}
+
+#[test]
+fn an_mcp_server_that_is_not_the_pinned_one_or_lacks_the_tool_is_refused_before_the_run() {
+    let server = mcp_server_path();
+    let digest = file_sha256(&server).unwrap().to_string();
+    let server_arg = server.to_str().unwrap();
+    let peer = Peer::start(&[]);
+    let dir = TempDir::new("hw1-mcp-refused");
+    let task = task_file(&dir, "x");
+    let wrong = "0".repeat(64);
+    for (n, (sha, tool, want)) in [
+        (wrong.as_str(), "echo", "not the"),
+        (
+            digest.as_str(),
+            "nothing",
+            "does not list the tool \"nothing\"",
+        ),
+        (
+            digest.as_str(),
+            "sha256",
+            "additionalProperties other than false",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = dir.path().join(format!("run{n}"));
+        let result = om_loop(
+            &peer,
+            &out,
+            &task,
+            &[
+                "--context-window",
+                "8192",
+                "--tokens-unlimited",
+                "--mcp-server",
+                server_arg,
+                "--mcp-server-sha256",
+                sha,
+                "--mcp-tool",
+                tool,
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(want), "{stderr}");
+        assert!(!out.join("plan.bin").exists());
+    }
+    let result = om_loop(
+        &peer,
+        &dir.path().join("run9"),
+        &task,
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--mcp-server",
+            server_arg,
+            "--mcp-tool",
+            "echo",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("needs --mcp-server-sha256"));
+}
+
+// ------------------------------------------------------------------ judges
+
+#[test]
+fn the_judge_options_judge_the_runs_receipt_and_name_what_it_lacks() {
+    let clean = ph2_case("clean");
+    let peer = Peer::start(&[&format!("call\tf1\tfinish\t{}", finish_args(&clean))]);
+    let dir = TempDir::new("hw1-judges");
+    let out = dir.path().join("run");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "Write the pump manifest."),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--verifier",
+            "engineering_verify",
+            "--campaign",
+            "hw1-test",
+            "--judge",
+            "source_receipt",
+            "--judge",
+            "run_closed",
+            "--judge",
+            "task_passed",
+            "--judge",
+            "telemetry_complete",
+            "--judge",
+            "mind_closed",
+            "--judge",
+            "final_table_closed",
+        ],
+    );
+    ok(&result);
+    let text = run_txt(&out);
+    for line in [
+        "judge source_receipt: admitted\n",
+        "judge run_closed: admitted\n",
+        "judge task_passed: admitted\n",
+        "judge telemetry_complete: refused: calls missing fields: steps, retries, no_progress_turns, replans\n",
+        "judge mind_closed: refused: validated minted atoms are required\n",
+        "judge final_table_closed: refused: receipt missing fields: deliverables, provider_cost, unavailable\n",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(text.contains("replay: the same chain"), "{text}");
+
+    // Without a checker the run has no judge row, and task_passed says so.
+    let peer = Peer::start(&["finish-call"]);
+    let out = dir.path().join("plain");
+    let result = om_loop(
+        &peer,
+        &out,
+        &task_file(&dir, "x"),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--judge",
+            "task_passed",
+            "--judge",
+            "run_closed",
+        ],
+    );
+    ok(&result);
+    let text = run_txt(&out);
+    assert!(
+        text.contains("judge task_passed: refused: at least one judge is required\n"),
+        "{text}"
+    );
+    assert!(text.contains("judge run_closed: admitted\n"), "{text}");
+
+    // A judge that compares two runs is refused before anything runs.
+    let result = om_loop(
+        &peer,
+        &dir.path().join("pair"),
+        &task_file(&dir, "x"),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--judge",
+            "mind_rescue",
+        ],
+    );
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("compares two receipts"));
+}

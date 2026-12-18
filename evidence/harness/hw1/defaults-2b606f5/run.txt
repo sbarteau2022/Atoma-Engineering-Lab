@@ -1,0 +1,12 @@
+outcome: Finished
+turns: 2
+tool_calls: 1
+tokens_reported: 47
+http_exchanges: 2
+log_head: e3ea1066c10bcd550bf50073595ad03717ea7d5ba46b06750ef97b627e9954ba
+plan_digest: 4ff50cef00dc53794afdcc3ffa5a0bf8af2ab5d642a16e15d4f1b9392083324f
+replay: the same chain
+frontier: this run opens no goal
+summary (FinishClaim): fixture done
+failed_attempts: 0
+faults: 0

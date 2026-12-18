@@ -3947,13 +3947,9 @@ Owner's standing order (2026-12-17): every implementation pushed to main is chec
 | Item | Kind | State | Owed |
 |---|---|---|---|
 | om-server | entry | The served binary: `om-server serve` and `om-server d2 verify` | |
-| om-harness-model | entry | The harness command `om-loop`: runs a task through the agent loop (`om-harness`) against `om-server`'s chat route, replays it, and says whether the run may open a frontier goal (`om-frontier::entry_reason`) | Judges and MCP tools in the plan it builds, which today offers `finish` and one shell (A-2, A-3); the frontier loop itself, whose seats have no model behind them (H-HARNESS-01) |
+| om-harness-model | entry | The harness command `om-loop`: runs a task through the agent loop (`om-harness`) against `om-server`'s chat route, replays it, and says whether the run may open a frontier goal (`om-frontier::entry_reason`). By default the plan offers `finish` and one shell; plan options (HW-1) add the context archive, the checker after `finish` (`run_loop_verified`), campaign judges and MCP stdio tools | The frontier loop itself, whose seats have no model behind them (H-HARNESS-01) |
 | om-freeze | tool | The gate checker CI runs | |
 | om-bench | tool | The PR-MEM-3 hyperbolicity estimator, run by hand | |
-| om-harness-mcp::stdio | module | MCP stdio tool executor, pinned by file hash; tests only. `om-loop` uses the crate's JSON alone | An MCP tool in `om-loop`'s plan |
-| om-harness-mcp::engineering | module | The `engineering_verify` tool behind the MCP edge; tests only | The same |
-| om-harness-mcp::rpc | module | JSON-RPC 2.0 messages of the MCP stdio transport; called only by `om-harness-mcp::stdio` | An MCP tool in `om-loop`'s plan |
-| om-harness::engineering | module | The engineering-manifest checker (PH-2); called only by `om-harness-mcp::engineering` | The same |
 | om-frontier::frontier | module | The frontier loop: four stages under owner approval, pinned preregistration, baseline, brigade cycles (PH-3); tests only. `om-loop` calls the crate's `entry_reason` alone | The frontier loop under `om-loop`; its seats need a model (H-HARNESS-01) |
 | om-frontier::gates | module | The loop's gates, run fail-closed and compared with the baseline; called only inside the loop | The same |
 | om-frontier::log | module | The loop's chained log on disk and its blob store; called only inside the loop | The same |
@@ -4027,9 +4023,9 @@ Taken 2026-12-17 at main `3b735b7` by three scoped read-only subagents (engine a
 
 | Implementation | Where | Wired | Benched | Uses now | Next push |
 |---|---|---|---|---|---|
-| Agent loop and replay | `om-harness::agent`, `om-loop` | yes (`om-loop` entry) | none; A-1 run (`evidence/m1/harness`), unledgered, R15 owed | `finish` plus one unconfined shell; `run_loop_verified` and the context archive unused | A-2/A-3 task set, confinement, a ledger row |
-| Campaign judges, engineering checker | `om-harness::agent::judges`, `om-harness::engineering` | no | none | | In `om-loop`'s plan (A-2) |
-| MCP edge | `om-harness-mcp::{stdio, rpc, engineering}` | no (§8.7); `json` is wired | none | Conformance against our own test server only | An MCP tool in `om-loop`'s plan |
+| Agent loop and replay | `om-harness::agent`, `om-loop` | yes (`om-loop` entry) | none; A-1 run (`evidence/m1/harness`), unledgered, R15 owed | `finish` plus one unconfined shell by default; the context archive, `run_loop_verified`, judges and MCP tools behind `om-loop` plan options (HW-1), run against the protocol peer only | A-2/A-3 task set, confinement, a ledger row |
+| Campaign judges, engineering checker | `om-harness::agent::judges`, `om-harness::engineering` | yes: `om-loop --judge` (six one-run judges; the three that compare two runs are refused) and `--verifier engineering_verify` (HW-1) | none | The receipt is projected from the run record; latency, memory, deliverables and mind are not recorded, so the judges that need them refuse by name | The missing receipt fields (latency: OBS-2); pair judges over two run folders |
+| MCP edge | `om-harness-mcp::{stdio, rpc, engineering, offer}` | yes: `om-loop --mcp-server` (HW-1) | none | Conformance against our own test server only | A third-party server |
 | Packet-plan engine | `om-harness` `Engine::run`, top-level `receipt`, `judge`, `replay` | partly (through `EnginePort`) | none | G-HAR-1/2 stated on it | Route packet plans through `om-loop`, or retire with a §11 line |
 | Frontier loop | `om-frontier` (all but `entry`) | no (§8.7) | none | Seats have no model (H-HARNESS-01) | A model behind the seats |
 | PR-MEM-3 and PR-SIG-1 readers | `om-bench` | tool | R-024, R-028, R-029 C | One admitted graph | More K-CODE graphs |

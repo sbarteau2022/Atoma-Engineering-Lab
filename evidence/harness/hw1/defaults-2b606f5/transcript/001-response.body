@@ -1,0 +1,1 @@
+{"id":"fixture-1","object":"chat.completion","model":"peer-model","choices":[{"index":0,"message":{"role":"assistant","content":"","refusal":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"shell","arguments":"{\"script\":\"echo hw1 > made.txt; echo done\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":9,"total_tokens":29}}
