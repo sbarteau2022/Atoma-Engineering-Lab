@@ -327,6 +327,9 @@ pub struct SchedulerCore {
     waiting: VecDeque<Request>,
     /// Running sequences in admission order.
     running: Vec<Seq>,
+    /// Pages hashed into `Seq::draft_chain` so far (LANE-LINEAR): the count
+    /// the "one hash per full page" bound is tested on.
+    draft_chain_hashed: u64,
     /// Steps in flight in plan order, at most [`MAX_IN_FLIGHT`]; results come
     /// back in this order.
     in_flight: VecDeque<InFlight>,
@@ -547,6 +550,7 @@ impl SchedulerCore {
             prompt_ends: BTreeMap::new(),
             waiting: VecDeque::new(),
             running: Vec::new(),
+            draft_chain_hashed: 0,
             in_flight: VecDeque::new(),
             tick: 0,
             now: 0,
@@ -632,6 +636,13 @@ impl SchedulerCore {
     }
 
     /// Ids of running sequences, in admission order.
+    /// Pages hashed for the draft rule's chain while the prefix cache is
+    /// off (LANE-LINEAR). At most one per full page a sequence computes
+    /// between two of its admissions.
+    pub fn draft_chain_pages_hashed(&self) -> u64 {
+        self.draft_chain_hashed
+    }
+
     pub fn running_ids(&self) -> Vec<u64> {
         self.running.iter().map(|s| s.req.id).collect()
     }
@@ -2234,6 +2245,7 @@ impl SchedulerCore {
                 let h =
                     BlockManager::chain_hash(seq.draft_chain.last(), block, &seq.req.cache_salt);
                 seq.draft_chain.push(h);
+                self.draft_chain_hashed += 1;
             }
         }
         let seq = &self.running[i];
