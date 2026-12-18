@@ -1,0 +1,14 @@
+   Compiling om-fixed v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-fixed)
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-transduce)
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-core)
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-drive)
+   Compiling hyper v1.13.1
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-server)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-regulator)
+   Compiling om-torus v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-torus)
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-dag)
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-intel)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-sched)
+   Compiling hyper-util v0.1.22
+    Finished `release` profile [optimized] target(s) in 11.86s

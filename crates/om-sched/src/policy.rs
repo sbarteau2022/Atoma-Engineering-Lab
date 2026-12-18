@@ -192,6 +192,11 @@ pub struct DraftView<'a> {
     /// Every token the sequence holds: the prompt, then what was generated.
     /// The last one is the query token of this step.
     pub tokens: &'a [u32],
+    /// The chain hashes (`BlockManager::chain_hash`, salted with `salt`) of
+    /// the full pages of `tokens` the core has accounted: the first
+    /// `chain.len() * page_tokens` tokens. A draft rule that binds its draft
+    /// to the prefix hashes on from the last entry instead of from the start.
+    pub chain: &'a [BlockHash],
     /// The request's cache salt (what else changes the K/V of a prefix).
     pub salt: &'a [u8],
     /// The request's stop tokens. A draft holding one is refused
@@ -249,15 +254,27 @@ pub trait Policy {
 /// policy with a draft rule, then 0x00, `"drafts"`, 0x00, the draft rule text.
 pub fn policy_digest(policy: &dyn Policy) -> Digest32 {
     let id = policy.id();
+    policy_digest_of(
+        id.name,
+        id.version,
+        policy.rules(),
+        policy.draft_rules().as_deref(),
+    )
+}
+
+/// [`policy_digest`] from the four things it hashes, for a reader that must
+/// name a policy's digest without holding the policy (a replay that reads
+/// which policy a record was made under).
+pub fn policy_digest_of(name: &str, version: u32, rules: &str, drafts: Option<&str>) -> Digest32 {
     let mut h = Sha256::new();
     h.update(b"om-sched-policy-v1");
     h.update([0u8]);
-    h.update(id.name.as_bytes());
+    h.update(name.as_bytes());
     h.update([0u8]);
-    h.update(id.version.to_le_bytes());
+    h.update(version.to_le_bytes());
     h.update([0u8]);
-    h.update(policy.rules().as_bytes());
-    if let Some(drafts) = policy.draft_rules() {
+    h.update(rules.as_bytes());
+    if let Some(drafts) = drafts {
         // Only a drafting policy adds these bytes: every other policy's
         // digest is the one it had before drafts existed.
         h.update([0u8]);

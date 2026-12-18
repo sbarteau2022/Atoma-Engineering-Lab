@@ -40,11 +40,16 @@ const CALLS: [&str; 26] = [
 
 /// Every production source file across `om-torus` and `om-fixed`, so a macro
 /// defined in one file and invoked in another is visible to the scanner.
-const SOURCES: [(&str, &str); 7] = [
+const SOURCES: [(&str, &str); 9] = [
     ("kernel.rs", include_str!("../src/kernel.rs")),
     ("clock.rs", include_str!("../src/clock.rs")),
     ("ledger.rs", include_str!("../src/ledger.rs")),
     ("hold.rs", include_str!("../src/hold.rs")),
+    ("mind_read.rs", include_str!("../src/mind_read.rs")),
+    (
+        "mind_read_scaled.rs",
+        include_str!("../src/mind_read_scaled.rs"),
+    ),
     ("torus_lib.rs", include_str!("../src/lib.rs")),
     ("cordic.rs", include_str!("../../om-fixed/src/cordic.rs")),
     ("lib.rs", include_str!("../../om-fixed/src/lib.rs")),
@@ -52,7 +57,8 @@ const SOURCES: [(&str, &str); 7] = [
 
 /// `(file, function, calls)`: the f64 reference functions and how many
 /// platform calls each holds. Anything else is a failure.
-const REFERENCE: [(&str, &str, usize); 8] = [
+const REFERENCE: [(&str, &str, usize); 9] = [
+    ("mind_read.rs", "read_f64", 1),
     ("kernel.rs", "kernel_value", 2),
     ("kernel.rs", "phi", 2),
     ("clock.rs", "Clock::fixed_offset", 1),
@@ -496,6 +502,23 @@ fn check(file: &str, source: &str) {
 #[test]
 fn the_kernel_calls_platform_math_only_in_its_reference_functions() {
     check("kernel.rs", include_str!("../src/kernel.rs"));
+}
+
+/// `mind_read.rs` is the f64 reference of the mind read: its platform calls
+/// are counted so that a new one is seen (it was outside this scan until
+/// 2026-12-18, evidence/review/mind-read-scaled.txt finding F-5).
+#[test]
+fn the_f64_mind_read_calls_platform_math_only_in_read_f64() {
+    check("mind_read.rs", include_str!("../src/mind_read.rs"));
+}
+
+/// The scaled-integer mind read is an integer path: no platform call at all.
+#[test]
+fn the_scaled_mind_read_calls_no_platform_math() {
+    check(
+        "mind_read_scaled.rs",
+        include_str!("../src/mind_read_scaled.rs"),
+    );
 }
 
 #[test]

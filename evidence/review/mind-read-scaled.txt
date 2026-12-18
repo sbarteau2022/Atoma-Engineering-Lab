@@ -1,0 +1,292 @@
+mind-read-scaled: audit of the mind read's cost and float64, and a mixed
+float and fixed-point read (R22 card)
+
+Date: 2026-12-18. Branch: submit/mind-read-scaled, from main ee1cb6b.
+Author: the audit thread. Under R15 the author does not certify this; it
+needs a review by another session.
+
+Asked by the owner, 2026-12-18 15:34Z, in his words: "Im not worried about
+improvement in the model quality improvement yet, but the inference cost and
+the float 64 needs auditing and use the r22 policy to use the mix of float
+and fixed point. one should keep the container scale invariant while the
+other allows for the inner product to allow determinism within scales".
+
+What is in this submission
+  crates/om-torus/src/mind_read_scaled.rs    the scaled-integer read
+  crates/om-torus/tests/mind_read_scaled.rs  24 tests and one ignored timing
+  crates/om-torus/tests/platform_math.rs     mind_read.rs and the new file
+                                             are now in the libm scan
+  this file
+
+  ONE_MIND.md                                ONE row in the 8.7 wiring
+                                             ledger, because `om-freeze check
+                                             wiring` refuses a module with no
+                                             row. Nothing else in that file.
+
+What is not in it: no index, no change to mind_read.rs, no caller on the
+served path, no design or preregistration text in ONE_MIND.md (section 7
+lists what the engine thread owns; the 8.7 row is theirs to reword).
+
+
+1. IDEA (the owner's, as read here)
+
+Hold a vector x as x[j] = m[j] * 2^exp.
+  - exp, one per vector, is the float part: the container. Multiplying the
+    vector by 2^s changes exp by s and no mantissa. Precision does not
+    depend on magnitude and no magnitude overflows.
+  - m[j], a signed integer of `bits` bits (2..=16), is the fixed part. The
+    inner product of two vectors is 2^(exp_a + exp_b) times a sum of integer
+    products. Integer addition is associative, so the sum is the same in
+    every order, at every SIMD width, on every device.
+
+This is my reading of "one should keep the container scale invariant while
+the other allows for the inner product to allow determinism within scales".
+If he meant another split, the module is small and the tests name each
+property, so it is cheap to redo.
+
+
+2. AUDIT OF mind_read.rs (read at main ee1cb6b; findings, not changed here)
+
+F-1  float64 everywhere. Keys, values, scores, weights and the output are
+     f64: 8 bytes a scalar. `bytes_read_per_token_full_search(1024, 4096,
+     32)` is 33,817,088 bytes a token.
+
+F-2  A read touches about twice what its own count states. `read_f64`
+     tests every element of h, of every key and of EVERY VALUE for
+     finiteness on each call (mind_read.rs, the chained `is_finite` loop),
+     then scores. So it reads 2*A*d*8 + d*8 bytes before selecting, where
+     the doc of `bytes_read_per_token_full_search` counts A*d*8 for keys
+     and only top_k*d*8 for values. The function counts the operator; the
+     code does more. tests/mind_read_scaled.rs
+     `the_bytes_a_read_touches_at_each_width` states the two numbers.
+
+F-3  Full sort to take K. All A scores are sorted (`sort_by`, O(A log A))
+     and then truncated to K. A selection is O(A).
+
+F-4  The float sum is order dependent, and that can change the SELECTED
+     ATOM, not only the last digits. The doc says "Sums are in f64 in
+     natural index order; no reordering", which fixes the order on one
+     implementation and forbids every vectorised or parallel one, because
+     any of them re-associates. Shown on a hand case:
+     `the_f64_reference_picks_another_atom_when_the_coordinates_are_reordered`
+     gives read_f64 one mathematical input with its three coordinates in
+     two orders; it returns atom 1's value for one order and atom 0's for
+     the other.
+
+F-5  Platform exp, outside the scan. `read_f64` calls `f64::exp`, whose
+     last bits are the platform's libm. tests/platform_math.rs, which holds
+     the rule "a fixed-point path must not call the platform's math
+     library", did not list mind_read.rs (nor recall.rs, feed.rs), so the
+     call was uncounted. Fixed here for mind_read.rs: it is in SOURCES and
+     `read_f64` is in REFERENCE with its one call. recall.rs and feed.rs
+     are still outside the scan (not looked at in this pass).
+
+F-6  No index. Every key is read to find K. Stated in the file itself;
+     unchanged here.
+
+F-7  No caller. ONE_MIND 8.7 has "om-torus::mind_read | module | tests
+     only". True of the new module as well.
+
+None of F-1..F-7 says the reference is wrong: it meets its pinned vectors
+within 1e-9 and is kept as the oracle. They say it is a reference and not a
+path to serve from.
+
+
+3. HYPOTHESES AND KILL LINES (written before the tests were run, except
+   where a line says the test was added after a planted fault survived)
+
+H-1  A power-of-two scale of any input moves only exponents.
+     Kill: any mantissa differs for x*2^s, s in -900..600, bits 2..16.
+     Result: holds. `a_power_of_two_scale_moves_the_exponent_and_no_mantissa`,
+     `keys_times_two_to_the_s_with_the_query_divided_by_it_is_the_same_read`
+     (the whole Read is equal, integer for integer),
+     `values_times_two_to_the_s_move_only_the_output_exponent`.
+
+H-2  The scores do not depend on the order of summation.
+     Kill: any score differs between natural, reversed and striped order.
+     Result: holds. `the_scores_do_not_depend_on_the_order_of_summation`.
+     On the F-4 input the scaled read returns one answer for both orders
+     (`the_scaled_read_gives_one_answer_for_both_coordinate_orders`).
+     Stated with it: that answer is atom 1, because the 1.0 beside 1e16 is
+     below the last place of a 16-bit row and is dropped at mint. That is a
+     rounding done once and visibly, the same in every order; it is not
+     the exact-arithmetic answer (atom 0). A row holds a dynamic range of
+     2^(bits-2) and no more.
+
+H-3  Selection is exact: the top K is the head of a full sort under
+     (score descending, index ascending), for every K.
+     Result: holds on the pinned cases at 6, 10 and 16 bits for every K.
+
+H-4  One input gives one output on every machine.
+     Result here: ten SHA-256 pins of the integer output (five cases at 16
+     and 8 bits) in `every_pinned_case_reads_to_its_pinned_integers`. This
+     run was on one machine (Linux x86_64). The claim "every machine" rests
+     on the code using only integer operations (the libm scan now covers
+     the file and counts zero) and is CONFIRMED only when the same pins
+     pass on the M1. Owed: section 7.
+
+H-5  The read meets the pinned 60-digit outputs within the reference's own
+     bound, 1e-9.
+     Result: holds at 16, 12 and 8 bits. Worst relative distance 2.428e-10.
+
+H-6  The read is cheaper than read_f64.
+     Result: section 5.
+
+
+4. DISTANCE FROM THE REFERENCE (measured, this machine, debug build;
+   integers, so the build does not matter)
+
+4.1 The pinned vectors (scripts/verify/mind_read_vectors.txt, 5 cases).
+    relative distance = max_j |y - y_pinned| / max_j |y_pinned|
+
+    case                                      16 bits    12 bits    8 bits
+    case-01-tiny-d4-A4-K2                     6.669e-11  6.669e-11  6.669e-11
+    case-02-full-softmax-d4-A4-K4             2.428e-10  2.428e-10  2.428e-10
+    case-03-single-pick-d2-A3-K1              0          0          0
+    case-04-equal-scores-tie-breaks-...       0          0          0
+    case-05-wider-d8-A8-K3                    2.116e-11  2.116e-11  2.116e-11
+
+    The three widths give the same number because every scalar in these
+    cases is a short binary fraction that 8 bits hold exactly. What is left
+    is the Q32.31 softmax alone. THESE CASES DO NOT TELL THE WIDTHS APART.
+
+4.2 The same cases with every scalar made non-representable (query and
+    values divided by 3, keys by 7), against read_f64 on the same f64s.
+
+    case                                      16 bits    12 bits    8 bits
+    case-01                                   1.228e-5   1.946e-4   3.119e-3
+    case-02                                   1.248e-5   1.936e-4   3.102e-3
+    case-03                                   1.526e-5   2.441e-4   3.906e-3
+    case-04                                   1.526e-5   2.441e-4   3.906e-3
+    case-05                                   1.523e-5   2.452e-4   3.914e-3
+    worst                                     1.526e-5   2.452e-4   3.914e-3
+
+    A factor of 16 for every 4 bits, as rounding to the last place of a row
+    predicts (2^-16, 2^-12, 2^-8 of the row's largest element).
+
+4.3 What this does not say. Five cases of d <= 8 and A <= 8. Nothing here
+    is a teacher's W_in or W_out. Whether 8 bits a row is enough for a real
+    feed-forward layer depends on the spread of magnitudes inside a row and
+    on how close the top scores are; neither is measured. That is the
+    measurement that decides the width, and it is owed (section 7, M-2).
+
+
+5. COST
+
+5.1 Bytes a read touches with no index (a 4-byte exponent a row; mantissas
+    packed to whole bytes, as a store would hold them).
+
+    d=1024, A=4096, K=32            bytes a token      against f64 count
+    read_f64, what the code touches   67,117,056         1.98x
+    f64, the operator's own count     33,817,088         1.00x
+    scaled, 16-bit rows                8,471,168         0.25x
+    scaled, 8-bit rows                 4,244,096         0.125x
+
+    Stated limit: `Table` holds every width in i16 in memory. The 8-bit row
+    is what a store would write; this file does not pack it. So in this
+    build 8 bits costs what 16 does in memory traffic.
+
+5.2 Operations. read_f64 a call: a finiteness test of (2A+1)*d scalars,
+    A*d f64 multiply-adds in a fixed order, a sort of A, K platform exps.
+    Scaled read a call: A*d 16x16 integer multiply-adds in any order, a
+    selection over A, a sort of K, K CORDIC exps, K*d 128-bit accumulates.
+    All validation and quantising is in `Table::mint`, once.
+
+5.3 Time on the machine that ran this (cloud VM, 4 vCPU Intel Xeon 2.30
+    GHz, release build, single thread, median of 9, two runs; the VM is
+    shared and noisy). `time_of_one_read_on_this_machine`, an ignored test:
+    cargo test --release -p om-torus --test mind_read_scaled -- --ignored --nocapture
+
+    d     atoms  K   read_f64 ms   scaled16 ms   ratio    mint16 ms (once)
+    1024  4096   32  14.596        2.479         5.9x     103.4
+    1024  4096   32  11.205        1.754         6.4x      92.2   (run 2)
+    1024  16384  32  99.202        17.603        5.6x     454.2
+    1024  16384  32  71.131        7.721         9.2x     400.4   (run 2)
+
+    The table is filled by SplitMix64 for this timing only: the time of
+    these loops does not depend on the values, and no result about a model
+    is drawn from it. This is NOT an M1 number and not a ledger row. The
+    run-to-run spread (7.7 to 17.6 ms for one cell) says how far to trust
+    it: the read is several times cheaper, not "N times".
+
+5.4 What it does not change. The read still scans every key, so the cost
+    is still linear in A. A 2 ms scan of 4,096 atoms a token on a CPU is
+    far from free beside a model step. The bytes with an index
+    (`bytes_read_per_token_indexed`: 131,840 at 16 bits for K=32) are what
+    PR-DECOUPLE-1's kill line needs, and there is no index.
+
+
+6. NEAREST NEIGHBOURS (named from memory; NOT read in this session. A
+   frontier read is owed before any claim that this is new. I expect it is
+   not new as arithmetic.)
+
+  - Block floating point (one exponent for a block, integer mantissas) is
+    standard in fixed-point DSP. This module is that, applied per row.
+  - Integer-only inference with a per-tensor or per-channel scale (Jacob
+    et al. 2018 and what followed): the per-row exponent here is a
+    per-channel scale restricted to powers of two, which is what makes the
+    scale exactly invariant and the rescale a shift.
+  - Scalar and product quantisation for maximum inner product search
+    (FAISS scalar quantiser, ScaNN's anisotropic loss): they quantise keys
+    for a fast approximate scan and then re-rank. The anisotropic point
+    matters here: rounding error parallel to the query moves a score more
+    than error orthogonal to it, so round-to-nearest per element is not
+    the best quantiser for ranking. Not used here.
+  - Feed-forward layers read as key-value memories (Geva et al. 2021):
+    the hypothesis the mind read rests on, not this file's subject.
+
+  Predicted next steps, from where those lines went: (1) an index or a
+  coarse scan at 4 to 8 bits followed by an exact re-rank at 16, which is
+  where the published speedups came from; (2) the scan as one integer
+  matrix-vector product on the GPU, where order independence is what lets
+  it be batched and tiled freely; (3) a ranking-aware quantiser at mint.
+
+
+7. STATED LIMITS AND WHAT IS OWED
+
+  L-1  Not wired. Nothing on the served path calls it. G-WIRE: tests only.
+  L-2  No index; every key is scanned.
+  L-3  The softmax is Q32.31: a weight is good to about 2^-31, a gap of 48
+       units or more has weight exactly 0, and sqrt(d) is floored to
+       Q32.31. On the pinned cases this is the 2.4e-10 of section 4.1.
+  L-4  A row holds a dynamic range of 2^(bits-2). An element smaller than
+       that beside the row's largest is rounded to 0 (H-2's hand case).
+  L-5  top_k is refused above 4,096 and d above 2^32 (128-bit and 64-bit
+       headroom, stated at the constants).
+  L-6  Rows are i16 in memory at every width.
+  L-7  The query is quantised at the table's width by the caller; a query
+       of another width is refused.
+
+  Owed, in order:
+  M-1  Run tests/mind_read_scaled.rs on the M1. The ten digests must match
+       with no change. That turns H-4 from argued to shown on two
+       architectures.
+  M-2  Mint a table from a real layer's W_in and W_out (the baseline
+       checkpoint on the M1) and report, by width: the share of tokens
+       whose top-K set equals read_f64's, and the relative distance of the
+       output. That decides the width. Needs a preregistered kill line
+       first.
+  M-3  The index (L-2), then the coarse-then-exact scan of section 6.
+  M-4  recall.rs and feed.rs into the libm scan (F-5).
+  Engine thread's text, not written here: whether PR-DECOUPLE-1 stage (a)
+  counts bytes at the scaled widths; F-2 against the doc of
+  `bytes_read_per_token_full_search`; the wording of the 8.7 row added
+  here for `om-torus::mind_read_scaled` (module, tests only).
+
+
+8. CHECKS RUN (cloud, rustc and clippy 1.100.1)
+
+  Planted faults in mind_read_scaled.rs: 28, each run against
+  tests/mind_read_scaled.rs and tests/platform_math.rs. First pass 26
+  caught, 2 survived (the softmax cap threshold; the output rounding carry
+  at the limit). Two tests were added for exactly those
+  (`a_gap_of_whole_units_weighs_as_the_exponential_says`,
+  `an_output_that_rounds_up_to_the_limit_takes_one_more_binade`); second
+  pass 28 of 28 caught.
+
+  Found while writing the tests and fixed before this submission: the
+  output rounding in `Read::to_scaled` could carry a mantissa to
+  2^(bits-1), which at 16 bits wraps an i16 to -32768. It now takes one
+  more binade, as `quantize` does.
+
+  Gate results are in the pull request description.

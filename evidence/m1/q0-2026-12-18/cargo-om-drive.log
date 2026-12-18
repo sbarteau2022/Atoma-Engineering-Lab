@@ -1,0 +1,340 @@
+== 2026-12-18T16:57:40Z BEFORE
+vm.swapusage: total = 3072.00M  used = 1723.38M  free = 1348.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mtest head bef3d417df935ad048d35236114924e80a1bcc363d3e75f39c104a107c535e11
+== cmd: cargo test --release --offline -p om-drive --features mlx --no-fail-fast -- --nocapture --test-threads=1
+   Compiling libc v0.2.191
+   Compiling smallvec v1.16.6
+   Compiling serde v1.0.230
+   Compiling om-drive v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-drive)
+   Compiling unicode-normalization-alignments v0.1.12
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling om-transduce v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-transduce)
+   Compiling om-regulator v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-regulator)
+   Compiling om-core v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-core)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-discover)
+   Compiling om-dag v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-dag)
+   Compiling om-intel v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-intel)
+   Compiling om-sched v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mtest/crates/om-sched)
+    Finished `release` profile [optimized] target(s) in 21.38s
+     Running unittests src/lib.rs (~/dev/targets/mtest/release/build/om-drive/8d7616207cbac378/out/om_drive-8d7616207cbac378)
+
+running 31 tests
+test front::tests::a_full_ingress_is_a_typed_refusal_that_sends_nothing ... ok
+test front::tests::a_panicked_driver_thread_is_a_refusal_that_carries_the_panic ... 
+thread '<unnamed>' (7454986) panicked at crates/om-drive/src/front.rs:746:13:
+the pool broke at page 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (7454987) panicked at crates/om-drive/src/front.rs:756:68:
+plain text
+
+thread '<unnamed>' (7454988) panicked at crates/om-drive/src/front.rs:761:13:
+Box<dyn Any>
+ok
+test lane::record_faults::a_lane_on_another_executor_than_the_reference_one_is_refused_by_name ... ok
+test lane::record_faults::the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts ... ok
+test lane::tests::a_fixed_length_outside_the_abi_range_is_refused_by_name ... ok
+test lane::tests::a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains ... ok
+test lane::tests::a_rebuild_refuses_every_log_the_live_lane_cannot_write_by_name ... ok
+test lane::tests::most_recent_beats_earliest_and_short_matches_abstain ... ok
+test lane::tests::the_cells_bucket_as_the_owner_cell_does ... ok
+test lane::tests::the_lane_prefix_is_the_chain_hash_recomputed_from_the_tokens ... ok
+test lane::tests::the_lane_proposes_what_followed_the_most_recent_match_and_stops_before_a_stop_token ... ok
+test lane::tests::the_match_is_the_longest_and_most_recent_on_every_prefix ... ok
+test policy::tests::a_planned_chunk_is_taken_as_named_and_never_put_to_the_regulator ... ok
+test policy::tests::a_scheduler_point_acts_on_the_reference_and_is_refused_on_mlx ... ok
+test policy::tests::acting_on_two_options_is_refused_by_name_and_names_no_action_to_run ... ok
+test policy::tests::every_error_a_policy_meets_during_an_input_is_kept_in_order ... ok
+test policy::tests::off_writes_no_forward_class_of_decision ... ok
+test policy::tests::one_option_is_a_count_and_not_a_choice ... ok
+test policy::tests::seventeen_options_is_too_many_to_ask_not_no_choice ... ok
+test policy::tests::shadow_keeps_the_default_when_the_regulator_proposes_another ... ok
+test policy::tests::shadow_records_the_regulator_answer_beside_the_default ... ok
+test policy::tests::the_option_set_digest_does_not_depend_on_order ... ok
+test record::tests::a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused ... ok
+test record::tests::a_page_outside_the_pool_is_refused_by_name ... ok
+test record::tests::a_poisoned_digest_is_refused_by_name_when_reuse_is_checked ... ok
+test record::tests::a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft ... ok
+test record::tests::kernels_bound_to_the_mlx_executor_off_the_served_settings_are_refused ... ok
+test record::tests::rows_group_in_plan_order_by_the_cap_and_a_group_of_one_runs_alone ... ok
+test writer::tests::a_refusal_of_the_last_operation_is_returned_at_the_end ... ok
+test writer::tests::a_refusal_on_the_writers_thread_reaches_the_next_call_and_ends_the_log ... ok
+test writer::tests::the_writers_log_is_the_one_written_in_line ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/acting.rs (~/dev/targets/mtest/release/build/om-drive/17111b2b7fd89c09/out/acting-17111b2b7fd89c09)
+
+running 5 tests
+test a_draft_or_a_lane_offered_in_acting_is_refused_by_name ... ok
+test a_planted_lossy_option_is_refused_in_acting_before_the_engine_runs_it ... ok
+test a_scheduler_option_outside_the_served_executors_set_is_refused_in_acting_by_name ... ok
+test acting_on_an_engine_the_driver_did_not_build_is_refused_at_open ... ok
+test replies_run_records_and_verify_run_agree_in_off_shadow_and_acting_on_the_s2_shape ... T-A dense: steps off/shadow/acting 65/65/311, arrivals mid-generation 10, preemptions 7, evicted pages 72, prefix hit tokens 116
+T-A dense: acting decisions 525, of them not the default 525 at {Admission, StepBudget, PageResidency}
+T-A hgdn: steps off/shadow/acting 77/77/153, arrivals mid-generation 11, preemptions 16, evicted pages 92, prefix hit tokens 188
+T-A hgdn: acting decisions 139, of them not the default 139 at {Admission}
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/async_depth2.rs (~/dev/targets/mtest/release/build/om-drive/0a261b3bc5119c38/out/async_depth2-0a261b3bc5119c38)
+
+running 7 tests
+test a_cancel_between_steps_with_two_in_flight ... ok
+test a_cancel_shutdown_leaves_a_finishing_request_to_its_end ... ok
+test a_depth_outside_one_and_two_is_refused ... ok
+test a_recurrent_model_runs_at_depth_two_without_steps_ahead ... ok
+test a_stop_token_is_seen_one_step_late ... ok
+test depth_two_gives_the_depth_one_run ... ok
+test waiting_requests_fall_back_to_depth_one_steps ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/batch_solo.rs (~/dev/targets/mtest/release/build/om-drive/43e4fd9d5e5c4210/out/batch_solo-43e4fd9d5e5c4210)
+
+running 4 tests
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_dense ... ok
+test a_page_leaked_between_rows_of_one_plan_is_caught_and_named_gated_delta ... ok
+test dense_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... recurrent=false width=1: plans=59 full_decode_plans=48 first=Some([(1, 1, 6)])
+recurrent=false width=2: plans=31 full_decode_plans=20 first=Some([(1, 1, 7), (2, 1, 13)])
+recurrent=false width=4: plans=18 full_decode_plans=8 first=Some([(1, 1, 10), (2, 1, 16), (3, 1, 24), (4, 1, 35)])
+ok
+test gated_delta_decode_rows_in_one_plan_equal_their_solo_runs_at_1_2_and_4 ... recurrent=true width=1: plans=69 full_decode_plans=49 first=Some([(1, 1, 6)])
+recurrent=true width=2: plans=36 full_decode_plans=21 first=Some([(1, 1, 7), (2, 1, 12)])
+recurrent=true width=4: plans=21 full_decode_plans=6 first=Some([(1, 1, 13), (2, 1, 18), (3, 1, 25), (4, 1, 35)])
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests/cancel.rs (~/dev/targets/mtest/release/build/om-drive/3b76a82258ee31d1/out/cancel-3b76a82258ee31d1)
+
+running 5 tests
+test a_deadline_is_a_tick_and_ends_the_request_typed ... ok
+test a_full_queue_is_a_typed_refusal_and_room_returns_when_work_moves ... ok
+test a_queued_request_cancels_without_touching_the_pool ... ok
+test a_running_request_cancels_and_its_pages_return_at_once ... ok
+test cancels_scattered_through_a_workload_never_break_the_accounting ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/dag.rs (~/dev/targets/mtest/release/build/om-drive/7b519e333870e053/out/dag-7b519e333870e053)
+
+running 6 tests
+test a_changed_document_reuses_its_longest_shared_start ... ok
+test an_untyped_submit_under_the_dag_is_one_span ... ok
+test reuse_after_each_span_kind_gives_the_reply_alone ... ok
+test several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill ... ok
+test the_same_ids_under_another_kind_are_not_reused ... ok
+test typed_submits_are_refused_by_name_where_they_mean_nothing ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/forward.rs (~/dev/targets/mtest/release/build/om-drive/c2e9d9951de3ad80/out/forward-c2e9d9951de3ad80)
+
+running 21 tests
+test a_cause_over_the_limit_is_refused_by_name_and_never_shortened ... ok
+test a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut ... ok
+test a_shadow_run_stores_the_option_count_and_does_not_pretend_a_choice ... ok
+test acting_on_a_speculation_option_is_refused ... ok
+test forward_log_refuses_version_1 ... ok
+test off_records_no_decision_and_says_off ... ok
+test one_option_is_recorded_by_count_and_is_not_a_choice ... ok
+test prefill_steps_are_not_enumerated_as_decode_steps ... ok
+test probe_and_model_facts_failures_go_into_the_record_with_their_cause ... ok
+test seventeen_options_are_classified_and_recorded_as_too_many_to_ask ... ok
+test shipped_registry_blocks_verify_consultation_on_h_kernel_01_and_off_equals_shadow_bit_for_bit ... ok
+test the_option_set_digest_is_independent_of_order ... ok
+test verify_run_refuses_altered_fields_on_refused_records ... ok
+test verify_run_refuses_an_altered_cause ... ok
+test verify_run_refuses_an_altered_class ... ok
+test verify_run_refuses_an_altered_enumerated ... ok
+test verify_run_refuses_an_altered_hole ... ok
+test verify_run_refuses_an_altered_option_count ... ok
+test verify_run_refuses_an_altered_option_digest ... ok
+test verify_run_refuses_an_altered_regulator_answer ... ok
+test verify_run_refuses_an_altered_taken_answer ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+
+     Running tests/g3_status.rs (~/dev/targets/mtest/release/build/om-drive/bb454edaa12e7942/out/g3_status-bb454edaa12e7942)
+
+running 2 tests
+test the_g3_row_is_outside_every_preregistration_block ... ok
+test the_g3_row_says_item_d_is_open_blocked_on_h_kernel_01_and_carried_by_s_5 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/greg5.rs (~/dev/targets/mtest/release/build/om-drive/2f001d5aea33e20f/out/greg5-2f001d5aea33e20f)
+
+running 2 tests
+test g_reg_5_off_shadow_acting_agree_on_every_request_and_off_equals_shadow ... G-REG-5 workload: requests=14 steps(off/shadow/acting)=65/65/311 tokens_in=406 tokens_out=110 admitted=21 preemptions=7 evicted_pages=72 prefix_hit_tokens=116
+shadow decisions asked (point: asked, proposed-other): {Admission: (16, 16), StepBudget: (45, 45), PageResidency: (13, 8)}
+shadow regulator: receipts=257 decides=74 observes=0 skips(NoDrafts)=141
+verify_run mode=Off: inputs=204 plans_rerun=65 decisions=439 core_entries=162 regulator_receipts=183
+verify_run mode=Shadow: inputs=204 plans_rerun=65 decisions=439 core_entries=162 regulator_receipts=257
+verify_run mode=Acting: inputs=944 plans_rerun=311 decisions=1416 core_entries=359 regulator_receipts=898
+log sizes bytes (inputs, decisions, core, regulator, manifest): off=[36809, 74978, 91838, 37239, 19, 356] shadow=[36809, 74978, 91838, 64561, 38718, 356] acting=[153381, 235689, 187731, 266157, 70833, 356]
+ok
+test recurrent_model_runs_and_verifies_in_shadow ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests/isolation.rs (~/dev/targets/mtest/release/build/om-drive/02f1b26c45ca54ce/out/isolation-02f1b26c45ca54ce)
+
+running 6 tests
+test a_fault_stops_the_driver_and_every_live_request_gets_exactly_one_typed_outcome ... ok
+test a_request_the_scheduler_refuses_mid_run_ends_alone_and_changes_nothing ... ok
+test a_sequence_status_stays_that_sequences_and_ends_only_it ... ok
+test a_whole_step_the_engine_refuses_ends_that_plans_sequence_alone ... poisoned page PageRef { index: 10, generation: 1 }; failure text: engine.submit: the engine refused (status=2 (STALE_REF), message="rt_submit: stale page {index 10, generation 1} (slot generation 2)")
+ok
+test in_a_batch_the_failed_plan_ends_exactly_its_sequences_and_nothing_else_fails_without_cause ... batch: victim=3 page=PageRef { index: 19, generation: 1 } failed={3, 4, 5} failed_plans=[(7, 2)] survivors=6
+ok
+test the_plan_mapping_refuses_what_the_binding_has_no_field_for ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/kernels.rs (~/dev/targets/mtest/release/build/om-drive/e06dcb6530802eb8/out/kernels-e06dcb6530802eb8)
+
+running 4 tests
+test a_run_that_binds_kernels_names_them_in_every_step_and_verifies ... ok
+test a_run_that_binds_no_kernels_writes_version_1_byte_for_byte ... ok
+test a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows ... ok
+test each_step_names_the_kernels_of_its_own_band ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/lane.rs (~/dev/targets/mtest/release/build/om-drive/ace9c441e6d3c8e4/out/lane-ace9c441e6d3c8e4)
+
+running 11 tests
+test a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it ... ok
+test a_dense_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_dense_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without ... ok
+test a_gated_delta_verify_pass_equals_its_solo_steps_bit_for_bit ... ok
+test a_lane_the_configuration_cannot_hold_is_refused_by_name ... ok
+test a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes ... ok
+test a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries ... ok
+test draft_rows_on_recycled_pages_keep_every_reused_digest_true ... ok
+test the_prefix_digest_is_the_page_chain_hash ... ok
+test the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+     Running tests/lane_faults.rs (~/dev/targets/mtest/release/build/om-drive/cab2f66825ada727/out/lane_faults-cab2f66825ada727)
+
+running 1 test
+test a_plans_drafts_reach_the_engine_only_as_the_admitted_proposal ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/reasons.rs (~/dev/targets/mtest/release/build/om-drive/e0dd5235ab3d632b/out/reasons-e0dd5235ab3d632b)
+
+running 3 tests
+test only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted ... ok
+test the_text_of_every_refused_plan_is_kept_not_only_the_last ... ok
+test work_the_driver_has_no_store_for_is_refused_when_the_driver_opens ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/recorder_cache.rs (~/dev/targets/mtest/release/build/om-drive/f862844e1c1d7f99/out/recorder_cache-f862844e1c1d7f99)
+
+running 4 tests
+test a_decode_step_digests_at_most_one_new_page_per_sequence ... ok
+test a_step_changes_no_page_outside_the_pages_its_rows_land_in ... ok
+test a_write_behind_the_schedulers_back_is_not_answered_from_the_cache ... ok
+test every_reused_digest_matches_its_page_dense_and_recurrent ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/records.rs (~/dev/targets/mtest/release/build/om-drive/4495728d7f79b588/out/records-4495728d7f79b588)
+
+running 3 tests
+test a_hold_a_cancel_and_a_finish_are_records_with_their_reasons ... ok
+test a_refused_input_is_a_decision_before_it_is_an_error ... ok
+test every_plan_leaves_its_engine_receipt_and_timings_in_two_chained_logs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/replay_page.rs (~/dev/targets/mtest/release/build/om-drive/b9469d73179a4575/out/replay_page-b9469d73179a4575)
+
+running 1 test
+test one_corrupted_page_is_named_at_the_step_that_reads_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/seam.rs (~/dev/targets/mtest/release/build/om-drive/cbc0555071138644/out/seam-cbc0555071138644)
+
+running 3 tests
+test every_public_item_of_the_seam_is_behind_the_feature_in_the_source ... ok
+test no_other_manifest_in_the_workspace_enables_the_seam ... ok
+test the_feature_exists_and_is_not_a_default ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/smoke.rs (~/dev/targets/mtest/release/build/om-drive/c84e833b74936542/out/smoke-c84e833b74936542)
+
+running 3 tests
+test smoke_dense ... [Ended { request: 2, outcome: Completed(Completion { id: 2, tokens: [229, 76, 76, 92], reason: Length, prefix_hit_tokens: 0, steps: 4 }) }, Ended { request: 1, outcome: Completed(Completion { id: 1, tokens: [19, 82, 116, 157, 13], reason: Length, prefix_hit_tokens: 0, steps: 6 }) }]
+DriveStats { steps: 6, steps_failed: 0, tokens_in: 23, tokens_out: 9, submitted: 2, refused: 0, ended: 2, ahead_planned: 3, ahead_declined: 3 }
+ok
+test smoke_hgdn ... [Ended { request: 2, outcome: Completed(Completion { id: 2, tokens: [92, 141, 51, 137], reason: Length, prefix_hit_tokens: 0, steps: 5 }) }, Ended { request: 1, outcome: Completed(Completion { id: 1, tokens: [238, 0, 41, 198, 0], reason: Length, prefix_hit_tokens: 0, steps: 7 }) }]
+ok
+test workload_runs_and_verifies ... Off: steps=65 stats=SchedStats { steps: 65, admitted: 21, finished: 14, prefill_tokens: 315, decode_tokens: 91, prefix_hit_tokens: 116, evicted_pages: 72, host_placements_dropped: 72, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 7, rejected: 0, cancelled: 0, ahead_steps: 6, late_finishes: 0 } drive=DriveStats { steps: 65, steps_failed: 0, tokens_in: 406, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 6, ahead_declined: 59 } reg=183 bytes=[36809, 74978, 91838, 37239, 19, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(f7cc511f1708ec422966d2967dd04a1d74f5b3f782e9d8ef5319c8fda85ff0a0), decision: Digest32(78f399fcd2a5078b570e2c8c9eba84b11798b53035db7dec162f98cdcf9b2a58), core: Digest32(b1b09ca1edca83dae38fec34f8c64cc378f2ad7c95e178d5c3922b0b305efd4f), regulator: Digest32(e357eadc4274422bb33c35991bcbea8eaa4784e10ee467f23713e873cb1fa4b1), forward: Digest32(0000000000000000000000000000000000000000000000000000000000000000) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6), regulator_policy: Digest32(e076579ba25fa99d8f22d211cf198dc284c847df1d20913cd80d2c2b8e434dd4), regulator_mode: Off, ms_per_tick: 10, counts: RunCounts { inputs: 204, decisions: 439, core_entries: 162, regulator_receipts: 183, forward_records: 0 } }, inputs: 204, plans_rerun: 65, plans_failed_as_logged: 0, decisions: 439, core_entries: 162, regulator_receipts: 183, forward_records: 0 }
+Shadow: steps=65 stats=SchedStats { steps: 65, admitted: 21, finished: 14, prefill_tokens: 315, decode_tokens: 91, prefix_hit_tokens: 116, evicted_pages: 72, host_placements_dropped: 72, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 7, rejected: 0, cancelled: 0, ahead_steps: 6, late_finishes: 0 } drive=DriveStats { steps: 65, steps_failed: 0, tokens_in: 406, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 6, ahead_declined: 59 } reg=257 bytes=[36809, 74978, 91838, 64561, 38718, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(827c10e704f407e657ba07d16d146c0857dbe49331b59b56146832e96a149cac), decision: Digest32(78f399fcd2a5078b570e2c8c9eba84b11798b53035db7dec162f98cdcf9b2a58), core: Digest32(ef3bf73a589065bc43788c6f2667b14aec4b3d53e11d18f8dbb45d36b112a0bd), regulator: Digest32(8fd88c3be391e4c882d3f480a43c691190a2468bd6f2153228e3959c56603f31), forward: Digest32(2010189a6dee60b12752ff5677ebfa166ba04060dff09987761f143506b781dc) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6), regulator_policy: Digest32(e638d6f22011409ded293093bd8aba66aab9ef19b13dd538e1cacb204a165e4b), regulator_mode: Shadow, ms_per_tick: 10, counts: RunCounts { inputs: 204, decisions: 439, core_entries: 162, regulator_receipts: 257, forward_records: 141 } }, inputs: 204, plans_rerun: 65, plans_failed_as_logged: 0, decisions: 439, core_entries: 162, regulator_receipts: 257, forward_records: 141 }
+Acting: steps=311 stats=SchedStats { steps: 311, admitted: 14, finished: 14, prefill_tokens: 262, decode_tokens: 96, prefix_hit_tokens: 32, evicted_pages: 64, host_placements_dropped: 64, cached_snapshots: 0, evicted_snapshots: 0, adopted_blocks: 0, preemptions: 0, rejected: 0, cancelled: 0, ahead_steps: 4, late_finishes: 0 } drive=DriveStats { steps: 311, steps_failed: 0, tokens_in: 358, tokens_out: 110, submitted: 14, refused: 0, ended: 14, ahead_planned: 4, ahead_declined: 307 } reg=898 bytes=[153381, 235689, 187731, 266157, 70833, 356]
+Verified { manifest: RunManifest { heads: RunHeads { input: Digest32(e60ef194afa2da712aaffce8d3244e7d9fa2e334667af2374638d5c2c6ff6dc6), decision: Digest32(7813482e66b752d73cff4ae56ff4ebdcda62aff907ab79ec9a862f534179e9d6), core: Digest32(b7f7ce3998e2bdbb909bab91de0cd852a14d8bc8284cb39f5805c3d4a25f488c), regulator: Digest32(d7e473f9f904617c327b493159377591a9868ac352e346c49be1e44493c783bf), forward: Digest32(521eb9a641a9235378340b133b7901a920c41eb83888a71d658dca8da8ed583d) }, identity: Digest32(b1b16eaf6b69ec2e7e56f14f054783a7f5bad2d4e59536d0531f0925b7e24598), sched_policy: Digest32(20bd233c74bb0127a9e6705c1e336e0fe35d9b02ee7f6f55def70dd78f4834e0), regulator_policy: Digest32(c1874ecd6fddcc89276c1444301c4b4487d40a283350a5d7936b5bd4c437c465), regulator_mode: Acting, ms_per_tick: 10, counts: RunCounts { inputs: 944, decisions: 1416, core_entries: 359, regulator_receipts: 898, forward_records: 345 } }, inputs: 944, plans_rerun: 311, plans_failed_as_logged: 0, decisions: 1416, core_entries: 359, regulator_receipts: 898, forward_records: 345 }
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+     Running tests/threaded.rs (~/dev/targets/mtest/release/build/om-drive/065e324ad2dae3ba/out/threaded-065e324ad2dae3ba)
+
+running 7 tests
+test a_cancel_by_ticket_gets_the_schedulers_answer_and_its_refusal ... ok
+test a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed ... ok
+test a_dropped_stream_sends_a_cancel_down_the_same_ingress ... dropped-stream cancel seen on attempt 1
+ok
+test a_service_dropped_without_shutdown_joins_its_thread_and_frees_its_clients ... ok
+test backpressure_is_typed_at_the_ingress_and_at_the_queue ... backpressure: IngressFull=6 QueueFull=3 accepted=4
+ok
+test cancel_shutdown_settles_every_live_stream_and_closes_the_door ... ok
+test four_clients_two_hundred_requests_exactly_one_outcome_each_twenty_times ... 20 rounds of 4 clients x 50 requests in 3.701332125s: dropped streams=480, cancels in the logs=422
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
+
+     Running tests/verify.rs (~/dev/targets/mtest/release/build/om-drive/347e3f34ab83cfbe/out/verify-347e3f34ab83cfbe)
+
+running 7 tests
+test a_denser_sample_of_a_second_run_with_acting_and_recurrent_state ... single-bit flips refused (recurrent, acting), per file: [("inputs.log", 776), ("decisions.log", 1409), ("core.log", 1154), ("regulator.log", 763), ("forward.log", 451), ("manifest.bin", 12)]
+ok
+test a_fresh_run_verifies_and_says_what_it_checked ... ok
+test a_planted_state_digest_is_refused_by_the_replay_at_every_step ... ok
+test every_seventh_byte_flipped_in_every_file_is_refused_naming_file_and_position ... file sizes (inputs, decisions, core, regulator, manifest): [13721, 26023, 28281, 18930, 11828, 356]
+single-bit flips refused, per file: [("inputs.log", 1961), ("decisions.log", 3718), ("core.log", 4041), ("regulator.log", 2705), ("forward.log", 1690), ("manifest.bin", 51)]
+ok
+test swapping_two_heads_in_the_manifest_is_refused ... ok
+test the_other_manifest_fields_are_checked_against_the_logs ... ok
+test the_tick_length_is_bound_by_the_replay_when_a_deadline_makes_it_matter ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.45s
+
+   Doc-tests om_drive
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+== exit 0
+== 2026-12-18T16:58:24Z AFTER
+vm.swapusage: total = 3072.00M  used = 1715.38M  free = 1356.62M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
