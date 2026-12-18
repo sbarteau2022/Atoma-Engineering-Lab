@@ -15,7 +15,11 @@
 // every x is the model's own numbers; a width no matrix produces is refused by name.
 // Before any timing: every row of R and RU equals Q1's row byte for byte, else PARITY-FAIL and no timing; X against
 // Q1 is recorded; the planted faults (rows 0, rows above the cap, cols not a multiple of 512) are refused by name
-// for R and RU. --gates-only stops there.
+// for R and RU. --gates-only stops there and writes no file. The runner runs --gates-only at both widths before it
+// starts this process to time; the check here repeats that gate as a defence.
+// Timing (PR-LIN-3 "Regime"): a cold pass, then a warm pass, each over every shape. In the cold pass every call, the
+// unmeasured ones too, is preceded by its own read of a flush buffer of kFlushBytes (a full reduction, evaluated and
+// its value checked), outside the call's timed window; the warm pass has no flush and the same rotation.
 #include "rt_qmv_rows.h"
 #include "rt_qmv_rows_check.h"
 #include "rt_qmv_rows_ru.h"
@@ -49,6 +53,9 @@ namespace {
 
 constexpr int kWarm = 5, kRounds = 30, kMaxRows = 32;
 const std::vector<int> kRowCounts{1, 2, 4, 8, 16, 32};
+// PR-LIN-3: 256 MiB, 32 times the M1's 8 MB system-level cache. Printed in the header, which env.txt records.
+constexpr long long kFlushBytes = 256LL * 1024 * 1024;
+constexpr int kFlushWords = static_cast<int>(kFlushBytes / 4);
 
 // ---- timing hook (as scripts/bench/paged_r2.mm) ----------------------------------------------------------------
 double now_us() { return static_cast<double>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e3; }
@@ -94,9 +101,52 @@ struct StepTimes {
     int buffers;
 };
 
+// The flush buffer: the words 0 .. kFlushWords - 1 as u32, built and evaluated once, outside any timing. read() is a
+// sum over every word, a new graph node each call so nothing is reused, forced with mx::eval and checked against the
+// sum of 0 .. n - 1 in the result's type, so a reduction that skipped a word would be refused.
+class Flush {
+  public:
+    explicit Flush(const mx::Stream& st) : st_(st), buf_(mx::astype(mx::arange(0, kFlushWords, st), mx::uint32, st)) {
+        mx::eval(buf_);
+        if (buf_.dtype() != mx::uint32 || buf_.size() != static_cast<size_t>(kFlushWords) ||
+            buf_.nbytes() != static_cast<size_t>(kFlushBytes)) {
+            throw std::runtime_error("qmv_rows_sweep: the flush buffer is not " + std::to_string(kFlushBytes) +
+                                     " bytes of u32");
+        }
+        const unsigned long long n = static_cast<unsigned long long>(kFlushWords);
+        full_ = n * (n - 1) / 2;  // under 2^63 for n = 2^26
+        read();
+    }
+    void read() const {
+        mx::array total = mx::sum(buf_, st_);
+        mx::eval(total);
+        unsigned long long got = 0, want = 0;
+        if (total.dtype() == mx::uint32) {
+            got = total.item<uint32_t>();
+            want = full_ & 0xffffffffULL;
+        } else if (total.dtype() == mx::uint64) {
+            got = total.item<uint64_t>();
+            want = full_;
+        } else {
+            throw std::runtime_error("qmv_rows_sweep: the flush read's sum is neither u32 nor u64");
+        }
+        if (got != want) {
+            throw std::runtime_error("qmv_rows_sweep: the flush read summed to " + std::to_string(got) + ", not " +
+                                     std::to_string(want) + ": it did not read every word");
+        }
+    }
+
+  private:
+    mx::Stream st_;
+    mx::array buf_;
+    unsigned long long full_ = 0;
+};
+
 // wall: the call that builds the graph to the end of its evaluation. gpu: the sum of the GPU intervals of the
-// command buffers it committed.
-StepTimes time_step(const Make& make) {
+// command buffers it committed. With a flush, its read is evaluated and waited for before the window opens, and the
+// intervals it recorded are cleared with the rest.
+StepTimes time_step(const Make& make, const Flush* flush) {
+    if (flush != nullptr) flush->read();
     mx::synchronize();
     while (g_completed.load() != g_committed.load()) {}
     {
@@ -160,7 +210,7 @@ struct Case {
 };
 
 struct Args {
-    std::string model, ids, prefix, csv, parity;
+    std::string model, ids, prefix, csv, parity, matrices;
     int hidden = 0, vocab = 0, bits = 0, group = 0;
     bool tied = false, tied_given = false, gates_only = false;
 };
@@ -199,15 +249,27 @@ Args parse(int argc, char** argv) {
             a.tied_given = true;
         } else if (f == "--csv") a.csv = val();
         else if (f == "--parity") a.parity = val();
+        else if (f == "--matrices") a.matrices = val();
         else if (f == "--gates-only") a.gates_only = true;
         else throw std::invalid_argument("refused: unknown argument " + f);
     }
-    const bool outputs = !a.csv.empty() && !a.parity.empty();
+    if (a.gates_only) {
+        std::string given;
+        const std::vector<std::pair<std::string, std::string>> outputs{
+            {"--csv", a.csv}, {"--parity", a.parity}, {"--matrices", a.matrices}};
+        for (const auto& [flag, v] : outputs) {
+            if (!v.empty()) given += (given.empty() ? "" : " and ") + flag;
+        }
+        if (!given.empty()) {
+            throw std::invalid_argument("refused: --gates-only writes no file and times nothing, so it takes no " + given);
+        }
+    }
     if (a.model.empty() || a.ids.empty() || a.prefix.empty() || !a.hidden || !a.vocab || !a.bits || !a.group ||
-        !a.tied_given || (a.gates_only == outputs) || (!a.gates_only && (a.csv.empty() || a.parity.empty()))) {
+        !a.tied_given || (!a.gates_only && (a.csv.empty() || a.parity.empty() || a.matrices.empty()))) {
         throw std::invalid_argument(
             "usage: qmv_rows_sweep --model <safetensors> --ids <u32 file> --prefix <p> --hidden <n> --vocab <n> "
-            "--bits <4|8> --group <n> --tied <true|false> (--csv <raw> --parity <parity> | --gates-only)");
+            "--bits <4|8> --group <n> --tied <true|false> (--csv <raw> --parity <parity> --matrices <list> | "
+            "--gates-only)");
     }
     return a;
 }
@@ -223,8 +285,11 @@ int main(int argc, char** argv) try {
     const mx::Stream st = mx::default_stream(mx::Device(mx::Device::gpu));
     hook_commit();
     const std::string arch = std::get<std::string>(mx::device_info(mx::Device::gpu).at("architecture"));
-    std::printf("arch=%s bits=%d group=%d prefix=%s hidden=%d vocab=%d tied=%s warmup=%d rounds=%d\n", arch.c_str(),
-                a.bits, a.group, a.prefix.c_str(), a.hidden, a.vocab, a.tied ? "true" : "false", kWarm, kRounds);
+    std::printf("arch=%s bits=%d group=%d prefix=%s hidden=%d vocab=%d tied=%s warmup=%d rounds=%d flush_bytes=%lld "
+                "regimes=cold,warm\n",
+                arch.c_str(), a.bits, a.group, a.prefix.c_str(), a.hidden, a.vocab, a.tied ? "true" : "false", kWarm,
+                kRounds, kFlushBytes);
+    std::fflush(stdout);
 
     // ---- every 2-D affine matrix of the text model, from the header ----
     auto loaded = mx::load_safetensors(a.model);
@@ -239,6 +304,7 @@ int main(int argc, char** argv) try {
     const std::string embed_name = a.prefix + "model.embed_tokens";
     std::map<std::pair<int, int>, Case> cases;
     std::map<std::string, Matrix> by_name;
+    std::vector<std::pair<std::pair<int, int>, std::string>> listed;  // every matrix: (out, cols) and its stem
     for (const auto& name : names) {
         const std::string stem = name.substr(0, name.size() - 7);
         const auto sc = weights.find(stem + ".scales"), bi = weights.find(stem + ".biases");
@@ -270,6 +336,7 @@ int main(int argc, char** argv) try {
         }
         Matrix m{stem, w, sc->second, bi->second, out, cols};
         by_name.emplace(stem, m);
+        listed.push_back({{out, cols}, stem});
         cases.try_emplace({out, cols}, Case{m, 0, false}).first->second.tensors += 1;
     }
     if (!by_name.count(head_name)) throw std::runtime_error("refused: no head matrix " + head_name + ".weight");
@@ -289,6 +356,19 @@ int main(int argc, char** argv) try {
                     c.head ? " head" : "");
     }
     std::printf("MATRICES %d in %zu shapes\n", all, cases.size());
+    if (!a.gates_only) {
+        // Every matrix by name and shape, so the reader can name a shape by the matrices in it (PR-LIN-3's
+        // feed-forward shapes are the shapes of mlp.gate_proj, mlp.up_proj and mlp.down_proj).
+        std::ofstream list(a.matrices);
+        if (!list) throw std::runtime_error("qmv_rows_sweep: cannot open " + a.matrices);
+        list << "bits,shape,out,cols,name,read,head\n";
+        for (const auto& [key, stem] : listed) {
+            const Case& c = cases.at(key);
+            list << a.bits << ',' << c.shape() << ',' << key.first << ',' << key.second << ',' << stem << ','
+                 << (stem == c.m.name ? 1 : 0) << ',' << (c.head ? 1 : 0) << '\n';
+        }
+        if (!list) throw std::runtime_error("qmv_rows_sweep: cannot write " + a.matrices);
+    }
 
     // ---- rows of x: the ids embedded, then through the checkpoint's own [width x hidden] matrix ----
     const auto ids = load_ids(a.ids, kMaxRows);
@@ -479,33 +559,41 @@ int main(int argc, char** argv) try {
         return 0;
     }
 
-    // ---- timing: per shape, every (arm, M) an item, 5 unmeasured calls each, 30 rounds rotated ----
+    // ---- timing: the cold pass, then the warm pass; per shape, every (arm, M) an item, 5 unmeasured calls each,
+    // 30 rounds rotated. The flush buffer is built here, once, outside any timing. ----
+    const Flush flush(st);
+    std::printf("FLUSH bytes=%lld built and read once\n", kFlushBytes);
     std::ofstream csv(a.csv);
     if (!csv) throw std::runtime_error("qmv_rows_sweep: cannot open " + a.csv);
-    csv << "bits,shape,out,cols,name,arm,M,round,gpu_us,wall_us,buffers\n";
-    for (const auto& [key, c] : cases) {
-        std::vector<std::pair<std::pair<std::string, int>, Make>> items;
-        for (int M : kRowCounts) {
-            for (const auto& name : arms_for(M)) items.push_back({{name, M}, arm(name, c, M)});
-        }
-        for (int w = 0; w < kWarm; ++w) {
-            for (const auto& it : items) time_step(it.second);
-        }
-        const int n = static_cast<int>(items.size());
-        for (int r = 0; r < kRounds; ++r) {
-            for (int i = 0; i < n; ++i) {
-                // Each round starts one item later, and odd rounds run backwards.
-                const int at = ((r % 2 == 0 ? i : n - 1 - i) + r) % n;
-                const auto& it = items[static_cast<size_t>(at)];
-                const auto s = time_step(it.second);
-                csv << a.bits << ',' << c.shape() << ',' << c.m.out << ',' << c.m.cols << ',' << c.m.name << ','
-                    << it.first.first << ',' << it.first.second << ',' << r << ',' << s.gpu << ',' << s.wall << ','
-                    << s.buffers << '\n';
+    csv << "bits,regime,shape,out,cols,name,arm,M,round,gpu_us,wall_us,buffers\n";
+    for (const char* regime : {"cold", "warm"}) {
+        const Flush* before = std::string(regime) == "cold" ? &flush : nullptr;
+        for (const auto& [key, c] : cases) {
+            std::vector<std::pair<std::pair<std::string, int>, Make>> items;
+            for (int M : kRowCounts) {
+                for (const auto& name : arms_for(M)) items.push_back({{name, M}, arm(name, c, M)});
             }
+            for (int w = 0; w < kWarm; ++w) {
+                for (const auto& it : items) time_step(it.second, before);
+            }
+            const int n = static_cast<int>(items.size());
+            for (int r = 0; r < kRounds; ++r) {
+                for (int i = 0; i < n; ++i) {
+                    // Each round starts one item later, and odd rounds run backwards.
+                    const int at = ((r % 2 == 0 ? i : n - 1 - i) + r) % n;
+                    const auto& it = items[static_cast<size_t>(at)];
+                    const auto s = time_step(it.second, before);
+                    csv << a.bits << ',' << regime << ',' << c.shape() << ',' << c.m.out << ',' << c.m.cols << ','
+                        << c.m.name << ',' << it.first.first << ',' << it.first.second << ',' << r << ',' << s.gpu
+                        << ',' << s.wall << ',' << s.buffers << '\n';
+                }
+            }
+            csv.flush();
+            if (!csv) throw std::runtime_error("qmv_rows_sweep: cannot write " + a.csv);
+            std::printf("TIMED bits=%d regime=%s shape=%s items=%d rounds=%d\n", a.bits, regime, c.shape().c_str(), n,
+                        kRounds);
+            std::fflush(stdout);
         }
-        csv.flush();
-        std::printf("TIMED bits=%d shape=%s items=%d rounds=%d\n", a.bits, c.shape().c_str(), n, kRounds);
-        std::fflush(stdout);
     }
     std::printf("DONE bits=%d\n", a.bits);
     return 0;
