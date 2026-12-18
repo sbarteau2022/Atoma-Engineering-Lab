@@ -26,4 +26,5 @@ mod log_file;
 mod real_run;
 mod replay;
 mod resume;
+mod sitrep;
 mod store;
