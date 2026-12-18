@@ -941,3 +941,58 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   PORT-1 must choose); pair judges are refused, not wired; nothing here
   was run with a model, only with the protocol peer; nothing was run on
   the M1 (H-OBS-2, H-LIB-3, H-LIB-4 with an index).
+
+
+16. SECOND WAVE (dispatched 2026-12-18 23:10Z on the owner's question,
+    23:04Z, why sections 12 to 14 were staying design only)
+
+  Ruling. Building the mechanism does not wait for the nightly review or
+  for the task set. Only the judged comparison PR-CTX-1 waits for the
+  task set. The review certifies both waves together.
+
+  Hypotheses, each a pass or fail on the build (stated before it):
+    H-LOOP-1  Nothing old moves. A plan without the new fields, and its
+              log, have the digests they had; the HW-1 parity test holds.
+    H-LOOP-2  Phase refusal. Under a phased plan a build-phase tool call
+              made before the run holds a research record and a
+              hypothesis record is refused, and the error names the
+              missing record. With both present it runs.
+    H-LOOP-3  No same retry. An attempt whose approach digest equals an
+              earlier attempt's at the same gate is refused, naming the
+              earlier attempt's receipt.
+    H-LOOP-4  Failing forward ends. After the plan's stated number of
+              stalled attempts (gate result not moved and no new memory
+              entry) the step closes with a failure record.
+    H-LOOP-5  Hooks. Readings after a reply and after a tool returns
+              exist when the plan asks for them; per-call latency is
+              derivable from the record; a plan that does not ask is
+              byte-equal with before.
+    H-LOOP-6  Memory by digest. Commit and recall go through a port; each
+              answer is kept in the run folder by digest; the run replays
+              to the same head with the shard deleted (H-LIB-2).
+    H-SIT-1   The report's facts are a function of the record: one run
+              folder gives one byte string, on any machine.
+    H-SIT-2   Every fact carries the digest of the receipt that proves
+              it; a planted change to a fact fails verification.
+    H-SIT-3   The rendering keeps to its budget, facts first, and where
+              it cuts it says what was cut and how to recall it.
+    H-SIT-4   Readback. A restated goal or gate table that differs from
+              the record is refused, naming the difference.
+
+  Packets and the seam between them (section 14 applied by hand)
+    LOOP-2  interior: om-ir harness_loop and trace, om-harness agent
+            loop, run, log and replay, om-harness-model main.rs.
+            Carries PORT-1 and OBS-2 as one packet, because both change
+            the record format and two agents there would collide.
+    SIT-1   interior: one new file, om-harness/src/agent/sitrep.rs, and
+            its tests. Reads the record through the existing readers.
+            Pure functions: facts, rendering, readback comparison.
+    seam    The record format. SIT-1 reads it as it is on this branch
+            today and may not change it. om-harness/src/agent/mod.rs,
+            the test list files, ONE_MIND 8.7 and 8.8, README and Cargo
+            files are boundary for both: each agent adds its own lines
+            only and reports them, and the orchestrator merges.
+    after   CTX-1b joins them: the reset in the loop, the report as a
+            receipt and a memory entry, attempts in the report.
+    third   CTX-2 (work graph on om-dag) and CTX-3 (slices), after the
+            engine thread agrees how the graph sits on the DAG.
