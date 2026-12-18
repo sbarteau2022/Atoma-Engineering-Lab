@@ -807,6 +807,10 @@ mod tests {
         assert_eq!(proposed(m, &t, &[6], 16), Some(vec![4, 5]));
         assert_eq!(proposed(m, &t, &[5, 9], 16), Some(vec![4]));
         assert_eq!(proposed(m, &t, &[4], 16), None);
+        // Every stop token of the set counts, not only the one listed first
+        // (R15 of B1-LANE, N3): a request may stop on several ids.
+        assert_eq!(proposed(m, &t, &[9, 5], 16), Some(vec![4]));
+        assert_eq!(proposed(m, &t, &[7, 8, 6], 16), Some(vec![4, 5]));
         // A match shorter than three tokens is no match.
         assert_eq!(proposed(m, &[1, 2, 7, 1, 2], &[], 16), None);
         // The proposal binds the chain hash of the tokens it was made over.

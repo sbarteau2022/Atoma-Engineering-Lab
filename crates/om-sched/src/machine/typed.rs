@@ -362,6 +362,12 @@ impl TypedIndex {
         &mut self.node_blocks
     }
 
+    /// The path of a live request, for tests that plant a fault in it.
+    #[cfg(test)]
+    pub(super) fn path_mut(&mut self, id: u64) -> Option<&mut Vec<PathSpan>> {
+        self.reqs.get_mut(&id).map(|r| &mut r.path)
+    }
+
     /// Blocks the lookups took from a sibling's listing so far, for tests.
     #[cfg(test)]
     pub(super) fn sibling_blocks(&self) -> u64 {

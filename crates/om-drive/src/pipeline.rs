@@ -20,13 +20,15 @@ use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
-use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels};
+use crate::record::{
+    alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
+};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
-use om_intel::kernels::{needs, Machine, Need, Registry};
+use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
-use om_ir::core::{Fact, LayerGeometry, PairLayout, PositionGeometry};
+use om_ir::core::{Fact, LayerGeometry, PairLayout, Phase, PositionGeometry};
 use om_ir::model::{
     F32Bits, LayerFacts, ModelFacts, ModelNumerics, PositionFacts, RopeFacts, RopeLayout,
     RotaryPairs,
@@ -449,10 +451,16 @@ impl Pipeline {
             ));
         }
         if let Some(f) = self.core.fault() {
+            // The index's own text, when it gave one (review B1-DAG F4).
+            let cause = self
+                .core
+                .fault_cause()
+                .map(|c| format!(", cause=\"{c}\""))
+                .unwrap_or_default();
             return Err(refuse(
                 "drive.apply",
                 "the scheduler latched a fault",
-                format!("fault=\"{f}\""),
+                format!("fault=\"{f}\"{cause}"),
             ));
         }
         let now = self.core.now();
@@ -605,6 +613,15 @@ impl Pipeline {
 
     /// Asks [`speculation_options`]. Purpose is verify: this driver runs the
     /// reference oracle, and serving has no throughput kernel.
+    ///
+    /// A verify step (drafts, packet B1-LANE) is not enumerated: the draft
+    /// lane chose its drafts on its own regulator key before the step was
+    /// planned, so the step is the one action `Speculate { draft_len: D }`
+    /// and there is nothing left to offer. Its pass is the verify pass of
+    /// `query_len + D` rows, and the band asked is that pass's, the band the
+    /// recorder names for the step ([`alone_band`]; review B1-LANE F5), not
+    /// the band of a one-row decode. An operation with no variant in it is
+    /// refused naming that band, as a decode step's is.
     fn enumerate(&self, plan: &StepPlan, index: usize) -> Result<EnumOutcome, OmError> {
         let substrate = match &self.prep.substrate {
             Ok(s) => s,
@@ -633,11 +650,50 @@ impl Pipeline {
                 })
             }
         };
-        let pass = pass_of(plan, index)?;
         let machine = Machine {
             substrate,
             accelerator,
         };
+        let seq = &plan.seqs()[index];
+        if seq.draft_count > 0 {
+            let draft_len = u8::try_from(seq.draft_count)
+                .ok()
+                .filter(|d| *d <= MAX_DRAFTS)
+                .ok_or_else(|| {
+                    refuse(
+                        "drive.forward",
+                        "a verify step carries more drafts than a plan action holds",
+                        format!(
+                            "plan_id={}, seq={}, drafts={}, max={MAX_DRAFTS}",
+                            plan.plan_id(),
+                            seq.seq_id,
+                            seq.draft_count
+                        ),
+                    )
+                })?;
+            let band = alone_band(
+                plan.plan_id(),
+                seq.seq_id,
+                Phase::Decode,
+                seq.query_len,
+                seq,
+            )?;
+            return Ok(
+                match bind(&self.prep.registry, &machine, needs, Purpose::Verify, band) {
+                    Ok(_) => EnumOutcome::Offered {
+                        actions: vec![PlanAction::Speculate {
+                            draft_len,
+                            lanes: 0,
+                        }],
+                    },
+                    Err(missing) => EnumOutcome::Refused {
+                        hole: Some(missing.hole()),
+                        cause: missing.to_string(),
+                    },
+                },
+            );
+        }
+        let pass = pass_of(plan, index)?;
         match speculation_options(
             &self.prep.registry,
             &machine,

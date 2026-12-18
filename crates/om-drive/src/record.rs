@@ -70,7 +70,7 @@ use om_ir::kernel::Band;
 use om_ir::regulator::Mode;
 use om_ir::HoleId;
 use om_ir::OmError;
-use om_sched::abi::{StepPlan, RT_OK};
+use om_sched::abi::{SeqPlan, StepPlan, RT_OK};
 use om_sched::types::{FinishReason, Request, RequestSampling};
 use om_sched::Completion;
 use sha2::{Digest, Sha256};
@@ -133,7 +133,10 @@ impl StepKernels {
     /// reference executor's, or the MLX executor's under the served settings
     /// (the paged read, no test arm). Kernels bound under any other MLX
     /// setting are refused by name: what that executor groups is not stated
-    /// here.
+    /// here. So is a draft lane with kernels bound under the MLX executor's
+    /// row grouping: [`PassRule::joint`] keeps a drafted step out of every
+    /// row group, and no MLX verify arm states that it does so (review
+    /// B2-NET N4), so the band such a step would name is not known.
     pub fn of(spec: &EngineSpec) -> Result<Option<StepKernels>, OmError> {
         let Some(binding) = &spec.kernels else {
             return Ok(None);
@@ -144,6 +147,17 @@ impl StepKernels {
                 if src.settings.attn_read == AttnRead::PagedDecode
                     && src.settings.test_arm == TestArm::Off =>
             {
+                if let Some(lane) = &spec.draft {
+                    return Err(refuse(
+                        "drive.kernels",
+                        "a draft lane is refused with kernels bound under the MLX executor's row \
+                         grouping: how a drafted step groups is not stated",
+                        format!(
+                            "attn_read={:?}, test_arm={:?}, draft={:?}",
+                            src.settings.attn_read, src.settings.test_arm, lane.length
+                        ),
+                    ));
+                }
                 PassRule::Rows {
                     max: qmv_rows_max()?,
                 }
@@ -209,6 +223,39 @@ impl PassRule {
         }
         Ok(out)
     }
+}
+
+/// The band of the pass a sequence ran in alone (K-R3): its rows, at the
+/// longest context it reached in the pass. A step without drafts is a pass
+/// of the `rows` it kept, in its `phase`. A verify step (drafts, packet
+/// B1-LANE) ran the query and every draft as one pass of `query_len + D`
+/// rows before the rejected rows were rolled back, so its band is that
+/// verify pass's, at the context after all `query_len + D` rows, whatever
+/// was accepted (`rows`, the rows kept, plays no part in it). The forward
+/// record of a verify step names the same band (`pipeline.rs`,
+/// `enumerate`; review B1-LANE F5). `request` names the sequence in a
+/// refusal.
+pub(crate) fn alone_band(
+    plan_id: u64,
+    request: u64,
+    phase: Phase,
+    rows: u32,
+    s: &SeqPlan,
+) -> Result<Band, OmError> {
+    let (pass_phase, pass_rows) = if s.draft_count == 0 {
+        (phase, rows)
+    } else {
+        (Phase::Verify, s.query_len + s.draft_count)
+    };
+    let reached = u64::from(s.context_len) + u64::from(pass_rows);
+    let after = u32::try_from(reached).map_err(|_| {
+        refuse(
+            "drive.record",
+            "a step's context does not fit a band",
+            format!("plan_id={plan_id}, request={request}, context={reached}"),
+        )
+    })?;
+    Band::of(pass_phase, pass_rows, after)
 }
 
 struct Open {
@@ -424,7 +471,12 @@ impl Recorder {
         self.verify_reuse = on;
     }
 
-    /// Reads the context pages of every sequence of `plan` before the step.
+    /// Digests the context pages of every sequence of `plan` before the
+    /// step. A page whose engine write stamp is the one its cached digest
+    /// was taken at keeps that digest and is not read (with
+    /// [`Recorder::set_verify_reuse`] on, it is read and the digest
+    /// checked); every other page is read and digested, and its digest
+    /// cached.
     pub fn before(&mut self, engine: &mut Engine, plan: &StepPlan) -> Result<PreRead, OmError> {
         let pt = u64::from(self.page_tokens);
         let mut pages = Vec::with_capacity(plan.seqs().len());
@@ -638,33 +690,14 @@ impl Recorder {
                 Phase::PrefillChunk
             };
             // The band of the pass the rows ran in (K-R3), for a run that
-            // binds kernels: the joint decode pass, else the sequence alone,
-            // at the longest context reached in the pass. A verify step
-            // (drafts, packet B1-LANE) ran the query and every draft as one
-            // pass of 1 + D rows before the rejected rows were rolled back:
-            // its band is that verify pass's, whatever was accepted. The
-            // receipt's own phase and rows stay what was kept.
+            // binds kernels: the joint decode pass, else the sequence alone
+            // (`alone_band`). The receipt's own phase and rows stay what was
+            // kept.
             let band = match (self.rule, joint.get(i).copied().flatten()) {
                 (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
                 (Some(_), Some(joint)) => Reported::Value(joint.id()),
                 (Some(_), None) => {
-                    let (pass_phase, pass_rows) = if s.draft_count == 0 {
-                        (phase, rows)
-                    } else {
-                        (Phase::Verify, s.query_len + s.draft_count)
-                    };
-                    let reached = u64::from(s.context_len) + u64::from(pass_rows);
-                    let after = u32::try_from(reached).map_err(|_| {
-                        refuse(
-                            "drive.record",
-                            "a step's context does not fit a band",
-                            format!(
-                                "plan_id={}, request={id}, context={reached}",
-                                plan.plan_id()
-                            ),
-                        )
-                    })?;
-                    Reported::Value(Band::of(pass_phase, pass_rows, after)?.id())
+                    Reported::Value(alone_band(plan.plan_id(), id, phase, rows, s)?.id())
                 }
             };
             let draft = StepDraft {
@@ -833,8 +866,9 @@ pub struct ForwardRecord {
     pub plan_id: u64,
     pub seq_id: u64,
     pub class: ForwardRecordClass,
-    /// `true` when `speculation_options` offered a set; `false` for
-    /// `Prefill` and `Refused`.
+    /// `true` when `speculation_options` offered a set, or for a verify
+    /// step whose band binds (the set of the one action the plan carries,
+    /// `pipeline.rs` `enumerate`); `false` for `Prefill` and `Refused`.
     pub enumerated: bool,
     pub option_count: u8,
     pub option_digest: Digest32,
@@ -1437,22 +1471,25 @@ mod tests {
             vocab_size: 260,
             has_recurrent: false,
         };
-        // (context, query tokens, embedded rows, answered): a row at the
-        // edge of an octave (context 8, 9 after the step); a prefill chunk;
-        // a row; a row; one query token with an embedded input, which is not
-        // a row (`is_row`: no embeddings); a row the engine refused.
+        // (context, query tokens, embedded rows, answered, drafts): a row at
+        // the edge of an octave (context 8, 9 after the step); a prefill
+        // chunk; a row; a row; one query token with an embedded input, which
+        // is not a row (`is_row`: no embeddings); a row the engine refused;
+        // one query token with two drafts, which is not a row either
+        // (`is_row`: no drafts; review B2-NET N4).
         let shape = [
-            (8, 1, 0, true),
-            (0, 3, 0, true),
-            (3, 1, 0, true),
-            (2, 1, 0, true),
-            (6, 1, 1, true),
-            (5, 1, 0, false),
+            (8, 1, 0, true, 0),
+            (0, 3, 0, true, 0),
+            (3, 1, 0, true, 0),
+            (2, 1, 0, true, 0),
+            (6, 1, 1, true, 0),
+            (5, 1, 0, false, 0),
+            (4, 1, 0, true, 2),
         ];
         let seqs = shape
             .iter()
             .enumerate()
-            .map(|(i, &(context_len, n, embedded, _))| SeqStep {
+            .map(|(i, &(context_len, n, embedded, _, drafts))| SeqStep {
                 seq_id: i as u64 + 1,
                 tokens: vec![7; n],
                 context_len,
@@ -1463,7 +1500,7 @@ mod tests {
                 snapshot_in: None,
                 snapshot_out: None,
                 sample: Sampling::Greedy,
-                drafts: vec![],
+                drafts: vec![7; drafts],
                 emit_logits: false,
                 embed_spans: (0..embedded)
                     .map(|_| EmbedSpan {
@@ -1487,7 +1524,7 @@ mod tests {
             seqs: shape
                 .iter()
                 .enumerate()
-                .map(|(i, &(_, _, _, ok))| om_engine_sys::engine::SeqReport {
+                .map(|(i, &(_, _, _, ok, _))| om_engine_sys::engine::SeqReport {
                     seq_id: i as u64 + 1,
                     status: if ok { RT_OK } else { RT_INVALID_ARGUMENT },
                     tokens: if ok { vec![7] } else { vec![] },
@@ -1513,16 +1550,16 @@ mod tests {
         assert_ne!(pair, Some(Band::of(Phase::Decode, 2, 8).unwrap()));
         assert_eq!(
             PassRule::Rows { max: 2 }.joint(&plan, &report).unwrap(),
-            vec![pair, None, pair, None, None, None]
+            vec![pair, None, pair, None, None, None, None]
         );
         let three = Some(Band::of(Phase::Decode, 3, 9).unwrap());
         assert_eq!(
             PassRule::Rows { max: 8 }.joint(&plan, &report).unwrap(),
-            vec![three, None, three, three, None, None]
+            vec![three, None, three, three, None, None, None]
         );
         assert_eq!(
             PassRule::Alone.joint(&plan, &report).unwrap(),
-            vec![None; 6]
+            vec![None; 7]
         );
         // The cap the served rule uses is the executor header's.
         assert!(qmv_rows_max().unwrap() >= 2);
@@ -1584,6 +1621,20 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
+        // A draft lane beside that grouping is refused by name (review
+        // B2-NET N4): no MLX verify arm states how a drafted step groups.
+        let mut drafting = spec(AttnRead::PagedDecode, TestArm::Off);
+        drafting.draft = Some(crate::lane::DraftLane {
+            length: crate::lane::DraftLength::Fixed(2),
+        });
+        let e = StepKernels::of(&drafting).err().unwrap().to_string();
+        assert!(
+            e.starts_with("drive.kernels: a draft lane is refused")
+                && e.contains("attn_read=PagedDecode")
+                && e.contains("test_arm=Off")
+                && e.contains("draft=Fixed(2)"),
+            "{e}"
+        );
         for (read, arm) in [
             (AttnRead::PagedDecode, TestArm::Verify),
             (AttnRead::PagedDecode, TestArm::ScaleTable),
@@ -1616,6 +1667,58 @@ mod tests {
             PassRule::Alone
         );
         assert!(StepKernels::of(&reference(None)).unwrap().is_none());
+    }
+
+    /// The band of a sequence's own pass (`alone_band`): a verify step's is
+    /// the band of its `1 + D` rows at the context after all of them,
+    /// whatever was kept; pinned at an octave edge (review B2-NET N6), where
+    /// the context after the rows kept is in the octave below.
+    #[test]
+    fn a_verify_step_is_banded_by_its_pass_at_the_context_after_every_draft() {
+        use om_sched::abi::{PageRef as Slot, PlanLimits, Sampling, SeqStep};
+        use om_sched::determinism::Mode as DetMode;
+        let limits = PlanLimits {
+            page_tokens: 16,
+            page_count: 8,
+            snapshot_count: 0,
+            vocab_size: 260,
+            has_recurrent: false,
+        };
+        let step = |context_len: u32, drafts: usize| SeqStep {
+            seq_id: 1,
+            tokens: vec![7],
+            context_len,
+            pages: vec![Slot {
+                index: 0,
+                generation: 1,
+            }],
+            snapshot_in: None,
+            snapshot_out: None,
+            sample: Sampling::Greedy,
+            drafts: vec![7; drafts],
+            emit_logits: false,
+            embed_spans: vec![],
+        };
+        let band = |context_len: u32, drafts: usize, kept: u32| {
+            let plan = StepPlan::build(
+                1,
+                DetMode::Deterministic,
+                vec![step(context_len, drafts)],
+                &limits,
+            )
+            .unwrap();
+            alone_band(1, 1, Phase::Decode, kept, &plan.seqs()[0]).unwrap()
+        };
+        // Context 7, one draft rejected: the pass of two rows reached 9;
+        // the one row kept reached 8, the last of the octave below.
+        let at_edge = Band::of(Phase::Verify, 2, 9).unwrap();
+        assert_ne!(at_edge, Band::of(Phase::Verify, 2, 8).unwrap());
+        assert_eq!(band(7, 1, 1), at_edge);
+        assert_eq!(band(7, 1, 2), at_edge);
+        // Four drafts, one kept: the pass of five rows to context 12.
+        assert_eq!(band(7, 4, 2), Band::of(Phase::Verify, 5, 12).unwrap());
+        // No drafts: the decode of the row kept.
+        assert_eq!(band(7, 0, 1), Band::of(Phase::Decode, 1, 8).unwrap());
     }
 
     #[test]
