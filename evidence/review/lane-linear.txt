@@ -1,0 +1,124 @@
+LANE-LINEAR: the draft lane's CPU cost per step must not grow with the context
+R22 card. Audit thread, 2026-12-18. Branch submit/lane-linear.
+Owner, 2026-12-18 17:46Z: "b1-lane quadratic cpu scaling on long contexts needs
+to be o(n) or o(1) -- needs a fix before any long context runs".
+
+PARTS 1 TO 4 WERE COMMITTED BEFORE THE FIX WAS WRITTEN AND BEFORE ANY COUNT WAS
+TAKEN. Results are appended below them; nothing above the results line is
+edited afterwards except by a dated amendment that says what and why.
+
+
+1. WHERE THE CODE SITS AND WHAT THE FRONTIER DOES
+
+ Context. Lane S (B1-LANE, PR 109, crates/om-drive/src/lane.rs) is the only
+ served draft lane. The scheduler core asks it once per step that holds one
+ greedy decode sequence (om-sched machine.rs ask_drafts). It is flag-off and
+ reference-executor only, so no timing exists (ONE_MIND 8.8 row "Draft lane
+ S": "none (correctness tests only, no timing)"). Its module comment already
+ names two per-step costs that grow with the sequence. Its neighbours: the
+ regulator's proposal admission (binding = model, prefix chain hash, policy,
+ step), the survival tables rebuilt from the logs, and the core's own page
+ chain (SeqState.hashes, what the prefix cache and the typed DAG key on).
+ SPEC-S1 timing and every long-context run pass through this code on the
+ step thread.
+
+ Read from main bef3d41, per ask, n = tokens the sequence holds:
+  S-1 propose: view.tokens.starts_with(&a.tokens)           n token compares
+  S-2 ask: prefix_digest(view.tokens, ..) for the regulator  SHA-256 over n tokens
+  S-3 Automaton::push: after the append, every state on the suffix-link path
+      of the new state gets latest = i (and prev). The path is as long as the
+      number of distinct right-contexts among the suffixes: up to n on a
+      periodic sequence, which is the looped or copied text the lane exists
+      to draft from.
+ S-1 and S-2 are O(n) per step always, so O(n^2) per reply. S-3 is O(n^2) per
+ reply on periodic text and small on text without long repeats.
+
+ Frontier (search excerpts and what the repository already records; none
+ reproduced):
+  N-1 Prompt lookup decoding (transformers, PLD): scans the prompt for the
+      last n-gram each step, O(n) per step. No bound better than ours today.
+  N-2 SAM-Decoding (arXiv 2411.10666) [excerpt]: suffix automaton, amortized
+      O(1) per token, by drafting from the FIRST occurrence (the minimum end
+      position is fixed when a state is made). Bearing: O(1) is available
+      only by giving up "most recent".
+  N-3 SuffixDecoding (arXiv 2411.04975; FRONTIER A-SPEC): suffix tree over
+      earlier outputs, pattern match per step bounded by the match length.
+  N-4 Known technique: the last end position of every state of an online
+      suffix automaton is a path-to-root assignment on the suffix-link tree,
+      kept with a link-cut tree in amortized O(log n) per appended symbol
+      (competitive programming literature, e.g. the cp-algorithms suffix
+      automaton page for the structure; the link-cut "access" for the path).
+ Not found: an O(1) amortized method that keeps "longest suffix, then its
+ most recent earlier occurrence". Lane S's rule is that one (most recent,
+ LIT-A-SPEC-08; unit test most_recent_beats_earliest), and it is hashed into
+ the scheduler policy digest. Changing it to first occurrence is a rule
+ change with its own acceptance evidence, not a cost fix.
+
+
+2. DESIGN
+
+ D-1 The core hands the draft rule its own page chain. DraftView gains
+     `chain: &[BlockHash]` = SeqState.hashes: the chain hashes of the full
+     pages the core has accounted for this sequence (same function, same
+     salt, as the prefix cache).
+ D-2 The regulator's prefix (S-2) is folded from the last chain entry over
+     the tokens after it: at most one page of SHA-256 per ask when the chain
+     is current. It is still computed from what the core holds, not from the
+     lane's cache, and it is the same 32 bytes as prefix_digest of the whole
+     sequence, so every receipt and every record made before stays valid.
+ D-3 The lane's "does the view extend what I hold" (S-1) compares the last
+     chain entry both sides have (one 32-byte compare; a chain entry commits
+     to every token before it) and then only the tokens after it.
+ D-4 The recency update (S-3) becomes a path assignment on a link-cut tree
+     over the suffix-link tree (no re-rooting, so no reversal: link of a new
+     node, cut and relink at a clone, access, assign). The match is read at
+     the append: the value of link(new state) before the assignment is the
+     most recent earlier end. Same rule, same answers.
+ D-5 Counters, not clocks, carry the claim: tokens hashed and tokens compared
+     per ask, and link-cut steps (rotations plus path hops) per append.
+
+ Not changed: the lane's rule text and digest, the proposal, the tables, the
+ verify. Not addressed: memory (the automaton is O(n) states per sequence and
+ is dropped when the sequence ends); the core's own per-step work.
+
+
+3. HYPOTHESES AND KILL LINES
+
+ H-1 (the defect, main bef3d41) Appending a period-2 sequence, the wall time
+     of the appends grows at least 3x per doubling of n between 8,192 and
+     32,768 tokens. KILLED if under 3x: S-3 is then not quadratic there and
+     the diagnosis is wrong.
+ H-2 (after) For n = 4,096, 16,384, 65,536 on each of: one repeated token,
+     period 2, period 7, the Fibonacci word, a generator's stream over 4
+     symbols, the same over 1,000 symbols: link-cut steps for n appends grow
+     by at most 6x per 4x of n (linear is 4x; n log n is 4.6x here), and are
+     at most 64 * n * log2(n). KILLED on any pattern over either line.
+ H-3 (after) In a run through the scheduler core, at every ask the chain the
+     view carries equals the chain recomputed from the view's tokens and has
+     floor((tokens - 1) / page_tokens) entries. Then per ask: tokens hashed
+     <= page_tokens and tokens compared < 2 * page_tokens, at any n.
+     KILLED if the core's chain lags or differs at any ask.
+ H-4 (after) Same answers: (a) on every prefix of the random and periodic
+     strings the automaton's match equals the brute-force longest and most
+     recent match; (b) at every ask the folded prefix equals prefix_digest of
+     the whole sequence; (c) every existing lane test passes unedited except
+     where it builds a DraftView by hand. KILLED by one difference.
+ H-5 (after, reported, no kill line because the cloud CPU is shared) Wall
+     time of 65,536 period-2 appends, before and after.
+
+ What would NOT count: a timing on the cloud host as proof of the bound
+ (counts carry it); a claim about tokens per second served (no engine timing
+ is taken here; that is SPEC-S1 on the M1).
+
+
+4. METHOD
+
+ Baseline (H-1): a throwaway timing of Automaton::push at bef3d41, release
+ build, not committed; its numbers go in part 5 with the command.
+ After: unit tests in lane.rs (H-2, H-4a, H-4b on hand-built views),
+ om-sched machine/draft_tests.rs (H-3 at the core), the existing
+ tests/lane.rs runs (H-4c). Gates: fmt, clippy -D warnings, workspace tests,
+ om-freeze checks, README check. Independent R15 at PR time.
+
+
+------------------------------------------------------------------ RESULTS
