@@ -19,6 +19,8 @@
 //!   mapping, with their rules stated in the module docs.
 //! - [`port`]: [`HttpModelPort`], which ties them together and keeps every
 //!   exchange byte for byte for the recorder.
+//! - [`campaign`]: the campaign receipt of one closed run, projected from
+//!   its record, and the judges `om-loop --judge` asks of it.
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
 //!
@@ -44,6 +46,7 @@
 //!   know is ignored, and everything it needs and cannot read is a typed
 //!   `Malformed`.
 
+pub mod campaign;
 pub mod clock;
 pub mod http;
 pub mod port;

@@ -102,11 +102,16 @@ impl McpConfig {
     }
 }
 
-/// A tool the server listed: its name and the identity a grant must name.
+/// A tool the server listed: its name, the identity a grant must name, and
+/// what the listing said of it (the canonical compact form of its
+/// `inputSchema`, which `id` hashes, and its `description` if it gave one as
+/// a string).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedTool {
     pub name: String,
     pub id: ToolId,
+    pub input_schema: Vec<u8>,
+    pub description: Option<String>,
 }
 
 /// The identity a grant names for the tool called `name` whose `inputSchema`
@@ -1028,9 +1033,15 @@ impl McpStdio {
                 }
                 let mut canonical = Vec::new();
                 json::canonical(schema, &answer.raw, &mut canonical);
+                let description = entry
+                    .get("description")
+                    .and_then(|m| m.value.as_str())
+                    .map(str::to_string);
                 tools.push(ListedTool {
                     name: name.to_string(),
                     id: tool_id(name.as_bytes(), &canonical),
+                    input_schema: canonical,
+                    description,
                 });
             }
             match page.get("nextCursor") {
