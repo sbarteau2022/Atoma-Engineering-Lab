@@ -510,6 +510,7 @@ fn plan_for(
             .verifier
             .as_ref()
             .map(|name| FinishVerifier { name: name.clone() }),
+        policy: Default::default(),
     })
     .map_err(|e| e.to_string())
 }

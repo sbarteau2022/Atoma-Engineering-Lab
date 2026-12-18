@@ -18,6 +18,15 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 2
+//!
+//! Version 2 (packet LOOP-2) adds `model_call.request_id` (the server's
+//! request id from a `Served` entry), `model_call.latency_millis` and
+//! `tool_call.latency_millis` (derived from the hook readings, below), and
+//! the decision kinds `note_kept`, `memory_answered`, `memory_failed` and
+//! `attempt`. The input points `after_model` and `after_tool` are new words
+//! of `input.point`. A version 1 file is refused like any other version.
+//!
 //! # Version 1
 //!
 //! Every digest is a 32-byte BLOB and every integer an INTEGER; no column
@@ -44,7 +53,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;
@@ -116,6 +125,8 @@ CREATE TABLE model_call (
     prompt_tokens     INTEGER,
     completion_tokens INTEGER,
     stop              TEXT,
+    request_id        INTEGER,
+    latency_millis    INTEGER,
     PRIMARY KEY (run_id, turn, attempt)
 ) WITHOUT ROWID;
 
@@ -138,6 +149,7 @@ CREATE TABLE tool_call (
     result      BLOB CHECK (result IS NULL OR length(result) = 32),
     result_len  INTEGER,
     pass        BLOB CHECK (pass IS NULL OR length(pass) = 32),
+    latency_millis INTEGER,
     PRIMARY KEY (run_id, turn, call_index)
 ) WITHOUT ROWID;
 

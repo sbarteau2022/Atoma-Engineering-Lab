@@ -288,6 +288,7 @@ pub fn parts() -> LoopPlanParts {
         capabilities: CapabilitySet::empty(),
         archive: None,
         verifier: None,
+        policy: Default::default(),
     }
 }
 

@@ -107,7 +107,9 @@
 //!   not built.
 
 use super::log::LoopLog;
-use super::ports::{Dispatched, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer};
+use super::ports::{
+    Dispatched, LoopPorts, MemoryPort, ModelPort, RunControl, ToolPort, VerifierPort, VerifyAnswer,
+};
 use super::shown;
 use crate::digest::sha256;
 use crate::executor::CallLimits;
@@ -115,11 +117,12 @@ use crate::store::DeliverableStore;
 use crate::tool::args_digest;
 use om_ir::harness::{Budget, Command, Digest32, Dispatch, Ended, GrantUse, RefusalKind, ToolCall};
 use om_ir::harness_loop::{
-    decode_span, encode_span, tool_dispatch, ArchivePolicy, ArgValue, CallArgs, CallRecord,
-    CallRef, CallRefusal, Confinement, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan,
-    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoticeRole, NoticeWhen,
-    ParamType, ReplyRecord, SkipCause, SummaryLabel, SummaryRecord, TokenCeiling, ToolDecl,
-    ToolTarget, TurnBody, TurnShape,
+    decode_span, encode_note, encode_span, note_fields, tool_dispatch, ArchivePolicy, ArgValue,
+    AttemptBody, AttemptFault, CallArgs, CallRecord, CallRef, CallRefusal, Confinement,
+    Disposition, EntryKind, GateResult, InputPoint, LoopOutcome, LoopPlan, MemoryAnswer, MemoryOp,
+    Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole,
+    NoticeWhen, ParamType, ReplyRecord, SchemaWhy, SkipCause, SummaryLabel, SummaryRecord,
+    TokenCeiling, ToolDecl, ToolTarget, TurnBody, TurnShape,
 };
 use om_ir::OmError;
 
@@ -281,6 +284,84 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Present only when [`run_loop_verified`] was asked. A plan that names
     /// no verifier never reads it.
     verifier: Option<&'a mut dyn VerifierPort>,
+    /// Present only when the plan names a memory (packet LOOP-2), with the
+    /// identity it gave when the run opened.
+    memory: Option<(&'a mut dyn MemoryPort, Digest32)>,
+    /// The digests of the research and hypothesis records the run holds, in
+    /// order (packet LOOP-2).
+    research: Vec<Digest32>,
+    hypotheses: Vec<Digest32>,
+    /// Memory commits of this run that wrote an entry the memory did not
+    /// already hold.
+    new_entries: u32,
+    /// The attempts at the gate so far (packet LOOP-2).
+    attempts: Vec<AttemptMark>,
+    stalled_total: u32,
+    /// The stall limit was reached by an attempt of this turn.
+    stall_reached: bool,
+    /// The name and argument digests of every call since the last attempt
+    /// that was not refused or gated, in order: the work an approach digest
+    /// is made of.
+    since_attempt: Vec<(Digest32, Digest32)>,
+}
+
+/// What the loop keeps of one attempt at the gate.
+#[derive(Clone, Copy)]
+struct AttemptMark {
+    /// The digest of the attempt's `Attempt` receipt.
+    receipt: Digest32,
+    approach: Digest32,
+    result: GateResult,
+    /// `new_entries` when the attempt was made.
+    new_entries: u32,
+}
+
+/// What a `finish` under an attempt policy states, checked.
+struct AttemptTerms {
+    number: u32,
+    gate: Digest32,
+    approach: Digest32,
+    answers: u32,
+    cause: Vec<u8>,
+    changes: Vec<u8>,
+}
+
+/// The approach digest of an attempt (packet LOOP-2, R22 card section 12):
+/// SHA-256 of
+///
+/// ```text
+/// "om-loop-approach-v1" 0x00 gate:digest summary:digest count:u32 (name:digest args:digest)*
+/// ```
+///
+/// `gate` is SHA-256 of the verifier's name, `summary` SHA-256 of the
+/// finish claim, and the pairs are the name and argument digests (as in the
+/// call records) of every call since the previous attempt at the gate (since
+/// the run began for the first) that the loop did not refuse or gate, in
+/// order. Two attempts have the same approach when they claim the same thing
+/// after the same work.
+pub fn approach_digest(
+    gate: &Digest32,
+    summary: &Digest32,
+    calls: &[(Digest32, Digest32)],
+) -> Digest32 {
+    let mut bytes = Vec::with_capacity(24 + 64 + 4 + calls.len() * 64);
+    bytes.extend_from_slice(b"om-loop-approach-v1\0");
+    bytes.extend_from_slice(&gate.0);
+    bytes.extend_from_slice(&summary.0);
+    bytes.extend_from_slice(&(calls.len() as u32).to_le_bytes());
+    for (name, args) in calls {
+        bytes.extend_from_slice(&name.0);
+        bytes.extend_from_slice(&args.0);
+    }
+    sha256(&bytes)
+}
+
+/// The text of a string argument the schema check has passed, or `None`.
+fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
+    values.iter().find_map(|(n, v)| match v {
+        ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
+        _ => None,
+    })
 }
 
 /// The digest of the encoding of a run of messages ([`encode_span`]).
@@ -307,7 +388,7 @@ pub fn run_loop<S: DeliverableStore + ?Sized>(
     control: &mut dyn RunControl,
     store: &mut S,
 ) -> Result<LoopRun, Box<LoopAbort>> {
-    open(plan, model, tools, control, store, None)?.run()
+    open(plan, model, tools, control, store, LoopPorts::default())?.run()
 }
 
 /// As [`run_loop`], and the plan may name a finish verifier. A plan that
@@ -321,7 +402,26 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
     store: &mut S,
     verifier: &mut dyn VerifierPort,
 ) -> Result<LoopRun, Box<LoopAbort>> {
-    open(plan, model, tools, control, store, Some(verifier))?.run()
+    let ports = LoopPorts {
+        verifier: Some(verifier),
+        memory: None,
+    };
+    open(plan, model, tools, control, store, ports)?.run()
+}
+
+/// As [`run_loop`], with every other port the plan may name (packet
+/// LOOP-2): a finish verifier, a memory. A plan that names a port that is
+/// not given does not open; a port that is given and not named is never
+/// asked.
+pub fn run_loop_ports<'a, S: DeliverableStore + ?Sized>(
+    plan: &'a LoopPlan,
+    model: &'a mut dyn ModelPort,
+    tools: &'a mut dyn ToolPort,
+    control: &'a mut dyn RunControl,
+    store: &'a mut S,
+    ports: LoopPorts<'a>,
+) -> Result<LoopRun, Box<LoopAbort>> {
+    open(plan, model, tools, control, store, ports)?.run()
 }
 
 /// Checks what a run needs before it opens and mints the `Open` entry.
@@ -331,8 +431,9 @@ fn open<'a, S: DeliverableStore + ?Sized>(
     tools: &'a mut dyn ToolPort,
     control: &'a mut dyn RunControl,
     store: &'a mut S,
-    verifier: Option<&'a mut dyn VerifierPort>,
+    ports: LoopPorts<'a>,
 ) -> Result<Machine<'a, S>, Box<LoopAbort>> {
+    let LoopPorts { verifier, memory } = ports;
     let identity = model.identity();
     if identity == Digest32::ZERO {
         return Err(LoopAbort::unopened(refuse(
@@ -358,6 +459,25 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             )));
         }
     }
+    let memory = match (&parts.policy.memory, memory) {
+        (None, _) => None,
+        (Some(named), None) => {
+            return Err(LoopAbort::unopened(refuse(
+                "the plan names a memory and no memory port was given",
+                format!("memory={}", String::from_utf8_lossy(&named.name)),
+            )))
+        }
+        (Some(named), Some(port)) => {
+            let id = port.identity();
+            if id == Digest32::ZERO {
+                return Err(LoopAbort::unopened(refuse(
+                    "the memory port names an all-zero identity",
+                    format!("memory={}", String::from_utf8_lossy(&named.name)),
+                )));
+            }
+            Some((port, id))
+        }
+    };
     let head = vec![
         Message::System(parts.system.clone()),
         Message::User(parts.task.clone()),
@@ -399,6 +519,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         pinned,
         archives: Vec::new(),
         verifier,
+        memory,
+        research: Vec::new(),
+        hypotheses: Vec::new(),
+        new_entries: 0,
+        attempts: Vec::new(),
+        stalled_total: 0,
+        stall_reached: false,
+        since_attempt: Vec::new(),
     })
 }
 
@@ -476,6 +604,35 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.elapsed = self.elapsed.max(reading.elapsed_millis);
         self.cancelled |= reading.cancelled;
         self.out_of_time = self.elapsed >= self.plan.parts().budget.wall_millis;
+    }
+
+    /// True when the plan's policy asks for the hook readings (packet
+    /// LOOP-2).
+    fn hooks(&self) -> bool {
+        self.plan.parts().policy.hooks
+    }
+
+    /// The reading after model attempt `attempt` returned, and the server's
+    /// request id for it when the port has one. Hooks only.
+    fn after_model(&mut self, attempt: u32) {
+        if !self.hooks() {
+            return;
+        }
+        self.read(InputPoint::AfterModel(attempt));
+        if let Some(request_id) = self.model.served_id() {
+            self.log.mint(EntryKind::Served {
+                turn: self.turn_number(),
+                attempt,
+                request_id,
+            });
+        }
+    }
+
+    /// The reading after call `index` returned from a port. Hooks only.
+    fn after_tool(&mut self, index: u32) {
+        if self.hooks() {
+            self.read(InputPoint::AfterTool(index));
+        }
     }
 
     fn close_summary(&mut self, outcome: LoopOutcome) -> Result<Option<SummaryRecord>, OmError> {
@@ -706,7 +863,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             } else {
                 call_wall
             };
-            let (kind, why) = match self.model.complete(request, wall) {
+            let answered = self.model.complete(request, wall);
+            self.after_model(failures.len() as u32 + 1);
+            let (kind, why) = match answered {
                 Ok(reply) => match reply.encode() {
                     Ok(bytes) => return Ok(CallEnd::Reply(Box::new(reply), bytes)),
                     Err(e) => (
@@ -940,8 +1099,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     continue;
                 }
                 let (record, text) = self.one_call(index as u32, native)?;
-                if matches!(record.disposition, Disposition::Finished { .. }) {
-                    finished = true;
+                match record.disposition {
+                    Disposition::Finished { .. } => finished = true,
+                    Disposition::Refused(_)
+                    | Disposition::Gated { .. }
+                    | Disposition::FinishRefused { .. } => {}
+                    _ => self.since_attempt.push((record.name, record.args)),
                 }
                 self.feed(native, record, text, body);
             }
@@ -973,6 +1136,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
 
         if finished {
             return Ok(After::Stop(LoopOutcome::Finished));
+        }
+        if self.stall_reached {
+            return Ok(After::Stop(LoopOutcome::Stalled));
         }
         if ceiling_hit {
             return Ok(After::Stop(LoopOutcome::TokenCeiling));
@@ -1111,6 +1277,44 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             ));
         }
         let parts = plan.parts();
+        if let Some(phases) = &parts.policy.phases {
+            let build = phases.build_tools.contains(&call.name);
+            let hypothesis = matches!(decl.target, ToolTarget::Hypothesis);
+            let no_research = self.research.is_empty();
+            let no_hypothesis = self.hypotheses.is_empty();
+            let missing = if build && (no_research || no_hypothesis) {
+                Some((no_research, no_hypothesis))
+            } else if hypothesis && no_research {
+                Some((true, false))
+            } else {
+                None
+            };
+            if let Some((research, hypothesis)) = missing {
+                let tool_named = |want: fn(&ToolTarget) -> bool| {
+                    parts
+                        .tools
+                        .iter()
+                        .find(|t| want(&t.target))
+                        .map(|t| t.offer.name.clone())
+                        .unwrap_or_default()
+                };
+                let text = shown::phase_text(
+                    &call.name,
+                    research,
+                    hypothesis,
+                    &tool_named(|t| matches!(t, ToolTarget::Research)),
+                    &tool_named(|t| matches!(t, ToolTarget::Hypothesis)),
+                );
+                return Ok(refused(
+                    CallRefusal::PhaseMissing {
+                        research,
+                        hypothesis,
+                    },
+                    raw,
+                    text,
+                ));
+            }
+        }
         let record = |args: Digest32, disposition: Disposition, text: &str| CallRecord {
             id,
             name,
@@ -1132,6 +1336,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                             format!("turn={}, call={index}, value={other:?}", self.turn_number()),
                         ))
                     }
+                };
+                let terms = match &parts.policy.attempts {
+                    None => None,
+                    Some(_) => match self.attempt_terms(values, &summary)? {
+                        Ok(terms) => Some(terms),
+                        Err((reason, text)) => return Ok(refused(reason, raw, text)),
+                    },
                 };
                 let summary_digest = self.store.put(&summary)?;
                 let verifier_name = self.plan.parts().verifier.as_ref().map(|v| v.name.clone());
@@ -1168,9 +1379,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         )
                     })?
                 };
+                self.after_tool(index);
                 match answer {
                     VerifyAnswer::Pass(bytes) => {
                         let pass = self.store.put(&bytes)?;
+                        if let Some(terms) = terms {
+                            self.record_attempt(index, terms, GateResult::Passed(pass))?;
+                        }
                         self.summary = Some((SummaryLabel::FinishClaim, summary));
                         let text = "ok";
                         Ok((
@@ -1197,6 +1412,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                             )
                         })?;
                         let findings = self.store.put(&bytes)?;
+                        if let Some(terms) = terms {
+                            self.record_attempt(index, terms, GateResult::Failed(findings))?;
+                        }
                         let shown = shown::clip(
                             text,
                             self.plan.parts().result_clip_bytes as usize,
@@ -1267,6 +1485,156 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     ),
                     text,
                 ))
+            }
+            ToolTarget::Research | ToolTarget::Hypothesis => {
+                let kind = if matches!(decl.target, ToolTarget::Research) {
+                    NoteKind::Research
+                } else {
+                    NoteKind::Hypothesis
+                };
+                let names = note_fields(kind);
+                let mut fields: [&[u8]; 3] = [&[], &[], &[]];
+                for (slot, name) in fields.iter_mut().zip(names) {
+                    let Some(text) = text_arg(values, name) else {
+                        return Err(refuse(
+                            "a note passed the schema check and lacks a string field",
+                            format!(
+                                "turn={}, call={index}, field={}",
+                                self.turn_number(),
+                                String::from_utf8_lossy(name)
+                            ),
+                        ));
+                    };
+                    if text.is_empty() {
+                        return Ok(refused(
+                            CallRefusal::Schema {
+                                field: sha256(name),
+                                why: SchemaWhy::Empty,
+                            },
+                            raw,
+                            shown::schema_text(&call.name, name, SchemaWhy::Empty),
+                        ));
+                    }
+                    *slot = text;
+                }
+                let bytes = encode_note(kind, fields)?;
+                let digest = self.store.put(&bytes)?;
+                let held = match kind {
+                    NoteKind::Research => &mut self.research,
+                    NoteKind::Hypothesis => &mut self.hypotheses,
+                };
+                held.push(digest);
+                let text = shown::noted_text(kind, &digest, held.len());
+                Ok((
+                    record(
+                        raw,
+                        Disposition::Noted {
+                            kind,
+                            record: digest,
+                        },
+                        &text,
+                    ),
+                    text,
+                ))
+            }
+            ToolTarget::MemoryCommit | ToolTarget::MemoryRecall => {
+                let (op, field): (MemoryOp, &[u8]) =
+                    if matches!(decl.target, ToolTarget::MemoryCommit) {
+                        (MemoryOp::Commit, b"summary")
+                    } else {
+                        (MemoryOp::Recall, b"query")
+                    };
+                let Some(text) = text_arg(values, field) else {
+                    return Err(refuse(
+                        "a memory call passed the schema check and lacks its string",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                if text.is_empty() {
+                    return Ok(refused(
+                        CallRefusal::Schema {
+                            field: sha256(field),
+                            why: SchemaWhy::Empty,
+                        },
+                        raw,
+                        shown::schema_text(&call.name, field, SchemaWhy::Empty),
+                    ));
+                }
+                let Some(limit) = parts.policy.memory.as_ref().map(|m| m.recall_limit) else {
+                    return Err(refuse(
+                        "a memory tool is declared by a plan that names no memory (the plan check rules this out)",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let receipt = self.log.head();
+                let sources = self.research.clone();
+                let Some((port, memory)) = self.memory.as_mut() else {
+                    return Err(refuse(
+                        "the plan names a memory and no memory port was given",
+                        format!("turn={}, call={index}", self.turn_number()),
+                    ));
+                };
+                let memory = *memory;
+                let answered = match op {
+                    MemoryOp::Commit => port.commit(text, receipt, &sources),
+                    MemoryOp::Recall => port.recall(text, limit),
+                };
+                self.after_tool(index);
+                let checked = answered.and_then(|answer| {
+                    let fits = match (&answer, op) {
+                        (MemoryAnswer::Committed { .. }, MemoryOp::Commit) => true,
+                        (MemoryAnswer::Recalled { hits, .. }, MemoryOp::Recall) => {
+                            hits.len() <= limit as usize
+                        }
+                        _ => false,
+                    };
+                    if !fits {
+                        return Err(refuse(
+                            "the memory port's answer does not fit the call (another kind, or more hits than asked)",
+                            format!("op={op:?}"),
+                        ));
+                    }
+                    let bytes = answer.encode()?;
+                    Ok((answer, bytes))
+                });
+                match checked {
+                    Ok((answer, bytes)) => {
+                        let digest = self.store.put(&bytes)?;
+                        if let MemoryAnswer::Committed {
+                            already_present: false,
+                            ..
+                        } = answer
+                        {
+                            self.new_entries += 1;
+                        }
+                        let full = shown::memory_text(&answer);
+                        let text = shown::clip(
+                            &full,
+                            parts.result_clip_bytes as usize,
+                            &digest.to_string(),
+                        );
+                        Ok((
+                            record(
+                                raw,
+                                Disposition::Memory {
+                                    op,
+                                    memory,
+                                    answer: digest,
+                                },
+                                &text,
+                            ),
+                            text,
+                        ))
+                    }
+                    Err(e) => {
+                        self.fault(FaultSite::ToolCall { call: index }, e.to_string());
+                        let text = shown::memory_failed_text(op);
+                        Ok((
+                            record(raw, Disposition::MemoryFailed { op, memory }, text),
+                            text.to_string(),
+                        ))
+                    }
+                }
             }
             ToolTarget::Process(process) => {
                 // Arguments after the fixed ones: one per declared parameter,
@@ -1361,6 +1729,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     wall_millis: wall,
                 };
                 let dispatched = self.tools.call_process(&command, &budget);
+                self.after_tool(index);
                 self.after_dispatch(
                     index,
                     id,
@@ -1431,6 +1800,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     args: forward.clone(),
                 };
                 let dispatched = self.tools.call_tool(executor, &tool_call, &limits);
+                self.after_tool(index);
                 self.after_dispatch(
                     index,
                     id,
@@ -1445,6 +1815,147 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 )
             }
         }
+    }
+
+    /// Checks what a `finish` under an attempt policy states (packet LOOP-2)
+    /// and names its approach. `Err` inside is the refusal: the gate is not
+    /// asked.
+    #[allow(clippy::type_complexity)]
+    fn attempt_terms(
+        &mut self,
+        values: &[(Vec<u8>, ArgValue)],
+        summary: &[u8],
+    ) -> Result<Result<AttemptTerms, (CallRefusal, String)>, OmError> {
+        let plan: &'a LoopPlan = self.plan;
+        let Some(verifier) = &plan.parts().verifier else {
+            return Err(refuse(
+                "an attempt policy without a verifier (the plan check rules this out)",
+                format!("turn={}", self.turn_number()),
+            ));
+        };
+        let answers = values.iter().find_map(|(n, v)| match v {
+            ArgValue::Int(i) if n.as_slice() == b"answers" => Some(*i),
+            _ => None,
+        });
+        let (Some(answers), Some(cause), Some(changes)) = (
+            answers,
+            text_arg(values, b"cause"),
+            text_arg(values, b"changes"),
+        ) else {
+            return Err(refuse(
+                "a finish under an attempt policy passed the schema check and lacks answers, cause or changes",
+                format!("turn={}", self.turn_number()),
+            ));
+        };
+        let made = self.attempts.len();
+        let unstated = |fault| {
+            Ok(Err((
+                CallRefusal::AttemptUnstated(fault),
+                shown::attempt_unstated_text(fault, made),
+            )))
+        };
+        let answers = match u32::try_from(answers) {
+            Ok(a) if (a as usize) <= made => a,
+            _ => return unstated(AttemptFault::NoSuchAttempt),
+        };
+        if made > 0 {
+            if answers == 0 {
+                return unstated(AttemptFault::NamesNone);
+            }
+            if cause.is_empty() {
+                return unstated(AttemptFault::NoCause);
+            }
+            if changes.is_empty() {
+                return unstated(AttemptFault::NoChange);
+            }
+        }
+        let gate = sha256(&verifier.name);
+        let approach = approach_digest(&gate, &sha256(summary), &self.since_attempt);
+        if let Some((at, earlier)) = self
+            .attempts
+            .iter()
+            .enumerate()
+            .find(|(_, a)| a.approach == approach)
+        {
+            return Ok(Err((
+                CallRefusal::SameApproach {
+                    earlier: earlier.receipt,
+                },
+                shown::same_approach_text(&earlier.receipt, at as u32 + 1),
+            )));
+        }
+        Ok(Ok(AttemptTerms {
+            number: made as u32 + 1,
+            gate,
+            approach,
+            answers,
+            cause: cause.to_vec(),
+            changes: changes.to_vec(),
+        }))
+    }
+
+    /// Mints the `Attempt` receipt of a measured attempt and decides whether
+    /// it stalled (packet LOOP-2). The result is the verifier's.
+    fn record_attempt(
+        &mut self,
+        index: u32,
+        terms: AttemptTerms,
+        result: GateResult,
+    ) -> Result<(), OmError> {
+        let Some(policy) = self.plan.parts().policy.attempts else {
+            return Err(refuse(
+                "an attempt was recorded under a plan with no attempt policy",
+                format!("turn={}", self.turn_number()),
+            ));
+        };
+        let cause = self.store.put(&terms.cause)?;
+        let changes = self.store.put(&terms.changes)?;
+        // Moved: the gate passed, or its findings differ from the findings of
+        // the attempt this one answers. A first attempt has moved.
+        let moved = match (result, terms.answers) {
+            (GateResult::Passed(_), _) | (_, 0) => true,
+            (GateResult::Failed(now), answered) => {
+                match self.attempts[answered as usize - 1].result {
+                    GateResult::Failed(before) => now != before,
+                    GateResult::Passed(_) => true,
+                }
+            }
+        };
+        // Stalled: not moved, and no new memory entry since the attempt
+        // before this one.
+        let learned = self
+            .attempts
+            .last()
+            .is_none_or(|last| self.new_entries > last.new_entries);
+        let stalled = !moved && !learned;
+        if stalled {
+            self.stalled_total += 1;
+        }
+        let at = self.log.mint(EntryKind::Attempt(AttemptBody {
+            turn: self.turn_number(),
+            call: index,
+            number: terms.number,
+            gate: terms.gate,
+            approach: terms.approach,
+            answers: terms.answers,
+            cause,
+            changes,
+            result,
+            moved,
+            stalled,
+            stalled_total: self.stalled_total,
+        }));
+        self.attempts.push(AttemptMark {
+            receipt: self.log.entries()[at].digest(),
+            approach: terms.approach,
+            result,
+            new_entries: self.new_entries,
+        });
+        self.since_attempt.clear();
+        if stalled && self.stalled_total >= policy.stall_limit {
+            self.stall_reached = true;
+        }
+        Ok(())
     }
 
     /// Checks what an executor gave back and builds the record and the text.
@@ -1680,6 +2191,7 @@ mod tests {
             capabilities: CapabilitySet::empty(),
             archive: None,
             verifier: None,
+            policy: Default::default(),
         })
         .expect("the plan of this test is valid")
     }
@@ -1704,7 +2216,7 @@ mod tests {
                 &mut tools,
                 &mut control,
                 &mut store,
-                None,
+                LoopPorts::default(),
             )
             .unwrap();
             // HAND-SET STATE: the standing text is rewritten in memory.
@@ -1740,7 +2252,7 @@ mod tests {
             &mut tools,
             &mut control,
             &mut store,
-            None,
+            LoopPorts::default(),
         )
         .unwrap();
         // HAND-SET STATE: one message more than a request can carry.

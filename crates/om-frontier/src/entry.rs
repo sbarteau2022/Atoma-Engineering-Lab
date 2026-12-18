@@ -28,6 +28,10 @@ pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
         | LoopOutcome::TimeBudget
         | LoopOutcome::ToolCallLimit
         | LoopOutcome::ContextWindow => {}
+        // Packet LOOP-2: a stalled run closed at the gate after the checker
+        // refused its finish at least once, so it reads as
+        // `CheckerPastBudget` below.
+        LoopOutcome::Stalled => {}
     }
     let mut refused = false;
     let mut repeat = false;
