@@ -4603,7 +4603,7 @@ Scope (ONE_MIND.md §4.0.1): row-invariant kernels, reproducible reductions, exa
 | Date window | 2025-01 to 2026-12 (one foundational 2025 blog post and two 2025 papers kept because the 2026 work is built on them) |
 | Sources | Web search over arXiv, conference pages (NeurIPS 2025, ICML 2026, MLSys 2026), vLLM documentation, vendor and personal blogs |
 | Query terms | batch-invariant kernels deterministic LLM inference; bitwise reproducible LLM inference across hardware; floating point non-associativity GPU; verifiable inference nondeterminism; deterministic replay LLM agent; speculative decoding lossless bitwise verification; KV cache prefill decode divergence; tensor parallel invariant kernels; Apple Silicon Metal MLX nondeterminism |
-| Entries | 27 summaries, LIT-A-DET-01 to LIT-A-DET-27 |
+| Entries | 29 summaries, LIT-A-DET-01 to LIT-A-DET-29 (28 and 29 added 2026-12-18 by the G-BATCH thread, abstract pages only) |
 | Reading depth | arXiv was not reachable directly from the session. Every page was read through a fetch tool that returns the first ~40k characters verbatim and an extracted summary of the rest. Numbers that come only from that extracted summary are marked **‡** and must be re-checked against the PDF before they are relied on in a preregistration. LIT-A-DET-16 was read at abstract level only (the full text was rate limited). |
 | Not reproduced | Nothing in this section has been reproduced by us. Every `repro` field says so. |
 
@@ -5160,6 +5160,44 @@ disposition   idea only — motivates measuring; not citable as a result.
 repro         code not found; not reproduced by us
 conflicts     LIT-A-DET-14 finds integer de-quantization kernels are where true races live on CUDA, the opposite of this post's "quantized is deterministic" inference (different stack, so not a direct contradiction).
 read_by       Claude cloud session, 2026-12-12; page read in full
+```
+
+#### LIT-A-DET-28 — SamePath: Full-Stack Deterministic LLM Inference Across GPU Generations and Vendors
+
+```text
+id            LIT-A-DET-28
+aspect        A-DET, A-KERN, A-SCHED
+title         SamePath: Full-Stack Deterministic LLM Inference Across GPU Generations and Vendors
+authors       Yifei Wang, Jianxing Qin, Hancheng Ye, Qinsi Wang, Tingjun Chen, Hai Li, Danyang Zhuo, Yiran Chen
+venue         arXiv:2612.11575v1 (cs.DC)
+date          first posted 2026-12-07; v1 read at abstract level
+links         https://arxiv.org/abs/2612.11575 ; code https://github.com/Afterglow231/SamePath (announced, "will be released")
+evidence      preprint
+claims        One invariant enforced at every layer of the serving stack: each output value is computed by the same arithmetic operations in the same order, however its request is batched, scheduled or parallelized (scheduling, speculative decoding, parallelism, kernels, compilers, instruction sets). Three tiers trust progressively fewer hardware operations (Family: Hopper and Blackwell; Cross: four NVIDIA generations; XV: NVIDIA with AMD). BF16, eight GPU types, four models: 60-81% of default throughput within a family, up to 55% across vendors; up to 2.6x (Family) and 2.0x (XV) SGLang's same-GPU deterministic mode.
+value_to_us   The nearest published system to G-BATCH (ONE_MIND §3.4.1.2): its invariant is our per-row-order rule, stated for the whole stack, and it reports the price of holding it with a ragged scheduler and speculation on. Its 60-81% within-family figure is the published reference for what a row-invariant pass may cost against stock kernels; PR-BATCH-2's 0.5 kill line sits below it. Same Vosti group (Qin, Zhuo; LIT-A-DET-10).
+disposition   adopt (the invariant as stated) — read the full text for its matmul and attention tiling before K-LIN-7 is built; no Apple Silicon result.
+repro         code announced, not yet public on read; not reproduced by us
+conflicts     None read yet (abstract only). Its cross-vendor tier trusts fewer hardware operations, the direction LIT-A-DET-12 takes.
+read_by       Claude cloud session, 2026-12-18; abstract page only
+```
+
+#### LIT-A-DET-29 — Different Parallelism, Same Bits: Bitwise-Consistent LLM Reinforcement Learning with Unimatch
+
+```text
+id            LIT-A-DET-29
+aspect        A-DET, A-KERN
+title         Different Parallelism, Same Bits: Bitwise-Consistent LLM Reinforcement Learning with Unimatch
+authors       Honglin Zhu, Tong Xin, Jingsheng Yan, Yingming Mao, Jiaping Cao, Yongguang Lin, Mingkai Dong, Wenxi Zhu, Haibo Chen
+venue         arXiv:2611.37869v1 (cs.DC)
+date          first posted 2026-11-27; v1 read at abstract level
+links         https://arxiv.org/abs/2611.37869 ; code unknown
+evidence      preprint
+claims        What conflicts with bitwise consistency is not parallelism but the non-associative reductions inside it. Two techniques remove them: structural elimination (split the work so each unit computes complete outputs, and the reduction becomes a gather with no addition) and arithmetic elimination (do the reduction in integer addition, which is associative). Rollout and trainer return bitwise-identical results under their own configurations at 0.98-1.04x the unmodified engines' step time; forcing one agreed order instead costs up to 91% of training throughput. Qwen3-30B-A3B RL: unmodified engines collapse in 300 steps, Unimatch keeps improving.
+value_to_us   Names the two levers a row-invariant Metal kernel has. K-LIN-3 (`rt_qmv_rows`) already uses structural elimination along rows (each row's dot products are complete in one simdgroup, never split across a batch dimension); K-LIN-7 must keep it along K too (no split-K whose split count depends on T). Arithmetic elimination is the owner's fixed-point line (ONE_MIND §3.7, D-2) seen from the systems side: an integer accumulation would make the reduction order free, so the kernel could tile however it is fastest.
+disposition   adopt (the two levers as the design vocabulary for K-LIN-7 and M4); challenger arm — an integer-accumulate variant of K-LIN-7, judged by the same bit test and timing.
+repro         code not found; not reproduced by us
+conflicts     Its near-stock cost is for cross-GPU parallelism; per-kernel batch invariance on one device (LIT-A-DET-08, -09) reports larger costs, so the figure does not transfer to K-LIN-7.
+read_by       Claude cloud session, 2026-12-18; abstract page only
 ```
 
 ---
