@@ -196,6 +196,7 @@ impl Backend {
             sched,
             ms_per_tick: 1,
             pipeline_depth,
+            length_history: om_drive::LengthHistory::Withheld,
         };
         let salt = identity.digest().0.to_vec();
         let service = Service::spawn(drive, spec, identity, ingress)?;

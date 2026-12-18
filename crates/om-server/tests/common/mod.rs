@@ -434,6 +434,7 @@ pub fn oracle(
         .unwrap(),
         ms_per_tick: 1,
         pipeline_depth: 1,
+        length_history: om_drive::LengthHistory::Withheld,
     };
     let mut d = Driver::open(drive, spec, identity.clone()).unwrap();
     d.submit(SchedRequest {

@@ -1,14 +1,17 @@
 // Provenance: written in this repository (2026-12-16, with packet S-7b) for finding F1 of
-// evidence/review/s7c-R15.txt.
-// rt_qmv_rows.h against MLX itself: each row of a pass has the bits MLX's own product gives that row alone.
+// evidence/review/s7c-R15.txt; the RU cases (rt_qmv_rows_ru.h) added 2026-12-18 for the K-E4 rows sweep.
+// rt_qmv_rows.h and rt_qmv_rows_ru.h against MLX itself: each row of a pass has the bits MLX's own product gives that
+// row alone.
 //
 // The inputs are chosen for the rounding. On the served model's activations eight neighbouring bfloat16 values
 // nearly always add up exactly in float32, so a kernel that adds them in another order passes
 // crates/om-server/tests/rows.rs. Here the values spread over 24 powers of two, and the order shows.
 #include "../rt_qmv_rows.h"
+#include "../rt_qmv_rows_ru.h"
 #include "rt_test.h"
 
 #include <cstring>
+#include <string>
 
 namespace mx = mlx::core;
 
@@ -65,9 +68,69 @@ void rows_equal_mlx_alone(int bits) {
     CHECK(wrong == 0);
 }
 
+// RU, 1 to 32 rows, on a matrix of several blocks (cols 1,024: two blocks at 4 bits, four at 8).
+void ru_rows_equal_mlx_alone(int bits) {
+    constexpr int cols = 1024;
+    const mx::Device gpu(mx::Device::gpu);
+    const mx::Stream s = mx::default_stream(gpu);
+    auto key = [](uint64_t n) { return mx::random::key(n); };
+    const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, cols}, mx::float32, key(2)), mx::bfloat16), 64, bits);
+    int dependent = 0, wrong = 0, b = 0;
+    for (int rows : {1, 2, 3, 5, 8, 9, 16, 17, 31, rt::kQmvRowsRuMax}) {
+        const mx::Shape shape{rows, cols};
+        const mx::array x = mx::astype(
+            mx::multiply(mx::random::normal(shape, mx::float32, key(50 + b)),
+                         mx::power(mx::array(2.0f), mx::random::uniform(mx::array(-20.0f), mx::array(4.0f), shape,
+                                                                        mx::float32, key(70 + b)))),
+            mx::bfloat16);
+        ++b;
+        const mx::array together = rt::rt_qmv_rows_ru(x, q[0], q[1], q[2], bits, s);
+        dependent += order_dependent(x);
+        for (int r = 0; r < rows; ++r) {
+            const mx::array alone =
+                mx::quantized_matmul(mx::slice(x, {r, 0}, {r + 1, cols}), q[0], q[1], q[2], true, 64, bits, "affine", s);
+            wrong += differing(mx::slice(together, {r, 0}, {r + 1, kOut}), alone);
+        }
+    }
+    std::printf("RU %d-bit: %d outputs differ; %d sums of eight depend on the order\n", bits, wrong, dependent);
+    CHECK(dependent > 0);
+    CHECK(wrong == 0);
+}
+
+// The planted faults of the sweep, refused by the launcher before anything is launched.
+void ru_refuses_before_launch(int bits) {
+    const mx::Stream s = mx::default_stream(mx::Device(mx::Device::gpu));
+    const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, kCols}, mx::float32, mx::random::key(3)), mx::bfloat16),
+                                64, bits);
+    auto refused = [&](const mx::array& x, const mx::array& w, const mx::array& sc, const mx::array& bi,
+                       const std::string& name) {
+        try {
+            (void)rt::rt_qmv_rows_ru(x, w, sc, bi, bits, s);
+        } catch (const std::invalid_argument& e) {
+            if (std::string(e.what()).find(name) != std::string::npos) return true;
+            std::fprintf(stderr, "  refused for another reason: %s\n", e.what());
+            return false;
+        }
+        std::fprintf(stderr, "  not refused: %s\n", name.c_str());
+        return false;
+    };
+    CHECK(refused(mx::zeros({0, kCols}, mx::bfloat16), q[0], q[1], q[2], "rows below 1"));
+    CHECK(refused(mx::zeros({rt::kQmvRowsRuMax + 1, kCols}, mx::bfloat16), q[0], q[1], q[2], "rows above the cap"));
+    const int half = kCols / 2;
+    CHECK(refused(mx::zeros({4, half}, mx::bfloat16), mx::slice(q[0], {0, 0}, {kOut, half * bits / 32}),
+                  mx::slice(q[1], {0, 0}, {kOut, half / 64}), mx::slice(q[2], {0, 0}, {kOut, half / 64}),
+                  "cols not a multiple of 512"));
+}
+
 }  // namespace
 
 RT_TEST(at_8bit_each_row_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(8); }
 RT_TEST(at_4bit_each_row_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
+RT_TEST(ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(8); }
+RT_TEST(ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(4); }
+RT_TEST(ru_refuses_the_planted_faults_before_launch) {
+    ru_refuses_before_launch(8);
+    ru_refuses_before_launch(4);
+}
 
 int main() { return rt_test::run_all(); }

@@ -15,7 +15,7 @@
 
 use super::support::*;
 use super::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// How the test policy drafts.
@@ -384,6 +384,87 @@ fn the_draft_view_carries_the_stop_tokens_of_the_drafted_sequence_not_the_first_
     assert_eq!(p.seqs()[0].seq_id, 2);
     assert_eq!(s.core().running_ids(), vec![1, 2]);
     assert_eq!(*seen.borrow(), vec![(2, vec![500, 501])]);
+}
+
+/// A policy that records, at every ask, whether the chain the view carries
+/// is the chain of the view's tokens before the query token.
+struct WatchesTheChain {
+    /// (tokens, chain entries, whether the chain is the recomputed one).
+    seen: Rc<RefCell<Vec<(usize, usize, bool)>>>,
+}
+
+impl crate::policy::Policy for WatchesTheChain {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLazyLru.id()
+    }
+    fn rules(&self) -> &'static str {
+        crate::policy::FcfsLazyLru.rules()
+    }
+    fn admission(&self, v: &AdmissionView) -> Admission {
+        crate::policy::FcfsLazyLru.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLazyLru.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLazyLru.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLazyLru.preempt(v)
+    }
+    fn draft_rules(&self) -> Option<String> {
+        Some("test drafter: checks the chain, drafts the scripted tokens".to_string())
+    }
+    fn draft(&self, v: &DraftView<'_>) -> Vec<u32> {
+        let pt = v.page_tokens as usize;
+        let mut want: Vec<BlockHash> = Vec::new();
+        for block in v.tokens[..v.tokens.len() - 1].chunks_exact(pt) {
+            let h = BlockManager::chain_hash(want.last(), block, v.salt);
+            want.push(h);
+        }
+        self.seen
+            .borrow_mut()
+            .push((v.tokens.len(), v.chain.len(), v.chain == &want[..]));
+        // Draft on every other ask, so both a drafted and a plain step
+        // precede an ask.
+        if v.steps.is_multiple_of(2) {
+            next_tokens(v.seq_id, v.tokens.len() as u64 - 1, v.cap.min(3))
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// LANE-LINEAR H-3: at every ask the view's chain is the chain hash of every
+/// full page before the query token, none missing, so a draft rule hashes
+/// and compares at most the tokens after it. Dense and recurrent, with and
+/// without the prefix cache (the second request repeats the first's prompt,
+/// so its pages are cache hits), with salted requests.
+#[test]
+fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() {
+    for (recurrent, prefix) in [(false, false), (false, true), (true, true)] {
+        let seen: Rc<RefCell<Vec<(usize, usize, bool)>>> = Rc::default();
+        let c = one_seq(recurrent, prefix);
+        let pt = c.page_tokens as usize;
+        let mut s = session_with(c, Box::new(WatchesTheChain { seen: seen.clone() }));
+        let prompt: Vec<u32> = (0..3 * pt as u32 + 1).map(|i| 1 + i % 9).collect();
+        s.submit(req(1, prompt.clone(), 4 * pt as u32 + 3)).unwrap();
+        s.submit(req(2, prompt.clone(), 2 * pt as u32)).unwrap();
+        let mut salted = req(3, prompt, 2 * pt as u32 + 1);
+        salted.cache_salt = b"tenant".to_vec();
+        s.submit(salted).unwrap();
+        let (done, _) = run(&mut s, verify_answers);
+        assert_eq!(done.len(), 3);
+        let seen = seen.borrow();
+        assert!(seen.len() > 6 * pt / 4, "asks: {}", seen.len());
+        for &(tokens, entries, same) in seen.iter() {
+            let what = format!("recurrent={recurrent}, prefix={prefix}, tokens={tokens}");
+            assert!(same, "{what}: the chain is not the chain of the tokens");
+            assert_eq!(entries, (tokens - 1) / pt, "{what}: entries");
+            assert!(tokens - entries * pt <= pt, "{what}: tail");
+        }
+        assert!(seen.iter().any(|&(_, entries, _)| entries >= 5));
+    }
 }
 
 #[test]
