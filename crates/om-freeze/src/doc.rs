@@ -62,10 +62,23 @@ pub const ALLOWED_ROOT_FILES: &[&str] = &[
 /// `scripts/verify/*.py` by name. `.git` and `target` are the git working
 /// copy and Cargo's build output; they are skipped, not flagged. `.github`
 /// holds the CI workflow (packet H-5, `.github/workflows/gate.yml`); §3.3
-/// lists it.
+/// lists it. `adjustment-log` holds §11 rows of open pull requests, one
+/// `.row` file each, until `scripts/docs/fold_log.py` folds them into
+/// ONE_MIND.md on main (§3.3); it is empty or absent on main between merges.
 pub const ALLOWED_ROOT_DIRS: &[&str] = &[
-    ".git", ".github", "apps", "bindings", "crates", "evidence", "native", "prereg", "sandbox",
-    "schema", "scripts", "target",
+    ".git",
+    ".github",
+    "adjustment-log",
+    "apps",
+    "bindings",
+    "crates",
+    "evidence",
+    "native",
+    "prereg",
+    "sandbox",
+    "schema",
+    "scripts",
+    "target",
 ];
 
 /// Markdown file names that are allowed inside the scan scope.

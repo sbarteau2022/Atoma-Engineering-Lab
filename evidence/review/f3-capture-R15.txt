@@ -1,0 +1,227 @@
+R15 review: PR 124 (F3-CAPTURE), "guard async-1 set_capture(true) against recurrent DAG draft configs (f3)"
+==========================================================================================================
+Reviewer: independent R15 (did not write the change). Date 2026-12-18. Cloud host, Linux, no MLX.
+
+Heads
+- Code reviewed at b0bf240484b3147c758d70bcf6e649eb42aad20295c3ec11c859530a21aacfc7 (on main bef3d41).
+- PR head now 1b9c9b8d3fa8a9b7850950774dd3fedde929f669bf43e0940c33a01ac52586b8 (confirmed with
+  gh api .../pulls/124 --jq .head.sha). It is b0bf240 + merge of main 48b8daf (8fd22fa) + merge of
+  main 87cc849 (PRs 98, 116, 118, 120, 121, 123, 126). This is the "merged with main" scratch, and
+  since PR 123 (lane-linear) is on main it is also the trial merge with PR 123.
+- Merge commits checked: re-doing each merge (8fd22fa = b0bf240 + 48b8daf; 1b9c9b8 = 8fd22fa + 87cc849)
+  conflicts only in ONE_MIND.md, and every other file of the merge commit equals git's automatic
+  merge. git diff 87cc849 1b9c9b8 is exactly the F3 change: the ONE_MIND +/- lines (index sizes
+  aside) are identical to bef3d41..b0bf240, and the code +/- lines differ only by one moved context
+  line (length_history from PR 126) in om-server backend.rs. The merges add nothing beyond the
+  resolution.
+
+Gates
+                                   b0bf240 (PR code)          1b9c9b8 (head, = merge with main and PR 123)
+  cargo +1.100.1 fmt --check       ok                         ok
+  clippy -D warnings (1.100.1)     ok                         ok
+  cargo test --workspace           1,984 passed, 0 failed,    2,039 passed, 0 failed, 24 ignored
+   --offline --no-fail-fast        23 ignored (137 suites)    (141 suites)
+  om-freeze verify                 13 entries ok              13 entries ok
+  holes/boundary/doc/prov syn/
+   claims/wiring                   all ok                     all ok
+  gen_index.py --check             ok                         ok
+  check_readme.py                  README OK                  README OK
+  Native C++ suites: not run; nothing under native/ changes. No MLX here.
+  At 1b9c9b8: lane.rs 11/11, lane_faults 1/1, async_depth2 9/9, om-drive unit tests (13 lane::tests) 46/46.
+
+1. Facts (a)-(c), checked independently on main bef3d41
+- build_ahead (om-sched machine.rs:1996-2008 at bef3d41) returns None first thing when
+  cfg.has_recurrent || self.typed.is_some() || policy.draft_rules().is_some(). Confirmed.
+- All three are fixed for the run: SchedulerCore never reassigns cfg, typed or policy (no
+  assignment after open); typed is Some exactly when cfg.prefix_index == Dag (built in open), so the
+  head's switch to cfg.prefix_index == PrefixIndex::Dag is equivalent; DraftingPolicy::draft_rules
+  is unconditionally Some. The lane cannot attach mid-run (it is an argument of Pipeline::open), nor
+  can the typed index. has_recurrent is a model property (every sequence goes through every layer;
+  drive.open checks it against the engine's recurrent_layers), so no sequence escapes it.
+- Before the PR, depth 2 turned capture on (pipeline.rs:372 `cfg.pipeline_depth > 1`) and the driver
+  sent RequestStepAhead every step (driver.rs:429). Measured: depth-2 records written at bef3d41 hold
+  18 (recurrent), 17 (DAG), 17 (dense lane), 18 (recurrent lane) RequestStepAhead events, all declined.
+- No fourth static condition. The rest of build_ahead is per-step (waiting queue, flight covers all
+  running, doomed, drafts in the flight entry, pending != query_len, budget left, free pages, the
+  policy's take answer). validate_open forces max_running <= max_seqs_per_step, so the "every running
+  sequence in N" test is not statically false. persist and non-deterministic modes are refused by
+  check_config before any of this. Leaving the rest per-step is correct.
+
+2. Equivalence and old-log replay
+- PR tests: depth-2-asked runs under each reason equal the depth-1 run (events, decision log byte for
+  byte, core log by om_core::replay::compare) and serve 1 with capture off.
+- Cross-commit (reviewer scratch tests, not committed): wrote run records at bef3d41 (recurrent d2,
+  DAG d2, dense-lane d2, recurrent-lane d2, recurrent d1; digest check on), replayed them at b0bf240
+  and at 1b9c9b8 with verify_run: all 5 verify, served = {asked 2, depth 1, RecurrentLayers /
+  TypedIndex / DraftLane / RecurrentLayers} and {asked 1, depth 1, RecurrentLayers}. So old depth-2
+  logs (with declined RequestStepAhead, recorded from captures) still replay, as claimed.
+- Same runs written at b0bf240 compared with bef3d41's: core logs have no first difference in every
+  pair; b0bf240's depth-2-asked recurrent decision log is byte-identical to bef3d41's depth-1 one; the
+  bef3d41 depth-2 decision logs differ (the declined steps ahead), as the PR states.
+
+3. Eligible path unchanged: depth_two_gives_the_depth_one_run asserts {asked 2, depth 2, None} and
+  capture on at 2, off at 1; the reference server test asserts pipeline_depth 2 and no_step_ahead
+  null for a dense model. Mutant O6/B4 below confirm the assertions bite.
+
+4. Cross-check at Pipeline::open: planted disagreement (B7: served_depth told the lane is off while the
+  scheduler's policy drafts) fails every lane run at open by name: "drive.open: the depth served was
+  decided on another reason than the scheduler's (served=None, scheduler=Some(DraftLane))". Loud.
+  But no test plants it on purpose (O1 survives), see N1.
+
+5. Mutants (each planted alone at b0bf240; om-sched, om-drive, om-server, om-engine-sys suites)
+  id   mutant                                                          result
+  B1   never_ahead: recurrent condition dropped                         KILLED (12 tests; async_depth2 a_recurrent_model_asked_..., lane, kernels)
+  B2   never_ahead: typed-index condition dropped                       KILLED (ahead_tests each_run_long_reason_..., async_depth2 the_typed_index_..., reference under_the_dag_...)
+  B3   never_ahead: draft-lane condition dropped                        KILLED (8 tests; lane suite, served lane test)
+  B4   served_depth guard inverted                                      KILLED (depth_two_gives_the_depth_one_run and 6 more)
+  B5   capture keyed on the asked depth                                 KILLED (lane suite: "the digest check reads live pages", async_depth2)
+  B6   driver asks ahead on the asked depth                             KILLED (async_depth2, three served-one tests)
+  B7   lane ignored in served_depth (Pipeline::open)                    KILLED (11 tests, by the open cross-check's refusal)
+  O1   open cross-check removed (if false)                              SURVIVED (no test plants a disagreement)
+  O2   engine pool max_in_flight = asked depth                          SURVIVED (pool size unasserted)
+  O3   build_engine ignores the lane                                    SURVIVED (same: only the pool size)
+  O4   GET /v1/engine pipeline_depth = asked                            KILLED (reference under_the_dag_...)
+  O5   no_step_ahead always null                                        KILLED (http unit test, reference DAG test)
+  O6   ServedDepth.asked forced to 1                                    KILLED (async_depth2, reference)
+  O7   Driver::step_capture always false                                KILLED (depth_two_gives_the_depth_one_run)
+  O8   Verified::served drops the reason                                KILLED (three served-one tests)
+  O9   build_ahead no longer reads drafts (never_ahead not shared)      KILLED (ahead_tests each_run_long_reason_...)
+  O10  start-line "served as" note suppressed                           SURVIVED (start line untested)
+  O11  om-server Backend computes the reported depth without the lane  SURVIVED (no /v1/engine test with --draft lookup)
+  R6   engine.rs write-stamp range without the drafts                   see 6
+  The builder's 7 (B1-B7) are all killed, as claimed.
+
+6. R6 (crates/om-engine-sys/src/engine.rs run_drafted: touch range `s.tokens.len() + drafts.len()`
+   -> `s.tokens.len()`)
+  - main bef3d41: SURVIVES om-drive and om-engine-sys in full, including lane.rs
+    draft_rows_on_recycled_pages_keep_every_reused_digest_true (passes: the lane ran at the default
+    depth 2, captured, and the digest check read nothing). Confirmed.
+  - b0bf240: KILLED by om-drive tests/lane.rs draft_rows_on_recycled_pages_keep_every_reused_digest_true
+    ("drive.record: a reused page digest no longer matches the page's bytes (index=4, generation=1,
+    stamp=49)") and tests/kernels.rs a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows
+    (index=0, generation=1, stamp=144).
+  - 1b9c9b8 (with PR 123's lane-linear change): KILLED by the same two tests, same messages.
+
+7. API and wire
+  - GET /v1/engine: `pipeline_depth` now means the depth served (before, the asked depth, which was
+    also what ran); two keys added, `pipeline_depth_asked` and `no_step_ahead` (null, not absent, when
+    none). Documented in ONE_MIND §3.4.1.1 "Served" and in BackendInfo docs.
+  - Consumers: grep of scripts/ (bench, repro, verify, docs), evidence parsers and native/ finds no
+    reader of /v1/engine or of `pipeline_depth`; only om-server's own tests read it, and they are
+    updated. The MLX-gated mlx_server test reads other keys only. The start line gains
+    `pipeline_depth=`; no script parses it (scripts/bench/dag_cuts.sh only greps "listening on").
+    om-server tests/binary.rs (ignored) asserts a start-line substring that was already stale at
+    bef3d41 (N8).
+
+8. MLX side
+  - No MLX executor, attach or native code changes (mlx.rs, native/, om-core mlx untouched; om-engine-sys
+    gains a getter only). The MLX run changes only when --pipeline-depth 2 is asked: Qwen3.5-0.8B
+    (the only PROVEN checkpoints, mlx.rs PROVEN: 8-bit and 4-bit, 18 gated-delta layers, R-025/§8.4)
+    is now served 1: pool max_in_flight 1, no rt_engine_set_capture, no step ahead. Every MLX-gated
+    suite (mlx_server, dag_gate, overlap, engines, rows, acting; om-core mlx_real_model) runs depth 1,
+    whose path is unchanged.
+  - mlx.rs still refuses `--pipeline-depth 2 --overlap on` on the asked depth. Not harmful (loud and
+    conservative) but now over-strict on Qwen3.5, where that config would be served 1 (N7).
+  - ASYNC-M1 annotation is correct: Qwen3.5 is the only MLX-served model and has gated-delta layers,
+    so its depth-2 arm is a depth-1 run.
+
+  Mac checks this PR needs (owed; none can run here):
+  M1. Build and run the MLX-gated Rust suites at 1b9c9b8 with OM_MLX_ROOT set:
+      cargo test -p om-server --features mlx --test mlx_server --test dag_gate --test overlap
+        --test engines --test rows --test acting, and cargo test -p om-core --features mlx --test
+        mlx_real_model (default depth 1; regression of the unchanged path and of the mlx-feature
+        compile, which Linux CI never builds).
+  M2. One served run: om-server --engine mlx --pipeline-depth 2 --overlap off on Qwen3.5-0.8B 4-bit:
+      GET /v1/engine shows pipeline_depth 1, pipeline_depth_asked 2, no_step_ahead "recurrent_layers";
+      the start line carries the "served as 1" note; replies byte-identical to the depth-1 run (R-033
+      prompts) and verify-run --engine mlx passes. This is ASYNC-M1 (1) as amended.
+  The four native MLX suites of run_tests.sh are not needed for this PR (no native change).
+
+9. ONE_MIND claims checked against code
+  - §3.4.1.1 "Served depth": order recurrent, typed, drafts matches never_ahead and build_ahead;
+    "an engine pool of one ticket" true (build_engine max_in_flight: served.depth) but untested (N2);
+    "the pipeline checks at open" true; "a request for a step ahead is logged only when two steps are
+    served" true (driver.rs:429); "reason by its Open and its policy digest" true. "reported by ... the
+    server's start line" holds only when asked != served (N4).
+  - "Capture ... 20,201,472 bytes a sequence (R-025)": matches §8.4 facts and evidence/m1/sv7b; every
+    recurrent step names a snapshot_out (machine.rs, build_step) — true.
+  - Test counts: ahead_tests 11 (was 10), async_depth2 9 (was 7): true. "7 planted mutants killed": true.
+  - AI-P4 row amended; om-intel rule.rs P4 text was not (N6). §8.7 and §8.8 rows match the code.
+  - Adjustment-log row: measured facts reproduced here (declined requests every step, capture on,
+    R6 surviving at bef3d41).
+
+10. Base drift / PR 123: covered by the head 1b9c9b8 (gates above, R6 killed, old logs replay, lane
+  suites pass). An earlier trial merge of 8fd22fa with submit/lane-linear (9c4d18e) by git merge-tree
+  had no conflicts.
+
+Findings (none S1, none S2)
+  N1 S3  The open cross-check (pipeline.rs `core.never_ahead() != served.no_ahead`) has no test that
+         plants a disagreement (O1 survives). It does fire by name when one exists (B7). Suggest a
+         pipeline test opening a policy with draft rules and no lane through the test seam.
+  N2 S3  The engine pool's max_in_flight = served depth (and build_engine's lane argument) are not
+         asserted (O2, O3 survive). No behaviour depends on it today (the driver never submits a
+         second plan when served 1); ONE_MIND's "an engine pool of one ticket" is held by code only.
+  N3 S3  om-server Backend::start computes the reported depth separately from the driver (same
+         function, same inputs: correct now), and no test reads GET /v1/engine with --draft lookup
+         (O11 survives): a regression there would report depth 2 while 1 is served. Suggest a
+         reference-server lane assertion, or reading the served depth back from the driver.
+  N4 S3  The start-line note is untested (O10) and printed only when asked != served; a run asked 1
+         under a reason states no reason on the start line (GET /v1/engine does).
+  N5 S3  Verified::served.asked is the depth the log shows: a run asked 2 and served 1 replays as
+         asked 1, the record keeps no asked depth, and verify-run prints only the served depth. As
+         documented on the field; no information the live run had is contradicted.
+  N6 S3  om-intel rule.rs RuleId::P4 still says "--pipeline-depth 2 overrides it" without the F3
+         fallback; on the only MLX checkpoints it no longer does. ONE_MIND's AI-P4 row says so.
+  N7 S3  mlx.rs refuses --pipeline-depth 2 --overlap on by the asked depth; on Qwen3.5 that config
+         would be served 1. Loud and safe; its message ("two steps in flight") is inexact there.
+  N8 S3  (pre-existing) om-server tests/binary.rs (ignored) asserts a start-line substring already
+         stale at bef3d41 (no page_tokens, token_budget); this PR adds pipeline_depth to that line.
+
+What checked out
+  - The three conditions are run-long and exactly build_ahead's static ones; no fourth.
+  - never_ahead is shared by build_ahead and the driver; typed.is_some() == (prefix_index == Dag).
+  - Served-1 runs equal depth-1 runs (decision log byte for byte against bef3d41's depth 1, core logs
+    equal); old bef3d41 depth-2 records replay at b0bf240 and at 1b9c9b8 and name the reason.
+  - The eligible path still serves 2 with capture on.
+  - All 7 builder mutants killed; 7 of my 11 killed; survivors are reporting/guard paths (N1-N4).
+  - R6 survives at bef3d41 and is killed at b0bf240 and 1b9c9b8 by
+    lane.rs draft_rows_on_recycled_pages_keep_every_reused_digest_true (and kernels.rs
+    a_verify_step_names_the_band_of_its_pass_of_one_plus_d_rows).
+  - Merges 8fd22fa and 1b9c9b8 add nothing beyond the ONE_MIND resolution.
+  - All gates green at b0bf240 and 1b9c9b8.
+
+CERTIFIABLE at 1b9c9b8d3fa8a9b7850950774dd3fedde929f669bf43e0940c33a01ac52586b8
+
+
+ORCHESTRATOR (engine thread, 2026-12-18)
+
+Merged PR 124 head 1b9c9b8 into main 92c1ddd with --no-ff (after PRs 128, 129 and 127). Three
+conflicts, all in ONE_MIND.md, resolved by hand and recorded here:
+  - the generated index: regenerated with scripts/docs/gen_index.py;
+  - §8.8 "Scheduler core", "Driver and pipeline" and "Receipt recorder" rows: the PR's
+    F3-CAPTURE wording kept, and PUMP-1's sentence from main ("client streams and acks
+    awaitable (PUMP-1: a waiting request holds no thread)") kept in the driver row; the
+    "Edge delivery" row from main kept unchanged;
+  - §11: the PR added its row at the end of the table directly; under PR 129's scheme the row
+    now travels as adjustment-log/2026-12-18-f3-capture.row, word for word, and the
+    fold-log workflow folds it on main.
+Gates on the merge, run as CI runs them (fold_log.py --check-pr HEAD^1, fold, then checks),
+toolchain 1.100.1, own CARGO_TARGET_DIR:
+  fold_log.py --check-pr HEAD^1                           ok; the fold moved 1 row into §11
+  cargo fmt --all -- --check                              ok
+  cargo clippy --workspace --all-targets -- -D warnings   ok
+  cargo test --workspace --no-fail-fast                   2052 passed, 0 failed
+  om-freeze verify, check holes, boundary, doc, prov syn, claims, wiring   all ok
+  gen_index.py --check, check_readme.py                   ok
+MLX-unverified. The change sets the depth served on every engine, the MLX one included, and
+om-engine-sys gains a getter; Linux CI never builds the mlx feature. Owed on the M1 (the
+nightly M1 pass picks this certificate up): M1 and M2 as the review lists them above (the mlx
+feature test suites at this merge with OM_MLX_ROOT set; om-server --engine mlx
+--pipeline-depth 2 --overlap off on Qwen3.5-0.8B 4-bit, checking pipeline_depth 1,
+pipeline_depth_asked 2, no_step_ahead "recurrent_layers", byte-equal replies to depth 1,
+verify-run passes). The four native suites are not owed: nothing under native/ changes.
+Owed in the cloud (non-blocking, one follow-up PR): N1 to N4 tests (open cross-check, pool
+max_in_flight, GET /v1/engine with --draft lookup, the start-line note); N6 the om-intel rule.rs
+P4 text; N7 the mlx.rs depth-2-with-overlap refusal keyed on the asked depth.
+
+CERTIFIED: PR 124 at 1b9c9b8d3fa8a9b7850950774dd3fedde929f669bf43e0940c33a01ac52586b8 (MLX-unverified)

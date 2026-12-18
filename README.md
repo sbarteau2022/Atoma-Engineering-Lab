@@ -8,7 +8,7 @@ One home for the unified Atoma system: an agentic harness with replay as a first
 
 ## Where things stand
 
-<!-- readme-facts: ledger=40 prereg=13 crates=19 -->
+<!-- readme-facts: ledger=41 prereg=13 crates=19 -->
 
 Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit). No claim about performance against other servers is in our favour yet.
 
@@ -16,6 +16,7 @@ Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner'
 |---|---|---|
 | Model forward pass (MLX executor) | **Passes** PR-MLX-3 against a float32 reference. PR-MLX-1 and PR-MLX-2 failed earlier and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
+| Live requests at the edge | No thread per live request: 10 to 11 process threads from 64 to 4,096 live requests, where the old pump held one each (about 140 at 252). The 256 cap is gone. Cloud CPU, reference engine; not a speed claim, not yet run on the M1. | R-041 |
 | Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
 | Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Not timed. | R-036, b1-lane-R15 |
 | Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
@@ -73,6 +74,7 @@ Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokeniz
 | `sandbox/` | Unchanged source copies at pinned commits, never built into the workspace |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
 | `scripts/` | Measurement and verification scripts named by the ledger |
+| `adjustment-log/` | A pull request's ONE_MIND §11 row, one `.row` file each, folded into §11 on main after the merge |
 
 Where each kind of file goes is [section 3.3](ONE_MIND.md) of the plan.
 

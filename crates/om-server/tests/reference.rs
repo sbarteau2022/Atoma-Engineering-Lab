@@ -308,6 +308,11 @@ async fn every_response_carries_the_label_and_the_engine_report_says_what_was_as
     assert_eq!(info["engine"]["max_running"], 4);
     assert_eq!(info["engine"]["max_waiting"], 64);
     assert_eq!(info["engine"]["ingress"], 64);
+    // Packet F3-CAPTURE: a dense model under the page index is served the
+    // reference default, two steps in flight.
+    assert_eq!(info["engine"]["pipeline_depth"], 2);
+    assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
+    assert!(info["engine"]["no_step_ahead"].is_null());
     // The faults the backend could not pass on are reported, and a fresh
     // backend has none. A number, not an absent key: absence would hide them.
     for key in ["cancel_refusals", "pump_faults", "lost_faults"] {
@@ -850,7 +855,6 @@ async fn the_regulator_is_shadow_by_default_and_can_be_off() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_backend_refuses_to_start_naming_the_cause() {
-    use om_server::backend::MAX_LIVE;
     use om_server::reference::{attach, start};
     let ck = checkpoint("start-refusals", 260);
     let (identity, spec) = attached(&ck);
@@ -874,58 +878,24 @@ async fn the_backend_refuses_to_start_naming_the_cause() {
         )
     );
 
-    // More live requests than the pump threads allow.
-    let fresh = Dir::new("start-live");
-    let e = start(
-        identity.clone(),
-        spec.clone(),
-        ReferenceConfig {
-            max_waiting: MAX_LIVE,
-            ..ReferenceConfig::default()
-        },
-        &fresh.0,
-    )
-    .err()
-    .expect("refused");
-    assert_eq!(
-        e.to_string(),
-        format!(
-            "server.backend: the scheduler could hold more live requests than the pump threads allow (max_waiting={MAX_LIVE}, max_running=4, max_live={MAX_LIVE})"
-        )
-    );
-
-    // The bound is inclusive: exactly MAX_LIVE live requests start, one more
-    // does not.
-    let edge = Dir::new("start-edge");
+    // There is no live-request cap below the scheduler's own (packet PUMP-1):
+    // a scheduler that holds far more than the old 256 starts.
+    let wide = Dir::new("start-wide");
     let (backend, _engine) = start(
         identity.clone(),
         spec.clone(),
         ReferenceConfig {
-            max_waiting: MAX_LIVE - 4,
+            max_waiting: 8192,
             max_running: 4,
             ..ReferenceConfig::default()
         },
-        &edge.0,
+        &wide.0,
     )
-    .expect("max_waiting + max_running == MAX_LIVE starts");
+    .expect("a scheduler wider than the old 256-request cap starts");
     backend
         .shutdown()
         .await
         .expect("an idle backend shuts down");
-    let over = Dir::new("start-over");
-    let e = start(
-        identity.clone(),
-        spec.clone(),
-        ReferenceConfig {
-            max_waiting: MAX_LIVE - 3,
-            max_running: 4,
-            ..ReferenceConfig::default()
-        },
-        &over.0,
-    )
-    .err()
-    .expect("one above MAX_LIVE is refused");
-    assert!(e.to_string().contains("max_live=256"), "{e}");
 
     // A model the reference executor refuses: its vocabulary is above 4096.
     // The refusal is the engine's own, passed through.
@@ -1014,6 +984,12 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
         info["engine"]["prefix"], "dag",
         "GET /v1/engine names the index"
     );
+    // Packet F3-CAPTURE: the typed index never plans a step ahead, so the
+    // reference default of two steps is served as one, and the report says
+    // why.
+    assert_eq!(info["engine"]["pipeline_depth"], 1);
+    assert_eq!(info["engine"]["pipeline_depth_asked"], 2);
+    assert_eq!(info["engine"]["no_step_ahead"], "typed_index");
     let a = post_json(v, srv.addr, "/v1/chat/completions", &first).await;
     assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
     assert_eq!(a.json()["prefix_hit_tokens"], 0);
@@ -1045,7 +1021,8 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
     assert_eq!(typed[1], (prepared.request.prompt_tokens.clone(), spans));
     assert_eq!(typed[2].1.len(), 1, "a plain completion is one span");
     assert_eq!(typed[2].1[0].kind, SpanKind::Span);
-    om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    let v_run = om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    assert_eq!(v_run.served.depth, 1);
 
     let alone = start("dag-chat-alone", dag()).await;
     let c = post_json(v, alone.addr, "/v1/chat/completions", &second).await;
@@ -1053,4 +1030,215 @@ async fn under_the_dag_the_chat_route_submits_its_spans_and_reuse_gives_the_repl
     assert_eq!(c.json()["prefix_hit_tokens"], 0);
     assert_eq!(tokens_of(&c.json()), with_reuse);
     alone.shutdown().await;
+}
+
+// ------------------------------------------------- live requests, no threads
+
+/// Packet PUMP-1. Many more live requests than the blocking pool has threads,
+/// every one parked on a full event channel at once, and every one still
+/// gets the oracle's tokens and exactly one end.
+///
+/// The blocking pool is 2 threads. Each client's event channel holds one
+/// event and is not read until every request has delivered its first token,
+/// so every follower is parked on a full channel at the same moment. With the
+/// pump that held a blocking thread per request (until 2026-12-18), the
+/// third request could not even be submitted and this test would hang to its
+/// timeout; with async followers no thread is held while a request waits.
+#[test]
+fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end() {
+    const LIVE: usize = 1024;
+    const SHAPES: u32 = 8;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ck = checkpoint("pump-live", 260);
+    let (identity, spec) = attached(&ck);
+    let cfg = ReferenceConfig {
+        max_waiting: LIVE as u32,
+        max_running: 4,
+        queue: LIVE,
+        ..ReferenceConfig::default()
+    };
+    // A few request shapes, so the oracle runs once per shape.
+    let shapes: Vec<(Vec<u32>, u32, Vec<u32>)> = (0..SHAPES)
+        .map(|k| {
+            let p = prompt(k + 1, 4 + k * 5);
+            let max_new = 3 + k % 4;
+            let want = oracle(&spec, &identity, &cfg, &p, max_new, &[]).0;
+            (p, max_new, want)
+        })
+        .collect();
+    let dir = Dir::new("pump-live-run");
+    rt.block_on(async {
+        let (backend, engine) =
+            om_server::reference::start(identity.clone(), spec.clone(), cfg.clone(), &dir.0)
+                .unwrap();
+        let mut live = Vec::with_capacity(LIVE);
+        for i in 0..LIVE {
+            let (p, max_new, _) = &shapes[i % SHAPES as usize];
+            let (_, rx) = engine
+                .try_submit(
+                    om_server::GenerateRequest {
+                        prompt_tokens: p.clone(),
+                        max_new_tokens: *max_new,
+                        stop_tokens: Vec::new(),
+                        spans: None,
+                    },
+                    1,
+                )
+                .expect("the edge queue holds every submission");
+            live.push(rx);
+        }
+        // Every request delivers its first token while no client has read
+        // past it: all LIVE followers are live at once.
+        let mut first = Vec::with_capacity(LIVE);
+        tokio::time::timeout(Duration::from_secs(120), async {
+            for rx in &mut live {
+                first.push(rx.recv().await);
+            }
+        })
+        .await
+        .expect("every live request delivers its first token with 2 blocking threads");
+        let mut ends = 0;
+        for (i, (rx, first)) in live.iter_mut().zip(first).enumerate() {
+            let want = &shapes[i % SHAPES as usize].2;
+            let mut got = Vec::new();
+            let mut event = first;
+            loop {
+                match event {
+                    Some(om_server::Event::Token(t)) => got.push(t),
+                    Some(om_server::Event::Done { .. }) => {
+                        ends += 1;
+                        break;
+                    }
+                    other => panic!("request {i}: {other:?}"),
+                }
+                event = rx.recv().await;
+            }
+            assert!(rx.recv().await.is_none(), "request {i}: one end only");
+            assert_eq!(&got, want, "request {i}");
+        }
+        assert_eq!(ends, LIVE);
+        let end = backend.shutdown().await.unwrap();
+        assert_eq!(end.stats.submitted, LIVE as u64);
+        assert_eq!(end.stats.ended, LIVE as u64);
+        assert_eq!(end.stats.refused, 0);
+        let rec = end.record.unwrap();
+        om_drive::verify_run(&dir.0, rec.digest, &spec).unwrap();
+    });
+}
+
+/// Packet PUMP-1, load measure (ledger R-041). Not a gate: run by
+/// `scripts/bench/pump_live.sh`, one process per arm, because the peak
+/// resident set (`VmHWM`) is per process.
+///
+/// `PUMP_LIVE` requests are submitted at once to the reference backend on a
+/// tokio runtime with default limits (4 workers, blocking pool 512), each
+/// client reading its events as they come. Prints one line: live requests,
+/// wall time from first submit to last end, peak OS threads of the process
+/// (sampled every millisecond from `/proc/self/status`), and `VmHWM`.
+/// Linux only. Every request's tokens are checked against the oracle.
+#[test]
+#[ignore = "load measure, run by scripts/bench/pump_live.sh"]
+fn pump_live_load_measure() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    let live: usize = std::env::var("PUMP_LIVE")
+        .expect("PUMP_LIVE: the number of live requests")
+        .parse()
+        .expect("PUMP_LIVE is a number");
+    fn status(key: &str) -> u64 {
+        let s = std::fs::read_to_string("/proc/self/status").expect("Linux /proc");
+        let line = s
+            .lines()
+            .find(|l| l.starts_with(key))
+            .unwrap_or_else(|| panic!("{key} in /proc/self/status"));
+        line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    let ck = checkpoint("pump-load", 260);
+    let (identity, spec) = attached(&ck);
+    // Exactly `live` requests fit: 4 running, the rest waiting (so the arm
+    // at 252 also starts on the pre-PUMP-1 backend, whose cap was 256).
+    let cfg = ReferenceConfig {
+        max_waiting: (live as u32).saturating_sub(4).max(1),
+        max_running: 4,
+        queue: live,
+        ..ReferenceConfig::default()
+    };
+    let shapes: Vec<(Vec<u32>, u32, Vec<u32>)> = (0..8u32)
+        .map(|k| {
+            let p = prompt(k + 1, 4 + k * 5);
+            let max_new = 8;
+            let want = oracle(&spec, &identity, &cfg, &p, max_new, &[]).0;
+            (p, max_new, want)
+        })
+        .collect();
+    let dir = Dir::new("pump-load-run");
+    let peak = Arc::new(AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let sampler = std::thread::spawn({
+        let peak = Arc::clone(&peak);
+        let stop = Arc::clone(&stop);
+        move || {
+            while !stop.load(Ordering::SeqCst) {
+                peak.fetch_max(status("Threads:"), Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    });
+    let threads_before = status("Threads:");
+    let wall = rt.block_on(async {
+        let (backend, engine) =
+            om_server::reference::start(identity.clone(), spec.clone(), cfg.clone(), &dir.0)
+                .unwrap();
+        let t0 = std::time::Instant::now();
+        let mut jobs = Vec::with_capacity(live);
+        for i in 0..live {
+            let (p, max_new, want) = shapes[i % shapes.len()].clone();
+            let (_, mut rx) = engine
+                .try_submit(
+                    om_server::GenerateRequest {
+                        prompt_tokens: p,
+                        max_new_tokens: max_new,
+                        stop_tokens: Vec::new(),
+                        spans: None,
+                    },
+                    256,
+                )
+                .expect("the edge queue holds every submission");
+            jobs.push(tokio::spawn(async move {
+                let mut got = Vec::new();
+                loop {
+                    match rx.recv().await {
+                        Some(om_server::Event::Token(t)) => got.push(t),
+                        Some(om_server::Event::Done { .. }) => break,
+                        other => panic!("request {i}: {other:?}"),
+                    }
+                }
+                assert_eq!(got, want, "request {i}");
+            }));
+        }
+        for j in jobs {
+            j.await.unwrap();
+        }
+        let wall = t0.elapsed();
+        backend.shutdown().await.unwrap();
+        wall
+    });
+    stop.store(true, Ordering::SeqCst);
+    sampler.join().unwrap();
+    println!(
+        "PUMP_LIVE_RESULT live={live} wall_ms={:.1} threads_before={threads_before} threads_peak={} vm_hwm_kb={}",
+        wall.as_secs_f64() * 1e3,
+        peak.load(Ordering::SeqCst),
+        status("VmHWM:")
+    );
 }

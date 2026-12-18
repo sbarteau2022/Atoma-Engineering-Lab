@@ -291,6 +291,24 @@ fn the_selection_is_the_head_of_a_full_sort_for_every_k() {
     }
 }
 
+/// 300 identical keys, read at several K. At this size the standard
+/// library's unstable selection and sort do not fall back to insertion
+/// sort (R15 F2b: at 5 atoms they do, which is stable, so a deleted tie
+/// rule passed), so only the index rule puts the atoms in index order.
+#[test]
+fn three_hundred_equal_scores_go_to_the_lower_indices_in_order() {
+    let atoms = 300usize;
+    let keys = vec![vec![1.0, 2.0]; atoms];
+    let values: Vec<Vec<f64>> = (0..atoms).map(|i| vec![i as f64, 1.0]).collect();
+    let table = Table::mint(&keys, &values, 12).unwrap();
+    let h = Scaled::quantize(&[0.5, 0.25], 12).unwrap();
+    for k in [1usize, 7, 50, 150, 299, 300] {
+        let r = table.read(&h, k).unwrap();
+        assert_eq!(r.atoms, (0..k).collect::<Vec<_>>(), "k={k}");
+        assert!(r.weights.iter().all(|w| *w == r.weights[0]), "k={k}");
+    }
+}
+
 #[test]
 fn equal_scores_go_to_the_lower_index() {
     // Five identical keys: every score ties.
@@ -392,16 +410,23 @@ fn digest(r: &Read) -> String {
 
 /// The read of every pinned case at 16 and at 8 bits, as integers. A machine
 /// that gives another digest computes another function.
+///
+/// case-01 at 16 and at 8 bits were re-pinned after R15 F1
+/// (evidence/review/mind-read-scaled-R15.txt): their `to_scaled` held the
+/// output one binade above `quantize`'s exponent, and `to_scaled` now takes
+/// the exponent from the exact ratio as `quantize` does. Their atoms,
+/// weights, `num`, `den` and `exp` are unchanged; the other eight digests
+/// did not move. Old: 16 bits b130bc8e…, 8 bits e12e160f….
 const PINNED: [(&str, u8, &str); 10] = [
     (
         "case-01-tiny-d4-A4-K2",
         16,
-        "b130bc8ec33d118d586647f083da6964f2324bb55e44be43faec837a8184c100",
+        "259b27572d859716f599762e5c9d523a19fc1e62eb1365aea7f05f99b96f3877",
     ),
     (
         "case-01-tiny-d4-A4-K2",
         8,
-        "e12e160f409853ccf1ff4c3a9e938772833c92f7e8e27f415977be2a02d3837c",
+        "f127c435ecef80e76518c7f7867b2a63f966c4ac141c2f03abf9dc5580a23350",
     ),
     (
         "case-02-full-softmax-d4-A4-K4",
@@ -557,6 +582,9 @@ fn the_scaled_output_vector_is_the_exact_ratio_rounded_once() {
             let s = r.to_scaled().unwrap();
             let limit = 1i32 << (bits - 1);
             assert!(s.mantissas().iter().all(|m| i32::from(*m).abs() < limit));
+            // And the top binade, which the half-unit check below does not
+            // see (R15 F1).
+            assert_quantized_exactly(&r, &s, bits, &c.name);
             // |num/den · 2^exp − m · 2^exp_s| <= half a unit of exp_s, checked
             // in integers: |num · 2^(exp − exp_s) − m · den| · 2 <= den.
             let lift = r.exp - s.exp();
@@ -612,6 +640,13 @@ fn the_table_and_the_read_refuse_by_cause() {
         Err(Refuse::Bits)
     );
     assert_eq!(table.scores_in_order(&h, &[0]), Err(Refuse::DimMismatch));
+    // An order must be a permutation of 0..d (R15 F6): a repeated index
+    // would sum another set of products, and an index out of range is
+    // refused rather than a panic.
+    assert_eq!(table.scores_in_order(&h, &[1, 1]), Err(Refuse::Order));
+    assert_eq!(table.scores_in_order(&h, &[0, 0]), Err(Refuse::Order));
+    assert_eq!(table.scores_in_order(&h, &[0, 2]), Err(Refuse::Order));
+    assert!(table.scores_in_order(&h, &[1, 0]).is_ok());
 }
 
 #[test]
@@ -660,10 +695,21 @@ fn the_bytes_a_read_touches_at_each_width() {
             assert!(wide * 399 < f64_scan * 100 && wide * 4 > f64_scan);
             assert!(narrow * 796 < f64_scan * 100 && narrow * 8 > f64_scan);
         }
-        // What `read_f64` touches is more than its own count says: it tests
-        // every value for finiteness on every call.
-        let f64_touched = 2 * atoms * d * 8 + d * 8;
-        assert!(f64_touched > f64_scan);
+        // What `read_f64` moves is more than its own count says: it tests
+        // h, every key and every value for finiteness on every call, then
+        // reads h and every key again to score, then the top K values. So
+        // its traffic is about three times its count at the wide shape
+        // (R15 F5); the count itself is of distinct bytes.
+        let f64_validation = (2 * atoms + 1) * d * 8;
+        let f64_traffic = (3 * atoms + 2 + k) * d * 8 + 16 * k;
+        assert!(f64_validation > f64_scan);
+        assert_eq!(
+            f64_traffic,
+            f64_validation + (atoms + 1 + k) * d * 8 + 16 * k
+        );
+        if d >= 1024 {
+            assert!(f64_traffic * 100 > f64_scan * 298 && f64_traffic < f64_scan * 3);
+        }
     }
 }
 
@@ -767,4 +813,224 @@ fn an_output_that_rounds_up_to_the_limit_takes_one_more_binade() {
     assert_eq!(r.to_f64(), vec![15.75]);
     let s = r.to_scaled().unwrap();
     assert_eq!((s.mantissas(), s.exp()), (&[4i16][..], 2));
+}
+
+// ---- the output vector: normalised, signed, rounded once (R15 F1, F2c) -----
+
+/// Checks that `s` is `quantize` of the exact ratio `num / den · 2^exp`:
+/// the largest mantissa magnitude in `[2^(bits−2), 2^(bits−1))`, the same
+/// sign as its numerator, and every mantissa within half a unit of the
+/// exact ratio, a tie going to the even one. All in integers.
+fn assert_quantized_exactly(r: &Read, s: &Scaled, bits: u8, label: &str) {
+    assert_eq!(s.bits(), bits, "{label}");
+    assert_eq!(s.mantissas().len(), r.num.len(), "{label}");
+    let top = s
+        .mantissas()
+        .iter()
+        .map(|m| i32::from(*m).abs())
+        .max()
+        .unwrap();
+    if r.num.iter().all(|n| *n == 0) {
+        assert_eq!((top, s.exp()), (0, 0), "{label}");
+        return;
+    }
+    assert!(
+        top >= 1 << (bits - 2),
+        "{label}: top {top} below the binade"
+    );
+    assert!(top < 1 << (bits - 1), "{label}: top {top} at the limit");
+    // y = num/den · 2^exp and m · 2^exp_s: in units of 2^exp_s the exact
+    // value is num · 2^lift / den. Compare 2·|num·2^lift − m·den| with den,
+    // with the power of two moved to the side where it is a left shift.
+    let lift = r.exp - s.exp();
+    for (j, (n, m)) in r.num.iter().zip(s.mantissas()).enumerate() {
+        let m = i128::from(*m);
+        assert!(
+            m == 0 || n.signum() == m.signum(),
+            "{label} j={j}: sign of {n} against {m}"
+        );
+        let (lhs, den) = if lift >= 0 {
+            ((n << lift) - m * r.den, r.den)
+        } else {
+            (n - ((m * r.den) << -lift), r.den << -lift)
+        };
+        let twice = lhs.abs() * 2;
+        assert!(
+            twice < den || (twice == den && m % 2 == 0),
+            "{label} j={j}: {m} is not the nearest to the exact ratio"
+        );
+    }
+}
+
+/// A query, its keys and its values.
+type Inputs = (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<f64>>);
+
+/// `((i · a + j · b + c) mod p) / p − 1/2`: a fixed rule, with `p` prime so
+/// that no value is a finite binary fraction and every width rounds. IEEE
+/// division and subtraction are correctly rounded, so the inputs are the
+/// same bits on every machine. They carry no meaning and are not a model.
+fn rule(i: usize, j: usize, (a, b, c, p): (usize, usize, usize, usize)) -> f64 {
+    ((i * a + j * b + c) % p) as f64 / p as f64 - 0.5
+}
+
+/// A table of `atoms` rows of width `d` and one query, from [`rule`].
+fn ruled(d: usize, atoms: usize) -> Inputs {
+    let h = (0..d).map(|j| rule(0, j, (0, 37, 11, 101))).collect();
+    let keys = (0..atoms)
+        .map(|i| (0..d).map(|j| rule(i, j, (13, 29, 5, 97))).collect())
+        .collect();
+    let values = (0..atoms)
+        .map(|i| (0..d).map(|j| rule(i, j, (17, 31, 3, 89))).collect())
+        .collect();
+    (h, keys, values)
+}
+
+/// The pinned cases with query and values divided by 3 and keys by 7, as
+/// in `inputs_that_a_width_cannot_hold_exactly_show_what_the_width_costs`.
+fn non_representable(c: &Case) -> Inputs {
+    let div = |r: &[f64], by: f64| -> Vec<f64> { r.iter().map(|v| v / by).collect() };
+    (
+        div(&c.h, 3.0),
+        c.keys.iter().map(|r| div(r, 7.0)).collect(),
+        c.values.iter().map(|r| div(r, 3.0)).collect(),
+    )
+}
+
+/// R15's own probe for F1, with negative outputs (F2c).
+fn r15_probe() -> Inputs {
+    (
+        vec![1.0, 0.0],
+        vec![vec![1.0, 0.0], vec![0.9, 0.0], vec![0.3, 0.0]],
+        vec![vec![-5.0, 3.0], vec![-1.0, 7.0], vec![2.0, -9.0]],
+    )
+}
+
+#[test]
+fn the_output_vector_is_normalised_like_quantize_and_keeps_its_sign() {
+    let (h, keys, values) = r15_probe();
+    let read = |bits: u8, k: usize| {
+        Table::mint(&keys, &values, bits)
+            .unwrap()
+            .read(&Scaled::quantize(&h, bits).unwrap(), k)
+            .unwrap()
+    };
+    // R15's example: before the fix this was [-6289, 10095] · 2^-11, one
+    // binade below the top one.
+    let s = read(16, 2).to_scaled().unwrap();
+    assert_eq!((s.mantissas(), s.exp()), (&[-12578i16, 20190][..], -12));
+    // At 4 bits R15 saw [-2, 2] · 2 against quantize's [-3, 5].
+    let s = read(4, 2).to_scaled().unwrap();
+    assert_eq!((s.mantissas(), s.exp()), (&[-3i16, 5][..], 0));
+    for bits in [4u8, 8, 12, 16] {
+        for k in 1..=3 {
+            let r = read(bits, k);
+            let s = r.to_scaled().unwrap();
+            assert_quantized_exactly(&r, &s, bits, &format!("probe bits={bits} k={k}"));
+            assert!(s.mantissas()[0] < 0, "bits={bits} k={k}: the sign is kept");
+        }
+    }
+}
+
+/// Every read below, at every width from 2 to 16 bits and every K: the
+/// output is `quantize` of the exact ratio (checked in integers), and it
+/// equals `quantize(&to_f64())`. In general the two can differ: `to_f64`
+/// rounds `num`, `den` and their quotient to 53 bits, and a ratio within
+/// about 2^-50 of a half unit at the table's width can be moved across it.
+/// None of these inputs has such a ratio; a case that did would fail here
+/// by name, and the first check says which of the two is the exact one.
+#[test]
+fn to_scaled_is_quantize_of_the_exact_ratio_on_many_reads() {
+    let mut inputs: Vec<(String, Inputs)> = vec![("r15-probe".to_string(), r15_probe())];
+    for c in cases() {
+        inputs.push((
+            c.name.clone(),
+            (c.h.clone(), c.keys.clone(), c.values.clone()),
+        ));
+        inputs.push((format!("{}/3,/7", c.name), non_representable(&c)));
+    }
+    inputs.push(("rule-d16-A24".to_string(), ruled(16, 24)));
+    let mut checked = 0usize;
+    for (name, (h, keys, values)) in &inputs {
+        for bits in MIN_BITS..=MAX_BITS {
+            let table = Table::mint(keys, values, bits).unwrap();
+            let q = Scaled::quantize(h, bits).unwrap();
+            for k in 1..=table.atoms() {
+                let r = table.read(&q, k).unwrap();
+                let s = r.to_scaled().unwrap();
+                let label = format!("{name} bits={bits} k={k}");
+                assert_quantized_exactly(&r, &s, bits, &label);
+                assert_eq!(s, Scaled::quantize(&r.to_f64(), bits).unwrap(), "{label}");
+                checked += 1;
+            }
+        }
+    }
+    println!("reads checked: {checked}");
+    assert!(checked > 1000, "{checked}");
+}
+
+/// `read()`'s own sum, pinned on inputs no width holds exactly (R15 F2a).
+/// The pinned cases are short binary fractions, so their mantissa products
+/// are exact even in f32 and their digests cannot see a float in `read()`'s
+/// sum. Here the 16-bit products are near 2^30, beyond f32's 24 bits, and
+/// `d = 64`, so a float accumulation changes the scores, the weights and the
+/// digest. The 8-bit pins hold the narrow width. A machine that gives
+/// another digest computes another function (M-1 owes these on the M1 too).
+const PINNED_ROUNDED: [(&str, u8, &str); 6] = [
+    (
+        "rule-d64-A128-K8",
+        16,
+        "cb1e9e243d18c129d4a8ae849e78fee0c204cbef0052642ba53be4b6272d5bcc",
+    ),
+    (
+        "rule-d64-A128-K8",
+        8,
+        "c50c5aade09aba850eed9130be757f4d6cde6e862a33357440a40a1787acd094",
+    ),
+    (
+        "case-05/3,/7",
+        16,
+        "dc4f13823af18a32720944f31f5d8d9d8611f1051c3bbf030fe648d31e75ff59",
+    ),
+    (
+        "case-05/3,/7",
+        8,
+        "1e4084e8789480143e81129b0027aaed12acfda523a87f7944b40a24611bec9b",
+    ),
+    (
+        "case-02/3,/7",
+        16,
+        "d572a0590500dff6e76b279564160cbb460e506d81b60ddbf9c3d53b97e6f878",
+    ),
+    (
+        "case-02/3,/7",
+        12,
+        "8c2ce062cf30a998b67ecf996d1b6be8dca5ebb0fa1cb70e22f2b4501e16c02f",
+    ),
+];
+
+#[test]
+fn reads_of_inputs_no_width_holds_exactly_give_their_pinned_integers() {
+    let cases = cases();
+    let named = |prefix: &str| -> (Inputs, usize) {
+        let c = cases
+            .iter()
+            .find(|c| c.name.starts_with(prefix))
+            .expect("a pinned case");
+        (non_representable(c), c.top_k)
+    };
+    let mut got = Vec::new();
+    for (name, bits, _) in PINNED_ROUNDED {
+        let ((h, keys, values), k) = match name {
+            "rule-d64-A128-K8" => (ruled(64, 128), 8),
+            other => named(other.trim_end_matches("/3,/7")),
+        };
+        let table = Table::mint(&keys, &values, bits).unwrap();
+        let r = table.read(&Scaled::quantize(&h, bits).unwrap(), k).unwrap();
+        got.push((name.to_string(), bits, digest(&r)));
+    }
+    let want: Vec<(String, u8, String)> = PINNED_ROUNDED
+        .iter()
+        .map(|(n, b, d)| (n.to_string(), *b, d.to_string()))
+        .collect();
+    assert_eq!(got, want);
 }

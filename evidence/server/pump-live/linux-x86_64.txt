@@ -1,0 +1,55 @@
+Packet PUMP-1, ledger R-041 (ONE_MIND.md). Live requests against the CPU
+reference backend, old per-request blocking pump vs async followers.
+
+Machine: T-CPU (cloud, Linux x86_64, 4 cores), release build.
+Command: scripts/bench/pump_live.sh 3 <live>...  (one process per arm)
+Test: crates/om-server/tests/reference.rs::pump_live_load_measure (ignored)
+Load: <live> requests submitted at once through EngineHandle::try_submit,
+8 prompt shapes, 8 new tokens each, max_running 4, the rest waiting; every
+client reads its events as they come; every request's tokens checked against
+the oracle. Runtime: 4 workers, default blocking pool (512).
+threads_peak: OS threads of the process, sampled every 1 ms.
+vm_hwm_kb: peak resident set of the process.
+
+OLD = main 42539f0 (spawn_blocking pump per live request, MAX_LIVE = 256).
+Arms above 252 cannot start on OLD (refused at start by the 256 cap).
+
+== OLD 42539f0
+repeat=1 live=64   wall_ms=75.9   threads_before=7 threads_peak=46  vm_hwm_kb=17952
+repeat=2 live=64   wall_ms=68.5   threads_before=7 threads_peak=45  vm_hwm_kb=18012
+repeat=3 live=64   wall_ms=70.0   threads_before=7 threads_peak=45  vm_hwm_kb=18140
+repeat=1 live=252  wall_ms=276.5  threads_before=7 threads_peak=142 vm_hwm_kb=32004
+repeat=2 live=252  wall_ms=278.6  threads_before=7 threads_peak=139 vm_hwm_kb=31796
+repeat=3 live=252  wall_ms=269.4  threads_before=7 threads_peak=142 vm_hwm_kb=31288
+
+== NEW d762863 (42539f0 + PUMP-1)
+repeat=1 live=64   wall_ms=66.1   threads_before=7 threads_peak=10 vm_hwm_kb=17556
+repeat=2 live=64   wall_ms=79.4   threads_before=7 threads_peak=10 vm_hwm_kb=17696
+repeat=3 live=64   wall_ms=68.0   threads_before=7 threads_peak=10 vm_hwm_kb=17360
+repeat=1 live=252  wall_ms=277.5  threads_before=7 threads_peak=10 vm_hwm_kb=30308
+repeat=2 live=252  wall_ms=282.0  threads_before=7 threads_peak=10 vm_hwm_kb=30696
+repeat=3 live=252  wall_ms=283.4  threads_before=7 threads_peak=10 vm_hwm_kb=30376
+repeat=1 live=1024 wall_ms=1064.4 threads_before=7 threads_peak=11 vm_hwm_kb=78448
+repeat=2 live=1024 wall_ms=1116.9 threads_before=7 threads_peak=11 vm_hwm_kb=78412
+repeat=3 live=1024 wall_ms=1243.4 threads_before=7 threads_peak=10 vm_hwm_kb=78684
+repeat=1 live=4096 wall_ms=4807.3 threads_before=7 threads_peak=10 vm_hwm_kb=275512
+repeat=2 live=4096 wall_ms=4777.7 threads_before=7 threads_peak=10 vm_hwm_kb=275464
+repeat=3 live=4096 wall_ms=4940.3 threads_before=7 threads_peak=10 vm_hwm_kb=275728
+
+Reading:
+- Threads: OLD grows with live requests (45 at 64, ~140 at 252: one per
+  request live at once; the bridge submits one at a time, so not all 252 are
+  live together). NEW stays at 10 to 11 from 64 to 4,096.
+- Wall time: equal within noise at 64 and 252. The CPU reference engine is
+  the bottleneck here, not delivery; this change is not a throughput claim.
+- Memory: NEW is 0.4 to 1.5 MB lower at equal load. Growth with live
+  requests (about 63 KB per request from 252 to 4,096) is not attributed;
+  delivery (one task, one event channel per request) is not shown to be its
+  cause. Not measured on the M1 or with the MLX executor.
+
+Control (hang): crates/om-server/tests/reference.rs
+far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end,
+blocking pool 2 threads, every client parked after its first token. NEW: 1,024
+requests pass in ~10 s (debug). OLD with 252 requests (the most it accepts):
+timed out after 30 s, "every live request delivers its first token with 2
+blocking threads: Elapsed(())".

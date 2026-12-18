@@ -284,6 +284,9 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     }
     engine["prefix"] = r.prefix.into();
     engine["pipeline_depth"] = r.pipeline_depth.into();
+    engine["pipeline_depth_asked"] = r.pipeline_depth_asked.into();
+    // Null, not an absent key, when some step may be planned ahead.
+    engine["no_step_ahead"] = r.no_step_ahead.into();
     engine["ingress"] = r.ingress.into();
     engine["cancel_refusals"] = r.faults.cancel_refusals().into();
     engine["pump_faults"] = r.faults.pump_faults().into();
@@ -783,13 +786,23 @@ mod tests {
             token_budget: 5,
             max_positions: None,
             prefix: "dag",
-            pipeline_depth: 2,
+            pipeline_depth: 1,
+            pipeline_depth_asked: 2,
+            no_step_ahead: Some("typed_index"),
             ingress: 4,
             faults,
         };
         let j = backend_json(&info);
         assert_eq!(j["prefix"], "dag");
-        assert_eq!(j["pipeline_depth"], 2);
+        assert_eq!(j["pipeline_depth"], 1);
+        assert_eq!(j["pipeline_depth_asked"], 2);
+        assert_eq!(j["no_step_ahead"], "typed_index");
+        let open = BackendInfo {
+            pipeline_depth: 2,
+            no_step_ahead: None,
+            ..info
+        };
+        assert!(backend_json(&open)["no_step_ahead"].is_null());
         assert_eq!(j["cancel_refusals"], 1);
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);
