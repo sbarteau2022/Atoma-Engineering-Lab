@@ -26,6 +26,10 @@ pub struct EngineSpec {
     /// this is what the caller expects and a difference is refused.
     pub kv_dtype: Dtype,
     pub executor: Executor,
+    /// The draft lane (packet B1-LANE). `None`, the default of every
+    /// caller, plans no drafts; `Some` is the operator's `--draft lookup`,
+    /// refused on any executor but the reference one.
+    pub draft: Option<crate::lane::DraftLane>,
 }
 
 /// Which executor runs the steps.
@@ -82,9 +86,12 @@ pub struct DriveConfig {
     pub ms_per_tick: u32,
 }
 
-/// A regulator policy for a driver of `max_running` sequences: policy
-/// version 1, base draft length 1 and 1 lane (no draft is ever planned),
-/// proportional throttle, rho one half, and the weights `weights`.
+/// A regulator policy of `max_running` entries: policy version 1, base draft
+/// length 1 and 1 lane, proportional throttle, rho one half, and the weights
+/// `weights`. The draft lane does not read the caps these bases give: its
+/// length is the operator's (`DraftLane`) within the core's cap, and the
+/// regulator admits or refuses a proposal by its binding only. A driver with
+/// the draft lane needs two entries per running sequence.
 ///
 /// Rho and the weights are labelled uncalibrated by the regulator's own type
 /// and are: nothing here measured them.

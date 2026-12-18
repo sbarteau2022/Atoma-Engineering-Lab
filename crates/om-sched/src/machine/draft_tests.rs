@@ -1,0 +1,327 @@
+//! Packet B1-LANE: drafts through the core. A policy with a draft rule is
+//! asked for drafts only for a step of one greedy decode sequence; the plan
+//! carries them and the pages their rows fall on; a result's accepted drafts
+//! become generated tokens; every wrong answer, of the policy or of the
+//! result, is refused by name.
+//!
+//! The "engine" here is the scripted one of `support.rs` extended to verify:
+//! row j of a step is the scripted token at position `context_len + j`, and a
+//! draft is accepted while it equals the row before it. That is the exact
+//! greedy verify of U-1 stated over the scripted tokens, so a drafted run
+//! must produce the tokens of the run without drafts.
+//!
+//! Provenance: written in this repository (2026-12-18, packet B1-LANE). No
+//! source file is carried.
+
+use super::support::*;
+use super::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// How the test policy drafts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drafter {
+    /// The scripted engine's own next tokens, `cap` of them: all accepted.
+    Oracle,
+    /// The scripted tokens with the second one changed: one accepted.
+    SecondWrong,
+    /// One more than the cap.
+    OverCap,
+    /// A token at the vocabulary size.
+    OutOfVocab,
+    /// The request's stop token.
+    StopToken,
+}
+
+struct DraftPolicy {
+    how: Drafter,
+    asked: Rc<Cell<u32>>,
+}
+
+const STOP: u32 = 511;
+
+fn next_tokens(seq_id: u64, from: u64, n: u32) -> Vec<u32> {
+    (0..u64::from(n))
+        .map(|j| scripted_token(seq_id, from + j))
+        .collect()
+}
+
+impl crate::policy::Policy for DraftPolicy {
+    fn id(&self) -> crate::policy::PolicyId {
+        crate::policy::FcfsLazyLru.id()
+    }
+    fn rules(&self) -> &'static str {
+        crate::policy::FcfsLazyLru.rules()
+    }
+    fn admission(&self, v: &AdmissionView) -> Admission {
+        crate::policy::FcfsLazyLru.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        crate::policy::FcfsLazyLru.evict(v)
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        crate::policy::FcfsLazyLru.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        crate::policy::FcfsLazyLru.preempt(v)
+    }
+    fn draft_rules(&self) -> Option<String> {
+        Some("test drafter".to_string())
+    }
+    fn draft(&self, v: &DraftView<'_>) -> Vec<u32> {
+        self.asked.set(self.asked.get() + 1);
+        // The query token sits at position len - 1; its row predicts the
+        // token at position len, the scripted token of the step ending at
+        // len - 1, and so on.
+        let at = v.tokens.len() as u64 - 1;
+        match self.how {
+            Drafter::Oracle => next_tokens(v.seq_id, at, v.cap),
+            Drafter::SecondWrong => {
+                let mut d = next_tokens(v.seq_id, at, v.cap);
+                if d.len() >= 2 {
+                    d[1] = if d[1] == 1 { 2 } else { 1 };
+                }
+                d
+            }
+            Drafter::OverCap => vec![1; v.cap as usize + 1],
+            Drafter::OutOfVocab => vec![512],
+            Drafter::StopToken => vec![STOP],
+        }
+    }
+}
+
+fn drafting(c: SchedulerConfig, how: Drafter) -> Session {
+    counted(c, how).0
+}
+
+/// The scripted verify: for each sequence, rows `0..=D`; row j is the
+/// scripted token at `context_len + query_len - 1 + j`; drafts are accepted
+/// while each equals the row before it.
+fn verify_answers(plan: &StepPlan) -> Vec<(u64, i32, Vec<u32>)> {
+    plan.seqs()
+        .iter()
+        .map(|s| {
+            let drafts = &plan.draft_tokens()
+                [s.draft_offset as usize..(s.draft_offset + s.draft_count) as usize];
+            let first = u64::from(s.context_len + s.query_len - 1);
+            let mut out = vec![scripted_token(s.seq_id, first)];
+            for (j, &d) in drafts.iter().enumerate() {
+                if d != out[j] {
+                    break;
+                }
+                out.push(scripted_token(s.seq_id, first + j as u64 + 1));
+            }
+            (s.seq_id, RT_OK, out)
+        })
+        .collect()
+}
+
+fn tokens_by_id(done: &[Completion]) -> BTreeMap<u64, (Vec<u32>, FinishReason)> {
+    done.iter()
+        .map(|c| (c.id, (c.tokens.clone(), c.reason)))
+        .collect()
+}
+
+fn one_seq(recurrent: bool, prefix: bool) -> SchedulerConfig {
+    SchedulerConfig {
+        max_seqs_per_step: 1,
+        max_running: 1,
+        ..cfg(recurrent, prefix)
+    }
+}
+
+#[test]
+fn a_drafted_run_produces_the_tokens_of_the_run_without_drafts() {
+    for (recurrent, prefix) in [(false, false), (false, true), (true, true)] {
+        for how in [Drafter::Oracle, Drafter::SecondWrong] {
+            let c = one_seq(recurrent, prefix);
+            let work = |s: &mut Session| {
+                s.submit(req(1, vec![3, 1, 4, 1, 5], 23)).unwrap();
+                s.submit(req(2, vec![9, 2, 6], 17)).unwrap();
+                let mut r = req(3, vec![5, 3, 5, 8, 9, 7, 9], 30);
+                r.stop_tokens = vec![STOP];
+                s.submit(r).unwrap();
+            };
+            let mut plain = session(c.clone());
+            work(&mut plain);
+            let (want, plain_steps) = run(&mut plain, scripted_answers);
+            let mut drafted = drafting(c, how);
+            work(&mut drafted);
+            let (got, drafted_steps) = run(&mut drafted, verify_answers);
+            assert_eq!(
+                tokens_by_id(&got),
+                tokens_by_id(&want),
+                "recurrent={recurrent}, prefix={prefix}, {how:?}"
+            );
+            assert!(
+                drafted_steps.len() < plain_steps.len(),
+                "{how:?}: drafts that are accepted take fewer steps ({} vs {})",
+                drafted_steps.len(),
+                plain_steps.len()
+            );
+            assert_eq!(drafted.held_page_count(), 0);
+        }
+    }
+}
+
+fn counted(c: SchedulerConfig, how: Drafter) -> (Session, Rc<Cell<u32>>) {
+    let asked = Rc::new(Cell::new(0));
+    let s = session_with(
+        c,
+        Box::new(DraftPolicy {
+            how,
+            asked: asked.clone(),
+        }),
+    );
+    (s, asked)
+}
+
+#[test]
+fn drafts_are_asked_only_for_one_greedy_decode_sequence() {
+    // Two sequences in every step: never asked.
+    let (mut s, asked) = counted(cfg(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 4)).unwrap();
+    s.submit(req(2, vec![4, 5, 6], 4)).unwrap();
+    let (done, _) = run(&mut s, verify_answers);
+    assert_eq!(done.len(), 2);
+    assert_eq!(asked.get(), 0, "a step of two sequences is never drafted");
+    // Seeded sampling: never asked.
+    let (mut s, asked) = counted(one_seq(false, false), Drafter::Oracle);
+    let mut r = req(1, vec![1, 2, 3], 6);
+    r.sampling = RequestSampling::Seeded {
+        seed: 7,
+        temperature: 1.0,
+        top_p: 1.0,
+        top_k: 0,
+    };
+    s.submit(r).unwrap();
+    run(&mut s, scripted_answers);
+    assert_eq!(asked.get(), 0, "a seeded sequence is never drafted");
+    // One greedy decode sequence: asked, never for the prefill, and never
+    // when the request has one token left to generate.
+    let (mut s, asked) = counted(one_seq(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 2)).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    assert!(p.draft_tokens().is_empty(), "the prefill carries no drafts");
+    s.complete_step(result_of(&p, &verify_answers(&p))).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    assert!(p.draft_tokens().is_empty(), "the last token is not drafted");
+    assert_eq!(asked.get(), 0);
+}
+
+#[test]
+fn the_cap_is_the_abi_maximum_and_what_the_request_may_still_generate() {
+    let (mut s, _) = counted(one_seq(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 40)).unwrap();
+    step(&mut s);
+    let p = s.next_step().unwrap().unwrap();
+    assert_eq!(p.draft_tokens().len(), MAX_DRAFTS);
+    let sp = &p.seqs()[0];
+    // The plan names the pages of every row, drafts included.
+    let rows = sp.context_len + sp.query_len + sp.draft_count;
+    assert_eq!(sp.block_count, rows.div_ceil(4));
+    s.complete_step(result_of(&p, &verify_answers(&p))).unwrap();
+
+    let (mut s, _) = counted(one_seq(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 5)).unwrap();
+    step(&mut s);
+    let p = s.next_step().unwrap().unwrap();
+    // One generated, the step's own token is the second: three more at most.
+    assert_eq!(p.draft_tokens().len(), 3);
+}
+
+fn draft_fault(how: Drafter) -> Refusal {
+    let (mut s, _) = counted(one_seq(false, false), how);
+    let mut r = req(1, vec![1, 2, 3], 10);
+    r.stop_tokens = vec![STOP];
+    s.submit(r).unwrap();
+    step(&mut s);
+    let e = s.next_step().unwrap_err();
+    assert_eq!(
+        s.fault(),
+        Some(e),
+        "{how:?}: a wrong draft answer latches the core"
+    );
+    assert_eq!(s.next_step().unwrap_err().kind, RefusalKind::Faulted);
+    e
+}
+
+#[test]
+fn a_wrong_draft_answer_is_refused_by_name() {
+    let e = draft_fault(Drafter::OverCap);
+    assert_eq!(
+        (e.kind, e.request, e.detail),
+        (RefusalKind::DraftAnswer, 1, [9, 8, 0])
+    );
+    let e = draft_fault(Drafter::OutOfVocab);
+    assert_eq!((e.kind, e.detail), (RefusalKind::DraftAnswer, [1, 8, 512]));
+    let e = draft_fault(Drafter::StopToken);
+    assert_eq!(
+        (e.kind, e.detail),
+        (RefusalKind::DraftAnswer, [1, 8, u64::from(STOP)])
+    );
+    let text = e.to_string();
+    assert!(
+        text.starts_with("sched.policy: a policy's drafts"),
+        "{text}"
+    );
+    assert!(text.contains("token=511"), "{text}");
+}
+
+#[test]
+fn a_result_whose_accepted_drafts_are_not_the_planned_ones_is_refused() {
+    let (mut s, _) = counted(one_seq(false, false), Drafter::Oracle);
+    s.submit(req(1, vec![1, 2, 3], 10)).unwrap();
+    step(&mut s);
+    let p = s.next_step().unwrap().unwrap();
+    let d = p.draft_tokens().len();
+    assert_eq!(d, 8);
+    let good = verify_answers(&p);
+    assert_eq!(
+        good[0].2.len(),
+        d + 1,
+        "the oracle's drafts are all accepted"
+    );
+    let before = fingerprint(s.core());
+    // A changed accepted draft.
+    let mut bad = good.clone();
+    bad[0].2[2] ^= 1;
+    let e = s.complete_step(result_of(&p, &bad)).unwrap_err();
+    assert_eq!((e.kind, e.detail), (RefusalKind::ResultDrafts, [8, 8, 2]));
+    // More accepted than planned.
+    let mut bad = good.clone();
+    bad[0].2.push(7);
+    let e = s.complete_step(result_of(&p, &bad)).unwrap_err();
+    assert_eq!((e.kind, e.detail), (RefusalKind::ResultDrafts, [9, 8, 0]));
+    // A count that does not match the tokens.
+    let mut r = result_of(&p, &good);
+    r.seqs[0].accepted_drafts = 3;
+    let e = s.complete_step(r).unwrap_err();
+    assert_eq!((e.kind, e.detail), (RefusalKind::ResultTokens, [9, 3, 0]));
+    assert_eq!(
+        fingerprint(s.core()),
+        before,
+        "a refused result changes nothing"
+    );
+    // A partial acceptance applies: the core holds the accepted drafts and
+    // the next plan starts after them.
+    let mut part = good.clone();
+    part[0].2.truncate(4);
+    s.complete_step(result_of(&p, &part)).unwrap();
+    let next = s.next_step().unwrap().unwrap();
+    let sp = &next.seqs()[0];
+    assert_eq!(sp.context_len, p.seqs()[0].context_len + 4);
+    assert_eq!(next.tokens(), &[part[0].2[3]]);
+}
+
+#[test]
+fn a_drafting_policy_has_its_own_digest_and_the_default_keeps_its_own() {
+    let drafting = DraftPolicy {
+        how: Drafter::Oracle,
+        asked: Rc::new(Cell::new(0)),
+    };
+    assert_ne!(
+        policy_digest(&drafting),
+        policy_digest(&crate::policy::FcfsLazyLru)
+    );
+}

@@ -182,6 +182,29 @@ pub struct PreemptView<'a> {
     pub candidates: &'a [RunView],
 }
 
+/// What the draft rule reads for the one decode sequence of a step (packet
+/// B1-LANE). The core asks only when the step holds exactly one sequence, a
+/// decode of one query token after a context, with greedy sampling: the only
+/// shape whose verify is exact on every engine this core drives (U-1).
+#[derive(Clone, Copy, Debug)]
+pub struct DraftView<'a> {
+    pub seq_id: u64,
+    /// Every token the sequence holds: the prompt, then what was generated.
+    /// The last one is the query token of this step.
+    pub tokens: &'a [u32],
+    /// The request's cache salt (what else changes the K/V of a prefix).
+    pub salt: &'a [u8],
+    /// The request's stop tokens. A draft holding one is refused
+    /// (`DraftAnswer`), so a draft rule cuts its draft before the first.
+    pub stop_tokens: &'a [u32],
+    pub page_tokens: u32,
+    /// Steps the sequence has completed.
+    pub steps: u32,
+    /// At most this many drafts: the ABI maximum, what the request may still
+    /// generate after the step's own token, and what the free pages hold.
+    pub cap: u32,
+}
+
 /// The decision points. See the module documentation.
 pub trait Policy {
     /// Name and version.
@@ -204,10 +227,26 @@ pub trait Policy {
     /// Choose the sequence to preempt: an index into the candidates, or `None`
     /// to preempt nobody.
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize>;
+
+    /// The draft rule, in words, or `None` for a policy that never drafts.
+    /// When `Some`, it is hashed into the policy digest (packet B1-LANE), so
+    /// a log made with drafts names a policy that drafts.
+    fn draft_rules(&self) -> Option<String> {
+        None
+    }
+
+    /// Draft tokens to verify after the step's query token: at most
+    /// `view.cap`, each below the vocabulary and none a stop token of the
+    /// request. Asked only when [`Policy::draft_rules`] is `Some`. A policy
+    /// that does not draft never answers anything but no drafts.
+    fn draft(&self, _view: &DraftView<'_>) -> Vec<u32> {
+        Vec::new()
+    }
 }
 
 /// The digest of a policy: SHA-256 of `"om-sched-policy-v1"`, 0x00, the name,
-/// 0x00, the version as `u32` little endian, 0x00, the rules text.
+/// 0x00, the version as `u32` little endian, 0x00, the rules text; for a
+/// policy with a draft rule, then 0x00, `"drafts"`, 0x00, the draft rule text.
 pub fn policy_digest(policy: &dyn Policy) -> Digest32 {
     let id = policy.id();
     let mut h = Sha256::new();
@@ -218,6 +257,14 @@ pub fn policy_digest(policy: &dyn Policy) -> Digest32 {
     h.update(id.version.to_le_bytes());
     h.update([0u8]);
     h.update(policy.rules().as_bytes());
+    if let Some(drafts) = policy.draft_rules() {
+        // Only a drafting policy adds these bytes: every other policy's
+        // digest is the one it had before drafts existed.
+        h.update([0u8]);
+        h.update(b"drafts");
+        h.update([0u8]);
+        h.update(drafts.as_bytes());
+    }
     Digest32(h.finalize().into())
 }
 

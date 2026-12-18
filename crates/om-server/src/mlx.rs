@@ -519,6 +519,8 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             })),
             model: checkpoint.description,
             kv_dtype: facts.kv_dtype.value,
+            // The draft lane verifies on the reference executor only.
+            draft: None,
         },
         proof,
         weights_bytes,

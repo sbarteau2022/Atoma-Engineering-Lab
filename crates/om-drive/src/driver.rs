@@ -170,7 +170,7 @@ impl Driver {
         identity: Identity,
     ) -> Result<Driver, OmError> {
         let engine = build_engine(&cfg, spec, &identity)?;
-        Driver::open_on(cfg, engine, identity, spec.executor.backend())
+        Driver::open_on(cfg, engine, identity, spec.executor.backend(), spec.draft)
     }
 
     /// As [`Driver::open`] with an engine the caller built (it must have
@@ -194,7 +194,7 @@ impl Driver {
         }
         // The narrowest sets (every scheduler point at its default). Off and
         // Shadow never read them: neither acts on an option.
-        Driver::open_on(cfg, engine, identity, Backend::Mlx)
+        Driver::open_on(cfg, engine, identity, Backend::Mlx, None)
     }
 
     /// Opens on an engine built for `backend`, the executor whose lossless
@@ -204,9 +204,10 @@ impl Driver {
         engine: Engine,
         identity: Identity,
         backend: Backend,
+        lane: Option<crate::lane::DraftLane>,
     ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend)?;
+        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, lane)?;
         Ok(Driver {
             pipe,
             cfg,
@@ -529,6 +530,13 @@ impl Driver {
     /// page. Costs the reads the cache saves; for tests and audits.
     pub fn set_page_digest_check(&mut self, on: bool) {
         self.pipe.set_page_digest_check(on);
+    }
+
+    /// The draft lane's survival and cost tables as this run built them,
+    /// `None` when the lane is off (packet B1-LANE). Rebuilt from the logs by
+    /// [`crate::LaneTables::rebuild`].
+    pub fn lane_tables(&self) -> Option<crate::lane::LaneTables> {
+        self.pipe.lane_tables()
     }
 
     /// What became of the steps the engine enqueued ahead (packet S-7b).

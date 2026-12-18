@@ -15,6 +15,7 @@ pub mod harness_loop;
 pub mod kernel;
 pub mod memory;
 pub mod model;
+pub mod proposal;
 pub mod regulator;
 pub mod substrate;
 pub mod text;
