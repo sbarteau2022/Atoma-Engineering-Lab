@@ -77,7 +77,7 @@ pub use crate::pipeline::ForwardEnv;
 use crate::pipeline::ForwardEnv;
 #[cfg(feature = "test-seam")]
 use crate::pipeline::Ran;
-use crate::pipeline::{build_engine, Executed, Logs, Pipeline};
+use crate::pipeline::{build_engine, Executed, Logs, Pipeline, ServedDepth};
 use crate::policy::{refuse, RegSide};
 use crate::record::ForwardLog;
 use crate::record::StepKernels;
@@ -437,6 +437,11 @@ pub struct Verified {
     pub core_entries: usize,
     pub regulator_receipts: usize,
     pub forward_records: usize,
+    /// Packet F3-CAPTURE. The depth the replay ran at: `asked` is the depth
+    /// the log shows (2 when it holds a request for a step ahead), `depth`
+    /// the depth served, and `no_ahead` why the run's configuration (its
+    /// Open and its draft lane) can never plan a step ahead.
+    pub served: ServedDepth,
 }
 
 fn named(file: &str, e: OmError) -> OmError {
@@ -741,7 +746,9 @@ fn verify_run_inner(
     };
 
     // The replay: the same pipeline, fed the logged inputs, at the depth
-    // the live run had (a run that asked for steps ahead ran at depth 2).
+    // the live run had (a run that asked for steps ahead ran at depth 2;
+    // the pipeline serves 1 to a configuration that can never plan one,
+    // packet F3-CAPTURE).
     let verify_depth = if inputs
         .receipts()
         .iter()
@@ -1049,6 +1056,7 @@ fn verify_run_inner(
         core_entries: recorded.entries().len(),
         regulator_receipts: reg_log.receipts().len(),
         forward_records: forward.len(),
+        served: pipe.served(),
     })
 }
 

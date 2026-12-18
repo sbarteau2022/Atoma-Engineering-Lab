@@ -77,5 +77,5 @@ pub use driver::{
 };
 pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
 pub use lane::{DraftLane, DraftLength, LaneTables};
-pub use pipeline::{StepFailure, MAX_FAILURES_KEPT};
+pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
 pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};
