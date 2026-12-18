@@ -18,16 +18,9 @@ use std::path::PathBuf;
 use std::path::Path;
 
 /// The MLX executor's files (`mlx` feature only).
-const MLX: &[&str] = &[
-    "rt_mlx_executor.cpp",
-    "rt_mlx_model_executor.cpp",
-    "rt_paged_sdpa.cpp",
-];
+const MLX: &[&str] = &["rt_mlx_model_executor.cpp", "rt_paged_sdpa.cpp"];
 const MLX_HEADERS: &[&str] = &[
-    "rt_cpu_head.h",
     "rt_qmv_rows.h",
-    "rt_scale_table.h",
-    "rt_mlx_executor.h",
     "rt_mlx_model_executor.h",
     "rt_paged_sdpa.h",
     "rt_sampling.h",

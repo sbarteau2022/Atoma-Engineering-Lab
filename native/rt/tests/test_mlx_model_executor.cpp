@@ -138,8 +138,10 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.profile = 2; }), RT_INVALID_ARGUMENT, "profile", "got=2");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 1; }), RT_INVALID_ARGUMENT, "test_arm", "got=1");  // K-11 arm (a)
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 5; }), RT_INVALID_ARGUMENT, "test_arm", "got=5");
-    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD; }), RT_INVALID_ARGUMENT, "test_arm", "got=256");
-    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = RT_MLX_ARM_CPU_HEAD + 100; }), RT_INVALID_ARGUMENT, "test_arm", "got=356");
+    // The removed K-10 and K-11 (b) arms (DEL-2) are refused, not ignored.
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 2; }), RT_INVALID_ARGUMENT, "test_arm", "got=2");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 3; }), RT_INVALID_ARGUMENT, "test_arm", "got=3");
+    REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 257; }), RT_INVALID_ARGUMENT, "test_arm", "got=257");
     REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
             "NULL");
     static const char* const empty[] = {""};

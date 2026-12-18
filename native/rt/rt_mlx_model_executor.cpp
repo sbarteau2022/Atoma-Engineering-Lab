@@ -39,11 +39,9 @@
 // branch in run_seq(). It is proven by the parity run PR-MLX-1 and by nothing
 // else.
 #include "rt_mlx_model_executor.h"
-#include "rt_cpu_head.h"
 #include "rt_paged_sdpa.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
-#include "rt_scale_table.h"
 #include "rt_sha256.h"
 
 #include <mlx/mlx.h>
@@ -373,9 +371,7 @@ void validate_mlx_settings(const rt_mlx_settings& st) {
                                       .kv("known", "1=DECODE_FAST,2=GENERAL"));
     if (st.profile > 1)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.profile is not 0 or 1").kv("got", st.profile));
-    if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_SCALE_TABLE &&
-        st.test_arm != RT_MLX_ARM_SCALE_PORT && st.test_arm != RT_MLX_ARM_VERIFY &&
-        !(st.test_arm > RT_MLX_ARM_CPU_HEAD && st.test_arm < RT_MLX_ARM_CPU_HEAD + 100))
+    if (st.test_arm != RT_MLX_ARM_NONE && st.test_arm != RT_MLX_ARM_VERIFY)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.test_arm is not a known value").kv("got", st.test_arm));
     if (st.ignored_prefix_count && !st.ignored_prefixes)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: settings.ignored_prefixes is NULL")
@@ -438,8 +434,6 @@ public:
         attn_read_ = st.attn_read;
         moe_general_ = st.moe_path == RT_MLX_MOE_GENERAL;
         profile_ = st.profile != 0;
-        if (st.test_arm == RT_MLX_ARM_SCALE_TABLE || st.test_arm == RT_MLX_ARM_SCALE_PORT) scale_arm_ = st.test_arm;
-        cpu_head_percent_ = st.test_arm > RT_MLX_ARM_CPU_HEAD ? st.test_arm - RT_MLX_ARM_CPU_HEAD : 0;
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
         if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
         layers_.assign(m.layers, m.layers + m.layer_count);
@@ -482,7 +476,6 @@ public:
         check_tensors();
         refuse_unread_tensors();
         resolve_weights();
-        if (scale_arm_ != RT_MLX_ARM_NONE) condense();
         t_.clear();
         read_.clear();
         // A stream that is not tied to this thread: the engine constructs here and runs execute() on its one
@@ -553,7 +546,6 @@ private:
     struct QLinear {
         mx::array weight, scales, biases;
         int group, bits;
-        std::optional<mx::array> packed = std::nullopt;  // SCALE_TABLE: 22 bits a group, see rt_scale_table.h
     };
 
     struct LayerWeights {
@@ -834,47 +826,8 @@ private:
         });
     }
 
-    // Every quantized matrix of the forward, for the condense test. The plain scales and biases stay loaded: the
-    // embedding row and multi-token steps read them, so this arm saves bus bytes in decode and no memory.
-    void condense() {
-        std::vector<QLinear*> all{&w_->embed_tokens};
-        if (w_->lm_head) all.push_back(&*w_->lm_head);
-        for (LayerWeights& l : w_->layers)
-            for (std::optional<QLinear>* q :
-                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
-                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
-                if (*q) all.push_back(&**q);
-        for (const QLinear* q : all) {
-            if (!rt_scale_table_takes(q->scales, q->group, q->bits))
-                fail(RT_UNSUPPORTED, Diag("mlx executor: the condense arm has no kernel for a matrix of this shape")
-                                         .kv("rows", q->weight.shape(0)).kv("groups", q->scales.shape(1))
-                                         .kv("group", q->group).kv("bits", q->bits));
-            if (scale_arm_ == RT_MLX_ARM_SCALE_TABLE && !table_.add(q->scales, q->biases))
-                fail(RT_UNSUPPORTED, Diag("mlx executor: the condense arm's 11-bit index cannot name every value")
-                                         .kv("scales", uint64_t(table_.scale_count()))
-                                         .kv("biases", uint64_t(table_.bias_count())));
-        }
-        if (scale_arm_ != RT_MLX_ARM_SCALE_TABLE) return;
-        table_.finish();
-        std::vector<mx::array> made{*table_.scale_values, *table_.bias_values};
-        for (QLinear* q : all) {
-            q->packed.emplace(table_.pack(q->scales, q->biases));
-            made.push_back(*q->packed);
-        }
-        mx::eval(made);
-    }
-
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     mx::array linear(const mx::array& x, const QLinear& q) const {
-        // K-10's condense test: single-token steps only; a longer step is MLX's.
-        if (scale_arm_ != RT_MLX_ARM_NONE && x.size() == size_t(x.shape(-1))) {
-            auto y = rt_scale_table_qmv(x, q.weight, q.packed ? *table_.scale_values : q.scales,
-                                        q.packed ? *table_.bias_values : q.biases, q.packed, q.weight.shape(0), q.bits,
-                                        *s_);
-            mx::Shape shape = x.shape();
-            shape.back() = q.weight.shape(0);
-            return shape == y.shape() ? y : mx::reshape(y, shape, *s_);
-        }
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
     }
 
@@ -1248,26 +1201,6 @@ private:
         return true;
     }
 
-    // K-11 arm (b). `last` [1, 1, H] is enqueued; the GPU's rows follow it without a wait, the CPU's start when it
-    // is there. Equal maxima go to the lower row, as argmax does, and the CPU has the lower rows.
-    uint32_t split_head(const mx::array& last) const {
-        const QLinear& q = w_->lm_head ? *w_->lm_head : w_->embed_tokens;
-        const int rows = int(uint64_t(vocab_) * cpu_head_percent_ / 100);
-        auto cut = [&](const mx::array& a) { return mx::slice(a, {rows, 0}, {a.shape(0), a.shape(1)}, *s_); };
-        auto part = mx::reshape(mx::quantized_matmul(last, cut(q.weight), cut(q.scales), cut(q.biases), true, q.group,
-                                                     q.bits, "affine", *s_), {-1}, *s_);
-        auto at = mx::argmax(part, 0, false, *s_);
-        auto top = mx::astype(mx::max(part, 0, false, *s_), mx::float32, *s_);
-        mx::async_eval(at, top);
-        mx::array h = last;
-        h.wait();
-        const CpuHeadMax c = rt_cpu_head_max(q.weight.data<uint8_t>(), q.scales.data<mx::bfloat16_t>(),
-                                             q.biases.data<mx::bfloat16_t>(), q.bits, size_t(rows), size_t(hidden_),
-                                             h.data<mx::bfloat16_t>());
-        const float g = top.item<float>();
-        return c.value >= g ? c.row : at.item<uint32_t>() + uint32_t(rows);
-    }
-
     // The recurrence runs in float32, as the reference's does (its state starts as float32 zeros and
     // its gates are float32): with bfloat16 gates a decay near 1 has 8 bits and the error grows with
     // the prompt (PR-MLX-1 run 04, p1-1024). The snapshot row is float32 too, so the state crosses
@@ -1376,11 +1309,6 @@ private:
             else x = mx::add(x, moe(rms(x, lw.post_attn_norm), lw), *s_);
         }
         auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}, *s_);
-        if (cpu_head_percent_ > 0 && gpu_greedy && L == 1) {
-            so.outs.push_back(mx::contiguous(last, false, *s_));  // run_seq computes the head from it, on both units
-            so.push_state();
-            return so;
-        }
         mx::array logits = linear(last, w_->lm_head ? *w_->lm_head : w_->embed_tokens);
         mx::array flat_logits = mx::reshape(logits, {1, int(vocab_)}, *s_);
         so.outs.push_back(gpu_greedy
@@ -1645,7 +1573,7 @@ private:
             StepGraph g = build_verify(in, pages, snapshots);
             mx::eval(g.outs);
             mx::synchronize(*s_);
-            commit(plan, in, g, std::nullopt, pages, snapshots, so, bytes_out);
+            commit(plan, in, g, pages, snapshots, so, bytes_out);
             return;
         }
         mx::array x = embed(tokens);
@@ -1682,7 +1610,6 @@ private:
         const size_t graph_nodes = profile_ ? rt_count_graph_nodes(outs) : 0;
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cnt1);
         const double count_cpu_ms = (cnt1.tv_sec - cnt0.tv_sec) * 1e3 + (cnt1.tv_nsec - cnt0.tv_nsec) / 1e6;
-        std::optional<uint32_t> split_token;
         if (overlap_ && arm_step) {
             if (!hit) mx::async_eval(outs);
             StepGraph next = build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
@@ -1691,10 +1618,6 @@ private:
             ahead_.emplace(Ahead{s.seq_id, ctx + 1, std::nullopt, {blocks, blocks + (ctx + 1 + P - 1) / P}, s.snapshot_out,
                                  std::move(next)});
             ++counts_.enqueued;
-            for (mx::array o : outs) o.wait();
-        } else if (cpu_head_percent_ > 0 && arm_step) {
-            mx::async_eval(outs);
-            split_token = split_head(head_out);
             for (mx::array o : outs) o.wait();
         } else {
             mx::eval(outs);
@@ -1705,7 +1628,7 @@ private:
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu1);
         const double host_cpu_ms = (cpu1.tv_sec - cpu0.tv_sec) * 1e3 + (cpu1.tv_nsec - cpu0.tv_nsec) / 1e6 - count_cpu_ms;
 
-        commit(plan, in, g, split_token, pages, snapshots, so, bytes_out);
+        commit(plan, in, g, pages, snapshots, so, bytes_out);
         const auto t_written = clk::now();
         if (profile_) {
             const auto t_end = clk::now();
@@ -1722,8 +1645,8 @@ private:
 
     // Takes the token from an evaluated step and writes its K/V rows and recurrent state to the sequence's own page
     // and snapshot.
-    void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, std::optional<uint32_t> split_token,
-                PagePool& pages, SnapshotStore& snapshots, SeqOutput& so, uint64_t& bytes_out) const {
+    void commit(const OwnedPlan& plan, const StepIn& in, const StepGraph& g, PagePool& pages, SnapshotStore& snapshots,
+                SeqOutput& so, uint64_t& bytes_out) const {
         const rt_seq_plan& s = *in.plan;
         const uint32_t ctx = in.ctx, Q_len = s.query_len, D_draft = s.draft_count, P = layout_.page_tokens;
         const rt_page_ref* blocks = in.blocks;
@@ -1734,7 +1657,7 @@ private:
         uint32_t accepted = 0;
         if (D_draft == 0) {
             if (gpu_greedy) {
-                const uint32_t tok = split_token ? *split_token : head_out.item<uint32_t>();
+                const uint32_t tok = head_out.item<uint32_t>();
                 if (ahead_) ahead_->token = tok;
                 bytes_out += sizeof(uint32_t);
                 so.tokens.assign(1, tok);
@@ -2007,9 +1930,6 @@ private:
     bool rows_ = false;
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
     mutable std::atomic<uint64_t> row_passes_{0}, row_rows_{0};
-    uint32_t scale_arm_ = RT_MLX_ARM_NONE;  // packet K-10's condense test
-    ScaleTable table_;
-    uint32_t cpu_head_percent_ = 0;  // packet K-11 arm (b)
     std::vector<std::string> ignored_;
     mutable std::unordered_set<std::string> read_;  // tensors the forward's checks named; cleared after construction
     // GPU family string the paged kernel's selection reads (it mirrors MLX's own routing).
@@ -2105,7 +2025,7 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
         for (size_t k = 0; k < who.size(); ++k)
             guard({who[k]}, {}, [&] {
                 uint64_t bytes_out = 0;
-                commit(plan, in[k], graphs[k], std::nullopt, pages, snapshots, out.seqs[who[k]], bytes_out);
+                commit(plan, in[k], graphs[k], pages, snapshots, out.seqs[who[k]], bytes_out);
             });
     }
     for (size_t i : alone) guard({i}, {}, [&] { run_seq(plan, i, pages, snapshots, embeds, out.seqs[i]); });

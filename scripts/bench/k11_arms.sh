@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Provenance: written in this repository for packet K-11 arms (a) and (b) (ONE_MIND.md 8.4.7), 2026-12-16.
+# Arm (b), the CPU head share, and K-10's condense arms were removed (DEL-2); R-031 and R-032 reproduce at 3b735b7.
 # bus_share.sh's sitting (same meter, gate, inputs, window and reader) with the arms of K-11 beside main's
 # step and mlx-lm. Three rounds; every second round runs the arms in the reverse order.
 # Usage: scripts/bench/k11_arms.sh <out dir> <our arms, as decode_loop.rs names them ...>
