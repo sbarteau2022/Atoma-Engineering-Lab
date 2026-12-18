@@ -635,3 +635,42 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   subagent pushes to its own submit/har-* branch; the orchestrator audits,
   runs the gates and merges into submit/harness-r22. The independent R15
   is the nightly review's.
+
+
+12. FAIL FORWARD (owner, 2026-12-18 20:35Z), added to the run policy
+
+  The owner's rule: when the harness meets a problem it has not seen, or
+  misses a quality gate, it logs what failed, where and why, and it changes
+  its approach during the run. It does not try, stop, and try the same
+  thing again. Failure is acceptable when each attempt gets closer or
+  learns something new. Perfection is not the goal; continuous, intelligent
+  failing forward is.
+
+  How it is built (packet PORT-1, with om-frontier, which is PH-3's
+  frontier loop and is tests-only today):
+    attempt record   Each attempt at a gated step writes a record to the
+                     receipt chain: the approach's digest, the gate, the
+                     gate's measured result, what failed, where, and the
+                     stated cause.
+    no same retry    A new attempt whose approach digest equals an earlier
+                     attempt's at the same gate is refused with an error
+                     naming the earlier attempt. This catches only the
+                     byte-identical retry, so it is the floor, not the rule.
+    stated change    A new attempt must name the earlier attempt it answers
+                     and what it changes (a hypothesis record, as in the
+                     hypothesize phase). The checker, not the model,
+                     decides whether the gate result moved.
+    progress         Progress is the gate's own measurement (tests passing,
+                     checker findings, bound distance), never the model's
+                     report of itself. An attempt with no movement and no
+                     new record in the short-term memory counts as stalled.
+    bound            A stated number of stalled attempts ends the step with
+                     a failure record. Failing forward has to terminate.
+    persistence      Failure records go to the SQLite decision table and a
+                     summary goes to the short-term memory, so a later run
+                     recalls what was tried and does not start from zero.
+
+  Open point, stated rather than hidden: a gate whose result is only pass
+  or fail gives no distance. For such gates the only evidence of progress
+  is a new finding, and the stall bound does the work. Preregistered in
+  PORT-1 before it is built.
