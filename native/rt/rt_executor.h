@@ -45,6 +45,12 @@ struct RowCounts {
 class Executor {
 public:
     virtual ~Executor() = default;
+    // Write rule (stated 2026-12-18, review F1 of evidence/review/recorder-cache-R15.txt):
+    // execute() writes K/V only at positions [context_len, context_len + query_len + draft_count)
+    // of each sequence, so only the pages of its block table that hold those positions, and
+    // writes no other page. The Rust recorder reuses a page's digest on that rule
+    // (crates/om-drive/src/record.rs); om-drive/tests/recorder_cache.rs checks it on the
+    // reference executor. An executor that breaks it breaks every receipt.
     virtual void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
                          const EmbedPool& embeds, ExecOutput& out) = 0;
     virtual uint32_t determinism_modes() const = 0;  // RT_MODE_* bitmask
