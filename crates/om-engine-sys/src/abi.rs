@@ -91,10 +91,7 @@ pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;
 pub const RT_MLX_MOE_GENERAL: u32 = 2;
 pub const RT_MLX_ARM_NONE: u32 = 0;
-pub const RT_MLX_ARM_SCALE_TABLE: u32 = 2;
-pub const RT_MLX_ARM_SCALE_PORT: u32 = 3;
 pub const RT_MLX_ARM_VERIFY: u32 = 4;
-pub const RT_MLX_ARM_CPU_HEAD: u32 = 256;
 
 /// Weight conventions (`rt_weight_conventions`, packet MC-1).
 pub const RT_ACT_SILU: u32 = 1;

@@ -448,7 +448,7 @@ int32_t rt_snapshot_write_raw(rt_engine* engine, rt_snapshot_ref snap, const voi
  * Typed per-model facts a real-weight executor needs beyond rt_layer_desc.
  * Rust discovery fills them from config.json and the safetensors index; the
  * engine never parses JSON. Every pointer is read during
- * rt_engine_create_weighted only (strings and arrays are copied).
+ * rt_engine_create_mlx only (strings and arrays are copied).
  *
  * tensor_naming RT_TENSORS_SAFETENSORS_V1: standard HuggingFace/Safetensors
  * hybrid-MoE tensor layout under `prefix` (e.g. "language_model."):
@@ -494,12 +494,10 @@ typedef struct rt_weights_desc {
     uint32_t tie_embeddings;          /* 0/1 */
 } rt_weights_desc; /* 104 bytes */
 
-/* Always refused (RT_UNSUPPORTED, after the descriptors are checked): this
- * call states no executor settings and the engine assumes none. Real weights
- * are opened by rt_engine_create_mlx. The symbol stays because ABI v3 has it. */
-rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weights_desc* weights,
-                                     const rt_pool_desc* pool, rt_complete_fn on_complete, void* ctx,
-                                     rt_error* err);
+/* Real weights are opened by rt_engine_create_mlx_conv, which states the
+ * executor's settings and the weight conventions (rt_engine_create_mlx,
+ * which states no conventions, is refused since packet MC-1). The older rt_engine_create_weighted, which stated none
+ * and was always refused, was removed (DEL-4). */
 
 /* ---- MLX executor settings (additive to ABI v3; intake IR-A-MLX-01) -----
  * What the source of the MLX executor switched by environment variable. The
@@ -515,19 +513,14 @@ rt_engine* rt_engine_create_weighted(const rt_model_desc* model, const rt_weight
 #define RT_MLX_ARM_NONE 0u
 /* 1 was K-11 arm (a), the overlapped step. It is rt_engine_set_overlap now
  * (packet S-7b), and 1 is refused here. */
-/* K-10's condense test: single-token steps read each group's scale and bias
- * through a model-wide value table and a packed 11-bit index each. PORT is the
- * same kernel reading the plain scales and biases. */
-#define RT_MLX_ARM_SCALE_TABLE 2u
-#define RT_MLX_ARM_SCALE_PORT 3u
+/* 2 and 3 were K-10's condense test, and 256 + p K-11 arm (b), the CPU head
+ * share; both were rejected by their own measurements (R-032, R-031) and
+ * removed (DEL-2). Those values are refused here. */
 /* Packet U-1's gate, PR-VERIFY-M-1: the only setting under which draft tokens
  * run. A plan of one sequence, one query token with context and 1, 3, 7 or 15
  * drafts goes through the model in one pass; everything else is as with NONE.
  * Until that gate is passed no other setting accepts a draft. */
 #define RT_MLX_ARM_VERIFY 4u
-/* K-11 arm (b): RT_MLX_ARM_CPU_HEAD + p, 0 < p < 100: the CPU computes the
- * first p percent of the output head's rows while the GPU computes the rest. */
-#define RT_MLX_ARM_CPU_HEAD 256u
 
 typedef struct rt_mlx_settings {
     uint32_t abi_version;          /* RT_ABI_VERSION */
@@ -535,7 +528,7 @@ typedef struct rt_mlx_settings {
     uint32_t moe_path;             /* RT_MLX_MOE_*; read only when the model has MoE layers */
     uint32_t profile;              /* 0/1: one timing line per sequence step on stderr */
     uint32_t ignored_prefix_count;
-    uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside the arms of packets K-10, K-11 and U-1 */
+    uint32_t test_arm;             /* RT_MLX_ARM_*; 0 outside packet U-1's arm */
     /* Tensor-name prefixes of towers this executor does not run (a vision
      * tower, for example). A tensor outside weights.prefix and under none of
      * these is RT_INVALID_ARGUMENT naming it. */

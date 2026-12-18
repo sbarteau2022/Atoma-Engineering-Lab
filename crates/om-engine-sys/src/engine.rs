@@ -249,18 +249,12 @@ impl MoePath {
     }
 }
 
-/// The timed arms of packets K-10 and K-11. Everything else states `Off`. The
-/// third arm, the overlapped step, is [`Engine::set_overlap`] (packet S-7b).
+/// The test arms of the MLX executor. Everything else states `Off`. The
+/// overlapped step, once a K-11 arm, is [`Engine::set_overlap`] (packet S-7b);
+/// the K-10 condense arms and the K-11 CPU head share were removed (DEL-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestArm {
     Off,
-    /// Single-token steps read scales and biases through a value table.
-    ScaleTable,
-    /// `ScaleTable`'s kernel on the plain scales and biases.
-    ScalePort,
-    /// The CPU computes the first this many percent (1 to 99) of the output
-    /// head's rows, the GPU the rest. The engine refuses any other number.
-    CpuHead(u8),
     /// Packet U-1's gate (PR-VERIFY-M-1), not a timed arm: the only setting
     /// under which the engine runs the drafts of [`Engine::run_drafted`].
     Verify,
@@ -270,9 +264,6 @@ impl TestArm {
     pub const fn code(self) -> u32 {
         match self {
             TestArm::Off => abi::RT_MLX_ARM_NONE,
-            TestArm::ScaleTable => abi::RT_MLX_ARM_SCALE_TABLE,
-            TestArm::ScalePort => abi::RT_MLX_ARM_SCALE_PORT,
-            TestArm::CpuHead(percent) => abi::RT_MLX_ARM_CPU_HEAD + percent as u32,
             TestArm::Verify => abi::RT_MLX_ARM_VERIFY,
         }
     }

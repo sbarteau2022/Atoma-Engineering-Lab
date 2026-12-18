@@ -439,6 +439,12 @@ RT_TEST(weight_conventions_are_stated_and_checked) {
     c.ffn_activation = 0;
     refused(w, c, RT_INVALID_ARGUMENT, {"conventions.ffn_activation", "got=0"});
     c = ok;
+    c.gd_conv_activation = RT_ACT_SILU;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_activation", "no gated-delta layer"});
+    c = ok;
+    c.gd_gate_activation = RT_ACT_SILU;
+    refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_gate_activation", "no gated-delta layer"});
+    c = ok;
     c.gd_conv_layout = RT_CONV_LAYOUT_CHANNEL_KERNEL;
     refused(w, c, RT_INVALID_ARGUMENT, {"conventions.gd_conv_layout", "no gated-delta layer"});
     c = ok;
@@ -469,26 +475,6 @@ RT_TEST(weight_conventions_are_stated_and_checked) {
     rt_error err{};
     CHECK(rt_engine_create_mlx_conv(&m, &w, nullptr, &st, &p, nullptr, nullptr, &err) == nullptr);
     CHECK(std::string(err.message).find("conventions") != std::string::npos);
-}
-
-// The call that states no executor settings is refused in every build, after its descriptors are checked.
-RT_TEST(weights_without_stated_settings_are_refused) {
-    rt_model_desc m = make_model();
-    rt_pool_desc p = make_pool();
-    rt_weights_desc w{};
-    w.abi_version = RT_ABI_VERSION;
-    rt_error err{};
-    rt_engine* e = rt_engine_create_weighted(&m, &w, &p, nullptr, nullptr, &err);
-    CHECK(e == nullptr);
-    CHECK(err.status == RT_UNSUPPORTED);
-    CHECK(std::string(err.message).find("rt_engine_create_mlx") != std::string::npos);
-    rt_engine_destroy(e);
-
-    rt_model_desc bad = m;
-    bad.layer_count = 0;
-    rt_error bad_err{};
-    CHECK(rt_engine_create_weighted(&bad, &w, &p, nullptr, nullptr, &bad_err) == nullptr);
-    CHECK(bad_err.status == RT_INVALID_ARGUMENT);
 }
 
 RT_TEST(null_arguments) {

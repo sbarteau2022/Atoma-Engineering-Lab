@@ -6,9 +6,9 @@
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
 //! [`Recorder`] turns what the scheduler planned and what the engine
-//! returned into `om_core` receipts. It is the driver's equivalent of
-//! `om_core::reference::ReferenceCore::step`, for plans that a scheduler (not
-//! the adapter) built: the same reads of the context pages before the step
+//! returned into `om_core` receipts, for plans that a scheduler built (it
+//! replaced the adapter `om_core::reference::ReferenceCore`, removed by
+//! DEL-3): the same reads of the context pages before the step
 //! and of the written pages and the state after it, the same tags under the
 //! identity, the same fields reported or not reported for the same reasons.
 //! It is shared by the live driver and by [`crate::run::verify_run`], so a
@@ -1741,7 +1741,6 @@ mod tests {
         );
         for (read, arm) in [
             (AttnRead::PagedDecode, TestArm::Verify),
-            (AttnRead::PagedDecode, TestArm::ScaleTable),
             (AttnRead::GatherSdpa, TestArm::Off),
         ] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();
