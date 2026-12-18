@@ -1,0 +1,551 @@
+harness-r22: R22 on the agentic harness, with an embedded Qdrant Edge library
+and an embedded telemetry and decision log (R22 card, report before any build)
+
+Date: 2026-12-18. Branch: submit/harness-r22, from main a087ae3.
+Author: the harness thread ("Bring the PLE harness into the lab"). Under R15
+the author does not certify this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-18 19:52Z, in his words: "Run the r22 protocol on
+the harness.  We need the Qdrant edge embedded and the hyper dx or sql lite
+telemetry and observability / decision log  embedded as well.  Then we need to
+take about the r22 report and findings before we set the brigade on it".
+
+What is in this submission
+  this file                              the report
+  evidence/harness/r22-probe/            two stand-alone probe programs with
+                                         their lock files (section 10); not
+                                         members of the workspace
+
+What is not in it: no harness code, no new workspace crate, no workspace
+dependency, no line of ONE_MIND.md (its log row waits for PR 129's row-file
+scheme to merge, so this PR cannot conflict), no preregistration, no subagent
+dispatched. Sections 5 and 7 are proposals. They become packets and frozen
+text only after the owner has read this and said so. That is his instruction,
+not a shortcut.
+
+Labels used below. READ = read in a file at the commit named. MEASURED = run
+for this card, command and output in section 10. CITED = taken from a source
+outside this repository, read 2026-12-18, not re-measured. INFERRED = my
+reasoning from READ or CITED facts.
+
+
+1. THE IDEA (as read here)
+
+The harness should carry two embedded stores, in the same process, that need
+no server to run:
+
+  (a) a retrieval library on Qdrant Edge, the local copy of a hosted Qdrant
+      collection (owner's topology, ONE_MIND 3.5.1: canonical on a server,
+      cloned at start, then local with no runtime dependency);
+  (b) telemetry, observability and a decision log in SQLite, with HyperDX as
+      the hosted canonical place the same records are sent to.
+
+I read "hyper dx or sql lite" as both, each in its place: SQLite local,
+HyperDX hosted. He said that on 2026-12-15 ("HyperDX: hosted canonical, local
+SQLite"). If he meant a choice between them, section 8 question Q1 asks.
+
+
+2. WHERE THE HARNESS STANDS (READ at main a087ae3)
+
+2.1 What exists
+
+  crate              lines   what
+  om-harness         17,667  fail-closed engine, sealed chained receipts,
+                             process executor, content-addressed store, the
+                             agent loop with replay, context archive (PH-1),
+                             checker after finish and nine judges (PH-2),
+                             trace file with token records
+  om-harness-mcp      6,687  MCP stdio tool executor, JSON-RPC, strict JSON
+  om-harness-model    5,425  the command om-loop and the HTTP model edge
+  om-frontier         4,235  skills pinned by digest and the frontier loop
+                             (PH-3)
+
+  Third-party code in all four: sha2 only (serde_json in tests). The whole
+  workspace lock file holds 84 packages.
+
+2.2 Findings
+
+F-1  Nothing in the harness is finished in R22's meaning. Section 8.8 has
+     five harness rows; none has a throughput or timing figure. The only
+     real-model runs are the three chosen tasks of A-1
+     (evidence/m1/harness/), untimed, with their independent review still
+     owed.
+
+F-2  The one way in runs the least of what is built. om-loop builds a fixed
+     plan: the tool finish and one unconfined shell
+     (crates/om-harness-model/src/main.rs:235-292). It calls run_loop
+     (:398), not run_loop_verified, and sets archive: None (:292). So on the
+     served path there is no context archive, no checker after finish, no
+     judge, no MCP tool and no frontier loop. Ten rows of the 8.7 wiring
+     ledger say the same thing: om-harness-mcp::{stdio, rpc, engineering},
+     om-harness::engineering, and om-frontier::{frontier, gates, log, skills,
+     tree, views} are called from tests only. Four of five built pieces are
+     not wired.
+
+F-3  The decision record already exists, per run, as files. A run folder
+     holds loop.log (chained entries: open, each clock reading the loop acted
+     on, intent before a side effect, the turn receipt with every call's
+     disposition and refusal reason, archive, close), the trace file (one
+     step per tool call with its outcome class and the regulator's receipt
+     head), transcript/ (exact bytes sent and received), store/ and run.txt.
+     Replay rebuilds the chain from them. This is ahead of the fourteen
+     harnesses of IR-C-HARF-01, none of which replays model calls
+     deterministically (evidence/intake/harness-frontier/AUDIT.txt 3.2).
+
+F-4  What that record cannot do today.
+     (a) No question across runs. "Every run where a call was refused for
+         budget" means decoding every folder by hand. There is no index.
+     (b) No latency per call. The log records the clock at turn start,
+         before a call and after a retry wait (InputPoint,
+         crates/om-ir/src/harness_loop.rs:2401). It has no reading after a
+         model reply or after a tool returns, so how long either took is not
+         in the record.
+     (c) Words are outside the chain. Why a model call or a dispatch failed
+         is in run.txt as text; the log holds the kind only.
+     (d) No join to the server. om-server keeps its own run record, keyed by
+         the driver's ticket numbers (crates/om-server/src/backend.rs:69).
+         om-loop keeps request digests. Nothing ties a harness turn to the
+         server request that answered it.
+     (e) Nothing leaves the machine and nothing could: the model edge has no
+         TLS and refuses any URL that is not http://
+         (crates/om-harness-model/src/http.rs:35, :68).
+
+F-5  The harness has no retrieval at all. The recall tool reads one archived
+     message of the same run by its exact index. No run can read what an
+     earlier run learned. om-frontier's research stage demands a minimum
+     number of source receipts and has no library to get them from
+     (crates/om-frontier/src/lib.rs:32-33, "Not built: the mind ..., a
+     research library").
+
+F-6  The packet that would add the stores cannot start. PH-4 (ONE_MIND
+     8.4.8) holds SurrealDB and Qdrant Edge together and depends on M-7,
+     which is not written until the owner's discussion of the mind store.
+     The Qdrant Edge half does not need that discussion (section 4.2).
+
+F-7  The harness cannot be measured against the frontier yet. PR-HAR-1's
+     Amendment 1 (the task set) is a DRAFT, "binding once the owner says so"
+     (ONE_MIND line 2327). The A-3 corpus does not exist. Until both, no
+     T row for the harness is possible, and the four other readers of A-3's
+     traces (batch D-B, PR-REG-1, PR-MEM-1, PR-RECALL-1) wait with it.
+
+F-8  Two loops. The packet-plan engine (Engine::run with its own receipt,
+     judge and replay) and the agent loop both live in om-harness. 8.8 says
+     "route packet plans through om-loop, or retire". Undecided.
+
+F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
+     2026-12-15) before the rule that an orchestrator's own packets go by
+     branch, PR and independent review. PH-3 has no review file. Reviews are
+     also owed for A-1, IR-C-PLE-01 and IR-C-HARF-01. None of these is
+     hidden; they are listed so the nightly review can take them.
+
+2.3 Against the owner's ship gate (2026-12-18: record and replay, and learn
+    from history)
+
+  Record and replay: evidence exists for the harness (replay to the same
+  chain, A-1). Learn from history: none. There is no measured case of the
+  harness deciding better because of an earlier run. A queryable decision log
+  and a library that earlier runs write to are the two things such evidence
+  needs first. That is the reason to build them, and the test they must pass
+  in the end (section 6, step 5).
+
+
+3. THE FRONTIER (cited, not re-measured)
+
+3.1 Qdrant Edge
+
+  This corrects the M-6 intake of 2026-12-15, which found Qdrant Edge only as
+  the Python package 0.9.0 in PLE and left "a Rust Qdrant Edge binding, if
+  one exists" unverified (evidence/intake/mindstore/OPTIONS.txt).
+
+  CITED, crates.io registry record of qdrant-edge: first published
+  2026-03-03; eight versions; current 0.9.0, published 2026-10-22;
+  Apache-2.0; source qdrant/qdrant (lib/edge); 228,595 lines of Rust in the
+  published crate, which carries Qdrant's own segment, shard, WAL, BM25,
+  sparse and quantization code; four C files for SIMD quantization.
+
+  CITED, qdrant.tech/documentation/edge (quickstart, API, synchronization
+  patterns):
+  - An EdgeShard runs inside the application's process. "no background
+    services". A server is optional.
+  - Dense and sparse vectors, BM25 on the device, payload indexes, filters,
+    facets, all quantization methods.
+  - No background optimizer: the application calls optimize() when it
+    chooses. Rust has no close(); the shard flushes when dropped.
+  - WAL file preallocated at 32 MiB by default; adjustable from Rust only.
+  - Search thread pool: four threads per CPU core by default, to be capped
+    (max_search_threads). On macOS core pinning is only a hint.
+  - Filling from a server: download a shard snapshot
+    (GET /collections/<c>/shards/<id>/snapshot), unpack_snapshot, load. Later
+    updates: send the shard's manifest, get a partial snapshot with only the
+    changed segments, apply. Edge to server: the application writes both and
+    queues the upload; their example queue is in memory and says to persist
+    it for real use.
+
+  INFERRED: that snapshot-then-partial pattern is the owner's topology
+  already built by the vendor. What we add is ours to add: the manifest's
+  digest in the run's first receipt, refusal of a bad clone, and the upload
+  queue as a chained file.
+
+  MEASURED here (cloud Linux host, 4 cores, not the M1; section 10):
+  - Adding the crate takes the lock file from 84 packages to 352 (tokio,
+    rayon, memmap2, serde_json and io-uring on Linux among them).
+  - The dependency closure compiles in release in 234 s. The probe binary is
+    46.5 MB; the SQLite probe binary is 2.6 MB.
+  - A shard of 20,000 vectors of 64 dimensions: created, filled and queried
+    in process with no server; resident memory 34 MB; the same query gave the
+    same eight ids and the same score bits twice, after a drop and reload,
+    and in four fresh shards. No index was built (optimize() not called), so
+    this was an exact scan. It says nothing about the approximate index.
+
+  Where it meets this repository's rules.
+  (1) Payloads are serde_json values and scores are f32. Rule 6 of 3.5.1 and
+      3.2 keep JSON and floats outside the model boundary. So Edge sits
+      behind a typed port in its own crate and nothing of its API crosses.
+  (2) Rule 5 of 3.5.1: no database vector index is relied on for hyperbolic
+      ranking. So Edge is the research library and the harness's lexical
+      memory. It is not the GlobalMind. That stays with SurrealDB and M-7.
+  (3) An approximate index and float scores are not a replayable input. So a
+      search is a recorded port, like a model call: the answer is stored by
+      digest in the turn receipt and replay never asks the shard.
+  (4) Dense vectors need an embedding model and the lab has none. Qdrant's
+      own on-device embedding path (FastEmbed) would put a second inference
+      runtime in our process. BM25 needs no model. PLE also used BM25 text
+      (hypermind-surreal note, PLE frontier/n3.py).
+  (5) The crate is 0.9.0, before 1.0. PLE's own design note (2026-11) called
+      Edge "beta" with one process owner per shard directory. I did not find
+      the one-owner statement in the current pages; treat it as true until
+      checked.
+
+3.2 Telemetry: SQLite local, HyperDX hosted
+
+  CITED, github.com/hyperdxio/hyperdx README and clickhouse.com/docs/
+  clickstack: HyperDX is now the interface of ClickStack (ClickHouse,
+  HyperDX, an OpenTelemetry collector, MongoDB). It takes data as OTLP on
+  4317 (gRPC) and 4318 (HTTP) with an ingestion key. The all-in-one container
+  wants "at least 4GB of RAM and 2 cores for testing". ClickHouse offers it
+  hosted ("Send your OpenTelemetry data to a managed endpoint").
+
+  INFERRED: 4 GB beside a model on an 8 GB M1 is not possible. This is the
+  same conclusion M-6 reached from the owner's own design text: "K1 forces
+  SQLite as the v1 telemetry store; HyperDX stays an optional export"
+  (OPTIONS.txt), and the engine repo's rule: "SQLite is the local authority
+  ... HyperDX export (a later slice) reads from here, never the reverse"
+  (engine repo src/rt/store/receipts.rs:4, READ by M-6).
+
+  CITED, OpenTelemetry GenAI semantic conventions: moved to their own
+  repository; first standalone release v0.1.0 on 2026-11-21, with breaking
+  changes in it. Spans invoke_agent, chat, execute_tool; attributes
+  gen_ai.request.model, gen_ai.usage.input_tokens, gen_ai.usage.output_tokens,
+  gen_ai.response.finish_reasons, gen_ai.conversation.id; message content is
+  opt-in. INFERRED: a moving target, so the mapping belongs in the exporter
+  alone, with its version pinned, never in the stored record.
+
+  CITED, crates.io: rusqlite 0.44.0 (2026-12-10), MIT. MEASURED: with bundled
+  SQLite it adds 11 packages and builds in 43 s. Ten rows in one WAL
+  transaction cost 79 microseconds on the cloud host (142 with
+  synchronous=FULL; this VM's fsync is cheap, so the M1 must be measured).
+
+  The owner's earlier telemetry code, and why it is not imported (source
+  intake rule, 2026-12-17). The MetaHackathon harness has a hash-chained
+  SQLite sink (research-grade-harness/src/sqlite_sink.rs, 555 lines). Its
+  audit (evidence/intake/harness/AUDIT.txt) found: H4, the column named
+  sha256 holds the literal word "present"; H12, wall-clock nanoseconds are
+  inside the hashed payload, so two runs of one plan never hash alike; H15,
+  the hash leaves columns uncovered, and verify() still passed after an
+  UPDATE changed a row. The lesson is a design rule, section 4.1.
+
+3.3 What the frontier harnesses do (IR-C-HARF-01, read from source at pins)
+
+  Append-only session log as the source of context: Cordis, OpenHands SDK,
+  Codex, October. SQLite session store: goose, ECC. A file per step:
+  mini-swe-agent. None replays model calls deterministically. None was found
+  tying its telemetry rows back to a verifiable receipt. INFERRED: a
+  queryable store that is provably derived from a replayable chain is not
+  something the audit found in any of them. It is a small step for us
+  because the chain exists.
+
+
+4. DESIGN (proposal for discussion)
+
+4.1 One rule for both stores: the receipt chain stays the only authority
+
+  The old sink failed because it was a second ledger with its own hashes.
+  Here neither store is a ledger.
+
+  - The SQLite file is a projection. Every row is derived from a chained
+    entry of loop.log, the trace file, the frontier log or the regulator
+    log, and carries that entry's digest. Delete the file, rebuild it from
+    the run folders, get the same rows. It has no hash chain of its own.
+  - Measured times live in the projection's own columns and in no digest.
+  - A library answer is a recorded input, kept by digest in the turn
+    receipt. The shard is never part of what replay needs.
+
+4.2 The telemetry and decision log (working name: crate om-telemetry, the
+    name packet E-3 already reserves)
+
+  Tables, all keyed by (run, entry sequence):
+    run        plan digest, model identity, window, outcome, head digest
+    turn       tokens in and out, stop reason, request and reply digests
+    call       tool, disposition, executor, how it ended, output digest
+    decision   one row per decision the harness itself made: gate refusal,
+               call refusal with its reason, budget stop, retry, archive,
+               finish as claim / passed / refused with the checker's
+               findings, frontier stage approval, order kept or reverted,
+               regulator admit or refuse. This is the decision log.
+    timing     clock readings and derived latencies
+  Views answer the questions F-4(a) cannot: refusals by reason, cost per
+  finished task, where runs stop.
+
+  Two things need new recording, not only projection:
+  - clock readings after a model reply and after a dispatch, so latency is
+    in the record (a new entry point, opt-in per plan like PH-1's archive,
+    so every existing digest is unchanged);
+  - the server's request id for each model call, so a harness turn joins
+    the server's step receipts. om-server returns x-om-request-id, but its
+    run record is keyed by the driver's ticket, so the server must also
+    record which ticket an edge id became. That part is the engine
+    thread's file and would be asked of it, not edited from here.
+
+  Filled two ways: live, one transaction per turn after the turn's entry is
+  minted, never before; and afterwards by `om-loop index DIR...`. A failed
+  write to SQLite never fails a run and never changes a receipt.
+
+  HyperDX: a separate command reads SQLite and sends OTLP over HTTP. Each
+  span carries the entry digest. Prompt text and tool output are not sent
+  unless asked; digests, counts and times are. An unreachable endpoint
+  loses nothing, since SQLite keeps it and the export resumes from a cursor.
+  Open point: hosted HyperDX is HTTPS and the harness has no TLS (F-4 e).
+  Either a TLS library joins the edge crate, or the export goes to a local
+  OpenTelemetry collector that forwards. Question Q2.
+
+4.3 The library on Qdrant Edge (working name: crate om-library)
+
+  - A typed port in om-harness beside ModelPort: search(query, k) gives
+    (point id, score bits, source digest, span). Its identity is a digest of
+    the shard's manifest, the crate version and the configuration, and it is
+    in the run's first entry, as the model's identity is.
+  - A tool target Library in the plan (encoding version 3, opt-in). The
+    model asks; the loop records the answer in the store; the receipt holds
+    its digest; replay reads the stored answer.
+  - om-library implements the port over EdgeShard. BM25 first. JSON stays
+    inside this crate. A point's payload holds only: source digest, span,
+    and the digest of the receipt that admitted it.
+  - Admission by receipt only. Three writers: archived spans of finished
+    runs (PH-1), verified findings and lessons of the frontier loop (PH-3),
+    and research sources that passed verification (PH-4's rule). Withdrawal
+    by provenance deletes exactly the points one receipt admitted.
+  - Start: if a hosted collection is configured and reachable, pull a
+    snapshot or a partial one, check it, record the manifest digest. If it
+    is not reachable, use the local shard as it is. If there is neither, the
+    tool is refused with a named hole and never answers empty in silence.
+  - Writes back to the hosted collection go through a chained queue file,
+    flushed off the turn path.
+  - The searcher thread pool is capped by a stated setting, since om-loop
+    shares four performance cores with the server.
+
+4.4 Wire what is built before adding to it
+
+  om-loop gets plan options for the archive, the checker and judges, and one
+  MCP tool. Otherwise the new log would describe a harness that only runs a
+  shell, and the library would have no archived spans to hold.
+
+4.5 What this design does not include, and why
+
+  SurrealDB and the GlobalMind (M-7, owner's discussion first). Dense
+  embeddings (no embedding model; question Q4). Any change of harness code
+  by the harness (Q16 stands). The packet-plan engine's fate (F-8).
+
+
+5. HYPOTHESES AND THEIR BOUNDS (drafts; binding only when frozen in
+   ONE_MIND section 6 under R14, after the owner's word)
+
+  H-OBS-1  The projection loses nothing and invents nothing. For every run
+           folder of the A-1 set and of the test suites: rebuild twice, the
+           canonical dump is byte-equal; every decision row's digest is an
+           entry of a chain that verifies. Kill: one row with no chained
+           entry behind it.
+  H-OBS-2  Live indexing is free at the scale of a turn. On the M1, paired
+           and interleaved (R16), indexing on against off: added wall time
+           per turn at most 5 ms and at most 1% of the turn. Reasoning: one
+           transaction of about ten rows measured 0.08 ms here, and a turn
+           costs seconds of model time. Kill: above 2%, and indexing moves
+           to after the run only.
+  H-OBS-3  Indexing changes no receipt. The loop log's head is equal with
+           indexing on and off, and every digest of a plan without the new
+           clock points equals today's.
+  H-OBS-4  The export is faithful and harmless. Spans sent equal rows
+           selected; each carries its entry digest; with the endpoint down
+           the run's outcome and head are unchanged.
+  H-LIB-1  No server needed. With the network denied, a start serves the
+           local shard and a run with library calls finishes.
+  H-LIB-2  Replay does not need the shard. A run with library calls replays
+           to the same chain after the shard directory is deleted.
+  H-LIB-3  It fits beside the model. On the M1, om-loop's resident memory
+           with a BM25 shard of 100,000 passages is at most 200 MB (the
+           server's pool is 4.3 to 4.7 GB of 8). 34 MB for 20,000 dense
+           vectors here is the only figure so far. Kill: above the bound
+           with cold storage settings, the shard is cut or the question of
+           a separate process goes to the owner, since that would no longer
+           be "embedded".
+  H-LIB-4  Same shard, same query, same bytes. 1,000 repeats and a reload
+           give the same ids and score bits, on the M1, with the index
+           built. If this fails nothing breaks (H-LIB-2), but the receipt
+           must then say the answer is not reproducible from the shard.
+  H-LIB-5  The library helps. Not yet statable with a bound. BFCL tasks do
+           not need a library, and no published figure exists for a
+           retrieval library helping a 0.8B model on long-horizon tasks, so
+           there is nothing to cite and nothing fair to predict. First a
+           measured retrieval quality on a library of this repository's own
+           records, with a preregistration; then a harness comparison on
+           the DEV split of PR-HAR-1 once F-7 is cleared.
+
+
+6. PREDICTED NEXT STEPS, in order, from where the published wins came
+
+  1. Wire the built parts into om-loop (4.4). Every frontier harness that
+     reports numbers runs its whole loop from one command.
+  2. The projection and decision table over today's records (4.2), then the
+     clock points and the server join.
+  3. The library port with recorded answers, then om-library on Edge with
+     BM25 and admission by receipt (4.3).
+  4. Clone from the hosted collection and export to hosted HyperDX, when
+     those two endpoints exist (questions Q2, Q3).
+  5. The first harness T row: the PR-HAR-1 task set run with everything
+     recorded, then the learning half of the ship gate under Q16 (A-6): a
+     skill, policy or memory change chosen from the decision log, judged on
+     held-out tasks, kept or reverted by receipt.
+
+
+7. PACKETS PROPOSED FOR A LATER BRIGADE (not dispatched, not in ONE_MIND)
+
+  id     scope                                   done when
+  HW-1   om-harness-model/src/main.rs, tests:    the four pieces run from the
+         plan options for archive, checker       command on the reference
+         and judges, one MCP tool                server; their 8.7 rows go
+  OBS-1  new crate om-telemetry (rusqlite        H-OBS-1, H-OBS-3 pass;
+         bundled): schema, projection, decision  three planted faults fail
+         table, `om-loop index`, live sink       (dropped row, wrong digest,
+                                                 older schema refused)
+  OBS-2  om-ir harness_loop (new clock points,   latency per call in the
+         opt-in), om-loop (server request id)    record; old digests equal
+  OBS-3  OTLP exporter from SQLite, GenAI names  H-OBS-4 against a real
+         pinned at one version                   ClickStack
+  LIB-1  intake audit of PLE frontier/n3.py,     AUDIT.txt classing each
+         RESEARCH_LIBRARY_EDGE_DESIGN and the    part HAVE / CORRECT / DROP /
+         migrate script (read only)              BUILD
+  LIB-2  om-ir and om-harness: LibraryPort,      H-LIB-2 on a recorded port;
+         tool target, plan v3, replay            v1 and v2 digests equal
+  LIB-3  new crate om-library on qdrant-edge:    H-LIB-1 passes; withdrawal
+         BM25, admission, withdrawal, identity   removes exactly one
+                                                 receipt's points
+  LIB-4  clone from hosted, chained upload queue a bad or partial snapshot is
+                                                 refused and the run goes on
+  M1-H   the M1 measurements                     H-OBS-2, H-LIB-3, H-LIB-4
+
+  Independent of each other at the start: HW-1, OBS-1, LIB-1, LIB-2. Then
+  OBS-2 and LIB-3. OBS-3 and LIB-4 wait on the owner's endpoints. Under the
+  owner's rule of fewer PRs, I would land this as two PRs, telemetry and
+  library, with HW-1 inside the first.
+
+  If he agrees, PH-4 in ONE_MIND 8.4.8 is split: the Qdrant Edge half
+  becomes LIB-1 to LIB-4 and no longer waits on M-7; the SurrealDB half
+  keeps the name PH-4 and its dependency.
+
+
+8. QUESTIONS FOR THE OWNER (what the discussion is for)
+
+  Q1  SQLite and HyperDX both, SQLite the local authority and HyperDX the
+      hosted copy fed from it. Is that the meaning of "hyper dx or sql
+      lite"?
+  Q2  Is there a hosted HyperDX (ClickStack) endpoint today? Without one,
+      OBS-3 can only be tested against a local container on a machine with
+      spare memory. And for HTTPS: a TLS library in the harness edge, or a
+      local collector that forwards?
+  Q3  Is there a live hosted Qdrant collection to clone from (PLE's research
+      library), or does the library start empty, as the mind does since the
+      disk was lost?
+  Q4  BM25 first, dense vectors later from the served model's own states?
+      My recommendation, because it needs no second model in the process.
+  Q5  "Qdrant Edge embedded" now means the research library and the
+      harness's cross-run memory. The GlobalMind stays with SurrealDB and
+      M-7. Agreed?
+  Q6  The weight: 352 packages against 84 and a 46 MB binary. Linked into
+      om-loop by default (embedded as asked, and counted wired by G-WIRE),
+      or behind a build feature?
+  Q7  What may leave the machine in the export. My default: digests, counts
+      and times; no prompt text or tool output unless a flag says so.
+  Q8  PR-HAR-1 Amendment 1, the task set, is still a draft waiting on his
+      word. Nothing in the harness gets a T row before it binds.
+
+
+9. WHAT THIS CARD DOES NOT CLAIM
+
+  No figure here is from the M1. The two probes are a build check and a
+  sizing aid on a shared cloud VM; they are not ledger rows and decide
+  nothing. I did not read Qdrant Edge's source beyond its manifest and file
+  list, nor run its approximate index, its BM25 or a snapshot from a server.
+  The one-owner-per-shard limit is from a 2026-11 note, not re-checked. The
+  frontier harness facts are those of IR-C-HARF-01 at its pins, whose own
+  review is owed.
+
+
+10. REPRODUCE (cloud host: Linux x86-64, 4 cores, rustc 1.97.0)
+
+  Sources and lock files: evidence/harness/r22-probe/{qdrant-edge,sqlite}/.
+  Each is its own cargo workspace, so the lab's lock file is untouched.
+    cd evidence/harness/r22-probe/qdrant-edge
+    cargo build --release --locked
+    ./target/release/r22-probe-qdrant-edge DIR
+    cd ../sqlite
+    cargo build --release --locked
+    ./target/release/r22-probe-sqlite FILE FULL
+
+  Package counts (`grep -c '^name = ' Cargo.lock`, less the probe itself)
+    qdrant-edge probe 352; sqlite probe 11; the lab workspace 84.
+
+  Qdrant Edge probe
+    Vectors: splitmix64 of the point id mapped to [-1, 1), 64 dimensions,
+    20,000 points, cosine, payload and vectors Memory::Cold, upserts of
+    1,000. Query: nearest 8 to vector(20007), asked twice, then after
+    drop(shard) and EdgeShard::load.
+    cargo build --release      dependency closure: 234 s
+    ./qe DIR                   two runs:
+      rss_start_kb 4576 | 4552
+      upsert_20000_ms 72 | 69
+      rss_after_upsert_kb 33752 | 34152
+      query_same_twice true
+      self_is_top1 true
+      query_200_ms 88 | 74
+      same_after_reload true
+      rss_after_reload_kb 35116 | 35096
+      top8 NumId(11635):3ef72e5c NumId(19755):3eed044c NumId(8067):3ee5e6ea
+           NumId(11086):3ee2cf1a NumId(3234):3ee14ab3 NumId(18631):3ede4e14
+           NumId(3825):3ed730ff NumId(1658):3ed628b0   (equal in four shards)
+    binary 46,538,304 bytes; shard directory 15 MB on disk.
+    Calls used: EdgeConfigBuilder, EdgeVectorParamsBuilder, EdgeShard::new,
+    update(UpsertPoints(PointsList)), query(QueryRequestBuilder with
+    ScoringQuery::Vector(QueryEnum::Nearest(NamedQuery))), EdgeShard::load:
+    the calls of the vendor's quickstart snippets.
+
+  SQLite probe
+    One table (run, seq, kind, digest, turn, millis) WITHOUT ROWID and one
+    index; journal_mode WAL; 2,000 transactions of 10 inserts.
+    build 43 s; binary 2,619,984 bytes
+      synchronous NORMAL  mean_us_per_turn 79   worst_us 3527
+      synchronous FULL    mean_us_per_turn 142  worst_us 2068
+
+  Times and memory above are from the first builds and runs, made as
+  packages `qe` and `sq` before the sources were moved here and renamed;
+  the committed sources differ from those by their header comment only and
+  were rebuilt and rerun (same eight ids and score bits). CI does not build
+  the probes. LIB-3 and OBS-1 would carry real tests in their place.
+
+  Sources read 2026-12-18
+    crates.io registry records: qdrant-edge, rusqlite
+    qdrant.tech/documentation/edge/ (index, edge-api, edge-quickstart,
+      edge-data-synchronization-patterns, quickstart snippets)
+    github.com/hyperdxio/hyperdx README;
+      clickhouse.com/docs/clickstack/ingesting-data/collector,
+      /managing/config
+    github.com/open-telemetry/semantic-conventions-genai release v0.1.0;
+      opentelemetry.io/blog/2026/genai-observability/
