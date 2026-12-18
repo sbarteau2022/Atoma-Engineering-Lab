@@ -20,7 +20,7 @@ use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
-use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder};
+use crate::record::{check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels};
 use om_core::{CoreLog, Identity};
 use om_engine_sys::engine::{Engine, PoolConfig, StepReport};
 use om_intel::kernels::{needs, Machine, Need, Registry};
@@ -276,16 +276,22 @@ impl Pipeline {
         identity: Identity,
         reg: RegSide,
         backend: Backend,
+        kernels: Option<StepKernels>,
         lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         let env = ForwardEnv::shipped()?;
-        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, lane)
+        Pipeline::open_with(cfg, engine, identity, reg, backend, &env, kernels, lane)
     }
 
     /// `backend` is the executor `engine` was built with; an acting
-    /// regulator is held to its lossless sets. `lane` turns the draft lane
-    /// on (packet B1-LANE); it is refused on any executor but the reference
-    /// one, and with a regulator too small for two keys per sequence.
+    /// regulator is held to its lossless sets. `kernels` are the kernels the
+    /// run binds, written into every step receipt (K-R3). `lane` turns the
+    /// draft lane on (packet B1-LANE); it is refused on any executor but the
+    /// reference one, and with a regulator too small for two keys per
+    /// sequence.
+    // Each argument is one independent input of the run (the merge of K-R3's
+    // kernels and B1-LANE's lane made it eight).
+    #[allow(clippy::too_many_arguments)]
     pub fn open_with(
         cfg: &DriveConfig,
         engine: Engine,
@@ -293,6 +299,7 @@ impl Pipeline {
         reg: RegSide,
         backend: Backend,
         env: &ForwardEnv,
+        kernels: Option<StepKernels>,
         lane: Option<DraftLane>,
     ) -> Result<Pipeline, OmError> {
         check_config(cfg)?;
@@ -356,7 +363,7 @@ impl Pipeline {
             core,
             shared,
             engine,
-            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick)?,
+            rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
             completions: Vec::new(),

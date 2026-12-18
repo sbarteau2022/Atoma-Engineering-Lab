@@ -2,13 +2,18 @@
 # Provenance: written in this repository for the kernel network of ONE_MIND.md 3.4.5;
 # first commit 25f83f6. No source repository.
 # Reproducible planted-fault (mutation) verification for the kernel network
-# (crates/om-ir/src/kernel.rs, crates/om-intel/src/kernels.rs,
-# crates/om-intel/src/speculation.rs, crates/om-server/src/intel.rs).
+# (crates/om-ir/src/kernel.rs, crates/om-ir/src/core.rs (the step receipt's
+# kernels), crates/om-core/src/log.rs (the kernel binding),
+# crates/om-intel/src/kernels.rs, crates/om-intel/src/speculation.rs,
+# crates/om-server/src/intel.rs, crates/om-server/src/mlx.rs, and the step
+# receipts' handover in crates/om-drive/src/{writer,record,run}.rs).
 #
 # Usage: scripts/verify/kernel_network_faults.sh
 #
-# Each fault mutates one exact unique source snippet, runs the crate tests,
-# records KILLED or SURVIVED, and restores the file immediately.
+# Each fault mutates one exact unique source snippet, runs the crate tests
+# (the library's own, or the test target given as the seventh argument) and
+# the kernel network tests, records KILLED or SURVIVED, and restores the file
+# immediately.
 # Exits 0 iff every planted fault is killed.
 set -euo pipefail
 
@@ -44,6 +49,7 @@ run_fault() {
     local old="$4"
     local new="$5"
     local desc="$6"
+    local target="${7:---lib}"
 
     TOTAL=$((TOTAL + 1))
     local bkp="$BACKUP_DIR/orig_$(basename "$file")"
@@ -63,7 +69,8 @@ open(path, "w", encoding="utf-8").write(data.replace(old, new, 1))
 PY
 
     local status="SURVIVED"
-    if ! cargo test -q -p "$pkg" --lib >/dev/null 2>&1 || ! cargo test -q -p om-intel --test kernel_network >/dev/null 2>&1; then
+    # shellcheck disable=SC2086 # the target is two words for an integration test
+    if ! cargo test -q -p "$pkg" $target >/dev/null 2>&1 || ! cargo test -q -p om-intel --test kernel_network >/dev/null 2>&1; then
         status="KILLED"
         KILLED=$((KILLED + 1))
     else
@@ -165,8 +172,8 @@ run_fault M16 crates/om-intel/src/kernels.rs om-intel \
     "Allow family EqualTo with empty evidence"
 
 run_fault M17 crates/om-intel/src/kernels.rs om-intel \
-    "if !named {" \
-    "if false && !named {" \
+    "if own.is_empty() {" \
+    "if false && own.is_empty() {" \
     "Allow family EqualTo unregistered variant"
 
 run_fault M18 crates/om-intel/src/kernels.rs om-intel \
@@ -225,9 +232,276 @@ run_fault M28 crates/om-server/src/intel.rs om-server \
     "Drop tied variants from om-server covered_line"
 
 run_fault M29 crates/om-intel/src/kernels.rs om-intel \
-    ".any(|r| r.variant == variant && r.family == Family::Own);" \
-    ".any(|r| r.variant == variant);" \
+    ".filter(|r| r.variant == variant && r.family == Family::Own)" \
+    ".filter(|r| r.variant == variant)" \
     "Allow chained family EqualTo non-Own variant"
+
+# ---- K-R1 fields: device capability, layer kinds, checked-at-load weights,
+# ---- dequantization form (K-LIN-6), and the registry's checks of them.
+
+run_fault M30 crates/om-intel/src/kernels.rs om-intel \
+    "if !machine.accelerator.is_some_and(|a| a.unified_memory) {" \
+    "if false && !machine.accelerator.is_some_and(|a| a.unified_memory) {" \
+    "Fit an entry that needs unified memory without the capability"
+
+run_fault M31 crates/om-intel/src/kernels.rs om-intel \
+    "if !self.layer_kinds.holds(ask.layer_kinds) {" \
+    "if false && !self.layer_kinds.holds(ask.layer_kinds) {" \
+    "Fit an entry for layer kinds it does not serve"
+
+run_fault M32 crates/om-intel/src/kernels.rs om-intel \
+    "if self.weights.checked_at_load().is_none() {" \
+    "if false && self.weights.checked_at_load().is_none() {" \
+    "Read unstated weights with an entry that checks nothing at load"
+
+run_fault M33 crates/om-intel/src/kernels.rs om-intel \
+    "if e.layer_kinds.is_empty() && e.operations.iter().any(|o| layer_only(*o)) {" \
+    "if false && e.layer_kinds.is_empty() && e.operations.iter().any(|o| layer_only(*o)) {" \
+    "Register a layer operation in no layer kind"
+
+run_fault M34 crates/om-intel/src/kernels.rs om-intel \
+    "if e.capability != Capability::None && e.device == Device::Cpu {" \
+    "if false && e.capability != Capability::None && e.device == Device::Cpu {" \
+    "Register a device capability on the CPU"
+
+run_fault M35 crates/om-intel/src/kernels.rs om-intel \
+    "WeightAccept::AffineOneOf([]) => {" \
+    "WeightAccept::AffineOneOf([]) if false => {" \
+    "Register an empty list of affine formats"
+
+run_fault M36 crates/om-intel/src/kernels.rs om-intel \
+    "WeightAccept::DenseCheckedAtLoad { check: \"\", .. } => {" \
+    "WeightAccept::DenseCheckedAtLoad { check: \"\", .. } if false => {" \
+    "Register a check at load that names no check"
+
+run_fault M37 crates/om-intel/src/kernels.rs om-intel \
+    "(true, None) => {" \
+    "(true, None) if false => {" \
+    "Register a quantized reader with no dequantization form (K-LIN-6)"
+
+run_fault M38 crates/om-intel/src/kernels.rs om-intel \
+    "(false, Some(form)) => {" \
+    "(false, Some(form)) if false => {" \
+    "Register a dequantization form on an entry that reads no quantized weights"
+
+run_fault M39 crates/om-intel/src/kernels.rs om-intel \
+    "if theirs != Some(form) {" \
+    "if false && theirs != Some(form) {" \
+    "Treat two variants that differ only in form as one family"
+
+run_fault M40 crates/om-intel/src/kernels.rs om-intel \
+    "if other.form.is_some() && e.form.is_some() && other.form != e.form {" \
+    "if false && other.form.is_some() && e.form.is_some() && other.form != e.form {" \
+    "Allow one variant two dequantization forms"
+
+run_fault M41 crates/om-intel/src/kernels.rs om-intel \
+    "Unfit::Phase(_) | Unfit::Rows { .. } | Unfit::Context { .. }" \
+    "Unfit::Rows { .. } | Unfit::Context { .. }" \
+    "Count an entry of another phase in the band's hole"
+
+run_fault M42 crates/om-intel/src/kernels.rs om-intel \
+    "FfnKind::Dense => ops.extend([Operation::Linear, Operation::Activation])," \
+    "FfnKind::Dense => ops.extend([Operation::Linear])," \
+    "Drop the activation a dense feed-forward needs (F7)"
+
+run_fault M43 crates/om-intel/src/kernels.rs om-intel \
+    "Ok((*band, bind(registry, machine, needs, purpose, *band)?))" \
+    "Ok((*band, bind(registry, machine, needs, purpose, *band).unwrap_or_default()))" \
+    "Bind a served band with no kernel instead of refusing it (K-R6)"
+
+# ---- K-R3: the step receipt names the variant of each operation.
+
+run_fault M44 crates/om-ir/src/core.rs om-ir \
+    "return Err(StepFault::KernelsWithoutBand);" \
+    "{}" \
+    "Accept kernels reported without their band"
+
+run_fault M45 crates/om-ir/src/core.rs om-ir \
+    "return Err(StepFault::KernelsEmpty);" \
+    "{}" \
+    "Accept an empty kernel list"
+
+run_fault M46 crates/om-ir/src/core.rs om-ir \
+    "find(|&i| list[i - 1].operation >= list[i].operation)" \
+    "find(|&i| list[i - 1].operation > list[i].operation)" \
+    "Accept one operation named twice in a step"
+
+run_fault M47 crates/om-ir/src/core.rs om-ir \
+    "if kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
+    "if false && kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
+    "Decode a non-canonical version 2 step that names no registry"
+
+run_fault M48 crates/om-ir/src/core.rs om-ir \
+    "if self.is_version_1() {
+            CORE_VERSION" \
+    "if false {
+            CORE_VERSION" \
+    "Write every step as version 2 (changes the bytes of recorded runs)"
+
+run_fault M49 crates/om-core/src/log.rs om-core \
+    "if out.insert(band, list).is_some() {" \
+    "if out.insert(band, list).is_some() && false {" \
+    "Bind one band twice" "--test log"
+
+run_fault M50 crates/om-core/src/log.rs om-core \
+    "if i > 0 && list[i - 1].operation >= k.operation {" \
+    "if false && i > 0 && list[i - 1].operation >= k.operation {" \
+    "Bind operations out of order" "--test log"
+
+run_fault M51 crates/om-core/src/log.rs om-core \
+    "if !self.entries.is_empty() || !self.open.is_empty() {" \
+    "if false {" \
+    "Bind kernels after the log began" "--test log"
+
+run_fault M52 crates/om-core/src/log.rs om-core \
+    "Some(list) => Reported::Value(list.to_vec())," \
+    "Some(list) => Reported::Value(list.to_vec()),
+                None if true => Reported::NotReported(NotReportedReason::NoKernelRegistry)," \
+    "Record a step in an unbound band without naming its kernels" "--test log"
+
+run_fault M53 crates/om-core/src/log.rs om-core \
+    "(Some(_), Reported::NotReported(reason)) => {" \
+    "(Some(_), Reported::NotReported(_)) if true => Reported::NotReported(NotReportedReason::NoKernelRegistry),
+            (Some(_), Reported::NotReported(reason)) => {" \
+    "Record a step with no band in a run that bound kernels" "--test log"
+
+run_fault M54 crates/om-core/src/log.rs om-core \
+    "if *names_kernels.get_or_insert(names) != names {" \
+    "if false && *names_kernels.get_or_insert(names) != names {" \
+    "Verify a log that mixes steps with and without kernels" "--test log"
+
+# ---- The served path: attach binds through the registry, and the
+# ---- executor runs what was bound.
+
+run_fault M55 crates/om-server/src/mlx.rs om-server \
+    "if runs != Some(entry.variant) {" \
+    "if false && runs != Some(entry.variant) {" \
+    "Serve a selection the executor does not run"
+
+run_fault M56 crates/om-server/src/mlx.rs om-server \
+    "let paged = read == AttnRead::PagedDecode && one_row_per_sequence(band) && held_before;" \
+    "let paged = read == AttnRead::PagedDecode && one_row_per_sequence(band);" \
+    "State the paged read for a first chunk with nothing held"
+
+run_fault M57 crates/om-server/src/mlx.rs om-server \
+    "Some((_, e)) if e.variant == KernelVariant::RtPagedSdpa => AttnRead::PagedDecode," \
+    "Some((_, e)) if e.variant == KernelVariant::RtPagedSdpa => AttnRead::GatherSdpa," \
+    "Set the attention read against the decode attention chosen"
+
+# ---- K-R7: the model report's coverage.
+
+run_fault M58 crates/om-server/src/intel.rs om-server \
+    "Err(hole) => format!(\"cost {}\", hole.code())," \
+    "Err(_) => \"cost 0 ns/row\".to_string()," \
+    "Print a cost where the registry holds none (H-CALIB-01)"
+
+run_fault M59 crates/om-server/src/intel.rs om-server \
+    "AcceleratorAnswer::Device(a) => Some(a)," \
+    "AcceleratorAnswer::Device(_) => None," \
+    "Hand the kernel network no device record"
+
+# ---- K-R3 live: a run that binds kernels names them in every step.
+
+run_fault M60 crates/om-drive/src/writer.rs om-drive \
+    "if let Err(e) = log.bind_kernels(binding) {" \
+    "if let Err(e) = Ok::<(), OmError>(drop(binding)) {" \
+    "Drop the bind_kernels call: steps name no kernels" "--test kernels"
+
+run_fault M61 crates/om-drive/src/record.rs om-drive \
+    "Reported::Value(Band::of(pass_phase, pass_rows, after)?.id())" \
+    "Reported::Value(Band::of(Phase::Decode, pass_rows, after)?.id())" \
+    "Record a sequence's own pass in the wrong phase's band" "--test kernels"
+
+run_fault M62 crates/om-drive/src/record.rs om-drive \
+    ".filter(|g| g.len() >= 2)" \
+    ".filter(|g| !g.is_empty())" \
+    "Record a group of one row as a joint pass"
+
+run_fault M63 crates/om-drive/src/record.rs om-drive \
+    "rows.chunks(max as usize)" \
+    "rows.chunks(usize::MAX)" \
+    "Group rows past the executor's row cap"
+
+run_fault M64 crates/om-drive/src/run.rs om-drive \
+    "Some(k) => Some(k)," \
+    "Some(_) => None," \
+    "Replay a run that named its kernels binding none" "--test kernels"
+
+run_fault M65 crates/om-intel/src/kernels.rs om-intel \
+    "    set_aside.dedup();" \
+    "" \
+    "State a variant's set-aside reason once per entry"
+
+# ---- R15 of PR 108: the survivors X3 to X12, and B2's misreading.
+
+run_fault M66 crates/om-drive/src/record.rs om-drive \
+    ".map(|&i| plan.seqs()[i].context_len.saturating_add(1))" \
+    ".map(|&i| plan.seqs()[i].context_len)" \
+    "Record a joint pass at the context before the step (X3)"
+
+run_fault M67 crates/om-drive/src/record.rs om-drive \
+    "                    && s.embed_count == 0
+" \
+    "" \
+    "Group a row that embeds into a joint pass (X4)"
+
+run_fault M68 crates/om-drive/src/record.rs om-drive \
+    "let reached = u64::from(s.context_len) + u64::from(pass_rows);" \
+    "let reached = u64::from(s.context_len);" \
+    "Record a sequence's own pass at the context before the step (X5)" "--test kernels"
+
+run_fault M69 crates/om-drive/src/run.rs om-drive \
+    "    } else {
+        None
+    };
+    let engine = build_engine(" \
+    "    } else {
+        StepKernels::of(spec).map_err(|e| named(\"engine\", e))?
+    };
+    let engine = build_engine(" \
+    "Replay a run that named no kernels binding the spec's (X6)" "--test kernels"
+
+run_fault M70 crates/om-intel/src/kernels.rs om-intel \
+    "Unfit::Phase(_) | Unfit::Rows { .. } | Unfit::Context { .. }" \
+    "Unfit::Phase(_) | Unfit::Rows { .. }" \
+    "Count an entry of another context as serving the band (X8)"
+
+run_fault M71 crates/om-drive/src/record.rs om-drive \
+    "                    && src.settings.test_arm == TestArm::Off =>" \
+    "                    =>" \
+    "Accept MLX kernels under a test arm (X12)"
+
+run_fault M72 crates/om-server/src/mlx.rs om-server \
+    "        Operation::Head => MlxQmv," \
+    "        Operation::Head => MlxQmm," \
+    "Read the head of a prefill pass as qmm (B2a)"
+
+run_fault M73 crates/om-server/src/mlx.rs om-server \
+    "Operation::Linear if band.rows().range().1 <= DISPATCH_ROWS_MAX => MlxQmatmulDispatch," \
+    "" \
+    "Read a prefill piece of 2 to 16 rows as qmm (B2b)"
+
+run_fault M74 crates/om-intel/src/kernels.rs om-intel \
+    "const DISPATCH_ROWS: RowSpan = RowSpan { min: 2, max: 16 };" \
+    "const DISPATCH_ROWS: RowSpan = RowSpan { min: 2, max: 1 };" \
+    "Register no dispatch entry for pieces of 2 to 16 rows (B2b)"
+
+run_fault M75 crates/om-intel/src/kernels.rs om-intel \
+    "        certified: JOINT," \
+    "        certified: SERVED_UNDER_LOAD," \
+    "Certify rt-qmv-rows by rows that ran before its code (B1)"
+
+# ---- Merge of main 3a37676 (B1-LANE): a verify step's band is its pass's.
+
+run_fault M76 crates/om-drive/src/record.rs om-drive \
+    "(Phase::Verify, s.query_len + s.draft_count)" \
+    "(phase, rows)" \
+    "Record a verify step in the band of the rows it kept (B1-LANE F5)" "--test kernels"
+
+run_fault M77 crates/om-drive/src/record.rs om-drive \
+    "(Phase::Verify, s.query_len + s.draft_count)" \
+    "(Phase::Verify, rows)" \
+    "Count a verify pass's rows without its rejected drafts" "--test kernels"
 
 echo "----"
 echo "Summary: $KILLED/$TOTAL killed, $SURVIVED survived"

@@ -1099,6 +1099,7 @@ mod record_faults {
             model: f.spec.model.clone(),
             kv_dtype: Dtype::F32,
             executor: crate::Executor::Reference,
+            kernels: None,
             draft: None,
         };
         let lane = super::DraftLane {
@@ -1112,6 +1113,7 @@ mod record_faults {
                 f.identity.clone(),
                 RegSide::live(cfg.regulator),
                 backend,
+                None,
                 Some(lane),
             )
         };
@@ -1147,7 +1149,7 @@ mod record_faults {
             (e, pages)
         };
         let (mut engine, pages) = fresh();
-        let mut rec = Recorder::new(f.identity.clone(), PT, 1).unwrap();
+        let mut rec = Recorder::new(f.identity.clone(), PT, 1, None).unwrap();
         let p = prompt(4, 6);
         rec.submitted(&request(1, p.clone(), 8));
         rec.admitted(1, 0).unwrap();

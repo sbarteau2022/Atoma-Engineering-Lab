@@ -55,10 +55,12 @@ use crate::digest::{
 use crate::identity::Identity;
 use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
 use om_ir::core::{
-    BandId, Launch, PageRef, Phase, Reported, RequestDeterministic, RequestField, RequestMeasured,
-    RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal, StopReason,
+    BandId, KernelChoice, Launch, NotReportedReason, PageRef, Phase, Reported,
+    RequestDeterministic, RequestField, RequestMeasured, RowOutput, SamplingRule,
+    StepDeterministic, StepMeasured, StepRefusal, StopReason,
 };
 use om_ir::harness::Digest32;
+use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
@@ -77,6 +79,87 @@ const KIND_REQUEST: u8 = 0x02;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("core.log: {what} ({detail})"))
+}
+
+/// The kernels a run bound at attach, per band (K-R3): for each band the
+/// run can step in, the variant chosen for each operation, by ascending
+/// operation id.
+///
+/// A log holding one ([`CoreLog::bind_kernels`]) writes into every step the
+/// kernels of the step's band, so the receipt names each variant the step
+/// ran; a log holding none writes "no kernel registry", and its steps are
+/// encoded as they were before the field existed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelBinding {
+    bands: BTreeMap<BandId, Vec<KernelChoice>>,
+}
+
+impl KernelBinding {
+    /// Refuses: no band; a band id that is not a band; a band given twice;
+    /// a band with no kernel; an operation or variant id no variant of this
+    /// build has; operations not strictly ascending within a band.
+    pub fn new(bands: Vec<(BandId, Vec<KernelChoice>)>) -> Result<KernelBinding, OmError> {
+        let bad = |what: &str, detail: String| {
+            OmError::Refused(format!("core.kernels: {what} ({detail})"))
+        };
+        if bands.is_empty() {
+            return Err(bad("a kernel binding with no band", "bands=0".into()));
+        }
+        let mut out = BTreeMap::new();
+        for (band, list) in bands {
+            Band::from_id(band).map_err(|e| {
+                bad(
+                    "a band id that is not a band",
+                    format!("band={:#06x}, {e}", band.0),
+                )
+            })?;
+            if list.is_empty() {
+                return Err(bad(
+                    "a band with no kernel",
+                    format!("band={:#06x}", band.0),
+                ));
+            }
+            for (i, k) in list.iter().enumerate() {
+                if Operation::from_id(k.operation).is_none() {
+                    return Err(bad(
+                        "an unknown operation id",
+                        format!("band={:#06x}, operation={}", band.0, k.operation.0),
+                    ));
+                }
+                if KernelVariant::from_id(k.variant).is_none() {
+                    return Err(bad(
+                        "an unknown variant id",
+                        format!("band={:#06x}, variant={}", band.0, k.variant.0),
+                    ));
+                }
+                if i > 0 && list[i - 1].operation >= k.operation {
+                    return Err(bad(
+                        "operations not strictly ascending",
+                        format!(
+                            "band={:#06x}, index={i}, previous_operation={}, operation={}",
+                            band.0,
+                            list[i - 1].operation.0,
+                            k.operation.0
+                        ),
+                    ));
+                }
+            }
+            if out.insert(band, list).is_some() {
+                return Err(bad("a band given twice", format!("band={:#06x}", band.0)));
+            }
+        }
+        Ok(KernelBinding { bands: out })
+    }
+
+    /// The kernels bound for `band`.
+    pub fn get(&self, band: BandId) -> Option<&[KernelChoice]> {
+        self.bands.get(&band).map(Vec::as_slice)
+    }
+
+    /// The bound bands, ascending.
+    pub fn bands(&self) -> impl Iterator<Item = BandId> + '_ {
+        self.bands.keys().copied()
+    }
 }
 
 /// What a step contributes. The log fills in the identity, the request, the
@@ -370,6 +453,8 @@ pub struct CoreLog {
     closed: BTreeSet<u64>,
     last_request: Digest32,
     head: Digest32,
+    /// The kernels the run bound, if it bound any (K-R3).
+    kernels: Option<KernelBinding>,
 }
 
 impl CoreLog {
@@ -382,7 +467,33 @@ impl CoreLog {
             open: BTreeMap::new(),
             closed: BTreeSet::new(),
             last_request: Digest32::ZERO,
+            kernels: None,
         }
+    }
+
+    /// From now on every step names the kernels of its band (K-R3). Refused
+    /// once anything is recorded, so that a log never mixes steps that name
+    /// their kernels with steps that do not, and refused a second time.
+    pub fn bind_kernels(&mut self, binding: KernelBinding) -> Result<(), OmError> {
+        if self.kernels.is_some() {
+            return Err(refuse(
+                "kernels are bound twice",
+                format!("bands={}", binding.bands.len()),
+            ));
+        }
+        if !self.entries.is_empty() || !self.open.is_empty() {
+            return Err(refuse(
+                "kernels are bound after the log began",
+                format!("entries={}, open={}", self.entries.len(), self.open.len()),
+            ));
+        }
+        self.kernels = Some(binding);
+        Ok(())
+    }
+
+    /// The kernels the run bound, if any.
+    pub fn kernels(&self) -> Option<&KernelBinding> {
+        self.kernels.as_ref()
     }
 
     pub fn identity(&self) -> &Identity {
@@ -473,6 +584,31 @@ impl CoreLog {
                 format!("request_id={request_id}"),
             ));
         };
+        let kernels = match (&self.kernels, &draft.band) {
+            (None, _) => Reported::NotReported(NotReportedReason::NoKernelRegistry),
+            (Some(binding), Reported::Value(band)) => match binding.get(*band) {
+                Some(list) => Reported::Value(list.to_vec()),
+                None => {
+                    return Err(refuse(
+                        "a step in a band the run bound no kernels for",
+                        format!(
+                            "request_id={request_id}, step_index={}, band={:#06x}",
+                            state.step_count, band.0
+                        ),
+                    ))
+                }
+            },
+            (Some(_), Reported::NotReported(reason)) => {
+                return Err(refuse(
+                    "a step of a run that bound kernels states no band",
+                    format!(
+                        "request_id={request_id}, step_index={}, band={}",
+                        state.step_count,
+                        reason.name()
+                    ),
+                ))
+            }
+        };
         let det = StepDeterministic {
             identity: self.identity.digest(),
             request_id,
@@ -485,6 +621,7 @@ impl CoreLog {
             plan_id: draft.plan_id,
             engine_receipt: draft.engine_receipt,
             band: draft.band,
+            kernels,
             launches: draft.launches,
             weight_bytes_read: draft.weight_bytes_read,
             pages_read: draft.pages_read,
@@ -690,6 +827,9 @@ impl CoreLog {
         let identity = Identity::decode(identity_bytes, identity_at)?;
         let mut log = CoreLog::new(&identity);
         let mut frame = 0usize;
+        // Whether the steps so far name their kernels: a log never mixes
+        // steps that do with steps that do not (`bind_kernels`).
+        let mut names_kernels: Option<bool> = None;
         while at.pos < bytes.len() {
             let frame_at = at.pos;
             let kind = at.u8("frame kind", Some(frame))?;
@@ -743,6 +883,13 @@ impl CoreLog {
                     check_measured(&det, &time).map_err(|(what, detail)| {
                         refuse(what, format!("frame={frame}, {detail}"))
                     })?;
+                    let names = !det.is_version_1();
+                    if *names_kernels.get_or_insert(names) != names {
+                        return Err(refuse(
+                            "a log mixes steps that name their kernels with steps that do not",
+                            format!("frame={frame}, step_version={}", det.version()),
+                        ));
+                    }
                     if log.closed.contains(&det.request_id) {
                         return Err(refuse(
                             "a step follows the receipt of its request",

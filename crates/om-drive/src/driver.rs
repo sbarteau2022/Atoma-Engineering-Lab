@@ -34,6 +34,7 @@
 use crate::config::{DriveConfig, EngineSpec};
 use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
+use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
 use crate::run::{write_run, RunRecord};
 use om_core::Identity;
@@ -169,8 +170,16 @@ impl Driver {
         spec: &EngineSpec,
         identity: Identity,
     ) -> Result<Driver, OmError> {
+        let kernels = StepKernels::of(spec)?;
         let engine = build_engine(&cfg, spec, &identity)?;
-        Driver::open_on(cfg, engine, identity, spec.executor.backend(), spec.draft)
+        Driver::open_on(
+            cfg,
+            engine,
+            identity,
+            spec.executor.backend(),
+            kernels,
+            spec.draft,
+        )
     }
 
     /// As [`Driver::open`] with an engine the caller built (it must have
@@ -193,8 +202,9 @@ impl Driver {
             ));
         }
         // The narrowest sets (every scheduler point at its default). Off and
-        // Shadow never read them: neither acts on an option.
-        Driver::open_on(cfg, engine, identity, Backend::Mlx, None)
+        // Shadow never read them: neither acts on an option. A caller-built
+        // engine states no spec, so the run binds no kernels.
+        Driver::open_on(cfg, engine, identity, Backend::Mlx, None, None)
     }
 
     /// Opens on an engine built for `backend`, the executor whose lossless
@@ -204,10 +214,11 @@ impl Driver {
         engine: Engine,
         identity: Identity,
         backend: Backend,
+        kernels: Option<StepKernels>,
         lane: Option<crate::lane::DraftLane>,
     ) -> Result<Driver, OmError> {
         let reg = RegSide::live(cfg.regulator);
-        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, lane)?;
+        let pipe = Pipeline::open(&cfg, engine, identity, reg, backend, kernels, lane)?;
         Ok(Driver {
             pipe,
             cfg,

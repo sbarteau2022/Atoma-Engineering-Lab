@@ -323,6 +323,7 @@ impl Fixture {
                 model: inputs.model.clone(),
                 kv_dtype: Dtype::F32,
                 executor: om_drive::Executor::Reference,
+                kernels: None,
                 draft: None,
             },
             recurrent,

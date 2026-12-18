@@ -26,6 +26,10 @@ pub struct EngineSpec {
     /// this is what the caller expects and a difference is refused.
     pub kv_dtype: Dtype,
     pub executor: Executor,
+    /// The kernels the run binds, per band (K-R3): each step receipt then
+    /// names the variant of every operation of its band (version 2). `None`
+    /// binds none, and every step is written as version 1, as before.
+    pub kernels: Option<om_core::KernelBinding>,
     /// The draft lane (packet B1-LANE). `None`, the default of every
     /// caller, plans no drafts; `Some` is the operator's `--draft lookup`,
     /// refused on any executor but the reference one.
