@@ -363,6 +363,14 @@ RT_TEST(drafts_unsupported_on_that_sequence_only) {
     CHECK(o.seqs[1].status == RT_OK);
     CHECK(o.seqs[1].tokens == alone.seqs[0].tokens);
     CHECK(same_floats(o.seqs[1].logits, alone.seqs[0].logits));
+
+    // Packet B1-LANE: one query token is not enough; a verify pass follows
+    // context, so drafts on a step with none are refused as well.
+    SeqIn first{3, {6}, 0, {pg[5]}, {}, sn[2], {}, 1, {10}};
+    ExecOutput o2 = run(h, build(h, {first}));
+    CHECK(o2.seqs.size() == 1);
+    CHECK(o2.seqs[0].status == RT_UNSUPPORTED);
+    CHECK(o2.seqs[0].tokens.empty());
 }
 
 // Packet SV-2, ONE_MIND.md §8.4.9. Stride is 1 page, stated by this test.
