@@ -1,6 +1,6 @@
 // Provenance: written in this repository for packet S-7c (ONE_MIND.md 8.4.7), 2026-12-16. The arithmetic and its
 // order are MLX 0.32.5's affine_qmv_fast (mlx/backend/metal/kernels/quantized.h: qmv_fast_impl, load_vector, qdot)
-// for group size 64 at 4 and 8 bits, as in rt_scale_table.h.
+// for group size 64 at 4 and 8 bits.
 // Consumer: rt_mlx_model_executor.cpp, for the rows of several sequences computed in one pass.
 //
 // x [rows, cols] times one quantized matrix. MLX gives one row to its vector kernel and several rows to its matrix

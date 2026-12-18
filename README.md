@@ -17,7 +17,7 @@ Plan v0.6.10 (draft, awaiting owner review). Measured on one machine, the owner'
 | Model forward pass (MLX executor) | **Passes** PR-MLX-3 against a float32 reference. PR-MLX-1 and PR-MLX-2 failed earlier and stay failed. | R-020, R-022, R-030 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
 | Speed against mlx-lm and oMLX | **Lost** 72 of 72 verdicts. No cross-request batching yet, 64-token prefill pieces. | R-035 |
-| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. Drafts stay off the served path. | R-036 |
+| Batched verify and rollback | Exact at 2, 4, 8 and 16 rows. A lookup draft lane exists behind `--draft lookup`, off by default and on the reference engine only; the MLX arm still refuses drafts. Not timed. | R-036, b1-lane-R15 |
 | Typed context DAG reuse | Exact on served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
 | Paged decode read | **Closed** on the M1 under PR-PAGED-3. Cause found: the pages are free; reading the new token apart from the cache costs 28 to 51 percent. A write-first read (PR-PAGED-5) is frozen and built (PR 98); its M1 sitting is owed. | R-038, R-039, R-040 |
 | Memory geometry | Hyperbolicity gates run. On the one code graph tested, all-hyperbolic beat flat and mixed curvature, so the mixed-curvature bet failed (fits not fully converged). | R-024, R-028, R-029 |

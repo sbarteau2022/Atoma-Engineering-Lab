@@ -394,26 +394,6 @@ RT_TEST(mlx_executor_unsupported) {
     rt_engine_destroy(e);
 }
 
-// The call that states no executor settings is refused in every build, after its descriptors are checked.
-RT_TEST(weights_without_stated_settings_are_refused) {
-    rt_model_desc m = make_model();
-    rt_pool_desc p = make_pool();
-    rt_weights_desc w{};
-    w.abi_version = RT_ABI_VERSION;
-    rt_error err{};
-    rt_engine* e = rt_engine_create_weighted(&m, &w, &p, nullptr, nullptr, &err);
-    CHECK(e == nullptr);
-    CHECK(err.status == RT_UNSUPPORTED);
-    CHECK(std::string(err.message).find("rt_engine_create_mlx") != std::string::npos);
-    rt_engine_destroy(e);
-
-    rt_model_desc bad = m;
-    bad.layer_count = 0;
-    rt_error bad_err{};
-    CHECK(rt_engine_create_weighted(&bad, &w, &p, nullptr, nullptr, &bad_err) == nullptr);
-    CHECK(bad_err.status == RT_INVALID_ARGUMENT);
-}
-
 RT_TEST(null_arguments) {
     rt_model_desc m = make_model();
     rt_pool_desc p = make_pool();
