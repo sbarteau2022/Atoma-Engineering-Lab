@@ -1,0 +1,147 @@
+Provenance: written by an independent review subagent (reviewer, not the author) for packet B1-OWED; consumer: the orchestrator's certify-or-reject decision and the audit record.
+Review R15: PR 110 (submit/b1-owed), packet B1-OWED (ONE_MIND §8.4.15; the items the R15 files on main left owed).
+Reviewer: R15 subagent, 2026-12-18. Author: B1-OWED subagent.
+Head reviewed: e98bd6972b4ce3af1544d0602833f42f11d4374b50dc35a9fe92177ce6306baf (one commit on main 9983d39).
+Gate: G-B1.
+
+VERDICT
+Certified. Every owed item is closed by a test that fails when its fix or claim is planted out
+(mutants below), and every gate passes at the head. The record-format change of item 2 (lane
+records made before this PR stop verifying) is real, loud and acceptable; see F1. No blocker.
+
+ITEM BY ITEM
+1. b1-lane-R15 N2, N3: closed.
+   N2: om-sched draft_tests `the_draft_view_carries_the_stop_tokens_of_the_drafted_sequence_not_the_first_running`
+   uses a stub policy that declines sequence 1 in decode (the route Part 2 of b1-lane-R15 named),
+   and asserts running_ids [1, 2] and a DraftView for sequence 2 with stop set {500, 501}. My
+   N2 mutant (X1, stop tokens from running[0]) now fails it.
+   N3: the lane unit table gains {9, 5} -> [4] and {7, 8, 6} -> [4, 5]. Kills both my
+   first-only mutant (X2) and a take(2) mutant (X3).
+2. b1-lane-R15 F5, also named in b2-net-R15 Part 2 (the verify band of a drafted step's forward
+   record): closed.
+   - pipeline.rs `enumerate` no longer runs speculation_options for a step with drafts. It
+     binds the verify band of query_len + D rows at the context after all of them, through the
+     same `record::alone_band` the recorder's band line now uses. So the two sites cannot drift
+     apart.
+   - Bound: one action, Speculate { draft_len: D, lanes: 0 }; the record is NoChoice and the
+     regulator is not asked. Unbound: Refused, with the hole and the NoVariant text naming the
+     verify band.
+   - Read and judged sound. The lane chose D on its own regulator key before planning, so there
+     is no choice left to offer. The plan holds one sequence when it drafts, so pass_of's
+     grouping is not lost. The drafts > 16 refusal is unreachable (ABI cap) and defensive.
+   - Tests: `a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it` (drafted steps
+     name [verify rows=1+D ...] and not the one-row band) and
+     `a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries` (class,
+     count, digest, absent answers, verify_run_with).
+   - The probe registry in the second test restates the reference entries for the verify phase.
+     The test says so ("a probe of the record, not a kernel claim"), and nothing shipped changes.
+3. b2-net-R15 Part 2: closed.
+   - N2: the form pin covers every shipped entry, including "none" for every non-reader.
+   - N4: StepKernels::of refuses a draft lane under the MLX row grouping by name (attn_read,
+     test_arm, draft), and the joint unit test gained a drafted row that stays out of every group.
+   - N6: the octave-edge unit test pins the band at context 7, one draft rejected: (Verify, 2, 9)
+     against (Verify, 2, 8).
+4. b1-dag-R15: closed.
+   - F4: SchedulerCore::lookup now returns a private Fault carrying the index's text, and
+     record_and_run keeps it as fault_cause() beside the latched fault, outside the log. The
+     driver appends cause="..." to "the scheduler latched a fault". The typed test plants the
+     disagreeing path and asserts the site (dag, 2, 2), the text with held_end=4 and path_end=5,
+     and that the first cause survives a later Faulted input.
+     Sites 1, 4, 5, 7 still drop their text. I checked them:
+     - site 1 runs after check_spans has refused every caller error;
+     - sites 4, 5, 7 are index bookkeeping;
+     - none is reachable from the public API without a hook.
+     So the author's "same shape, not planted" is fair. The mechanism now exists, so carrying
+     their text is a few lines (F3).
+   - F5: dag.rs `several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill`:
+     - runs on the dense and recurrent fixtures;
+     - two waves of three run together (widest step 3 asserted);
+     - the second wave reuses 24 ids;
+     - replies equal the reply alone, and pages are byte-equal per hash.
+5. recorder-cache-R15 N1: closed. The Recorder::before doc now says what it does (digest, reuse at
+   an unchanged stamp, check when reuse checking is on).
+6. janitor-pr99-R15 F3: closed. om-drive tests/replay_page.rs ports the step-naming case to
+   recorder logs: dense and recurrent, PagesRead named at request 1's step, nothing earlier
+   differing, no om_core::reference. My X10 (compare ignores PagesRead) fails it. The om-core
+   original still exists at main (PR 99 is not merged), so both fail under X10 today.
+
+M12 (the author's surviving mutant: the driver drops cause="...")
+Not reachable by a test as the code stands. The only setter of the cause is lookup site 2. That
+site fires when a path disagrees with a stored DAG node of the same span identity. The identity
+is a hash over parent, kind, salt and ids, so the node's end follows from them. No input through
+the public API makes them disagree short of a hash collision. The only plant is
+TypedIndex::path_mut, which is cfg(test) inside om-sched; typed.rs has no public function and the
+index has no restore path.
+A test becomes reachable only by changing the code:
+  (a) factor the driver's text into a function and unit-test it with a given cause; or
+  (b) expose the hook behind a test-only feature of om-sched.
+(a) is cheap; it is owed below (F2), not a blocker. The core side is covered by M9, M10 and my X7
+(below).
+
+FINDINGS (none blocks)
+F1. Lane records written before this PR do not verify after it.
+   - Measured: at main 9983d39 I wrote a MatchLength lane run with forward mode Shadow and
+     env.accelerator = Ok(None), so enumeration reaches the bands. It drafted 2 plans. At this
+     head, verify_run_with refuses it:
+     "drive.verify: a forward record's cause does not reproduce (file=forward.log, receipt=103,
+     logged=... band [decode rows=1 context=33..=64 ...], replayed=... band [verify rows=2
+     context=33..=64 ...])".
+   - With this container's default environment (no accelerator looked up, H-ACCEL-01), every
+     forward record refuses before the band, and an old lane record still verifies. I checked
+     that too. The break shows only where the enumerator reaches bands, the M1 for one.
+   - Judged acceptable: the refusal is loud and names the receipt and both texts; lane records
+     exist only since PR 109 (today); no lane record is committed (no manifest.bin in the
+     repository); and the old record named the wrong band, which is the defect F5 reported.
+   - But nothing tells an old record from a tampered one. The manifest carries no version of
+     the forward-record rules, so the refusal reads "does not reproduce". Owed (cheap): say
+     this in the PR's merge row or a note beside verify-run, and tell the Mac owner to re-make
+     any lane record made since PR 109. A forward-rules version in the manifest would make the
+     refusal name the cause; that is a design call for the orchestrator.
+F2. M12 owed test, per above: factor the latched-fault text into a function and test it with a
+   cause.
+F3. b1-dag F4 at sites 1, 4, 5, 7: the Fault mechanism is in place; carrying their text is
+   mechanical. Owed, low priority.
+F4. My X8 survives. It restricts the N4 refusal to DraftLength::Fixed. The test uses Fixed(2)
+   only, and the code refuses any lane unconditionally, so the code is right. A MatchLength case
+   in the same test would pin it. NIT.
+F5. X7 is equivalent. It assigns fault_cause on every fault, not only the first latch. After a
+   latch every input is refused as Faulted, which is not a fault (is_fault() false), so no second
+   assignment happens. The test's "the first cause stays" assertion therefore cannot kill it.
+   Recorded, not owed.
+F6. The PR body's Gate line gives 1948 passed before its last edits. I measured 1949 at the head,
+   consistent with the one test added after.
+
+MUTANTS (reviewer's own; each applied by script as a single-occurrence replacement, tests run,
+files restored with git checkout and touched)
+Suite: cargo test --offline --no-fail-fast -p om-drive -p om-sched -p om-intel (29 binaries,
+367 tests); X10: -p om-drive -p om-core -p om-ir.
+  #    mutant                                                                 result
+  X1   sched: DraftView.stop_tokens from running[0] (b1-lane N2)              caught (the N2 draft_tests test)
+  X2   lane: only the first stop token checked (b1-lane N3)                   caught (lane unit table)
+  X3   lane: only the first two stop tokens checked                           caught (lane unit table, {7, 8, 6})
+  X4   pipeline: the verify step's one action with lanes: 1                   caught (bound verify record test: digest)
+  X5   alone_band: a drafted pass banded as Decode, not Verify                caught (3: octave unit test, kernels verify-band test, lane band test)
+  X6   pipeline: verify band bound for Purpose::Serve, not Verify             caught (bound verify record test)
+  X12  pipeline: verify branch only for draft_count > 1 (one-draft steps fall back to the decode band)
+                                                                              caught (2: both lane forward tests)
+  X7   sched: fault_cause taken on every fault, not the first latch           SURVIVED (equivalent, F5)
+  X8   record: N4 refusal only for DraftLength::Fixed                         SURVIVED (NIT, F4)
+  X9   kernels: rt-qmv-rows form factored -> by_matrix                        caught (the form pin, and the registry's EqualTo form check: 95 failures)
+  X10  om-ir: StepDeterministic::differing_fields ignores PagesRead           caught (replay_page, om-core engine_replay, om-core fields)
+  X11  typed note_block: a block ending at a span end listed under the next span (`p.end > end`)
+                                                                              caught (27, the F5 test among them)
+Author's M1 to M13 and F5a: not re-run; not the reviewer's.
+
+WHAT I RAN (head e98bd69, own worktree and target dir, CARGO_INCREMENTAL=0, debug info off, --offline)
+- cargo test --workspace --no-fail-fast: 136 binaries, 1949 passed, 0 failed, 23 ignored.
+- cargo clippy --workspace --all-targets -- -D warnings: exit 0.
+- cargo fmt --all -- --check: exit 0.
+- om-freeze: verify: 13 entries ok. check holes, boundary, doc, prov syn, claims and wiring: ok.
+- native/rt/tests/run_tests.sh: 13 passed, 0 failed (MLX suites not run, OM_MLX_ROOT unset).
+- python3 -I -B scripts/docs/gen_index.py --check: exit 0. scripts/docs/check_readme.py: README OK.
+- The old-record check of F1: a scratch om-drive test, not committed. It wrote the record at main
+  9983d39 and verified it at e98bd69, both in the same worktree in turn. Run with the default
+  environment and with the accelerator set to none.
+- Not run: anything with the mlx feature. The PR's Mac handover items 1 to 3 stand as written.
+
+CERTIFIED: PR 110 at e98bd6972b4ce3af1544d0602833f42f11d4374b50dc35a9fe92177ce6306baf

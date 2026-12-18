@@ -14,7 +14,8 @@
 //! - The survival and cost tables rebuilt from the run's written logs equal
 //!   the live ones, and `verify_run` replays a drafted run.
 //! - The band the forward enumerator names for a decode row that shares its
-//!   pass with a longer context is the longer context's band.
+//!   pass with a longer context is the longer context's band; for a verify
+//!   step, the band of its pass of `1 + D` rows (review B1-LANE F5).
 //!
 //! Provenance: written in this repository (2026-12-18, packet B1-LANE). No
 //! source file is carried.
@@ -457,6 +458,10 @@ fn the_prefix_digest_is_the_page_chain_hash() {
 /// drafts. On the shipped registry the default band has no kernel
 /// (H-KERNEL-01), and the refusal names the band: here it must be the band
 /// of the longest context in the pass, not of the row's own.
+///
+/// A drafted step's record names the band of its verify pass of `1 + D`
+/// rows at the context after all of them, the band the recorder names for
+/// the step (review B1-LANE F5), and never the band of a one-row decode.
 #[test]
 fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
     use om_drive::record::{ForwardLog, ForwardRecordClass};
@@ -517,14 +522,23 @@ fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
         );
         let alone = Band::of_rows(Phase::Decode, NonZeroU32::new(rows).unwrap(), mine);
         let cause = r.cause.as_deref().unwrap();
+        if !p.draft_tokens.is_empty() {
+            drafted += 1;
+            assert!(others.is_empty(), "a drafted plan holds one sequence");
+            let d = p.draft_tokens.len() as u32;
+            assert_eq!(own.draft_count, d);
+            let verify = Band::of(Phase::Verify, 1 + d, own.context_len + 1 + d).unwrap();
+            assert!(
+                cause.contains(&verify.to_string()),
+                "{verify} not in {cause}"
+            );
+            assert!(!cause.contains(&band.to_string()), "{cause}");
+            continue;
+        }
         assert!(cause.contains(&band.to_string()), "{band} not in {cause}");
         if band != alone {
             shared += 1;
             assert!(!cause.contains(&alone.to_string()), "{cause}");
-        }
-        if !p.draft_tokens.is_empty() {
-            drafted += 1;
-            assert!(others.is_empty(), "a drafted plan holds one sequence");
         }
     }
     assert!(
@@ -532,4 +546,84 @@ fn a_decode_row_sharing_a_pass_with_a_longer_context_is_banded_by_it() {
         "no decode row shared a pass with a longer context"
     );
     assert!(drafted > 0, "the lane drafted nothing in this run");
+}
+
+/// A verify step whose band binds is recorded as the one action its plan
+/// carries, `Speculate { draft_len: D }`, and the regulator is not asked:
+/// the lane chose the drafts before the step was planned (review B1-LANE
+/// F5). The registry here is the reference executor's own entries, each
+/// stated for the verify phase too, and the needs are the two operations
+/// they cover, so that the verify band binds; it is a probe of the record,
+/// not a claim about any kernel.
+#[test]
+fn a_verify_step_whose_band_binds_is_recorded_as_the_one_action_its_plan_carries() {
+    use om_drive::policy::option_set_digest;
+    use om_drive::record::{ForwardLog, ForwardRecordClass};
+    use om_drive::run::{run_with_env, verify_run_with, ForwardEnv, FILE_FORWARD};
+    use om_intel::kernels::{needs, Entry, Registry, VARIANTS};
+    use om_ir::core::Phase;
+    use om_ir::kernel::Operation;
+    use om_ir::regulator::PlanAction;
+    use om_ir::substrate::Backend;
+
+    let f = Fixture::new(false);
+    let spec = lane_spec(&f, DraftLength::Fixed(2));
+    let entries: Vec<Entry> = VARIANTS
+        .iter()
+        .filter(|e| e.backend == Backend::Reference)
+        .map(|e| Entry {
+            phases: &[Phase::PrefillChunk, Phase::Decode, Phase::Verify],
+            ..*e
+        })
+        .collect();
+    let covered = [Operation::Position, Operation::AttentionPaged];
+    let mut env = ForwardEnv::shipped().unwrap();
+    env.registry = Registry::new(Box::leak(entries.into_boxed_slice())).unwrap();
+    env.accelerator = Ok(None);
+    env.needs = Some(Ok(needs(&f.spec.model.facts())
+        .unwrap()
+        .into_iter()
+        .filter(|n| covered.contains(&n.operation))
+        .collect()));
+    let dir = Dir::new("lane-verify-record");
+    let run = run_with_env(
+        lane_config(&f, one_at_a_time(), Mode::Shadow),
+        &spec,
+        f.identity.clone(),
+        reqs(),
+        &env,
+        &dir.file("run"),
+    )
+    .unwrap();
+    let plans: BTreeMap<u64, om_sched::record::StepPlanParts> = run
+        .executed_plans
+        .iter()
+        .map(|b| {
+            let p = om_sched::abi::StepPlan::decode(b).unwrap();
+            (p.plan_id, p)
+        })
+        .collect();
+    let bytes = std::fs::read(run.record.dir.join(FILE_FORWARD)).unwrap();
+    let log = ForwardLog::decode_verified(&bytes, run.record.manifest.heads.forward).unwrap();
+    let mut drafted = 0;
+    for r in log.records() {
+        let p = &plans[&r.plan_id];
+        if p.draft_tokens.is_empty() {
+            continue;
+        }
+        drafted += 1;
+        let draft_len = p.draft_tokens.len() as u8;
+        let one = [PlanAction::Speculate {
+            draft_len,
+            lanes: 0,
+        }];
+        assert_eq!(r.class, ForwardRecordClass::NoChoice, "{r:?}");
+        assert!(r.enumerated, "{r:?}");
+        assert_eq!(r.option_count, 1, "{r:?}");
+        assert_eq!(r.option_digest, option_set_digest(&one), "{r:?}");
+        assert_eq!((r.regulator_answer, r.taken_answer), (None, None), "{r:?}");
+        assert_eq!((r.hole, r.cause.as_deref()), (None, None), "{r:?}");
+    }
+    assert!(drafted > 0, "the lane drafted nothing in this run");
+    verify_run_with(&run.record.dir, run.record.digest, &spec, &env).unwrap();
 }

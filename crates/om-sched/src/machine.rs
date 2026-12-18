@@ -200,6 +200,23 @@ struct CachedSnap {
 /// checkpoint at the hit's end for a recurrent model.
 type Hit = (Vec<BlockHash>, Vec<PageRef>, Option<SnapRef>);
 
+/// A fault and the text of the error behind it, where an index gave one
+/// (review B1-DAG F4). The log keeps the typed refusal; the text is kept
+/// beside the latched fault for whoever reads it.
+struct Fault {
+    refusal: Refusal,
+    cause: Option<String>,
+}
+
+impl From<Refusal> for Fault {
+    fn from(refusal: Refusal) -> Fault {
+        Fault {
+            refusal,
+            cause: None,
+        }
+    }
+}
+
 struct InFlightEntry {
     seq_id: u64,
     query_len: u32,
@@ -305,6 +322,12 @@ pub struct SchedulerCore {
     /// Requests put back by preemption, at the front of `waiting`.
     requeued: BTreeSet<u64>,
     fault: Option<Refusal>,
+    /// The text of the error behind `fault`, when an index gave one. Not in
+    /// the log, which holds the typed refusal.
+    fault_cause: Option<String>,
+    /// The text behind a fault of the input being applied, until the fault
+    /// latches.
+    cause: Option<String>,
     input_chain: Chain,
     decision_chain: Chain,
     pending: Vec<Decision>,
@@ -509,6 +532,8 @@ impl SchedulerCore {
             typed,
             requeued: BTreeSet::new(),
             fault: None,
+            fault_cause: None,
+            cause: None,
             input_chain: Chain::new(),
             decision_chain: Chain::new(),
             pending: Vec::new(),
@@ -554,6 +579,13 @@ impl SchedulerCore {
     /// The first internal fault, if the core stopped on one.
     pub fn fault(&self) -> Option<Refusal> {
         self.fault
+    }
+
+    /// The text of the error behind the latched fault, when the typed index
+    /// gave one (its lookup refused a path); the refusal itself carries only
+    /// the site and its numbers.
+    pub fn fault_cause(&self) -> Option<&str> {
+        self.fault_cause.as_deref()
     }
 
     /// The caller's last tick.
@@ -717,6 +749,7 @@ impl SchedulerCore {
         self.pending.clear();
         self.io.clear();
         self.finished.clear();
+        self.cause = None;
         let input = self.input_chain.mint(InputBody {
             seq: 0,
             prev: Digest32::ZERO,
@@ -729,6 +762,7 @@ impl SchedulerCore {
             if r.is_fault() {
                 if self.fault.is_none() {
                     self.fault = Some(*r);
+                    self.fault_cause = self.cause.take();
                 }
                 self.pending.push(Decision::Faulted { refusal: *r });
             } else {
@@ -1038,7 +1072,7 @@ impl SchedulerCore {
 
     /// Longest usable cached prefix for `req`: block hashes, pages, snapshot.
     /// Source `lookup`, 760-782.
-    fn lookup(&self, req: &Request) -> Result<Hit, Refusal> {
+    fn lookup(&self, req: &Request) -> Result<Hit, Fault> {
         if !self.cfg.prefix_cache {
             return Ok((Vec::new(), Vec::new(), None));
         }
@@ -1054,7 +1088,10 @@ impl SchedulerCore {
                     |h, p| self.hash_page.get(h) == Some(p),
                     |h| !recurrent || self.snap_cache.contains_key(h),
                 )
-                .map_err(|_| inv(InvariantSite::Dag, req.id, 2))?;
+                .map_err(|e| Fault {
+                    refusal: inv(InvariantSite::Dag, req.id, 2),
+                    cause: Some(e.to_string()),
+                })?;
             // The DAG names blocks by span identity; the pages are keyed by
             // the token chain. Every reused block must be the chain of this
             // prompt, or the index has listed a block it does not own.
@@ -1063,7 +1100,7 @@ impl SchedulerCore {
             for (i, h) in hit.hashes.iter().enumerate() {
                 let ids = &req.prompt[i * pt..(i + 1) * pt];
                 if BlockManager::chain_hash(parent, ids, &req.cache_salt) != *h {
-                    return Err(inv(InvariantSite::Dag, req.id, 6));
+                    return Err(inv(InvariantSite::Dag, req.id, 6).into());
                 }
                 parent = Some(h);
             }
@@ -1364,7 +1401,13 @@ impl SchedulerCore {
             let Some(front) = self.waiting.front() else {
                 break;
             };
-            let (hashes, hit_pages, hit_snap) = self.lookup(front)?;
+            let (hashes, hit_pages, hit_snap) = match self.lookup(front) {
+                Ok(hit) => hit,
+                Err(f) => {
+                    self.cause = f.cause;
+                    return Err(f.refusal);
+                }
+            };
             let (request, prompt_len) = (front.id, front.prompt.len() as u32);
             let was_requeued = self.requeued.contains(&request);
             let hit_tokens = (hit_pages.len() as u32) * pt;

@@ -1224,6 +1224,28 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
     }
 }
 
+/// Review B2-NET N2: the dequantization form of every shipped entry, pinned.
+/// The registry's checks hold the form's rules (a quantized reader states
+/// one, one variant one form, `EqualTo` across forms refused) but not which
+/// form an entry states, so a relabelled form would still check and bind.
+/// Each form is the one its entry's comment reads from the kernel it names:
+/// the embedding's `mx::dequantize` per weight (K-LIN-1); MLX's `qmv`
+/// factored (K-LIN-2), and `rt_qmv_rows` as it (K-LIN-3); the per-matrix
+/// dispatch of 2 to 16 rows by matrix, no one form (AUDIT §3); `qmm` and
+/// `qmm_splitk` per weight (K-LIN-4). Nothing else reads quantized weights.
+#[test]
+fn the_shipped_entries_state_the_dequantization_form_of_the_kernels_they_name() {
+    for e in VARIANTS {
+        let expected = match e.variant {
+            KernelVariant::MlxEmbed | KernelVariant::MlxQmm => Some(DequantForm::PerWeight),
+            KernelVariant::MlxQmv | KernelVariant::RtQmvRows => Some(DequantForm::Factored),
+            KernelVariant::MlxQmatmulDispatch => Some(DequantForm::ByMatrix),
+            _ => None,
+        };
+        assert_eq!(e.form, expected, "{}", e.variant);
+    }
+}
+
 // ------------------------------------------------- the served MLX kernels
 
 /// The M1 of R-003 with the `mlx` feature compiled in. No ledger row printed
