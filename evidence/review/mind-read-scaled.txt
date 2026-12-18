@@ -5,6 +5,12 @@ Date: 2026-12-18. Branch: submit/mind-read-scaled, from main ee1cb6b.
 Author: the audit thread. Under R15 the author does not certify this; it
 needs a review by another session.
 
+REVISED AFTER R15 (2026-12-18, packet MRS-FIX, branch
+submit/mind-read-scaled-fix). The review is
+evidence/review/mind-read-scaled-R15.txt. Lines changed by this revision
+are marked [R15]; section 9 says what changed and why. The rest is the
+card as merged in PR 116.
+
 Asked by the owner, 2026-12-18 15:34Z, in his words: "Im not worried about
 improvement in the model quality improvement yet, but the inference cost and
 the float 64 needs auditing and use the r22 policy to use the mix of float
@@ -51,14 +57,17 @@ F-1  float64 everywhere. Keys, values, scores, weights and the output are
      f64: 8 bytes a scalar. `bytes_read_per_token_full_search(1024, 4096,
      32)` is 33,817,088 bytes a token.
 
-F-2  A read touches about twice what its own count states. `read_f64`
-     tests every element of h, of every key and of EVERY VALUE for
-     finiteness on each call (mind_read.rs, the chained `is_finite` loop),
-     then scores. So it reads 2*A*d*8 + d*8 bytes before selecting, where
-     the doc of `bytes_read_per_token_full_search` counts A*d*8 for keys
-     and only top_k*d*8 for values. The function counts the operator; the
-     code does more. tests/mind_read_scaled.rs
-     `the_bytes_a_read_touches_at_each_width` states the two numbers.
+F-2  [R15] A read moves about three times the bytes its own count states.
+     `read_f64` tests every element of h, of every key and of EVERY VALUE
+     for finiteness on each call (mind_read.rs, the chained `is_finite`
+     loop): (2A+1)*d*8 bytes. It then scores, which reads every key again
+     and h: A*d*8 + d*8 more. Then the top_k values. So its traffic is
+     about (3A+2+K)*d*8 bytes, where the doc of
+     `bytes_read_per_token_full_search` counts A*d*8 for keys and only
+     top_k*d*8 for values. The function counts the operator; the code does
+     more. (The merged card said "about twice", counting the validation
+     pass alone; R15 F5.) tests/mind_read_scaled.rs
+     `the_bytes_a_read_touches_at_each_width` states both numbers.
 
 F-3  Full sort to take K. All A scores are sorted (`sort_by`, O(A log A))
      and then truncated to K. A selection is O(A).
@@ -119,7 +128,11 @@ H-3  Selection is exact: the top K is the head of a full sort under
 
 H-4  One input gives one output on every machine.
      Result here: ten SHA-256 pins of the integer output (five cases at 16
-     and 8 bits) in `every_pinned_case_reads_to_its_pinned_integers`. This
+     and 8 bits) in `every_pinned_case_reads_to_its_pinned_integers`.
+     [R15] Now sixteen: six more on inputs no width holds exactly
+     (`reads_of_inputs_no_width_holds_exactly_give_their_pinned_integers`),
+     and two of the ten (case-01 at 16 and at 8 bits) re-pinned because
+     `to_scaled` changed (section 9). This
      run was on one machine (Linux x86_64). The claim "every machine" rests
      on the code using only integer operations (the libm scan now covers
      the file and counts zero) and is CONFIRMED only when the same pins
@@ -161,8 +174,20 @@ H-6  The read is cheaper than read_f64.
     case-05                                   1.523e-5   2.452e-4   3.914e-3
     worst                                     1.526e-5   2.452e-4   3.914e-3
 
-    A factor of 16 for every 4 bits, as rounding to the last place of a row
-    predicts (2^-16, 2^-12, 2^-8 of the row's largest element).
+    [R15] Observed on these five cases: about a factor of 16 for every 4
+    bits, near 2^-16, 2^-12 and 2^-8 of the output's largest element.
+    That is an observation, not a derived rate, and the merged card's
+    "as rounding ... predicts" claimed more than was derived (R15 F4).
+    What is derived: quantising moves each element by at most half a unit,
+    and a row's largest is at least 2^(bits-2) units, so each element
+    moves by at most 2^-(bits-1) of its row's largest. How that carries
+    through the scores and the softmax to the output is not derived, and
+    no bound of that kind holds once the top-K set differs from read_f64's.
+    R15's own probe (random rows, d=64, A=256, K=8, 200 reads a width;
+    random data, nothing about a model) found, with the set unchanged, a
+    worst output distance of about 2 to 2.3 times 2^-bits, and up to 59%
+    at 8 bits where the set changed. Nothing here predicts a width for a
+    real layer before M-2 has run.
 
 4.3 What this does not say. Five cases of d <= 8 and A <= 8. Nothing here
     is a teacher's W_in or W_out. Whether 8 bits a row is enough for a real
@@ -176,11 +201,27 @@ H-6  The read is cheaper than read_f64.
 5.1 Bytes a read touches with no index (a 4-byte exponent a row; mantissas
     packed to whole bytes, as a store would hold them).
 
-    d=1024, A=4096, K=32            bytes a token      against f64 count
-    read_f64, what the code touches   67,117,056         1.98x
+    [R15] These are DISTINCT BYTES, each counted once, not traffic: a byte
+    read twice counts once. The merged table put read_f64's validation
+    pass alone in its first row and called it "what the code touches".
+
+    d=1024, A=4096, K=32            distinct bytes     against f64 count
     f64, the operator's own count     33,817,088         1.00x
     scaled, 16-bit rows                8,471,168         0.25x
     scaled, 8-bit rows                 4,244,096         0.125x
+
+    Traffic, bytes moved a token (R15 F5):
+    read_f64, (3A+2+K)*d*8 + 16K     100,942,336         2.98x
+      (validation pass (2A+1)*d*8 = 67,117,056, then the keys and h
+      again to score, then the K values)
+    scaled 16-bit, adding the query    8,538,752         0.25x
+      (2d = 2,048 B) and the per-atom score array read() writes and
+      selects over (A entries of 16 B = 65,536 B, about 0.8%)
+    scaled 8-bit, the same additions   4,310,656         0.13x
+      (query d = 1,024 B as a store would hold it)
+
+    Neither correction changes a conclusion. The first one understates
+    read_f64's cost in the merged card; it does not flatter the new path.
 
     Stated limit: `Table` holds every width in i16 in memory. The 8-bit row
     is what a store would write; this file does not pack it. So in this
@@ -290,3 +331,96 @@ H-6  The read is cheaper than read_f64.
   more binade, as `quantize` does.
 
   Gate results are in the pull request description.
+
+  [R15] R15 planted 30 faults of its own. Three on this card's own
+  properties survived the committed tests: M12 (tie-break deleted), M15
+  (read()'s sum in f32), M21 (to_scaled's sign dropped). "28 of 28" above
+  is true of this card's 28 and no more. Section 9.
+
+
+9. REVISION AFTER R15 (packet MRS-FIX)
+
+  F1 [S2] fixed. `Read::to_scaled` now picks its exponent as `quantize`
+     does: from the exact ratio's binade (an integer compare of
+     largest * 2^shift against den * 2^(bits-2)), then the carry step. The
+     largest mantissa is in [2^(bits-2), 2^(bits-1)) on every output, and
+     `to_scaled` equals `quantize` of the exact ratio. Note: R15's
+     suggested rule, "if the rounded largest is below 2^(bits-2), shift
+     once more", is not enough: a quotient of 3.7 at 4 bits rounds to 4,
+     inside the binade, at one exponent above quantize's (R15's own probe
+     at 4 bits, K=3: [-4, 4]*2^-1 where quantize holds [-7, 7]*2^-2). That
+     rule was planted as a fault and the tests catch it.
+     R15's example now reads [-12578, 20190]*2^-12 at 16 bits, K=2.
+     Tests: `the_output_vector_is_normalised_like_quantize_and_keeps_its_sign`
+     (R15's probe, bits 4/8/12/16, K 1..3, the two values R15 quoted
+     pinned); `to_scaled_is_quantize_of_the_exact_ratio_on_many_reads`
+     (every width 2..16 and every K over 12 inputs: the binade, the sign
+     and nearest-even rounding against the exact ratio, all in integers,
+     and equality with `quantize(&to_f64())`). Why the last two could
+     differ in general: `to_f64` rounds num, den and their quotient to 53
+     bits, so a ratio within about 2^-50 of a half unit at the table's
+     width can be moved across it. None of the inputs has one; a case that
+     did would fail by name. The top-binade check is also added to
+     `the_scaled_output_vector_is_the_exact_ratio_rounded_once`.
+     Consequence: case-01's digest at 16 and at 8 bits changed (only the
+     to_scaled part; atoms, weights, num, den, exp unchanged). M-1 owes the
+     new values.
+
+  F2 [S2] fixed by tests.
+     (a) `reads_of_inputs_no_width_holds_exactly_give_their_pinned_integers`:
+         six digests of read() on inputs no width holds exactly (a d=64,
+         A=128, K=8 table from a fixed integer rule over primes, at 16 and
+         8 bits; with /3 and /7, case-05 at 16 and 8 bits and case-02 at
+         16 and 12 bits).
+         The rule's values carry no meaning and are not a model.
+     (b) `three_hundred_equal_scores_go_to_the_lower_indices_in_order`:
+         300 tied atoms read at K = 1, 7, 50, 150, 299, 300.
+     (c) negative outputs: the F1 tests above.
+     Each fault planted alone in mind_read_scaled.rs and run against the
+     lib tests, tests/mind_read_scaled.rs and tests/platform_math.rs:
+       M12 tie-break deleted                    CAUGHT
+       M15 read()'s sum in f32                  CAUGHT (the new pins)
+       M21 to_scaled sign dropped               CAUGHT
+       M27 sub_num far term kept unshifted      CAUGHT (new unit test, F6)
+       the F1 defect restored                   CAUGHT
+       R15's suggested F1 rule                  CAUGHT
+       F6's permutation check removed           CAUGHT
+       to_scaled truncates (M20)                CAUGHT
+       to_scaled shift a binade low (M22)       CAUGHT
+       to_scaled carry step removed             CAUGHT
+
+  F3 [S2] fixed. ONE_MIND.md 8.8 has its own row for
+     `om-torus::mind_read_scaled`: built, tests only, no served caller,
+     not finished under R22, M-1 and M-2 owed.
+
+  F4 [S3] fixed in 4.2 above: observed, not derived; no "predicts" before
+     M-2.
+
+  F5 [S3] fixed in F-2 and 5.1 above: distinct bytes and traffic are
+     stated apart; read_f64's traffic is about 3 times the operator's
+     count.
+
+  F6 [S3] in part.
+     - `Table::scores_in_order` refuses an order that is not a
+       permutation of 0..d with the new `Refuse::Order` (a repeated index,
+       and an index out of range, which panicked before).
+     - sub_num's floor branch (`>> -up`, a term 65 to 127 binades below)
+       is now tested on the function itself, in a unit test inside the
+       module, including the floor of a negative term toward minus
+       infinity. No public read reaches it with an effect above Q32.31.
+     - Left as notes, unchanged: `Read`'s pub fields (a den of 0 divides
+       by zero, a loud panic); `MAX_D = 1 << 32` does not compile on a
+       32-bit target (the workspace has none); values must have the keys'
+       width d.
+
+  Tests now: 28 in tests/mind_read_scaled.rs and 1 ignored (was 24 and
+  1), and 1 unit test in the module.
+
+  Gates for this revision (cloud VM, Linux x86_64, rustc/cargo/clippy
+  1.100.1, --offline): cargo fmt --check exit 0; clippy --workspace
+  --all-targets -D warnings exit 0; cargo test --workspace --no-fail-fast
+  -j 4: 141 suites, 2,041 passed, 0 failed, 24 ignored; om-freeze verify
+  13 entries ok; om-freeze check holes, boundary, doc, prov syn, intake
+  parity, claims, wiring all ok; gen_index.py --check exit 0 (after
+  regenerating for the 8.8 row); check_readme.py README OK. Under R15 the
+  author does not certify this revision either.
