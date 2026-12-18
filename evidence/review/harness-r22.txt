@@ -821,3 +821,73 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
   Packets: CTX-1 (report, reset, readback) then CTX-2 (work graph on
   om-dag). CTX-2 is coordinated with the engine thread, which owns om-dag
   and DAG-4.
+
+
+14. TASK DECOMPOSITION: A SCOPED SLICE OF THE WORK GRAPH FOR EACH AGENT
+    (owner, 2026-12-18 20:49Z)
+
+  The owner: decomposition is orchestrator policy. Giving each agent a
+  scope, a lane and its own cloned workspace to build, prove and test in
+  is not enough; each agent is also assigned a scoped version of the code
+  graph.
+
+  Why. A subagent starts with an empty window, which is a reset by
+  construction. Today its only carry-over is a prose brief written by the
+  orchestrator, which has exactly the fault section 13 names: what the
+  brief leaves out, the subagent cannot miss. A slice of the graph is the
+  same cure applied to delegation.
+
+  An observation from this brigade's own first wave (2026-12-18). HW-1 and
+  OBS-1 were given disjoint lanes in prose. Both still edited the same
+  inventory rows of ONE_MIND 8.7 and 8.8 and the same test list file, and
+  the merge conflicted in both. Neither agent was wrong; the briefs did
+  not mark those nodes as shared. A slice with its boundary marked would
+  have shown the overlap before dispatch.
+
+  Design
+    slice      The orchestrator selects the nodes the task must change
+               (interior) by a typed-link walk from the task's targets,
+               then adds every node one proven link outside them
+               (boundary). The slice is a receipt: its node list, the
+               digest of each node at the time of the cut, and the walk
+               that produced it.
+    rights     Interior nodes may be changed. Boundary nodes may be read
+               and not changed; a change to one is refused in the agent's
+               workspace with an error naming the node and the owner of
+               the slice it belongs to. A node no slice lists is outside:
+               the agent asks the orchestrator, it does not reach.
+    before     Two slices whose interiors share a node are refused at
+    dispatch   dispatch: the orchestrator merges the two tasks, orders
+               them, or splits the node. Interiors that only touch each
+               other's boundaries are allowed and listed as seams.
+    return     The agent hands back its changes and its slice as grown:
+               nodes it added, links it proved, links it claims, attempts
+               and failures (section 12). This is its report in graph
+               form, checked against its receipts, not taken on its word.
+    merge      Slices merge by node identity. Proven links are united.
+               A boundary node whose digest changed since the cut means
+               another slice moved under this one: every agent whose
+               boundary held it gets its seam tests run again before
+               certification. A claimed link that a proven link from
+               another slice contradicts is flagged to the orchestrator.
+    audit      The adversarial audit reads the seams first, because the
+               defects of decomposed work live there and no single agent
+               could have seen them.
+
+  What it does not claim. A slice cut too narrow starves the agent and a
+  slice cut too wide is the full context again. The walk depth is a
+  measured parameter, not a constant chosen here.
+
+  PR-CTX-1 extension (DRAFT): on tasks that decompose into at least two
+  lanes, compare subagents briefed in prose alone with subagents given
+  prose and a slice. Measured: merge conflicts, seam defects found at
+  audit, changes outside the lane, tokens each agent spent finding its
+  bearings before its first edit, and gate pass after merge.
+  Packet: CTX-3, after CTX-2.
+
+  On whether this beats compaction: it does not make the window larger
+  and it does not make a model remember. It changes the question from
+  what to forget to what to fetch, and makes the fetch exact, typed and
+  cheap. Whether that is better than compaction on real tasks is what
+  PR-CTX-1 measures; until it is run, this is a design with a reason to
+  expect a gain, not a result.
