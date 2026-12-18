@@ -47,9 +47,9 @@ pub mod speculation;
 pub mod tokenizer;
 
 pub use calibration::{
-    Band, CalibrationRecord, CalibrationStore, DeviceFingerprint, EngineVersion, FixedCost,
-    Operation, RecordKey, RecordLabel, StepCount, StoreKey, VariantId, ENGINE_VERSION_MISMATCH,
-    STORE_MAGIC, STORE_VERSION,
+    in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
+    EngineVersion, InMotion, StoreKey, WeightsDigest, ENGINE_VERSION_MISMATCH, MODEL_MISMATCH,
+    REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 pub use registry::{
     cert_key, ArchReceipt, KernelClass, KernelSet, KernelSetId, SubstrateClass, ARCH_RECEIPTS,

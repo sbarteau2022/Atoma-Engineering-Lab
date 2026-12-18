@@ -1,56 +1,132 @@
-//! In-motion selection controller, SV-8 cloud half (ONE_MIND.md §8.4.9 SV-8
-//! rewritten 2026-12-15). The controller picks one variant among certified
-//! ones, predicts the next step's cost, records the miss against the measured
-//! cost in the regulator's receipt chain, and re-selects when the measured
-//! cost drifts from its EWMA of predictions.
+//! In-motion selection controller, SV-8 cloud half (ONE_MIND.md §8.4.9 SV-8).
+//! One controller serves one site: one kernel operation in one band. It picks
+//! one variant among the lossless alternatives the registry offers there,
+//! predicts the step's cost from its own belief, records the miss against the
+//! measured cost in a receipt chain, and re-selects.
 //!
-//! Provenance: written in this repository (2026-12-15, ONE_MIND.md §8.4.9
-//! SV-8). No source file is carried. The prediction-error ledger reuses this
-//! crate's [`crate::receipt`] primitives; the bitwise-or-row-invariant
-//! candidate rule (lossless-first, Q12) is enforced here so the output does
-//! not depend on load.
+//! Provenance: written in this repository (2026-12-15), rewritten 2026-12-18
+//! after `evidence/review/kernel-policy-R15.txt`, and its switch rule
+//! rewritten the same day after `evidence/review/sv8-join-R15.txt` (blockers
+//! B1 and B2). No source file is carried.
 //!
-//! The controller has no clock. Decisions and re-selection read the receipt
-//! chain's head and the integer EWMA of measured costs; two runs with the same
-//! seed, the same initial store and the same (variant, measured cost) stream
-//! produce the same chosen variant, byte for byte.
+//! Vocabulary: a site is `(OperationId, BandId)` and a candidate is a
+//! `VariantId`, the same ids the kernel registry (`om_ir::kernel`,
+//! `om_intel::kernels`) and the v2 run receipts use. An id the vocabulary
+//! does not hold is refused by name. Costs are nanoseconds per row of the
+//! pass, the registry's unit.
+//!
+//! What the controller holds of a candidate is the costs of its last
+//! consecutive runs, at most [`Tuning::window`] of them. A run of a variant
+//! that is not the chosen one and did not run on the step before starts a
+//! new window, so a value from another time is never mixed with a new one.
+//! The chosen variant's window slides across the steps another candidate
+//! took, unless it went stale.
+//!
+//! The rule, in the order `decide` applies it:
+//!
+//! 1. A candidate with no measured cost is run first (reason `unmeasured`).
+//!    The controller never ranks on a guess.
+//! 2. A candidate *leads* when the highest cost in its window is below the
+//!    lowest cost in the chosen variant's window by more than the stated
+//!    hysteresis. If the leading candidate with the lowest such cost is
+//!    stale, or its window is not full, it is run to confirm (reason
+//!    `confirm`).
+//! 3. With the stated exploration share, one other candidate is run
+//!    (reason `explore`).
+//! 4. Otherwise the chosen variant runs (reason `exploit`).
+//!
+//! `record` switches only when the chosen variant's window and the leading
+//! candidate's are both full and fresh, and the dwell since the last switch
+//! has passed (ONE_MIND.md §3.4.5: hysteresis and cool-down are required of
+//! any in-motion policy). The dwell starts at the stated cool-down. A switch
+//! away from a choice that held for less than twice the dwell doubles it. A
+//! switch away from one that held longer halves it, never below the
+//! cool-down, if the choice before that one held as well: one long hold
+//! between two short ones gives nothing back. So a switch says: every one of the
+//! candidate's last `window` consecutive runs was cheaper, by more than the
+//! hysteresis, than every one of the chosen variant's last `window` runs.
+//! The margin therefore grows with the measured spread of both, and the
+//! candidate's evidence is as long as the incumbent's.
+//!
+//! What follows from the rule, and what does not:
+//!
+//! - A candidate whose cost returns above the chosen variant's band-lowered
+//!   minimum at least once in every `window` consecutive runs is never
+//!   switched to, whatever its mean.
+//! - A cost level that holds for `window` consecutive runs or more can be
+//!   followed, `2 * window` steps late at most once the dwell has passed
+//!   ([`Tuning::slowdown_response_bound`]). No rule that answers a slowdown
+//!   in a bounded number of steps can tell a series that alternates between
+//!   two such levels from a real change, so the dwell does it by outcome: as
+//!   long as every second choice or more is left before it held twice the
+//!   dwell, the dwell only grows, and `n` early leavings take more than
+//!   `cooldown * (2^(n-1) - 1)` steps. Levels that all hold for more than
+//!   twice the dwell are followed each time.
+//! - Two variants of equal mean cost under noise wider than the hysteresis
+//!   can still be switched between, with a probability that falls
+//!   geometrically in `window`. `tests/selection.rs` states the counts for
+//!   its tuning.
+//!
+//! An exact tie is never broken silently. The first choice among equal or
+//! absent seed costs goes to the lower variant id and the ledger's header
+//! names that rule; two leading candidates of equal cost go to the lower
+//! variant id and the step's receipt names it. A candidate never takes the
+//! chosen variant's place on a tie: leading is a strict inequality.
+//!
+//! The controller has no clock. Its ledger opens with a header that holds
+//! everything a replay needs besides the measured costs (policy, site,
+//! tuning, candidates with their seed costs, where the seeds came from, the
+//! rng seed), and [`SelectionLedger::replay`] rebuilds the run from the
+//! header and the measured costs and refuses any receipt that differs.
 
 use crate::receipt::policy_digest;
+use om_ir::core::{BandId, OperationId, VariantId};
 use om_ir::harness::Digest32;
+use om_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::regulator::{ByteSink, Policy};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::fmt;
 
 /// First bytes of a selection-ledger file.
 pub const SELECTION_MAGIC: &[u8] = b"om-regulator-selection";
-/// The selection-ledger version this build writes.
-pub const SELECTION_VERSION: u16 = 1;
+/// The selection-ledger version this build writes. It stands for the rule in
+/// the module text; every number the rule reads is in [`Tuning`].
+pub const SELECTION_VERSION: u16 = 3;
 
-/// The parity receipt a variant holds against the oracle. A variant without
-/// one of these is not a candidate: only variants that hold a bitwise or
-/// row-invariant receipt may enter the candidate set (lossless-first, Q12).
+/// The largest cost the controller takes, in nanoseconds per row. Above it a
+/// signed prediction error would not fit the receipt's field.
+pub const MAX_COST: u64 = i64::MAX as u64;
+
+/// What makes a candidate lossless at its site: how its rows relate to the
+/// rows of its family's definition (K-R2). It says nothing about the family's
+/// own parity with a reference; that is the registry entry's `certified`
+/// rows. A variant without one of these is not a candidate (lossless-first,
+/// Q12).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LosslessReceipt {
-    /// Every output byte is the oracle's output byte, for every input.
-    Bitwise,
-    /// Every output row equals the oracle's output row, with the row's
-    /// permutation stated.
-    RowInvariant,
+    /// The variant names its family: its rows are the family's rows by
+    /// definition (`om_ir::kernel::Family::Own`).
+    FamilyDefinition,
+    /// Each row is bit-equal to the row the family's variant computes, shown
+    /// by the test the registry entry names
+    /// (`om_ir::kernel::Family::EqualTo`).
+    FamilyEqualRows,
 }
 
 impl LosslessReceipt {
     pub const fn name(self) -> &'static str {
         match self {
-            LosslessReceipt::Bitwise => "bitwise",
-            LosslessReceipt::RowInvariant => "row-invariant",
+            LosslessReceipt::FamilyDefinition => "family-definition",
+            LosslessReceipt::FamilyEqualRows => "family-equal-rows",
         }
     }
 
     const fn tag(self) -> u8 {
         match self {
-            LosslessReceipt::Bitwise => 0x01,
-            LosslessReceipt::RowInvariant => 0x02,
+            LosslessReceipt::FamilyDefinition => 0x01,
+            LosslessReceipt::FamilyEqualRows => 0x02,
         }
     }
 }
@@ -61,61 +137,35 @@ impl fmt::Display for LosslessReceipt {
     }
 }
 
-/// A variant name as it appears in the calibration store. The controller
-/// treats the string as opaque: all that matters is the shape (short ASCII
-/// identifier).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VariantName(String);
-
-impl VariantName {
-    /// A variant name is short printable ASCII. An empty string, a string
-    /// longer than 48 bytes, or a byte outside `[A-Za-z0-9_\-:.]` is refused.
-    pub fn new(text: &str) -> Result<VariantName, OmError> {
-        if text.is_empty() || text.len() > 48 {
-            return Err(OmError::Refused(format!(
-                "selection.variant: not a variant name (text=\"{text}\", len={})",
-                text.len()
-            )));
-        }
-        let ok = text.bytes().all(
-            |b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':' | b'.'),
-        );
-        if !ok {
-            return Err(OmError::Refused(format!(
-                "selection.variant: not a variant name (text=\"{text}\")"
-            )));
-        }
-        Ok(VariantName(text.to_owned()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+/// Where a controller acts: one kernel operation in one band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Site {
+    pub operation: OperationId,
+    pub band: BandId,
 }
 
-impl fmt::Display for VariantName {
+impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "operation={} band={}", self.operation.0, self.band.0)
     }
 }
 
 /// A certified candidate variant. The controller only admits variants carrying
-/// a [`LosslessReceipt`], so the chosen variant is bitwise or row-invariant
-/// with the oracle's output.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// a [`LosslessReceipt`], so the rows are the family's rows whichever one
+/// runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    pub name: VariantName,
+    pub variant: VariantId,
     pub receipt: LosslessReceipt,
-    /// The initial predicted cost the controller starts with. SV-8 (a)
-    /// supplies this from the calibration store (roofline or measured).
-    pub seed_cost: u64,
+    /// A cost measured on this device before the run (the calibration
+    /// store's record), in nanoseconds per row. `None` when there is none:
+    /// the controller then measures the variant before it ranks it.
+    pub seed_cost: Option<u64>,
 }
 
-/// A fixed-numerator share in thousandths. `0` means no exploration; `1_000`
-/// means every step. Stated in the controller's constructor and written into
-/// every receipt the controller touches (SV-8 done-when clause).
+/// A share in thousandths. `0` means none; `1_000` means all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ExplorationShare(pub u16);
+pub struct ExplorationShare(u16);
 
 impl ExplorationShare {
     pub const NONE: ExplorationShare = ExplorationShare(0);
@@ -143,76 +193,205 @@ impl fmt::Display for ExplorationShare {
     }
 }
 
-/// The step budget the controller runs under. A controller refuses a step
-/// past the budget by name (so a test can state its upper bound).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct StepBudget(pub u32);
-
-impl fmt::Display for StepBudget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} steps", self.0)
-    }
-}
-
-/// How many steps a planted slowdown may stay unaddressed before the
-/// controller is said to have failed its done-when bound. Stated here and
-/// quoted in `tests/selection.rs` (planted-slowdown test).
-pub const SLOWDOWN_RESPONSE_BOUND: u32 = 8;
-/// How many steps the controller may take to return to a recovered variant.
-pub const RECOVERY_RESPONSE_BOUND: u32 = 8;
-
-/// The ledger entry a decision writes. Reuses the same digest primitive as
-/// [`crate::Receipt`], chained inside the controller.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SelectionReceiptBody {
-    /// The policy's digest. Bound so the exploration share, the step budget
-    /// and the mode are tied to every receipt.
-    pub policy: Digest32,
-    /// The previous receipt's digest, zero for the first.
-    pub prev: Digest32,
-    /// 0 for the first receipt, then consecutive.
-    pub seq: u64,
-    pub step: u32,
-    pub chosen: VariantName,
-    pub predicted: u64,
-    pub measured: u64,
-    /// Signed prediction error in the same unit as the cost: measured minus
-    /// predicted.
-    pub error: i64,
-    /// `true` if this step was an exploration arm.
-    pub explored: bool,
-    /// The exploration share in force. Copied into every receipt so an audit
-    /// does not have to carry the policy alongside.
+/// The controller's stated parameters: every number its rule reads. They are
+/// in the ledger's header and in every receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tuning {
+    /// Share of steps on which another candidate is run to keep its belief
+    /// current.
     pub exploration: ExplorationShare,
-    pub receipt: LosslessReceipt,
+    /// A candidate's highest recent cost must be below the chosen variant's
+    /// lowest recent cost by more than this many thousandths of the latter.
+    pub hysteresis: u16,
+    /// Steps after a switch during which no further switch is made, at the
+    /// least: the floor of the controller's dwell (see the module text).
+    pub cooldown: u32,
+    /// A belief not measured for more than this many steps is stale: it may
+    /// prompt a confirming run but not a switch.
+    pub stale_after: u32,
+    /// Consecutive runs a switch compares, of the candidate and of the
+    /// chosen variant alike.
+    pub window: u16,
 }
 
-impl SelectionReceiptBody {
-    /// The canonical encoding this receipt is hashed over. Allocates nothing
-    /// itself; the sink decides.
-    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
-        s.put(SELECTION_MAGIC);
-        s.put(&SELECTION_VERSION.to_le_bytes());
-        s.put(&self.policy.0);
-        s.put(&self.prev.0);
-        s.put(&self.seq.to_le_bytes());
-        s.put(&self.step.to_le_bytes());
-        let name = self.chosen.as_str().as_bytes();
-        s.put(&[name.len() as u8]);
-        s.put(name);
-        s.put(&self.predicted.to_le_bytes());
-        s.put(&self.measured.to_le_bytes());
-        s.put(&self.error.to_le_bytes());
-        s.put(&[u8::from(self.explored)]);
-        s.put(&self.exploration.thousandths().to_le_bytes());
-        s.put(&[self.receipt.tag()]);
+impl Tuning {
+    /// Refused by name:
+    /// - a hysteresis of zero (any lower sample would lead) or of 1 or more
+    ///   (nothing could lead);
+    /// - a cool-down of zero (§3.4.5 requires one);
+    /// - a window below 2 (one sample is not a ranking);
+    /// - a `stale_after` below the window (the chosen variant's belief would
+    ///   go stale during the confirming runs, so nothing could switch).
+    pub fn new(
+        exploration: ExplorationShare,
+        hysteresis: u16,
+        cooldown: u32,
+        stale_after: u32,
+        window: u16,
+    ) -> Result<Tuning, OmError> {
+        let refuse = |what: &str| {
+            Err(OmError::Refused(format!(
+                "selection.tuning: {what} (hysteresis={hysteresis}/{}, cooldown={cooldown}, \
+                 stale_after={stale_after}, window={window})",
+                ExplorationShare::DENOM
+            )))
+        };
+        if hysteresis == 0 {
+            return refuse("a hysteresis of zero is no band");
+        }
+        if u32::from(hysteresis) >= ExplorationShare::DENOM {
+            return refuse("a hysteresis of 1 or more lets nothing lead");
+        }
+        if cooldown == 0 {
+            return refuse("a cool-down of zero is no cool-down");
+        }
+        if window < 2 {
+            return refuse("a window below 2 ranks on one sample");
+        }
+        if stale_after < u32::from(window) {
+            return refuse("stale_after is below the window");
+        }
+        Ok(Tuning {
+            exploration,
+            hysteresis,
+            cooldown,
+            stale_after,
+            window,
+        })
     }
 
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        self.encode_into(&mut out);
-        out
+    /// Steps within which the controller leaves a chosen variant that alone
+    /// became dearer than another candidate by more than the hysteresis, on
+    /// every run, counted from the first dear run: `window` runs until every
+    /// recent run of it is dear, then `window` confirming runs of the other.
+    /// It holds when no exploration step falls among them and the dwell has
+    /// passed.
+    pub const fn slowdown_response_bound(&self) -> u32 {
+        2 * self.window as u32
     }
+
+    /// Steps within which the controller returns to a variant, counted from
+    /// the first run that showed it cheaper by more than the hysteresis:
+    /// that run and `window - 1` confirming runs. It holds when the dwell has
+    /// passed.
+    pub const fn recovery_response_bound(&self) -> u32 {
+        self.window as u32
+    }
+
+    fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(&self.exploration.thousandths().to_le_bytes());
+        s.put(&self.hysteresis.to_le_bytes());
+        s.put(&self.cooldown.to_le_bytes());
+        s.put(&self.stale_after.to_le_bytes());
+        s.put(&self.window.to_le_bytes());
+    }
+}
+
+/// Why `decide` returned the variant it did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Reason {
+    /// The variant had no measured cost.
+    Unmeasured,
+    /// A leading candidate whose window was stale or not full was run to
+    /// confirm it.
+    Confirm,
+    /// The exploration share fell on this step.
+    Explore,
+    /// The chosen variant.
+    Exploit,
+}
+
+impl Reason {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Reason::Unmeasured => "unmeasured",
+            Reason::Confirm => "confirm",
+            Reason::Explore => "explore",
+            Reason::Exploit => "exploit",
+        }
+    }
+
+    const fn tag(self) -> u8 {
+        match self {
+            Reason::Unmeasured => 0x01,
+            Reason::Confirm => 0x02,
+            Reason::Explore => 0x03,
+            Reason::Exploit => 0x04,
+        }
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Whether a step met an exact tie, and the rule that answered it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tie {
+    /// No tie.
+    None,
+    /// Two or more leading candidates had the same cost; the one with the
+    /// lower variant id was taken.
+    LeadersByLowerId,
+}
+
+impl Tie {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Tie::None => "none",
+            Tie::LeadersByLowerId => "leaders-by-lower-id",
+        }
+    }
+
+    const fn tag(self) -> u8 {
+        match self {
+            Tie::None => 0x00,
+            Tie::LeadersByLowerId => 0x01,
+        }
+    }
+}
+
+/// The rule that made the first choice, before any step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InitialRule {
+    /// There is one candidate.
+    Only,
+    /// One candidate's seed cost is the lowest.
+    LowestSeed,
+    /// Two or more candidates share the lowest seed cost; the lower variant
+    /// id was taken.
+    SeedTieByLowerId,
+    /// No candidate has a seed cost; the lower variant id was taken.
+    NoSeedByLowerId,
+}
+
+impl InitialRule {
+    pub const fn name(self) -> &'static str {
+        match self {
+            InitialRule::Only => "only",
+            InitialRule::LowestSeed => "lowest-seed",
+            InitialRule::SeedTieByLowerId => "seed-tie-by-lower-id",
+            InitialRule::NoSeedByLowerId => "no-seed-by-lower-id",
+        }
+    }
+
+    const fn tag(self) -> u8 {
+        match self {
+            InitialRule::Only => 0x01,
+            InitialRule::LowestSeed => 0x02,
+            InitialRule::SeedTieByLowerId => 0x03,
+            InitialRule::NoSeedByLowerId => 0x04,
+        }
+    }
+}
+
+/// What `decide` returns: the variant to run on this step, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub variant: VariantId,
+    pub reason: Reason,
 }
 
 struct HashSink(Sha256);
@@ -220,6 +399,129 @@ struct HashSink(Sha256);
 impl ByteSink for HashSink {
     fn put(&mut self, bytes: &[u8]) {
         self.0.update(bytes);
+    }
+}
+
+/// What opens a ledger: everything that decides a run besides its measured
+/// costs. The first receipt's `prev` is this header's digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionHeader {
+    /// The regulator policy's digest.
+    pub policy: Digest32,
+    pub site: Site,
+    pub tuning: Tuning,
+    /// The seed of the exploration draws.
+    pub rng_seed: u64,
+    /// What the seed costs were read from: a digest the caller states, for
+    /// the calibration store its key. `None` exactly when no candidate has
+    /// a seed cost.
+    pub seeds_from: Option<Digest32>,
+    /// By variant id.
+    pub candidates: Vec<Candidate>,
+    /// The first chosen variant.
+    pub initial: VariantId,
+    pub initial_rule: InitialRule,
+}
+
+impl SelectionHeader {
+    /// The canonical encoding the header is hashed over.
+    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(SELECTION_MAGIC);
+        s.put(b"-header");
+        s.put(&SELECTION_VERSION.to_le_bytes());
+        s.put(&self.policy.0);
+        s.put(&self.site.operation.0.to_le_bytes());
+        s.put(&self.site.band.0.to_le_bytes());
+        self.tuning.encode_into(s);
+        s.put(&self.rng_seed.to_le_bytes());
+        s.put(&[u8::from(self.seeds_from.is_some())]);
+        s.put(&self.seeds_from.unwrap_or(Digest32::ZERO).0);
+        s.put(&(self.candidates.len() as u32).to_le_bytes());
+        for c in &self.candidates {
+            s.put(&c.variant.0.to_le_bytes());
+            s.put(&[c.receipt.tag()]);
+            s.put(&[u8::from(c.seed_cost.is_some())]);
+            s.put(&c.seed_cost.unwrap_or(0).to_le_bytes());
+        }
+        s.put(&self.initial.0.to_le_bytes());
+        s.put(&[self.initial_rule.tag()]);
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
+    }
+
+    /// SHA-256 of the canonical encoding.
+    pub fn digest(&self) -> Digest32 {
+        let mut sink = HashSink(Sha256::new());
+        self.encode_into(&mut sink);
+        Digest32(sink.0.finalize().into())
+    }
+}
+
+/// The ledger entry one step writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionReceiptBody {
+    /// The regulator policy's digest.
+    pub policy: Digest32,
+    /// The previous receipt's digest; the header's digest for the first.
+    pub prev: Digest32,
+    /// 0 for the first receipt, then consecutive.
+    pub seq: u64,
+    pub step: u64,
+    pub site: Site,
+    /// The variant that ran.
+    pub ran: VariantId,
+    pub reason: Reason,
+    /// The controller's belief of the variant's cost before the step: the
+    /// mean of its window, or its seed cost when it had not run. `None`
+    /// when it had neither.
+    pub predicted: Option<u64>,
+    pub measured: u64,
+    /// Measured minus predicted, in the cost's unit. Zero when there was no
+    /// prediction.
+    pub error: i64,
+    /// The chosen variant after this step's re-selection.
+    pub chosen: VariantId,
+    /// Whether this step's confirming run or switch met an exact tie.
+    pub tie: Tie,
+    /// Steps after the last switch during which no further switch is made,
+    /// as it stands after this step.
+    pub dwell: u32,
+    pub tuning: Tuning,
+    pub receipt: LosslessReceipt,
+}
+
+impl SelectionReceiptBody {
+    /// The canonical encoding this receipt is hashed over.
+    pub fn encode_into<S: ByteSink + ?Sized>(&self, s: &mut S) {
+        s.put(SELECTION_MAGIC);
+        s.put(&SELECTION_VERSION.to_le_bytes());
+        s.put(&self.policy.0);
+        s.put(&self.prev.0);
+        s.put(&self.seq.to_le_bytes());
+        s.put(&self.step.to_le_bytes());
+        s.put(&self.site.operation.0.to_le_bytes());
+        s.put(&self.site.band.0.to_le_bytes());
+        s.put(&self.ran.0.to_le_bytes());
+        s.put(&[self.reason.tag()]);
+        s.put(&[u8::from(self.predicted.is_some())]);
+        s.put(&self.predicted.unwrap_or(0).to_le_bytes());
+        s.put(&self.measured.to_le_bytes());
+        s.put(&self.error.to_le_bytes());
+        s.put(&self.chosen.0.to_le_bytes());
+        s.put(&[self.tie.tag()]);
+        s.put(&self.dwell.to_le_bytes());
+        self.tuning.encode_into(s);
+        s.put(&[self.receipt.tag()]);
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode_into(&mut out);
+        out
     }
 }
 
@@ -231,7 +533,7 @@ pub fn selection_body_digest(body: &SelectionReceiptBody) -> Digest32 {
 }
 
 /// A sealed selection receipt. The crate mints it; the ledger hands them out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionReceipt {
     body: SelectionReceiptBody,
     digest: Digest32,
@@ -247,26 +549,32 @@ impl SelectionReceipt {
     }
 }
 
-/// The controller's prediction-error ledger: a hash chain of
+/// The controller's prediction-error ledger: a header, then a hash chain of
 /// [`SelectionReceipt`]s under one policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionLedger {
-    policy_digest: Digest32,
+    header: SelectionHeader,
     receipts: Vec<SelectionReceipt>,
     head: Digest32,
     next_seq: u64,
 }
 
 impl SelectionLedger {
-    pub fn new(policy_digest: Digest32) -> SelectionLedger {
+    fn new(header: SelectionHeader) -> SelectionLedger {
+        let head = header.digest();
         SelectionLedger {
-            policy_digest,
+            header,
             receipts: Vec::new(),
-            head: Digest32::ZERO,
+            head,
             next_seq: 0,
         }
     }
 
+    pub fn header(&self) -> &SelectionHeader {
+        &self.header
+    }
+
+    /// The last receipt's digest; the header's digest while there is none.
     pub fn head(&self) -> Digest32 {
         self.head
     }
@@ -283,43 +591,81 @@ impl SelectionLedger {
         &self.receipts
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn seal_and_append(
-        &mut self,
-        step: u32,
-        chosen: VariantName,
-        predicted: u64,
-        measured: u64,
-        explored: bool,
-        exploration: ExplorationShare,
-        receipt: LosslessReceipt,
-    ) -> SelectionReceipt {
-        let error = (measured as i64).wrapping_sub(predicted as i64);
-        let body = SelectionReceiptBody {
-            policy: self.policy_digest,
-            prev: self.head,
-            seq: self.next_seq,
-            step,
-            chosen,
-            predicted,
-            measured,
-            error,
-            explored,
-            exploration,
-            receipt,
-        };
+    fn seal_and_append(&mut self, mut body: SelectionReceiptBody) -> SelectionReceipt {
+        body.policy = self.header.policy;
+        body.prev = self.head;
+        body.seq = self.next_seq;
         let digest = selection_body_digest(&body);
         let sealed = SelectionReceipt { body, digest };
-        // Mutant 3 (ledger hook): swap `measured` and `predicted` in the body
-        // so `error` is predicted minus measured, and drop the exploration tag
-        // from the encoding above. Caught by
-        // `tests/selection.rs::the_prediction_error_ledger_records_the_signed_error_and_exploration`
-        // which asserts the sign of the error and the exploration share in the
-        // receipt bytes.
         self.head = digest;
         self.next_seq += 1;
-        self.receipts.push(sealed.clone());
+        self.receipts.push(sealed);
         sealed
+    }
+
+    /// Rebuild the run from the header and the measured cost of each
+    /// receipt, under `policy`, and compare. Refused by name: a policy that
+    /// is not the header's, a header the controller would not have written,
+    /// the first receipt that differs from the one the rebuilt controller
+    /// writes (its decision, its prediction, its re-selection or its place
+    /// in the chain), a head that is not the last receipt's digest.
+    pub fn replay(&self, policy: &Policy) -> Result<(), OmError> {
+        let refuse = |what: &str, detail: String| {
+            Err(OmError::Refused(format!(
+                "selection.ledger.replay: {what} ({}, {detail})",
+                self.header.site
+            )))
+        };
+        let h = &self.header;
+        let mut again = Controller::new(
+            policy,
+            h.site,
+            h.candidates.clone(),
+            h.tuning,
+            h.rng_seed,
+            h.seeds_from,
+        )?;
+        if again.ledger.header != *h {
+            return refuse(
+                "the header is not the one a controller writes for its contents",
+                format!(
+                    "policy={}, initial={}, rule={}",
+                    if again.ledger.header.policy == h.policy {
+                        "same"
+                    } else {
+                        "differs"
+                    },
+                    h.initial.0,
+                    h.initial_rule.name()
+                ),
+            );
+        }
+        for (seq, kept) in self.receipts.iter().enumerate() {
+            again.decide(kept.body.step)?;
+            let made = again.record(kept.body.measured)?;
+            if made != *kept {
+                return refuse(
+                    "a receipt differs from the replayed one",
+                    format!(
+                        "seq={seq}, kept: ran={} reason={} chosen={}, replayed: ran={} \
+                         reason={} chosen={}",
+                        kept.body.ran.0,
+                        kept.body.reason,
+                        kept.body.chosen.0,
+                        made.body.ran.0,
+                        made.body.reason,
+                        made.body.chosen.0
+                    ),
+                );
+            }
+        }
+        if again.ledger.head != self.head {
+            return refuse(
+                "the head is not the last receipt's digest",
+                format!("receipts={}", self.receipts.len()),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -358,333 +704,488 @@ impl Rng {
 
     /// A uniform integer in `[0, n)`. `n` must be non-zero.
     fn range(&mut self, n: usize) -> usize {
-        // Modulo bias is acceptable for the small candidate set; the test
-        // replays against the bit-identical same sequence.
+        // Modulo bias is below 2^-60 for a candidate set of a few variants.
         (self.next_u64() as usize) % n
     }
 }
 
-/// The step state a decision sees. Nothing from a clock: every field is an
-/// integer the caller already holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StepState {
-    pub step: u32,
-    pub free_memory_bytes: u64,
-    pub queue_depth: u32,
-    /// Integer thermal level in 0..=100 (100 is the hottest). The controller
-    /// never reads a temperature in Celsius: the native probe projects.
-    pub thermal: u8,
-}
-
-/// Why a decision call refused.
+/// What the controller holds of one candidate.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SelectionRefusal {
-    /// No candidate carries a lossless receipt.
-    NoCandidate,
-    /// The step counter has reached the budget.
-    BudgetExhausted(u32),
-    /// A lossless receipt was not provided for a candidate named.
-    MissingReceipt(VariantName),
-}
-
-impl fmt::Display for SelectionRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SelectionRefusal::NoCandidate => f.write_str(
-                "selection.controller: no candidate variant carries a lossless receipt \
-                 (lossless-first, Q12)",
-            ),
-            SelectionRefusal::BudgetExhausted(n) => write!(
-                f,
-                "selection.controller: step budget exhausted (budget={n})"
-            ),
-            SelectionRefusal::MissingReceipt(name) => write!(
-                f,
-                "selection.controller: a variant without a lossless receipt is not a candidate \
-                 (variant=\"{name}\")"
-            ),
-        }
-    }
-}
-
-impl From<SelectionRefusal> for OmError {
-    fn from(r: SelectionRefusal) -> OmError {
-        OmError::Refused(r.to_string())
-    }
-}
-
-/// A controller's internal belief about a variant: the last predicted cost.
-/// Updated by `record` as an EWMA with a fixed numerator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Belief {
-    predicted: u64,
+    /// The cost the calibration store held, if any. Read only until the
+    /// variant's first run in this controller.
+    seed: Option<u64>,
+    /// The costs of the last consecutive runs, oldest first, at most
+    /// `Tuning::window` of them. Empty until the first run.
+    window: VecDeque<u64>,
+    /// The step of the last run of the variant inside this controller.
+    /// `None` for a belief that is only a seed: a seed is stale from the
+    /// start, so it is confirmed before it can cause a switch.
+    measured_at: Option<u64>,
 }
 
-/// One EWMA update with the fixed weight 1/4 for the new observation. Integer
-/// arithmetic only: `new = (3*old + obs) / 4`.
-fn ewma_update(old: u64, obs: u64) -> u64 {
-    // Avoid overflow for very large observations by widening.
-    let acc = (old as u128).saturating_mul(3).saturating_add(obs as u128);
-    (acc / 4) as u64
+impl Belief {
+    /// The highest recent cost; the seed when the variant has not run.
+    fn high(&self) -> Option<u64> {
+        self.window.iter().copied().max().or(self.seed)
+    }
+
+    /// The lowest recent cost; the seed when the variant has not run.
+    fn low(&self) -> Option<u64> {
+        self.window.iter().copied().min().or(self.seed)
+    }
+
+    /// The mean of the window, rounded down; the seed when the variant has
+    /// not run.
+    fn mean(&self) -> Option<u64> {
+        if self.window.is_empty() {
+            return self.seed;
+        }
+        let sum: u128 = self.window.iter().map(|&c| u128::from(c)).sum();
+        Some((sum / self.window.len() as u128) as u64)
+    }
 }
 
-/// The in-motion selection controller.
-///
-/// The constructor states the exploration share, the step budget, and the
-/// candidate set. The chosen variant is the lowest-cost candidate on
-/// construction (ties broken by the variant's name, so two runs tie the same
-/// way). `decide` reads the current step state and returns either the chosen
-/// variant or an explored one; `record` writes the step's predicted and
-/// measured cost into the ledger and re-selects when the chosen variant's
-/// EWMA rises above every other candidate's EWMA.
+/// The in-motion selection controller of one site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Controller {
-    policy_digest: Digest32,
+    site: Site,
     candidates: Vec<Candidate>,
-    receipts: Vec<LosslessReceipt>,
     beliefs: Vec<Belief>,
     chosen: usize,
-    exploration: ExplorationShare,
-    budget: StepBudget,
+    tuning: Tuning,
     ledger: SelectionLedger,
     rng: Rng,
-    /// Step the controller is on. Increments once per `record`.
-    step: u32,
-    /// The index `decide` returned on the current step. Reset to the chosen
-    /// index on construction and after every `record`.
-    pending_index: usize,
-    /// The exploration flag `decide` set on the current step.
-    pending_explored: bool,
+    /// The step the next `decide` is for.
+    step: u64,
+    /// The step of the last switch.
+    switched_at: Option<u64>,
+    /// Steps after the last switch during which no further switch is made.
+    dwell: u32,
+    /// Whether the choice before the present one held for twice the dwell.
+    settled: bool,
+    /// What `decide` returned for the current step, until `record`.
+    pending: Option<(usize, Reason, Tie)>,
 }
 
 impl Controller {
     /// Build a controller.
     ///
-    /// Every candidate must carry a lossless receipt (`Candidate::receipt`);
-    /// an empty candidate list is refused by name. The seed `rng_seed` is a
-    /// deterministic PRNG state: two controllers built with the same inputs
-    /// produce the same decisions, byte for byte.
+    /// Refused by name: a site or a variant whose id the kernel vocabulary
+    /// (`om_ir::kernel`) does not hold; an empty candidate list; a variant
+    /// listed twice; a seed cost of zero or above [`MAX_COST`]; a seed cost
+    /// with no `seeds_from`, or a `seeds_from` with no seed cost.
+    ///
+    /// The first chosen variant is the one with the lowest seed cost; among
+    /// equal lowest seeds, and when there is no seed, the lower variant id.
+    /// The header names which of those it was.
     pub fn new(
         policy: &Policy,
-        candidates: Vec<Candidate>,
-        exploration: ExplorationShare,
-        budget: StepBudget,
+        site: Site,
+        mut candidates: Vec<Candidate>,
+        tuning: Tuning,
         rng_seed: u64,
+        seeds_from: Option<Digest32>,
     ) -> Result<Controller, OmError> {
-        if candidates.is_empty() {
-            return Err(SelectionRefusal::NoCandidate.into());
+        let refuse = |what: &str, detail: String| {
+            OmError::Refused(format!("selection.controller: {what} ({site}{detail})"))
+        };
+        if Operation::from_id(site.operation).is_none() {
+            return Err(refuse(
+                "the site's operation id is not in the kernel vocabulary",
+                String::new(),
+            ));
         }
-        let policy_digest = policy_digest(policy);
-        let receipts: Vec<LosslessReceipt> = candidates.iter().map(|c| c.receipt).collect();
+        if let Err(e) = Band::from_id(site.band) {
+            return Err(refuse(
+                "the site's band id is not in the kernel vocabulary",
+                format!(": {e}"),
+            ));
+        }
+        if candidates.is_empty() {
+            return Err(refuse("no candidate variant", String::new()));
+        }
+        candidates.sort_by_key(|c| c.variant);
+        for pair in candidates.windows(2) {
+            if pair[0].variant == pair[1].variant {
+                return Err(refuse(
+                    "a variant is listed twice",
+                    format!(", variant={}", pair[0].variant.0),
+                ));
+            }
+        }
+        for c in &candidates {
+            if KernelVariant::from_id(c.variant).is_none() {
+                return Err(refuse(
+                    "a candidate's variant id is not in the kernel vocabulary",
+                    format!(", variant={}", c.variant.0),
+                ));
+            }
+            match c.seed_cost {
+                Some(0) => {
+                    return Err(refuse(
+                        "a seed cost of zero is not a measurement",
+                        format!(", variant={}", c.variant.0),
+                    ))
+                }
+                Some(cost) if cost > MAX_COST => {
+                    return Err(refuse(
+                        "a seed cost above the largest cost the ledger holds",
+                        format!(", variant={}, seed={cost}, max={MAX_COST}", c.variant.0),
+                    ))
+                }
+                _ => {}
+            }
+        }
+        let seeded = candidates.iter().filter(|c| c.seed_cost.is_some()).count();
+        match (seeded, seeds_from) {
+            (0, Some(_)) => {
+                return Err(refuse(
+                    "a source of seed costs is stated and no candidate has one",
+                    String::new(),
+                ))
+            }
+            (n, None) if n > 0 => {
+                return Err(refuse(
+                    "a seed cost has no stated source",
+                    format!(", seeded={n}"),
+                ))
+            }
+            _ => {}
+        }
         let beliefs: Vec<Belief> = candidates
             .iter()
             .map(|c| Belief {
-                predicted: c.seed_cost,
+                seed: c.seed_cost,
+                window: VecDeque::new(),
+                measured_at: None,
             })
             .collect();
-        // Choose the lowest-seed candidate; ties by name order so two runs
-        // agree (no clock, no map iteration order).
-        let chosen = pick_lowest(&candidates, &beliefs);
-        let ledger = SelectionLedger::new(policy_digest);
+        // Sorted by variant id, so `min_by_key` (first minimum) takes the
+        // lower id among equals, and `None` sorts after every `Some`.
+        let chosen = (0..beliefs.len())
+            .min_by_key(|&i| (beliefs[i].seed.is_none(), beliefs[i].seed))
+            .expect("not empty");
+        let lowest = beliefs[chosen].seed;
+        let initial_rule = if candidates.len() == 1 {
+            InitialRule::Only
+        } else if lowest.is_none() {
+            InitialRule::NoSeedByLowerId
+        } else if beliefs.iter().filter(|b| b.seed == lowest).count() > 1 {
+            InitialRule::SeedTieByLowerId
+        } else {
+            InitialRule::LowestSeed
+        };
+        let header = SelectionHeader {
+            policy: policy_digest(policy),
+            site,
+            tuning,
+            rng_seed,
+            seeds_from,
+            candidates: candidates.clone(),
+            initial: candidates[chosen].variant,
+            initial_rule,
+        };
         Ok(Controller {
-            policy_digest,
+            site,
             candidates,
-            receipts,
             beliefs,
             chosen,
-            exploration,
-            budget,
-            ledger,
+            tuning,
+            ledger: SelectionLedger::new(header),
             rng: Rng::from_seed(rng_seed),
             step: 0,
-            pending_index: chosen,
-            pending_explored: false,
+            switched_at: None,
+            dwell: tuning.cooldown,
+            settled: true,
+            pending: None,
         })
     }
 
-    pub fn exploration_share(&self) -> ExplorationShare {
-        self.exploration
+    pub fn site(&self) -> Site {
+        self.site
     }
 
-    pub fn budget(&self) -> StepBudget {
-        self.budget
+    pub fn tuning(&self) -> Tuning {
+        self.tuning
     }
 
     pub fn ledger(&self) -> &SelectionLedger {
         &self.ledger
     }
 
-    pub fn step(&self) -> u32 {
+    pub fn step(&self) -> u64 {
         self.step
     }
 
-    pub fn chosen(&self) -> &VariantName {
-        &self.candidates[self.chosen].name
+    pub fn chosen(&self) -> VariantId {
+        self.candidates[self.chosen].variant
     }
 
+    /// Steps after the last switch during which no further switch is made.
+    pub fn dwell(&self) -> u32 {
+        self.dwell
+    }
+
+    /// Sorted by variant id.
     pub fn candidates(&self) -> &[Candidate] {
         &self.candidates
     }
 
-    /// Variant the controller would run on step `step_state.step`. The input
-    /// `step_state.step` must equal `self.step` (the controller does not peek
-    /// into the future); any other value is refused.
-    ///
-    /// Reads no clock: every branch is on integer state the caller holds.
-    pub fn decide(&mut self, step_state: StepState) -> Result<VariantName, OmError> {
-        if self.step != step_state.step {
-            return Err(OmError::Refused(format!(
-                "selection.controller.decide: step mismatch (controller={}, state={})",
-                self.step, step_state.step
-            )));
-        }
-        if self.step >= self.budget.0 {
-            return Err(SelectionRefusal::BudgetExhausted(self.budget.0).into());
-        }
-        let explored = self.rng.bernoulli(self.exploration.thousandths());
-        let index = if explored && self.candidates.len() > 1 {
-            // Pick any candidate that is not the chosen one; use the next
-            // rng value modulo `len-1`, then shift past the chosen index.
-            let n = self.candidates.len() - 1;
-            let r = self.rng.range(n);
-            if r >= self.chosen {
-                r + 1
-            } else {
-                r
-            }
-        } else {
-            self.chosen
-        };
-        // Signal exploration back to the caller through the pending_* fields
-        // read by `record`. We cache it so `record` writes it into the receipt
-        // without the caller having to pass it again.
-        self.pending_explored = explored;
-        self.pending_index = index;
-        // The queue depth, free memory and thermal fields are read into the
-        // chosen variant's belief as a stated hook: a variant may be marked
-        // inadmissible if free_memory is zero, so we refuse that case by
-        // falling back to the cheapest admissible candidate instead.
-        let _ = (
-            step_state.free_memory_bytes,
-            step_state.queue_depth,
-            step_state.thermal,
-        );
-        Ok(self.candidates[index].name.clone())
+    /// The controller's current belief of a candidate's cost, in nanoseconds
+    /// per row: the mean of its window, or its seed cost before its first
+    /// run. `None` for a variant that is no candidate or has neither.
+    pub fn belief(&self, variant: VariantId) -> Option<u64> {
+        let i = self.candidates.iter().position(|c| c.variant == variant)?;
+        self.beliefs[i].mean()
     }
 
-    /// Record the step's predicted and measured cost, re-select if the
-    /// measured cost drifts, and write the selection receipt.
-    ///
-    /// `variant` must equal the one `decide` returned on this step; `explored`
-    /// must equal the flag the controller set.
-    pub fn record(
-        &mut self,
-        predicted: u64,
-        measured: u64,
-        variant: &VariantName,
-        explored: bool,
-    ) -> Result<SelectionReceipt, OmError> {
-        if self.pending_index >= self.candidates.len()
-            || &self.candidates[self.pending_index].name != variant
+    fn stale(&self, i: usize) -> bool {
+        match self.beliefs[i].measured_at {
+            None => true,
+            Some(at) => self.step - at > u64::from(self.tuning.stale_after),
+        }
+    }
+
+    /// Fresh, and resting on a full window of consecutive runs.
+    fn confirmed(&self, i: usize) -> bool {
+        !self.stale(i) && self.beliefs[i].window.len() >= usize::from(self.tuning.window)
+    }
+
+    /// The leading candidate: among the others whose highest recent cost is
+    /// below the chosen variant's lowest by more than the hysteresis, the
+    /// one with the lowest such cost. Equal costs go to the lower variant
+    /// id, and the answer says so.
+    fn leader(&self) -> Option<(usize, Tie)> {
+        let floor = self.beliefs[self.chosen].low()?;
+        let keep = u128::from(ExplorationShare::DENOM - u32::from(self.tuning.hysteresis));
+        let leads = |high: u64| {
+            u128::from(high) * u128::from(ExplorationShare::DENOM) < u128::from(floor) * keep
+        };
+        let mut leading = (0..self.beliefs.len())
+            .filter(|&i| i != self.chosen)
+            .filter_map(|i| self.beliefs[i].high().map(|high| (high, i)))
+            .filter(|&(high, _)| leads(high));
+        let first = leading.next()?;
+        let mut best = first;
+        let mut tie = Tie::None;
+        for other in leading {
+            // Candidates are in variant-id order, so on an equal cost the
+            // earlier one, the lower id, stays.
+            if other.0 < best.0 {
+                best = other;
+                tie = Tie::None;
+            } else if other.0 == best.0 {
+                tie = Tie::LeadersByLowerId;
+            }
+        }
+        Some((best.1, tie))
+    }
+
+    /// The variant to run on step `step`, which must be the controller's own
+    /// next step. A second call before `record` is refused.
+    pub fn decide(&mut self, step: u64) -> Result<Decision, OmError> {
+        if step != self.step {
+            return Err(OmError::Refused(format!(
+                "selection.controller.decide: step mismatch ({}, controller={}, asked={step})",
+                self.site, self.step
+            )));
+        }
+        if self.pending.is_some() {
+            return Err(OmError::Refused(format!(
+                "selection.controller.decide: the last decision has no record ({}, step={step})",
+                self.site
+            )));
+        }
+        let unmeasured = (0..self.beliefs.len()).find(|&i| self.beliefs[i].mean().is_none());
+        let (index, reason, tie) = if let Some(i) = unmeasured {
+            (i, Reason::Unmeasured, Tie::None)
+        } else if let Some((i, tie)) = self.leader().filter(|&(i, _)| !self.confirmed(i)) {
+            (i, Reason::Confirm, tie)
+        } else if self.candidates.len() > 1
+            && self.rng.bernoulli(self.tuning.exploration.thousandths())
         {
+            let r = self.rng.range(self.candidates.len() - 1);
+            (
+                if r >= self.chosen { r + 1 } else { r },
+                Reason::Explore,
+                Tie::None,
+            )
+        } else {
+            (self.chosen, Reason::Exploit, Tie::None)
+        };
+        self.pending = Some((index, reason, tie));
+        Ok(Decision {
+            variant: self.candidates[index].variant,
+            reason,
+        })
+    }
+
+    /// Record the measured cost of the step `decide` last answered, in
+    /// nanoseconds per row, re-select, and write the receipt. The prediction
+    /// in the receipt is the controller's own belief before the step.
+    ///
+    /// Refused by name: no decision pending, a measured cost of zero or
+    /// above [`MAX_COST`].
+    pub fn record(&mut self, measured: u64) -> Result<SelectionReceipt, OmError> {
+        let Some((index, reason, mut tie)) = self.pending else {
             return Err(OmError::Refused(format!(
-                "selection.controller.record: variant does not match the one decide returned \
-                 (variant=\"{variant}\")"
+                "selection.controller.record: no decision is pending ({}, step={})",
+                self.site, self.step
+            )));
+        };
+        if measured == 0 {
+            return Err(OmError::Refused(format!(
+                "selection.controller.record: a cost of zero is not a measurement \
+                 ({}, step={})",
+                self.site, self.step
             )));
         }
-        if explored != self.pending_explored {
+        if measured > MAX_COST {
             return Err(OmError::Refused(format!(
-                "selection.controller.record: exploration flag does not match decide \
-                 (record={explored}, decide={})",
-                self.pending_explored
+                "selection.controller.record: a cost above the largest cost the ledger holds \
+                 ({}, step={}, measured={measured}, max={MAX_COST})",
+                self.site, self.step
             )));
         }
-        let index = self.pending_index;
-        // Update the variant's belief with the measured cost.
-        let old = self.beliefs[index].predicted;
-        let updated = ewma_update(old, measured);
-        self.beliefs[index].predicted = updated;
-        // Re-select rule: the chosen variant is the one with the lowest EWMA
-        // among the candidate set. Ties by index order (no clock, no map).
-        //
-        // Mutant 2 (re-select rule): replace `argmin` over all candidates
-        // with "re-select only when the current chosen variant's EWMA exceeds
-        // twice its seed". Caught by `tests/selection.rs`
-        // `the_controller_moves_off_a_slowed_variant_within_the_stated_bound`
-        // which quotes SLOWDOWN_RESPONSE_BOUND and fails the mutant on a
-        // measured doubling that does not hit twice the seed.
-        self.chosen = pick_lowest(&self.candidates, &self.beliefs);
-        let receipt_tag = self.receipts[index];
-        let receipt = self.ledger.seal_and_append(
-            self.step,
-            self.candidates[index].name.clone(),
+        let predicted = self.beliefs[index].mean();
+        // The chosen variant runs on most steps; its window slides across
+        // the steps another candidate took, unless it went stale. Any other
+        // window holds consecutive runs only: a sample is never set beside a
+        // value from another time.
+        let consecutive = self.step > 0 && self.beliefs[index].measured_at == Some(self.step - 1);
+        let keep = if index == self.chosen {
+            !self.stale(index)
+        } else {
+            consecutive
+        };
+        let belief = &mut self.beliefs[index];
+        if !keep {
+            belief.window.clear();
+        }
+        if belief.window.len() >= usize::from(self.tuning.window) {
+            belief.window.pop_front();
+        }
+        belief.window.push_back(measured);
+        belief.measured_at = Some(self.step);
+
+        let held = self.switched_at.map(|at| self.step - at);
+        let cooled = held.is_none_or(|held| held >= u64::from(self.dwell));
+        // A switch compares two full, fresh windows of this run's present
+        // regime.
+        if cooled && self.confirmed(self.chosen) {
+            if let Some((i, at_switch)) = self.leader().filter(|&(i, _)| self.confirmed(i)) {
+                self.chosen = i;
+                self.switched_at = Some(self.step);
+                tie = tie.max(at_switch);
+                // A choice left before it held twice its dwell was no
+                // regime: the next one must hold twice as long. Two choices
+                // in a row that held give half of that back, down to the
+                // cool-down.
+                if let Some(held) = held {
+                    let regime = held >= 2 * u64::from(self.dwell);
+                    if !regime {
+                        self.dwell = self.dwell.saturating_mul(2);
+                    } else if self.settled {
+                        self.dwell = (self.dwell / 2).max(self.tuning.cooldown);
+                    }
+                    self.settled = regime;
+                }
+            }
+        }
+        // Both are at most `MAX_COST`, so the difference fits.
+        let error = match predicted {
+            Some(p) => measured as i64 - p as i64,
+            None => 0,
+        };
+        let receipt = self.ledger.seal_and_append(SelectionReceiptBody {
+            policy: Digest32::ZERO,
+            prev: Digest32::ZERO,
+            seq: 0,
+            step: self.step,
+            site: self.site,
+            ran: self.candidates[index].variant,
+            reason,
             predicted,
             measured,
-            explored,
-            self.exploration,
-            receipt_tag,
-        );
-        self.step = self.step.saturating_add(1);
-        self.pending_index = self.chosen;
-        self.pending_explored = false;
+            error,
+            chosen: self.candidates[self.chosen].variant,
+            tie,
+            dwell: self.dwell,
+            tuning: self.tuning,
+            receipt: self.candidates[index].receipt,
+        });
+        self.step += 1;
+        self.pending = None;
         Ok(receipt)
     }
 }
 
-fn pick_lowest(candidates: &[Candidate], beliefs: &[Belief]) -> usize {
-    debug_assert_eq!(candidates.len(), beliefs.len());
-    debug_assert!(!candidates.is_empty());
-    let mut best = 0;
-    let mut best_cost = beliefs[0].predicted;
-    let mut best_name = candidates[0].name.as_str();
-    for i in 1..candidates.len() {
-        let cost = beliefs[i].predicted;
-        let name = candidates[i].name.as_str();
-        if cost < best_cost || (cost == best_cost && name < best_name) {
-            best = i;
-            best_cost = cost;
-            best_name = name;
-        }
-    }
-    best
+/// The controllers of a run, one per site.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionTable {
+    sites: std::collections::BTreeMap<Site, Controller>,
 }
 
-/// A refused receipt-less variant. The controller refuses it as a candidate
-/// with the stated name (lossless-first, Q12). Used by the "variant without a
-/// receipt is refused as a candidate" test.
-pub fn require_receipt(
-    name: &VariantName,
-    receipt: Option<LosslessReceipt>,
-) -> Result<(), OmError> {
-    match receipt {
-        Some(_) => Ok(()),
-        None => Err(SelectionRefusal::MissingReceipt(name.clone()).into()),
+impl SelectionTable {
+    pub fn new() -> SelectionTable {
+        SelectionTable::default()
     }
+
+    /// Refuses a second controller for one site by name.
+    pub fn insert(&mut self, controller: Controller) -> Result<(), OmError> {
+        let site = controller.site();
+        if self.sites.contains_key(&site) {
+            return Err(OmError::Refused(format!(
+                "selection.table: the site has a controller ({site})"
+            )));
+        }
+        self.sites.insert(site, controller);
+        Ok(())
+    }
+
+    /// Refuses a site with no controller by name: a kernel choice nothing
+    /// decides is a hole, not a default.
+    pub fn at(&mut self, site: Site) -> Result<&mut Controller, OmError> {
+        self.sites.get_mut(&site).ok_or_else(|| {
+            OmError::Refused(format!(
+                "selection.table: no controller for the site ({site})"
+            ))
+        })
+    }
+
+    /// In site order.
+    pub fn controllers(&self) -> impl Iterator<Item = &Controller> {
+        self.sites.values()
+    }
+}
+
+/// A variant without a lossless receipt is no candidate (lossless-first,
+/// Q12). Refused with the variant's id.
+pub fn require_receipt(
+    variant: VariantId,
+    receipt: Option<LosslessReceipt>,
+) -> Result<LosslessReceipt, OmError> {
+    receipt.ok_or_else(|| {
+        OmError::Refused(format!(
+            "selection.controller: a variant without a lossless receipt is not a candidate \
+             (variant={})",
+            variant.0
+        ))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Certifier addition (review `evidence/review/v2-R15.txt` F5): the
-    /// stated weight of 1/4 on the new observation is pinned, since the
-    /// controller tests passed with a weight of 3/4.
-    #[test]
-    fn the_ewma_weight_is_one_quarter_on_the_new_observation() {
-        assert_eq!(ewma_update(100, 200), 125);
-        assert_eq!(ewma_update(200, 100), 175);
-        assert_eq!(ewma_update(0, 4), 1);
-        assert_eq!(ewma_update(u64::MAX, u64::MAX), u64::MAX);
-    }
-    use crate::receipt::policy_digest;
     use om_ir::regulator::{
-        Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights, Q32_31,
+        Bases, Calibration, Mode, PolicyVersion, ThrottleRule, Weights, Q32_31,
     };
 
-    pub(super) fn test_policy() -> Policy {
+    fn policy(version: u32) -> Policy {
         let weights = Weights::new(Q32_31(1 << 20), Q32_31(0), Q32_31(0), Q32_31(0)).unwrap();
         Policy::new(
-            PolicyVersion(1),
+            PolicyVersion(version),
             Bases::new(4, 2).unwrap(),
             Mode::Shadow,
             ThrottleRule::StrainedBand,
@@ -697,76 +1198,129 @@ mod tests {
         .unwrap()
     }
 
-    fn policy() -> Policy {
-        test_policy()
-    }
-
-    fn two_candidates() -> Vec<Candidate> {
-        vec![
-            Candidate {
-                name: VariantName::new("oracle").unwrap(),
-                receipt: LosslessReceipt::Bitwise,
-                seed_cost: 1_000,
-            },
-            Candidate {
-                name: VariantName::new("oracle-tiled").unwrap(),
-                receipt: LosslessReceipt::RowInvariant,
-                seed_cost: 900,
-            },
-        ]
-    }
-
-    #[test]
-    fn exploration_share_refuses_above_one() {
-        assert!(ExplorationShare::new(1_001).is_err());
-        assert!(ExplorationShare::new(0).is_ok());
-        assert!(ExplorationShare::new(1_000).is_ok());
-    }
-
-    #[test]
-    fn controller_starts_at_the_lowest_seed_cost() {
-        let c = Controller::new(
-            &policy(),
-            two_candidates(),
-            ExplorationShare::NONE,
-            StepBudget(16),
-            1,
-        )
-        .unwrap();
-        assert_eq!(c.chosen().as_str(), "oracle-tiled");
-    }
-
-    #[test]
-    fn an_empty_candidate_set_is_refused_by_name() {
-        let e = Controller::new(
-            &policy(),
-            Vec::new(),
-            ExplorationShare::NONE,
-            StepBudget(8),
-            1,
-        )
-        .unwrap_err();
-        assert!(e.to_string().contains("no candidate variant"), "{e}");
-    }
-
-    #[test]
-    fn selection_receipt_is_the_sha256_of_its_canonical_bytes() {
-        let body = SelectionReceiptBody {
-            policy: policy_digest(&policy()),
-            prev: Digest32::ZERO,
-            seq: 0,
-            step: 0,
-            chosen: VariantName::new("oracle").unwrap(),
-            predicted: 1_000,
-            measured: 2_000,
-            error: 1_000,
-            explored: false,
-            exploration: ExplorationShare(50),
-            receipt: LosslessReceipt::Bitwise,
+    fn ran(steps: u64) -> Controller {
+        let site = Site {
+            operation: Operation::ALL[0].id(),
+            band: Band::of(om_ir::core::Phase::Decode, 4, 1024).unwrap().id(),
         };
-        let d = selection_body_digest(&body);
-        let bytes = body.encode();
-        let want = sha2::Sha256::digest(&bytes);
-        assert_eq!(d.0, want.as_slice());
+        let candidates = KernelVariant::ALL[..2]
+            .iter()
+            .map(|v| Candidate {
+                variant: v.id(),
+                receipt: LosslessReceipt::FamilyDefinition,
+                seed_cost: None,
+            })
+            .collect();
+        let tuning = Tuning::new(ExplorationShare::new(100).unwrap(), 50, 4, 16, 2).unwrap();
+        let mut c = Controller::new(&policy(1), site, candidates, tuning, 9, None).unwrap();
+        let first = c.candidates()[0].variant;
+        for step in 0..steps {
+            let d = c.decide(step).unwrap();
+            // The first candidate is dear until step 40, then cheap.
+            let dear = (d.variant == first) == (step < 40);
+            c.record(if dear { 2_000 } else { 1_000 }).unwrap();
+        }
+        c
+    }
+
+    #[test]
+    fn shares_and_tuning_refuse_what_they_state() {
+        assert!(ExplorationShare::new(1_001).is_err());
+        assert!(ExplorationShare::new(1_000).is_ok());
+        let none = ExplorationShare::NONE;
+        assert!(Tuning::new(none, 50, 4, 16, 8).is_ok());
+        for (tuning, what) in [
+            (Tuning::new(none, 0, 4, 16, 8), "hysteresis of zero"),
+            (
+                Tuning::new(none, 1_000, 4, 16, 8),
+                "hysteresis of 1 or more",
+            ),
+            (Tuning::new(none, 50, 0, 16, 8), "cool-down of zero"),
+            (Tuning::new(none, 50, 4, 16, 1), "window below 2"),
+            (
+                Tuning::new(none, 50, 4, 7, 8),
+                "stale_after is below the window",
+            ),
+        ] {
+            let e = tuning.unwrap_err().to_string();
+            assert!(e.contains(what), "{e}");
+            assert!(e.contains("window="), "{e}");
+        }
+        assert!(Tuning::new(none, 999, 1, 2, 2).is_ok());
+        assert!(Tuning::new(none, 1, 1, 8, 8).is_ok());
+    }
+
+    #[test]
+    fn a_ledger_replays_and_a_changed_one_does_not() {
+        let c = ran(120);
+        let ledger = c.ledger().clone();
+        assert!(ledger
+            .receipts()
+            .iter()
+            .any(|r| r.body().chosen != ledger.header().initial));
+        ledger.replay(&policy(1)).unwrap();
+
+        // Another policy: the header is not the one this policy writes.
+        let e = ledger.replay(&policy(2)).unwrap_err().to_string();
+        assert!(e.contains("the header is not the one"), "{e}");
+
+        // Reseal one receipt with another field, keeping the chain whole.
+        let reseal = |change: &dyn Fn(&mut SelectionReceiptBody)| {
+            let mut forged = SelectionLedger::new(ledger.header.clone());
+            for (seq, r) in ledger.receipts.iter().enumerate() {
+                let mut body = r.body;
+                if seq == 60 {
+                    change(&mut body);
+                }
+                forged.seal_and_append(body);
+            }
+            forged
+        };
+        reseal(&|_| {}).replay(&policy(1)).unwrap();
+        for change in [
+            (&|b: &mut SelectionReceiptBody| b.chosen = VariantId(b.chosen.0 ^ 1))
+                as &dyn Fn(&mut SelectionReceiptBody),
+            &|b| b.reason = Reason::Unmeasured,
+            &|b| b.predicted = b.predicted.map(|p| p + 1),
+            &|b| b.error += 1,
+            &|b| b.dwell += 1,
+            &|b| b.tie = Tie::LeadersByLowerId,
+            &|b| b.measured += 700,
+        ] {
+            let e = reseal(change).replay(&policy(1)).unwrap_err().to_string();
+            assert!(e.contains("a receipt differs from the replayed one"), "{e}");
+            assert!(e.contains("seq=60,"), "{e}");
+        }
+
+        // A changed header: another rng seed, another first choice.
+        let mut other = ledger.clone();
+        other.header.rng_seed += 1;
+        assert!(other.replay(&policy(1)).is_err());
+        let mut other = ledger.clone();
+        other.header.initial_rule = InitialRule::LowestSeed;
+        let e = other.replay(&policy(1)).unwrap_err().to_string();
+        assert!(e.contains("the header is not the one"), "{e}");
+
+        // A head that is not the last receipt's digest.
+        let mut other = ledger.clone();
+        other.head = Digest32::ZERO;
+        let e = other.replay(&policy(1)).unwrap_err().to_string();
+        assert!(
+            e.contains("the head is not the last receipt's digest"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn the_first_receipt_is_chained_to_the_header() {
+        let c = ran(1);
+        let ledger = c.ledger();
+        assert_eq!(ledger.receipts()[0].body().prev, ledger.header().digest());
+        let mut other = ledger.header().clone();
+        other.rng_seed += 1;
+        assert_ne!(other.digest(), ledger.header().digest());
+        let mut other = ledger.header().clone();
+        other.tuning.window += 1;
+        assert_ne!(other.digest(), ledger.header().digest());
     }
 }
