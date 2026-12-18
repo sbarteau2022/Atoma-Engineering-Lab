@@ -137,3 +137,9 @@ IS THE WORK ON THE RIGHT PATH (reviewer's judgement, from the repository's own r
 Recommended order: finish B1 (batching, facts at attach), sit PR-INF-1-M1b once to get a
 second T row, then PR-RECALL-1 on the served path, before any further paged-read or
 kernel-card work.
+
+ORCHESTRATOR AUDIT (engine thread, 2026-12-18, owner's queue ruling of 17:44Z)
+PR 103 adds this file only; CI green at its head. It is an audit, not code: merged as evidence.
+Its findings stay owed where not yet closed (F1 was fixed in cb4b2be; the rule it asks for, no
+certification while main's gate is red, is now kept by checking CI on main before each merge).
+CERTIFIED: PR 103 at 83319ca406b64c679133f0b280e63f8845687d5bda8c34a5760def4627627e0d
