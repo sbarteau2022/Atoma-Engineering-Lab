@@ -1,0 +1,44 @@
+// Provenance: written in this repository, 2026-12-18, for the K-E4 rows sweep (ONE_MIND.md 3.4.5.1, K-LIN-3 item 8).
+// Consumers: rt_qmv_rows_ru.h (its launcher refuses through it), scripts/bench/qmv_rows_sweep.mm (the shipped
+// rt_qmv_rows is called only after it), native/rt/tests/test_qmv_rows_check.cpp. No MLX here, so the refusals are
+// tested on any machine.
+//
+// What a row kernel of the qmv_fast family can take: 1 to cap rows of x [rows, cols], one affine matrix [out, cols]
+// packed into words of 32 bits, group 64, 4 or 8 bits. MLX sends one row to qmv_fast only when cols is a multiple of
+// 512, and a simdgroup writes 4 of the 8 output rows a threadgroup holds, so out is a multiple of 8.
+#pragma once
+
+#include <string>
+
+namespace rt {
+
+struct QmvRowsCall {
+    int rows;        // rows of x
+    int cols;        // columns of x, the matrix's input width
+    int out;         // rows of the matrix
+    int bits;        // 4 or 8
+    int w_words;     // packed words a matrix row
+    int scale_rows;  // rows of scales (and of biases)
+    int scale_cols;  // groups a matrix row
+};
+
+// Empty when the call can launch; otherwise the refusal, which starts with the name of the broken rule.
+inline std::string qmv_rows_refusal(const QmvRowsCall& c, int cap) {
+    auto n = [](int v) { return std::to_string(v); };
+    if (c.rows < 1) return "rows below 1 (rows=" + n(c.rows) + ")";
+    if (c.rows > cap) return "rows above the cap (rows=" + n(c.rows) + ", cap=" + n(cap) + ")";
+    if (c.bits != 4 && c.bits != 8) return "bits not 4 or 8 (bits=" + n(c.bits) + ")";
+    if (c.cols < 512 || c.cols % 512 != 0) return "cols not a multiple of 512 (cols=" + n(c.cols) + ")";
+    if (c.out < 8 || c.out % 8 != 0) return "out not a multiple of 8 (out=" + n(c.out) + ")";
+    if (static_cast<long long>(c.w_words) * 32 != static_cast<long long>(c.cols) * c.bits) {
+        return "packed width does not match cols (words=" + n(c.w_words) + ", cols=" + n(c.cols) + ", bits=" +
+               n(c.bits) + ")";
+    }
+    if (c.scale_rows != c.out || static_cast<long long>(c.scale_cols) * 64 != c.cols) {
+        return "group not 64 (scales " + n(c.scale_rows) + "x" + n(c.scale_cols) + " for a matrix " + n(c.out) +
+               "x" + n(c.cols) + ")";
+    }
+    return "";
+}
+
+}  // namespace rt
