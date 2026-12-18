@@ -996,3 +996,35 @@ F-9  Process debts of this thread. PH-1 went straight to main (eb2ecf0,
             receipt and a memory entry, attempts in the report.
     third   CTX-2 (work graph on om-dag) and CTX-3 (slices), after the
             engine thread agrees how the graph sits on the DAG.
+
+  14a. THE ORCHESTRATOR'S OWN PASS (owner, 2026-12-18 23:05Z)
+
+  The owner: the orchestrator does the same R22 pass when it designs the
+  task decomposition, but with a fresh deep-dive research pull, and then
+  submits what the hosted Qdrant lacks into it, to keep it current.
+
+  As policy, in order:
+    1  query the hosted library for the problem (as every run does);
+    2  pull fresh research from the frontier, regardless of what step 1
+       returned, because the library only knows what it was last given;
+    3  difference: what step 2 found that step 1 did not return;
+    4  design the decomposition and cut the slices (section 14) from both;
+    5  submit the difference to the hosted library;
+    6  commit the summary to the short-term memory, as any run does.
+
+  Rules for step 5, since it is the first thing this harness writes
+  outside the machine (ruling R-3 covered telemetry only):
+    - Only research from public sources is submitted, each entry with
+      its source, the date read, and the digest of the receipt of the
+      pull that found it. Never the owner's code, prompts, replies,
+      paths or run records.
+    - An entry is checked against the library first and not submitted
+      twice; a changed source supersedes its old entry by reference, it
+      does not silently overwrite it.
+    - The submission is a queued, chained record in the run folder first
+      and is sent from there, so what was sent can be shown and a failed
+      send is retried, not lost. Over TLS only.
+    - Writing is the orchestrator's right. A subagent proposes entries in
+      its returned slice; it does not write to the library itself.
+  Built in LIB-H (the hosted client), which now needs a write path as
+  well as a read path, and still waits on the endpoint.
