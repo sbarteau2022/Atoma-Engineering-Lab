@@ -50,3 +50,48 @@ branches conflict on the generated index line, so the janitor cannot merge
 them cleanly).
 CERTIFIED: PR 100 at b5bfa297b530736cde10ff46b4f9e4ce12ba909d03ea5e498fa942f5803e1359
 CERTIFIED: PR 101 at 2084d55ba3bed94a88f45ccd9cc126f2159f7b396ce211d6db356da9959d17c6
+
+======================================================================
+Part 2: B2-LIN (PR 102, K-LIN-1 to K-LIN-6), reviewed 2026-12-18
+Reviewer: orchestrator (engine thread); author: B2-LIN subagent. Text only.
+
+Checked by recomputation, not by reading the author's numbers:
+- Matrix bytes a decode row: 375,947,264 B codes (R-023, 4-bit) + 11,748,352
+  groups x 2 x 2 B = 46,993,408 B scales and biases (R-032 group count) =
+  422,940,672 B; 8-bit 751,894,528 + 46,993,408 = 798,887,936 B. Adding
+  997,568 B of other floats gives R-023's 47,990,976 B float total. Agrees.
+- Tied head: 248,320 x 1,024 = 254,279,680 weights (per-tensor TSV row 1);
+  4-bit 127,139,840 + 3,973,120 x 4 = 143,032,320 B; 8-bit 270,172,160 B.
+  33.82% of row matrix bytes; 31.05% of 460.7 MB and 32.29% of 836.8 MB
+  (R-032). Agrees.
+- Gather: 1,024 x 4/8 + 16 x 4 = 576 B, 8-bit 1,088 B. Layer matrices
+  751,894,528 - 254,279,680 = 497,614,848 weights. Agrees.
+- Registers of rt_qmv_rows: x_thread[ROWS][16] + sum[ROWS] + result[ROWS][4]
+  = 21 x ROWS floats at 4-bit (rt_qmv_rows.h:34-36). Agrees.
+- Citations re-read: rt_qmv_rows.h:51-53, :70, :76-81, :82;
+  rt_mlx_model_executor.cpp:729, :868-880, :882-891, :918-927; MLX
+  quantized.h:333, :449 (factored return), :620 (per-weight dequantize),
+  :3060 (affine_dequantize). The local mlx 0.32.5 quantized.h has SHA-256
+  3bcdd29b...4cbea, the hash the qmv-rows AUDIT records. All agree.
+
+Findings (none blocks the design text):
+F9  quantized.cpp:2226 and the qmm_splitk / qmv_mma dispatch reading could
+    not be re-read here (the pip package ships kernel headers only). The card
+    gives the file's SHA-256 truncated (242cc50d...e6b2); the full hash belongs
+    in evidence/intake/qmv-rows/AUDIT.txt beside the header's. Owed by the
+    author; until then the K-E2 answer is READ by one reader.
+F10 K-LIN-2/4 cite linear() at rt_mlx_model_executor.cpp:868-880, which
+    holds DEL-2's scale arm. When janitor PR 99 merges, those line numbers
+    move; re-cite in the change that merges it.
+F11 Marlin (arXiv:2408.11743) and Apple's M1 announcement are cited with URL
+    and read date but have no FRONTIER.md id. Owed: add them under A-KERN.
+F12 K-R1 has no field for the dequantization form (K-LIN-6). Sent to B2-NET.
+F13 §3.4.5 item 3 said the head is "about a quarter" of the weight bytes; that
+    is its checkpoint share. Corrected by the orchestrator in the merge to
+    33.8% of a row's matrix bytes (outside the author's heading, so mine).
+F14 The 3.04 us per MLX op (LIT-A-KERN-06, dagger) and the 2.6 TFLOPS knee are
+    used only as bounds and labelled so; no measured claim rests on them.
+
+Verdict: CERTIFIED as design text. Merged by the orchestrator (index line
+conflict with PRs 100 and 101).
+CERTIFIED: PR 102 at 8f411e5a56355c752ac928450436504cc13908c9b62c58a8c5ab75c77856ae9b
