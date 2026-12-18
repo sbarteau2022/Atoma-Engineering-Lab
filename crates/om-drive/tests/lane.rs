@@ -148,6 +148,69 @@ fn a_gated_delta_run_with_the_lane_gives_the_tokens_of_the_run_without() {
     lane_tokens_equal(true);
 }
 
+/// The R15 review's construction (B1): whatever the first token y0 is,
+/// "... 200 201 y0" occurred before and was followed by "203 204", and 204
+/// is the request's stop token. The lane must not draft it.
+#[test]
+fn a_stop_token_the_lane_would_copy_is_cut_from_the_draft_and_the_run_completes() {
+    let f = Fixture::new(false);
+    let mut p = prompt(7, 6);
+    for y in 0..260 {
+        p.extend([200, 201, y, 203, 204]);
+    }
+    p.extend([200, 201]);
+    let req = Request {
+        stop_tokens: vec![204],
+        ..request(1, p, 8)
+    };
+    let shape = Shape {
+        pages: 400,
+        token_budget: 64,
+        prefill_chunk: 64,
+        ..one_at_a_time()
+    };
+    let (_, plain) = drive(&f, shape, &f.spec, std::slice::from_ref(&req));
+    let (d, got) = drive(
+        &f,
+        shape,
+        &lane_spec(&f, DraftLength::MatchLength),
+        std::slice::from_ref(&req),
+    );
+    assert_eq!(got, plain);
+    // The lane drafted (the stop token cut "203 204" to "203"), and no
+    // step failed: the core refuses a draft holding a stop token as a
+    // policy fault and latches it, which `drive` would have unwrapped.
+    let (passes, _, _) = totals(&d.lane_tables().unwrap());
+    assert!(passes > 0, "the lane never drafted");
+    assert!(d.last_failure().is_none());
+}
+
+/// Accepted and rejected draft rows land on pages that an earlier request
+/// wrote and the recorder digested (a small pool, no prefix cache, one
+/// sequence at a time), with the digest check on: a write-stamp range of the
+/// binding without the drafts (R15 mutant R6) leaves a stale digest that the
+/// check refuses by name.
+#[test]
+fn draft_rows_on_recycled_pages_keep_every_reused_digest_true() {
+    for recurrent in [false, true] {
+        let f = Fixture::new(recurrent);
+        let shape = Shape {
+            pages: 16,
+            prefix_cache: false,
+            ..one_at_a_time()
+        };
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs());
+        for length in [DraftLength::MatchLength, DraftLength::Fixed(4)] {
+            let (d, got) = drive(&f, shape, &lane_spec(&f, length), &reqs());
+            assert_eq!(got, plain, "recurrent={recurrent}, {length:?}");
+            let (passes, drafted, accepted) = totals(&d.lane_tables().unwrap());
+            assert!(passes > 0 && accepted < drafted, "{length:?}");
+            let (hashed, reused) = d.page_digest_counts();
+            assert!(hashed > 0 && reused > 0, "{length:?}: {hashed} {reused}");
+        }
+    }
+}
+
 #[test]
 fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_replays() {
     for recurrent in [false, true] {
@@ -166,12 +229,27 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
             live
         );
         om_drive::verify_run(&rec.dir, rec.digest, &spec).unwrap();
-        // Replayed without the lane, the scheduler's policy is another one:
-        // refused, by name.
-        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("drive."), "{e}");
+        // Replayed without the lane, or with another length, the scheduler's
+        // policy is another one: refused, naming both digests.
+        let logged = rec.manifest.sched_policy.to_string();
+        for (other, named) in [
+            (f.spec.clone(), "replay_draft=none"),
+            (
+                lane_spec(&f, DraftLength::Fixed(4)),
+                "replay_draft=Fixed(4)",
+            ),
+        ] {
+            let e = om_drive::verify_run(&rec.dir, rec.digest, &other)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.starts_with("drive.verify: the replay's scheduler policy is not the one the run was made under")
+                    && e.contains(&format!("logged={logged}, replay="))
+                    && !e.contains(&format!("replay={logged}"))
+                    && e.contains(named),
+                "{e}"
+            );
+        }
     }
 }
 

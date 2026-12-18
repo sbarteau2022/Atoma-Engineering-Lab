@@ -108,7 +108,7 @@ impl DraftLane {
         format!(
             "lane S (lookup): a suffix automaton over every token of the one greedy decode sequence of a step; \
              the longest suffix that occurred before, at least {MIN_MATCH} tokens, at its most recent earlier occurrence; \
-             drafts the tokens that followed it, {length}, at most the core's cap; \
+             drafts the tokens that followed it, {length}, at most the core's cap, cut before the request's first stop token; \
              the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
              and only a proposal the regulator admits is planned"
         )
@@ -276,7 +276,7 @@ pub struct Cell {
     pub length_bucket: u8,
 }
 
-/// Tokens per context bucket (owner's `meta_automaton.py`, line 52).
+/// Tokens per context bucket (owner's `meta_automaton.py`, line 50).
 const CONTEXT_BUCKET_TOKENS: u32 = 4096;
 
 impl Cell {
@@ -515,6 +515,12 @@ impl LaneState {
         .min(u32::from(MAX_DRAFTS));
         let start = end as usize + 1;
         let take = (want as usize).min(a.tokens.len() - start);
+        // A stop token ends the request, and the core refuses a draft that
+        // holds one: the draft stops before the first.
+        let take = a.tokens[start..start + take]
+            .iter()
+            .position(|t| view.stop_tokens.contains(t))
+            .unwrap_or(take);
         if take == 0 {
             return Ok(None);
         }
@@ -758,6 +764,127 @@ mod tests {
         }
     }
 
+    // ------------------------------------------- what the lane proposes
+
+    fn view<'a>(tokens: &'a [u32], stop: &'a [u32], cap: u32) -> DraftView<'a> {
+        DraftView {
+            seq_id: 1,
+            tokens,
+            salt: b"s",
+            stop_tokens: stop,
+            page_tokens: 4,
+            steps: 3,
+            cap,
+        }
+    }
+
+    /// The tokens lane S proposes for `tokens`, or `None` when it abstains.
+    fn proposed(length: DraftLength, tokens: &[u32], stop: &[u32], cap: u32) -> Option<Vec<u32>> {
+        let mut lane = LaneState::new(DraftLane { length }, digest(1), digest(2));
+        lane.propose(&view(tokens, stop, cap))
+            .unwrap()
+            .map(|p| p.tokens().to_vec())
+    }
+
+    #[test]
+    fn the_lane_proposes_what_followed_the_most_recent_match_and_stops_before_a_stop_token() {
+        // "1 2 3" ends the text and occurred twice before; the most recent
+        // occurrence (ending at index 8) was followed by 4 5 6 1 2 3.
+        let t = [1, 2, 3, 9, 8, 7, 1, 2, 3, 4, 5, 6, 1, 2, 3];
+        let m = DraftLength::MatchLength;
+        assert_eq!(proposed(m, &t, &[], 16), Some(vec![4, 5, 6]));
+        assert_eq!(
+            proposed(DraftLength::Fixed(5), &t, &[], 16),
+            Some(vec![4, 5, 6, 1, 2])
+        );
+        // The continuation ends with the text.
+        assert_eq!(
+            proposed(DraftLength::Fixed(16), &t, &[], 16),
+            Some(vec![4, 5, 6, 1, 2, 3])
+        );
+        assert_eq!(proposed(m, &t, &[], 2), Some(vec![4, 5]));
+        // Cut before the first stop token; abstain when it is the first.
+        assert_eq!(proposed(m, &t, &[6], 16), Some(vec![4, 5]));
+        assert_eq!(proposed(m, &t, &[5, 9], 16), Some(vec![4]));
+        assert_eq!(proposed(m, &t, &[4], 16), None);
+        // A match shorter than three tokens is no match.
+        assert_eq!(proposed(m, &[1, 2, 7, 1, 2], &[], 16), None);
+        // The proposal binds the chain hash of the tokens it was made over.
+        let mut lane = LaneState::new(DraftLane { length: m }, digest(1), digest(2));
+        let p = lane.propose(&view(&t, &[], 16)).unwrap().unwrap();
+        let fields = p.header(proposal_digest(&p)).fields();
+        assert_eq!(fields.prefix, prefix_digest(&t, 4, b"s"));
+        assert_eq!(
+            (
+                fields.prefix_len,
+                fields.made_at_step,
+                fields.model,
+                fields.policy
+            ),
+            (15, 3, digest(1), digest(2))
+        );
+    }
+
+    /// The lane on the live path: a regulator with the lane key admitted
+    /// for sequence 1, and the drafting policy over it.
+    fn live_lane() -> (DraftingPolicy, Rc<RefCell<Shared>>) {
+        let policy = regulator_policy(Mode::Shadow, 2, unit_weights().unwrap()).unwrap();
+        let lane = DraftLane {
+            length: DraftLength::MatchLength,
+        };
+        let shared = Rc::new(RefCell::new(Shared {
+            reg: crate::policy::RegSide::live(policy),
+            know: crate::policy::Knowledge::new(),
+            fault: None,
+            backend: om_ir::substrate::Backend::Reference,
+            lane: Some(LaneState::new(lane, digest(1), policy_digest(&policy))),
+        }));
+        shared
+            .borrow_mut()
+            .reg
+            .event(|r| r.admit(SeqId(1), &[lane_key(LOOKUP_LANE)]))
+            .unwrap();
+        let regulated = RegulatedPolicy::new(Rc::clone(&shared), Mode::Shadow);
+        (
+            DraftingPolicy::new(regulated, Rc::clone(&shared), lane),
+            shared,
+        )
+    }
+
+    fn last_verdict(shared: &Rc<RefCell<Shared>>) -> ProposalVerdict {
+        let sh = shared.borrow();
+        let crate::policy::RegSide::Live { log, .. } = &sh.reg else {
+            panic!("a live regulator");
+        };
+        match &log.receipts().last().unwrap().body().event {
+            EventBody::Propose(b) => b.verdict,
+            other => panic!("the last receipt is not a proposal: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_proposal_over_a_stale_prefix_is_refused_by_the_regulator_and_the_lane_abstains() {
+        let (policy, shared) = live_lane();
+        let t = [1, 2, 3, 9, 8, 7, 1, 2, 3, 4, 5, 6, 1, 2, 3];
+        let v = view(&t, &[], 16);
+        assert_eq!(policy.draft(&v), vec![4, 5, 6]);
+        assert_eq!(last_verdict(&shared), ProposalVerdict::Admitted);
+        // Plant a stale cache: the lane's chain hash of its last full page
+        // no longer matches the tokens. The binding is recomputed from the
+        // core's tokens, so the regulator refuses the prefix, receipted.
+        {
+            let mut sh = shared.borrow_mut();
+            let a = sh.lane.as_mut().unwrap().automata.get_mut(&1).unwrap();
+            *a.chain.last_mut().unwrap() = [0xee; 32];
+        }
+        assert_eq!(policy.draft(&v), Vec::<u32>::new());
+        assert_eq!(
+            last_verdict(&shared),
+            ProposalVerdict::Refused(om_ir::proposal::ProposalRefusal::Prefix)
+        );
+        assert!(shared.borrow().fault.is_none());
+    }
+
     // ------------------------------------------- rebuild: planted faults
 
     use crate::config::{regulator_policy, unit_weights};
@@ -956,21 +1083,70 @@ mod record_faults {
     }
 
     #[test]
+    fn a_lane_on_another_executor_than_the_reference_one_is_refused_by_name() {
+        use crate::config::{regulator_policy, unit_weights, DriveConfig};
+        use crate::pipeline::{build_engine, Pipeline};
+        use crate::policy::RegSide;
+        use om_ir::regulator::Mode;
+        use om_ir::substrate::Backend;
+        let f = Fixture::new(false);
+        let cfg = DriveConfig {
+            sched: super::common::sched_config(&f, super::common::Shape::small()),
+            regulator: regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+            ms_per_tick: 1,
+        };
+        let spec = crate::EngineSpec {
+            model: f.spec.model.clone(),
+            kv_dtype: Dtype::F32,
+            executor: crate::Executor::Reference,
+            draft: None,
+        };
+        let lane = super::DraftLane {
+            length: super::DraftLength::MatchLength,
+        };
+        let open = |backend| {
+            let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
+            Pipeline::open(
+                &cfg,
+                engine,
+                f.identity.clone(),
+                RegSide::live(cfg.regulator),
+                backend,
+                Some(lane),
+            )
+        };
+        let Err(e) = open(Backend::Mlx) else {
+            panic!("a lane opened on the MLX backend");
+        };
+        let e = e.to_string();
+        assert!(
+            e.starts_with("drive.lane: the draft lane verifies on the reference executor only")
+                && e.contains("executor=mlx"),
+            "{e}"
+        );
+        assert!(open(Backend::Reference).is_ok());
+    }
+
+    #[test]
     fn the_recorder_refuses_an_engine_answer_that_is_not_the_verify_of_the_plans_drafts() {
         let f = Fixture::new(false);
-        let mut engine = Engine::reference(
-            &f.spec.model,
-            Dtype::F32,
-            f.identity.record().parts().weights.0,
-            PoolConfig {
-                page_tokens: PT,
-                page_count: PAGES,
-                snapshot_count: 0,
-                max_in_flight: 1,
-            },
-        )
-        .unwrap();
-        let pages = engine.alloc_pages(PAGES).unwrap();
+        let fresh = || {
+            let mut e = Engine::reference(
+                &f.spec.model,
+                Dtype::F32,
+                f.identity.record().parts().weights.0,
+                PoolConfig {
+                    page_tokens: PT,
+                    page_count: PAGES,
+                    snapshot_count: 0,
+                    max_in_flight: 1,
+                },
+            )
+            .unwrap();
+            let pages = e.alloc_pages(PAGES).unwrap();
+            (e, pages)
+        };
+        let (mut engine, pages) = fresh();
         let mut rec = Recorder::new(f.identity.clone(), PT, 1).unwrap();
         let p = prompt(4, 6);
         rec.submitted(&request(1, p.clone(), 8));
@@ -986,8 +1162,24 @@ mod record_faults {
         assert_eq!(produced.len(), 1);
         let y0 = produced[0].1;
 
-        // One decode step with two drafts.
-        let drafts = vec![(y0 + 1) % VOCAB, (y0 + 2) % VOCAB];
+        // The solo run's next two tokens, from a second engine: as drafts
+        // both are accepted, and their rows (positions 7 and 8) reach a page
+        // (positions 8 to 11) the query row (position 6) does not.
+        let (mut solo, solo_pages) = fresh();
+        let mut ys = vec![];
+        let mut last = y0;
+        for (n, ctx) in [(0u64, 0u32), (1, 6), (2, 7)] {
+            let toks = if n == 0 { p.clone() } else { vec![last] };
+            let sp = plan(10 + n, vec![step(1, toks, ctx, &solo_pages, Vec::new())]);
+            last = solo
+                .run_drafted(&engine_plan(&sp).unwrap(), &[])
+                .unwrap()
+                .seqs[0]
+                .tokens[0];
+            ys.push(last);
+        }
+        assert_eq!(ys[0], y0);
+        let drafts = vec![ys[1], ys[2]];
         let verify = plan(2, vec![step(1, vec![y0], 6, &pages, drafts.clone())]);
         let (eplan, d) = engine_plan_with_drafts(
             &verify,
@@ -999,6 +1191,7 @@ mod record_faults {
         .unwrap();
         let report = engine.run_drafted(&eplan, &d).unwrap();
         let real = report.seqs[0].clone();
+        assert_eq!(real.accepted_drafts, 2);
         assert_eq!(real.tokens.len(), real.accepted_drafts as usize + 1);
 
         let planted = |edit: &dyn Fn(&mut StepReport)| {
@@ -1045,5 +1238,14 @@ mod record_faults {
             produced.iter().map(|p| p.1).collect::<Vec<_>>(),
             real.tokens
         );
+        // The receipt's appended pages are the ones the kept rows landed in:
+        // the query row's page and the page only the accepted rows reach.
+        let log = rec.log().unwrap();
+        let Some(om_core::Entry::Step(last)) = log.entries().last() else {
+            panic!("the last entry is not the verify step's receipt");
+        };
+        let appended: Vec<u64> = last.body().pages_appended.iter().map(|r| r.id).collect();
+        assert_eq!(appended, vec![pages[1].packed(), pages[2].packed()]);
+        assert_eq!(last.body().input_tokens, vec![y0, ys[1], ys[2]]);
     }
 }

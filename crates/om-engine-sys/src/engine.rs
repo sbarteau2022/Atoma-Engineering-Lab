@@ -393,7 +393,10 @@ pub struct SeqReport {
     /// `rt_seq_result::status`: `RT_OK` (0) or the `RT_*` code that refused
     /// this sequence.
     pub status: i32,
-    /// The token the sequence produced; empty when `status` is not `RT_OK`.
+    /// The tokens the sequence produced: one per kept row, so
+    /// `accepted_drafts + 1` of them ([`Engine::run_drafted`]: each accepted
+    /// draft, then the token after the last); empty when `status` is not
+    /// `RT_OK`.
     pub tokens: Vec<u32>,
     /// `rt_seq_result::accepted_drafts`. 0 unless the step came from
     /// [`Engine::run_drafted`].

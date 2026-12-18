@@ -763,6 +763,21 @@ fn verify_run_inner(
         spec.draft,
     )
     .map_err(|e| named(FILE_INPUTS, e))?;
+    // The scheduler policy's digest hashes the draft rule (packet B1-LANE):
+    // a replay without the run's draft lane, or with another length, is
+    // another policy, and is named as that before the Open is compared.
+    let replay_policy = pipe.inputs.receipts()[0].body().policy;
+    if replay_policy != manifest.sched_policy {
+        return Err(refuse(
+            "drive.verify",
+            "the replay's scheduler policy is not the one the run was made under (a draft lane is part of the policy: replay with the run's draft flags)",
+            format!(
+                "file={FILE_MANIFEST}, logged={}, replay={replay_policy}, replay_draft={}",
+                manifest.sched_policy,
+                spec.draft.map_or("none".to_string(), |l| format!("{:?}", l.length)),
+            ),
+        ));
+    }
     if pipe.inputs.receipts()[0].digest() != first.digest() {
         return Err(refuse(
             "drive.verify",

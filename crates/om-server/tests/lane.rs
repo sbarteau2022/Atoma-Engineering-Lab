@@ -170,3 +170,87 @@ async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
         "{e}"
     );
 }
+
+/// The served text path stops a request at the vocabulary's end-of-sequence
+/// id (`TextEdge`), and every turn of this template opens with that id. A
+/// chat history whose assistant turns are every single-byte character puts
+/// "a : c ; <eos>" in the prompt for each c; when the first token the engine
+/// answers is one of them, the lane's continuation is "; <eos>". The draft
+/// must stop before the end-of-sequence id (R15 review, B1), and the reply
+/// must be the one the server gives without the lane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from_completes() {
+    let edge = text_edge();
+    let eos = 259u32;
+    let plain = ReferenceConfig::default();
+    let srv = start(
+        "lane-eos",
+        Options {
+            reference: ReferenceConfig {
+                draft: Some(DraftLane {
+                    length: DraftLength::MatchLength,
+                }),
+                ..ReferenceConfig::default()
+            },
+            ..Options::default()
+        },
+    )
+    .await;
+    // Find a last question under which the engine's first token is one of
+    // the history's characters, followed there by "; <eos>" (the engine is a
+    // deterministic function of the plan, and its first token follows the
+    // prompt's last tokens; the search is over inputs).
+    let body_of = |nonce: u32| {
+        let mut messages = vec![serde_json::json!({"role": "system", "content": "s"})];
+        for c in (0u8..0x80).map(char::from) {
+            messages.push(serde_json::json!({"role": "user", "content": "q"}));
+            messages.push(serde_json::json!({"role": "assistant", "content": c.to_string()}));
+        }
+        messages.push(serde_json::json!({"role": "user", "content": format!("q{nonce}")}));
+        serde_json::json!({"messages": messages, "temperature": 0, "max_tokens": 8}).to_string()
+    };
+    let found = (0..64).find_map(|nonce| {
+        let body = body_of(nonce);
+        let prepared = edge
+            .prepare(
+                om_server::TextRoute::ChatCompletions,
+                body.as_bytes(),
+                1 << 20,
+                64,
+            )
+            .unwrap();
+        let ids = prepared.request.prompt_tokens.clone();
+        assert_eq!(prepared.request.stop_tokens, vec![eos]);
+        let want = oracle(&srv.spec, &srv.identity, &plain, &ids, 8, &[eos]).0;
+        let (l2, l1) = (ids[ids.len() - 2], ids[ids.len() - 1]);
+        let y0 = *want.first()?;
+        let copies = ids
+            .windows(5)
+            .any(|w| w[..3] == [l2, l1, y0] && w[4] == eos);
+        copies.then_some((body, want))
+    });
+    let (body, want) = found.expect(
+        "no last question in 0..64 makes the lane's continuation hold the end-of-sequence id",
+    );
+    let a = post_json(Version::HTTP_11, srv.addr, "/v1/chat/completions", &body).await;
+    assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
+    assert_eq!(tokens_of(&a.json()), want);
+    // The record's folder lives as long as `_dir`.
+    let (end, _dir, _) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    let rd = |f: &str| std::fs::read(rec.dir.join(f)).unwrap();
+    let reg = RegulatorLog::decode_verified(
+        &rd(om_drive::run::FILE_REGULATOR),
+        rec.manifest.heads.regulator,
+    )
+    .unwrap();
+    let admitted = reg
+        .receipts()
+        .iter()
+        .filter(|r| {
+            matches!(&r.body().event,
+                EventBody::Propose(b) if b.verdict == ProposalVerdict::Admitted)
+        })
+        .count();
+    assert!(admitted > 0, "the lane never drafted");
+}
