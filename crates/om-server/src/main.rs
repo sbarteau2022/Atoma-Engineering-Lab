@@ -14,8 +14,10 @@
 //! no weights, and says so everywhere. Both run through the scheduler driver. The transport, limits and
 //! shutdown path are real.
 
+use om_drive::{DraftLane, DraftLength};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::harness::Digest32;
+use om_ir::regulator::MAX_DRAFTS;
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -30,13 +32,14 @@ const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
-                  [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]]
+                  [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
+                  [--draft lookup [--draft-len N]]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
                   [--context TOKENS] [--max-running N] [--max-waiting N]
                   [--working-reserve BYTES] [--overlap on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]]
        om-server verify-run --run-dir DIR --manifest-digest HEX --model DIR
-                 [--engine reference|mlx]
+                 [--engine reference|mlx] [--draft lookup [--draft-len N]]
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server ids --tokenizer-dir DIR --text FILE --max-bytes N --count N --out FILE
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
@@ -97,6 +100,17 @@ const USAGE: &str =
                   printed.
   --regulator     with --engine: shadow (default) or off. The server
                   does not offer acting.
+  --draft lookup  with --engine reference: OFF BY DEFAULT. Turn on draft lane
+                  S (packet B1-LANE): a suffix automaton over the tokens of
+                  the one greedy decode sequence of a step drafts what
+                  followed the most recent earlier match of 3 tokens or
+                  more; the regulator admits or refuses each proposal by
+                  name, and the executor verifies the drafts exactly, so the
+                  tokens are the ones of a run without it. The regulator
+                  then holds two entries per running sequence. verify-run of
+                  such a run needs the same --draft flags.
+  --draft-len N   with --draft lookup: draft N tokens (1 to 16) instead of
+                  as many as the match is long (at most 16)
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
                   sizes of the reference pool, the scheduler and the driver's
                   ingress (defaults 256, 4, 64, 64)
@@ -150,6 +164,8 @@ enum Command {
         run_dir: PathBuf,
         manifest_digest: [u8; 32],
         model: PathBuf,
+        /// The draft lane the run was served with (`--draft`).
+        draft: Option<DraftLane>,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -207,6 +223,50 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
+/// `--draft lookup` and `--draft-len N`, read in either order and joined
+/// once every argument is read.
+#[derive(Default)]
+struct DraftFlags {
+    lookup: bool,
+    len: Option<u8>,
+}
+
+impl DraftFlags {
+    fn draft(&mut self, v: &str) -> Result<(), String> {
+        match v {
+            "lookup" => {
+                self.lookup = true;
+                Ok(())
+            }
+            _ => Err(format!(
+                "--draft {v}: need lookup; no other draft lane exists"
+            )),
+        }
+    }
+
+    fn len(&mut self, v: &str) -> Result<(), String> {
+        let n = v
+            .parse::<u8>()
+            .map_err(|_| format!("--draft-len {v}: need a count from 1 to {MAX_DRAFTS}"))?;
+        self.len = Some(n);
+        Ok(())
+    }
+
+    /// The lane, checked by om-drive's own rule; `None` when `--draft` was
+    /// not given.
+    fn lane(self) -> Result<Option<DraftLane>, String> {
+        let lane = match (self.lookup, self.len) {
+            (false, None) => return Ok(None),
+            (false, Some(n)) => return Err(format!("--draft-len {n} belongs to --draft lookup")),
+            (true, n) => DraftLane {
+                length: n.map_or(DraftLength::MatchLength, DraftLength::Fixed),
+            },
+        };
+        lane.check().map_err(|e| e.to_string())?;
+        Ok(Some(lane))
+    }
+}
+
 /// A count of at least 1.
 fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     match v.parse::<u32>() {
@@ -224,6 +284,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     let mut run_dir: Option<PathBuf> = None;
     let mut config = ReferenceConfig::default();
     let mut mlx_config = MlxConfig::default();
+    let mut draft = DraftFlags::default();
     // The engine flags given and the one engine each belongs to (`None`:
     // either), so that a flag that would do nothing is refused by name.
     let mut engine_flags: Vec<(&'static str, Option<EngineName>)> = Vec::new();
@@ -358,10 +419,21 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.checkpoint_stride = Some(n);
                 engine_flags.push(("--checkpoint-stride", None));
             }
+            "--draft" => {
+                let v = args.next().ok_or("--draft needs lookup")?;
+                draft.draft(&v)?;
+                engine_flags.push(("--draft", Some(EngineName::Reference)));
+            }
+            "--draft-len" => {
+                let v = args.next().ok_or("--draft-len needs a count")?;
+                draft.len(&v)?;
+                engine_flags.push(("--draft-len", Some(EngineName::Reference)));
+            }
             "--help" | "-h" => return Ok(Command::Help),
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    config.draft = draft.lane()?;
     let engine = match engine {
         Some(chosen) => {
             let named = chosen.name();
@@ -407,6 +479,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut digest = None;
     let mut model = None;
     let mut engine = EngineName::Reference;
+    let mut draft = DraftFlags::default();
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -420,10 +493,20 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             }
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
+            "--draft" => draft.draft(&value("lookup")?)?,
+            "--draft-len" => draft.len(&value("a count")?)?,
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
+    let draft = draft.lane()?;
+    if draft.is_some() && engine != EngineName::Reference {
+        return Err(format!(
+            "verify-run: --draft belongs to --engine reference, not to --engine {}",
+            engine.name()
+        ));
+    }
     Ok(Command::VerifyRun {
+        draft,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: digest.ok_or("verify-run needs --manifest-digest HEX")?,
@@ -648,9 +731,10 @@ fn main() -> ExitCode {
         run_dir,
         manifest_digest,
         model,
+        draft,
     } = &command
     {
-        return verify(*engine, run_dir, *manifest_digest, model);
+        return verify(*engine, run_dir, *manifest_digest, model, *draft);
     }
     if let Command::D2Verify {
         vectors,
@@ -845,9 +929,12 @@ fn verify(
     run_dir: &std::path::Path,
     digest: [u8; 32],
     model: &std::path::Path,
+    draft: Option<DraftLane>,
 ) -> ExitCode {
     let spec = match engine {
-        EngineName::Reference => reference::engine_spec(model),
+        EngineName::Reference => {
+            reference::engine_spec(model).map(|spec| om_drive::EngineSpec { draft, ..spec })
+        }
         EngineName::Mlx => mlx::attach_checkpoint(model).map(|a| a.spec),
     };
     let spec = match spec {
@@ -905,10 +992,11 @@ fn start(
     match attached {
         AttachedEngine::Reference(pair, config) => {
             let (identity, spec) = *pair;
-            (
-                REFERENCE_LABEL.to_string(),
-                reference::start(identity, spec, config, run_dir),
-            )
+            let label = match config.draft {
+                None => REFERENCE_LABEL.to_string(),
+                Some(lane) => format!("{REFERENCE_LABEL}; draft lane lookup on ({lane:?})"),
+            };
+            (label, reference::start(identity, spec, config, run_dir))
         }
         AttachedEngine::Mlx(attached, config) => (
             format!(
@@ -1152,6 +1240,104 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_lane_is_off_unless_named_and_belongs_to_the_reference_engine() {
+        let base = ["--engine", "reference", "--model", "/m", "--run-dir", "/r"];
+        let draft_of = |extra: &[&str]| {
+            let mut a = base.to_vec();
+            a.extend(extra);
+            match parse(&a) {
+                Ok(Command::Serve {
+                    engine:
+                        Some(EngineArgs {
+                            config: EngineConfig::Reference(c),
+                            ..
+                        }),
+                    ..
+                }) => Ok(c.draft),
+                Ok(other) => panic!("not a reference serve: {other:?}"),
+                Err(e) => Err(e),
+            }
+        };
+        assert_eq!(draft_of(&[]), Ok(None));
+        assert_eq!(
+            draft_of(&["--draft", "lookup"]),
+            Ok(Some(DraftLane {
+                length: DraftLength::MatchLength
+            }))
+        );
+        // Either order.
+        assert_eq!(
+            draft_of(&["--draft-len", "4", "--draft", "lookup"]),
+            Ok(Some(DraftLane {
+                length: DraftLength::Fixed(4)
+            }))
+        );
+        assert_eq!(
+            draft_of(&["--draft", "mtp"]),
+            Err("--draft mtp: need lookup; no other draft lane exists".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft-len", "4"]),
+            Err("--draft-len 4 belongs to --draft lookup".into())
+        );
+        assert_eq!(
+            draft_of(&["--draft", "lookup", "--draft-len", "300"]),
+            Err("--draft-len 300: need a count from 1 to 16".into())
+        );
+        for n in ["0", "17"] {
+            let e = draft_of(&["--draft", "lookup", "--draft-len", n]).unwrap_err();
+            assert!(
+                e.contains("drive.lane") && e.contains(&format!("draft_len={n}")),
+                "{e}"
+            );
+        }
+        assert_eq!(
+            parse(&[
+                "--engine",
+                "mlx",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--draft",
+                "lookup"
+            ]),
+            Err("--draft belongs to --engine reference, not to --engine mlx".into())
+        );
+        assert_eq!(
+            parse(&["--draft", "lookup"]),
+            Err("--draft belongs to --engine reference; without it no engine is linked (hole H-ENGINE-01)".into())
+        );
+        let digest = "ab".repeat(32);
+        let verify = |extra: &[&str]| {
+            let mut a = vec![
+                "verify-run",
+                "--run-dir",
+                "/r",
+                "--manifest-digest",
+                &digest,
+                "--model",
+                "/m",
+            ];
+            a.extend(extra);
+            parse(&a)
+        };
+        assert!(matches!(
+            verify(&["--draft", "lookup", "--draft-len", "2"]),
+            Ok(Command::VerifyRun {
+                draft: Some(DraftLane {
+                    length: DraftLength::Fixed(2)
+                }),
+                ..
+            })
+        ));
+        assert_eq!(
+            verify(&["--engine", "mlx", "--draft", "lookup"]),
+            Err("verify-run: --draft belongs to --engine reference, not to --engine mlx".into())
+        );
+    }
+
+    #[test]
     fn the_reference_engine_is_opt_in_and_its_flags_come_with_it() {
         let default: SocketAddr = "127.0.0.1:4800".parse().unwrap();
         // No flag, no engine.
@@ -1212,6 +1398,7 @@ mod tests {
                 regulator: RegulatorChoice::Off,
                 checkpoint_stride: None,
                 prefix: PrefixChoice::Pages,
+                draft: None,
             })
         );
         // Acting is not offered, and a reference-only flag alone is refused.
@@ -1328,6 +1515,7 @@ mod tests {
                 run_dir: "/r".into(),
                 manifest_digest: [0xab; 32],
                 model: "/m".into(),
+                draft: None,
             })
         );
     }

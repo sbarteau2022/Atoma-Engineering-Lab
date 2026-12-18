@@ -63,6 +63,7 @@
 pub mod config;
 pub mod driver;
 pub mod front;
+pub mod lane;
 pub mod map;
 mod pipeline;
 pub mod policy;
@@ -75,5 +76,6 @@ pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };
 pub use front::{Service, ServiceHandle, ShutdownEnd, SubmitError, SubmitSpec, TokenStream};
+pub use lane::{DraftLane, DraftLength, LaneTables};
 pub use pipeline::{StepFailure, MAX_FAILURES_KEPT};
 pub use run::{verify_run, RunHeads, RunManifest, RunRecord, Verified};

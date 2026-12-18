@@ -274,6 +274,9 @@ typedef struct rt_sample_spec {
  *   draft_count <= 16; drafts lie inside plan.draft_tokens
  *   seq_id unique within the plan; block-table pages not shared by two
  *   sequences unless both only read them (context-only pages)
+ * Write rule (every executor; not checked by the validator): a step writes K/V
+ * only at positions [context_len, context_len + query_len + draft_count) of each
+ * sequence, so only the pages holding those positions, and no other page.
  */
 typedef struct rt_seq_plan {
     uint64_t seq_id;

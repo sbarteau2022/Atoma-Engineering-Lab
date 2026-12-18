@@ -45,6 +45,7 @@
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
+//!          | 0x06 propose
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
@@ -54,6 +55,16 @@
 //! skip     = seq:u64  key:digest  why:u8  drafted:u32  accepted:u32  state
 //!            l_cap:u8  lanes_cap:u8
 //! release  = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
+//! propose  = seq:u64  key:digest  pkind:u8 (0x01 lookup | 0x02 prefill)
+//!            model:digest  prefix:digest  prefix_len:u32  ppolicy:digest
+//!            made_at_step:u64  expires_after_steps:u64  len:u8 (1..=16)
+//!            proposal:digest
+//!            at_model:digest  at_prefix:digest  at_prefix_len:u32  at_step:u64
+//!            verdict:u8 (0x01 admitted | 0x02 model | 0x03 prefix
+//!                        | 0x04 policy | 0x05 expired)
+//!            (packet B1-LANE: the proposal's header, the state it was used
+//!            in, and the admission rule's verdict; added under version 2,
+//!            which a reader before it refuses as an unknown kind)
 //! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
@@ -91,6 +102,9 @@
 //! `encode(decode(b)) == b` for every accepted `b`.
 
 use crate::harness::Digest32;
+use crate::proposal::{
+    ProposalBinding, ProposalFields, ProposalHeader, ProposalKind, ProposalVerdict,
+};
 use crate::substrate::Backend;
 use crate::OmError;
 use std::fmt;
@@ -289,6 +303,7 @@ pub enum EventKind {
     Skip,
     Release,
     Decide,
+    Propose,
 }
 
 impl EventKind {
@@ -299,6 +314,7 @@ impl EventKind {
             EventKind::Skip => 3,
             EventKind::Release => 4,
             EventKind::Decide => 5,
+            EventKind::Propose => 6,
         }
     }
 }
@@ -1452,6 +1468,19 @@ pub struct ReleaseBody {
     pub keys: KeyList,
 }
 
+/// One draft proposal put to the admission rule (packet B1-LANE): the
+/// proposal's header, the state the sequence was in when it was to be
+/// verified, and the verdict. The policy compared is the receipt's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProposeBody {
+    pub seq: SeqId,
+    /// The lane that proposed.
+    pub key: ProposerKey,
+    pub header: ProposalHeader,
+    pub at: ProposalBinding,
+    pub verdict: ProposalVerdict,
+}
+
 /// One decision as recorded: the decision, what the verdict returned and
 /// would have chosen, F by option, and the throttle's reading for a
 /// speculation decision.
@@ -1547,6 +1576,7 @@ pub enum EventBody {
     Skip(SkipBody),
     Release(ReleaseBody),
     Decide(DecideBody),
+    Propose(ProposeBody),
 }
 
 impl EventBody {
@@ -1557,6 +1587,7 @@ impl EventBody {
             EventBody::Skip(_) => EventKind::Skip,
             EventBody::Release(_) => EventKind::Release,
             EventBody::Decide(_) => EventKind::Decide,
+            EventBody::Propose(_) => EventKind::Propose,
         }
     }
 }
@@ -1699,6 +1730,25 @@ impl ReceiptBody {
             EventBody::Release(b) => {
                 p64(s, b.seq.0);
                 put_keys(s, &b.keys);
+            }
+            EventBody::Propose(b) => {
+                let f = b.header.fields();
+                p64(s, b.seq.0);
+                s.put(&b.key.0);
+                p8(s, f.kind.tag());
+                pdig(s, &f.model);
+                pdig(s, &f.prefix);
+                p32(s, f.prefix_len);
+                pdig(s, &f.policy);
+                p64(s, f.made_at_step);
+                p64(s, f.expires_after_steps);
+                p8(s, b.header.len());
+                pdig(s, &b.header.digest());
+                pdig(s, &b.at.model);
+                pdig(s, &b.at.prefix);
+                p32(s, b.at.prefix_len);
+                p64(s, b.at.step);
+                p8(s, b.verdict.tag());
             }
             EventBody::Decide(b) => {
                 p8(s, b.verdict.mode().tag());
@@ -1917,6 +1967,52 @@ impl ReceiptBody {
                 EventBody::Release(ReleaseBody { seq, keys })
             }
             5 => EventBody::Decide(r.decide(version)?),
+            6 if version != RECEIPT_VERSION_V1 => {
+                let seq = SeqId(r.u64("sequence")?);
+                let key = ProposerKey(r.digest("key")?.0);
+                let at = r.at();
+                let ktag = r.u8("proposal kind")?;
+                let kind = ProposalKind::from_tag(ktag)
+                    .ok_or_else(|| r.unknown_tag("proposal kind", at, ktag))?;
+                let model = r.digest("proposal model")?;
+                let prefix = r.digest("proposal prefix")?;
+                let prefix_len = r.u32("proposal prefix length")?;
+                let policy = r.digest("proposal policy")?;
+                let made_at_step = r.u64("made at step")?;
+                let expires_after_steps = r.u64("expires after steps")?;
+                let len_at = r.at();
+                let len = r.u8("proposal length")?;
+                let digest = r.digest("proposal digest")?;
+                let fields = ProposalFields {
+                    kind,
+                    model,
+                    prefix,
+                    prefix_len,
+                    policy,
+                    made_at_step,
+                    expires_after_steps,
+                };
+                let header = ProposalHeader::new(fields, len, digest).map_err(|e| {
+                    r.refuse_at(len_at, "a proposal header its constructor refuses", e)
+                })?;
+                let at = ProposalBinding {
+                    model: r.digest("model at use")?,
+                    prefix: r.digest("prefix at use")?,
+                    prefix_len: r.u32("prefix length at use")?,
+                    step: r.u64("step at use")?,
+                };
+                let vat = r.at();
+                let vtag = r.u8("proposal verdict")?;
+                let verdict = ProposalVerdict::from_tag(vtag)
+                    .ok_or_else(|| r.unknown_tag("proposal verdict", vat, vtag))?;
+                EventBody::Propose(ProposeBody {
+                    seq,
+                    key,
+                    header,
+                    at,
+                    verdict,
+                })
+            }
             tag => return Err(r.unknown_tag("event kind", kind_at, tag)),
         };
         r.finish("receipt")?;

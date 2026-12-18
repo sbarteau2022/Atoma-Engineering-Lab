@@ -23,6 +23,18 @@
 //    (the toy has no hidden stream for an MLP to act on).
 //  - Logit accumulation in f32: attention layers ascending (heads, dims
 //    ascending), then state indices ascending.
+//  - Drafts (One Mind addition, packet B1-LANE, ONE_MIND.md 8.4.15): a step
+//    of one query token after context may carry draft_count = D > 0 drafts.
+//    The query and the drafts run as 1 + D rows of one pass; row j is the
+//    row a solo step of the query, then drafts 1..j, would compute (every
+//    row reads only its own and earlier positions, in the same order), so its
+//    logits and token have the bits of that solo step. Token y_j is sampled
+//    at position context_len + j; draft j + 1 is accepted iff it equals y_j,
+//    and the step returns y_0..y_a (a accepted drafts and one more). The K/V
+//    bytes of the rejected rows are put back as they were before the step
+//    and snapshot_out holds the state after row a, so nothing of a rejected
+//    row stays. Any other step shape with drafts is refused per sequence
+//    (RT_UNSUPPORTED), as the source refused every draft.
 //  - Seeded sampling: probabilities in f64 over logits / temperature; order by
 //    (logit desc, index asc); keep top_k (0 = all); then the shortest prefix
 //    whose mass reaches top_p (top_p in (0, 1]; 1 disables); draw
@@ -149,14 +161,44 @@ public:
                                         .kv("query_len", plan.seqs[i].query_len);
                 continue;
             }
-            sub.seqs.push_back(plan.seqs[i]);
+            const rt_seq_plan& ps = plan.seqs[i];
+            if (ps.draft_count > 0 && uint64_t(ps.draft_offset) + ps.draft_count > plan.draft_tokens.size()) {
+                out.seqs[i].status = RT_INVALID_ARGUMENT;
+                out.seqs[i].error = Diag("reference executor: the draft range is outside draft_tokens")
+                                        .kv("draft_offset", ps.draft_offset)
+                                        .kv("draft_count", ps.draft_count)
+                                        .kv("draft_tokens", plan.draft_tokens.size());
+                continue;
+            }
+            sub.seqs.push_back(ps);
             sub.tokens.insert(sub.tokens.end(), plan.tokens.begin() + b, plan.tokens.begin() + e);
+            if (ps.draft_count > 0) {
+                // The drafts are rows of this pass after the query token.
+                sub.seqs.back().query_len += ps.draft_count;
+                sub.tokens.insert(sub.tokens.end(), plan.draft_tokens.begin() + ps.draft_offset,
+                                  plan.draft_tokens.begin() + ps.draft_offset + ps.draft_count);
+            }
             sub.cu_seqlens.push_back(uint32_t(sub.tokens.size()));
             orig.push_back(i);
         }
         const size_t S = sub.seqs.size();
         if (S == 0) return;
         const uint64_t T = sub.tokens.size();
+
+        // The K/V bytes of every position a draft row will write, as they are
+        // before the step, so a rejected row can be put back (bitwise rollback).
+        std::vector<std::vector<std::vector<float>>> saved(S);
+        for (size_t i = 0; i < S; ++i) {
+            const rt_seq_plan& ps = plan.seqs[orig[i]];
+            if (ps.draft_count == 0) continue;
+            const uint32_t P = layout_.page_tokens;
+            const uint32_t first = (ps.context_len + 1) / P;
+            const uint32_t last = (ps.context_len + ps.draft_count) / P;
+            for (uint32_t blk = first; blk <= last; ++blk) {
+                const float* src = static_cast<const PagePool&>(pages).data(sub.block_table[ps.block_offset + blk]);
+                saved[i].emplace_back(src, src + layout_.page_floats());
+            }
+        }
 
         // --- Attention layers, model order (a KV-sharing layer follows its source).
         // last[i][layer] = that layer's output row for sequence i's last query.
@@ -206,15 +248,20 @@ public:
             if (own_kv) write_kv_reference(k.data(), v.data(), ap, sub, pages);
             paged_attention_reference(q.data(), att.data(), ap, sub, pages);
             for (size_t i = 0; i < S; ++i) {
-                const uint64_t lt = uint64_t(sub.cu_seqlens[i + 1]) - 1;
-                last[i][li].assign(att.begin() + lt * qrow, att.begin() + (lt + 1) * qrow);
+                // A drafted sequence keeps every row from its query token on
+                // (1 + D rows); any other keeps its last row.
+                const uint64_t rows = 1ull + plan.seqs[orig[i]].draft_count;
+                const uint64_t lt = uint64_t(sub.cu_seqlens[i + 1]) - rows;
+                last[i][li].assign(att.begin() + lt * qrow, att.begin() + (lt + rows) * qrow);
             }
         }
 
         // --- Recurrent layers token by token, logits, sampling -----------------
         for (size_t i = 0; i < S; ++i) {
             const rt_seq_plan& s = sub.seqs[i];
-            std::vector<float> state;
+            const uint32_t D = plan.seqs[orig[i]].draft_count;
+            // states[j]: the state after row (query_len - 1 - D) + j, j = 0..D.
+            std::vector<std::vector<float>> states(1u + D);
             if (recurrent) {
                 float* so = snapshots.data(s.snapshot_out);
                 if (s.snapshot_in.generation != 0) {
@@ -234,32 +281,40 @@ public:
                         for (uint64_t j = b; j < e; ++j)
                             so[j] = decay * so[j] + hashv(mamba ? 7 : 4, id, li, j);
                     }
+                    if (r + 1 + D >= s.query_len) states[r + 1 + D - s.query_len].assign(so, so + snapshot_floats_);
                 }
-                state.assign(so, so + snapshot_floats_);
-            }
-            std::vector<float> logits(vocab_);
-            for (uint32_t vtok = 0; vtok < vocab_; ++vtok) {
-                float acc = 0.0f;
-                for (uint32_t li = 0; li < layers_.size(); ++li) {
-                    const rt_layer_desc& L = layers_[li];
-                    if (!is_attention(L.kind)) continue;
-                    const std::vector<float>& row = last[i][li];
-                    for (uint32_t h = 0; h < L.q_heads; ++h)
-                        for (uint32_t d = 0; d < L.head_dim; ++d)
-                            acc += row[uint64_t(h) * L.head_dim + d] * hashv(5, vtok, li, h, d);
-                }
-                for (uint64_t j = 0; j < state.size(); ++j) acc += state[j] * hashv(6, vtok, j);
-                logits[vtok] = acc;
             }
             SeqOutput& so = out.seqs[orig[i]];
-            const uint32_t position = s.context_len + s.query_len - 1;
+            so.tokens.clear();
+            so.logits.clear();
+            uint32_t accepted = 0;
             int32_t st = RT_OK;
-            const uint32_t tok = sample(logits, s.sample, s.seq_id, position, st);
+            for (uint32_t j = 0; j <= D; ++j) {
+                std::vector<float> logits = logits_of(last[i], j, states[j]);
+                const uint32_t position = s.context_len + s.query_len - 1 - D + j;
+                const uint32_t tok = sample(logits, s.sample, s.seq_id, position, st);
+                if (st != RT_OK) break;
+                // The rows after the first rejected draft are computed too, and
+                // their logits are returned (rt_abi.h), but not their tokens.
+                if (s.emit_logits) so.logits.insert(so.logits.end(), logits.begin(), logits.end());
+                if (so.tokens.size() == accepted) {
+                    so.tokens.push_back(tok);
+                    if (j < D && tok == plan.draft_tokens[plan.seqs[orig[i]].draft_offset + j]) ++accepted;
+                }
+            }
             so.status = st;
-            if (st == RT_OK) {
-                so.tokens.assign(1, tok);
-                so.accepted_drafts = 0;
-                if (s.emit_logits) so.logits = std::move(logits);
+            if (st != RT_OK) {
+                so.tokens.clear();
+                so.logits.clear();
+                continue;
+            }
+            so.accepted_drafts = accepted;
+            if (D > 0) {
+                if (recurrent) {
+                    float* sop = snapshots.data(s.snapshot_out);
+                    std::memcpy(sop, states[accepted].data(), snapshot_floats_ * sizeof(float));
+                }
+                restore_rejected(plan.seqs[orig[i]], accepted, saved[i], sub.block_table, pages);
             }
         }
     }
@@ -267,9 +322,14 @@ public:
 private:
     // Returns the sequence status and, on refusal, says why in `why`.
     int32_t seq_precheck(const rt_seq_plan& s, bool recurrent, std::string& why) const {
-        if (s.draft_count > 0) {
-            why = Diag("reference executor: speculative drafts are not implemented by the CPU oracle")
-                      .kv("draft_count", s.draft_count);
+        if (s.draft_count > 0 && (s.query_len != 1 || s.context_len == 0)) {
+            // The verify pass follows a prefill and has one token of its own,
+            // as on the MLX executor's verify arm (rt_abi.h RT_MLX_ARM_VERIFY).
+            why = Diag("reference executor: speculative drafts are not implemented by the CPU oracle for this step: "
+                       "drafts are verified after one query token with context")
+                      .kv("draft_count", s.draft_count)
+                      .kv("query_len", s.query_len)
+                      .kv("context_len", s.context_len);
             return RT_UNSUPPORTED;
         }
         if (s.query_len == 0) {
@@ -297,6 +357,59 @@ private:
             return RT_INVALID_ARGUMENT;
         }
         return RT_OK;
+    }
+
+    // The logits of row `j` of a sequence's kept attention rows (one row per
+    // attention layer, q_heads * head_dim floats a row) and the state after
+    // that row. Accumulation order: attention layers ascending (heads, dims
+    // ascending), then state indices ascending, in f32.
+    std::vector<float> logits_of(const std::vector<std::vector<float>>& rows, uint32_t j,
+                                 const std::vector<float>& state) const {
+        std::vector<float> logits(vocab_);
+        for (uint32_t vtok = 0; vtok < vocab_; ++vtok) {
+            float acc = 0.0f;
+            for (uint32_t li = 0; li < layers_.size(); ++li) {
+                const rt_layer_desc& L = layers_[li];
+                if (!is_attention(L.kind)) continue;
+                const uint64_t qrow = uint64_t(L.q_heads) * L.head_dim;
+                const float* row = rows[li].data() + uint64_t(j) * qrow;
+                for (uint32_t h = 0; h < L.q_heads; ++h)
+                    for (uint32_t d = 0; d < L.head_dim; ++d)
+                        acc += row[uint64_t(h) * L.head_dim + d] * hashv(5, vtok, li, h, d);
+            }
+            for (uint64_t k = 0; k < state.size(); ++k) acc += state[k] * hashv(6, vtok, k);
+            logits[vtok] = acc;
+        }
+        return logits;
+    }
+
+    // Puts back, for every KV-owning attention layer, the K/V bytes of the
+    // positions of the rejected draft rows, [context_len + 1 + accepted,
+    // context_len + 1 + draft_count), from `saved` (the pages from the one
+    // holding position context_len + 1 on, copied before the step).
+    void restore_rejected(const rt_seq_plan& s, uint32_t accepted, const std::vector<std::vector<float>>& saved,
+                          const std::vector<rt_page_ref>& block_table, PagePool& pages) const {
+        const uint32_t P = layout_.page_tokens;
+        const uint32_t first_block = (s.context_len + 1) / P;
+        for (uint32_t pos = s.context_len + 1 + accepted; pos < s.context_len + 1 + s.draft_count; ++pos) {
+            const uint32_t blk = pos / P, slot = pos % P;
+            if (blk < first_block || blk - first_block >= saved.size())
+                fail(RT_INTERNAL, Diag("reference executor: a rejected draft row lies outside the pages saved before the step")
+                                      .kv("position", pos)
+                                      .kv("block", blk)
+                                      .kv("first_saved_block", first_block)
+                                      .kv("saved_blocks", saved.size()));
+            const std::vector<float>& before = saved[blk - first_block];
+            float* base = pages.data(block_table[s.block_offset + blk]);
+            for (uint32_t si = 0; si < layout_.slots.size(); ++si) {
+                const KvSlot& ks = layout_.slots[si];
+                for (uint32_t kv = 0; kv < 2; ++kv)
+                    for (uint32_t h = 0; h < ks.kv_heads; ++h) {
+                        const uint64_t off = layout_.offset(si, kv, slot, h);
+                        std::memcpy(base + off, before.data() + off, ks.head_dim * sizeof(float));
+                    }
+            }
+        }
     }
 
     uint32_t sample(const std::vector<float>& logits, const rt_sample_spec& sp, uint64_t seq_id,

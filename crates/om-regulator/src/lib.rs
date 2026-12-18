@@ -76,6 +76,7 @@ pub mod holding;
 pub mod law;
 pub mod observe;
 pub mod operator;
+pub mod proposal;
 pub mod receipt;
 pub mod regulator;
 pub mod retired;
@@ -83,7 +84,7 @@ pub mod select;
 pub mod selection;
 
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
-pub use regulator::{replay, Decided, Regulator};
+pub use regulator::{replay, Decided, Proposed, Regulator};
 pub use selection::{
     require_receipt, selection_body_digest, Candidate, Controller, ExplorationShare,
     LosslessReceipt, SelectionLedger, SelectionReceipt, SelectionReceiptBody, SelectionRefusal,

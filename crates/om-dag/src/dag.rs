@@ -447,22 +447,29 @@ impl Dag {
         Ok(hit)
     }
 
-    /// The longest shared start of a span that is not a node (packet DAG-2b,
-    /// owner 2026-12-17: a block reused whole or not at all loses a whole
-    /// document to one changed word). Among the prefill-written nodes that
-    /// follow `parent` with `span`'s kind, start and `salt`, the one whose ids
-    /// share the longest start with `ids[span.start..span.end]`; ties go to
-    /// the smaller identity. Returns that node and the end of the shared ids,
-    /// or `None` when no node shares an id. Unlike [`Dag::lookup`] this reads
-    /// ids: a span that differs has no identity to probe. It scans the
-    /// records, which the page pool bounds (the ceiling of [`Dag::evict`]).
-    pub fn shared_start(
+    /// The shared starts of a span (packet DAG-2b, owner 2026-12-17: a block
+    /// reused whole or not at all loses a whole document to one changed
+    /// word). Every prefill-written node that follows `parent` with `span`'s
+    /// kind, start and `salt` and shares at least one id with
+    /// `ids[span.start..span.end]`, with the end of the shared ids: longest
+    /// first, ties to the smaller identity, so the order does not depend on
+    /// the order of inserts. The node of `span` itself, when it is in the DAG
+    /// and prefill-written, is among them and shares all of it.
+    ///
+    /// All of them, not only the longest (review N4 of DAG-2b, packet
+    /// B1-DAG): the DAG holds no pages, so it cannot say which start is still
+    /// cached; the caller asks that of each, and a shorter start whose pages
+    /// are cached is then not lost to a longer one whose pages are gone.
+    /// Unlike [`Dag::lookup`] this reads ids: a span that differs has no
+    /// identity to probe. It scans the records, which the page pool bounds
+    /// (the ceiling of [`Dag::evict`]).
+    pub fn shared_starts(
         &self,
         parent: Option<SpanId>,
         span: &Span,
         ids: &[TokenId],
         salt: &[u8],
-    ) -> Result<Option<(SpanId, u32)>, OmError> {
+    ) -> Result<Vec<(SpanId, u32)>, OmError> {
         let (s, e) = (span.start as usize, span.end as usize);
         if s > e || e > ids.len() {
             return Err(refused(
@@ -471,7 +478,7 @@ impl Dag {
             ));
         }
         let ours = &ids[s..e];
-        let mut best: Option<(SpanId, u32)> = None;
+        let mut found: Vec<(SpanId, u32)> = Vec::new();
         for (id, r) in &self.records {
             let Some(n) = self.nodes.get(id) else {
                 continue;
@@ -485,11 +492,12 @@ impl Dag {
                 continue;
             }
             let shared = r.ids.iter().zip(ours).take_while(|(a, b)| a == b).count() as u32;
-            if shared > 0 && best.is_none_or(|(_, b)| shared > b) {
-                best = Some((*id, shared));
+            if shared > 0 {
+                found.push((*id, span.start + shared));
             }
         }
-        Ok(best.map(|(id, shared)| (id, span.start + shared)))
+        found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        Ok(found)
     }
 
     /// Marks the first `count` spans of `path` as reused by a request. They

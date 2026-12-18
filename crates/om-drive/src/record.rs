@@ -37,8 +37,8 @@
 //! | `phase` | `Decode` when `position_start` is at or after the attempt's prompt length, else `PrefillChunk` |
 //! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`); earlier rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
-//! | `pages_read` | the plan's context pages, read before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store) |
-//! | `pages_appended` | the pages the step's rows landed in, read after it |
+//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read |
+//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read) |
 //! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
 //! | `band`, `launches`, `weight_bytes_read` | `NotReported(NoKernelRegistry)`, `NotReported(NoPerKernelCounters)` (the reference executor has neither) |
@@ -355,6 +355,13 @@ impl Recorder {
     /// Records the step receipts of a report, one per sequence the engine
     /// answered OK, in plan order. Returns the tokens the step produced as
     /// `(request, token)`.
+    ///
+    /// A verify step (packet B1-LANE: one query token and drafts) records the
+    /// rows the engine kept: the query token, then the drafts it accepted, as
+    /// input tokens; each row's sampled token as an output; the pages those
+    /// rows were written to. The rejected drafts' rows were rolled back by
+    /// the engine and are not in the receipt. A step without drafts records
+    /// exactly what it recorded before.
     pub fn record(
         &mut self,
         engine: &mut Engine,
@@ -379,11 +386,17 @@ impl Recorder {
                 })?;
                 (o.core_id, o.prompt_len, o.known)
             };
-            let rows = s.query_len;
-            let tokens = plan.query_tokens(i).ok_or_else(|| {
+            let query = plan.query_tokens(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
                     "the plan's tokens do not cover a sequence",
+                    format!("plan_id={}, request={id}", plan.plan_id()),
+                )
+            })?;
+            let drafts = plan.drafts_of(i).ok_or_else(|| {
+                refuse(
+                    "drive.record",
+                    "the plan's draft tokens do not cover a sequence",
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
@@ -394,20 +407,32 @@ impl Recorder {
                     format!("plan_id={}, request={id}", plan.plan_id()),
                 )
             })?;
-            let token = match got.tokens.as_slice() {
-                [t] => *t,
-                other => {
-                    return Err(refuse(
-                        "drive.record",
-                        "the engine returned other than one token for a sequence",
-                        format!(
-                            "plan_id={}, request={id}, tokens={}",
-                            plan.plan_id(),
-                            other.len()
-                        ),
-                    ))
-                }
-            };
+            let accepted = got.accepted_drafts as usize;
+            if got.tokens.len() != accepted + 1 {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine returned other than one token for a sequence",
+                    format!(
+                        "plan_id={}, request={id}, tokens={}, accepted_drafts={accepted}",
+                        plan.plan_id(),
+                        got.tokens.len()
+                    ),
+                ));
+            }
+            if drafts.get(..accepted) != Some(&got.tokens[..accepted]) {
+                return Err(refuse(
+                    "drive.record",
+                    "the engine's accepted drafts are not the plan's drafts",
+                    format!(
+                        "plan_id={}, request={id}, accepted_drafts={accepted}, drafts={}",
+                        plan.plan_id(),
+                        drafts.len()
+                    ),
+                ));
+            }
+            let rows = s.query_len + accepted as u32;
+            let mut tokens = query.to_vec();
+            tokens.extend_from_slice(&got.tokens[..accepted]);
             let table = plan.pages_of(i).ok_or_else(|| {
                 refuse(
                     "drive.record",
@@ -456,11 +481,13 @@ impl Recorder {
             } else {
                 None
             };
-            let produces = end == u64::from(known);
+            let produces = u64::from(s.context_len) + u64::from(s.query_len) == u64::from(known);
             let mut outputs = vec![RowOutput::Unused; rows as usize];
             if produces {
-                if let Some(last) = outputs.last_mut() {
-                    *last = RowOutput::Token(token);
+                // The query's last row, then one row per accepted draft.
+                let first = s.query_len as usize - 1;
+                for (row, &t) in outputs[first..].iter_mut().zip(&got.tokens) {
+                    *row = RowOutput::Token(t);
                 }
             }
             let draft = StepDraft {
@@ -470,7 +497,7 @@ impl Recorder {
                     Phase::PrefillChunk
                 },
                 position_start: s.context_len,
-                input_tokens: tokens.to_vec(),
+                input_tokens: tokens,
                 outputs,
                 plan_id: plan.plan_id(),
                 engine_receipt: Digest32(report.receipt_sha256),
@@ -504,11 +531,11 @@ impl Recorder {
                         format!("request={id}"),
                     )
                 })?;
-                l.generated.push(token);
+                l.generated.extend_from_slice(&got.tokens);
                 if let Some(o) = l.open.as_mut() {
-                    o.known += 1;
+                    o.known += got.tokens.len() as u32;
                 }
-                produced.push((id, token));
+                produced.extend(got.tokens.iter().map(|&t| (id, t)));
             }
         }
         Ok(produced)
@@ -1148,5 +1175,86 @@ impl ForwardLog {
             ));
         }
         Ok(log)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The digest cache's two refusals, each with its fault planted (review
+    //! B2 of `evidence/review/recorder-cache-R15.txt`). No public path makes
+    //! a cached digest stale, so the cache itself is poisoned here.
+    use super::*;
+    use om_engine_sys::engine::PoolConfig;
+    use om_ir::model::Dtype;
+
+    fn engine_and_recorder() -> (Engine, Recorder) {
+        let f = crate::writer::common::Fixture::new(false);
+        let engine = Engine::reference(
+            &f.spec.model,
+            Dtype::F32,
+            [7; 32],
+            PoolConfig {
+                page_tokens: 4,
+                page_count: 4,
+                snapshot_count: 0,
+                max_in_flight: 1,
+            },
+        )
+        .unwrap();
+        (engine, Recorder::new(f.identity, 4, 1).unwrap())
+    }
+
+    fn first_page(engine: &mut Engine) -> PageId {
+        let page = engine.alloc_pages(1).unwrap()[0];
+        let bytes = engine.read_page(page).unwrap();
+        let filled: Vec<u8> = (0..bytes.len()).map(|i| (i % 251) as u8).collect();
+        engine.write_page(page, &filled).unwrap();
+        page
+    }
+
+    #[test]
+    fn a_poisoned_digest_is_refused_by_name_when_reuse_is_checked() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let page = first_page(&mut engine);
+        let real = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(rec.page_digest_counts(), (1, 0));
+        // The cache now claims other bytes for the same id and stamp.
+        let entry = rec.digests.get_mut(&page.index).unwrap();
+        entry.2 = Digest32([0xab; 32]);
+        // Unchecked, the cache is trusted: the poisoned digest comes back.
+        let trusted = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(trusted.digest, Digest32([0xab; 32]));
+        assert_ne!(trusted.digest, real.digest);
+        // Checked, the same reuse is refused and the page is named.
+        rec.set_verify_reuse(true);
+        let err = rec.page_ref(&mut engine, page).unwrap_err().to_string();
+        assert!(
+            err.contains("a reused page digest no longer matches the page's bytes"),
+            "{err}"
+        );
+        assert!(err.contains(&format!("index={}", page.index)), "{err}");
+    }
+
+    #[test]
+    fn a_checked_reuse_of_a_true_digest_passes_and_counts_as_reused() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let page = first_page(&mut engine);
+        rec.set_verify_reuse(true);
+        let a = rec.page_ref(&mut engine, page).unwrap();
+        let b = rec.page_ref(&mut engine, page).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(rec.page_digest_counts(), (1, 1));
+    }
+
+    #[test]
+    fn a_page_outside_the_pool_is_refused_by_name() {
+        let (mut engine, mut rec) = engine_and_recorder();
+        let outside = PageId {
+            index: 4,
+            generation: 1,
+        };
+        let err = rec.page_ref(&mut engine, outside).unwrap_err().to_string();
+        assert!(err.contains("a page outside the engine's pool"), "{err}");
+        assert!(err.contains("index=4"), "{err}");
     }
 }
